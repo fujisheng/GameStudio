@@ -77,3 +77,73 @@ export {
   type McpSnippets,
   type WindowsServiceOptions,
 } from "./install/service-installer.js";
+
+export {
+  isProcessAlive,
+  killProcessTree,
+} from "./adapter/process-tree.js";
+
+export {
+  ClaudeDriver,
+  parseClaudeStreamLine,
+} from "./adapter/drivers/claude.js";
+
+export {
+  CodexDriver,
+  parseCodexStreamLine,
+} from "./adapter/drivers/codex.js";
+
+export {
+  OpenCodeDriver,
+  parseOpenCodeStreamLine,
+} from "./adapter/drivers/opencode.js";
+
+export {
+  AntigravityDriver,
+  createTemplateDriver,
+  parseAntigravityStreamLine,
+  type CliTemplateConfig,
+} from "./adapter/drivers/antigravity.js";
+
+export {
+  DriverRegistry,
+  createDefaultDriverRegistry,
+  resolveExecutablePath,
+} from "./adapter/drivers/index.js";
+
+export {
+  NativeCliAdapter,
+  type NativeCliAdapterOptions,
+} from "./adapter/native-cli-adapter.js";
+
+export {
+  LoopbackBridge,
+  type BridgeRunRegistration,
+  type ForwardMcpInvokeFn,
+  type ForwardMcpInvokeInput,
+  type ForwardMcpInvokeResult,
+  type LoopbackBridgeOptions,
+  type ServerUploadConfig,
+} from "./bridge/loopback-bridge.js";
+
+export type {
+  AdapterRunState,
+  AgentStreamEvent,
+  CleanupWorkspaceRequest,
+  CliDriver,
+  CliDriverBuildContext,
+  CliInvocation,
+  DriverParseState,
+  ExecutionAdapter,
+  InspectRunRequest,
+  InspectRunResult,
+  InstalledAgentInfo,
+  ResumeRunRequest,
+  RunExitEvent,
+  SendRunMessageRequest,
+  SendRunMessageResult,
+  StartRunRequest,
+  StartRunResult,
+  StopRunRequest,
+  StopRunResult,
+} from "./adapter/types.js";
