@@ -1,7 +1,13 @@
+import fs from "node:fs";
+import path from "node:path";
 import fastifyCookie from "@fastify/cookie";
 import fastifyMultipart from "@fastify/multipart";
 import type Database from "better-sqlite3";
-import fastify, { type FastifyInstance } from "fastify";
+import fastify, {
+  type FastifyInstance,
+  type FastifyReply,
+  type FastifyRequest,
+} from "fastify";
 import { AuthService } from "./auth/auth-service.js";
 import { TaskTokenRevocationSet } from "./auth/tokens.js";
 import type { ServerConfig } from "./config.js";
@@ -31,6 +37,238 @@ import { SkillService } from "./services/skill-service.js";
 import { TaskService } from "./services/task-service.js";
 
 const MAX_ARTIFACT_UPLOAD_BYTES = 256 * 1024 * 1024;
+
+const STATIC_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".ico": "image/x-icon",
+  ".woff2": "font/woff2",
+};
+
+const NO_CACHE_STATIC_FILES = new Set<string>([
+  "index.html",
+  "sw.js",
+  "manifest.webmanifest",
+]);
+
+function isReservedServerPath(pathname: string): boolean {
+  return (
+    pathname === "/api" ||
+    pathname.startsWith("/api/") ||
+    pathname === "/ws" ||
+    pathname.startsWith("/ws/") ||
+    pathname === "/sandbox" ||
+    pathname.startsWith("/sandbox/") ||
+    pathname === "/healthz" ||
+    pathname.startsWith("/healthz/")
+  );
+}
+
+function hasRawTraversalPattern(rawPathname: string): boolean {
+  return (
+    rawPathname.includes("\0") ||
+    rawPathname.includes("..") ||
+    /%2e%2e/i.test(rawPathname) ||
+    rawPathname.includes("\\") ||
+    /%5c/i.test(rawPathname)
+  );
+}
+
+function hasUnsafeDecodedSegment(decodedPathname: string): boolean {
+  if (
+    decodedPathname.includes("\0") ||
+    decodedPathname.includes("..") ||
+    decodedPathname.includes("\\") ||
+    /[\x00-\x1f]/.test(decodedPathname)
+  ) {
+    return true;
+  }
+  const segments = decodedPathname.split("/");
+  return segments.some((seg) => seg === "." || seg === "..");
+}
+
+function resolveStaticMimeType(absPath: string): string {
+  const ext = path.extname(absPath).toLowerCase();
+  return STATIC_MIME_BY_EXT[ext] ?? "application/octet-stream";
+}
+
+function resolveStaticCacheControl(relPath: string, absPath: string): string {
+  const ext = path.extname(absPath).toLowerCase();
+  if (NO_CACHE_STATIC_FILES.has(relPath) || ext === ".html") {
+    return "no-cache";
+  }
+  if (relPath.startsWith("assets/")) {
+    return "public, max-age=31536000, immutable";
+  }
+  return "public, max-age=3600";
+}
+
+function sendStaticAssetFile(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  absPath: string,
+  relPath: string,
+  handleHeadDirectly = false,
+): FastifyReply {
+  const stat = fs.statSync(absPath);
+  reply.removeHeader("set-cookie");
+  reply.header("Content-Type", resolveStaticMimeType(absPath));
+  reply.header("Content-Length", String(stat.size));
+  reply.header("X-Content-Type-Options", "nosniff");
+  reply.header("Cache-Control", resolveStaticCacheControl(relPath, absPath));
+  if (handleHeadDirectly && req.method === "HEAD") {
+    return reply.status(200).send(null);
+  }
+  return reply.status(200).send(fs.createReadStream(absPath));
+}
+
+function sendNotFoundJson(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  pathname: string,
+  message = `Route ${req.method} ${pathname} not found`,
+): FastifyReply {
+  return reply.status(404).send({
+    error: {
+      code: "NOT_FOUND",
+      message,
+    },
+  });
+}
+
+function registerStaticSpaAndNotFound(
+  app: FastifyInstance,
+  webDistDir: string | null,
+): void {
+  const indexCandidate = webDistDir ? path.join(webDistDir, "index.html") : null;
+  const hasWebDist = Boolean(
+    webDistDir &&
+      indexCandidate &&
+      fs.existsSync(webDistDir) &&
+      fs.existsSync(indexCandidate) &&
+      fs.statSync(indexCandidate).isFile(),
+  );
+  const realWebDistDir =
+    hasWebDist && webDistDir ? fs.realpathSync(webDistDir) : null;
+  const realIndexHtmlPath =
+    realWebDistDir !== null
+      ? fs.realpathSync(path.join(realWebDistDir, "index.html"))
+      : null;
+
+  if (realWebDistDir && realIndexHtmlPath) {
+    app.get("/", async (req, reply) => {
+      return sendStaticAssetFile(req, reply, realIndexHtmlPath, "index.html", false);
+    });
+  }
+
+  app.setNotFoundHandler(async (req, reply) => {
+    const rawUrl = req.raw.url ?? req.url;
+    const rawPathname = rawUrl.split("?")[0]?.split("#")[0] ?? "/";
+
+    if (isReservedServerPath(rawPathname)) {
+      return sendNotFoundJson(req, reply, rawPathname);
+    }
+
+    if (!realWebDistDir || !realIndexHtmlPath) {
+      return sendNotFoundJson(req, reply, rawPathname);
+    }
+
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      return sendNotFoundJson(req, reply, rawPathname);
+    }
+
+    if (hasRawTraversalPattern(rawPathname)) {
+      reply.removeHeader("set-cookie");
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_PATH",
+          message: "Path traversal rejected",
+        },
+      });
+    }
+
+    let decodedPathname: string;
+    try {
+      decodedPathname = decodeURIComponent(rawPathname);
+    } catch {
+      reply.removeHeader("set-cookie");
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_PATH",
+          message: "Malformed request path",
+        },
+      });
+    }
+
+    if (isReservedServerPath(decodedPathname)) {
+      return sendNotFoundJson(req, reply, rawPathname);
+    }
+
+    if (hasUnsafeDecodedSegment(decodedPathname)) {
+      reply.removeHeader("set-cookie");
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_PATH",
+          message: "Path traversal rejected",
+        },
+      });
+    }
+
+    const rel = decodedPathname.replace(/^\/+/, "");
+    const targetAbs = path.resolve(realWebDistDir, rel);
+    if (
+      targetAbs !== realWebDistDir &&
+      !targetAbs.startsWith(realWebDistDir + path.sep)
+    ) {
+      reply.removeHeader("set-cookie");
+      return reply.status(400).send({
+        error: {
+          code: "INVALID_PATH",
+          message: "Path escapes static root",
+        },
+      });
+    }
+
+    if (rel.length > 0 && fs.existsSync(targetAbs)) {
+      const realTarget = fs.realpathSync(targetAbs);
+      if (
+        realTarget !== realWebDistDir &&
+        !realTarget.startsWith(realWebDistDir + path.sep)
+      ) {
+        reply.removeHeader("set-cookie");
+        return reply.status(400).send({
+          error: {
+            code: "INVALID_PATH",
+            message: "Path escapes static root",
+          },
+        });
+      }
+      if (fs.statSync(realTarget).isFile()) {
+        return sendStaticAssetFile(req, reply, realTarget, rel, true);
+      }
+    }
+
+    if (rel === "assets" || rel.startsWith("assets/")) {
+      return sendNotFoundJson(
+        req,
+        reply,
+        rawPathname,
+        `Asset '${rawPathname}' not found`,
+      );
+    }
+
+    return sendStaticAssetFile(req, reply, realIndexHtmlPath, "index.html", true);
+  });
+}
 
 export interface BuiltServer {
   app: FastifyInstance;
@@ -184,7 +422,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
     await app.register(fastifyMultipart, {
       limits: {
         fileSize: config.maxArtifactUploadBytes ?? MAX_ARTIFACT_UPLOAD_BYTES,
-        files: 20,
+        files: 200,
         fields: 50,
       },
     });
@@ -235,6 +473,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
     await registerTaskRoutes(app, ctx);
     await registerInboxRoutes(app, ctx);
     await registerArtifactRoutes(app, ctx);
+    registerStaticSpaAndNotFound(app, config.webDistDir);
 
     wsHub.attachToServer(app.server);
 

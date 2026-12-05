@@ -36,6 +36,14 @@ interface DependencyEdgeRow {
   depends_on_task_id: string;
 }
 
+interface StoredDependencyRow {
+  id: string;
+  project_id: string;
+  task_id: string;
+  depends_on_task_id: string;
+  condition: string;
+}
+
 interface DependencyCheckRow {
   task_id: string;
   condition: string;
@@ -197,6 +205,34 @@ export class DagService {
       dependsOnTaskId,
       condition: parsedCondition,
     };
+  }
+
+  /** 按写入顺序返回指定项目的全部 DAG 依赖边 */
+  listDependencies(projectId: string): TaskDependency[] {
+    ensureRowExists(
+      this.db,
+      "projects",
+      projectId,
+      `Project '${projectId}' not found`,
+      "PROJECT_NOT_FOUND",
+    );
+
+    const rows = this.db
+      .prepare(
+        `SELECT id, project_id, task_id, depends_on_task_id, condition
+         FROM task_dependencies
+         WHERE project_id = ?
+         ORDER BY rowid ASC, id ASC`,
+      )
+      .all(projectId) as StoredDependencyRow[];
+
+    return rows.map((row) => ({
+      id: row.id,
+      projectId: row.project_id,
+      taskId: row.task_id,
+      dependsOnTaskId: row.depends_on_task_id,
+      condition: TaskDependencyConditionSchema.parse(row.condition),
+    }));
   }
 
   /** 检查单任务的所有显式前置依赖是否已全部满足 */

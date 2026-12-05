@@ -203,6 +203,28 @@ export class WsHub {
     return this.safeWsSend(ws, JSON.stringify(msg));
   }
 
+  /** 判断指定 Runner 当前是否保持着已打开的 WebSocket 连接 */
+  isRunnerConnected(runnerId: string): boolean {
+    const ws = this.runnerSockets.get(runnerId);
+    return Boolean(ws && ws.readyState === WebSocket.OPEN);
+  }
+
+  /** 缓存元数据并直接向在线 Runner 派发单次 RunStart 指令（如 <24h 会话接续） */
+  dispatchRunStartDirect(
+    runnerId: string,
+    run: TaskRun,
+    startMessage: RunStartMsg,
+    ts = Date.now(),
+  ): boolean {
+    this.cacheRunMeta(run);
+    if (!this.sendToRunner(runnerId, startMessage)) {
+      this.runMetaCache.delete(run.id);
+      return false;
+    }
+    this.broadcastRunUpdated(run, ts);
+    return true;
+  }
+
   /** 立即断开使用指定 runner_token 的全部活跃 Runner WebSocket 连接 */
   disconnectRunnerByTokenId(tokenId: string): number {
     let disconnected = 0;

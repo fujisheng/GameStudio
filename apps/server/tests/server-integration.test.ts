@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -13,7 +14,10 @@ import {
 } from "@gamestudio/protocol";
 import { loadServerConfig } from "../src/config.js";
 import { buildServer } from "../src/app.js";
-import { verifyTaskToken } from "../src/auth/tokens.js";
+import {
+  TaskTokenRevocationSet,
+  verifyTaskToken,
+} from "../src/auth/tokens.js";
 import { TranscriptCoalescer } from "../src/realtime/transcript-buffer.js";
 
 const tempDirs: string[] = [];
@@ -2853,5 +2857,975 @@ describe("Final branch review integration regressions: WS hardening, artifact up
       );
     expect(gateEventsAfterDecide).toHaveLength(1);
     expect(server.wsHub.hasCachedRunMeta(leafStart.runId)).toBe(false);
+  });
+});
+
+describe("Plan 3 Step 7: DAG edges, global chats aggregation, <24h chat follow-up, multipart limit bump, and static PWA serving", () => {
+  it("returns scoped tasks & dependency edges on GET /api/projects/:projectId/dag and 404 for unknown project", async () => {
+    const { httpBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: projABody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "dag-proj-a",
+          name: "DAG Project A",
+          engineType: "unity",
+        }),
+      },
+    );
+    const { body: projBBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "dag-proj-b",
+          name: "DAG Project B",
+          engineType: "web",
+        }),
+      },
+    );
+    const projAId = projABody.project.id;
+    const projBId = projBBody.project.id;
+
+    // Create 3 tasks in Project A (t1 -> t2 -> t3) and 2 tasks in Project B (b1 -> b2)
+    const createTask = async (projectId: string, title: string, status?: string) => {
+      const { status: st, body } = await apiJson<{ task: { id: string } }>(
+        httpBase,
+        cookie,
+        `/api/projects/${projectId}/tasks`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title,
+            taskType: "code",
+            creatorMemberId: producerMemberId,
+            ...(status ? { status } : {}),
+          }),
+        },
+      );
+      expect(st).toBe(201);
+      return body.task.id;
+    };
+
+    const a1 = await createTask(projAId, "Task A1");
+    const a2 = await createTask(projAId, "Task A2", "backlog");
+    const a3 = await createTask(projAId, "Task A3", "backlog");
+    const b1 = await createTask(projBId, "Task B1");
+    const b2 = await createTask(projBId, "Task B2", "backlog");
+
+    await apiJson(httpBase, cookie, `/api/tasks/${a2}/dependencies`, {
+      method: "POST",
+      body: JSON.stringify({ dependsOnTaskId: a1, condition: "done" }),
+    });
+    await apiJson(httpBase, cookie, `/api/tasks/${a3}/dependencies`, {
+      method: "POST",
+      body: JSON.stringify({ dependsOnTaskId: a2, condition: "artifact_ready" }),
+    });
+    await apiJson(httpBase, cookie, `/api/tasks/${b2}/dependencies`, {
+      method: "POST",
+      body: JSON.stringify({ dependsOnTaskId: b1, condition: "done" }),
+    });
+
+    const missingRes = await fetch(`${httpBase}/api/projects/non-existent-proj/dag`, {
+      headers: { cookie },
+    });
+    expect(missingRes.status).toBe(404);
+    expect(await missingRes.json()).toMatchObject({ error: "PROJECT_NOT_FOUND" });
+
+    const { status: dagStatus, body: dagBody } = await apiJson<{
+      tasks: Array<{ id: string; projectId: string; title: string }>;
+      dependencies: Array<{
+        id: string;
+        projectId: string;
+        taskId: string;
+        dependsOnTaskId: string;
+        condition: string;
+      }>;
+    }>(httpBase, cookie, `/api/projects/${projAId}/dag`);
+    expect(dagStatus).toBe(200);
+    expect(dagBody.tasks.map((t) => t.id).sort()).toEqual([a1, a2, a3].sort());
+    expect(dagBody.tasks.every((t) => t.projectId === projAId)).toBe(true);
+    expect(dagBody.dependencies).toHaveLength(2);
+    expect(dagBody.dependencies).toEqual([
+      expect.objectContaining({
+        id: expect.any(String),
+        projectId: projAId,
+        taskId: a2,
+        dependsOnTaskId: a1,
+        condition: "done",
+      }),
+      expect.objectContaining({
+        id: expect.any(String),
+        projectId: projAId,
+        taskId: a3,
+        dependsOnTaskId: a2,
+        condition: "artifact_ready",
+      }),
+    ]);
+  });
+
+  it("aggregates cross-project chats on GET /api/chats with projectId filter and activity DESC ordering", async () => {
+    const { httpBase, wsBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: proj1Body } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "chats-alpha",
+          name: "Chats Alpha",
+          engineType: "unity",
+          priority: 90,
+        }),
+      },
+    );
+    const { body: proj2Body } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "chats-beta",
+          name: "Chats Beta",
+          engineType: "godot",
+          priority: 40,
+        }),
+      },
+    );
+    const proj1Id = proj1Body.project.id;
+    const proj2Id = proj2Body.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+    const { body: memberBody } = await apiJson<{ member: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/members",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "agent",
+          displayName: "Chats Agent",
+          roleProfileId: devRole.id,
+        }),
+      },
+    );
+    const devId = memberBody.member.id;
+    await apiJson(httpBase, cookie, `/api/projects/${proj1Id}/members`, {
+      method: "PUT",
+      body: JSON.stringify({ memberId: devId, enabled: true }),
+    });
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "ChatsRunner" }) },
+    );
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    runnerWs.send({
+      type: "runner.register",
+      name: "ChatsRunner",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 4,
+      bindings: [{ projectId: proj1Id, localPath: "/tmp/chats-alpha", accessible: true }],
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Task 1 (Project 1): active run with run.started
+    const { body: t1Body } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${proj1Id}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Alpha Active Run Task",
+          taskType: "code",
+          priority: "p0",
+          assigneeMemberId: devId,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const run1Start = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === t1Body.task.id,
+    );
+    runnerWs.send({
+      type: "run.started",
+      runId: run1Start.runId,
+      pid: 9301,
+      externalSessionId: "sess-chats-alpha",
+      ts: Date.now(),
+    });
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Task 2 (Project 2): no run, has task_session via offline chat (newer timestamp)
+    const { body: t2Body } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${proj2Id}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Beta Chat Only Task",
+          taskType: "design",
+          priority: "p1",
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    await apiJson(httpBase, cookie, `/api/tasks/${t2Body.task.id}/chat`, {
+      method: "POST",
+      body: JSON.stringify({
+        messageMd: "Draft design prompt for Beta",
+        mode: "queue",
+      }),
+    });
+
+    // Task 3 (Project 2): untouched backlog task with no runs and no task_session -> excluded
+    await apiJson(httpBase, cookie, `/api/projects/${proj2Id}/tasks`, {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Unused Backlog Task",
+        taskType: "qa",
+        status: "backlog",
+        creatorMemberId: producerMemberId,
+      }),
+    });
+
+    interface ChatFeedItem {
+      conversationId: string;
+      project: { id: string; name: string; slug: string; priority: number; status: string };
+      task: {
+        id: string;
+        title: string;
+        status: string;
+        taskType: string;
+        priority: string;
+        progressPct: number;
+        statusSummary: string;
+        assigneeMemberId: string | null;
+      };
+      assignee: {
+        id: string;
+        displayName: string;
+        roleSlug: string;
+        agentId: string;
+      } | null;
+      latestRun: {
+        id: string;
+        status: string;
+        runKind: string;
+        runnerId: string;
+        agentId: string;
+        externalSessionId: string | null;
+        startedAt: number;
+        endedAt: number | null;
+      } | null;
+      lastMessage: {
+        id: string;
+        senderKind: string;
+        msgType: string;
+        bodyMd: string;
+        createdAt: number;
+      } | null;
+    }
+
+    const { status: allStatus, body: allBody } = await apiJson<{ chats: ChatFeedItem[] }>(
+      httpBase,
+      cookie,
+      "/api/chats",
+    );
+    expect(allStatus).toBe(200);
+    expect(allBody.chats).toHaveLength(2);
+    // Beta has newer activity than Alpha
+    expect(allBody.chats[0]!.task.id).toBe(t2Body.task.id);
+    expect(allBody.chats[0]!.project).toMatchObject({
+      id: proj2Id,
+      name: "Chats Beta",
+      slug: "chats-beta",
+      priority: 40,
+      status: "active",
+    });
+    expect(allBody.chats[0]!.assignee).toBeNull();
+    expect(allBody.chats[0]!.latestRun).toBeNull();
+    expect(allBody.chats[0]!.lastMessage).toMatchObject({
+      senderKind: "human",
+      msgType: "chat",
+      bodyMd: "Draft design prompt for Beta",
+    });
+
+    expect(allBody.chats[1]!.task.id).toBe(t1Body.task.id);
+    expect(allBody.chats[1]!.project).toMatchObject({
+      id: proj1Id,
+      name: "Chats Alpha",
+      slug: "chats-alpha",
+      priority: 90,
+      status: "active",
+    });
+    expect(allBody.chats[1]!.assignee).toEqual({
+      id: devId,
+      displayName: "Chats Agent",
+      roleSlug: "client-dev",
+      agentId: "opencode2",
+    });
+    expect(allBody.chats[1]!.latestRun).toMatchObject({
+      id: run1Start.runId,
+      status: "running",
+      runKind: "execution",
+      agentId: "opencode2",
+      externalSessionId: "sess-chats-alpha",
+    });
+
+    // Sending a chat message on Alpha bumps Alpha above Beta in DESC activity order
+    await new Promise((r) => setTimeout(r, 15));
+    await apiJson(httpBase, cookie, `/api/tasks/${t1Body.task.id}/chat`, {
+      method: "POST",
+      body: JSON.stringify({
+        messageMd: "Latest ping to Alpha",
+        mode: "queue",
+      }),
+    });
+
+    const { body: reorderedBody } = await apiJson<{ chats: ChatFeedItem[] }>(
+      httpBase,
+      cookie,
+      "/api/chats",
+    );
+    expect(reorderedBody.chats.map((c) => c.task.id)).toEqual([
+      t1Body.task.id,
+      t2Body.task.id,
+    ]);
+    expect(reorderedBody.chats[0]!.lastMessage?.bodyMd).toBe("Latest ping to Alpha");
+
+    // Filter by projectId
+    const { status: filteredStatus, body: filteredBody } = await apiJson<{
+      chats: ChatFeedItem[];
+    }>(httpBase, cookie, `/api/chats?projectId=${encodeURIComponent(proj2Id)}`);
+    expect(filteredStatus).toBe(200);
+    expect(filteredBody.chats).toHaveLength(1);
+    expect(filteredBody.chats[0]!.task.id).toBe(t2Body.task.id);
+  });
+
+  it("resumes <24h completed execution runs via consultation run.start on online runner and falls back offline otherwise", async () => {
+    const { server, config, httpBase, wsBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "chat-resume-proj",
+          name: "Chat Resume Project",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+    const { body: memberBody } = await apiJson<{ member: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/members",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "agent",
+          displayName: "Resume Dev",
+          roleProfileId: devRole.id,
+        }),
+      },
+    );
+    const devId = memberBody.member.id;
+    await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+      method: "PUT",
+      body: JSON.stringify({ memberId: devId, enabled: true }),
+    });
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "ResumeRunner" }) },
+    );
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    runnerWs.send({
+      type: "runner.register",
+      name: "ResumeRunner",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 4,
+      bindings: [{ projectId, localPath: "/tmp/resume-proj", accessible: true }],
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Create & complete Task 1 with externalSessionId
+    const { body: t1Body } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Completed Task With Session",
+          taskType: "code",
+          assigneeMemberId: devId,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const run1Start = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === t1Body.task.id,
+    );
+    runnerWs.send({
+      type: "run.started",
+      runId: run1Start.runId,
+      pid: 9401,
+      externalSessionId: "ext-followup-sess-1",
+      ts: Date.now(),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "done-resume-1",
+      runId: run1Start.runId,
+      taskToken: run1Start.taskToken,
+      toolName: "studio_complete_task",
+      args: { summaryMd: "Initial implementation done" },
+    });
+    const doneRes1 = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "done-resume-1",
+    );
+    expect(doneRes1.ok).toBe(true);
+
+    // Follow-up chat on done task -> dispatches consultation run.start with preserved externalSessionId
+    const { status: followStatus, body: followBody } = await apiJson<{
+      ok: boolean;
+      delivered: boolean;
+      queuedOffline: boolean;
+      mode: string;
+      runId: string | null;
+      message: { id: string; bodyMd: string };
+    }>(httpBase, cookie, `/api/tasks/${t1Body.task.id}/chat`, {
+      method: "POST",
+      body: JSON.stringify({
+        messageMd: "Explain how the damage curve scales",
+        mode: "queue",
+      }),
+    });
+    expect(followStatus).toBe(200);
+    expect(followBody.ok).toBe(true);
+    expect(followBody.delivered).toBe(true);
+    expect(followBody.queuedOffline).toBe(false);
+    expect(followBody.mode).toBe("queue");
+    expect(followBody.runId).toBeTruthy();
+
+    const consultStart = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.runId === followBody.runId,
+    );
+    expect(consultStart.runKind).toBe("consultation");
+    expect(consultStart.externalSessionId).toBe("ext-followup-sess-1");
+    expect(consultStart.briefMd).toBe("Explain how the damage curve scales");
+    expect(consultStart.localPath).toBe("/tmp/resume-proj");
+    const decodedToken = verifyTaskToken(
+      consultStart.taskToken,
+      config.tokenSecret,
+      new TaskTokenRevocationSet(),
+    );
+    expect(decodedToken.runId).toBe(followBody.runId);
+    expect(decodedToken.taskId).toBe(t1Body.task.id);
+
+    // Task status remains 'done' when consultation starts and exits
+    runnerWs.send({
+      type: "run.started",
+      runId: consultStart.runId,
+      pid: 9402,
+      ts: Date.now(),
+    });
+    runnerWs.send({
+      type: "run.exited",
+      runId: consultStart.runId,
+      exitCode: 0,
+      ts: Date.now(),
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const { body: taskAfterConsult } = await apiJson<{
+      task: { status: string; activeRunId: string | null };
+    }>(httpBase, cookie, `/api/tasks/${t1Body.task.id}`);
+    expect(taskAfterConsult.task.status).toBe("done");
+    expect(taskAfterConsult.task.activeRunId).toBeNull();
+
+    // Create & complete Task 2, then backdate ended_at > 24h -> must fall back offline (queuedOffline: true, runId: null)
+    const { body: t2Body } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Expired >24h Task",
+          taskType: "code",
+          assigneeMemberId: devId,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const run2Start = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === t2Body.task.id,
+    );
+    runnerWs.send({
+      type: "run.started",
+      runId: run2Start.runId,
+      pid: 9403,
+      externalSessionId: "ext-expired-sess",
+      ts: Date.now(),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "done-resume-2",
+      runId: run2Start.runId,
+      taskToken: run2Start.taskToken,
+      toolName: "studio_complete_task",
+      args: { summaryMd: "Done long ago" },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "done-resume-2",
+    );
+
+    const oldTs = Date.now() - 25 * 3600 * 1000;
+    server.db
+      .prepare(
+        "UPDATE task_runs SET started_at = ?, last_activity_at = ?, ended_at = ? WHERE id = ?",
+      )
+      .run(oldTs, oldTs, oldTs, run2Start.runId);
+
+    const { status: expiredChatStatus, body: expiredChatBody } = await apiJson<{
+      ok: boolean;
+      delivered: boolean;
+      queuedOffline: boolean;
+      runId: string | null;
+    }>(httpBase, cookie, `/api/tasks/${t2Body.task.id}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ messageMd: "Too old to resume", mode: "queue" }),
+    });
+    expect(expiredChatStatus).toBe(200);
+    expect(expiredChatBody).toMatchObject({
+      ok: true,
+      delivered: false,
+      queuedOffline: true,
+      runId: null,
+    });
+
+    // Create & complete Task 3 (<24h), then disconnect runner -> offline fallback preserved
+    const { body: t3Body } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Offline Runner Done Task",
+          taskType: "code",
+          assigneeMemberId: devId,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const run3Start = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === t3Body.task.id,
+    );
+    runnerWs.send({
+      type: "run.started",
+      runId: run3Start.runId,
+      pid: 9404,
+      externalSessionId: "ext-offline-sess",
+      ts: Date.now(),
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "done-resume-3",
+      runId: run3Start.runId,
+      taskToken: run3Start.taskToken,
+      toolName: "studio_complete_task",
+      args: { summaryMd: "Done before sleep" },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "done-resume-3",
+    );
+
+    await runnerWs.close();
+    await new Promise((r) => setTimeout(r, 30));
+
+    const { status: offlineChatStatus, body: offlineChatBody } = await apiJson<{
+      ok: boolean;
+      delivered: boolean;
+      queuedOffline: boolean;
+      runId: string | null;
+    }>(httpBase, cookie, `/api/tasks/${t3Body.task.id}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ messageMd: "Runner offline now", mode: "interrupt" }),
+    });
+    expect(offlineChatStatus).toBe(200);
+    expect(offlineChatBody).toMatchObject({
+      ok: true,
+      delivered: false,
+      queuedOffline: true,
+      runId: null,
+    });
+  });
+
+  it("serves static PWA & SPA fallback securely, enforces /api|/sandbox boundaries, blocks traversal, and allows >20 multipart files", async () => {
+    const parentTemp = createTempDir();
+    const webDistDir = path.join(parentTemp, "dist");
+    fs.mkdirSync(path.join(webDistDir, "assets"), { recursive: true });
+    const indexHtml = "<!doctype html><html><body><h1>GameStudio PWA</h1></body></html>";
+    fs.writeFileSync(path.join(webDistDir, "index.html"), indexHtml, "utf8");
+    fs.writeFileSync(path.join(webDistDir, "sw.js"), "self.addEventListener('fetch',()=>{});", "utf8");
+    fs.writeFileSync(
+      path.join(webDistDir, "manifest.webmanifest"),
+      '{"name":"GameStudio"}',
+      "utf8",
+    );
+    fs.writeFileSync(path.join(webDistDir, "icon.svg"), "<svg></svg>", "utf8");
+    fs.writeFileSync(
+      path.join(webDistDir, "assets", "app.js"),
+      "console.log('pwa');",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(webDistDir, "assets", "app.css"),
+      "body{margin:0;}",
+      "utf8",
+    );
+    fs.writeFileSync(path.join(parentTemp, "secret.txt"), "TOP_SECRET_LEAK", "utf8");
+
+    const { config, httpBase, wsBase } = await startTestServer({
+      STUDIO_WEB_DIST_DIR: webDistDir,
+    });
+    expect(config.webDistDir).toBe(path.resolve(webDistDir));
+
+    // Root & HEAD
+    const rootRes = await fetch(`${httpBase}/`);
+    expect(rootRes.status).toBe(200);
+    expect(rootRes.headers.get("content-type")).toContain("text/html");
+    expect(rootRes.headers.get("cache-control")).toBe("no-cache");
+    expect(rootRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(rootRes.headers.get("set-cookie")).toBeNull();
+    expect(await rootRes.text()).toBe(indexHtml);
+
+    const headRootRes = await fetch(`${httpBase}/`, { method: "HEAD" });
+    expect(headRootRes.status).toBe(200);
+    expect(headRootRes.headers.get("content-type")).toContain("text/html");
+    expect(headRootRes.headers.get("content-length")).toBe(
+      String(Buffer.byteLength(indexHtml)),
+    );
+    expect(headRootRes.headers.get("set-cookie")).toBeNull();
+
+    // Immutable assets
+    const jsRes = await fetch(`${httpBase}/assets/app.js`);
+    expect(jsRes.status).toBe(200);
+    expect(jsRes.headers.get("content-type")).toContain("javascript");
+    expect(jsRes.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(jsRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(jsRes.headers.get("set-cookie")).toBeNull();
+    expect(await jsRes.text()).toBe("console.log('pwa');");
+
+    const cssRes = await fetch(`${httpBase}/assets/app.css`);
+    expect(cssRes.status).toBe(200);
+    expect(cssRes.headers.get("content-type")).toContain("text/css");
+    expect(cssRes.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(await cssRes.text()).toBe("body{margin:0;}");
+
+    const swRes = await fetch(`${httpBase}/sw.js`);
+    expect(swRes.status).toBe(200);
+    expect(swRes.headers.get("cache-control")).toBe("no-cache");
+    expect(swRes.headers.get("set-cookie")).toBeNull();
+    await swRes.text();
+
+    const manifestRes = await fetch(`${httpBase}/manifest.webmanifest`);
+    expect(manifestRes.status).toBe(200);
+    expect(manifestRes.headers.get("content-type")).toContain("application/manifest+json");
+    expect(manifestRes.headers.get("cache-control")).toBe("no-cache");
+    await manifestRes.text();
+
+    const svgRes = await fetch(`${httpBase}/icon.svg`);
+    expect(svgRes.status).toBe(200);
+    expect(svgRes.headers.get("content-type")).toContain("image/svg+xml");
+    await svgRes.text();
+
+    // Client SPA fallback (GET & HEAD)
+    const spaRes = await fetch(`${httpBase}/board`);
+    expect(spaRes.status).toBe(200);
+    expect(spaRes.headers.get("content-type")).toContain("text/html");
+    expect(spaRes.headers.get("cache-control")).toBe("no-cache");
+    expect(spaRes.headers.get("set-cookie")).toBeNull();
+    expect(await spaRes.text()).toBe(indexHtml);
+
+    const headSpaRes = await fetch(`${httpBase}/board`, { method: "HEAD" });
+    expect(headSpaRes.status).toBe(200);
+    expect(headSpaRes.headers.get("content-type")).toContain("text/html");
+    expect(headSpaRes.headers.get("set-cookie")).toBeNull();
+
+    // Missing /assets/* returns 404 (not index.html)
+    const missingAssetRes = await fetch(`${httpBase}/assets/does-not-exist.js`);
+    expect(missingAssetRes.status).toBe(404);
+    await missingAssetRes.text();
+
+    // Unknown /api/* returns JSON 404 (NEVER index.html)
+    const apiMissingRes = await fetch(`${httpBase}/api/missing`);
+    expect(apiMissingRes.status).toBe(404);
+    expect(apiMissingRes.headers.get("content-type")).toContain("application/json");
+    expect(await apiMissingRes.json()).toMatchObject({
+      error: { code: "NOT_FOUND" },
+    });
+
+    const wsUnknownRes = await fetch(`${httpBase}/ws/unknown`);
+    expect(wsUnknownRes.status).toBe(404);
+    expect(wsUnknownRes.headers.get("content-type")).toContain("application/json");
+    await wsUnknownRes.text();
+
+    const sandboxUnknownRes = await fetch(`${httpBase}/sandbox/unknown`);
+    expect(sandboxUnknownRes.status).toBe(404);
+    expect(sandboxUnknownRes.headers.get("content-type")).toContain("application/json");
+    expect(sandboxUnknownRes.headers.get("set-cookie")).toBeNull();
+    await sandboxUnknownRes.text();
+
+    const postBoardRes = await fetch(`${httpBase}/board`, { method: "POST" });
+    expect(postBoardRes.status).toBe(404);
+    expect(postBoardRes.headers.get("content-type")).toContain("application/json");
+    await postBoardRes.text();
+
+    // Path traversal blocked (both fetch encoded slashes & raw unnormalized http.request paths)
+    for (const evilPath of [
+      "/..%2fsecret.txt",
+      "/assets/..%2f..%2fsecret.txt",
+      "/%5csecret.txt",
+    ]) {
+      const travRes = await fetch(`${httpBase}${evilPath}`);
+      expect([400, 404]).toContain(travRes.status);
+      expect(travRes.headers.get("set-cookie")).toBeNull();
+      const bodyText = await travRes.text();
+      expect(bodyText).not.toContain("TOP_SECRET_LEAK");
+      expect(bodyText).not.toContain("GameStudio PWA");
+    }
+
+    const baseUrlObj = new URL(httpBase);
+    const sendRawPath = (rawPath: string) =>
+      new Promise<{ status: number; setCookie: string | string[] | undefined; body: string }>(
+        (resolve, reject) => {
+          const req = http.request(
+            {
+              host: baseUrlObj.hostname,
+              port: Number(baseUrlObj.port),
+              method: "GET",
+              path: rawPath,
+            },
+            (res) => {
+              const chunks: Buffer[] = [];
+              res.on("data", (c: Buffer) => chunks.push(c));
+              res.on("end", () =>
+                resolve({
+                  status: res.statusCode ?? 0,
+                  setCookie: res.headers["set-cookie"],
+                  body: Buffer.concat(chunks).toString("utf8"),
+                }),
+              );
+            },
+          );
+          req.on("error", reject);
+          req.end();
+        },
+      );
+
+    for (const rawEvilPath of [
+      "/%2e%2e/secret.txt",
+      "/assets/%2e%2e/%2e%2e/secret.txt",
+      "/../secret.txt",
+      "/assets/../../secret.txt",
+    ]) {
+      const rawTrav = await sendRawPath(rawEvilPath);
+      expect(rawTrav.status).toBe(400);
+      expect(rawTrav.setCookie).toBeUndefined();
+      expect(rawTrav.body).not.toContain("TOP_SECRET_LEAK");
+      expect(rawTrav.body).not.toContain("GameStudio PWA");
+    }
+
+    // Multipart upload >20 files (25 files) + /sandbox/artifacts/:id/* strict CSP still enforced
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "pwa-bundle-proj",
+          name: "PWA Bundle Project",
+          engineType: "web",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+    const { body: memberBody } = await apiJson<{ member: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/members",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "agent",
+          displayName: "Bundle Uploader",
+          roleProfileId: devRole.id,
+        }),
+      },
+    );
+    await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+      method: "PUT",
+      body: JSON.stringify({ memberId: memberBody.member.id, enabled: true }),
+    });
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "PwaRunner" }) },
+    );
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    runnerWs.send({
+      type: "runner.register",
+      name: "PwaRunner",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 2,
+      bindings: [{ projectId, localPath: "/tmp/pwa-bundle", accessible: true }],
+    });
+
+    const { body: taskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Upload 25-file bundle",
+          taskType: "code",
+          assigneeMemberId: memberBody.member.id,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const runStart = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === taskBody.task.id,
+    );
+
+    const bundleForm = new FormData();
+    bundleForm.append("kind", "html_bundle");
+    bundleForm.append("name", "large-bundle");
+    bundleForm.append("entryFile", "index.html");
+    bundleForm.append(
+      "file",
+      new Blob(["<!doctype html><html><body>Bundle 25</body></html>"], {
+        type: "text/html",
+      }),
+      "index.html",
+    );
+    for (let i = 1; i <= 24; i++) {
+      bundleForm.append(
+        "file",
+        new Blob([`export const chunk${i} = ${i};`], {
+          type: "application/javascript",
+        }),
+        `assets/chunk-${i}.js`,
+      );
+    }
+
+    const bundleRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokBody.plainToken}`,
+        "x-task-token": runStart.taskToken,
+      },
+      body: bundleForm,
+    });
+    expect(bundleRes.status).toBe(201);
+    const bundleArt = (await bundleRes.json()) as { artifact: { id: string } };
+
+    const sandboxRes = await fetch(
+      `${httpBase}/sandbox/artifacts/${bundleArt.artifact.id}/index.html`,
+      { headers: { cookie } },
+    );
+    expect(sandboxRes.status).toBe(200);
+    expect(sandboxRes.headers.get("content-security-policy")).toBe(
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'",
+    );
+    expect(sandboxRes.headers.get("set-cookie")).toBeNull();
+    expect(await sandboxRes.text()).toContain("Bundle 25");
+
+    // Default loadServerConfig without STUDIO_WEB_DIST_DIR yields null when apps/web/dist/index.html is absent
+    const probed = loadServerConfig({});
+    expect(
+      probed.webDistDir === null ||
+        fs.existsSync(path.join(probed.webDistDir, "index.html")),
+    ).toBe(true);
   });
 });

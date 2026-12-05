@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /** 服务端运行配置与核心阈值常量 */
 export interface ServerConfig {
@@ -21,6 +23,7 @@ export interface ServerConfig {
   transcriptFlushIntervalMs: number;
   backupKeepCount: number;
   maxArtifactUploadBytes?: number;
+  webDistDir: string | null;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -29,6 +32,28 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
   }
   const parsed = Number.parseInt(raw, 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function resolveWebDistDir(env: NodeJS.ProcessEnv): string | null {
+  const explicitDir = env.STUDIO_WEB_DIST_DIR?.trim();
+  if (explicitDir) {
+    return path.resolve(explicitDir);
+  }
+
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(currentDir, "../../web/dist"),
+    path.resolve(currentDir, "../../../apps/web/dist"),
+  ];
+
+  for (const candidate of candidates) {
+    const indexHtml = path.join(candidate, "index.html");
+    if (fs.existsSync(indexHtml) && fs.statSync(indexHtml).isFile()) {
+      return candidate;
+    }
+  }
+
+  return null;
 }
 
 /** 从环境变量解析 Server 配置并填充生产级默认值 */
@@ -61,5 +86,6 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
       env.STUDIO_MAX_ARTIFACT_UPLOAD_BYTES,
       256 * 1024 * 1024,
     ),
+    webDistDir: resolveWebDistDir(env),
   };
 }
