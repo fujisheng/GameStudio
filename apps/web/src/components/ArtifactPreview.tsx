@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import {
   Download,
   ExternalLink,
@@ -17,12 +17,21 @@ import { formatBytes } from "../lib/format";
 
 interface ArtifactPreviewProps {
   artifact: ArtifactRecord;
+  gateId?: string;
   onOpenFullscreenHtml?: (artifact: ArtifactRecord) => void;
+  onRegisterIframe?: (
+    gateId: string,
+    artifactId: string,
+    variant: "inline" | "modal",
+    el: HTMLIFrameElement | null,
+  ) => void;
 }
 
 export function ArtifactPreview({
   artifact,
+  gateId,
   onOpenFullscreenHtml,
+  onRegisterIframe,
 }: ArtifactPreviewProps) {
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [htmlModalOpen, setHtmlModalOpen] = useState(false);
@@ -43,6 +52,24 @@ export function ArtifactPreview({
     /^https?:\/\//i.test(artifact.metadata.url)
       ? artifact.metadata.url
       : null;
+
+  const inlineIframeRef = useCallback(
+    (el: HTMLIFrameElement | null) => {
+      if (gateId && onRegisterIframe) {
+        onRegisterIframe(gateId, artifact.id, "inline", el);
+      }
+    },
+    [gateId, artifact.id, onRegisterIframe],
+  );
+
+  const modalIframeRef = useCallback(
+    (el: HTMLIFrameElement | null) => {
+      if (gateId && onRegisterIframe) {
+        onRegisterIframe(gateId, artifact.id, "modal", el);
+      }
+    },
+    [gateId, artifact.id, onRegisterIframe],
+  );
 
   const toggleRawText = async () => {
     if (rawTextOpen) {
@@ -93,7 +120,11 @@ export function ArtifactPreview({
         <div className="space-y-2">
           <div className="overflow-hidden rounded-lg border border-slate-800 bg-slate-900">
             <img
-              src={artifactThumbnailUrl(artifact.id)}
+              src={
+                artifact.thumbnailReady !== false
+                  ? artifactThumbnailUrl(artifact.id)
+                  : artifactRawUrl(artifact.id)
+              }
               alt={artifact.name}
               loading="lazy"
               className="max-h-56 w-full object-contain bg-slate-950"
@@ -147,6 +178,7 @@ export function ArtifactPreview({
         <div className="space-y-2">
           {/* CRITICAL: never grant allow-same-origin to sandboxed HTML bundles */}
           <iframe
+            ref={inlineIframeRef}
             title={`沙箱预览: ${artifact.name}`}
             src={artifactSandboxUrl(artifact.id)}
             sandbox="allow-scripts allow-forms"
@@ -248,6 +280,7 @@ export function ArtifactPreview({
           </div>
           <div className="mt-3 flex-1 min-h-0">
             <iframe
+              ref={modalIframeRef}
               title={`全屏沙箱: ${artifact.name}`}
               src={artifactSandboxUrl(artifact.id)}
               sandbox="allow-scripts allow-forms"

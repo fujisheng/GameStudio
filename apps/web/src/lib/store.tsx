@@ -79,6 +79,8 @@ interface StudioContextValue {
   activeInspectorTaskId: string | null;
   setActiveInspectorTaskId: (taskId: string | null) => void;
   taskDetailsVersion: number;
+  taskVersionById: Record<string, number>;
+  settledRunIds: Record<string, boolean>;
   loadingData: boolean;
   login: (password: string, username?: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -90,7 +92,7 @@ interface StudioContextValue {
   refreshCatalog: () => Promise<void>;
   openTaskChat: (taskId: string) => void;
   openTaskInspector: (taskId: string) => void;
-  clearTranscriptDeltas: (runId: string) => void;
+  clearTranscriptDeltas: (runId: string, upToSeq?: number) => void;
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
@@ -134,12 +136,58 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     string | null
   >(null);
   const [taskDetailsVersion, setTaskDetailsVersion] = useState(0);
+  const [taskVersionById, setTaskVersionById] = useState<Record<string, number>>(
+    {},
+  );
+  const [settledRunIds, setSettledRunIds] = useState<Record<string, boolean>>(
+    {},
+  );
   const [loadingData, setLoadingData] = useState(false);
 
   const wsClientRef = useRef<StudioWsClient | null>(null);
   const dagCacheKeysRef = useRef<Set<string>>(new Set());
+  const prevWsStatusRef = useRef<WsConnectionStatus>("disconnected");
+  const hasConnectedOnceRef = useRef(false);
+  const selectedChatTaskIdRef = useRef<string | null>(null);
+  const activeInspectorTaskIdRef = useRef<string | null>(null);
+  const chatsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatsInFlightRef = useRef<Promise<void> | null>(null);
+  const chatsDirtyRef = useRef(false);
+  const inboxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dagTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  selectedChatTaskIdRef.current = selectedChatTaskId;
+  activeInspectorTaskIdRef.current = activeInspectorTaskId;
+
+  const clearScheduledRefreshes = useCallback(() => {
+    if (chatsTimerRef.current) {
+      clearTimeout(chatsTimerRef.current);
+      chatsTimerRef.current = null;
+    }
+    chatsDirtyRef.current = false;
+    if (inboxTimerRef.current) {
+      clearTimeout(inboxTimerRef.current);
+      inboxTimerRef.current = null;
+    }
+    for (const timer of Object.values(dagTimersRef.current)) {
+      clearTimeout(timer);
+    }
+    dagTimersRef.current = {};
+  }, []);
+
+  const bumpTaskVersion = useCallback((taskId: string) => {
+    setTaskDetailsVersion((v) => v + 1);
+    setTaskVersionById((prev) => ({
+      ...prev,
+      [taskId]: (prev[taskId] ?? 0) + 1,
+    }));
+  }, []);
 
   const refreshInbox = useCallback(async () => {
+    if (inboxTimerRef.current) {
+      clearTimeout(inboxTimerRef.current);
+      inboxTimerRef.current = null;
+    }
     const data = await api.getInbox();
     setInbox(data);
   }, []);
@@ -147,6 +195,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const refreshProjectDag = useCallback(async (projectId: string) => {
     if (!projectId || projectId === "all") {
       return;
+    }
+    const pendingTimer = dagTimersRef.current[projectId];
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      delete dagTimersRef.current[projectId];
     }
     const data = await api.getProjectDag(projectId);
     dagCacheKeysRef.current.add(projectId);
@@ -157,9 +210,67 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshChats = useCallback(async () => {
-    const data = await api.listGlobalChats();
-    setChats(data.chats);
+    if (chatsTimerRef.current) {
+      clearTimeout(chatsTimerRef.current);
+      chatsTimerRef.current = null;
+    }
+    if (chatsInFlightRef.current) {
+      chatsDirtyRef.current = true;
+      return chatsInFlightRef.current;
+    }
+    const run = (async () => {
+      do {
+        chatsDirtyRef.current = false;
+        const data = await api.listGlobalChats();
+        setChats(data.chats);
+      } while (chatsDirtyRef.current);
+    })();
+    chatsInFlightRef.current = run;
+    try {
+      await run;
+    } finally {
+      if (chatsInFlightRef.current === run) {
+        chatsInFlightRef.current = null;
+      }
+    }
   }, []);
+
+  const scheduleRefreshChats = useCallback(() => {
+    if (chatsInFlightRef.current) {
+      chatsDirtyRef.current = true;
+      return;
+    }
+    if (chatsTimerRef.current) {
+      return;
+    }
+    chatsTimerRef.current = setTimeout(() => {
+      chatsTimerRef.current = null;
+      void refreshChats().catch(() => undefined);
+    }, 150);
+  }, [refreshChats]);
+
+  const scheduleRefreshInbox = useCallback(() => {
+    if (inboxTimerRef.current) {
+      return;
+    }
+    inboxTimerRef.current = setTimeout(() => {
+      inboxTimerRef.current = null;
+      void refreshInbox().catch(() => undefined);
+    }, 150);
+  }, [refreshInbox]);
+
+  const scheduleRefreshDag = useCallback(
+    (projectId: string) => {
+      if (!projectId || projectId === "all" || dagTimersRef.current[projectId]) {
+        return;
+      }
+      dagTimersRef.current[projectId] = setTimeout(() => {
+        delete dagTimersRef.current[projectId];
+        void refreshProjectDag(projectId).catch(() => undefined);
+      }, 150);
+    },
+    [refreshProjectDag],
+  );
 
   const refreshNodesAndLocks = useCallback(async () => {
     const [runnersRes, locksRes, tokensRes] = await Promise.all([
@@ -266,7 +377,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             return { ...prev, [ev.runId]: next };
           });
           if (ev.eventKind === "turn_done") {
-            setTaskDetailsVersion((v) => v + 1);
+            bumpTaskVersion(ev.taskId);
           }
           break;
         }
@@ -293,14 +404,32 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             );
             return { ...prev, [ev.projectId]: { ...dag, tasks: nextTasks } };
           });
-          setTaskDetailsVersion((v) => v + 1);
-          void refreshChats().catch(() => undefined);
+          bumpTaskVersion(ev.taskId);
+          scheduleRefreshChats();
           if (dagCacheKeysRef.current.has(ev.projectId)) {
-            void refreshProjectDag(ev.projectId).catch(() => undefined);
+            scheduleRefreshDag(ev.projectId);
           }
           break;
         }
         case "run.updated": {
+          setSettledRunIds((prev) => {
+            const isSettled =
+              ev.status === "succeeded" ||
+              ev.status === "failed" ||
+              ev.status === "cancelled" ||
+              ev.status === "lost" ||
+              ev.status === "waiting_input" ||
+              ev.status === "paused_gate" ||
+              ev.status === "waiting_reply";
+            if (isSettled) {
+              if (prev[ev.runId]) return prev;
+              return { ...prev, [ev.runId]: true };
+            }
+            if (!(ev.runId in prev)) return prev;
+            const copy = { ...prev };
+            delete copy[ev.runId];
+            return copy;
+          });
           setChats((prev) =>
             prev.map((c) =>
               c.latestRun && c.latestRun.id === ev.runId
@@ -317,16 +446,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
                 : c,
             ),
           );
-          setTaskDetailsVersion((v) => v + 1);
-          void refreshChats().catch(() => undefined);
+          bumpTaskVersion(ev.taskId);
+          scheduleRefreshChats();
           break;
         }
         case "blocker.updated":
         case "gate.updated": {
-          setTaskDetailsVersion((v) => v + 1);
-          void refreshInbox().catch(() => undefined);
+          bumpTaskVersion(ev.taskId);
+          scheduleRefreshInbox();
           if (dagCacheKeysRef.current.has(ev.projectId)) {
-            void refreshProjectDag(ev.projectId).catch(() => undefined);
+            scheduleRefreshDag(ev.projectId);
           }
           break;
         }
@@ -346,7 +475,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [refreshChats, refreshInbox, refreshProjectDag],
+    [
+      bumpTaskVersion,
+      scheduleRefreshChats,
+      scheduleRefreshDag,
+      scheduleRefreshInbox,
+    ],
   );
 
   useEffect(() => {
@@ -356,12 +490,46 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const unsubEvent = client.onEvent(handleWsEvent);
 
     return () => {
+      clearScheduledRefreshes();
       unsubStatus();
       unsubEvent();
       client.disconnect();
       wsClientRef.current = null;
     };
-  }, [handleWsEvent]);
+  }, [clearScheduledRefreshes, handleWsEvent]);
+
+  useEffect(() => {
+    const prevStatus = prevWsStatusRef.current;
+    prevWsStatusRef.current = wsStatus;
+
+    if (authStatus !== "authenticated") {
+      if (authStatus === "unauthenticated") {
+        hasConnectedOnceRef.current = false;
+      }
+      return;
+    }
+
+    if (wsStatus === "connected") {
+      if (
+        hasConnectedOnceRef.current &&
+        (prevStatus === "disconnected" || prevStatus === "connecting")
+      ) {
+        void refreshAll()
+          .then(() => {
+            const chatTid = selectedChatTaskIdRef.current;
+            const inspTid = activeInspectorTaskIdRef.current;
+            if (chatTid) {
+              bumpTaskVersion(chatTid);
+            }
+            if (inspTid && inspTid !== chatTid) {
+              bumpTaskVersion(inspTid);
+            }
+          })
+          .catch(() => undefined);
+      }
+      hasConnectedOnceRef.current = true;
+    }
+  }, [wsStatus, authStatus, refreshAll, bumpTaskVersion]);
 
   useEffect(() => {
     let active = true;
@@ -398,6 +566,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await api.logout().catch(() => undefined);
+    clearScheduledRefreshes();
+    hasConnectedOnceRef.current = false;
     wsClientRef.current?.disconnect();
     setUser(null);
     setProducerMemberId(null);
@@ -414,9 +584,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setRoles([]);
     setMembers([]);
     setTranscriptDeltasByRun({});
+    setTaskVersionById({});
+    setSettledRunIds({});
     setSelectedChatTaskId(null);
     setActiveInspectorTaskId(null);
-  }, []);
+  }, [clearScheduledRefreshes]);
 
   const navigateGovernance = useCallback((section: GovernanceSection) => {
     setGovernanceSection(section);
@@ -432,14 +604,31 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setActiveInspectorTaskId(taskId);
   }, []);
 
-  const clearTranscriptDeltas = useCallback((runId: string) => {
-    setTranscriptDeltasByRun((prev) => {
-      if (!(runId in prev)) return prev;
-      const copy = { ...prev };
-      delete copy[runId];
-      return copy;
-    });
-  }, []);
+  const clearTranscriptDeltas = useCallback(
+    (runId: string, upToSeq?: number) => {
+      setTranscriptDeltasByRun((prev) => {
+        const existing = prev[runId];
+        if (!existing) return prev;
+        if (upToSeq === undefined) {
+          const copy = { ...prev };
+          delete copy[runId];
+          return copy;
+        }
+        const remaining = existing.filter((entry) => entry.seq > upToSeq);
+        if (remaining.length === existing.length) {
+          return prev;
+        }
+        const copy = { ...prev };
+        if (remaining.length === 0) {
+          delete copy[runId];
+        } else {
+          copy[runId] = remaining;
+        }
+        return copy;
+      });
+    },
+    [],
+  );
 
   const value = useMemo<StudioContextValue>(
     () => ({
@@ -470,6 +659,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       activeInspectorTaskId,
       setActiveInspectorTaskId,
       taskDetailsVersion,
+      taskVersionById,
+      settledRunIds,
       loadingData,
       login,
       logout,
@@ -506,6 +697,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       selectedChatTaskId,
       activeInspectorTaskId,
       taskDetailsVersion,
+      taskVersionById,
+      settledRunIds,
       loadingData,
       login,
       logout,

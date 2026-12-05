@@ -334,6 +334,54 @@ describe("ConversationService: unified conversations, pagination & 4-tier studio
         400,
         "INVALID_CURSOR",
       );
+
+      // Backward tail pagination (direction='desc'): returns latest N items chronologically & paginates older
+      const m5 = ctx.conversationService.appendMessage({
+        conversationId: conv1.id,
+        senderKind: "agent",
+        msgType: "chat",
+        bodyMd: "msg 5",
+        createdAt: 4000,
+      });
+
+      const descPage1 = ctx.conversationService.listMessagesPaginated(
+        conv1.id,
+        undefined,
+        2,
+        "desc",
+      );
+      expect(descPage1.items.map((m) => m.id)).toEqual([m4.id, m5.id]);
+      expect(descPage1.nextCursor).toMatch(/^3000:\d+$/);
+
+      const descPage2 = ctx.conversationService.listMessagesPaginated(
+        conv1.id,
+        descPage1.nextCursor!,
+        2,
+        "desc",
+      );
+      expect(descPage2.items.map((m) => m.id)).toEqual([m2.id, m3.id]);
+      expect(descPage2.nextCursor).toMatch(/^1000:\d+$/);
+
+      const descPage3 = ctx.conversationService.listMessagesPaginated(
+        conv1.id,
+        descPage2.nextCursor!,
+        2,
+        "desc",
+      );
+      expect(descPage3.items.map((m) => m.id)).toEqual([m1.id]);
+      expect(descPage3.nextCursor).toBeNull();
+
+      expectSyncServiceError(
+        () =>
+          ctx.conversationService.listMessagesPaginated(
+            conv1.id,
+            "999999999:999999",
+            2,
+            "desc",
+          ),
+        400,
+        "INVALID_CURSOR",
+      );
     } finally {
       ctx.db.close();
     }

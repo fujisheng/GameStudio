@@ -1053,12 +1053,20 @@ export function NodesAndGovernanceView() {
                 ))}
               </select>
             )}
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
               <input
                 type="text"
                 value={skillDesc}
                 onChange={(e) => setSkillDesc(e.target.value)}
                 placeholder="Skill 说明"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+              />
+              <input
+                type="text"
+                aria-label="所需工具（逗号分隔）"
+                value={skillToolsRaw}
+                onChange={(e) => setSkillToolsRaw(e.target.value)}
+                placeholder="所需工具（逗号分隔）"
                 className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
               />
               <input

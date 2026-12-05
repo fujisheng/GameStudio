@@ -39,7 +39,7 @@ import {
 
 const DAY_MS = 24 * 3600 * 1000;
 
-interface GlobalChatCandidateRow {
+interface GlobalChatRow {
   task_id: string;
   task_rowid: number;
   project_id: string;
@@ -58,22 +58,24 @@ interface GlobalChatCandidateRow {
   project_priority: number;
   project_status: string;
   conversation_id: string | null;
-}
-
-interface ChatAssigneeRow {
-  id: string;
-  display_name: string;
-  role_slug: string;
-  default_agent_id: string;
-  agent_override_json: string;
-}
-
-interface ChatLastMessageRow {
-  id: string;
-  sender_kind: string;
-  msg_type: string;
-  body_md: string;
-  created_at: number;
+  assignee_display_name: string | null;
+  assignee_role_slug: string | null;
+  assignee_default_agent_id: string | null;
+  assignee_agent_override_json: string | null;
+  latest_run_id: string | null;
+  latest_run_status: string | null;
+  latest_run_kind: string | null;
+  latest_run_runner_id: string | null;
+  latest_run_agent_id: string | null;
+  latest_run_external_session_id: string | null;
+  latest_run_started_at: number | null;
+  latest_run_last_activity_at: number | null;
+  latest_run_ended_at: number | null;
+  last_msg_id: string | null;
+  last_msg_sender_kind: string | null;
+  last_msg_msg_type: string | null;
+  last_msg_body_md: string | null;
+  last_msg_created_at: number | null;
 }
 
 function listGlobalChats(ctx: AppContext, projectId?: string) {
@@ -86,139 +88,173 @@ function listGlobalChats(ctx: AppContext, projectId?: string) {
   }
 
   const sql = `
-    SELECT
-      t.id AS task_id,
-      t.rowid AS task_rowid,
-      t.project_id,
-      t.title AS task_title,
-      t.status AS task_status,
-      t.task_type,
-      t.priority AS task_priority,
-      t.progress_pct,
-      t.status_summary,
-      t.assignee_member_id,
-      t.active_run_id,
-      t.created_at AS task_created_at,
-      t.updated_at AS task_updated_at,
-      p.name AS project_name,
-      p.slug AS project_slug,
-      p.priority AS project_priority,
-      p.status AS project_status,
-      c.id AS conversation_id
-    FROM tasks t
-    INNER JOIN projects p ON p.id = t.project_id
-    LEFT JOIN conversations c ON c.task_id = t.id AND c.kind = 'task_session'
-    WHERE (
-      c.id IS NOT NULL
-      OR EXISTS (SELECT 1 FROM task_runs tr WHERE tr.task_id = t.id)
+    WITH candidate_tasks AS (
+      SELECT
+        t.id AS task_id,
+        t.rowid AS task_rowid,
+        t.project_id,
+        t.title AS task_title,
+        t.status AS task_status,
+        t.task_type,
+        t.priority AS task_priority,
+        t.progress_pct,
+        t.status_summary,
+        t.assignee_member_id,
+        t.active_run_id,
+        t.created_at AS task_created_at,
+        t.updated_at AS task_updated_at,
+        p.name AS project_name,
+        p.slug AS project_slug,
+        p.priority AS project_priority,
+        p.status AS project_status,
+        c.id AS conversation_id
+      FROM tasks t
+      INNER JOIN projects p ON p.id = t.project_id
+      LEFT JOIN conversations c ON c.task_id = t.id AND c.kind = 'task_session'
+      WHERE (
+        c.id IS NOT NULL
+        OR EXISTS (SELECT 1 FROM task_runs tr WHERE tr.task_id = t.id)
+      )
+      ${projectId !== undefined ? "AND t.project_id = ?" : ""}
+    ),
+    ranked_runs AS (
+      SELECT
+        tr.id,
+        tr.task_id,
+        tr.status,
+        tr.run_kind,
+        tr.runner_id,
+        tr.agent_id,
+        tr.external_session_id,
+        tr.started_at,
+        tr.last_activity_at,
+        tr.ended_at,
+        ROW_NUMBER() OVER (
+          PARTITION BY tr.task_id
+          ORDER BY (tr.id = COALESCE(ct.active_run_id, '')) DESC,
+                   tr.last_activity_at DESC,
+                   tr.started_at DESC,
+                   tr.rowid DESC
+        ) AS rn
+      FROM task_runs tr
+      INNER JOIN candidate_tasks ct ON ct.task_id = tr.task_id
+    ),
+    ranked_messages AS (
+      SELECT
+        msg.id,
+        msg.conversation_id,
+        msg.sender_kind,
+        msg.msg_type,
+        msg.body_md,
+        msg.created_at,
+        ROW_NUMBER() OVER (
+          PARTITION BY msg.conversation_id
+          ORDER BY msg.created_at DESC, msg.rowid DESC
+        ) AS rn
+      FROM messages msg
+      INNER JOIN candidate_tasks ct ON ct.conversation_id = msg.conversation_id
     )
-    ${projectId !== undefined ? "AND t.project_id = ?" : ""}
+    SELECT
+      ct.*,
+      m.display_name AS assignee_display_name,
+      rp.slug AS assignee_role_slug,
+      rp.default_agent_id AS assignee_default_agent_id,
+      m.agent_override_json AS assignee_agent_override_json,
+      lr.id AS latest_run_id,
+      lr.status AS latest_run_status,
+      lr.run_kind AS latest_run_kind,
+      lr.runner_id AS latest_run_runner_id,
+      lr.agent_id AS latest_run_agent_id,
+      lr.external_session_id AS latest_run_external_session_id,
+      lr.started_at AS latest_run_started_at,
+      lr.last_activity_at AS latest_run_last_activity_at,
+      lr.ended_at AS latest_run_ended_at,
+      lm.id AS last_msg_id,
+      lm.sender_kind AS last_msg_sender_kind,
+      lm.msg_type AS last_msg_msg_type,
+      lm.body_md AS last_msg_body_md,
+      lm.created_at AS last_msg_created_at
+    FROM candidate_tasks ct
+    LEFT JOIN members m ON m.id = ct.assignee_member_id
+    LEFT JOIN project_members pm ON pm.project_id = ct.project_id AND pm.member_id = m.id
+    LEFT JOIN role_profiles rp ON rp.id = COALESCE(pm.role_override_id, m.role_profile_id)
+    LEFT JOIN ranked_runs lr ON lr.task_id = ct.task_id AND lr.rn = 1
+    LEFT JOIN ranked_messages lm ON lm.conversation_id = ct.conversation_id AND lm.rn = 1
   `;
 
-  const candidateRows = (
+  const rows = (
     projectId !== undefined
       ? ctx.db.prepare(sql).all(projectId)
       : ctx.db.prepare(sql).all()
-  ) as GlobalChatCandidateRow[];
+  ) as GlobalChatRow[];
 
-  const assigneeStmt = ctx.db.prepare(
-    `SELECT m.id, m.display_name, rp.slug AS role_slug,
-            rp.default_agent_id, m.agent_override_json
-     FROM members m
-     LEFT JOIN project_members pm ON pm.project_id = ? AND pm.member_id = m.id
-     INNER JOIN role_profiles rp ON rp.id = COALESCE(pm.role_override_id, m.role_profile_id)
-     WHERE m.id = ?
-     LIMIT 1`,
-  );
-
-  const latestRunStmt = ctx.db.prepare(
-    `SELECT *
-     FROM task_runs
-     WHERE task_id = ?
-     ORDER BY (id = ?) DESC, last_activity_at DESC, started_at DESC, rowid DESC
-     LIMIT 1`,
-  );
-
-  const lastMessageStmt = ctx.db.prepare(
-    `SELECT id, sender_kind, msg_type, body_md, created_at
-     FROM messages
-     WHERE conversation_id = ?
-     ORDER BY created_at DESC, rowid DESC
-     LIMIT 1`,
-  );
-
-  const itemsWithActivity = candidateRows.map((row) => {
-    const conversationId =
-      row.conversation_id ??
-      ctx.conversationService.getOrCreateConversation(
-        row.project_id,
-        row.task_id,
-        "task_session",
-      ).id;
-
+  const itemsWithActivity = rows.map((row) => {
     let assignee: {
       id: string;
       displayName: string;
       roleSlug: string;
       agentId: string;
     } | null = null;
-    if (row.assignee_member_id) {
-      const assigneeRow = assigneeStmt.get(
-        row.project_id,
-        row.assignee_member_id,
-      ) as ChatAssigneeRow | undefined;
-      if (assigneeRow) {
-        const override = parseJson<{ agentId?: string }>(
-          assigneeRow.agent_override_json,
-          {},
-        );
-        assignee = {
-          id: assigneeRow.id,
-          displayName: assigneeRow.display_name,
-          roleSlug: assigneeRow.role_slug,
-          agentId:
-            typeof override.agentId === "string" && override.agentId.trim()
-              ? override.agentId.trim()
-              : assigneeRow.default_agent_id,
-        };
-      }
+    if (
+      row.assignee_member_id &&
+      row.assignee_display_name !== null &&
+      row.assignee_role_slug !== null &&
+      row.assignee_default_agent_id !== null
+    ) {
+      const override = parseJson<{ agentId?: string }>(
+        row.assignee_agent_override_json ?? "{}",
+        {},
+      );
+      assignee = {
+        id: row.assignee_member_id,
+        displayName: row.assignee_display_name,
+        roleSlug: row.assignee_role_slug,
+        agentId:
+          typeof override.agentId === "string" && override.agentId.trim()
+            ? override.agentId.trim()
+            : row.assignee_default_agent_id,
+      };
     }
 
-    const latestRunRow = latestRunStmt.get(
-      row.task_id,
-      row.active_run_id ?? "",
-    ) as TaskRunRow | undefined;
-    const latestRun = latestRunRow
-      ? {
-          id: latestRunRow.id,
-          status: RunStatusSchema.parse(latestRunRow.status),
-          runKind: RunKindSchema.parse(latestRunRow.run_kind),
-          runnerId: latestRunRow.runner_id,
-          agentId: latestRunRow.agent_id,
-          externalSessionId: latestRunRow.external_session_id,
-          startedAt: latestRunRow.started_at,
-          endedAt: latestRunRow.ended_at,
-        }
-      : null;
+    const latestRun =
+      row.latest_run_id !== null &&
+      row.latest_run_status !== null &&
+      row.latest_run_kind !== null &&
+      row.latest_run_runner_id !== null &&
+      row.latest_run_agent_id !== null &&
+      row.latest_run_started_at !== null
+        ? {
+            id: row.latest_run_id,
+            status: RunStatusSchema.parse(row.latest_run_status),
+            runKind: RunKindSchema.parse(row.latest_run_kind),
+            runnerId: row.latest_run_runner_id,
+            agentId: row.latest_run_agent_id,
+            externalSessionId: row.latest_run_external_session_id,
+            startedAt: row.latest_run_started_at,
+            endedAt: row.latest_run_ended_at,
+          }
+        : null;
 
-    const lastMessageRow = lastMessageStmt.get(conversationId) as
-      | ChatLastMessageRow
-      | undefined;
-    const lastMessage = lastMessageRow
-      ? {
-          id: lastMessageRow.id,
-          senderKind: SenderKindSchema.parse(lastMessageRow.sender_kind),
-          msgType: MessageTypeSchema.parse(lastMessageRow.msg_type),
-          bodyMd: lastMessageRow.body_md,
-          createdAt: lastMessageRow.created_at,
-        }
-      : null;
+    const lastMessage =
+      row.last_msg_id !== null &&
+      row.last_msg_sender_kind !== null &&
+      row.last_msg_msg_type !== null &&
+      row.last_msg_body_md !== null &&
+      row.last_msg_created_at !== null
+        ? {
+            id: row.last_msg_id,
+            senderKind: SenderKindSchema.parse(row.last_msg_sender_kind),
+            msgType: MessageTypeSchema.parse(row.last_msg_msg_type),
+            bodyMd: row.last_msg_body_md,
+            createdAt: row.last_msg_created_at,
+          }
+        : null;
 
     const activityTs = Math.max(
       lastMessage?.createdAt ?? 0,
-      latestRunRow?.last_activity_at ?? 0,
-      latestRunRow?.ended_at ?? 0,
-      latestRunRow?.started_at ?? 0,
+      row.latest_run_last_activity_at ?? 0,
+      row.latest_run_ended_at ?? 0,
+      row.latest_run_started_at ?? 0,
       row.task_updated_at,
       row.task_created_at,
     );
@@ -229,7 +265,7 @@ function listGlobalChats(ctx: AppContext, projectId?: string) {
       taskCreatedAt: row.task_created_at,
       taskRowId: row.task_rowid,
       item: {
-        conversationId,
+        conversationId: row.conversation_id,
         project: {
           id: row.project_id,
           name: row.project_name,
@@ -285,27 +321,54 @@ function tryDispatchRecentChatFollowUp(params: {
   const { ctx, task, senderMemberId, messageId, messageMd, mode, nowMs } =
     params;
 
-  if (task.status === "cancelled") {
+  if (task.status !== "done") {
     return { delivered: false, runId: null };
   }
 
-  // If a follow-up consultation run is already active/waiting on an online Runner, steer/wake it directly
+  const project = ctx.projectService.getProjectById(task.projectId);
+  if (!project || project.status !== "active") {
+    return { delivered: false, runId: null };
+  }
+
+  const targetMemberId = task.assigneeMemberId;
+  if (!targetMemberId) {
+    return { delivered: false, runId: null };
+  }
+
+  let effective;
+  try {
+    effective = ctx.memberService.resolveEffectiveMemberConfig(
+      task.projectId,
+      targetMemberId,
+    );
+  } catch (err) {
+    if (
+      err instanceof ServiceError &&
+      (err.code === "PROJECT_MEMBER_NOT_FOUND" ||
+        err.code === "MEMBER_NOT_FOUND")
+    ) {
+      return { delivered: false, runId: null };
+    }
+    throw err;
+  }
+
+  if (!effective.enabled || effective.kind === "human") {
+    return { delivered: false, runId: null };
+  }
+
+  // If a follow-up consultation run for the task assignee is already active on an online Runner, steer/wake it directly
   const activeConsultRow = ctx.db
     .prepare(
       `SELECT *
        FROM task_runs
        WHERE task_id = ?
          AND run_kind = 'consultation'
-         AND status IN ('starting', 'running', 'waiting_input')
-         AND (? IS NULL OR member_id = ?)
+         AND status IN ('starting', 'running')
+         AND member_id = ?
        ORDER BY last_activity_at DESC, started_at DESC, rowid DESC
        LIMIT 1`,
     )
-    .get(
-      task.id,
-      task.assigneeMemberId,
-      task.assigneeMemberId,
-    ) as TaskRunRow | undefined;
+    .get(task.id, targetMemberId) as TaskRunRow | undefined;
 
   if (
     activeConsultRow &&
@@ -351,34 +414,7 @@ function tryDispatchRecentChatFollowUp(params: {
     return { delivered: false, runId: null };
   }
 
-  const project = ctx.projectService.getProjectById(task.projectId);
-  if (!project) {
-    return { delivered: false, runId: null };
-  }
-
-  const targetMemberId = task.assigneeMemberId ?? recentRunRow.member_id;
-  let effective;
-  try {
-    effective = ctx.memberService.resolveEffectiveMemberConfig(
-      task.projectId,
-      targetMemberId,
-    );
-  } catch (err) {
-    if (
-      err instanceof ServiceError &&
-      (err.code === "PROJECT_MEMBER_NOT_FOUND" ||
-        err.code === "MEMBER_NOT_FOUND")
-    ) {
-      return { delivered: false, runId: null };
-    }
-    throw err;
-  }
-
-  if (
-    !effective.enabled ||
-    effective.kind === "human" ||
-    effective.agentId !== recentRunRow.agent_id
-  ) {
+  if (effective.agentId !== recentRunRow.agent_id) {
     return { delivered: false, runId: null };
   }
 
@@ -562,6 +598,8 @@ const ChatBodySchema = z.object({
   mode: RunMessageModeSchema.default("queue"),
   memberId: z.string().min(1).optional(),
 });
+
+const MessageDirectionQuerySchema = z.enum(["asc", "desc"]);
 
 const ForceReleaseLockBodySchema = z
   .object({
@@ -798,6 +836,7 @@ export async function registerTaskRoutes(
       kind?: string;
       cursor?: string;
       limit?: string;
+      direction?: string;
     };
     const task = ctx.taskService.requireTaskById(id);
     const kind = query.kind
@@ -807,6 +846,14 @@ export async function registerTaskRoutes(
           "INVALID_CONVERSATION_KIND",
         )
       : "task_session";
+    const direction =
+      typeof query.direction === "string" && query.direction.trim()
+        ? validateInput(
+            MessageDirectionQuerySchema,
+            query.direction.trim(),
+            "INVALID_DIRECTION",
+          )
+        : "asc";
     const limit = query.limit ? Number.parseInt(query.limit, 10) : 50;
     const cursor =
       typeof query.cursor === "string" && query.cursor.trim()
@@ -822,6 +869,7 @@ export async function registerTaskRoutes(
       conversation.id,
       cursor,
       Number.isFinite(limit) ? limit : 50,
+      direction,
     );
 
     return {
@@ -835,6 +883,14 @@ export async function registerTaskRoutes(
     const { id } = req.params as { id: string };
     const body = validateInput(ChatBodySchema, req.body, "INVALID_CHAT_INPUT");
     const task = ctx.taskService.requireTaskById(id);
+    if (task.status === "cancelled") {
+      throw new ServiceError(
+        `Task '${task.id}' is cancelled and cannot accept chat messages`,
+        409,
+        "INVALID_TASK_STATE",
+      );
+    }
+
     const senderMemberId = body.memberId ?? ctx.producerMemberId;
     const nowMs = Date.now();
 
@@ -858,19 +914,54 @@ export async function registerTaskRoutes(
       ? ctx.taskService.getRunById(task.activeRunId)
       : null;
 
-    if (!activeRun || TERMINAL_RUN_STATUSES.has(activeRun.status)) {
-      if (task.status === "ready" || task.status === "changes_requested") {
-        ctx.wsHub.dispatchReadyRuns();
-        return {
-          ok: true,
-          delivered: false,
-          queuedOffline: true,
-          mode: body.mode,
-          runId: null,
-          message: createdMsg,
-        };
-      }
+    const canDeliverToActiveExecutionRun =
+      activeRun !== null &&
+      activeRun.runKind === "execution" &&
+      task.status === "in_progress" &&
+      (activeRun.status === "starting" ||
+        activeRun.status === "running" ||
+        activeRun.status === "waiting_input");
 
+    if (canDeliverToActiveExecutionRun) {
+      const { delivered } = ctx.wsHub.deliverWakeupMessage({
+        runnerId: activeRun.runnerId,
+        runId: activeRun.id,
+        mode: body.mode,
+        messageMd: body.messageMd,
+        messageId: createdMsg.id,
+        payload: {
+          kind: "human_chat",
+          mode: body.mode,
+          senderMemberId,
+        },
+      });
+
+      return {
+        ok: true,
+        delivered,
+        queuedOffline: !delivered,
+        mode: body.mode,
+        runId: activeRun.id,
+        message: createdMsg,
+      };
+    }
+
+    if (
+      (task.status === "ready" || task.status === "changes_requested") &&
+      (!activeRun || TERMINAL_RUN_STATUSES.has(activeRun.status))
+    ) {
+      ctx.wsHub.dispatchReadyRuns();
+      return {
+        ok: true,
+        delivered: false,
+        queuedOffline: true,
+        mode: body.mode,
+        runId: null,
+        message: createdMsg,
+      };
+    }
+
+    if (task.status === "done") {
       const followUp = tryDispatchRecentChatFollowUp({
         ctx,
         task,
@@ -891,25 +982,12 @@ export async function registerTaskRoutes(
       };
     }
 
-    const { delivered } = ctx.wsHub.deliverWakeupMessage({
-      runnerId: activeRun.runnerId,
-      runId: activeRun.id,
-      mode: body.mode,
-      messageMd: body.messageMd,
-      messageId: createdMsg.id,
-      payload: {
-        kind: "human_chat",
-        mode: body.mode,
-        senderMemberId,
-      },
-    });
-
     return {
       ok: true,
-      delivered,
-      queuedOffline: !delivered,
+      delivered: false,
+      queuedOffline: true,
       mode: body.mode,
-      runId: activeRun.id,
+      runId: null,
       message: createdMsg,
     };
   });

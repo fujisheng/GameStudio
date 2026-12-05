@@ -89,7 +89,7 @@ export interface TaskDetailResponse {
 }
 
 export interface GlobalChatItem {
-  conversationId: string;
+  conversationId: string | null;
   project: {
     id: string;
     name: string;
@@ -595,13 +595,19 @@ export const api = {
 
   listTaskMessages(
     taskId: string,
-    opts?: { kind?: ConversationKind; cursor?: string; limit?: number },
+    opts?: {
+      kind?: ConversationKind;
+      cursor?: string;
+      limit?: number;
+      direction?: "asc" | "desc";
+    },
   ) {
     return requestJson<TaskMessagesResponse>(
       `/api/tasks/${encodeURIComponent(taskId)}/messages${buildQuery({
         kind: opts?.kind,
         cursor: opts?.cursor,
         limit: opts?.limit,
+        direction: opts?.direction,
       })}`,
     );
   },

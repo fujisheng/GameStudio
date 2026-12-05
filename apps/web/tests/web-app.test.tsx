@@ -91,13 +91,18 @@ interface MockBackendState {
       createdAt: number;
     }>
   >;
+  structuredMessagesByTask?: Record<
+    string,
+    MockBackendState["messagesByTask"][string]
+  >;
+  failNextReply?: boolean;
   runners: Runner[];
   locks: ResourceLock[];
   runnerTokens: RunnerTokenInfo[];
   skills: Skill[];
   roles: RoleProfile[];
   members: Member[];
-  calls: Array<{ method: string; path: string; body?: unknown }>;
+  calls: Array<{ method: string; path: string; search: string; body?: unknown }>;
 }
 
 function createMockState(authenticated = true): MockBackendState {
@@ -514,7 +519,7 @@ function installFetchMock(state: MockBackendState) {
         typeof init?.body === "string" ? init.body : undefined;
       const body = bodyText ? JSON.parse(bodyText) : undefined;
 
-      state.calls.push({ method, path: url.pathname, body });
+      state.calls.push({ method, path: url.pathname, search: url.search, body });
 
       if (method === "GET" && url.pathname === "/api/auth/me") {
         if (!state.authenticated) {
@@ -670,17 +675,123 @@ function installFetchMock(state: MockBackendState) {
         url.pathname.endsWith("/messages")
       ) {
         const tid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const kind =
+          url.searchParams.get("kind") === "structured_thread"
+            ? "structured_thread"
+            : "task_session";
+        const direction =
+          url.searchParams.get("direction") === "desc" ? "desc" : "asc";
+        const limit = Math.max(
+          1,
+          Number.parseInt(url.searchParams.get("limit") ?? "50", 10) || 50,
+        );
+        const cursor = url.searchParams.get("cursor");
+        const allItems =
+          kind === "structured_thread"
+            ? (state.structuredMessagesByTask?.[tid] ?? [])
+            : (state.messagesByTask[tid] ?? []);
+
+        let items = allItems;
+        let nextCursor: string | null = null;
+        if (direction === "desc") {
+          let endIdx = allItems.length;
+          if (cursor) {
+            const parts = cursor.split(":");
+            const parsedIdx = Number.parseInt(parts[1] ?? "", 10);
+            if (Number.isFinite(parsedIdx)) {
+              endIdx = Math.max(0, Math.min(allItems.length, parsedIdx));
+            }
+          }
+          const startIdx = Math.max(0, endIdx - limit);
+          items = allItems.slice(startIdx, endIdx);
+          nextCursor =
+            startIdx > 0 && items.length > 0
+              ? `${items[0]!.createdAt}:${startIdx}`
+              : null;
+        } else {
+          let startIdx = 0;
+          if (cursor) {
+            const idx = allItems.findIndex((m) => m.id === cursor);
+            if (idx >= 0) {
+              startIdx = idx + 1;
+            }
+          }
+          const endIdx = Math.min(allItems.length, startIdx + limit);
+          items = allItems.slice(startIdx, endIdx);
+          nextCursor =
+            endIdx < allItems.length && items.length > 0
+              ? items[items.length - 1]!.id
+              : null;
+        }
+
         return jsonResponse({
           conversation: {
-            id: `conv-${tid}`,
+            id: `conv-${tid}-${kind}`,
             projectId: "proj-frosttd",
             taskId: tid,
-            kind: "task_session",
+            kind,
             createdAt: 1_765_000_000_000,
           },
-          items: state.messagesByTask[tid] ?? [],
-          nextCursor: null,
+          items,
+          nextCursor,
         });
+      }
+
+      if (
+        method === "POST" &&
+        url.pathname.startsWith("/api/messages/") &&
+        url.pathname.endsWith("/reply")
+      ) {
+        if (state.failNextReply) {
+          state.failNextReply = false;
+          return jsonResponse(
+            { error: "REPLY_FAILED", message: "回复投递失败：模拟网络异常" },
+            500,
+          );
+        }
+        const msgId = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const input = body as { replyMd: string; memberId?: string };
+        let targetTid = "t-client";
+        let targetConvId = "conv-t-client-structured_thread";
+        let turnPairId: string | null = null;
+        let isStructured = false;
+        for (const [tid, list] of Object.entries(
+          state.structuredMessagesByTask ?? {},
+        )) {
+          const found = list.find((m) => m.id === msgId);
+          if (found) {
+            targetTid = tid;
+            targetConvId = found.conversationId;
+            turnPairId = found.turnPairId;
+            isStructured = true;
+            break;
+          }
+        }
+        const replyMessage = {
+          id: `reply-${Date.now()}-${Math.random()}`,
+          conversationId: targetConvId,
+          senderMemberId: input.memberId ?? state.producerMemberId,
+          senderKind: "human" as const,
+          msgType: "reply" as const,
+          bodyMd: input.replyMd,
+          payload: {},
+          sourceExternalId: null,
+          turnPairId,
+          replyToMessageId: msgId,
+          createdAt: Date.now(),
+        };
+        if (isStructured && state.structuredMessagesByTask) {
+          state.structuredMessagesByTask[targetTid] = [
+            ...(state.structuredMessagesByTask[targetTid] ?? []),
+            replyMessage,
+          ];
+        } else {
+          state.messagesByTask[targetTid] = [
+            ...(state.messagesByTask[targetTid] ?? []),
+            replyMessage,
+          ];
+        }
+        return jsonResponse({ replyMessage, wokeRunId: null });
       }
 
       if (
@@ -772,6 +883,37 @@ function installFetchMock(state: MockBackendState) {
         return jsonResponse({ skills: state.skills });
       }
 
+      if (method === "POST" && url.pathname === "/api/skills") {
+        const input = body as {
+          slug: string;
+          scope: Skill["scope"];
+          projectId?: string | null;
+          name: string;
+          description?: string;
+          contentMd: string;
+          requiredTools?: string[];
+          requiredLocks?: string[];
+        };
+        const created: Skill = {
+          id: `skill-${state.skills.length + 1}`,
+          slug: input.slug,
+          scope: input.scope,
+          projectId: input.projectId ?? null,
+          name: input.name,
+          description: input.description ?? "",
+          version: 1,
+          contentMd: input.contentMd,
+          bundlePath: null,
+          contentHash: `hash-${state.skills.length + 1}`,
+          requiredTools: input.requiredTools ?? [],
+          requiredLocks: input.requiredLocks ?? [],
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        state.skills.push(created);
+        return jsonResponse({ skill: created }, 201);
+      }
+
       if (method === "GET" && url.pathname === "/api/roles") {
         return jsonResponse({ roles: state.roles });
       }
@@ -854,10 +996,40 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(sandboxAttr).toContain("allow-forms");
     expect(sandboxAttr).not.toContain("allow-same-origin");
 
-    // Capture postMessage from sandboxed iframe and approve gate
+    // Reject untrusted origin & unknown event.source before accepting matching iframe contentWindow
+    const iframeEl = sandboxFrame as HTMLIFrameElement;
     act(() => {
       window.dispatchEvent(
         new MessageEvent("message", {
+          origin: "https://evil.example",
+          source: iframeEl.contentWindow,
+          data: {
+            type: "studio.gate.submit",
+            payload: { hacked: true },
+          },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "null",
+          source: window,
+          data: {
+            type: "studio.gate.submit",
+            payload: { spoofedSource: true },
+          },
+        }),
+      );
+    });
+    expect(
+      screen.queryByText(/已捕获沙箱交互回传数据/),
+    ).not.toBeInTheDocument();
+
+    // Capture postMessage from authenticated sandboxed iframe and approve gate
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "null",
+          source: iframeEl.contentWindow,
           data: {
             type: "studio.gate.submit",
             payload: { bboxes: [[12, 24, 128, 64]] },
@@ -1096,6 +1268,408 @@ describe("@gamestudio/web PWA & Workbench", () => {
       );
       expect(releaseCall?.body).toMatchObject({
         lockKey: "runner-mac:project:proj-frosttd:unity-editor",
+      });
+    });
+  });
+
+  it("6. InboxView attributes multi-gate postMessage strictly by iframe contentWindow and rejects mismatched gateId", async () => {
+    const state = createMockState(true);
+    const now = 1_765_000_000_000;
+    state.artifacts["art-html-2"] = {
+      id: "art-html-2",
+      projectId: "proj-frosttd",
+      taskId: "t-client",
+      runId: "run-1",
+      uploadedByMemberId: "member-dev",
+      kind: "html_bundle",
+      name: "gate2-review.html",
+      storageRelPath: "proj-frosttd/t-client/art-html-2/gate2-review.html",
+      entryFile: "index.html",
+      mimeType: "text/html",
+      sizeBytes: 4096,
+      metadata: {},
+      pinned: false,
+      createdAt: now,
+      thumbnailReady: false,
+    };
+    state.gates.push({
+      id: "gate-ui-2",
+      projectId: "proj-frosttd",
+      taskId: "t-client",
+      runId: "run-1",
+      gateType: "interactive_review",
+      onApprove: "resume_task",
+      title: "第二个沙箱审批闸门",
+      summaryMd: "验证多闸门并发提交归属",
+      reviewerMemberId: "member-producer",
+      artifactIds: ["art-html-2"],
+      interactiveSchema: null,
+      status: "pending",
+      responseComment: null,
+      responsePayload: null,
+      decidedAt: null,
+      createdAt: now + 1000,
+      projectName: "FrostTD",
+      projectSlug: "frost-td",
+      taskTitle: "T3 客户端战斗 HUD 联调",
+      taskPriority: "p0",
+      taskStatus: "in_review",
+    });
+
+    installFetchMock(state);
+    render(<App />);
+
+    const frame1 = (await screen.findByTitle(
+      "沙箱预览: bbox-review.html",
+    )) as HTMLIFrameElement;
+    const frame2 = (await screen.findByTitle(
+      "沙箱预览: gate2-review.html",
+    )) as HTMLIFrameElement;
+
+    // Cross-gate spoofing (frame1 claiming gate-ui-2) must be rejected
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "null",
+          source: frame1.contentWindow,
+          data: {
+            type: "studio.gate.submit",
+            gateId: "gate-ui-2",
+            payload: { spoofed: true },
+          },
+        }),
+      );
+    });
+    expect(
+      screen.queryByText(/已捕获沙箱交互回传数据/),
+    ).not.toBeInTheDocument();
+
+    // Legitimate submission from frame2 without explicit gateId must bind ONLY to gate-ui-2
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "null",
+          source: frame2.contentWindow,
+          data: {
+            type: "studio.gate.submit",
+            payload: { choice: "variant-b" },
+          },
+        }),
+      );
+    });
+
+    const gate1Card = screen.getByTestId("gate-card-gate-ui-1");
+    const gate2Card = screen.getByTestId("gate-card-gate-ui-2");
+    expect(
+      await within(gate2Card).findByText(/"choice":"variant-b"/),
+    ).toBeInTheDocument();
+    expect(
+      within(gate1Card).queryByText(/已捕获沙箱交互回传数据/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("7. TaskChatPanel loads latest tail with direction=desc, prepends older pages, preserves state across unrelated WS events, dedupes live deltas on turn_done, and switches to structured_thread with reply error handling", async () => {
+    const state = createMockState(true);
+    const baseTs = 1_765_000_000_000;
+    const sixtyMessages: MockBackendState["messagesByTask"][string] = [];
+    for (let i = 1; i <= 60; i++) {
+      if (i === 55) {
+        sixtyMessages.push({
+          id: `msg-${i}`,
+          conversationId: "conv-client",
+          senderMemberId: "member-dev",
+          senderKind: "agent",
+          msgType: "tool_event",
+          bodyMd: "TOOL_OUTPUT_EXPAND_PRESERVED_55",
+          payload: { eventKind: "tool_use", toolName: "unity_compile" },
+          sourceExternalId: null,
+          turnPairId: null,
+          replyToMessageId: null,
+          createdAt: baseTs + i * 1000,
+        });
+      } else {
+        sixtyMessages.push({
+          id: `msg-${i}`,
+          conversationId: "conv-client",
+          senderMemberId: "member-dev",
+          senderKind: "agent",
+          msgType: "chat",
+          bodyMd: `历史消息文本 #${i}`,
+          payload: {},
+          sourceExternalId: null,
+          turnPairId: null,
+          replyToMessageId: null,
+          createdAt: baseTs + i * 1000,
+        });
+      }
+    }
+    state.messagesByTask["t-client"] = sixtyMessages;
+    state.structuredMessagesByTask = {
+      "t-client": [
+        {
+          id: "q-struct-1",
+          conversationId: "conv-client-structured",
+          senderMemberId: "member-dev",
+          senderKind: "agent",
+          msgType: "question",
+          bodyMd: "跨成员协商提问：冰霜塔是否启用定点小数？",
+          payload: { targetMemberId: "member-producer" },
+          sourceExternalId: null,
+          turnPairId: "pair-1",
+          replyToMessageId: null,
+          createdAt: baseTs + 70_000,
+        },
+      ],
+    };
+    state.failNextReply = true;
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByTestId("mobile-tab-chats");
+    await user.click(screen.getByTestId("mobile-tab-chats"));
+
+    // Initial load uses direction=desc and renders newest message #60 immediately
+    expect(await screen.findByText("历史消息文本 #60")).toBeInTheDocument();
+    expect(screen.queryByText("历史消息文本 #1")).not.toBeInTheDocument();
+    const initialMsgCall = state.calls.find(
+      (c) =>
+        c.method === "GET" &&
+        c.path === "/api/tasks/t-client/messages" &&
+        c.search.includes("direction=desc"),
+    );
+    expect(initialMsgCall).toBeDefined();
+
+    // Expand tool #55 and send a chat message to set feedbackBanner
+    const tool55 = screen.getByTestId("tool-block-msg-55");
+    await user.click(within(tool55).getByRole("button"));
+    expect(
+      within(tool55).getByText(/TOOL_OUTPUT_EXPAND_PRESERVED_55/),
+    ).toBeInTheDocument();
+
+    const composer = screen.getByLabelText("发送指令给 Agent");
+    await user.type(composer, "请保留当前窗口状态");
+    await user.click(screen.getByRole("button", { name: "排队发送" }));
+    expect(
+      await screen.findByText("已排队发送给运行中的 Agent"),
+    ).toBeInTheDocument();
+
+    const msgFetchCountBeforeUnrelatedWs = state.calls.filter(
+      (c) => c.method === "GET" && c.path === "/api/tasks/t-client/messages",
+    ).length;
+
+    // Emit unrelated task WS event -> must NOT wipe expanded tool or feedbackBanner or refetch t-client messages
+    await waitFor(() => {
+      expect(MockWebSocket.instances.length).toBeGreaterThan(0);
+    });
+    act(() => {
+      MockWebSocket.instances[0]!.emitEvent({
+        type: "task.updated",
+        projectId: "proj-frosttd",
+        taskId: "t-unrelated-other",
+        status: "in_progress",
+        progressPct: 50,
+        ts: Date.now(),
+      });
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(
+      within(screen.getByTestId("tool-block-msg-55")).getByText(
+        /TOOL_OUTPUT_EXPAND_PRESERVED_55/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("已排队发送给运行中的 Agent"),
+    ).toBeInTheDocument();
+    expect(
+      state.calls.filter(
+        (c) => c.method === "GET" && c.path === "/api/tasks/t-client/messages",
+      ).length,
+    ).toBe(msgFetchCountBeforeUnrelatedWs);
+
+    // Load more twice -> reveals local #11..#30 then fetches & prepends #1..#10 chronologically
+    await user.click(screen.getByRole("button", { name: /加载更早消息/ }));
+    expect(await screen.findByText("历史消息文本 #11")).toBeInTheDocument();
+    expect(screen.queryByText("历史消息文本 #1")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /加载更早消息/ }));
+    const oldestEl = await screen.findByText("历史消息文本 #1");
+    const newerEl = screen.getByText("历史消息文本 #11");
+    expect(
+      Boolean(
+        oldestEl.compareDocumentPosition(newerEl) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    // Live delta + turn_done -> persisted tail reload clears live deltas without duplication
+    act(() => {
+      MockWebSocket.instances[0]!.emitEvent({
+        type: "transcript.delta",
+        projectId: "proj-frosttd",
+        taskId: "t-client",
+        runId: "run-1",
+        seq: 1,
+        eventKind: "assistant_delta",
+        text: "TURN_DEDUP_STREAM_TEXT",
+        ts: Date.now(),
+      });
+    });
+    expect(
+      await screen.findByText(/TURN_DEDUP_STREAM_TEXT/),
+    ).toBeInTheDocument();
+
+    state.messagesByTask["t-client"]!.push({
+      id: "msg-persisted-turn-1",
+      conversationId: "conv-client",
+      senderMemberId: "member-dev",
+      senderKind: "agent",
+      msgType: "chat",
+      bodyMd: "TURN_DEDUP_STREAM_TEXT",
+      payload: { runId: "run-1", eventKind: "assistant_delta", firstSeq: 1, lastSeq: 1 },
+      sourceExternalId: "transcript:run-1:turn:0:seg:0:assistant",
+      turnPairId: null,
+      replyToMessageId: null,
+      createdAt: baseTs + 80_000,
+    });
+    act(() => {
+      MockWebSocket.instances[0]!.emitEvent({
+        type: "transcript.delta",
+        projectId: "proj-frosttd",
+        taskId: "t-client",
+        runId: "run-1",
+        seq: 2,
+        eventKind: "turn_done",
+        ts: Date.now(),
+      });
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("live-transcript-stream"),
+      ).not.toBeInTheDocument();
+      expect(screen.getAllByText("TURN_DEDUP_STREAM_TEXT")).toHaveLength(1);
+    });
+
+    // Switch to structured_thread tab & test handleReplyQuestion error handling + retry
+    await user.click(
+      screen.getByRole("tab", { name: "跨成员协商 (structured_thread)" }),
+    );
+    expect(
+      await screen.findByText("跨成员协商提问：冰霜塔是否启用定点小数？"),
+    ).toBeInTheDocument();
+
+    const replyInput = screen.getByLabelText("回复提问-q-struct-1");
+    await user.type(replyInput, "启用 3500 bps 定点小数");
+    await user.click(screen.getByRole("button", { name: "回复" }));
+
+    expect(
+      await screen.findByRole("alert"),
+    ).toHaveTextContent("回复投递失败：模拟网络异常");
+    expect(replyInput).toHaveValue("启用 3500 bps 定点小数");
+
+    // Retry succeeds cleanly
+    await user.click(screen.getByRole("button", { name: "回复" }));
+    expect(
+      await screen.findByText("启用 3500 bps 定点小数"),
+    ).toBeInTheDocument();
+  });
+
+  it("8. NodesAndGovernanceView renders skill requiredTools input, ArtifactPreview falls back to raw when thumbnailReady=false, WS bursts coalesce /api/chats, and WS reconnect resynchronizes state", async () => {
+    const state = createMockState(true);
+    state.artifacts["art-img-1"] = {
+      ...state.artifacts["art-img-1"]!,
+      thumbnailReady: false,
+    };
+    installFetchMock(state);
+    const user = userEvent.setup();
+
+    render(<App />);
+
+    // ArtifactPreview falls back to raw URL when thumbnailReady is false
+    const img = await screen.findByAltText("frost-tower-ui.png");
+    expect(img).toHaveAttribute("src", "/api/artifacts/art-img-1/raw");
+
+    await waitFor(() => {
+      expect(MockWebSocket.instances.length).toBeGreaterThan(0);
+    });
+    const firstWs = MockWebSocket.instances[0]!;
+    await waitFor(() => {
+      expect(firstWs.readyState).toBe(1);
+    });
+
+    // Burst 5 task.updated events -> coalesced into a single GET /api/chats request
+    const chatsBeforeBurst = state.calls.filter(
+      (c) => c.method === "GET" && c.path === "/api/chats",
+    ).length;
+    act(() => {
+      for (let i = 0; i < 5; i++) {
+        firstWs.emitEvent({
+          type: "task.updated",
+          projectId: "proj-frosttd",
+          taskId: "t-client",
+          status: "in_progress",
+          progressPct: 60 + i,
+          ts: Date.now() + i,
+        });
+      }
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    const chatsAfterBurst = state.calls.filter(
+      (c) => c.method === "GET" && c.path === "/api/chats",
+    ).length;
+    expect(chatsAfterBurst - chatsBeforeBurst).toBe(1);
+
+    // WS disconnect & reconnect triggers refreshAll() resynchronization
+    const projectsCallsBeforeReconnect = state.calls.filter(
+      (c) => c.method === "GET" && c.path === "/api/projects",
+    ).length;
+    act(() => {
+      firstWs.close();
+    });
+    await waitFor(
+      () => {
+        expect(MockWebSocket.instances.length).toBeGreaterThan(1);
+        const projectsCallsAfterReconnect = state.calls.filter(
+          (c) => c.method === "GET" && c.path === "/api/projects",
+        ).length;
+        expect(projectsCallsAfterReconnect).toBeGreaterThan(
+          projectsCallsBeforeReconnect,
+        );
+      },
+      { timeout: 3000 },
+    );
+
+    // Skill requiredTools input in NodesAndGovernanceView
+    await user.click(screen.getByTestId("mobile-tab-nodes"));
+    const skillTabButtons = await screen.findAllByRole("button", {
+      name: "Skill 共享仓库",
+    });
+    await user.click(skillTabButtons[skillTabButtons.length - 1]!);
+    await user.type(
+      await screen.findByPlaceholderText("Slug（如 unity-compile-guard）"),
+      "shader-validator",
+    );
+    await user.type(screen.getByPlaceholderText("名称"), "Shader 校验器");
+    await user.type(
+      screen.getByLabelText("所需工具（逗号分隔）"),
+      "unity-cli, shader-lint",
+    );
+    await user.type(
+      screen.getByPlaceholderText("Markdown Skill 规范正文..."),
+      "# Check shader variants",
+    );
+    await user.click(screen.getByRole("button", { name: "创建并同步 Skill" }));
+
+    await waitFor(() => {
+      const skillCall = state.calls.find(
+        (c) => c.method === "POST" && c.path === "/api/skills",
+      );
+      expect(skillCall?.body).toMatchObject({
+        slug: "shader-validator",
+        name: "Shader 校验器",
+        requiredTools: ["unity-cli", "shader-lint"],
       });
     });
   });

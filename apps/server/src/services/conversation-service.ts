@@ -227,6 +227,12 @@ interface MessageRow {
   created_at: number;
 }
 
+interface MessageRowWithRowId extends MessageRow {
+  _rowid: number;
+}
+
+const MessageDirectionSchema = z.enum(["asc", "desc"]);
+
 interface RunWithTaskMetaRow extends TaskRunRow {
   task_parent_task_id: string | null;
   task_title: string;
@@ -535,13 +541,20 @@ export class ConversationService {
     })();
   }
 
-  /** 按时间顺序与稳定游标分页拉取会话消息 */
+  /** 按时间顺序与稳定游标分页拉取会话消息（支持 direction='desc' 倒序取最新页并保持返回项升序） */
   listMessagesPaginated(
     conversationId: string,
     cursor?: string,
     limit = DEFAULT_PAGE_LIMIT,
+    direction: "asc" | "desc" = "asc",
   ): PaginatedMessagesResult {
     this.requireConversationById(conversationId);
+
+    const validDirection = parseWithSchema(
+      MessageDirectionSchema,
+      direction,
+      "INVALID_DIRECTION",
+    );
 
     if (!Number.isInteger(limit) || limit <= 0 || limit > MAX_PAGE_LIMIT) {
       throw new ServiceError(
@@ -551,15 +564,35 @@ export class ConversationService {
       );
     }
 
-    let rows: MessageRow[];
+    let anchor: { rowid: number; created_at: number } | undefined;
     if (cursor !== undefined) {
-      const anchor = this.db
-        .prepare(
-          "SELECT rowid, created_at FROM messages WHERE id = ? AND conversation_id = ? LIMIT 1",
-        )
-        .get(cursor, conversationId) as
-        | { rowid: number; created_at: number }
-        | undefined;
+      const cursorMatch = /^(-?\d+):(\d+)$/.exec(cursor);
+      if (cursorMatch) {
+        const parsedCreatedAt = Number(cursorMatch[1]);
+        const parsedRowId = Number(cursorMatch[2]);
+        if (
+          Number.isSafeInteger(parsedCreatedAt) &&
+          Number.isSafeInteger(parsedRowId) &&
+          parsedRowId > 0
+        ) {
+          anchor = this.db
+            .prepare(
+              "SELECT rowid, created_at FROM messages WHERE conversation_id = ? AND created_at = ? AND rowid = ? LIMIT 1",
+            )
+            .get(conversationId, parsedCreatedAt, parsedRowId) as
+            | { rowid: number; created_at: number }
+            | undefined;
+        }
+      } else {
+        anchor = this.db
+          .prepare(
+            "SELECT rowid, created_at FROM messages WHERE id = ? AND conversation_id = ? LIMIT 1",
+          )
+          .get(cursor, conversationId) as
+          | { rowid: number; created_at: number }
+          | undefined;
+      }
+
       if (!anchor) {
         throw new ServiceError(
           `Invalid pagination cursor '${cursor}'`,
@@ -567,32 +600,74 @@ export class ConversationService {
           "INVALID_CURSOR",
         );
       }
-
-      rows = this.db
-        .prepare(
-          `SELECT * FROM messages
-           WHERE conversation_id = ?
-             AND (created_at > ? OR (created_at = ? AND rowid > ?))
-           ORDER BY created_at ASC, rowid ASC
-           LIMIT ?`,
-        )
-        .all(
-          conversationId,
-          anchor.created_at,
-          anchor.created_at,
-          anchor.rowid,
-          limit + 1,
-        ) as MessageRow[];
-    } else {
-      rows = this.db
-        .prepare(
-          `SELECT * FROM messages
-           WHERE conversation_id = ?
-           ORDER BY created_at ASC, rowid ASC
-           LIMIT ?`,
-        )
-        .all(conversationId, limit + 1) as MessageRow[];
     }
+
+    if (validDirection === "desc") {
+      const rows = (
+        anchor
+          ? this.db
+              .prepare(
+                `SELECT rowid AS _rowid, * FROM messages
+                 WHERE conversation_id = ?
+                   AND (created_at < ? OR (created_at = ? AND rowid < ?))
+                 ORDER BY created_at DESC, rowid DESC
+                 LIMIT ?`,
+              )
+              .all(
+                conversationId,
+                anchor.created_at,
+                anchor.created_at,
+                anchor.rowid,
+                limit + 1,
+              )
+          : this.db
+              .prepare(
+                `SELECT rowid AS _rowid, * FROM messages
+                 WHERE conversation_id = ?
+                 ORDER BY created_at DESC, rowid DESC
+                 LIMIT ?`,
+              )
+              .all(conversationId, limit + 1)
+      ) as MessageRowWithRowId[];
+
+      const hasMore = rows.length > limit;
+      const pageRows = hasMore ? rows.slice(0, limit) : rows;
+      pageRows.reverse();
+      const items = pageRows.map(mapMessageRow);
+      const nextCursor =
+        hasMore && pageRows.length > 0
+          ? `${pageRows[0].created_at}:${pageRows[0]._rowid}`
+          : null;
+
+      return { items, nextCursor };
+    }
+
+    const rows = (
+      anchor
+        ? this.db
+            .prepare(
+              `SELECT * FROM messages
+               WHERE conversation_id = ?
+                 AND (created_at > ? OR (created_at = ? AND rowid > ?))
+               ORDER BY created_at ASC, rowid ASC
+               LIMIT ?`,
+            )
+            .all(
+              conversationId,
+              anchor.created_at,
+              anchor.created_at,
+              anchor.rowid,
+              limit + 1,
+            )
+        : this.db
+            .prepare(
+              `SELECT * FROM messages
+               WHERE conversation_id = ?
+               ORDER BY created_at ASC, rowid ASC
+               LIMIT ?`,
+            )
+            .all(conversationId, limit + 1)
+    ) as MessageRow[];
 
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;

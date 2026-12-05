@@ -98,6 +98,7 @@ export function BoardView() {
   const [createOpen, setCreateOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [dispatching, setDispatching] = useState(false);
+  const [dispatchError, setDispatchError] = useState<string | null>(null);
 
   // Create task modal state
   const [title, setTitle] = useState("");
@@ -171,12 +172,15 @@ export function BoardView() {
 
   const handleDispatch = async () => {
     setDispatching(true);
+    setDispatchError(null);
     try {
       await api.dispatchTasks();
       if (activeProjectId) {
         await refreshProjectDag(activeProjectId);
       }
       await refreshChats();
+    } catch (err) {
+      setDispatchError(err instanceof Error ? err.message : "触发调度失败");
     } finally {
       setDispatching(false);
     }
@@ -303,6 +307,15 @@ export function BoardView() {
           </button>
         </div>
       </div>
+
+      {dispatchError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+        >
+          {dispatchError}
+        </div>
+      )}
 
       {viewMode === "dag" ? (
         <DagGraph

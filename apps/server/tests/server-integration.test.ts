@@ -3828,4 +3828,460 @@ describe("Plan 3 Step 7: DAG edges, global chats aggregation, <24h chat follow-u
         fs.existsSync(path.join(probed.webDistDir, "index.html")),
     ).toBe(true);
   });
+
+  it("enforces chat state machine guards (409 cancelled, no bypass of paused_gate/blocked/waiting_reply/waiting_lock/queued/paused project/unrelated consult), supports desc message pagination, and keeps GET /api/chats strictly read-only", async () => {
+    const { server, httpBase, wsBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "chat-guard-proj",
+          name: "Chat Guard Project",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+
+    const createMember = async (name: string) => {
+      const { body } = await apiJson<{ member: { id: string } }>(
+        httpBase,
+        cookie,
+        "/api/members",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            kind: "agent",
+            displayName: name,
+            roleProfileId: devRole.id,
+          }),
+        },
+      );
+      await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+        method: "PUT",
+        body: JSON.stringify({ memberId: body.member.id, enabled: true }),
+      });
+      return body.member.id;
+    };
+
+    const devA = await createMember("Guard Dev A");
+    const devB = await createMember("Guard Dev B");
+    const devC = await createMember("Guard Dev C");
+    const devD = await createMember("Guard Dev D");
+    const devE = await createMember("Guard Dev E");
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "GuardRunner" }) },
+    );
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    runnerWs.send({
+      type: "runner.register",
+      name: "GuardRunner",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 8,
+      bindings: [{ projectId, localPath: "/tmp/guard-proj", accessible: true }],
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    const startTask = async (
+      title: string,
+      assigneeMemberId: string,
+      sessionId: string,
+      requiredLocks: string[] = [],
+    ) => {
+      const { body } = await apiJson<{ task: { id: string } }>(
+        httpBase,
+        cookie,
+        `/api/projects/${projectId}/tasks`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title,
+            taskType: "code",
+            assigneeMemberId,
+            creatorMemberId: producerMemberId,
+            requiredLocks,
+          }),
+        },
+      );
+      const start = await runnerWs.waitFor(
+        (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+          m.type === "run.start" && m.taskId === body.task.id,
+      );
+      runnerWs.send({
+        type: "run.started",
+        runId: start.runId,
+        pid: 8100 + Math.floor(Math.random() * 500),
+        externalSessionId: sessionId,
+        ts: Date.now(),
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      return { taskId: body.task.id, start };
+    };
+
+    // 1. Read-only GET /api/chats check: task with a task_run but no task_session must not mutate conversations
+    const holder = await startTask("Lock Holder & Chats ReadOnly", devA, "sess-guard-a");
+    const convCountBeforeChats = (
+      server.db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM conversations WHERE task_id = ? AND kind = 'task_session'",
+        )
+        .get(holder.taskId) as { count: number }
+    ).count;
+    expect(convCountBeforeChats).toBe(0);
+
+    const { status: chatsStatus, body: chatsRes } = await apiJson<{
+      chats: Array<{ conversationId: string | null; task: { id: string } }>;
+    }>(httpBase, cookie, `/api/chats?projectId=${encodeURIComponent(projectId)}`);
+    expect(chatsStatus).toBe(200);
+    const holderChat = chatsRes.chats.find((c) => c.task.id === holder.taskId);
+    expect(holderChat).toBeDefined();
+    expect(holderChat!.conversationId).toBeNull();
+
+    const convCountAfterChats = (
+      server.db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM conversations WHERE task_id = ? AND kind = 'task_session'",
+        )
+        .get(holder.taskId) as { count: number }
+    ).count;
+    expect(convCountAfterChats).toBe(0);
+
+    // Acquire dynamic lock on holder so devE can wait on it
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "guard-acq-holder",
+      runId: holder.start.runId,
+      taskToken: holder.start.taskToken,
+      toolName: "studio_acquire_lock",
+      args: { scope: "project", resourceName: "guard-lock" },
+    });
+    const holderLockRes = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "guard-acq-holder",
+    );
+    expect(holderLockRes.ok).toBe(true);
+
+    // 2. Cancelled task -> 409 INVALID_TASK_STATE
+    const cancelledTask = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Cancelled Chat Target",
+          taskType: "code",
+          status: "backlog",
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    await apiJson(httpBase, cookie, `/api/tasks/${cancelledTask.body.task.id}/cancel`, {
+      method: "POST",
+    });
+    const { status: cancelledChatStatus, body: cancelledChatBody } = await apiJson<{
+      error: string;
+    }>(httpBase, cookie, `/api/tasks/${cancelledTask.body.task.id}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ messageMd: "Should be rejected", mode: "queue" }),
+    });
+    expect(cancelledChatStatus).toBe(409);
+    expect(cancelledChatBody.error).toBe("INVALID_TASK_STATE");
+
+    // 3. paused_gate (in_review) -> queued in task_session, NOT delivered, run stays paused_gate
+    const gateTask = await startTask("Paused Gate Guard", devB, "sess-guard-b");
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "guard-gate",
+      runId: gateTask.start.runId,
+      taskToken: gateTask.start.taskToken,
+      toolName: "studio_request_gate",
+      args: {
+        gateType: "interactive_review",
+        onApprove: "resume_task",
+        title: "Need gate",
+        summaryMd: "Wait gate",
+        artifactIds: [],
+      },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "guard-gate",
+    );
+
+    // 4. blocked (activeRun paused waiting_input) -> queued in task_session, NOT delivered, stays blocked
+    const blockedTask = await startTask("Blocked Guard", devC, "sess-guard-c");
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "guard-blocker",
+      runId: blockedTask.start.runId,
+      taskToken: blockedTask.start.taskToken,
+      toolName: "studio_report_blocker",
+      args: {
+        category: "human_decision",
+        title: "Need decision",
+        detailMd: "Choose A or B",
+        pauseActiveRun: true,
+      },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "guard-blocker",
+    );
+
+    // 5. waiting_reply -> queued in task_session, NOT delivered, stays waiting_reply
+    const replyTask = await startTask("Waiting Reply Guard", devD, "sess-guard-d");
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "guard-ask",
+      runId: replyTask.start.runId,
+      taskToken: replyTask.start.taskToken,
+      toolName: "studio_ask_member",
+      args: {
+        targetMemberId: producerMemberId,
+        subject: "Need answer",
+        questionMd: "What color?",
+        blocking: true,
+      },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "guard-ask",
+    );
+
+    // 6. waiting_lock -> queued in task_session, NOT delivered, stays waiting_lock
+    const lockTask = await startTask("Waiting Lock Guard", devE, "sess-guard-e");
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "guard-acq-wait",
+      runId: lockTask.start.runId,
+      taskToken: lockTask.start.taskToken,
+      toolName: "studio_acquire_lock",
+      args: { scope: "project", resourceName: "guard-lock" },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "guard-acq-wait",
+    );
+
+    // 7. queued static lock wait task -> queued in task_session, NOT delivered
+    const { body: queuedTaskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Static Queued Guard",
+          taskType: "code",
+          assigneeMemberId: devA,
+          creatorMemberId: producerMemberId,
+          requiredLocks: ["guard-lock"],
+        }),
+      },
+    );
+    expect(
+      (
+        server.db
+          .prepare("SELECT status FROM tasks WHERE id = ?")
+          .get(queuedTaskBody.task.id) as { status: string }
+      ).status,
+    ).toBe("queued");
+
+    const runnerMsgsBeforeGuards = runnerWs.messages.length;
+
+    for (const [tid, expectedTaskStatus, expectedRunStatus] of [
+      [gateTask.taskId, "in_review", "paused_gate"],
+      [blockedTask.taskId, "blocked", "waiting_input"],
+      [replyTask.taskId, "in_progress", "waiting_reply"],
+      [lockTask.taskId, "in_progress", "waiting_lock"],
+      [queuedTaskBody.task.id, "queued", "waiting_lock"],
+    ] as const) {
+      const { status, body } = await apiJson<{
+        ok: boolean;
+        delivered: boolean;
+        queuedOffline: boolean;
+        runId: string | null;
+      }>(httpBase, cookie, `/api/tasks/${tid}/chat`, {
+        method: "POST",
+        body: JSON.stringify({ messageMd: `Note while ${expectedRunStatus}`, mode: "interrupt" }),
+      });
+      expect(status).toBe(200);
+      expect(body).toMatchObject({
+        ok: true,
+        delivered: false,
+        queuedOffline: true,
+        runId: null,
+      });
+
+      const taskRow = server.db
+        .prepare("SELECT status FROM tasks WHERE id = ?")
+        .get(tid) as { status: string };
+      expect(taskRow.status).toBe(expectedTaskStatus);
+      const runRow = server.db
+        .prepare("SELECT status FROM task_runs WHERE task_id = ? ORDER BY attempt_no DESC LIMIT 1")
+        .get(tid) as { status: string };
+      expect(runRow.status).toBe(expectedRunStatus);
+    }
+
+    await new Promise((r) => setTimeout(r, 40));
+    const emittedDuringGuards = runnerWs.messages
+      .slice(runnerMsgsBeforeGuards)
+      .filter((m) => m.type === "run.message" || m.type === "run.start");
+    expect(emittedDuringGuards).toEqual([]);
+
+    // 8. Valid in_progress + waiting_input still delivers & wakes run
+    runnerWs.send({
+      type: "run.exited",
+      runId: holder.start.runId,
+      exitCode: 0,
+      ts: Date.now(),
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    const { body: wakeWaitingInput } = await apiJson<{
+      ok: boolean;
+      delivered: boolean;
+      queuedOffline: boolean;
+      runId: string | null;
+    }>(httpBase, cookie, `/api/tasks/${holder.taskId}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ messageMd: "Turn 2 instructions", mode: "queue" }),
+    });
+    expect(wakeWaitingInput).toMatchObject({
+      ok: true,
+      delivered: true,
+      queuedOffline: false,
+      runId: holder.start.runId,
+    });
+    const wokenMsg = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.message" }> =>
+        m.type === "run.message" && m.runId === holder.start.runId,
+    );
+    expect(wokenMsg.messageMd).toBe("Turn 2 instructions");
+
+    // 9. GET /api/tasks/:id/messages?direction=desc returns latest messages in chronological order & paginates backward
+    await apiJson(httpBase, cookie, `/api/tasks/${holder.taskId}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ messageMd: "Msg 2", mode: "queue" }),
+    });
+    await apiJson(httpBase, cookie, `/api/tasks/${holder.taskId}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ messageMd: "Msg 3", mode: "queue" }),
+    });
+    const { body: descPage1 } = await apiJson<{
+      items: Array<{ bodyMd: string }>;
+      nextCursor: string | null;
+    }>(httpBase, cookie, `/api/tasks/${holder.taskId}/messages?direction=desc&limit=2`);
+    expect(descPage1.items.map((m) => m.bodyMd)).toEqual(["Msg 2", "Msg 3"]);
+    expect(descPage1.nextCursor).toBeTruthy();
+
+    const { body: descPage2 } = await apiJson<{
+      items: Array<{ bodyMd: string }>;
+      nextCursor: string | null;
+    }>(
+      httpBase,
+      cookie,
+      `/api/tasks/${holder.taskId}/messages?direction=desc&limit=2&cursor=${encodeURIComponent(descPage1.nextCursor!)}`,
+    );
+    expect(descPage2.items.map((m) => m.bodyMd)).toEqual(["Turn 2 instructions"]);
+    expect(descPage2.nextCursor).toBeNull();
+
+    // 10. Completed task follow-up must NOT hijack unrelated consultation run & must respect paused project
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "guard-complete-holder",
+      runId: holder.start.runId,
+      taskToken: holder.start.taskToken,
+      toolName: "studio_complete_task",
+      args: { summaryMd: "Done" },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "guard-complete-holder",
+    );
+
+    // Seed an active unrelated consultation run on holder.taskId for devB (NOT task assignee devA)
+    const unrelatedConsultId = "consult-unrelated-1";
+    const now = Date.now();
+    server.db
+      .prepare(
+        `INSERT INTO task_runs (
+           id, project_id, task_id, member_id, attempt_no, run_kind,
+           runner_id, adapter_type, agent_id, external_session_id, pid,
+           adapter_state_json, synced_skill_hashes_json, status,
+           started_at, last_activity_at
+         )
+         VALUES (?, ?, ?, ?, 1, 'consultation', ?, 'native-cli', 'opencode2', 'ext-other', NULL, '{}', '{}', 'running', ?, ?)`,
+      )
+      .run(
+        unrelatedConsultId,
+        projectId,
+        holder.taskId,
+        devB,
+        holder.start.runId ? (server.db.prepare("SELECT runner_id FROM task_runs WHERE id = ?").get(holder.start.runId) as { runner_id: string }).runner_id : "",
+        now,
+        now,
+      );
+
+    // Chat on done task must NOT hijack unrelatedConsultId (must spawn its own consultation for assignee devA)
+    const { body: doneFollowUp } = await apiJson<{
+      delivered: boolean;
+      runId: string | null;
+    }>(httpBase, cookie, `/api/tasks/${holder.taskId}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ messageMd: "Follow up on done", mode: "queue" }),
+    });
+    expect(doneFollowUp.delivered).toBe(true);
+    expect(doneFollowUp.runId).toBeTruthy();
+    expect(doneFollowUp.runId).not.toBe(unrelatedConsultId);
+
+    // Pause project -> follow-up chat on done task must stay queuedOffline and NOT spawn/steer consultation
+    await apiJson(httpBase, cookie, `/api/projects/${projectId}/status`, {
+      method: "POST",
+      body: JSON.stringify({ status: "paused" }),
+    });
+    const msgsBeforePausedDone = runnerWs.messages.length;
+    const { body: pausedDoneChat } = await apiJson<{
+      ok: boolean;
+      delivered: boolean;
+      queuedOffline: boolean;
+      runId: string | null;
+    }>(httpBase, cookie, `/api/tasks/${holder.taskId}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ messageMd: "Follow up while paused", mode: "queue" }),
+    });
+    expect(pausedDoneChat).toMatchObject({
+      ok: true,
+      delivered: false,
+      queuedOffline: true,
+      runId: null,
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(
+      runnerWs.messages
+        .slice(msgsBeforePausedDone)
+        .filter((m) => m.type === "run.start" || m.type === "run.message"),
+    ).toEqual([]);
+  });
 });

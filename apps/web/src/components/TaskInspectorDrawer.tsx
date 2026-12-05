@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { api, type TaskDetailResponse } from "../lib/api";
 import {
@@ -20,7 +20,7 @@ export function TaskInspectorDrawer() {
     activeInspectorTaskId,
     setActiveInspectorTaskId,
     openTaskInspector,
-    taskDetailsVersion,
+    taskVersionById,
     producerMemberId,
     members,
     refreshInbox,
@@ -30,59 +30,99 @@ export function TaskInspectorDrawer() {
   const [tab, setTab] = useState<InspectorTab>("artifacts");
   const [detail, setDetail] = useState<TaskDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   const loadDetail = useCallback(async (taskId: string) => {
+    const reqSeq = ++loadSeqRef.current;
     setLoading(true);
+    setActionError(null);
     try {
       const res = await api.getTaskDetail(taskId);
+      if (loadSeqRef.current !== reqSeq) {
+        return;
+      }
       setDetail(res);
-    } catch {
+    } catch (err) {
+      if (loadSeqRef.current !== reqSeq) {
+        return;
+      }
       setDetail(null);
+      setActionError(err instanceof Error ? err.message : "加载任务详情失败");
     } finally {
-      setLoading(false);
+      if (loadSeqRef.current === reqSeq) {
+        setLoading(false);
+      }
     }
   }, []);
 
+  const inspectorTaskVersion = activeInspectorTaskId
+    ? (taskVersionById[activeInspectorTaskId] ?? 0)
+    : 0;
+
   useEffect(() => {
     if (!activeInspectorTaskId) {
+      loadSeqRef.current += 1;
       setDetail(null);
+      setActionError(null);
+      setLoading(false);
       return;
     }
+    setDetail((prev) => (prev?.task.id === activeInspectorTaskId ? prev : null));
     void loadDetail(activeInspectorTaskId);
-  }, [activeInspectorTaskId, taskDetailsVersion, loadDetail]);
+  }, [activeInspectorTaskId, inspectorTaskVersion, loadDetail]);
 
   if (!activeInspectorTaskId) {
     return null;
   }
 
-  const task = detail?.task;
+  const activeDetail =
+    detail && detail.task.id === activeInspectorTaskId ? detail : null;
+  const task = activeDetail?.task;
   const assignee = task?.assigneeMemberId
     ? members.find((m) => m.id === task.assigneeMemberId)
     : undefined;
-  const latestRun = detail?.runs[detail.runs.length - 1] ?? null;
+  const latestRun = activeDetail?.runs[activeDetail.runs.length - 1] ?? null;
 
   const quickDecideGate = async (
     gateId: string,
     decision: "approved" | "changes_requested",
   ) => {
-    await api.decideGate(gateId, { decision });
-    await Promise.all([
-      loadDetail(activeInspectorTaskId),
-      refreshInbox(),
-      refreshChats(),
-    ]);
+    setActionBusyId(gateId);
+    setActionError(null);
+    try {
+      await api.decideGate(gateId, { decision });
+      await Promise.all([
+        loadDetail(activeInspectorTaskId),
+        refreshInbox(),
+        refreshChats(),
+      ]);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "闸门裁决失败");
+    } finally {
+      setActionBusyId((prev) => (prev === gateId ? null : prev));
+    }
   };
 
   const quickResolveBlocker = async (blockerId: string) => {
-    await api.resolveBlocker(blockerId, {
-      resolutionNote: "在任务检查器中标记已解决",
-      resolvedByMemberId: producerMemberId ?? undefined,
-    });
-    await Promise.all([
-      loadDetail(activeInspectorTaskId),
-      refreshInbox(),
-      refreshChats(),
-    ]);
+    setActionBusyId(blockerId);
+    setActionError(null);
+    try {
+      await api.resolveBlocker(blockerId, {
+        resolutionNote: "在任务检查器中标记已解决",
+        resolvedByMemberId: producerMemberId ?? undefined,
+      });
+      await Promise.all([
+        loadDetail(activeInspectorTaskId),
+        refreshInbox(),
+        refreshChats(),
+      ]);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "解决卡点失败");
+    } finally {
+      setActionBusyId((prev) => (prev === blockerId ? null : prev));
+    }
   };
 
   return (
@@ -151,38 +191,47 @@ export function TaskInspectorDrawer() {
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {loading && !detail ? (
+        {actionError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+          >
+            {actionError}
+          </div>
+        )}
+
+        {loading && !activeDetail ? (
           <p className="text-xs text-slate-400">正在加载任务详情...</p>
         ) : null}
 
-        {detail && tab === "artifacts" && (
+        {activeDetail && tab === "artifacts" && (
           <div className="space-y-4">
-            {detail.task.description && (
+            {activeDetail.task.description && (
               <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-300 whitespace-pre-wrap">
-                {detail.task.description}
+                {activeDetail.task.description}
               </div>
             )}
 
             <div className="space-y-2">
               <h4 className="text-xs font-semibold text-slate-300">
-                任务产物 ({detail.artifacts.length})
+                任务产物 ({activeDetail.artifacts.length})
               </h4>
-              {detail.artifacts.length === 0 ? (
+              {activeDetail.artifacts.length === 0 ? (
                 <p className="text-xs text-slate-500">暂无产出物</p>
               ) : (
-                detail.artifacts.map((art) => (
+                activeDetail.artifacts.map((art) => (
                   <ArtifactPreview key={art.id} artifact={art} />
                 ))
               )}
             </div>
 
-            {detail.subtasks.length > 0 && (
+            {activeDetail.subtasks.length > 0 && (
               <div className="space-y-2">
                 <h4 className="text-xs font-semibold text-slate-300">
-                  子任务 ({detail.subtasks.length})
+                  子任务 ({activeDetail.subtasks.length})
                 </h4>
                 <div className="space-y-1.5">
-                  {detail.subtasks.map((sub) => (
+                  {activeDetail.subtasks.map((sub) => (
                     <button
                       key={sub.id}
                       type="button"
@@ -201,27 +250,27 @@ export function TaskInspectorDrawer() {
           </div>
         )}
 
-        {detail && tab === "chat" && (
+        {activeDetail && tab === "chat" && (
           <TaskChatPanel
-            taskId={detail.task.id}
-            taskTitle={detail.task.title}
-            taskStatus={detail.task.status}
-            activeRunId={detail.task.activeRunId ?? latestRun?.id ?? null}
+            taskId={activeDetail.task.id}
+            taskTitle={activeDetail.task.title}
+            taskStatus={activeDetail.task.status}
+            activeRunId={activeDetail.task.activeRunId ?? latestRun?.id ?? null}
             agentLabel={latestRun?.agentId ?? null}
             compact
           />
         )}
 
-        {detail && tab === "gates" && (
+        {activeDetail && tab === "gates" && (
           <div className="space-y-4 text-xs">
             <div className="space-y-2">
               <h4 className="font-semibold text-slate-300">
-                审批闸门 ({detail.gates.length})
+                审批闸门 ({activeDetail.gates.length})
               </h4>
-              {detail.gates.length === 0 ? (
+              {activeDetail.gates.length === 0 ? (
                 <p className="text-slate-500">暂无闸门记录</p>
               ) : (
-                detail.gates.map((g) => (
+                activeDetail.gates.map((g) => (
                   <div
                     key={g.id}
                     className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2"
@@ -238,17 +287,19 @@ export function TaskInspectorDrawer() {
                       <div className="flex justify-end gap-2">
                         <button
                           type="button"
+                          disabled={actionBusyId === g.id}
                           onClick={() =>
                             void quickDecideGate(g.id, "changes_requested")
                           }
-                          className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] text-rose-200"
+                          className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] text-rose-200 disabled:opacity-50"
                         >
                           打回修改
                         </button>
                         <button
                           type="button"
+                          disabled={actionBusyId === g.id}
                           onClick={() => void quickDecideGate(g.id, "approved")}
-                          className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950"
+                          className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 disabled:opacity-50"
                         >
                           通过
                         </button>
@@ -261,12 +312,12 @@ export function TaskInspectorDrawer() {
 
             <div className="space-y-2">
               <h4 className="font-semibold text-slate-300">
-                卡点记录 ({detail.blockers.length})
+                卡点记录 ({activeDetail.blockers.length})
               </h4>
-              {detail.blockers.length === 0 ? (
+              {activeDetail.blockers.length === 0 ? (
                 <p className="text-slate-500">暂无卡点记录</p>
               ) : (
-                detail.blockers.map((b) => (
+                activeDetail.blockers.map((b) => (
                   <div
                     key={b.id}
                     className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2"
@@ -283,8 +334,9 @@ export function TaskInspectorDrawer() {
                       <div className="flex justify-end">
                         <button
                           type="button"
+                          disabled={actionBusyId === b.id}
                           onClick={() => void quickResolveBlocker(b.id)}
-                          className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950"
+                          className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 disabled:opacity-50"
                         >
                           标记解决
                         </button>
@@ -297,12 +349,12 @@ export function TaskInspectorDrawer() {
 
             <div className="space-y-2">
               <h4 className="font-semibold text-slate-300">
-                执行 Run 历史 ({detail.runs.length})
+                执行 Run 历史 ({activeDetail.runs.length})
               </h4>
-              {detail.runs.length === 0 ? (
+              {activeDetail.runs.length === 0 ? (
                 <p className="text-slate-500">尚未触发过运行</p>
               ) : (
-                detail.runs.map((r) => (
+                activeDetail.runs.map((r) => (
                   <div
                     key={r.id}
                     className="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 space-y-1 text-[11px]"

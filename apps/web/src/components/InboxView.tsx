@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -37,9 +37,28 @@ export function InboxView() {
   const [gatePayloads, setGatePayloads] = useState<
     Record<string, Record<string, unknown>>
   >({});
-  const [activeHtmlGateId, setActiveHtmlGateId] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({});
   const [actionError, setActionError] = useState<string | null>(null);
+  const gateIframeMapRef = useRef<
+    Map<string, { gateId: string; el: HTMLIFrameElement }>
+  >(new Map());
+
+  const registerGateIframe = useCallback(
+    (
+      gateId: string,
+      artifactId: string,
+      variant: "inline" | "modal",
+      el: HTMLIFrameElement | null,
+    ) => {
+      const key = `${gateId}:${artifactId}:${variant}`;
+      if (el) {
+        gateIframeMapRef.current.set(key, { gateId, el });
+      } else {
+        gateIframeMapRef.current.delete(key);
+      }
+    },
+    [],
+  );
 
   const filteredBlockers = useMemo(
     () =>
@@ -99,9 +118,29 @@ export function InboxView() {
     };
   }, [filteredGates, artifactsById]);
 
-  // Listen for interactive HTML sandbox postMessage payloads
+  // Listen for interactive HTML sandbox postMessage payloads (authenticated by origin & iframe source)
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
+      if (
+        event.origin !== "null" &&
+        event.origin !== window.location.origin
+      ) {
+        return;
+      }
+      if (!event.source) {
+        return;
+      }
+      let matchedGateId: string | null = null;
+      for (const entry of gateIframeMapRef.current.values()) {
+        if (entry.el.contentWindow === event.source) {
+          matchedGateId = entry.gateId;
+          break;
+        }
+      }
+      if (!matchedGateId) {
+        return;
+      }
+
       const data = event.data as unknown;
       if (!data || typeof data !== "object") {
         return;
@@ -121,24 +160,17 @@ export function InboxView() {
       ) {
         return;
       }
-      const targetGateId =
-        typeof msg.gateId === "string" && msg.gateId.trim()
-          ? msg.gateId.trim()
-          : activeHtmlGateId ??
-            filteredGates.find((g) =>
-              g.artifactIds.some(
-                (aid) => artifactsById[aid]?.kind === "html_bundle",
-              ),
-            )?.id ??
-            filteredGates[0]?.id ??
-            null;
-
-      if (!targetGateId) {
+      if (
+        typeof msg.gateId === "string" &&
+        msg.gateId.trim() &&
+        msg.gateId.trim() !== matchedGateId
+      ) {
         return;
       }
+
       setGatePayloads((prev) => ({
         ...prev,
-        [targetGateId]: msg.payload as Record<string, unknown>,
+        [matchedGateId]: msg.payload as Record<string, unknown>,
       }));
     };
 
@@ -146,7 +178,7 @@ export function InboxView() {
     return () => {
       window.removeEventListener("message", onMessage);
     };
-  }, [activeHtmlGateId, filteredGates, artifactsById]);
+  }, []);
 
   const handleResolveBlocker = async (blockerId: string) => {
     setBusyIds((prev) => ({ ...prev, [blockerId]: true }));
@@ -392,7 +424,8 @@ export function InboxView() {
                         <ArtifactPreview
                           key={artId}
                           artifact={art}
-                          onOpenFullscreenHtml={() => setActiveHtmlGateId(gate.id)}
+                          gateId={gate.id}
+                          onRegisterIframe={registerGateIframe}
                         />
                       );
                     })}

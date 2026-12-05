@@ -105,7 +105,7 @@ export function ChatsView() {
                 const taskLocks = locksByTask.get(item.task.id) ?? [];
                 return (
                   <button
-                    key={item.conversationId}
+                    key={item.conversationId ?? item.task.id}
                     type="button"
                     data-testid={`chat-item-${item.task.id}`}
                     onClick={() => setSelectedChatTaskId(item.task.id)}
