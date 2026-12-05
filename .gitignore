@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.gamestudio/
+data/
+*.db
+*.db-wal
+*.db-shm
+*.tsbuildinfo
+.DS_Store
