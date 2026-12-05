@@ -177,6 +177,11 @@ export async function registerInboxRoutes(
       if (decidedRun && TERMINAL_RUN_STATUSES.has(decidedRun.status)) {
         await ctx.transcriptCoalescer.flushRun(preRunId);
         ctx.wsHub.evictTerminalRun(preRunId);
+        ctx.wsHub.sendToRunner(decidedRun.runnerId, {
+          type: "run.cancel",
+          runId: preRunId,
+          reason: `Gate decided: ${result.gate.status}`,
+        });
         ctx.wsHub.broadcastRunUpdated(decidedRun, ts);
       }
     }

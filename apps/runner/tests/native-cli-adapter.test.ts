@@ -6,6 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BridgeClient } from "@gamestudio/studio-mcp";
 import {
+  AntigravityDriver,
   ClaudeDriver,
   LoopbackBridge,
   NativeCliAdapter,
@@ -1189,5 +1190,231 @@ rl.on("line", (line) => {
       }),
     });
     expect(revokedRes.status).toBe(403);
+  });
+
+  it("resumeRun during warmClosing waits/kills closing child PID cleanly before spawning replacement without orphan processes", async () => {
+    const root = makeTempDir("gs-warm-closing-race-");
+    const repoDir = path.join(root, "repo");
+    const artifactsRoot = path.join(root, "artifacts");
+    const binDir = path.join(root, "bin");
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(binDir, { recursive: true });
+
+    const pidLogPath = path.join(root, "pids.jsonl");
+    const stickyClaude = writeExecutableScript(
+      binDir,
+      "fake-sticky-claude.mjs",
+      `
+import fs from "node:fs";
+import readline from "node:readline";
+
+const args = process.argv.slice(2);
+const rIdx = args.indexOf("--resume");
+const resumeSid = rIdx !== -1 ? args[rIdx + 1] : null;
+const sid = resumeSid || "warm-close-sess-1";
+
+fs.appendFileSync(${JSON.stringify(pidLogPath)}, JSON.stringify({
+  pid: process.pid,
+  resumeSid,
+}) + "\\n");
+
+// Keep event loop alive even after stdin EOF so warmClosing waits/kills cleanly
+const keepAlive = setInterval(() => {}, 1000);
+process.on("SIGTERM", () => {
+  clearInterval(keepAlive);
+  process.exit(0);
+});
+
+console.log(JSON.stringify({ type: "system", subtype: "init", session_id: sid }));
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  const promptText = msg?.message?.content ?? msg?.prompt ?? "";
+  console.log(JSON.stringify({
+    type: "assistant",
+    session_id: sid,
+    message: { content: [{ type: "text", text: "pid=" + process.pid + " resume=" + (resumeSid || "none") + " prompt=" + promptText }] },
+  }));
+  console.log(JSON.stringify({ type: "result", subtype: "success", session_id: sid, result: "ok" }));
+});
+      `.trim(),
+    );
+
+    const adapter = new NativeCliAdapter({
+      artifactsRoot,
+      cliPaths: { claude: stickyClaude },
+      warmIdleTtlMs: 90,
+      killGraceMs: 120,
+    });
+    activeCleanups.push(async () => {
+      await adapter.dispose();
+    });
+
+    const t1Events: AgentStreamEvent[] = [];
+    const startRes = await adapter.startRun(
+      {
+        runId: "run-warm-closing-1",
+        agentId: "claude",
+        localPath: repoDir,
+        briefMd: "turn 1",
+        skills: [],
+      },
+      (ev) => t1Events.push(ev),
+    );
+    const pid1 = startRes.pid!;
+    await waitFor(() => t1Events.some((e) => e.eventKind === "turn_done"));
+
+    // Wait until warmIdleTtlMs fires (warmAlive flips false while process is still alive in warmClosing)
+    await waitFor(async () => {
+      const snap = await adapter.inspectRun({ runId: "run-warm-closing-1" });
+      return snap.found && !snap.warmAlive && snap.processAlive;
+    });
+    expect(isProcessAlive(pid1)).toBe(true);
+
+    // Immediately invoke resumeRun while old child is still closing
+    const t2Events: AgentStreamEvent[] = [];
+    const resumeRes = await adapter.resumeRun(
+      { runId: "run-warm-closing-1", messageMd: "turn 2 during warmClosing" },
+      (ev) => t2Events.push(ev),
+    );
+    await waitFor(() => t2Events.some((e) => e.eventKind === "turn_done"));
+
+    expect(resumeRes.warmReused).toBe(false);
+    expect(resumeRes.pid).not.toBe(pid1);
+    expect(isProcessAlive(pid1)).toBe(false);
+    expect(isProcessAlive(resumeRes.pid!)).toBe(true);
+    expect(
+      t2Events.find((e) => e.eventKind === "assistant_delta")?.text,
+    ).toContain("resume=warm-close-sess-1");
+    expect(
+      t2Events.find((e) => e.eventKind === "assistant_delta")?.text,
+    ).toContain("turn 2 during warmClosing");
+
+    await adapter.dispose();
+    expect(isProcessAlive(resumeRes.pid!)).toBe(false);
+    expect((await adapter.inspectRun({ runId: "run-warm-closing-1" })).found).toBe(false);
+  });
+
+  it("omits {{model}} flag-value pair cleanly in AntigravityDriver when model is unset and prunes finished adapter records", async () => {
+    const root = makeTempDir("gs-ag-model-prune-");
+    const repoDir = path.join(root, "repo");
+    const artifactsRoot = path.join(root, "artifacts");
+    const binDir = path.join(root, "bin");
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.mkdirSync(binDir, { recursive: true });
+
+    const driverSplit = new AntigravityDriver({
+      bin: "ag",
+      startArgs: ["run", "--mode", "stream", "--model", "{{model}}", "{{prompt}}"],
+    });
+    const noModelInv = driverSplit.buildInvocation({
+      runId: "r-nomodel",
+      prompt: "do work",
+      cwd: repoDir,
+      sandboxDir: root,
+      briefPath: path.join(root, "brief.md"),
+      skillsDir: path.join(root, "skills"),
+      mcpConfigPath: path.join(root, "mcp.json"),
+      bridgeUrl: "http://127.0.0.1:3910",
+      isResume: false,
+    });
+    expect(noModelInv.args).toEqual(["run", "--mode", "stream", "do work"]);
+
+    const emptyModelInv = driverSplit.buildInvocation({
+      runId: "r-emptymodel",
+      prompt: "do work",
+      cwd: repoDir,
+      sandboxDir: root,
+      briefPath: path.join(root, "brief.md"),
+      skillsDir: path.join(root, "skills"),
+      mcpConfigPath: path.join(root, "mcp.json"),
+      bridgeUrl: "http://127.0.0.1:3910",
+      model: "  ",
+      isResume: false,
+    });
+    expect(emptyModelInv.args).toEqual(["run", "--mode", "stream", "do work"]);
+
+    const withModelInv = driverSplit.buildInvocation({
+      runId: "r-withmodel",
+      prompt: "do work",
+      cwd: repoDir,
+      sandboxDir: root,
+      briefPath: path.join(root, "brief.md"),
+      skillsDir: path.join(root, "skills"),
+      mcpConfigPath: path.join(root, "mcp.json"),
+      bridgeUrl: "http://127.0.0.1:3910",
+      model: "gemini-2.5-pro",
+      isResume: false,
+    });
+    expect(withModelInv.args).toEqual([
+      "run",
+      "--mode",
+      "stream",
+      "--model",
+      "gemini-2.5-pro",
+      "do work",
+    ]);
+
+    const driverEq = new AntigravityDriver({
+      bin: "ag",
+      startArgs: ["run", "--model={{model}}", "{{prompt}}"],
+    });
+    expect(
+      driverEq.buildInvocation({
+        runId: "r-eq",
+        prompt: "hi",
+        cwd: repoDir,
+        sandboxDir: root,
+        briefPath: path.join(root, "brief.md"),
+        skillsDir: path.join(root, "skills"),
+        mcpConfigPath: path.join(root, "mcp.json"),
+        bridgeUrl: "http://127.0.0.1:3910",
+        model: null,
+        isResume: false,
+      }).args,
+    ).toEqual(["run", "hi"]);
+
+    const fastCli = writeExecutableScript(
+      binDir,
+      "fast-echo.mjs",
+      `console.log(JSON.stringify({ type: "turn_done", text: "ok" }));`,
+    );
+    const adapter = new NativeCliAdapter({
+      artifactsRoot,
+      cliTemplates: {
+        fast: {
+          bin: fastCli,
+          startArgs: ["--model", "{{model}}", "{{prompt}}"],
+        },
+      },
+      maxFinishedRunRecords: 2,
+    });
+    activeCleanups.push(async () => {
+      await adapter.dispose();
+    });
+
+    for (let i = 1; i <= 4; i += 1) {
+      let done = false;
+      await adapter.startRun(
+        {
+          runId: `prune-run-${i}`,
+          agentId: "fast",
+          localPath: repoDir,
+          briefMd: `msg-${i}`,
+          skills: [],
+          onExit: () => {
+            done = true;
+          },
+        },
+        () => {},
+      );
+      await waitFor(() => done);
+    }
+
+    expect((await adapter.inspectRun({ runId: "prune-run-1" })).found).toBe(false);
+    expect((await adapter.inspectRun({ runId: "prune-run-2" })).found).toBe(false);
+    expect((await adapter.inspectRun({ runId: "prune-run-3" })).found).toBe(true);
+    expect((await adapter.inspectRun({ runId: "prune-run-4" })).found).toBe(true);
   });
 });

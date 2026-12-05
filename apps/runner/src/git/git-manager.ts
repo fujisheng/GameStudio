@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -549,7 +550,44 @@ export async function syncBranch(params: GitSyncParams): Promise<GitSyncResult> 
   }
 }
 
-/** 创建隔离 git worktree（拒绝受保护分支，并自动规避 Git 父分支 D/F ref 冲突） */
+async function getCheckedOutWorktreeBranches(cwd: string): Promise<Set<string>> {
+  const res = await runGit(cwd, ["worktree", "list", "--porcelain"], {
+    throwOnError: false,
+  });
+  const checkedOut = new Set<string>();
+  if (res.exitCode !== 0) {
+    return checkedOut;
+  }
+  for (const line of res.stdout.split(/\r?\n/)) {
+    if (line.startsWith("branch ")) {
+      checkedOut.add(line.slice("branch ".length).trim());
+    }
+  }
+  return checkedOut;
+}
+
+async function resolveUniqueRetryBranchName(
+  cwd: string,
+  baseBranch: string,
+): Promise<string> {
+  const baseSuffix = Date.now().toString(36);
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const suffix = attempt === 0 ? `r${baseSuffix}` : `r${baseSuffix}-${attempt}`;
+    const candidate = await resolveDfSafeBranchName(
+      cwd,
+      `${baseBranch}-${suffix}`,
+    );
+    if (!(await refExists(cwd, `refs/heads/${candidate}`))) {
+      return candidate;
+    }
+  }
+  return resolveDfSafeBranchName(
+    cwd,
+    `${baseBranch}-r${crypto.randomUUID().slice(0, 8)}`,
+  );
+}
+
+/** 创建隔离 git worktree（拒绝受保护分支，自动规避 D/F 冲突，并在重试时安全挂载已有分支） */
 export async function createWorktree(
   params: CreateWorktreeParams,
 ): Promise<CreateWorktreeResult> {
@@ -583,7 +621,7 @@ export async function createWorktree(
     };
   }
 
-  const branchName = await resolveDfSafeBranchName(
+  let branchName = await resolveDfSafeBranchName(
     params.localPath,
     requestedBranch,
   );
@@ -598,14 +636,59 @@ export async function createWorktree(
 
   try {
     fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
-    await runGit(params.localPath, [
-      "worktree",
-      "add",
-      "-b",
-      branchName,
-      worktreePath,
-      params.baseRef,
-    ]);
+    await runGit(params.localPath, ["worktree", "prune"], {
+      throwOnError: false,
+    });
+
+    const branchExists = await refExists(
+      params.localPath,
+      `refs/heads/${branchName}`,
+    );
+
+    if (branchExists) {
+      const checkedOutBranches = await getCheckedOutWorktreeBranches(
+        params.localPath,
+      );
+      if (!checkedOutBranches.has(`refs/heads/${branchName}`)) {
+        await runGit(params.localPath, [
+          "worktree",
+          "add",
+          worktreePath,
+          branchName,
+        ]);
+      } else {
+        branchName = await resolveUniqueRetryBranchName(
+          params.localPath,
+          branchName,
+        );
+        if (isProtectedBranch(branchName, params.protectedBranches)) {
+          return {
+            ok: false,
+            worktreePath,
+            branchName,
+            error: "PROTECTED_BRANCH_FORBIDDEN",
+          };
+        }
+        await runGit(params.localPath, [
+          "worktree",
+          "add",
+          "-b",
+          branchName,
+          worktreePath,
+          params.baseRef,
+        ]);
+      }
+    } else {
+      await runGit(params.localPath, [
+        "worktree",
+        "add",
+        "-b",
+        branchName,
+        worktreePath,
+        params.baseRef,
+      ]);
+    }
+
     const headCommitSha = await getHeadSha(worktreePath);
     return {
       ok: true,

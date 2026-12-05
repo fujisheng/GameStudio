@@ -456,6 +456,62 @@ describe("GitManager & cross-machine handoff", () => {
     const gitDir = path.join(winClone, ".git");
     expect(fs.existsSync(path.join(gitDir, "MERGE_HEAD"))).toBe(false);
   });
+
+  it("re-attaches existing branch cleanly on createWorktree retry after removeWorktree (preserving D/F safety and handling active-checkout collisions)", async () => {
+    const { root, winClone } = await setupBareAndTwoClones();
+
+    const prep = await syncBranch({
+      localPath: winClone,
+      branchName: "studio/frost-tower",
+      baseBranch: "main",
+      gitRemote: "origin",
+      action: "prepare_branch",
+    });
+    expect(prep.ok).toBe(true);
+
+    const wt1Path = path.join(root, "worktrees", "retry-wt-1");
+    const wt1 = await createWorktree({
+      localPath: winClone,
+      worktreePath: wt1Path,
+      branchName: "studio/frost-tower/retry-logic",
+      baseRef: "studio/frost-tower",
+    });
+    expect(wt1.ok).toBe(true);
+    expect(wt1.branchName).toBe("studio/frost-tower--retry-logic");
+
+    fs.writeFileSync(path.join(wt1Path, "attempt1.ts"), "export const v = 1;\n", "utf8");
+    await gitCmd(wt1Path, ["add", "."]);
+    await gitCmd(wt1Path, ["commit", "-m", "attempt 1 commit"]);
+
+    expect((await removeWorktree({ localPath: winClone, worktreePath: wt1Path })).ok).toBe(true);
+    expect(fs.existsSync(wt1Path)).toBe(false);
+
+    // Retry after removeWorktree (changes_requested): re-attaches existing D/F safe branch with prior commit intact
+    const wt2Path = path.join(root, "worktrees", "retry-wt-2");
+    const wt2 = await createWorktree({
+      localPath: winClone,
+      worktreePath: wt2Path,
+      branchName: "studio/frost-tower/retry-logic",
+      baseRef: "studio/frost-tower",
+    });
+    expect(wt2.ok).toBe(true);
+    expect(wt2.branchName).toBe("studio/frost-tower--retry-logic");
+    expect(fs.existsSync(path.join(wt2Path, "attempt1.ts"))).toBe(true);
+
+    // If branch is still actively checked out elsewhere, derives a collision-safe retry branch without failing
+    const wt3Path = path.join(root, "worktrees", "retry-wt-3");
+    const wt3 = await createWorktree({
+      localPath: winClone,
+      worktreePath: wt3Path,
+      branchName: "studio/frost-tower/retry-logic",
+      baseRef: "studio/frost-tower",
+    });
+    expect(wt3.ok).toBe(true);
+    expect(wt3.branchName).toMatch(/^studio\/frost-tower--retry-logic-r[a-z0-9]+$/);
+
+    await removeWorktree({ localPath: winClone, worktreePath: wt2Path });
+    await removeWorktree({ localPath: winClone, worktreePath: wt3Path });
+  });
 });
 
 describe("RunnerConfig, Sandbox, Cleanup & ServiceInstaller", () => {
@@ -835,5 +891,33 @@ describe("RunnerConfig, Sandbox, Cleanup & ServiceInstaller", () => {
     };
     expect(parsedOpenCode.mcp.other).toBeDefined();
     expect(parsedOpenCode.mcp["studio-mcp"]).toBeDefined();
+  });
+
+  it("creates default ~/.gamestudio-runner/logs directory in installLaunchAgent when stdout/stderr paths default", () => {
+    const tempHome = makeTempDir("gs-launchagent-home-");
+    const prevHome = process.env.HOME;
+    process.env.HOME = tempHome;
+    try {
+      const plistPath = path.join(
+        tempHome,
+        "Library",
+        "LaunchAgents",
+        "com.gamestudio.runner.plist",
+      );
+      const installed = installLaunchAgent({
+        plistPath,
+        runnerEntryPath: "/Applications/GameStudio/cli.js",
+      });
+      expect(fs.existsSync(installed.plistPath)).toBe(true);
+      expect(
+        fs.existsSync(path.join(tempHome, ".gamestudio-runner", "logs")),
+      ).toBe(true);
+    } finally {
+      if (prevHome === undefined) {
+        delete process.env.HOME;
+      } else {
+        process.env.HOME = prevHome;
+      }
+    }
   });
 });

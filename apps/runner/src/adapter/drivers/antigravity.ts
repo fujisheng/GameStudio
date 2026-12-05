@@ -45,19 +45,37 @@ function applyTemplatePlaceholders(
 ): { args: string[]; usedPromptPlaceholder: boolean } {
   let usedPromptPlaceholder = false;
   const sessionId = ctx.externalSessionId ?? "";
+  const modelValue = ctx.model?.trim() ?? "";
+  const hasModel = modelValue.length > 0;
   const replacements: Record<string, string> = {
     "{{prompt}}": ctx.prompt,
     "{{sessionId}}": sessionId,
     "{{externalSessionId}}": sessionId,
     "{{runId}}": ctx.runId,
-    "{{model}}": ctx.model ?? "",
+    "{{model}}": modelValue,
     "{{cwd}}": ctx.cwd,
     "{{briefPath}}": ctx.briefPath,
     "{{skillsDir}}": ctx.skillsDir,
     "{{mcpConfigPath}}": ctx.mcpConfigPath,
   };
 
-  const args = rawArgs.map((arg) => {
+  const args: string[] = [];
+  for (let i = 0; i < rawArgs.length; i += 1) {
+    const arg = rawArgs[i]!;
+    if (!hasModel) {
+      if (
+        arg.startsWith("-") &&
+        !arg.includes("=") &&
+        rawArgs[i + 1]?.trim() === "{{model}}"
+      ) {
+        i += 1;
+        continue;
+      }
+      if (arg.includes("{{model}}")) {
+        continue;
+      }
+    }
+
     let next = arg;
     if (next.includes("{{prompt}}")) {
       usedPromptPlaceholder = true;
@@ -67,8 +85,8 @@ function applyTemplatePlaceholders(
         next = next.split(token).join(value);
       }
     }
-    return next;
-  });
+    args.push(next);
+  }
 
   return { args, usedPromptPlaceholder };
 }
@@ -286,8 +304,8 @@ export class AntigravityDriver implements CliDriver {
       if (ctx.isResume && ctx.externalSessionId) {
         args.push("--resume", ctx.externalSessionId);
       }
-      if (ctx.model) {
-        args.push("--model", ctx.model);
+      if (ctx.model?.trim()) {
+        args.push("--model", ctx.model.trim());
       }
       if (!useBidirectional) {
         args.push(ctx.prompt);

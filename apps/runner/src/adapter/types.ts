@@ -250,4 +250,5 @@ export interface ExecutionAdapter {
   stopRun(req: StopRunRequest): Promise<StopRunResult>;
   inspectRun(req: InspectRunRequest): Promise<InspectRunResult>;
   cleanupWorkspace(req: CleanupWorkspaceRequest): Promise<void>;
+  dispose?(): Promise<void>;
 }

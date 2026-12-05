@@ -86,6 +86,17 @@ function resolveRunnerProgramArgs(options: {
   return args;
 }
 
+function resolveLaunchAgentLogPaths(options: {
+  stdoutPath?: string;
+  stderrPath?: string;
+}): { stdoutPath: string; stderrPath: string } {
+  const logDir = path.join(os.homedir(), ".gamestudio-runner", "logs");
+  return {
+    stdoutPath: options.stdoutPath ?? path.join(logDir, "runner.stdout.log"),
+    stderrPath: options.stderrPath ?? path.join(logDir, "runner.stderr.log"),
+  };
+}
+
 /** 返回 macOS 默认 LaunchAgent plist 路径 */
 export function getDefaultLaunchAgentPath(homeDir: string = os.homedir()): string {
   return path.join(
@@ -100,9 +111,7 @@ export function getDefaultLaunchAgentPath(homeDir: string = os.homedir()): strin
 export function buildLaunchAgentPlist(options: LaunchAgentOptions): string {
   const label = options.label?.trim() || RUNNER_LAUNCH_AGENT_LABEL;
   const programArgs = resolveRunnerProgramArgs(options);
-  const logDir = path.join(os.homedir(), ".gamestudio-runner", "logs");
-  const stdoutPath = options.stdoutPath ?? path.join(logDir, "runner.stdout.log");
-  const stderrPath = options.stderrPath ?? path.join(logDir, "runner.stderr.log");
+  const { stdoutPath, stderrPath } = resolveLaunchAgentLogPaths(options);
 
   const lines: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -157,17 +166,10 @@ export function installLaunchAgent(options: InstallLaunchAgentOptions): {
     options.plistPath ?? getDefaultLaunchAgentPath(),
   );
   const content = buildLaunchAgentPlist(options);
+  const { stdoutPath, stderrPath } = resolveLaunchAgentLogPaths(options);
   fs.mkdirSync(path.dirname(plistPath), { recursive: true });
-  if (options.stdoutPath) {
-    fs.mkdirSync(path.dirname(path.resolve(options.stdoutPath)), {
-      recursive: true,
-    });
-  }
-  if (options.stderrPath) {
-    fs.mkdirSync(path.dirname(path.resolve(options.stderrPath)), {
-      recursive: true,
-    });
-  }
+  fs.mkdirSync(path.dirname(path.resolve(stdoutPath)), { recursive: true });
+  fs.mkdirSync(path.dirname(path.resolve(stderrPath)), { recursive: true });
   fs.writeFileSync(plistPath, content, "utf8");
   return { plistPath, content };
 }

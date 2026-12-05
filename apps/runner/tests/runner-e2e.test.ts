@@ -6,6 +6,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { WebSocketServer } from "ws";
+import type {
+  RunnerToServerMessage,
+  ServerToRunnerMessage,
+} from "@gamestudio/protocol";
 import {
   buildServer,
   loadServerConfig,
@@ -959,23 +964,44 @@ if (brief.includes("QA_REPLIER_D")) {
       },
     );
 
+    const askerLogPath = path.join(stateDir, "qa-asker-results.log");
     await waitFor(async () => {
       const { body } = await apiJson<{
         task: { status: string };
         blockers: Array<{ category: string; status: string }>;
       }>(httpBase, cookie, `/api/tasks/${taskCBody.task.id}`);
-      return (
-        body.task.status === "blocked" &&
-        body.blockers.some(
+      if (
+        body.task.status !== "blocked" ||
+        !body.blockers.some(
           (b) => b.category === "spec_conflict" && b.status === "open",
-        )
-      );
+        ) ||
+        !fs.existsSync(askerLogPath)
+      ) {
+        return false;
+      }
+      const lines = fs
+        .readFileSync(askerLogPath, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean);
+      if (lines.length < 4) {
+        return false;
+      }
+      try {
+        for (const line of lines) {
+          JSON.parse(line);
+        }
+        return true;
+      } catch {
+        return false;
+      }
     }, 20000);
 
     const askerLogLines = fs
-      .readFileSync(path.join(stateDir, "qa-asker-results.log"), "utf8")
+      .readFileSync(askerLogPath, "utf8")
       .trim()
       .split("\n")
+      .filter(Boolean)
       .map((line) => JSON.parse(line) as { round: number; res: { status: string; turnCount: number } });
     expect(askerLogLines.length).toBe(4);
     expect(askerLogLines[3]!.res.status).toBe("escalated");
@@ -1803,4 +1829,759 @@ console.log(JSON.stringify({ type: "turn.completed" }));
     upAbort.abort();
     expect(await upPromise).toBe(0);
   }, 30000);
+
+  it("handles Plan 2 fixes: lock.granted after cancel, consultation reply cleanup, terminal decideGate teardown + worktree changes_requested retry, start/cancel race, token reuse, and Docker config", async () => {
+    // 0. Verify .dockerignore & Dockerfile hardening
+    const dockerignore = fs.readFileSync(
+      path.join(repoRoot, ".dockerignore"),
+      "utf8",
+    );
+    expect(dockerignore).toContain("*.tsbuildinfo");
+    expect(dockerignore).toContain("**/*.tsbuildinfo");
+
+    const dockerfile = fs.readFileSync(
+      path.join(repoRoot, "Dockerfile"),
+      "utf8",
+    );
+    expect(dockerfile).toContain(
+      "npx tsc -b --force packages/protocol packages/studio-mcp apps/server",
+    );
+    expect(dockerfile).toContain("COPY --from=builder --chown=node:node");
+    expect(dockerfile).toContain("mkdir -p /data && chown node:node /data");
+    expect(dockerfile).not.toContain("chown -R");
+
+    // 1. startLocalStudioUp invoked twice against same dataDir reuses persisted token & keeps runner count = 1
+    const upDataDir = makeTempDir("gamestudio-up-reuse-data-");
+    const up1 = await startLocalStudioUp({
+      dataDir: upDataDir,
+      host: "127.0.0.1",
+      port: 0,
+      bridgePort: 0,
+      runnerName: "ReuseRunner",
+      adminPassword: "reuse-password-123",
+      minFreeDiskBytes: 0,
+    });
+    cleanups.push(async () => {
+      await up1.close();
+    });
+    const tokenFilePath = path.join(upDataDir, "local-runner-token.json");
+    expect(fs.existsSync(tokenFilePath)).toBe(true);
+    expect(fs.statSync(tokenFilePath).mode & 0o777).toBe(0o600);
+    await up1.close();
+
+    const up2 = await startLocalStudioUp({
+      dataDir: upDataDir,
+      host: "127.0.0.1",
+      port: 0,
+      bridgePort: 0,
+      runnerName: "ReuseRunner",
+      adminPassword: "reuse-password-123",
+      minFreeDiskBytes: 0,
+    });
+    cleanups.push(async () => {
+      await up2.close();
+    });
+    expect(up2.runnerToken).toBe(up1.runnerToken);
+    const runnerCountRow = up2.server.db
+      .prepare("SELECT COUNT(*) AS cnt FROM runners")
+      .get() as { cnt: number };
+    expect(runnerCountRow.cnt).toBe(1);
+
+    // Revoking the persisted token forces a fresh token on next startup
+    up2.server.db
+      .prepare("UPDATE runner_tokens SET revoked_at = ? WHERE revoked_at IS NULL")
+      .run(Date.now());
+    await up2.close();
+
+    const up3 = await startLocalStudioUp({
+      dataDir: upDataDir,
+      host: "127.0.0.1",
+      port: 0,
+      bridgePort: 0,
+      runnerName: "ReuseRunner",
+      adminPassword: "reuse-password-123",
+      minFreeDiskBytes: 0,
+    });
+    cleanups.push(async () => {
+      await up3.close();
+    });
+    expect(up3.runnerToken).not.toBe(up1.runnerToken);
+    await up3.close();
+
+    // 2. Real Server + RunnerAgent tests:
+    //    (a) handleLockGranted after run.cancel does NOT pollute runner.heartbeat
+    //    (b) consultation run calling studio_reply_message exits active tracking cleanly
+    //    (c) terminal decideGate tears down warm Claude process & revokes bridge;
+    //        git_worktree without branchName derives studio/task-<id8> & succeeds on changes_requested retry
+    const { server, httpBase, cookie, producerMemberId } =
+      await startRealServer();
+
+    const repoDir = makeTempDir("gamestudio-p2-repo-");
+    const remoteDir = makeTempDir("gamestudio-p2-remote-");
+    const stateDir = makeTempDir("gamestudio-p2-state-");
+    const binDir = makeTempDir("gamestudio-p2-bin-");
+
+    execFileSync("git", ["init", "--bare", remoteDir], { stdio: "pipe" });
+    execFileSync("git", ["init", "-b", "main", repoDir], { stdio: "pipe" });
+    execFileSync("git", ["config", "user.email", "p2@gamestudio.local"], {
+      cwd: repoDir,
+      stdio: "pipe",
+    });
+    execFileSync("git", ["config", "user.name", "P2 Bot"], {
+      cwd: repoDir,
+      stdio: "pipe",
+    });
+    fs.writeFileSync(path.join(repoDir, "README.md"), "# Plan2 Repo\n", "utf8");
+    execFileSync("git", ["add", "README.md"], { cwd: repoDir, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "init main"], {
+      cwd: repoDir,
+      stdio: "pipe",
+    });
+    execFileSync("git", ["remote", "add", "origin", remoteDir], {
+      cwd: repoDir,
+      stdio: "pipe",
+    });
+    execFileSync("git", ["push", "-u", "origin", "main"], {
+      cwd: repoDir,
+      stdio: "pipe",
+    });
+
+    const fakeClaudeWarm = writeExecutableScript(
+      binDir,
+      "fake-claude-p2.mjs",
+      `
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+
+const studioCli = ${JSON.stringify(studioCliDist)};
+const stateDir = ${JSON.stringify(stateDir)};
+const runId = process.env.STUDIO_RUN_ID;
+const brief = fs.readFileSync(process.env.STUDIO_BRIEF_PATH, "utf8");
+const sid = "p2-sess-" + runId.slice(0, 8);
+
+function callCli(toolName, args) {
+  const out = execFileSync(
+    process.execPath,
+    [studioCli, toolName, "--json", JSON.stringify(args)],
+    { encoding: "utf8", env: process.env },
+  );
+  return JSON.parse(out);
+}
+
+console.log(JSON.stringify({ type: "system", subtype: "init", session_id: sid }));
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  const prompt = msg?.message?.content ?? msg?.prompt ?? "";
+
+  if (brief.includes("CANCEL_LOCK_RACE")) {
+    // Stay idle until cancelled by server
+    fs.writeFileSync(path.join(stateDir, "cancel-race-pid.txt"), String(process.pid));
+    return;
+  }
+
+  if (prompt.includes("[STUDIO_CONSULTATION]")) {
+    const m = /- Question Message ID:\\s*([^\\s]+)/.exec(prompt);
+    if (!m) throw new Error("Missing Question Message ID in consultation prompt: " + prompt);
+    fs.writeFileSync(path.join(stateDir, "consult-run-id.txt"), runId);
+    callCli("studio_reply_message", {
+      messageId: m[1],
+      replyMd: "Yes, use URP.",
+    });
+    console.log(JSON.stringify({ type: "result", subtype: "success", session_id: sid, result: "consult-replied" }));
+    return;
+  }
+
+  if (brief.includes("CONSULT_ASKER")) {
+    if (!prompt.includes("[STUDIO_REPLY]")) {
+      const meta = JSON.parse(fs.readFileSync(path.join(stateDir, "consult-meta.json"), "utf8"));
+      callCli("studio_ask_member", {
+        targetMemberId: meta.consultantMemberId,
+        subject: "Render pipeline question",
+        questionMd: "Should we use URP?",
+        blocking: true,
+      });
+      console.log(JSON.stringify({ type: "result", subtype: "success", session_id: sid, result: "asker-waiting" }));
+      return;
+    }
+    fs.writeFileSync(path.join(stateDir, "asker-got-reply.txt"), prompt);
+    callCli("studio_complete_task", { summaryMd: "Asker done" });
+    console.log(JSON.stringify({ type: "result", subtype: "success", session_id: sid, result: "asker-done" }));
+    return;
+  }
+
+  if (brief.includes("WT_GATE_RETRY")) {
+    const currentBranch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: process.cwd(),
+      encoding: "utf8",
+    }).trim();
+    const attemptCountPath = path.join(stateDir, "wt-attempt-count.txt");
+    const attempt = fs.existsSync(attemptCountPath)
+      ? Number(fs.readFileSync(attemptCountPath, "utf8")) + 1
+      : 1;
+    fs.writeFileSync(attemptCountPath, String(attempt));
+
+    fs.writeFileSync(
+      path.join(stateDir, "wt-attempt-" + attempt + ".json"),
+      JSON.stringify({
+        runId,
+        pid: process.pid,
+        cwd: process.cwd(),
+        branch: currentBranch,
+        hasAttempt1File: fs.existsSync(path.join(process.cwd(), "attempt1.txt")),
+      }),
+    );
+
+    fs.writeFileSync(path.join(process.cwd(), "attempt" + attempt + ".txt"), "attempt " + attempt + "\\n");
+    execFileSync("git", ["add", "attempt" + attempt + ".txt"], { cwd: process.cwd(), stdio: "pipe" });
+    execFileSync("git", ["-c", "user.email=p2@gamestudio.local", "-c", "user.name=P2", "commit", "-m", "attempt " + attempt], {
+      cwd: process.cwd(),
+      stdio: "pipe",
+    });
+
+    callCli("studio_request_gate", {
+      gateType: "release_approval",
+      title: "Gate Attempt " + attempt,
+      summaryMd: "Review attempt " + attempt,
+      artifactIds: [],
+      onApprove: "complete_task",
+    });
+    console.log(JSON.stringify({ type: "result", subtype: "success", session_id: sid, result: "gate-" + attempt }));
+    return;
+  }
+
+  if (brief.includes("WT_REJECT_TEST")) {
+    fs.writeFileSync(path.join(stateDir, "reject-pid.json"), JSON.stringify({ runId, pid: process.pid }));
+    callCli("studio_request_gate", {
+      gateType: "release_approval",
+      title: "Gate To Reject",
+      summaryMd: "Check reject cleanup",
+      artifactIds: [],
+      onApprove: "complete_task",
+    });
+    console.log(JSON.stringify({ type: "result", subtype: "success", session_id: sid, result: "gate-reject" }));
+  }
+});
+      `.trim(),
+    );
+
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "plan2-e2e",
+          name: "Plan 2 E2E",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+
+    const createMember = async (name: string) => {
+      const { body } = await apiJson<{ member: { id: string } }>(
+        httpBase,
+        cookie,
+        "/api/members",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            kind: "agent",
+            displayName: name,
+            roleProfileId: devRole.id,
+            agentOverride: { agentId: "claude" },
+          }),
+        },
+      );
+      await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+        method: "PUT",
+        body: JSON.stringify({ memberId: body.member.id, enabled: true }),
+      });
+      return body.member.id;
+    };
+
+    const member1 = await createMember("P2 Agent 1");
+    const member2 = await createMember("P2 Consultant");
+
+    const runner = await createRunnerWithToken(httpBase, cookie, {
+      name: "P2Runner",
+      cliPaths: { claude: fakeClaudeWarm },
+      projects: [
+        {
+          projectId,
+          projectSlug: "plan2-e2e",
+          localPath: repoDir,
+          repoKind: "git",
+        },
+      ],
+      heartbeatIntervalMs: 80,
+    });
+
+    const runnerId = (
+      await apiJson<{ runners: Array<{ id: string; name: string }> }>(
+        httpBase,
+        cookie,
+        "/api/runners",
+      )
+    ).body.runners.find((r) => r.name === "P2Runner")!.id;
+
+    // Observe real runner.heartbeat frames arriving on the server WebSocket
+    const observedHeartbeats: Array<{
+      activeRunIds: string[];
+      heldLeaseTokens: string[];
+    }> = [];
+    const runnerSocket = (
+      server.wsHub as unknown as {
+        runnerSockets: Map<
+          string,
+          { on: (ev: string, fn: (data: Buffer) => void) => void }
+        >;
+      }
+    ).runnerSockets.get(runnerId)!;
+    runnerSocket.on("message", (raw: Buffer) => {
+      const parsed = JSON.parse(raw.toString("utf8")) as RunnerToServerMessage;
+      if (parsed.type === "runner.heartbeat") {
+        observedHeartbeats.push({
+          activeRunIds: parsed.activeRunIds,
+          heldLeaseTokens: parsed.heldLeaseTokens,
+        });
+      }
+    });
+
+    // (a) handleLockGranted after run.cancel does NOT pollute runner.heartbeat
+    const { body: cancelTaskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "CANCEL_LOCK_RACE",
+          description: "CANCEL_LOCK_RACE",
+          taskType: "code",
+          workspaceMode: "shared_locked",
+          assigneeMemberId: member1,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    await waitFor(() =>
+      fs.existsSync(path.join(stateDir, "cancel-race-pid.txt")),
+    );
+    const cancelledRunId = (
+      await apiJson<{ runs: Array<{ id: string }> }>(
+        httpBase,
+        cookie,
+        `/api/tasks/${cancelTaskBody.task.id}`,
+      )
+    ).body.runs[0]!.id;
+    expect(runner.getActiveRunIds()).toContain(cancelledRunId);
+
+    await apiJson(
+      httpBase,
+      cookie,
+      `/api/tasks/${cancelTaskBody.task.id}/cancel`,
+      { method: "POST" },
+    );
+    await waitFor(() => runner.getActiveRunIds().length === 0);
+
+    server.wsHub.sendToRunner(runnerId, {
+      type: "lock.granted",
+      lockKey: "project:stale-lock",
+      runId: cancelledRunId,
+      taskId: cancelTaskBody.task.id,
+      leaseToken: "stale-lease-after-cancel",
+      leaseExpiresAt: Date.now() + 60_000,
+    });
+
+    const hbCountBefore = observedHeartbeats.length;
+    await waitFor(() => observedHeartbeats.length >= hbCountBefore + 2);
+    const latestHb = observedHeartbeats.at(-1)!;
+    expect(latestHb.activeRunIds).toEqual([]);
+    expect(latestHb.heldLeaseTokens).toEqual([]);
+    expect(runner.getActiveRunIds()).toEqual([]);
+    expect(runner.getHeldLeaseTokens()).toEqual([]);
+
+    // (b) consultation run calling studio_reply_message exits active tracking cleanly
+    fs.writeFileSync(
+      path.join(stateDir, "consult-meta.json"),
+      JSON.stringify({ consultantMemberId: member2 }),
+    );
+    const { body: consultTaskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "CONSULT_ASKER",
+          description: "CONSULT_ASKER",
+          taskType: "code",
+          workspaceMode: "shared_locked",
+          assigneeMemberId: member1,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+
+    await waitFor(async () => {
+      const { body } = await apiJson<{ task: { status: string } }>(
+        httpBase,
+        cookie,
+        `/api/tasks/${consultTaskBody.task.id}`,
+      );
+      return body.task.status === "done";
+    });
+
+    const consultRunId = fs
+      .readFileSync(path.join(stateDir, "consult-run-id.txt"), "utf8")
+      .trim();
+    const consultRow = server.db
+      .prepare("SELECT run_kind, status FROM task_runs WHERE id = ?")
+      .get(consultRunId) as { run_kind: string; status: string };
+    expect(consultRow.run_kind).toBe("consultation");
+    expect(consultRow.status).toBe("succeeded");
+    expect(
+      fs.readFileSync(path.join(stateDir, "asker-got-reply.txt"), "utf8"),
+    ).toContain("Yes, use URP.");
+    await waitFor(() => runner.getActiveRunIds().length === 0);
+
+    const consultBridgeRes = await fetch(`${runner.getBridgeUrl()}/mcp/invoke`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        toolName: "studio_update_progress",
+        runId: consultRunId,
+        args: { progressPct: 10 },
+      }),
+    });
+    expect(consultBridgeRes.status).toBe(403);
+
+    // (c) git_worktree without branchName derives studio/task-<id8>, terminal decideGate kills warm process,
+    //     and changes_requested retry re-attaches existing branch cleanly
+    const { body: wtTaskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "WT_GATE_RETRY",
+          description: "WT_GATE_RETRY",
+          taskType: "code",
+          workspaceMode: "git_worktree",
+          assigneeMemberId: member1,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const expectedFallbackBranch = `studio/task-${wtTaskBody.task.id.slice(0, 8)}`;
+
+    let gate1Id = "";
+    await waitFor(async () => {
+      const { body: inbox } = await apiJson<{
+        gates: Array<{ id: string; taskId: string }>;
+      }>(httpBase, cookie, `/api/inbox?projectId=${encodeURIComponent(projectId)}`);
+      const g = inbox.gates.find((x) => x.taskId === wtTaskBody.task.id);
+      if (g) {
+        gate1Id = g.id;
+        return true;
+      }
+      return false;
+    });
+
+    const attempt1Meta = JSON.parse(
+      fs.readFileSync(path.join(stateDir, "wt-attempt-1.json"), "utf8"),
+    ) as {
+      runId: string;
+      pid: number;
+      cwd: string;
+      branch: string;
+      hasAttempt1File: boolean;
+    };
+    expect(attempt1Meta.branch).toBe(expectedFallbackBranch);
+    expect(attempt1Meta.cwd.startsWith(repoDir)).toBe(false);
+    expect(isProcessAlive(attempt1Meta.pid)).toBe(true);
+
+    // Decide changes_requested -> tears down warm pid1, revokes bridge, dispatches retry run2 on SAME branch
+    const { status: crStatus } = await apiJson(
+      httpBase,
+      cookie,
+      `/api/gates/${gate1Id}/decide`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          decision: "changes_requested",
+          comment: "Add attempt2.txt",
+        }),
+      },
+    );
+    expect(crStatus).toBe(200);
+
+    await waitFor(() => !isProcessAlive(attempt1Meta.pid));
+    const revokedAttempt1Bridge = await fetch(
+      `${runner.getBridgeUrl()}/mcp/invoke`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          toolName: "studio_update_progress",
+          runId: attempt1Meta.runId,
+          args: { progressPct: 50 },
+        }),
+      },
+    );
+    expect(revokedAttempt1Bridge.status).toBe(403);
+
+    // Wait for attempt 2's gate
+    let gate2Id = "";
+    await waitFor(async () => {
+      const { body: inbox } = await apiJson<{
+        gates: Array<{ id: string; taskId: string }>;
+      }>(httpBase, cookie, `/api/inbox?projectId=${encodeURIComponent(projectId)}`);
+      const g = inbox.gates.find(
+        (x) => x.taskId === wtTaskBody.task.id && x.id !== gate1Id,
+      );
+      if (g) {
+        gate2Id = g.id;
+        return true;
+      }
+      return false;
+    });
+
+    const attempt2Meta = JSON.parse(
+      fs.readFileSync(path.join(stateDir, "wt-attempt-2.json"), "utf8"),
+    ) as {
+      runId: string;
+      pid: number;
+      cwd: string;
+      branch: string;
+      hasAttempt1File: boolean;
+    };
+    expect(attempt2Meta.branch).toBe(expectedFallbackBranch);
+    expect(attempt2Meta.hasAttempt1File).toBe(true);
+    expect(attempt2Meta.pid).not.toBe(attempt1Meta.pid);
+    expect(isProcessAlive(attempt2Meta.pid)).toBe(true);
+
+    // Approve gate 2 (complete_task) -> tears down warm pid2 & completes task
+    const { status: approve2Status } = await apiJson(
+      httpBase,
+      cookie,
+      `/api/gates/${gate2Id}/decide`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          decision: "approved",
+          comment: "Looks solid",
+        }),
+      },
+    );
+    expect(approve2Status).toBe(200);
+    await waitFor(() => !isProcessAlive(attempt2Meta.pid));
+    await waitFor(() => runner.getActiveRunIds().length === 0);
+
+    const { body: wtDone } = await apiJson<{ task: { status: string } }>(
+      httpBase,
+      cookie,
+      `/api/tasks/${wtTaskBody.task.id}`,
+    );
+    expect(wtDone.task.status).toBe("done");
+
+    // (d) rejected gate also tears down warm process & revokes bridge
+    const { body: rejectTaskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "WT_REJECT_TEST",
+          description: "WT_REJECT_TEST",
+          taskType: "code",
+          workspaceMode: "shared_locked",
+          assigneeMemberId: member1,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    let rejectGateId = "";
+    await waitFor(async () => {
+      const { body: inbox } = await apiJson<{
+        gates: Array<{ id: string; taskId: string }>;
+      }>(httpBase, cookie, `/api/inbox?projectId=${encodeURIComponent(projectId)}`);
+      const g = inbox.gates.find((x) => x.taskId === rejectTaskBody.task.id);
+      if (g) {
+        rejectGateId = g.id;
+        return true;
+      }
+      return false;
+    });
+    const rejectMeta = JSON.parse(
+      fs.readFileSync(path.join(stateDir, "reject-pid.json"), "utf8"),
+    ) as { runId: string; pid: number };
+    expect(isProcessAlive(rejectMeta.pid)).toBe(true);
+
+    const { status: rejectStatus } = await apiJson(
+      httpBase,
+      cookie,
+      `/api/gates/${rejectGateId}/decide`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          decision: "rejected",
+          comment: "Rejected cleanly",
+        }),
+      },
+    );
+    expect(rejectStatus).toBe(200);
+    await waitFor(() => !isProcessAlive(rejectMeta.pid));
+    await waitFor(() => runner.getActiveRunIds().length === 0);
+    const revokedRejectBridge = await fetch(
+      `${runner.getBridgeUrl()}/mcp/invoke`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          toolName: "studio_update_progress",
+          runId: rejectMeta.runId,
+          args: { progressPct: 50 },
+        }),
+      },
+    );
+    expect(revokedRejectBridge.status).toBe(403);
+  }, 45000);
+
+  it("aborts cleanly when run.cancel races with async run.start createWorktree without spawning CLI or leaving active worktree", async () => {
+    const raceRepoDir = makeTempDir("gamestudio-race-repo-");
+    const raceArtDir = makeTempDir("gamestudio-race-art-");
+    const raceCacheDir = makeTempDir("gamestudio-race-cache-");
+    const raceBinDir = makeTempDir("gamestudio-race-bin-");
+    const raceMarker = path.join(raceArtDir, "cli-spawned.marker");
+
+    execFileSync("git", ["init", "-b", "main", raceRepoDir], { stdio: "pipe" });
+    execFileSync("git", ["config", "user.email", "race@gamestudio.local"], {
+      cwd: raceRepoDir,
+      stdio: "pipe",
+    });
+    execFileSync("git", ["config", "user.name", "Race Bot"], {
+      cwd: raceRepoDir,
+      stdio: "pipe",
+    });
+    fs.writeFileSync(path.join(raceRepoDir, "README.md"), "# Race\n", "utf8");
+    execFileSync("git", ["add", "README.md"], { cwd: raceRepoDir, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: raceRepoDir, stdio: "pipe" });
+
+    const markerCli = writeExecutableScript(
+      raceBinDir,
+      "codex-marker",
+      `
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(raceMarker)}, "spawned");
+console.log(JSON.stringify({ type: "turn.completed" }));
+      `,
+    );
+
+    const receivedFromRunner: RunnerToServerMessage[] = [];
+    const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    await new Promise<void>((resolve) => wss.once("listening", resolve));
+    cleanups.push(
+      () =>
+        new Promise<void>((resolve) => {
+          wss.close(() => resolve());
+        }),
+    );
+
+    const wssAddr = wss.address() as { port: number };
+    const raceRunId = "race-run-1";
+    let sentCancel = false;
+
+    wss.on("connection", (ws) => {
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString("utf8")) as RunnerToServerMessage;
+        receivedFromRunner.push(msg);
+        if (msg.type === "runner.register" && !sentCancel) {
+          sentCancel = true;
+          const startMsg: ServerToRunnerMessage = {
+            type: "run.start",
+            runId: raceRunId,
+            taskToken: "race-task-token",
+            projectId: "proj-race",
+            taskId: "task-race-1234",
+            agentId: "codex",
+            localPath: raceRepoDir,
+            workspaceMode: "git_worktree",
+            branchName: "studio/race-cancel-branch",
+            briefMd: "Should be aborted before CLI spawn",
+            skills: [],
+          };
+          ws.send(JSON.stringify(startMsg));
+          // Send run.cancel immediately on the next tick while async createWorktree is in flight
+          setImmediate(() => {
+            const cancelMsg: ServerToRunnerMessage = {
+              type: "run.cancel",
+              runId: raceRunId,
+              reason: "Cancelled during createWorktree",
+            };
+            ws.send(JSON.stringify(cancelMsg));
+          });
+        }
+      });
+    });
+
+    const raceRunner = new RunnerAgent({
+      config: createDefaultRunnerConfig({
+        runnerName: "RaceRunner",
+        serverUrl: `http://127.0.0.1:${wssAddr.port}`,
+        runnerToken: "race-token",
+        bridgePort: 0,
+        cliPaths: { codex: markerCli },
+        artifactsRoot: raceArtDir,
+        cacheRoot: raceCacheDir,
+        minFreeDiskBytes: 0,
+        projects: [
+          {
+            projectId: "proj-race",
+            projectSlug: "race-proj",
+            localPath: raceRepoDir,
+            repoKind: "git",
+          },
+        ],
+      }),
+    });
+    cleanups.push(async () => {
+      await raceRunner.stop();
+    });
+
+    await raceRunner.start();
+    await raceRunner.waitForRegistered(5000);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    expect(fs.existsSync(raceMarker)).toBe(false);
+    expect(
+      receivedFromRunner.some(
+        (m) => m.type === "run.started" || m.type === "run.failed",
+      ),
+    ).toBe(false);
+    expect(raceRunner.getActiveRunIds()).toEqual([]);
+
+    const wtRoot = path.join(raceArtDir, "worktrees");
+    if (fs.existsSync(wtRoot)) {
+      expect(fs.readdirSync(wtRoot)).toEqual([]);
+    }
+    const wtList = execFileSync("git", ["worktree", "list", "--porcelain"], {
+      cwd: raceRepoDir,
+      encoding: "utf8",
+    });
+    expect(wtList.match(/^worktree /gm)?.length ?? 0).toBe(1);
+  }, 20000);
 });

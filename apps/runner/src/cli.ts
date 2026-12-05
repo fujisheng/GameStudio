@@ -175,7 +175,57 @@ export async function startLocalStudioUp(
     );
 
     const authService = new AuthService(server.db, serverConfig);
-    const { plainToken: runnerToken } = authService.createRunnerToken(runnerName);
+    const tokenFilePath = path.join(dataDir, "local-runner-token.json");
+    let runnerToken: string | null = null;
+
+    if (fs.existsSync(tokenFilePath)) {
+      try {
+        const raw = fs.readFileSync(tokenFilePath, "utf8");
+        const parsed = JSON.parse(raw) as {
+          tokenId?: unknown;
+          plainToken?: unknown;
+        };
+        if (
+          typeof parsed.tokenId === "string" &&
+          parsed.tokenId.length > 0 &&
+          typeof parsed.plainToken === "string" &&
+          parsed.plainToken.length > 0
+        ) {
+          const row = server.db
+            .prepare(
+              "SELECT id, revoked_at FROM runner_tokens WHERE id = ? LIMIT 1",
+            )
+            .get(parsed.tokenId) as
+            | { id: string; revoked_at: number | null }
+            | undefined;
+          const verified = authService.verifyRunnerToken(parsed.plainToken);
+          if (row && row.revoked_at === null && verified?.id === row.id) {
+            runnerToken = parsed.plainToken;
+          }
+        }
+      } catch {
+        // 忽略损坏的本地令牌缓存，重新签发
+      }
+    }
+
+    if (!runnerToken) {
+      const minted = authService.createRunnerToken(runnerName);
+      runnerToken = minted.plainToken;
+      fs.writeFileSync(
+        tokenFilePath,
+        `${JSON.stringify(
+          {
+            tokenId: minted.id,
+            plainToken: minted.plainToken,
+            runnerName,
+          },
+          null,
+          2,
+        )}\n`,
+        { encoding: "utf8", mode: 0o600 },
+      );
+      fs.chmodSync(tokenFilePath, 0o600);
+    }
 
     const projectService = new ProjectService(server.db);
     const runnerProjects: RunnerProjectConfig[] = [];

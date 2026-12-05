@@ -13,7 +13,7 @@ RUN npm ci
 COPY packages ./packages
 COPY apps ./apps
 
-RUN npx tsc -b packages/protocol packages/studio-mcp apps/server \
+RUN npx tsc -b --force packages/protocol packages/studio-mcp apps/server \
   && npm run copy-assets -w @gamestudio/server \
   && if [ -f apps/web/package.json ]; then npm ci && npm run build -w apps/web; else mkdir -p apps/web/dist; fi \
   && npm prune --omit=dev \
@@ -27,15 +27,15 @@ ENV NODE_ENV=production \
     STUDIO_PORT=3900 \
     STUDIO_DATA_DIR=/data
 
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/packages/protocol/package.json ./packages/protocol/package.json
-COPY --from=builder /app/packages/protocol/dist ./packages/protocol/dist
-COPY --from=builder /app/apps/server/package.json ./apps/server/package.json
-COPY --from=builder /app/apps/server/dist ./apps/server/dist
-COPY --from=builder /app/apps/web/dist ./apps/web/dist
+COPY --from=builder --chown=node:node /app/package.json ./package.json
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/packages/protocol/package.json ./packages/protocol/package.json
+COPY --from=builder --chown=node:node /app/packages/protocol/dist ./packages/protocol/dist
+COPY --from=builder --chown=node:node /app/apps/server/package.json ./apps/server/package.json
+COPY --from=builder --chown=node:node /app/apps/server/dist ./apps/server/dist
+COPY --from=builder --chown=node:node /app/apps/web/dist ./apps/web/dist
 
-RUN mkdir -p /data && chown -R node:node /data /app
+RUN mkdir -p /data && chown node:node /data
 
 USER node
 EXPOSE 3900

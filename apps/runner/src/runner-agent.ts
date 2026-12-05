@@ -6,6 +6,7 @@ import WebSocket from "ws";
 import {
   ServerToRunnerMessageSchema,
   type McpToolName,
+  type RunKind,
   type RunnerArch,
   type RunnerOs,
   type RunnerToServerMessage,
@@ -75,6 +76,7 @@ interface TrackedRun {
   projectId: string;
   taskId: string;
   agentId: string;
+  runKind: RunKind;
   localPath: string;
   worktreePath?: string;
   branchName?: string | null;
@@ -185,6 +187,15 @@ export class RunnerAgent {
   private readonly httpBaseUrl: string;
   private readonly wsUrl: string;
   private readonly runs = new Map<string, TrackedRun>();
+  private readonly pendingCancels = new Map<
+    string,
+    {
+      taskId?: string;
+      localPath?: string;
+      branchName?: string | null;
+      promise: Promise<void>;
+    }
+  >();
   private readonly pendingMcpRequests = new Map<string, PendingMcpRequest>();
   private readonly heldLeasesByRun = new Map<string, Map<string, string>>();
 
@@ -296,6 +307,9 @@ export class RunnerAgent {
       if (tracked) {
         tracked.cancelled = true;
         tracked.terminal = true;
+        if (tracked.startingPromise) {
+          await tracked.startingPromise.catch(() => {});
+        }
       }
       this.bridge.revokeRun(runId);
       if (this.adapter) {
@@ -307,10 +321,27 @@ export class RunnerAgent {
         } catch {
           // 忽略关闭阶段的进程强杀异常
         }
+        try {
+          await this.adapter.cleanupWorkspace({
+            runId,
+            artifactsRoot: this.config.artifactsRoot,
+          });
+        } catch {
+          // ignore sandbox cleanup errors on shutdown
+        }
+      }
+      if (tracked?.worktreePath) {
+        const wtPath = tracked.worktreePath;
+        tracked.worktreePath = undefined;
+        await removeWorktree({
+          localPath: tracked.localPath,
+          worktreePath: wtPath,
+        }).catch(() => {});
       }
     }
     this.heldLeasesByRun.clear();
     this.runs.clear();
+    await this.adapter?.dispose?.();
 
     const ws = this.ws;
     this.ws = null;
@@ -701,85 +732,21 @@ export class RunnerAgent {
       return;
     }
 
-    try {
-      const freeBytes = checkFreeDiskBytes(this.config.artifactsRoot);
-      if (freeBytes < this.config.minFreeDiskBytes) {
-        this.sendWs({
-          type: "run.failed",
-          runId: msg.runId,
-          reason: `INSUFFICIENT_DISK_SPACE: available ${freeBytes} bytes < minimum ${this.config.minFreeDiskBytes} bytes`,
-          exitCode: null,
-          ts: Date.now(),
-        });
-        return;
-      }
-    } catch (err) {
-      this.sendWs({
-        type: "run.failed",
-        runId: msg.runId,
-        reason: `DISK_CHECK_FAILED: ${err instanceof Error ? err.message : String(err)}`,
-        exitCode: null,
-        ts: Date.now(),
-      });
-      return;
-    }
-
-    let worktreePath: string | undefined;
-    let effectiveBranchName = msg.branchName ?? null;
+    const resolvedLocalPath = path.resolve(msg.localPath);
+    let effectiveBranchName =
+      msg.workspaceMode === "git_worktree"
+        ? msg.branchName?.trim() || `studio/task-${msg.taskId.slice(0, 8)}`
+        : (msg.branchName ?? null);
     let effectiveBaseCommitSha = msg.baseCommitSha ?? null;
-
-    if (msg.workspaceMode === "git_worktree" && msg.branchName) {
-      const candidateWorktree = path.join(
-        path.resolve(this.config.artifactsRoot),
-        "worktrees",
-        msg.runId,
-      );
-      const wtResult = await createWorktree({
-        localPath: msg.localPath,
-        worktreePath: candidateWorktree,
-        branchName: msg.branchName,
-        baseRef: msg.baseCommitSha?.trim() || "HEAD",
-        protectedBranches: this.config.gitSync.protectedBranches,
-      });
-      if (!wtResult.ok) {
-        this.sendWs({
-          type: "run.failed",
-          runId: msg.runId,
-          reason: wtResult.error ?? "Failed to create git worktree",
-          exitCode: null,
-          ts: Date.now(),
-        });
-        return;
-      }
-      worktreePath = wtResult.worktreePath;
-      effectiveBranchName = wtResult.branchName;
-      if (wtResult.headCommitSha) {
-        effectiveBaseCommitSha = wtResult.headCommitSha;
-      }
-    }
-
-    const bridgeLocalPath = worktreePath ?? msg.localPath;
-    this.bridge.registerRun({
-      runId: msg.runId,
-      taskToken: msg.taskToken,
-      projectId: msg.projectId,
-      taskId: msg.taskId,
-      runnerId: this.config.runnerName,
-      localPath: bridgeLocalPath,
-      sandboxDir: path.join(
-        path.resolve(this.config.artifactsRoot),
-        "runs",
-        msg.runId,
-      ),
-    });
 
     const tracked: TrackedRun = {
       runId: msg.runId,
       projectId: msg.projectId,
       taskId: msg.taskId,
       agentId: msg.agentId,
-      localPath: path.resolve(msg.localPath),
-      worktreePath,
+      runKind: msg.runKind ?? "execution",
+      localPath: resolvedLocalPath,
+      worktreePath: undefined,
       branchName: effectiveBranchName,
       baseCommitSha: effectiveBaseCommitSha,
       externalSessionId: msg.externalSessionId ?? null,
@@ -796,7 +763,130 @@ export class RunnerAgent {
     this.runs.set(msg.runId, tracked);
 
     const startTask = (async () => {
+      let worktreePath: string | undefined;
+      let bridgeRegistered = false;
       try {
+        try {
+          const freeBytes = checkFreeDiskBytes(this.config.artifactsRoot);
+          if (freeBytes < this.config.minFreeDiskBytes) {
+            tracked.terminal = true;
+            this.heldLeasesByRun.delete(msg.runId);
+            this.runs.delete(msg.runId);
+            if (!tracked.cancelled && !this.stopped) {
+              this.sendWs({
+                type: "run.failed",
+                runId: msg.runId,
+                reason: `INSUFFICIENT_DISK_SPACE: available ${freeBytes} bytes < minimum ${this.config.minFreeDiskBytes} bytes`,
+                exitCode: null,
+                ts: Date.now(),
+              });
+            }
+            return;
+          }
+        } catch (err) {
+          tracked.terminal = true;
+          this.heldLeasesByRun.delete(msg.runId);
+          this.runs.delete(msg.runId);
+          if (!tracked.cancelled && !this.stopped) {
+            this.sendWs({
+              type: "run.failed",
+              runId: msg.runId,
+              reason: `DISK_CHECK_FAILED: ${err instanceof Error ? err.message : String(err)}`,
+              exitCode: null,
+              ts: Date.now(),
+            });
+          }
+          return;
+        }
+
+        const matchingCancels = Array.from(this.pendingCancels.values()).filter(
+          (entry) =>
+            entry.taskId === msg.taskId ||
+            (msg.workspaceMode === "git_worktree" &&
+              entry.localPath === resolvedLocalPath &&
+              (!entry.branchName ||
+                !effectiveBranchName ||
+                entry.branchName === effectiveBranchName)),
+        );
+        if (matchingCancels.length > 0) {
+          await Promise.allSettled(matchingCancels.map((entry) => entry.promise));
+        }
+
+        if (tracked.cancelled || this.stopped) {
+          tracked.terminal = true;
+          this.heldLeasesByRun.delete(msg.runId);
+          this.runs.delete(msg.runId);
+          return;
+        }
+
+        if (msg.workspaceMode === "git_worktree" && effectiveBranchName) {
+          const candidateWorktree = path.join(
+            path.resolve(this.config.artifactsRoot),
+            "worktrees",
+            msg.runId,
+          );
+          const wtResult = await createWorktree({
+            localPath: msg.localPath,
+            worktreePath: candidateWorktree,
+            branchName: effectiveBranchName,
+            baseRef: msg.baseCommitSha?.trim() || "HEAD",
+            protectedBranches: this.config.gitSync.protectedBranches,
+          });
+
+          if (tracked.cancelled || this.stopped) {
+            if (wtResult.ok && wtResult.worktreePath) {
+              await removeWorktree({
+                localPath: msg.localPath,
+                worktreePath: wtResult.worktreePath,
+              }).catch(() => {});
+            }
+            tracked.worktreePath = undefined;
+            tracked.terminal = true;
+            this.heldLeasesByRun.delete(msg.runId);
+            this.runs.delete(msg.runId);
+            return;
+          }
+
+          if (!wtResult.ok) {
+            tracked.terminal = true;
+            this.heldLeasesByRun.delete(msg.runId);
+            this.runs.delete(msg.runId);
+            this.sendWs({
+              type: "run.failed",
+              runId: msg.runId,
+              reason: wtResult.error ?? "Failed to create git worktree",
+              exitCode: null,
+              ts: Date.now(),
+            });
+            return;
+          }
+
+          worktreePath = wtResult.worktreePath;
+          tracked.worktreePath = worktreePath;
+          effectiveBranchName = wtResult.branchName;
+          tracked.branchName = effectiveBranchName;
+          if (wtResult.headCommitSha) {
+            effectiveBaseCommitSha = wtResult.headCommitSha;
+            tracked.baseCommitSha = effectiveBaseCommitSha;
+          }
+        }
+
+        const bridgeLocalPath = worktreePath ?? msg.localPath;
+        this.bridge.registerRun({
+          runId: msg.runId,
+          taskToken: msg.taskToken,
+          projectId: msg.projectId,
+          taskId: msg.taskId,
+          runnerId: this.config.runnerName,
+          localPath: bridgeLocalPath,
+          sandboxDir: path.join(
+            path.resolve(this.config.artifactsRoot),
+            "runs",
+            msg.runId,
+          ),
+        });
+        bridgeRegistered = true;
+
         const result = await this.getAdapter().startRun(
           {
             runId: msg.runId,
@@ -849,10 +939,14 @@ export class RunnerAgent {
           await this.handleAdapterRunExit(tracked, deferred);
         }
       } catch (err) {
+        tracked.terminal = true;
         this.heldLeasesByRun.delete(msg.runId);
-        this.bridge.unregisterRun(msg.runId);
+        if (bridgeRegistered) {
+          this.bridge.unregisterRun(msg.runId);
+        }
         this.runs.delete(msg.runId);
         if (worktreePath) {
+          tracked.worktreePath = undefined;
           await removeWorktree({
             localPath: msg.localPath,
             worktreePath,
@@ -987,41 +1081,63 @@ export class RunnerAgent {
   private async handleRunCancel(
     msg: Extract<ServerToRunnerMessage, { type: "run.cancel" }>,
   ): Promise<void> {
-    this.bridge.revokeRun(msg.runId);
-    this.heldLeasesByRun.delete(msg.runId);
+    const existingCancel = this.pendingCancels.get(msg.runId);
+    if (existingCancel) {
+      await existingCancel.promise;
+      return;
+    }
 
     const tracked = this.runs.get(msg.runId);
-    if (tracked) {
-      tracked.cancelled = true;
-      tracked.terminal = true;
-      tracked.activeTurn = false;
-      if (tracked.startingPromise) {
-        await tracked.startingPromise.catch(() => {});
+    const cancelTask = (async () => {
+      try {
+        this.bridge.revokeRun(msg.runId);
+        this.heldLeasesByRun.delete(msg.runId);
+
+        if (tracked) {
+          tracked.cancelled = true;
+          tracked.terminal = true;
+          tracked.activeTurn = false;
+          if (tracked.startingPromise) {
+            await tracked.startingPromise.catch(() => {});
+          }
+        }
+
+        await this.getAdapter().stopRun({
+          runId: msg.runId,
+          reason: msg.reason,
+        });
+
+        try {
+          await this.getAdapter().cleanupWorkspace({
+            runId: msg.runId,
+            artifactsRoot: this.config.artifactsRoot,
+          });
+        } catch {
+          // 忽略不存在或已清理的沙箱目录
+        }
+
+        if (tracked?.worktreePath) {
+          const wtPath = tracked.worktreePath;
+          tracked.worktreePath = undefined;
+          await removeWorktree({
+            localPath: tracked.localPath,
+            worktreePath: wtPath,
+          }).catch(() => {});
+        }
+
+        this.runs.delete(msg.runId);
+      } finally {
+        this.pendingCancels.delete(msg.runId);
       }
-    }
+    })();
 
-    await this.getAdapter().stopRun({
-      runId: msg.runId,
-      reason: msg.reason,
+    this.pendingCancels.set(msg.runId, {
+      taskId: tracked?.taskId,
+      localPath: tracked?.localPath,
+      branchName: tracked?.branchName,
+      promise: cancelTask,
     });
-
-    try {
-      await this.getAdapter().cleanupWorkspace({
-        runId: msg.runId,
-        artifactsRoot: this.config.artifactsRoot,
-      });
-    } catch {
-      // 忽略不存在或已清理的沙箱目录
-    }
-
-    if (tracked?.worktreePath) {
-      await removeWorktree({
-        localPath: tracked.localPath,
-        worktreePath: tracked.worktreePath,
-      }).catch(() => {});
-    }
-
-    this.runs.delete(msg.runId);
+    await cancelTask;
   }
 
   private async handleGitSync(
@@ -1120,8 +1236,21 @@ export class RunnerAgent {
         const tracked = this.runs.get(pending.runId);
         if (tracked) {
           tracked.terminal = true;
+          queueMicrotask(() => {
+            void this.cleanupWarmTerminalRun(tracked);
+          });
         }
         this.heldLeasesByRun.delete(pending.runId);
+      } else if (pending.toolName === "studio_reply_message") {
+        const tracked = this.runs.get(pending.runId);
+        if (tracked && tracked.runKind === "consultation") {
+          tracked.terminal = true;
+          this.heldLeasesByRun.delete(pending.runId);
+          this.bridge.revokeRun(pending.runId);
+          queueMicrotask(() => {
+            void this.cleanupWarmTerminalRun(tracked);
+          });
+        }
       }
       pending.resolve({
         ok: true,
@@ -1145,24 +1274,29 @@ export class RunnerAgent {
   private async handleLockGranted(
     msg: Extract<ServerToRunnerMessage, { type: "lock.granted" }>,
   ): Promise<void> {
+    const tracked = this.runs.get(msg.runId);
+    if (!tracked || tracked.cancelled || tracked.terminal || this.stopped) {
+      return;
+    }
+
+    if (tracked.startingPromise) {
+      await tracked.startingPromise;
+      if (
+        this.stopped ||
+        tracked.cancelled ||
+        tracked.terminal ||
+        this.runs.get(msg.runId) !== tracked
+      ) {
+        return;
+      }
+    }
+
     let leaseMap = this.heldLeasesByRun.get(msg.runId);
     if (!leaseMap) {
       leaseMap = new Map();
       this.heldLeasesByRun.set(msg.runId, leaseMap);
     }
     leaseMap.set(msg.leaseToken, msg.lockKey);
-
-    const tracked = this.runs.get(msg.runId);
-    if (!tracked || tracked.cancelled || tracked.terminal) {
-      return;
-    }
-
-    if (tracked.startingPromise) {
-      await tracked.startingPromise;
-      if (tracked.cancelled || tracked.terminal) {
-        return;
-      }
-    }
 
     const wakeupMd = [
       `[STUDIO_LOCK_GRANTED] Resource lock '${msg.lockKey}' has been granted.`,
@@ -1255,6 +1389,10 @@ export class RunnerAgent {
       typeof result.leaseToken === "string" &&
       typeof result.lockKey === "string"
     ) {
+      const tracked = this.runs.get(runId);
+      if (!tracked || tracked.cancelled || tracked.terminal) {
+        return;
+      }
       let leaseMap = this.heldLeasesByRun.get(runId);
       if (!leaseMap) {
         leaseMap = new Map();
@@ -1373,6 +1511,43 @@ export class RunnerAgent {
           : {}),
       ts: ev.ts,
     });
+
+    if (ev.eventKind === "turn_done" && tracked.terminal) {
+      queueMicrotask(() => {
+        void this.cleanupWarmTerminalRun(tracked);
+      });
+    }
+  }
+
+  private async cleanupWarmTerminalRun(tracked: TrackedRun): Promise<void> {
+    if (this.stopped || tracked.cancelled || !tracked.terminal) {
+      return;
+    }
+    const inspect = await this.getAdapter().inspectRun({
+      runId: tracked.runId,
+    });
+    if (!inspect.found || !inspect.warmAlive || inspect.busyInTurn) {
+      return;
+    }
+    try {
+      await this.getAdapter().stopRun({
+        runId: tracked.runId,
+        reason: "Run completed terminally",
+      });
+    } catch {
+      // 忽略终态暖进程清理异常
+    }
+    try {
+      await this.getAdapter().cleanupWorkspace({
+        runId: tracked.runId,
+        artifactsRoot: this.config.artifactsRoot,
+      });
+    } catch {
+      // 忽略终态沙箱清理异常
+    }
+    this.heldLeasesByRun.delete(tracked.runId);
+    this.bridge.unregisterRun(tracked.runId);
+    this.runs.delete(tracked.runId);
   }
 
   private async emitQueuedTurnStarted(tracked: TrackedRun): Promise<void> {
@@ -1418,6 +1593,12 @@ export class RunnerAgent {
       this.heldLeasesByRun.delete(runId);
       this.bridge.unregisterRun(runId);
       this.runs.delete(runId);
+      void this.getAdapter()
+        .cleanupWorkspace({
+          runId,
+          artifactsRoot: this.config.artifactsRoot,
+        })
+        .catch(() => {});
       if (!tracked.cancelled && !this.stopped) {
         this.sendWs({
           type: "run.failed",
@@ -1485,6 +1666,12 @@ export class RunnerAgent {
       this.heldLeasesByRun.delete(tracked.runId);
       this.bridge.unregisterRun(tracked.runId);
       this.runs.delete(tracked.runId);
+      await this.getAdapter()
+        .cleanupWorkspace({
+          runId: tracked.runId,
+          artifactsRoot: this.config.artifactsRoot,
+        })
+        .catch(() => {});
       this.sendWs({
         type: "run.failed",
         runId: tracked.runId,
@@ -1526,6 +1713,12 @@ export class RunnerAgent {
       this.heldLeasesByRun.delete(tracked.runId);
       this.bridge.unregisterRun(tracked.runId);
       this.runs.delete(tracked.runId);
+      await this.getAdapter()
+        .cleanupWorkspace({
+          runId: tracked.runId,
+          artifactsRoot: this.config.artifactsRoot,
+        })
+        .catch(() => {});
     }
   }
 

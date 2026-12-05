@@ -38,6 +38,7 @@ import type {
 const DEFAULT_BRIDGE_URL = "http://127.0.0.1:3910";
 const DEFAULT_WARM_IDLE_TTL_MS = 300_000;
 const DEFAULT_KILL_GRACE_MS = 3_000;
+const DEFAULT_MAX_FINISHED_RUN_RECORDS = 128;
 const MAX_STDERR_TAIL_LINES = 50;
 
 const FORBIDDEN_ENV_KEYS = new Set([
@@ -56,6 +57,7 @@ export interface NativeCliAdapterOptions {
   cliTemplates?: Record<string, CliTemplate | CliTemplateConfig>;
   warmIdleTtlMs?: number;
   killGraceMs?: number;
+  maxFinishedRunRecords?: number;
   registry?: DriverRegistry;
   onStderr?: (runId: string, line: string) => void;
   onRunExit?: (ev: RunExitEvent) => void;
@@ -109,6 +111,7 @@ interface ActiveRunRecord {
   onEvent: (ev: AgentStreamEvent) => void;
   onExit?: (ev: RunExitEvent) => void;
   closePromise: Promise<void> | null;
+  finishedAt: number | null;
 }
 
 function createLineProcessor(onLine: (line: string) => void): {
@@ -199,6 +202,7 @@ export class NativeCliAdapter implements ExecutionAdapter {
   private readonly cliTemplates: Record<string, CliTemplate | CliTemplateConfig>;
   private readonly warmIdleTtlMs: number;
   private readonly killGraceMs: number;
+  private readonly maxFinishedRunRecords: number;
   private readonly registry: DriverRegistry;
   private readonly onStderr?: (runId: string, line: string) => void;
   private readonly onRunExit?: (ev: RunExitEvent) => void;
@@ -223,6 +227,10 @@ export class NativeCliAdapter implements ExecutionAdapter {
     this.cliTemplates = { ...(options.cliTemplates ?? {}) };
     this.warmIdleTtlMs = options.warmIdleTtlMs ?? DEFAULT_WARM_IDLE_TTL_MS;
     this.killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
+    this.maxFinishedRunRecords = Math.max(
+      1,
+      options.maxFinishedRunRecords ?? DEFAULT_MAX_FINISHED_RUN_RECORDS,
+    );
     this.registry = options.registry ?? createDefaultDriverRegistry();
     this.onStderr = options.onStderr;
     this.onRunExit = options.onRunExit;
@@ -237,14 +245,18 @@ export class NativeCliAdapter implements ExecutionAdapter {
     onEvent: (ev: AgentStreamEvent) => void,
   ): Promise<StartRunResult> {
     const existing = this.runs.get(req.runId);
-    if (
-      existing &&
-      existing.child &&
-      !existing.childExited &&
-      existing.pid &&
-      isProcessAlive(existing.pid)
-    ) {
-      throw new Error(`Run '${req.runId}' is already running`);
+    if (existing) {
+      if (existing.warmClosing) {
+        await this.ensurePreviousChildClosed(existing);
+      } else if (
+        existing.child &&
+        !existing.childExited &&
+        existing.pid &&
+        isProcessAlive(existing.pid)
+      ) {
+        throw new Error(`Run '${req.runId}' is already running`);
+      }
+      this.clearWarmTimers(existing);
     }
 
     const driver = this.resolveDriver(req.agentId);
@@ -312,6 +324,7 @@ export class NativeCliAdapter implements ExecutionAdapter {
       onEvent,
       onExit: req.onExit,
       closePromise: null,
+      finishedAt: null,
     };
 
     this.runs.set(req.runId, record);
@@ -383,6 +396,50 @@ export class NativeCliAdapter implements ExecutionAdapter {
       );
     }
 
+    // 热常驻路径：双向流子进程存活时直接向 stdin 写入新回合，实现 <200ms 续聊
+    if (
+      this.isWarmChildUsable(record) &&
+      !record.busyInTurn &&
+      record.driver.formatStdinTurn
+    ) {
+      this.clearWarmTimers(record);
+      record.onEvent = onEvent;
+      if (req.onExit) {
+        record.onExit = req.onExit;
+      }
+      if (req.externalSessionId) {
+        record.externalSessionId = req.externalSessionId;
+        record.parseState.externalSessionId = req.externalSessionId;
+      }
+      if (req.model !== undefined) {
+        record.model = req.model;
+      }
+      if (req.effort !== undefined) {
+        record.effort = req.effort;
+      }
+      if (req.systemPrompt !== undefined) {
+        record.systemPrompt = req.systemPrompt;
+      }
+      if (req.worktreePath) {
+        record.worktreePath = path.resolve(req.worktreePath);
+        record.workingDir = record.worktreePath;
+      }
+      this.dispatchWarmStdinTurn(record, req.messageMd);
+      return {
+        runId: record.runId,
+        pid: record.pid,
+        externalSessionId: record.externalSessionId,
+        sandboxDir: record.sandbox.sandboxDir,
+        briefPath: record.sandbox.briefPath,
+        skillsDir: record.sandbox.skillsDir,
+        mcpConfigPath: record.sandbox.mcpConfigPath,
+        warmReused: true,
+      };
+    }
+
+    // 冷重启路径：若上一个进程（例如 warmClosing 退场中）仍在关闭，先等待并在超时后强杀，再重置状态与定时器
+    await this.ensurePreviousChildClosed(record);
+
     this.clearWarmTimers(record);
     record.onEvent = onEvent;
     if (req.onExit) {
@@ -404,25 +461,6 @@ export class NativeCliAdapter implements ExecutionAdapter {
     if (req.worktreePath) {
       record.worktreePath = path.resolve(req.worktreePath);
       record.workingDir = record.worktreePath;
-    }
-
-    // 热常驻路径：双向流子进程存活时直接向 stdin 写入新回合，实现 <200ms 续聊
-    if (
-      this.isWarmChildUsable(record) &&
-      !record.busyInTurn &&
-      record.driver.formatStdinTurn
-    ) {
-      this.dispatchWarmStdinTurn(record, req.messageMd);
-      return {
-        runId: record.runId,
-        pid: record.pid,
-        externalSessionId: record.externalSessionId,
-        sandboxDir: record.sandbox.sandboxDir,
-        briefPath: record.sandbox.briefPath,
-        skillsDir: record.sandbox.skillsDir,
-        mcpConfigPath: record.sandbox.mcpConfigPath,
-        warmReused: true,
-      };
     }
 
     // 若热进程仍在忙或处于冷启动态，确保沙箱仍存在并按 externalSessionId 冷重启
@@ -698,6 +736,88 @@ export class NativeCliAdapter implements ExecutionAdapter {
     }
   }
 
+  async dispose(): Promise<void> {
+    const runIds = Array.from(this.runs.keys());
+    for (const runId of runIds) {
+      const record = this.runs.get(runId);
+      if (!record) {
+        continue;
+      }
+      this.clearWarmTimers(record);
+      if (record.child && !record.childExited) {
+        try {
+          await this.stopRun({ runId, reason: "Adapter disposed" });
+        } catch {
+          // 忽略释放适配器阶段的进程终止异常
+        }
+      }
+    }
+    this.runs.clear();
+  }
+
+  private async ensurePreviousChildClosed(record: ActiveRunRecord): Promise<void> {
+    if (!record.child || record.childExited) {
+      return;
+    }
+
+    const graceMs = Math.min(this.killGraceMs, 500);
+    if (record.closePromise) {
+      await Promise.race([
+        record.closePromise,
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, graceMs);
+          timer.unref();
+        }),
+      ]);
+    }
+
+    if (
+      !record.childExited &&
+      record.child &&
+      record.pid &&
+      isProcessAlive(record.pid)
+    ) {
+      record.suppressCrash = true;
+      await killProcessTree(record.pid, this.killGraceMs);
+      if (record.closePromise) {
+        await Promise.race([
+          record.closePromise,
+          new Promise<void>((resolve) => {
+            const timer = setTimeout(resolve, 500);
+            timer.unref();
+          }),
+        ]);
+      }
+    }
+
+    if (!record.childExited) {
+      record.child = null;
+      record.childExited = true;
+    }
+  }
+
+  private pruneFinishedRuns(): void {
+    const finished: Array<{ runId: string; finishedAt: number }> = [];
+    for (const [runId, record] of this.runs) {
+      if (
+        record.childExited &&
+        !record.child &&
+        record.queuedMessages.length === 0 &&
+        record.finishedAt !== null
+      ) {
+        finished.push({ runId, finishedAt: record.finishedAt });
+      }
+    }
+    if (finished.length <= this.maxFinishedRunRecords) {
+      return;
+    }
+    finished.sort((a, b) => a.finishedAt - b.finishedAt);
+    const excess = finished.length - this.maxFinishedRunRecords;
+    for (let i = 0; i < excess; i += 1) {
+      this.runs.delete(finished[i]!.runId);
+    }
+  }
+
   private resolveDriver(agentId: string): CliDriver {
     const template = this.cliTemplates[agentId];
     if (template) {
@@ -770,6 +890,7 @@ export class NativeCliAdapter implements ExecutionAdapter {
     this.clearWarmTimers(record);
     record.parseState.emittedTurnDone = false;
     record.parseState.seenTextDelta = false;
+    record.finishedAt = null;
     record.busyInTurn = true;
     record.state = "running";
 
@@ -820,6 +941,7 @@ export class NativeCliAdapter implements ExecutionAdapter {
 
     record.child = child;
     record.childExited = false;
+    record.finishedAt = null;
     record.exitCode = null;
     record.signal = null;
     record.bidirectional = invocation.bidirectional;
@@ -968,6 +1090,7 @@ export class NativeCliAdapter implements ExecutionAdapter {
     record.childExited = true;
     record.exitCode = code;
     record.signal = signal;
+    record.finishedAt = Date.now();
 
     // 非流式或纯文本 CLI 正常退出 0 时若尚未发出 turn_done，自动补齐回合结束事件
     if (
@@ -1064,6 +1187,9 @@ export class NativeCliAdapter implements ExecutionAdapter {
           `Failed to drain queued message: ${err instanceof Error ? err.message : String(err)}`,
         );
       });
+      return;
     }
+
+    this.pruneFinishedRuns();
   }
 }
