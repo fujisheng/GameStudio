@@ -1,0 +1,60 @@
+import crypto from "node:crypto";
+import os from "node:os";
+import path from "node:path";
+
+/** 服务端运行配置与核心阈值常量 */
+export interface ServerConfig {
+  port: number;
+  host: string;
+  dataDir: string;
+  adminUsername: string;
+  adminPassword: string;
+  tokenSecret: string;
+  cookieName: string;
+  cookieSecure: boolean;
+  sessionTtlSec: number;
+  taskTokenTtlSec: number;
+  leaseSec: number;
+  disconnectGraceSec: number;
+  questionMaxTurns: number;
+  questionTimeoutSec: number;
+  transcriptFlushIntervalMs: number;
+  backupKeepCount: number;
+}
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/** 从环境变量解析 Server 配置并填充生产级默认值 */
+export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  const dataDir = env.STUDIO_DATA_DIR?.trim()
+    ? path.resolve(env.STUDIO_DATA_DIR.trim())
+    : path.join(os.homedir(), ".gamestudio");
+
+  const tokenSecret =
+    env.STUDIO_TOKEN_SECRET?.trim() || crypto.randomBytes(32).toString("hex");
+
+  return {
+    port: parsePositiveInt(env.STUDIO_PORT, 3900),
+    host: env.STUDIO_HOST?.trim() || "0.0.0.0",
+    dataDir,
+    adminUsername: env.STUDIO_ADMIN_USERNAME?.trim() || "admin",
+    adminPassword: env.STUDIO_ADMIN_PASSWORD || "gamestudio",
+    tokenSecret,
+    cookieName: "studio_session",
+    cookieSecure: env.STUDIO_COOKIE_SECURE === "true",
+    sessionTtlSec: parsePositiveInt(env.STUDIO_SESSION_TTL_SEC, 7 * 24 * 3600),
+    taskTokenTtlSec: parsePositiveInt(env.STUDIO_TASK_TOKEN_TTL_SEC, 12 * 3600),
+    leaseSec: parsePositiveInt(env.STUDIO_LOCK_LEASE_SEC, 300),
+    disconnectGraceSec: parsePositiveInt(env.STUDIO_RUNNER_GRACE_SEC, 90),
+    questionMaxTurns: parsePositiveInt(env.STUDIO_QUESTION_MAX_TURNS, 3),
+    questionTimeoutSec: parsePositiveInt(env.STUDIO_QUESTION_TIMEOUT_SEC, 15 * 60),
+    transcriptFlushIntervalMs: parsePositiveInt(env.STUDIO_TRANSCRIPT_FLUSH_MS, 500),
+    backupKeepCount: parsePositiveInt(env.STUDIO_BACKUP_KEEP_COUNT, 7),
+  };
+}
