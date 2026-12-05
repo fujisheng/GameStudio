@@ -1,11 +1,22 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildServer } from "./app.js";
-import { loadServerConfig } from "./config.js";
+import { AuthService } from "./auth/auth-service.js";
+import { buildServer, type BuiltServer } from "./app.js";
+import { loadServerConfig, type ServerConfig } from "./config.js";
 import { TranscriptCoalescer } from "./realtime/transcript-buffer.js";
 import { WsHub } from "./realtime/ws-hub.js";
+import { ProjectService } from "./services/project-service.js";
 
-export { buildServer, loadServerConfig, TranscriptCoalescer, WsHub };
+export {
+  AuthService,
+  ProjectService,
+  TranscriptCoalescer,
+  WsHub,
+  buildServer,
+  loadServerConfig,
+  type BuiltServer,
+  type ServerConfig,
+};
 
 async function startMain(): Promise<void> {
   const config = loadServerConfig();

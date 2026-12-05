@@ -126,6 +126,20 @@ export {
   type ServerUploadConfig,
 } from "./bridge/loopback-bridge.js";
 
+export {
+  RunnerAgent,
+  type RunnerAgentOptions,
+} from "./runner-agent.js";
+
+export {
+  runRunnerCli,
+  startLocalStudioUp,
+  type LocalStudioProjectInput,
+  type LocalStudioUpHandle,
+  type RunnerCliIo,
+  type StartLocalStudioUpOptions,
+} from "./cli.js";
+
 export type {
   AdapterRunState,
   AgentStreamEvent,

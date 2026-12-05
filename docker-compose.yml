@@ -1,0 +1,17 @@
+services:
+  gamestudio:
+    build: .
+    image: gamestudio/server:latest
+    container_name: gamestudio-server
+    restart: unless-stopped
+    ports:
+      - "3900:3900"
+    volumes:
+      - /volume1/docker/gamestudio/data:/data
+    environment:
+      - NODE_ENV=production
+      - STUDIO_HOST=0.0.0.0
+      - STUDIO_PORT=3900
+      - STUDIO_DATA_DIR=/data
+      - STUDIO_ADMIN_PASSWORD=${STUDIO_ADMIN_PASSWORD:-gamestudio}
+      - STUDIO_TOKEN_SECRET=${STUDIO_TOKEN_SECRET:-}

@@ -55,7 +55,7 @@ export const RunnerConfigSchema = z.object({
   serverUrl: z.string().min(1),
   runnerToken: z.string().min(1).optional(),
   adapter: z.string().min(1).default("native-cli"),
-  bridgePort: z.number().int().min(1).max(65535).default(3910),
+  bridgePort: z.number().int().min(0).max(65535).default(3910),
   cliPaths: z.record(z.string().min(1)).default({}),
   cliTemplates: z.record(CliTemplateSchema).optional(),
   maxConcurrentRuns: z.number().int().positive().default(4),
