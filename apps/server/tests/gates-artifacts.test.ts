@@ -1057,3 +1057,390 @@ describe("Omitting runId on active tasks falls back to task.activeRunId", () => 
     }
   });
 });
+
+describe("Final branch review regressions: cancelTask cleanup, state-machine guards, and 3-level rollup", () => {
+  it("cancelTask closes open blockers & pending gates, excludes done/cancelled from inbox, and blocks decideGate on done/cancelled tasks", () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "cancel-cleanup",
+        name: "Cancel Cleanup",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(ctx.authService, ctx.runnerService, "Mac-Cancel");
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/cancel-cleanup",
+        isPrimary: true,
+      });
+      const dev = createAgentMember(ctx.memberService, "client-dev", "CancelDev");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev.id });
+
+      const blockedTask = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Blocked then cancelled",
+        taskType: "code",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const gatedTask = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "In review then cancelled",
+        taskType: "art",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+
+      const plans = ctx.schedulerService.dispatchReadyTasks();
+      const bPlan = plans.find((p) => p.task.id === blockedTask.id)!;
+      const gPlan = plans.find((p) => p.task.id === gatedTask.id)!;
+      ctx.schedulerService.markRunStarted(bPlan.run.id, 101);
+      ctx.schedulerService.markRunStarted(gPlan.run.id, 102);
+
+      const blocker = ctx.blockerService.reportBlocker({
+        runId: bPlan.run.id,
+        category: "human_decision",
+        title: "Need call",
+        detailMd: "Choose A or B",
+      });
+      const gate = ctx.gateService.requestGate({
+        runId: gPlan.run.id,
+        gateType: "art_style_review",
+        onApprove: "complete_task",
+        title: "Art review",
+        summaryMd: "Check art",
+        artifactIds: [],
+      });
+
+      expect(ctx.blockerService.listGlobalOpenBlockers(project.id)).toHaveLength(1);
+      expect(ctx.gateService.listGlobalPendingGates(project.id)).toHaveLength(1);
+
+      const cancelB = ctx.taskService.cancelTask(blockedTask.id);
+      expect(cancelB.closedBlockers).toHaveLength(1);
+      expect(cancelB.closedBlockers[0].id).toBe(blocker.id);
+      expect(cancelB.closedBlockers[0].status).toBe("resolved");
+      expect(cancelB.closedBlockers[0].resolutionNote).toBe("任务已取消");
+
+      const cancelG = ctx.taskService.cancelTask(gatedTask.id);
+      expect(cancelG.closedGates).toHaveLength(1);
+      expect(cancelG.closedGates[0].id).toBe(gate.id);
+      expect(cancelG.closedGates[0].status).toBe("rejected");
+      expect(cancelG.closedGates[0].responseComment).toBe("任务已取消");
+
+      expect(ctx.blockerService.listGlobalOpenBlockers(project.id)).toHaveLength(0);
+      expect(ctx.gateService.listGlobalPendingGates(project.id)).toHaveLength(0);
+
+      // Defensive guard: even if an orphan pending gate row existed on a cancelled/done task, inbox skips it and decideGate throws 409 INVALID_TASK_STATE
+      const doneTask = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Already done task",
+        taskType: "code",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const [donePlan] = ctx.schedulerService.dispatchReadyTasks();
+      ctx.taskService.completeTask(donePlan.run.id, { summaryMd: "Finished" });
+      ctx.db
+        .prepare(
+          `INSERT INTO gates (id, project_id, task_id, run_id, gate_type, on_approve, title, summary_md, reviewer_member_id, artifact_ids_json, interactive_schema_json, status, created_at)
+           VALUES ('orphan-gate-1', ?, ?, NULL, 'custom', 'complete_task', 'Stale gate', '', NULL, '[]', NULL, 'pending', ?)`,
+        )
+        .run(project.id, doneTask.id, Date.now());
+      expect(ctx.gateService.listGlobalPendingGates(project.id)).toHaveLength(0);
+      expectServiceError(
+        () => ctx.gateService.decideGate("orphan-gate-1", "approved", "Late"),
+        409,
+        "INVALID_TASK_STATE",
+      );
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("prevents gate/lock state-machine bypass via resolveBlocker and completeTask", () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "sm-guard",
+        name: "State Machine Guard",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(ctx.authService, ctx.runnerService, "Mac-SM");
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/sm-guard",
+        isPrimary: true,
+      });
+      const dev1 = createAgentMember(ctx.memberService, "client-dev", "SMDev1");
+      const dev2 = createAgentMember(ctx.memberService, "server-dev", "SMDev2");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev1.id });
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev2.id });
+
+      // 1) Task with pending gate -> completeTask rejected with 409 PENDING_GATE_EXISTS; resolveBlocker restores in_review/paused_gate
+      const gatedTask = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Gated + Blocked",
+        taskType: "code",
+        assigneeMemberId: dev1.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const [gatedPlan] = ctx.schedulerService.dispatchReadyTasks();
+      ctx.schedulerService.markRunStarted(gatedPlan.run.id, 301);
+      ctx.gateService.requestGate({
+        runId: gatedPlan.run.id,
+        gateType: "design_approval",
+        onApprove: "resume_task",
+        title: "Design check",
+        summaryMd: "Check",
+        artifactIds: [],
+      });
+      expectServiceError(
+        () => ctx.taskService.completeTask(gatedPlan.run.id, { summaryMd: "Bypass" }),
+        409,
+        "PENDING_GATE_EXISTS",
+      );
+
+      const bGated = ctx.blockerService.reportBlocker({
+        runId: gatedPlan.run.id,
+        category: "spec_conflict",
+        title: "Question while gated",
+        detailMd: "Clarify",
+      });
+      expect(ctx.taskService.requireTaskById(gatedTask.id).status).toBe("blocked");
+      const resGated = ctx.blockerService.resolveBlocker(
+        bGated.id,
+        ctx.producerMemberId,
+        "Clarified",
+      );
+      expect(resGated.shouldResumeRun).toBe(false);
+      expect(resGated.wakeRunId).toBeNull();
+      expect(resGated.task.status).toBe("in_review");
+      expect(ctx.taskService.requireRunById(gatedPlan.run.id).status).toBe("paused_gate");
+
+      // 2) Active in_progress task waiting in lock_wait_queue -> resolveBlocker restores in_progress + waiting_lock
+      const holder = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Lock Holder",
+        taskType: "code",
+        assigneeMemberId: dev2.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const [holderPlan] = ctx.schedulerService.dispatchReadyTasks();
+      ctx.schedulerService.markRunStarted(holderPlan.run.id, 302);
+      ctx.lockService.acquireLock({
+        runnerId: runner.id,
+        projectId: project.id,
+        taskId: holder.id,
+        runId: holderPlan.run.id,
+        scope: "project",
+        resourceName: "unity-editor",
+      });
+
+      const dev3 = createAgentMember(ctx.memberService, "ui-artist", "SMDev3");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev3.id });
+      const lockWaiter = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Dynamic lock waiter",
+        taskType: "code",
+        assigneeMemberId: dev3.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const [waiterPlan] = ctx.schedulerService.dispatchReadyTasks();
+      ctx.schedulerService.markRunStarted(waiterPlan.run.id, 303);
+      const lockAttempt = ctx.lockService.acquireLock({
+        runnerId: runner.id,
+        projectId: project.id,
+        taskId: lockWaiter.id,
+        runId: waiterPlan.run.id,
+        scope: "project",
+        resourceName: "unity-editor",
+      });
+      expect(lockAttempt.status).toBe("queued");
+      ctx.db
+        .prepare("UPDATE task_runs SET status = 'waiting_lock' WHERE id = ?")
+        .run(waiterPlan.run.id);
+
+      const bLock = ctx.blockerService.reportBlocker({
+        runId: waiterPlan.run.id,
+        category: "lock_timeout",
+        title: "Waiting on unity-editor",
+        detailMd: "Still queued",
+      });
+      const resLock = ctx.blockerService.resolveBlocker(
+        bLock.id,
+        ctx.producerMemberId,
+        "Continue waiting for lock",
+      );
+      expect(resLock.shouldResumeRun).toBe(false);
+      expect(resLock.wakeRunId).toBeNull();
+      expect(resLock.task.status).toBe("in_progress");
+      expect(ctx.taskService.requireRunById(waiterPlan.run.id).status).toBe("waiting_lock");
+
+      // 3) Pre-start queued task waiting on static lock -> resolveBlocker restores queued + waiting_lock
+      const dev4 = createAgentMember(ctx.memberService, "qa-lead", "SMDev4");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev4.id });
+      const staticScheduler = new SchedulerService(ctx.db, {
+        taskService: ctx.taskService,
+        dagService: ctx.dagService,
+        projectService: ctx.projectService,
+        runnerService: ctx.runnerService,
+        skillService: ctx.skillService,
+        memberService: ctx.memberService,
+        revocationSet: ctx.revocationSet,
+        config: ctx.config,
+        acquireStaticLocks: ({ runnerId, projectId: pId, taskId: tId, runId: rId, requiredLocks }) => {
+          let allOk = true;
+          for (const spec of requiredLocks) {
+            const res = ctx.lockService.acquireLock({
+              runnerId,
+              projectId: pId,
+              taskId: tId,
+              runId: rId,
+              scope: "project",
+              resourceName: spec,
+            });
+            if (res.status !== "acquired") allOk = false;
+          }
+          return allOk;
+        },
+      });
+      const queuedTask = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Pre-start static lock task",
+        taskType: "qa",
+        assigneeMemberId: dev4.id,
+        creatorMemberId: ctx.producerMemberId,
+        requiredLocks: ["unity-editor"],
+      });
+      expect(staticScheduler.dispatchReadyTasks()).toHaveLength(0);
+      const queuedRunId = ctx.taskService.requireTaskById(queuedTask.id).activeRunId!;
+      expect(ctx.taskService.requireTaskById(queuedTask.id).status).toBe("queued");
+      const bQueued = ctx.blockerService.reportBlocker({
+        runId: queuedRunId,
+        category: "human_decision",
+        title: "Need config check before start",
+        detailMd: "Verify",
+      });
+      const resQueued = ctx.blockerService.resolveBlocker(
+        bQueued.id,
+        ctx.producerMemberId,
+        "Verified",
+      );
+      expect(resQueued.shouldResumeRun).toBe(false);
+      expect(resQueued.task.status).toBe("queued");
+      expect(ctx.taskService.requireRunById(queuedRunId).status).toBe("waiting_lock");
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("propagates recursive createdFinalGate in 3-level trees via decideGate and collects non-cancelled child artifactIds", async () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "three-level-gate",
+        name: "Three Level Gate",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(ctx.authService, ctx.runnerService, "Mac-3L");
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/3l-gate",
+        isPrimary: true,
+      });
+      const orch = createAgentMember(ctx.memberService, "producer-orchestrator", "Orch3L");
+      const dev = createAgentMember(ctx.memberService, "client-dev", "Dev3L");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: orch.id });
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev.id });
+
+      const epic = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Grandparent Epic",
+        taskType: "epic",
+        assigneeMemberId: orch.id,
+        creatorMemberId: ctx.producerMemberId,
+        reviewerMemberId: ctx.producerMemberId,
+        requireFinalGate: true,
+      });
+      const [epicPlan] = ctx.schedulerService.dispatchReadyTasks();
+      const feature = ctx.taskService.createSubtask(epicPlan.run, {
+        title: "Feature (auto_done)",
+        taskType: "code",
+        assigneeMemberId: orch.id,
+        requireFinalGate: false,
+      });
+      ctx.taskService.completeTask(epicPlan.run.id, {
+        summaryMd: "Split to feature",
+        handoffToChildren: true,
+      });
+
+      const [featurePlan] = ctx.schedulerService.dispatchReadyTasks();
+      const subtask = ctx.taskService.createSubtask(featurePlan.run, {
+        title: "Leaf Subtask",
+        taskType: "code",
+        assigneeMemberId: dev.id,
+      });
+      const cancelledSubtask = ctx.taskService.createSubtask(featurePlan.run, {
+        title: "Cancelled Sibling",
+        taskType: "code",
+        assigneeMemberId: dev.id,
+      });
+      ctx.taskService.completeTask(featurePlan.run.id, {
+        summaryMd: "Split to leaves",
+        handoffToChildren: true,
+      });
+
+      const leafPlans = ctx.schedulerService.dispatchReadyTasks();
+      const subPlan = leafPlans.find((p) => p.task.id === subtask.id)!;
+      const cancelPlan = leafPlans.find((p) => p.task.id === cancelledSubtask.id)!;
+
+      const keptArtifact = await ctx.artifactService.saveUploadedStream(
+        {
+          projectId: project.id,
+          taskId: subtask.id,
+          runId: subPlan.run.id,
+          uploadedByMemberId: dev.id,
+          kind: "markdown",
+          name: "leaf-deliverable.md",
+          mimeType: "text/markdown",
+        },
+        Readable.from([Buffer.from("# Deliverable")]),
+      );
+      await ctx.artifactService.saveUploadedStream(
+        {
+          projectId: project.id,
+          taskId: cancelledSubtask.id,
+          runId: cancelPlan.run.id,
+          uploadedByMemberId: dev.id,
+          kind: "markdown",
+          name: "cancelled-artifact.md",
+          mimeType: "text/markdown",
+        },
+        Readable.from([Buffer.from("# Ignored")]),
+      );
+
+      ctx.taskService.cancelTask(cancelledSubtask.id);
+      const subGate = ctx.gateService.requestGate({
+        runId: subPlan.run.id,
+        gateType: "design_approval",
+        onApprove: "complete_task",
+        title: "Approve leaf",
+        summaryMd: "Leaf done",
+        artifactIds: [keptArtifact.id],
+      });
+
+      const decision = ctx.gateService.decideGate(subGate.id, "approved", "Ship it");
+      expect(ctx.taskService.requireTaskById(feature.id).status).toBe("done");
+      expect(ctx.taskService.requireTaskById(epic.id).status).toBe("in_review");
+      expect(decision.rolledUpEpicIds).toEqual([feature.id, epic.id]);
+      expect(decision.createdFinalGate).not.toBeNull();
+      expect(decision.createdFinalGate!.taskId).toBe(epic.id);
+      expect(decision.createdFinalGate!.artifactIds).toEqual([keptArtifact.id]);
+    } finally {
+      ctx.db.close();
+    }
+  });
+});

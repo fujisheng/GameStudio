@@ -20,6 +20,7 @@ export interface ServerConfig {
   questionTimeoutSec: number;
   transcriptFlushIntervalMs: number;
   backupKeepCount: number;
+  maxArtifactUploadBytes?: number;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -56,5 +57,9 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
     questionTimeoutSec: parsePositiveInt(env.STUDIO_QUESTION_TIMEOUT_SEC, 15 * 60),
     transcriptFlushIntervalMs: parsePositiveInt(env.STUDIO_TRANSCRIPT_FLUSH_MS, 500),
     backupKeepCount: parsePositiveInt(env.STUDIO_BACKUP_KEEP_COUNT, 7),
+    maxArtifactUploadBytes: parsePositiveInt(
+      env.STUDIO_MAX_ARTIFACT_UPLOAD_BYTES,
+      256 * 1024 * 1024,
+    ),
   };
 }

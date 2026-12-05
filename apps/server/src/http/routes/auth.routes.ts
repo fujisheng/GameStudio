@@ -111,6 +111,7 @@ export async function registerAuthRoutes(
     async (req) => {
       const { id } = req.params as { id: string };
       ctx.authService.revokeRunnerToken(id);
+      ctx.wsHub.disconnectRunnerByTokenId(id);
       return { ok: true };
     },
   );

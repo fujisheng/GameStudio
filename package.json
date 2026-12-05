@@ -8,7 +8,7 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && npm run copy-assets -w @gamestudio/server",
     "test": "vitest run",
     "typecheck": "tsc -b"
   },

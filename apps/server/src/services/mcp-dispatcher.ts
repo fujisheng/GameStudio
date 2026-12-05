@@ -38,7 +38,11 @@ import {
 import { MemberService } from "./member-service.js";
 import { ProjectService } from "./project-service.js";
 import { SchedulerService } from "./scheduler-service.js";
-import { TERMINAL_RUN_STATUSES, TaskService } from "./task-service.js";
+import {
+  TERMINAL_RUN_STATUSES,
+  TaskService,
+  collectChildArtifactIdsForEpic,
+} from "./task-service.js";
 
 export type { McpSideEffect } from "./conversation-service.js";
 
@@ -59,6 +63,12 @@ export interface McpDispatcherOptions {
   memberService?: MemberService;
   projectService?: ProjectService;
   revocationSet?: TaskTokenRevocationSet;
+  onEpicNeedsFinalGate?: (info: {
+    projectId: string;
+    epicTask: Task;
+    childIds: string[];
+    gate?: Gate;
+  }) => void;
   config?: Pick<
     ServerConfig,
     | "dataDir"
@@ -102,6 +112,7 @@ export class McpDispatcher {
         dagService: this.dagService,
         memberService: this.memberService,
         revocationSet: options.revocationSet,
+        onEpicNeedsFinalGate: options.onEpicNeedsFinalGate,
       });
     this.lockService =
       options.lockService ??
@@ -130,6 +141,7 @@ export class McpDispatcher {
         dagService: this.dagService,
         lockService: this.lockService,
         revocationSet: options.revocationSet,
+        onEpicNeedsFinalGate: options.onEpicNeedsFinalGate,
       });
     this.artifactService =
       options.artifactService ??
@@ -460,6 +472,14 @@ export class McpDispatcher {
     run: TaskRun,
     rawArgs: unknown,
   ): McpDispatchResult<"studio_complete_task"> {
+    if (run.status === "paused_gate") {
+      throw new ServiceError(
+        `Run '${run.id}' is paused waiting for approval gate`,
+        409,
+        "PENDING_GATE_EXISTS",
+      );
+    }
+
     const args = parseWithSchema(
       McpToolInputSchemas.studio_complete_task,
       rawArgs,
@@ -487,26 +507,28 @@ export class McpDispatcher {
       }
     }
 
-    if (result.epicRollup.action === "create_final_gate") {
-      const epicTaskId = args.handoffToChildren
-        ? result.task.id
-        : result.task.parentTaskId;
-      if (epicTaskId) {
+    const finalGateEpicIdSet = new Set(
+      result.finalGateSignals.map((signal) => signal.epicTask.id),
+    );
+    if (!result.finalGateNotifiedByHook) {
+      for (const signal of result.finalGateSignals) {
         const finalGate = this.ensureEpicFinalGate(
-          epicTaskId,
-          result.epicRollup.childIds.length,
+          signal.epicTask.id,
+          signal.childIds.length,
         );
-        const epicTask = this.taskService.requireTaskById(epicTaskId);
+        const epicTask = this.taskService.requireTaskById(signal.epicTask.id);
         effects.push(
           this.makeGateUpdatedEffect(finalGate, ts),
           this.makeTaskUpdatedEffect(epicTask, ts),
         );
       }
-    } else if (
-      result.epicRollup.action === "auto_done" &&
-      result.task.parentTaskId
-    ) {
-      const parentEpic = this.taskService.getTaskById(result.task.parentTaskId);
+    }
+
+    for (const rolledUpId of result.rolledUpEpicIds) {
+      if (finalGateEpicIdSet.has(rolledUpId)) {
+        continue;
+      }
+      const parentEpic = this.taskService.getTaskById(rolledUpId);
       if (parentEpic) {
         effects.push(this.makeTaskUpdatedEffect(parentEpic, ts));
       }
@@ -917,6 +939,23 @@ export class McpDispatcher {
           "INVALID_ARTIFACT_INPUT",
         );
       }
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(args.url);
+      } catch {
+        throw new ServiceError(
+          "Artifact 'url' must be a valid http:// or https:// URL",
+          400,
+          "INVALID_ARTIFACT_INPUT",
+        );
+      }
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        throw new ServiceError(
+          `Unsupported URL protocol '${parsedUrl.protocol}' for build_link; only http: and https: are allowed`,
+          400,
+          "INVALID_ARTIFACT_INPUT",
+        );
+      }
 
       const payload = {
         ...(args.metadata ?? {}),
@@ -1109,6 +1148,11 @@ export class McpDispatcher {
     }
 
     const epicTask = this.taskService.requireTaskById(epicTaskId);
+    const childArtifactIds = collectChildArtifactIdsForEpic(
+      this.db,
+      epicTask.projectId,
+      epicTask.id,
+    );
     return this.gateService.requestGate({
       projectId: epicTask.projectId,
       taskId: epicTask.id,
@@ -1118,7 +1162,7 @@ export class McpDispatcher {
       title: `Final gate: ${epicTask.title}`,
       summaryMd: `All ${childCount} child tasks are done. Ready for final Epic approval.`,
       reviewerMemberId: epicTask.reviewerMemberId ?? epicTask.creatorMemberId,
-      artifactIds: [],
+      artifactIds: childArtifactIds,
     });
   }
 

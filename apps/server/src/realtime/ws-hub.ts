@@ -44,7 +44,11 @@ import type {
   SchedulerService,
 } from "../services/scheduler-service.js";
 import type { SkillService } from "../services/skill-service.js";
-import { TERMINAL_RUN_STATUSES, type TaskService } from "../services/task-service.js";
+import {
+  TERMINAL_RUN_STATUSES,
+  collectChildArtifactIdsForEpic,
+  type TaskService,
+} from "../services/task-service.js";
 import type { TranscriptCoalescer } from "./transcript-buffer.js";
 
 const SWEEP_INTERVAL_MS = 15_000;
@@ -126,8 +130,17 @@ function parseCookiesHeader(rawHeader: string | undefined): Record<string, strin
   return cookies;
 }
 
-function rejectUpgrade(socket: Duplex, statusCode: 401 | 404, code: string): void {
-  const statusText = statusCode === 401 ? "Unauthorized" : "Not Found";
+function rejectUpgrade(
+  socket: Duplex,
+  statusCode: 400 | 401 | 404,
+  code: string,
+): void {
+  const statusText =
+    statusCode === 400
+      ? "Bad Request"
+      : statusCode === 401
+        ? "Unauthorized"
+        : "Not Found";
   socket.write(
     `HTTP/1.1 ${statusCode} ${statusText}\r\n` +
       "Content-Type: application/json\r\n" +
@@ -147,6 +160,7 @@ export class WsHub {
   private readonly runnerWss = new WebSocketServer({ noServer: true });
   private readonly clientWss = new WebSocketServer({ noServer: true });
   private readonly runnerSockets = new Map<string, WebSocket>();
+  private readonly activeRunnerSockets = new Set<WebSocket>();
   private readonly runnerStates = new WeakMap<WebSocket, RunnerSocketState>();
   private readonly clientSockets = new Map<WebSocket, WebClientState>();
   private readonly runMetaCache = new Map<string, CachedRunMeta>();
@@ -187,6 +201,41 @@ export class WsHub {
       return false;
     }
     return this.safeWsSend(ws, JSON.stringify(msg));
+  }
+
+  /** 立即断开使用指定 runner_token 的全部活跃 Runner WebSocket 连接 */
+  disconnectRunnerByTokenId(tokenId: string): number {
+    let disconnected = 0;
+    for (const ws of this.activeRunnerSockets) {
+      const state = this.runnerStates.get(ws);
+      if (!state || state.tokenId !== tokenId) {
+        continue;
+      }
+      disconnected += 1;
+      if (
+        ws.readyState === WebSocket.OPEN ||
+        ws.readyState === WebSocket.CONNECTING
+      ) {
+        ws.close(1008, "Runner token revoked");
+        const forceTimer = setTimeout(() => {
+          if (ws.readyState !== WebSocket.CLOSED) {
+            ws.terminate();
+          }
+        }, 250);
+        forceTimer.unref();
+      }
+    }
+    return disconnected;
+  }
+
+  /** 清理已进入终态的 Run 在转写缓冲与元数据缓存中的内存状态 */
+  evictTerminalRun(runId: string): void {
+    this.deps.transcriptCoalescer.evictRun(runId);
+    this.runMetaCache.delete(runId);
+  }
+
+  hasCachedRunMeta(runId: string): boolean {
+    return this.runMetaCache.has(runId);
   }
 
   /** 向在线 Runner 投递 run.message；若 Runner 离线则暂存，待上线后重新签发令牌并激活运行 */
@@ -493,6 +542,11 @@ export class WsHub {
       if (pending.length > 0) {
         gate = pending[0];
       } else {
+        const childArtifactIds = collectChildArtifactIdsForEpic(
+          this.deps.db,
+          info.projectId,
+          info.epicTask.id,
+        );
         gate = this.deps.gateService.requestGate({
           projectId: info.projectId,
           taskId: info.epicTask.id,
@@ -503,7 +557,7 @@ export class WsHub {
           summaryMd: `All ${info.childIds.length} child tasks are done. Ready for final Epic approval.`,
           reviewerMemberId:
             info.epicTask.reviewerMemberId ?? info.epicTask.creatorMemberId,
-          artifactIds: [],
+          artifactIds: childArtifactIds,
         });
       }
     }
@@ -604,14 +658,16 @@ export class WsHub {
       });
 
     const closings: Array<Promise<void>> = [];
-    for (const ws of this.runnerSockets.values()) {
+    for (const ws of this.activeRunnerSockets) {
       closings.push(closeSocket(ws));
     }
     for (const ws of this.clientSockets.keys()) {
       closings.push(closeSocket(ws));
     }
+    this.activeRunnerSockets.clear();
     this.runnerSockets.clear();
     this.clientSockets.clear();
+    this.runMetaCache.clear();
 
     await Promise.all(closings);
     await new Promise<void>((resolve) => this.runnerWss.close(() => resolve()));
@@ -707,6 +763,7 @@ export class WsHub {
         continue;
       }
 
+      void this.deps.transcriptCoalescer.flushRun(run.id);
       this.deps.db
         .prepare(
           `UPDATE task_runs
@@ -715,6 +772,7 @@ export class WsHub {
         )
         .run(nowMs, nowMs, "Runner disconnected beyond grace period", run.id);
       this.deps.revocationSet.revoke(run.id);
+      this.evictTerminalRun(run.id);
 
       const grants = this.deps.lockService.releaseLocksForRun(run.id, nowMs);
       if (grants.length > 0) {
@@ -768,7 +826,14 @@ export class WsHub {
     socket: Duplex,
     head: Buffer,
   ): void {
-    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+    let urlObj: URL;
+    try {
+      urlObj = new URL(req.url ?? "/", "http://localhost");
+    } catch {
+      rejectUpgrade(socket, 400, "INVALID_REQUEST");
+      return;
+    }
+    const pathname = urlObj.pathname;
 
     if (pathname === "/ws/runner") {
       const authHeader = req.headers.authorization;
@@ -801,7 +866,6 @@ export class WsHub {
         return;
       }
 
-      const urlObj = new URL(req.url ?? "/", "http://localhost");
       const rawProjectId = urlObj.searchParams.get("projectId")?.trim() || null;
       const state: WebClientState = {
         subscribedProjectId: rawProjectId,
@@ -816,9 +880,11 @@ export class WsHub {
   }
 
   private onRunnerConnected(ws: WebSocket, state: RunnerSocketState): void {
+    this.activeRunnerSockets.add(ws);
     this.runnerStates.set(ws, state);
 
     ws.on("error", () => {
+      this.activeRunnerSockets.delete(ws);
       try {
         ws.terminate();
       } catch {
@@ -831,6 +897,7 @@ export class WsHub {
     });
 
     ws.on("close", () => {
+      this.activeRunnerSockets.delete(ws);
       const currentState = this.runnerStates.get(ws);
       const runnerId = currentState?.runnerId;
       if (!runnerId) {
@@ -1200,11 +1267,19 @@ export class WsHub {
       msg.args,
     );
 
+    const postRun = this.deps.taskService.getRunById(msg.runId);
+    const isTerminalAfterMcp =
+      postRun !== null && TERMINAL_RUN_STATUSES.has(postRun.status);
+
     if (
+      isTerminalAfterMcp ||
       msg.toolName === "studio_complete_task" ||
       msg.toolName === "studio_fail_task"
     ) {
       await this.deps.transcriptCoalescer.flushRun(msg.runId);
+    }
+    if (isTerminalAfterMcp) {
+      this.evictTerminalRun(msg.runId);
     }
 
     if (ws.readyState === WebSocket.OPEN) {
@@ -1249,6 +1324,7 @@ export class WsHub {
     const updatedTask = this.deps.taskService.requireTaskById(updatedRun.taskId);
 
     if (TERMINAL_RUN_STATUSES.has(updatedRun.status)) {
+      this.evictTerminalRun(msg.runId);
       const grants = this.deps.lockService.releaseLocksForRun(msg.runId, msg.ts);
       if (grants.length > 0) {
         this.processReleasedGrants(grants, msg.ts);
@@ -1300,6 +1376,7 @@ export class WsHub {
     const updatedTask = this.deps.taskService.requireTaskById(updatedRun.taskId);
 
     if (TERMINAL_RUN_STATUSES.has(updatedRun.status)) {
+      this.evictTerminalRun(msg.runId);
       const grants = this.deps.lockService.releaseLocksForRun(msg.runId, msg.ts);
       if (grants.length > 0) {
         this.processReleasedGrants(grants, msg.ts);
@@ -1335,6 +1412,8 @@ export class WsHub {
       if (latestRun) {
         const run = this.deps.taskService.getRunById(latestRun.id);
         if (run && TERMINAL_RUN_STATUSES.has(run.status)) {
+          void this.deps.transcriptCoalescer.flushRun(run.id);
+          this.evictTerminalRun(run.id);
           const grants = this.deps.lockService.releaseLocksForRun(run.id, ts);
           if (grants.length > 0) {
             this.processReleasedGrants(grants, ts);

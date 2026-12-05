@@ -14,6 +14,7 @@ import {
   ServiceError,
   assertFound,
   ensureRowExists,
+  parseJson,
   parseWithSchema,
   stringifyJson,
 } from "./json-helpers.js";
@@ -215,13 +216,27 @@ export class BlockerService {
 
       let nextActiveRunId = freshTask.activeRunId;
       if (shouldPauseRun && freshRun) {
-        this.db
-          .prepare(
-            `UPDATE task_runs
-             SET status = 'waiting_input', pid = NULL, last_activity_at = ?
-             WHERE id = ?`,
-          )
-          .run(now, freshRun.id);
+        if (freshTask.status === "queued") {
+          const nextAdapterState = stringifyJson({
+            ...freshRun.adapterState,
+            preStartLockWait: true,
+          });
+          this.db
+            .prepare(
+              `UPDATE task_runs
+               SET status = 'waiting_input', pid = NULL, adapter_state_json = ?, last_activity_at = ?
+               WHERE id = ?`,
+            )
+            .run(nextAdapterState, now, freshRun.id);
+        } else {
+          this.db
+            .prepare(
+              `UPDATE task_runs
+               SET status = 'waiting_input', pid = NULL, last_activity_at = ?
+               WHERE id = ?`,
+            )
+            .run(now, freshRun.id);
+        }
 
         if (freshRun.runKind === "execution" && nextActiveRunId === null) {
           nextActiveRunId = freshRun.id;
@@ -328,7 +343,130 @@ export class BlockerService {
         ? this.taskService.getRunById(task.activeRunId)
         : null;
 
+      // 守卫 1：若任务仍有待裁决闸门，恢复为 in_review / paused_gate，严禁绕过审批直接恢复执行
+      const pendingGate = this.db
+        .prepare(
+          "SELECT id FROM gates WHERE task_id = ? AND status = 'pending' LIMIT 1",
+        )
+        .get(task.id) as { id: string } | undefined;
+
+      if (pendingGate) {
+        assertTransitionOrConflict("blocked", "in_progress");
+        assertTransitionOrConflict("in_progress", "in_review");
+        this.db
+          .prepare(
+            `UPDATE tasks
+             SET status = 'in_review', status_summary = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(note || task.statusSummary, now, task.id);
+
+        if (activeRun && !TERMINAL_RUN_STATUSES.has(activeRun.status)) {
+          this.db
+            .prepare(
+              `UPDATE task_runs
+               SET status = 'paused_gate', pid = NULL, last_activity_at = ?
+               WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
+            )
+            .run(now, activeRun.id);
+        }
+
+        shouldResumeRun = false;
+        wakeRunId = null;
+        return;
+      }
+
       if (activeRun && !TERMINAL_RUN_STATUSES.has(activeRun.status)) {
+        // 守卫 2：若 Run 仍在等待资源锁（或尚未启动的 queued 静态锁等待），恢复 waiting_lock，严禁绕过锁排队
+        const waitingLock = this.db
+          .prepare(
+            "SELECT id FROM lock_wait_queue WHERE run_id = ? AND status = 'waiting' LIMIT 1",
+          )
+          .get(activeRun.id) as { id: string } | undefined;
+        const isPreStartLockWait =
+          activeRun.adapterState.preStartLockWait === true;
+
+        if (waitingLock || isPreStartLockWait) {
+          if (isPreStartLockWait) {
+            assertTransitionOrConflict("blocked", "ready");
+            assertTransitionOrConflict("ready", "queued");
+            this.db
+              .prepare(
+                `UPDATE tasks
+                 SET status = 'queued', status_summary = ?, updated_at = ?
+                 WHERE id = ?`,
+              )
+              .run(note || task.statusSummary, now, task.id);
+          } else {
+            assertTransitionOrConflict("blocked", "in_progress");
+            this.db
+              .prepare(
+                `UPDATE tasks
+                 SET status = 'in_progress', status_summary = ?, updated_at = ?
+                 WHERE id = ?`,
+              )
+              .run(note || task.statusSummary, now, task.id);
+          }
+
+          this.db
+            .prepare(
+              `UPDATE task_runs
+               SET status = 'waiting_lock', pid = NULL, last_activity_at = ?
+               WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
+            )
+            .run(now, activeRun.id);
+
+          shouldResumeRun = false;
+          wakeRunId = null;
+          return;
+        }
+
+        // 守卫 3：若 Run 仍有未回复/未升格的阻塞式提问，恢复 waiting_reply 而不直接唤醒
+        const unansweredQuestions = this.db
+          .prepare(
+            `SELECT m.id, m.payload_json
+             FROM messages m
+             INNER JOIN conversations c ON c.id = m.conversation_id
+             WHERE c.task_id = ?
+               AND m.msg_type = 'question'
+               AND NOT EXISTS (
+                 SELECT 1 FROM messages r
+                 WHERE r.reply_to_message_id = m.id
+                   AND r.msg_type IN ('reply', 'escalation')
+               )`,
+          )
+          .all(task.id) as Array<{ id: string; payload_json: string }>;
+
+        const hasBlockingQuestion = unansweredQuestions.some((row) => {
+          const payload = parseJson<Record<string, unknown>>(row.payload_json, {});
+          return (
+            payload.blocking === true && payload.callerRunId === activeRun.id
+          );
+        });
+
+        if (hasBlockingQuestion) {
+          assertTransitionOrConflict("blocked", "in_progress");
+          this.db
+            .prepare(
+              `UPDATE tasks
+               SET status = 'in_progress', status_summary = ?, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(note || task.statusSummary, now, task.id);
+
+          this.db
+            .prepare(
+              `UPDATE task_runs
+               SET status = 'waiting_reply', pid = NULL, last_activity_at = ?
+               WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
+            )
+            .run(now, activeRun.id);
+
+          shouldResumeRun = false;
+          wakeRunId = null;
+          return;
+        }
+
         assertTransitionOrConflict("blocked", "in_progress");
         this.db
           .prepare(
@@ -405,6 +543,7 @@ export class BlockerService {
       INNER JOIN projects p ON p.id = b.project_id
       INNER JOIN tasks t ON t.id = b.task_id
       WHERE b.status = 'open'
+        AND t.status NOT IN ('done', 'cancelled')
         ${projectId !== undefined ? "AND b.project_id = ?" : ""}
       ORDER BY
         p.priority DESC,

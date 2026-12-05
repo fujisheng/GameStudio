@@ -1558,6 +1558,9 @@ export class ConversationService {
     if (!effective || !effective.enabled || effective.kind === "human") {
       return null;
     }
+    if (params.resumeSource && params.resumeSource.agentId !== effective.agentId) {
+      return null;
+    }
 
     const selected = params.resumeSource
       ? this.selectSpecificRunnerIfEligible(
@@ -2120,7 +2123,7 @@ export class ConversationService {
       params.push(memberId);
     }
 
-    const row = this.db
+    const rows = this.db
       .prepare(
         `SELECT tr.*
          FROM task_runs tr
@@ -2128,6 +2131,7 @@ export class ConversationService {
          WHERE tr.task_id = ?
            AND tr.id != ?
            AND tr.run_kind = 'execution'
+           AND tr.status IN ('succeeded', 'failed', 'cancelled', 'lost')
            AND tr.external_session_id IS NOT NULL
            AND tr.external_session_id != ''
            AND r.status = 'online'
@@ -2135,12 +2139,26 @@ export class ConversationService {
            ${memberClause}
          ORDER BY (tr.status = 'succeeded') DESC,
                   COALESCE(tr.ended_at, tr.last_activity_at, tr.started_at) DESC,
-                  tr.attempt_no DESC
-         LIMIT 1`,
+                  tr.attempt_no DESC`,
       )
-      .get(...params) as TaskRunRow | undefined;
+      .all(...params) as TaskRunRow[];
 
-    return row ? mapTaskRunRow(row) : null;
+    for (const row of rows) {
+      const candidate = mapTaskRunRow(row);
+      const effective = this.tryResolveEffectiveMember(
+        candidate.projectId,
+        candidate.memberId,
+      );
+      if (!effective || !effective.enabled || effective.kind === "human") {
+        continue;
+      }
+      if (candidate.agentId !== effective.agentId) {
+        continue;
+      }
+      return candidate;
+    }
+
+    return null;
   }
 
   private findActiveExecutionRunByMemberOrRole(
@@ -2226,6 +2244,7 @@ export class ConversationService {
       "tr.project_id = ?",
       "tr.id != ?",
       "tr.run_kind = 'execution'",
+      "tr.status IN ('succeeded', 'failed', 'cancelled', 'lost')",
       "(t.parent_task_id = ? OR t.id = ?)",
       "tr.external_session_id IS NOT NULL",
       "tr.external_session_id != ''",
@@ -2249,7 +2268,7 @@ export class ConversationService {
       params.push(roleSlug);
     }
 
-    const row = this.db
+    const rows = this.db
       .prepare(
         `SELECT tr.*
          FROM task_runs tr
@@ -2261,12 +2280,26 @@ export class ConversationService {
          WHERE ${conditions.join(" AND ")}
          ORDER BY (tr.status = 'succeeded') DESC,
                   COALESCE(tr.ended_at, tr.last_activity_at, tr.started_at) DESC,
-                  tr.attempt_no DESC
-         LIMIT 1`,
+                  tr.attempt_no DESC`,
       )
-      .get(...params) as TaskRunRow | undefined;
+      .all(...params) as TaskRunRow[];
 
-    return row ? mapTaskRunRow(row) : null;
+    for (const row of rows) {
+      const candidate = mapTaskRunRow(row);
+      const effective = this.tryResolveEffectiveMember(
+        candidate.projectId,
+        candidate.memberId,
+      );
+      if (!effective || !effective.enabled || effective.kind === "human") {
+        continue;
+      }
+      if (candidate.agentId !== effective.agentId) {
+        continue;
+      }
+      return candidate;
+    }
+
+    return null;
   }
 
   private resolveConsultationMemberId(

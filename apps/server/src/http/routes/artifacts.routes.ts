@@ -56,7 +56,25 @@ export async function registerArtifactRoutes(
       let baseArtifactDir: string | null = null;
       let totalSizeBytes = 0;
 
-      const parts = req.parts();
+      const cleanupUploadedArtifact = (artifact: ArtifactRecord) => {
+        const artifactRootAbs = path.resolve(
+          ctx.artifactService.artifactsDir,
+          artifact.projectId,
+          artifact.taskId,
+          artifact.id,
+        );
+        fs.rmSync(artifactRootAbs, { recursive: true, force: true });
+        const thumbAbs = path.resolve(
+          ctx.artifactService.artifactsDir,
+          artifact.projectId,
+          artifact.taskId,
+          `${artifact.id}.thumb.webp`,
+        );
+        fs.rmSync(thumbAbs, { force: true });
+        ctx.db.prepare("DELETE FROM artifacts WHERE id = ?").run(artifact.id);
+      };
+
+      const parts = req.parts({ preservePath: true });
       for await (const part of parts) {
         if (part.type === "field") {
           fields[part.fieldname] = String(part.value);
@@ -99,7 +117,7 @@ export async function registerArtifactRoutes(
           );
         }
         if (
-          req.runnerAuth?.runnerId &&
+          !req.runnerAuth?.runnerId ||
           run.runnerId !== req.runnerAuth.runnerId
         ) {
           drainStream(part.file);
@@ -183,12 +201,20 @@ export async function registerArtifactRoutes(
               },
               part.file,
             );
+            if (part.file.truncated) {
+              cleanupUploadedArtifact(savedArtifact);
+              throw new ServiceError(
+                "Uploaded artifact file exceeds maximum allowed size",
+                413,
+                "PAYLOAD_TOO_LARGE",
+              );
+            }
             totalSizeBytes = savedArtifact.sizeBytes;
-            baseArtifactDir = path.dirname(
-              path.resolve(
-                ctx.artifactService.artifactsDir,
-                savedArtifact.storageRelPath,
-              ),
+            baseArtifactDir = path.resolve(
+              ctx.artifactService.artifactsDir,
+              savedArtifact.projectId,
+              savedArtifact.taskId,
+              savedArtifact.id,
             );
           } catch (err) {
             drainStream(part.file);
@@ -202,6 +228,7 @@ export async function registerArtifactRoutes(
             );
           } catch (err) {
             drainStream(part.file);
+            cleanupUploadedArtifact(savedArtifact);
             throw err;
           }
           const targetAbs = path.resolve(baseArtifactDir, safeChild);
@@ -210,10 +237,25 @@ export async function registerArtifactRoutes(
             !targetAbs.startsWith(baseArtifactDir + path.sep)
           ) {
             drainStream(part.file);
+            cleanupUploadedArtifact(savedArtifact);
             throw new ServiceError("Invalid sub-file path", 400, "INVALID_PATH");
           }
           fs.mkdirSync(path.dirname(targetAbs), { recursive: true });
-          await pipeline(part.file, fs.createWriteStream(targetAbs));
+          try {
+            await pipeline(part.file, fs.createWriteStream(targetAbs));
+          } catch (err) {
+            drainStream(part.file);
+            cleanupUploadedArtifact(savedArtifact);
+            throw err;
+          }
+          if (part.file.truncated) {
+            cleanupUploadedArtifact(savedArtifact);
+            throw new ServiceError(
+              "Uploaded artifact file exceeds maximum allowed size",
+              413,
+              "PAYLOAD_TOO_LARGE",
+            );
+          }
           totalSizeBytes += fs.statSync(targetAbs).size;
           ctx.db
             .prepare("UPDATE artifacts SET size_bytes = ? WHERE id = ?")
@@ -274,7 +316,7 @@ export async function registerArtifactRoutes(
   const serveRawArtifact = async (req: FastifyRequest, reply: FastifyReply) => {
     const { id } = req.params as { id: string };
     const resolved = ctx.artifactService.getArtifactFile(id);
-    const safeAsciiName = resolved.fileName.replace(/["\\\r\n]/g, "_");
+    const safeAsciiName = resolved.fileName.replace(/[^\x20-\x7e]|["\\]/g, "_");
     const encodedName = encodeURIComponent(resolved.fileName);
 
     reply.header("Content-Type", resolved.mimeType);

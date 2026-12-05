@@ -1341,4 +1341,81 @@ describe("Consultation and superseded run isolation", () => {
       ctx.db.close();
     }
   });
+
+  it("assigns epicBranch directly without subtask suffix for Epic tasks in git_worktree mode", () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "worktree-epic-proj",
+        name: "Worktree Epic Project",
+        engineType: "unity",
+        defaultWorkspaceMode: "git_worktree",
+      });
+      const runner = registerOnlineRunner(
+        ctx.authService,
+        ctx.runnerService,
+        "Mac-WT",
+        "darwin",
+        ["antigravity", "opencode2", "codex"],
+      );
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/wt-proj",
+        isPrimary: true,
+      });
+      const orchestrator = createAgentMember(
+        ctx.memberService,
+        "producer-orchestrator",
+        "Orch-WT",
+      );
+      const clientDev = createAgentMember(
+        ctx.memberService,
+        "client-dev",
+        "Dev-WT",
+      );
+      ctx.memberService.assignMemberToProject({
+        projectId: project.id,
+        memberId: orchestrator.id,
+      });
+      ctx.memberService.assignMemberToProject({
+        projectId: project.id,
+        memberId: clientDev.id,
+      });
+
+      const epic = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Combat Core System",
+        taskType: "epic",
+        creatorMemberId: ctx.producerMemberId,
+        assigneeMemberId: orchestrator.id,
+        workspaceMode: "git_worktree",
+        epicBranch: "studio/combat-core",
+      });
+
+      const [epicPlan] = ctx.schedulerService.dispatchReadyTasks();
+      expect(epicPlan.task.id).toBe(epic.id);
+      expect(epicPlan.run.branchName).toBe("studio/combat-core");
+      expect(epicPlan.startMessage.branchName).toBe("studio/combat-core");
+
+      const child = ctx.taskService.createSubtask(epicPlan.run, {
+        title: "Damage Calculator",
+        taskType: "code",
+        assigneeMemberId: clientDev.id,
+        workspaceMode: "git_worktree",
+      });
+      ctx.taskService.completeTask(epicPlan.run.id, {
+        summaryMd: "Delegated",
+        handoffToChildren: true,
+      });
+
+      const [childPlan] = ctx.schedulerService.dispatchReadyTasks();
+      expect(childPlan.task.id).toBe(child.id);
+      expect(childPlan.run.branchName).toBe(
+        `studio/combat-core/damage-calculator-${child.id.slice(0, 6)}`,
+      );
+    } finally {
+      ctx.db.close();
+    }
+  });
 });

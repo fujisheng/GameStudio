@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadServerConfig } from "../src/config.js";
 import { backupDatabase, openDatabase, runMigrations } from "../src/db/database.js";
 import { hashPassword, verifyPassword } from "../src/auth/password.js";
@@ -251,6 +251,45 @@ describe("AuthService, password hashing, and task_token HMAC verification", () =
     } catch (err) {
       expect(err).toBeInstanceOf(AuthError);
       expect((err as AuthError).statusCode).toBe(403);
+    }
+  });
+
+  it("retains TaskTokenRevocationSet entries across custom TTL > 24h until configured expiry", () => {
+    const secret = "task-token-hmac-secret-key-ttl";
+    const baseMs = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => baseMs);
+
+    try {
+      const ttl48h = 48 * 3600;
+      const revocationSet = new TaskTokenRevocationSet(ttl48h);
+      const baseSec = Math.floor(baseMs / 1000);
+      const longToken = signTaskToken(
+        {
+          projectId: "proj-ttl",
+          taskId: "task-ttl",
+          runId: "run-long-lived",
+          memberId: "member-1",
+          roleProfileId: "role-1",
+          exp: baseSec + ttl48h,
+        },
+        secret,
+      );
+
+      revocationSet.revoke("run-long-lived");
+      expect(revocationSet.isRevoked("run-long-lived")).toBe(true);
+
+      // Advance 36h (> 24h default, < 48h custom TTL): revocation must STILL hold
+      nowSpy.mockImplementation(() => baseMs + 36 * 3600 * 1000);
+      expect(revocationSet.isRevoked("run-long-lived")).toBe(true);
+      expect(() => verifyTaskToken(longToken, secret, revocationSet)).toThrow(
+        AuthError,
+      );
+
+      // Advance past 48h custom TTL: revocation entry prunes/expires cleanly
+      nowSpy.mockImplementation(() => baseMs + 48 * 3600 * 1000 + 5000);
+      expect(revocationSet.isRevoked("run-long-lived")).toBe(false);
+    } finally {
+      nowSpy.mockRestore();
     }
   });
 });

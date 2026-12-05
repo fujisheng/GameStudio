@@ -29,8 +29,11 @@ import type { LockService } from "./lock-service.js";
 import {
   TERMINAL_RUN_STATUSES,
   TaskService,
+  collectChildArtifactIdsForEpic,
   mapBlockerRow,
+  mapGateRow,
   type BlockerRow,
+  type GateRow,
 } from "./task-service.js";
 
 const RequestGateInputSchema = z.object({
@@ -75,7 +78,9 @@ export interface GateDecisionResult {
   } | null;
   unblockedTaskIds: string[];
   epicRollup: EpicRollupResult;
+  rolledUpEpicIds: string[];
   createdFinalGate: Gate | null;
+  finalGateNotifiedByHook: boolean;
   blocker: Blocker | null;
 }
 
@@ -100,56 +105,12 @@ export interface GateServiceOptions {
   }) => void;
 }
 
-interface GateRow {
-  id: string;
-  project_id: string;
-  task_id: string;
-  run_id: string | null;
-  gate_type: string;
-  on_approve: string;
-  title: string;
-  summary_md: string;
-  reviewer_member_id: string | null;
-  artifact_ids_json: string;
-  interactive_schema_json: string | null;
-  status: string;
-  response_comment: string | null;
-  response_payload_json: string | null;
-  decided_at: number | null;
-  created_at: number;
-}
-
 interface GateInboxRow extends GateRow {
   project_name: string;
   project_slug: string;
   task_title: string;
   task_priority: TaskPriority;
   task_status: TaskStatus;
-}
-
-function mapGateRow(row: GateRow): Gate {
-  return {
-    id: row.id,
-    projectId: row.project_id,
-    taskId: row.task_id,
-    runId: row.run_id,
-    gateType: GateTypeSchema.parse(row.gate_type),
-    onApprove: GateOnApproveSchema.parse(row.on_approve),
-    title: row.title,
-    summaryMd: row.summary_md,
-    reviewerMemberId: row.reviewer_member_id,
-    artifactIds: parseJson<string[]>(row.artifact_ids_json, []),
-    interactiveSchema: row.interactive_schema_json
-      ? parseJson<Record<string, unknown> | null>(row.interactive_schema_json, null)
-      : null,
-    status: GateStatusSchema.parse(row.status),
-    responseComment: row.response_comment,
-    responsePayload: row.response_payload_json
-      ? parseJson<Record<string, unknown> | null>(row.response_payload_json, null)
-      : null,
-    decidedAt: row.decided_at,
-    createdAt: row.created_at,
-  };
 }
 
 function assertTransitionOrConflict(from: TaskStatus, to: TaskStatus): void {
@@ -222,6 +183,10 @@ export class GateService {
     this.lockService = options.lockService;
     this.revocationSet = options.revocationSet;
     this.onEpicNeedsFinalGate = options.onEpicNeedsFinalGate;
+  }
+
+  get hasEpicFinalGateHook(): boolean {
+    return Boolean(this.onEpicNeedsFinalGate);
   }
 
   /** 发起审批闸门并将任务置为 in_review、关联 Run 挂起为 paused_gate */
@@ -396,6 +361,7 @@ export class GateService {
     let externalSessionId: string | null = null;
     let feedback: GateDecisionResult["feedback"] = null;
     const unblockedTaskIds: string[] = [];
+    const rolledUpEpicIds: string[] = [];
     let epicRollup: EpicRollupResult = { action: "none", childIds: [] };
     let createdFinalGate: Gate | null = null;
     let createdBlocker: Blocker | null = null;
@@ -418,6 +384,13 @@ export class GateService {
       }
 
       const task = this.taskService.requireTaskById(gate.taskId);
+      if (task.status === "done" || task.status === "cancelled") {
+        throw new ServiceError(
+          `Cannot decide gate '${gateId}' because task '${task.id}' is already '${task.status}'`,
+          409,
+          "INVALID_TASK_STATE",
+        );
+      }
       const targetRunId = gate.runId ?? task.activeRunId;
       const run = targetRunId ? this.taskService.getRunById(targetRunId) : null;
       externalSessionId = run?.externalSessionId ?? null;
@@ -483,6 +456,7 @@ export class GateService {
               gate.projectId,
               unblockedTaskIds,
               epicGateSignals,
+              rolledUpEpicIds,
               now,
             );
             epicRollup = rollupOutcome.immediate;
@@ -647,7 +621,9 @@ export class GateService {
       feedback,
       unblockedTaskIds,
       epicRollup,
+      rolledUpEpicIds,
       createdFinalGate,
+      finalGateNotifiedByHook: Boolean(this.onEpicNeedsFinalGate),
       blocker: createdBlocker,
     };
   }
@@ -675,6 +651,7 @@ export class GateService {
       INNER JOIN projects p ON p.id = g.project_id
       INNER JOIN tasks t ON t.id = g.task_id
       WHERE g.status = 'pending'
+        AND t.status NOT IN ('done', 'cancelled')
         ${projectId !== undefined ? "AND g.project_id = ?" : ""}
       ORDER BY
         p.priority DESC,
@@ -795,11 +772,13 @@ export class GateService {
       childIds: string[];
       gate: Gate;
     }>,
+    rolledUpEpicIds: string[],
     now: number,
   ): { immediate: EpicRollupResult; createdFinalGate: Gate | null } {
     const immediate = this.dagService.checkEpicRollup(targetParentId);
 
     if (immediate.action === "create_final_gate") {
+      this.appendUnique(rolledUpEpicIds, [targetParentId]);
       const epicTask = this.taskService.requireTaskById(targetParentId);
       const existingPending = this.db
         .prepare(
@@ -812,6 +791,11 @@ export class GateService {
         gate = mapGateRow(existingPending);
       } else {
         const gateId = crypto.randomUUID();
+        const childArtifactIds = collectChildArtifactIdsForEpic(
+          this.db,
+          projectId,
+          epicTask.id,
+        );
         this.insertGateRow({
           id: gateId,
           projectId,
@@ -822,7 +806,7 @@ export class GateService {
           title: `Final gate: ${epicTask.title}`,
           summaryMd: `All ${immediate.childIds.length} child tasks are done. Ready for final Epic approval.`,
           reviewerMemberId: epicTask.reviewerMemberId ?? epicTask.creatorMemberId,
-          artifactIds: [],
+          artifactIds: childArtifactIds,
           interactiveSchema: null,
           now,
         });
@@ -839,20 +823,25 @@ export class GateService {
     }
 
     if (immediate.action === "auto_done") {
+      this.appendUnique(rolledUpEpicIds, [targetParentId]);
       this.appendUnique(
         unblockedTaskIds,
         this.dagService.evaluateReadyTasks(projectId),
       );
       const parentTask = this.taskService.requireTaskById(targetParentId);
+      let recursiveFinalGate: Gate | null = null;
       if (parentTask.parentTaskId) {
-        this.processRollupChain(
+        const parentOutcome = this.processRollupChain(
           parentTask.parentTaskId,
           projectId,
           unblockedTaskIds,
           epicGateSignals,
+          rolledUpEpicIds,
           now,
         );
+        recursiveFinalGate = parentOutcome.createdFinalGate;
       }
+      return { immediate, createdFinalGate: recursiveFinalGate };
     }
 
     return { immediate, createdFinalGate: null };

@@ -87,6 +87,9 @@ export class TranscriptCoalescer {
 
   /** 推入一条来自 Runner WS 的实时流式事件 */
   pushDelta(ev: TranscriptDeltaInput): void {
+    if (this.stopped) {
+      return;
+    }
     const state = this.getOrCreateState(ev);
 
     // 检测到新会话启动且 seq 从低位重新开始时重置同 epoch 去重集
@@ -129,6 +132,16 @@ export class TranscriptCoalescer {
     } else {
       this.clearTimerIfIdle();
     }
+  }
+
+  /** 清理已进入终态的 Run 内存状态与去重集（保留 writesByRun 指标供诊断） */
+  evictRun(runId: string): void {
+    this.states.delete(runId);
+    this.clearTimerIfIdle();
+  }
+
+  hasRunState(runId: string): boolean {
+    return this.states.has(runId);
   }
 
   /** 停止定时器并刷盘全部剩余缓冲 */

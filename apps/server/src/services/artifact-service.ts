@@ -403,21 +403,27 @@ export class ArtifactService {
   getArtifactFile(artifactId: string, subPath?: string): ResolvedArtifactFile {
     const artifact = this.requireArtifactById(artifactId);
     const storedAbs = resolveInsideBase(this.artifactsDir, artifact.storageRelPath);
+    const deterministicRootRel = path.posix.join(
+      artifact.projectId,
+      artifact.taskId,
+      artifact.id,
+    );
+    const normalizedStorageRel = artifact.storageRelPath.replace(/\\/g, "/");
+    const usesDeterministicRoot =
+      normalizedStorageRel === deterministicRootRel ||
+      normalizedStorageRel.startsWith(`${deterministicRootRel}/`);
+    const bundleRootRel = usesDeterministicRoot
+      ? deterministicRootRel
+      : path.posix.dirname(normalizedStorageRel);
+    const bundleRootAbs = resolveInsideBase(this.artifactsDir, bundleRootRel);
 
-    if (!fs.existsSync(storedAbs)) {
-      throw new ServiceError(
-        `Artifact file for '${artifactId}' not found on disk`,
-        404,
-        "ARTIFACT_FILE_NOT_FOUND",
-      );
-    }
-
-    const storedStat = fs.statSync(storedAbs);
+    const storedIsDirectory =
+      fs.existsSync(storedAbs) && fs.statSync(storedAbs).isDirectory();
     let targetAbs: string;
     let targetRel: string;
     let mimeType: string;
 
-    if (storedStat.isDirectory()) {
+    if (storedIsDirectory) {
       const relChild =
         subPath !== undefined
           ? this.validateSafeRelFileName(subPath)
@@ -429,13 +435,17 @@ export class ArtifactService {
       mimeType = inferMimeType(relChild);
     } else if (subPath !== undefined) {
       const safeSub = this.validateSafeRelFileName(subPath);
-      const baseDir = path.dirname(storedAbs);
-      targetAbs = resolveInsideBase(baseDir, safeSub);
-      targetRel = path.posix.join(
-        path.posix.dirname(artifact.storageRelPath),
-        safeSub,
-      );
+      targetAbs = resolveInsideBase(bundleRootAbs, safeSub);
+      targetRel = path.posix.join(bundleRootRel, safeSub);
       mimeType = inferMimeType(safeSub);
+    } else if (artifact.kind === "html_bundle" && artifact.entryFile) {
+      const safeEntry = this.validateSafeRelFileName(artifact.entryFile);
+      targetAbs = resolveInsideBase(bundleRootAbs, safeEntry);
+      targetRel = path.posix.join(bundleRootRel, safeEntry);
+      mimeType =
+        targetRel === artifact.storageRelPath
+          ? artifact.mimeType
+          : inferMimeType(safeEntry);
     } else {
       targetAbs = storedAbs;
       targetRel = artifact.storageRelPath;

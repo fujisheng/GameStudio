@@ -27,12 +27,20 @@ export function generateOpaqueToken(bytes = 32): string {
 /** 内存态 runId 吊销集合（带过期自动清理，防止长期运行内存增长） */
 export class TaskTokenRevocationSet {
   private readonly revoked = new Map<string, number>();
+  private readonly defaultTtlSec: number;
+
+  constructor(defaultTtlSec = 24 * 3600) {
+    this.defaultTtlSec =
+      Number.isFinite(defaultTtlSec) && defaultTtlSec > 0
+        ? Math.trunc(defaultTtlSec)
+        : 24 * 3600;
+  }
 
   revoke(runId: string, expiresAtEpochSec?: number): void {
     const nowSec = Math.floor(Date.now() / 1000);
     this.prune(nowSec);
-    // 默认保留吊销记录 24 小时，覆盖常规 task_token 生命周期
-    const expiry = expiresAtEpochSec ?? nowSec + 24 * 3600;
+    // 默认保留吊销记录覆盖完整 task_token 生命周期
+    const expiry = expiresAtEpochSec ?? nowSec + this.defaultTtlSec;
     this.revoked.set(runId, expiry);
   }
 

@@ -1,7 +1,8 @@
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 import WebSocket from "ws";
 import {
@@ -12,6 +13,8 @@ import {
 } from "@gamestudio/protocol";
 import { loadServerConfig } from "../src/config.js";
 import { buildServer } from "../src/app.js";
+import { verifyTaskToken } from "../src/auth/tokens.js";
+import { TranscriptCoalescer } from "../src/realtime/transcript-buffer.js";
 
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void>> = [];
@@ -2060,5 +2063,795 @@ describe("Task 8 Integration: Fastify HTTP API, WsHub, TranscriptCoalescer & San
     expect(
       runnerWs3.messages.some((m) => m.type === "lock.revoked"),
     ).toBe(false);
+  });
+});
+
+describe("Final branch review integration regressions: WS hardening, artifact uploads, cache eviction, and Epic rollups", () => {
+  it("survives malformed WS upgrade URL with 400, disconnects active WS on runner token DELETE, and rejects unregistered token artifact upload", async () => {
+    const { server, httpBase, wsBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    // 1) Malformed WS upgrade URL -> HTTP/1.1 400 Bad Request, server stays healthy
+    const port = Number(new URL(httpBase).port);
+    const rawUpgradeResponse = await new Promise<string>((resolve, reject) => {
+      const sock = net.connect(port, "127.0.0.1");
+      const chunks: Buffer[] = [];
+      sock.setTimeout(3000);
+      sock.on("connect", () => {
+        sock.write(
+          "GET http://[::1 HTTP/1.1\r\n" +
+            `Host: 127.0.0.1:${port}\r\n` +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+            "Sec-WebSocket-Version: 13\r\n\r\n",
+        );
+      });
+      sock.on("data", (chunk) =>
+        chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk),
+      );
+      sock.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+      sock.on("close", () => resolve(Buffer.concat(chunks).toString("utf8")));
+      sock.on("error", reject);
+    });
+    expect(rawUpgradeResponse).toContain("HTTP/1.1 400 Bad Request");
+    expect(rawUpgradeResponse).toContain("INVALID_REQUEST");
+
+    const healthRes = await fetch(`${httpBase}/healthz`);
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toMatchObject({ status: "ok" });
+
+    // 2) Runner token DELETE immediately closes active registered & unregistered /ws/runner connections
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "ws-revoke-proj",
+          name: "WS Revoke Project",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+    const { body: memberBody } = await apiJson<{ member: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/members",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "agent",
+          displayName: "Revoke Dev",
+          roleProfileId: devRole.id,
+        }),
+      },
+    );
+    const memberId = memberBody.member.id;
+    await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+      method: "PUT",
+      body: JSON.stringify({ memberId, enabled: true }),
+    });
+
+    const { body: tokA } = await apiJson<{ id: string; plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "RunnerA" }) },
+    );
+    const { body: tokB } = await apiJson<{ id: string; plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "RunnerB-Unreg" }) },
+    );
+    const { body: tokUnreg } = await apiJson<{ id: string; plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "UnusedToken" }) },
+    );
+
+    const webWs = await openWs<ServerToWebEvent>(
+      `${wsBase}/ws/client?projectId=${encodeURIComponent(projectId)}`,
+      { cookie },
+      (raw) => ServerToWebEventSchema.parse(raw),
+    );
+    const runnerWsA = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokA.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    const runnerWsB = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokB.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+
+    runnerWsA.send({
+      type: "runner.register",
+      name: "RunnerA",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 2,
+      bindings: [{ projectId, localPath: "/tmp/ws-revoke", accessible: true }],
+    });
+    const onlineEv = await webWs.waitFor(
+      (ev): ev is Extract<ServerToWebEvent, { type: "runner.updated" }> =>
+        ev.type === "runner.updated" && ev.status === "online",
+    );
+
+    const { body: taskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Token mismatch upload task",
+          taskType: "code",
+          assigneeMemberId: memberId,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const runStart = await runnerWsA.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === taskBody.task.id,
+    );
+
+    // 3) Unregistered runner token cannot upload artifacts for RunnerA's run -> 403 RUNNER_MISMATCH
+    const unregForm = new FormData();
+    unregForm.append("kind", "markdown");
+    unregForm.append("name", "spoof.md");
+    unregForm.append(
+      "file",
+      new Blob(["spoof"], { type: "text/markdown" }),
+      "spoof.md",
+    );
+    const unregUploadRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokUnreg.plainToken}`,
+        "x-task-token": runStart.taskToken,
+      },
+      body: unregForm,
+    });
+    expect(unregUploadRes.status).toBe(403);
+    expect(await unregUploadRes.json()).toMatchObject({ error: "RUNNER_MISMATCH" });
+
+    const closePromiseA = new Promise<number>((resolve) => {
+      runnerWsA.ws.once("close", (code) => resolve(code));
+    });
+    const closePromiseB = new Promise<number>((resolve) => {
+      runnerWsB.ws.once("close", (code) => resolve(code));
+    });
+
+    const delA = await apiJson<{ ok: boolean }>(
+      httpBase,
+      cookie,
+      `/api/runner-tokens/${tokA.id}`,
+      { method: "DELETE" },
+    );
+    expect(delA.status).toBe(200);
+    const delB = await apiJson<{ ok: boolean }>(
+      httpBase,
+      cookie,
+      `/api/runner-tokens/${tokB.id}`,
+      { method: "DELETE" },
+    );
+    expect(delB.status).toBe(200);
+
+    expect(await closePromiseA).toBe(1008);
+    expect(await closePromiseB).toBe(1008);
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "runner.updated" &&
+        ev.runnerId === onlineEv.runnerId &&
+        ev.status === "offline",
+    );
+
+    // Keep server reference verified alive
+    expect(server.db.open).toBe(true);
+  });
+
+  it("handles Chinese artifact download headers, truncated upload 413 cleanup, and nested-first html_bundle serving", async () => {
+    const { server, dataDir, httpBase, wsBase } = await startTestServer({
+      STUDIO_MAX_ARTIFACT_UPLOAD_BYTES: "512",
+    });
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "artifact-edge-proj",
+          name: "Artifact Edge Project",
+          engineType: "web",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+    const { body: memberBody } = await apiJson<{ member: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/members",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "agent",
+          displayName: "Bundle Dev",
+          roleProfileId: devRole.id,
+        }),
+      },
+    );
+    const memberId = memberBody.member.id;
+    await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+      method: "PUT",
+      body: JSON.stringify({ memberId, enabled: true }),
+    });
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "BundleRunner" }) },
+    );
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    runnerWs.send({
+      type: "runner.register",
+      name: "BundleRunner",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 2,
+      bindings: [{ projectId, localPath: "/tmp/art-edge", accessible: true }],
+    });
+
+    const { body: taskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Upload Chinese and nested html_bundle",
+          taskType: "code",
+          assigneeMemberId: memberId,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const runStart = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === taskBody.task.id,
+    );
+
+    // 1) Chinese filename download succeeds 200 with pure ASCII filename + UTF-8 filename*
+    const chineseName = "关卡设计文档.md";
+    const zhForm = new FormData();
+    zhForm.append("kind", "markdown");
+    zhForm.append("name", chineseName);
+    zhForm.append("fileName", chineseName);
+    zhForm.append(
+      "file",
+      new Blob(["# 关卡设计\n内容"], { type: "text/markdown" }),
+      chineseName,
+    );
+    const zhRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokBody.plainToken}`,
+        "x-task-token": runStart.taskToken,
+      },
+      body: zhForm,
+    });
+    expect(zhRes.status).toBe(201);
+    const zhArtifact = (await zhRes.json()) as { artifact: { id: string } };
+
+    for (const suffix of ["file", "raw"]) {
+      const dl = await fetch(
+        `${httpBase}/api/artifacts/${zhArtifact.artifact.id}/${suffix}`,
+        { headers: { cookie } },
+      );
+      expect(dl.status).toBe(200);
+      const disp = dl.headers.get("content-disposition")!;
+      expect(disp).toContain(`filename*=UTF-8''${encodeURIComponent(chineseName)}`);
+      const asciiMatch = disp.match(/filename="([^"]*)"/);
+      expect(asciiMatch?.[1]).toBe("______.md");
+      expect(await dl.text()).toBe("# 关卡设计\n内容");
+    }
+
+    // 2) Truncated single-file upload returns 413 and cleans up disk + DB
+    const oversizedBuf = Buffer.alloc(1024, 0x61);
+    const truncSingleForm = new FormData();
+    truncSingleForm.append("kind", "file");
+    truncSingleForm.append("name", "too-big.bin");
+    truncSingleForm.append("fileName", "too-big.bin");
+    truncSingleForm.append("file", new Blob([oversizedBuf]), "too-big.bin");
+    const truncSingleRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokBody.plainToken}`,
+        "x-task-token": runStart.taskToken,
+      },
+      body: truncSingleForm,
+    });
+    expect(truncSingleRes.status).toBe(413);
+    expect(await truncSingleRes.json()).toMatchObject({ error: "PAYLOAD_TOO_LARGE" });
+
+    // 3) Truncated 2nd file in multi-file html_bundle returns 413 and cleans up 1st file + DB row
+    const truncMultiForm = new FormData();
+    truncMultiForm.append("kind", "html_bundle");
+    truncMultiForm.append("name", "truncated-bundle");
+    truncMultiForm.append("entryFile", "index.html");
+    truncMultiForm.append(
+      "file",
+      new Blob(["<html>ok</html>"], { type: "text/html" }),
+      "index.html",
+    );
+    truncMultiForm.append(
+      "file",
+      new Blob([oversizedBuf], { type: "application/javascript" }),
+      "assets/huge.js",
+    );
+    const truncMultiRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokBody.plainToken}`,
+        "x-task-token": runStart.taskToken,
+      },
+      body: truncMultiForm,
+    });
+    expect(truncMultiRes.status).toBe(413);
+
+    const dbArtifactsAfterTrunc = server.db
+      .prepare("SELECT id FROM artifacts WHERE task_id = ?")
+      .all(taskBody.task.id) as Array<{ id: string }>;
+    expect(dbArtifactsAfterTrunc).toEqual([{ id: zhArtifact.artifact.id }]);
+    const taskArtifactSubdirs = fs.readdirSync(
+      path.join(dataDir, "artifacts", projectId, taskBody.task.id),
+    );
+    expect(taskArtifactSubdirs).toEqual([zhArtifact.artifact.id]);
+
+    // 4) Nested-first html_bundle (assets/app.js first, pages/index.html second, entryFile=pages/index.html)
+    const nestedForm = new FormData();
+    nestedForm.append("kind", "html_bundle");
+    nestedForm.append("name", "nested-bundle");
+    nestedForm.append("entryFile", "pages/index.html");
+    nestedForm.append(
+      "file",
+      new Blob(["console.log('nested-ok');"], { type: "application/javascript" }),
+      "assets/app.js",
+    );
+    nestedForm.append(
+      "file",
+      new Blob(["<!doctype html><html><body>Nested Entry</body></html>"], {
+        type: "text/html",
+      }),
+      "pages/index.html",
+    );
+    const nestedRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokBody.plainToken}`,
+        "x-task-token": runStart.taskToken,
+      },
+      body: nestedForm,
+    });
+    expect(nestedRes.status).toBe(201);
+    const nestedArtifact = (await nestedRes.json()) as { artifact: { id: string } };
+
+    const defaultEntryRes = await fetch(
+      `${httpBase}/sandbox/artifacts/${nestedArtifact.artifact.id}`,
+    );
+    expect(defaultEntryRes.status).toBe(200);
+    expect(defaultEntryRes.headers.get("content-type")).toContain("text/html");
+    expect(await defaultEntryRes.text()).toContain("Nested Entry");
+
+    const explicitPageRes = await fetch(
+      `${httpBase}/sandbox/artifacts/${nestedArtifact.artifact.id}/pages/index.html`,
+    );
+    expect(explicitPageRes.status).toBe(200);
+    expect(await explicitPageRes.text()).toContain("Nested Entry");
+
+    const assetRes = await fetch(
+      `${httpBase}/sandbox/artifacts/${nestedArtifact.artifact.id}/assets/app.js`,
+    );
+    expect(assetRes.status).toBe(200);
+    expect(assetRes.headers.get("content-type")).toContain("javascript");
+    expect(await assetRes.text()).toBe("console.log('nested-ok');");
+  });
+
+  it("evicts transcript/runMeta caches on cancel & completion, flushes on cancel, clears inbox, and handles 3-level Epic rollup without duplicate gate.updated", async () => {
+    const baseMs = Date.now();
+    const { server, httpBase, wsBase } = await startTestServer({
+      STUDIO_TASK_TOKEN_TTL_SEC: String(48 * 3600),
+    });
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    // 1) Verify TranscriptCoalescer stopped guard
+    const tempCoalescer = new TranscriptCoalescer(server.db, 500);
+    await tempCoalescer.stop();
+    tempCoalescer.pushDelta({
+      runId: "stopped-run-1",
+      seq: 0,
+      eventKind: "assistant_delta",
+      text: "should-be-ignored",
+      ts: Date.now(),
+    });
+    expect(tempCoalescer.hasRunState("stopped-run-1")).toBe(false);
+
+    // Setup project, roles, members, runner
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "rollup-cache-proj",
+          name: "Rollup & Cache Project",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const orchRole = rolesBody.roles.find((r) => r.slug === "producer-orchestrator")!;
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+
+    const makeMember = async (name: string, roleProfileId: string) => {
+      const { body } = await apiJson<{ member: { id: string } }>(
+        httpBase,
+        cookie,
+        "/api/members",
+        {
+          method: "POST",
+          body: JSON.stringify({ kind: "agent", displayName: name, roleProfileId }),
+        },
+      );
+      await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+        method: "PUT",
+        body: JSON.stringify({ memberId: body.member.id, enabled: true }),
+      });
+      return body.member.id;
+    };
+
+    const orchId = await makeMember("Orch3L-Int", orchRole.id);
+    const devId = await makeMember("Dev3L-Int", devRole.id);
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "RollupRunner" }) },
+    );
+
+    const webWs = await openWs<ServerToWebEvent>(
+      `${wsBase}/ws/client?projectId=${encodeURIComponent(projectId)}`,
+      { cookie },
+      (raw) => ServerToWebEventSchema.parse(raw),
+    );
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    runnerWs.send({
+      type: "runner.register",
+      name: "RollupRunner",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["antigravity", "opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 5,
+      bindings: [{ projectId, localPath: "/tmp/rollup-int", accessible: true }],
+    });
+    await webWs.waitFor((ev) => ev.type === "runner.updated" && ev.status === "online");
+
+    // 2) Cancel task flushes buffered deltas, evicts TranscriptCoalescer + runMetaCache, clears Inbox blocker/gate, and broadcasts updates
+    const { body: cancelTaskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Task to cancel with deltas and blocker",
+          taskType: "code",
+          assigneeMemberId: devId,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const cancelStart = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === cancelTaskBody.task.id,
+    );
+
+    runnerWs.send({
+      type: "transcript.delta",
+      runId: cancelStart.runId,
+      seq: 0,
+      eventKind: "assistant_delta",
+      text: "Buffered before cancel",
+      ts: Date.now(),
+    });
+    await webWs.waitFor(
+      (ev) => ev.type === "transcript.delta" && ev.runId === cancelStart.runId,
+    );
+    expect(server.transcriptCoalescer.hasRunState(cancelStart.runId)).toBe(true);
+    expect(server.wsHub.hasCachedRunMeta(cancelStart.runId)).toBe(true);
+
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "blk-cancel-1",
+      runId: cancelStart.runId,
+      taskToken: cancelStart.taskToken,
+      toolName: "studio_report_blocker",
+      args: {
+        category: "missing_asset",
+        title: "Need cancel cleanup",
+        detailMd: "Blocked before cancel",
+      },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "blk-cancel-1",
+    );
+
+    const { status: cancelStatus } = await apiJson(
+      httpBase,
+      cookie,
+      `/api/tasks/${cancelTaskBody.task.id}/cancel`,
+      { method: "POST" },
+    );
+    expect(cancelStatus).toBe(200);
+
+    // Buffered delta flushed immediately & caches evicted (while writesByRun preserves metric)
+    expect(server.transcriptCoalescer.hasRunState(cancelStart.runId)).toBe(false);
+    expect(server.wsHub.hasCachedRunMeta(cancelStart.runId)).toBe(false);
+    expect(server.transcriptCoalescer.writesByRun.get(cancelStart.runId)).toBeGreaterThanOrEqual(1);
+
+    const { body: msgsAfterCancel } = await apiJson<{
+      items: Array<{ bodyMd: string; msgType: string }>;
+    }>(httpBase, cookie, `/api/tasks/${cancelTaskBody.task.id}/messages?kind=task_session`);
+    expect(
+      msgsAfterCancel.items.some((m) => m.bodyMd.includes("Buffered before cancel")),
+    ).toBe(true);
+
+    // Inbox cleared and blocker.updated(resolved) broadcast
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "blocker.updated" &&
+        ev.taskId === cancelTaskBody.task.id &&
+        ev.status === "resolved",
+    );
+    const { body: inboxAfterCancel } = await apiJson<{
+      blockers: Array<{ taskId: string }>;
+      gates: Array<{ taskId: string }>;
+    }>(httpBase, cookie, `/api/inbox?projectId=${encodeURIComponent(projectId)}`);
+    expect(inboxAfterCancel.blockers).toHaveLength(0);
+
+    // Verify 48h revocation TTL from STUDIO_TASK_TOKEN_TTL_SEC via buildServer revocationSet
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => baseMs + 36 * 3600 * 1000);
+    try {
+      const ctxRevocationSet = (
+        server.wsHub as unknown as {
+          deps: { revocationSet: import("../src/auth/tokens.js").TaskTokenRevocationSet };
+        }
+      ).deps.revocationSet;
+      expect(ctxRevocationSet.isRevoked(cancelStart.runId)).toBe(true);
+      expect(() =>
+        verifyTaskToken(
+          cancelStart.taskToken,
+          "integration-hmac-secret-0123456789abcdef",
+          ctxRevocationSet,
+        ),
+      ).toThrow();
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    // 3) 3-level Epic rollup (Epic[requireFinalGate=true] -> Feature[requireFinalGate=false] -> Subtask) via POST /api/gates/:id/decide
+    const { body: epicBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Top 3L Epic",
+          taskType: "epic",
+          assigneeMemberId: orchId,
+          creatorMemberId: producerMemberId,
+          reviewerMemberId: producerMemberId,
+          requireFinalGate: true,
+        }),
+      },
+    );
+    const epicStart = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === epicBody.task.id,
+    );
+
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "create-feature-1",
+      runId: epicStart.runId,
+      taskToken: epicStart.taskToken,
+      toolName: "studio_create_subtask",
+      args: {
+        title: "Mid Feature",
+        taskType: "code",
+        assigneeMemberId: orchId,
+        requireFinalGate: false,
+      },
+    });
+    const featCreateRes = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "create-feature-1",
+    );
+    const featureId = (featCreateRes.result as { taskId: string }).taskId;
+
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "handoff-epic-1",
+      runId: epicStart.runId,
+      taskToken: epicStart.taskToken,
+      toolName: "studio_complete_task",
+      args: { summaryMd: "Delegated to feature", handoffToChildren: true },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "handoff-epic-1",
+    );
+    expect(server.wsHub.hasCachedRunMeta(epicStart.runId)).toBe(false);
+
+    const featureStart = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === featureId,
+    );
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "create-leaf-1",
+      runId: featureStart.runId,
+      taskToken: featureStart.taskToken,
+      toolName: "studio_create_subtask",
+      args: {
+        title: "Leaf Gated Subtask",
+        taskType: "code",
+        assigneeMemberId: devId,
+      },
+    });
+    const leafCreateRes = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "create-leaf-1",
+    );
+    const leafId = (leafCreateRes.result as { taskId: string }).taskId;
+
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "handoff-feat-1",
+      runId: featureStart.runId,
+      taskToken: featureStart.taskToken,
+      toolName: "studio_complete_task",
+      args: { summaryMd: "Delegated to leaf", handoffToChildren: true },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "handoff-feat-1",
+    );
+
+    const leafStart = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === leafId,
+    );
+
+    // Upload artifact on leaf task
+    const artForm = new FormData();
+    artForm.append("kind", "markdown");
+    artForm.append("name", "leaf-report.md");
+    artForm.append(
+      "file",
+      new Blob(["# Leaf Report"], { type: "text/markdown" }),
+      "leaf-report.md",
+    );
+    const artUploadRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokBody.plainToken}`,
+        "x-task-token": leafStart.taskToken,
+      },
+      body: artForm,
+    });
+    expect(artUploadRes.status).toBe(201);
+    const leafArtifactId = ((await artUploadRes.json()) as { artifact: { id: string } })
+      .artifact.id;
+
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "leaf-gate-req",
+      runId: leafStart.runId,
+      taskToken: leafStart.taskToken,
+      toolName: "studio_request_gate",
+      args: {
+        gateType: "design_approval",
+        onApprove: "complete_task",
+        title: "Leaf Signoff",
+        summaryMd: "Approve leaf",
+        artifactIds: [leafArtifactId],
+      },
+    });
+    const leafGateRes = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "leaf-gate-req",
+    );
+    const leafGateId = (leafGateRes.result as { gateId: string }).gateId;
+
+    const wsCursorBeforeDecide = webWs.messages.length;
+    const { status: decideStatus, body: decideBody } = await apiJson<{
+      createdFinalGate: { id: string; taskId: string; artifactIds: string[] } | null;
+    }>(httpBase, cookie, `/api/gates/${leafGateId}/decide`, {
+      method: "POST",
+      body: JSON.stringify({ decision: "approved", comment: "LGTM" }),
+    });
+    expect(decideStatus).toBe(200);
+    expect(decideBody.createdFinalGate).not.toBeNull();
+    expect(decideBody.createdFinalGate!.taskId).toBe(epicBody.task.id);
+    expect(decideBody.createdFinalGate!.artifactIds).toEqual([leafArtifactId]);
+
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "task.updated" &&
+        ev.taskId === featureId &&
+        ev.status === "done",
+      5000,
+      wsCursorBeforeDecide,
+    );
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "task.updated" &&
+        ev.taskId === epicBody.task.id &&
+        ev.status === "in_review",
+      5000,
+      wsCursorBeforeDecide,
+    );
+
+    const finalGateId = decideBody.createdFinalGate!.id;
+    const gateEventsAfterDecide = webWs.messages
+      .slice(wsCursorBeforeDecide)
+      .filter(
+        (ev): ev is Extract<ServerToWebEvent, { type: "gate.updated" }> =>
+          ev.type === "gate.updated" && ev.gateId === finalGateId,
+      );
+    expect(gateEventsAfterDecide).toHaveLength(1);
+    expect(server.wsHub.hasCachedRunMeta(leafStart.runId)).toBe(false);
   });
 });

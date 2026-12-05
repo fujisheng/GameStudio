@@ -6,16 +6,23 @@ import Database from "better-sqlite3";
 const DATA_SUBDIRS = ["artifacts", "skills", "backups"] as const;
 let backupSequence = 0;
 
+function hasSqlFiles(dir: string): boolean {
+  return (
+    fs.existsSync(dir) &&
+    fs.readdirSync(dir).some((file) => file.endsWith(".sql"))
+  );
+}
+
 function resolveMigrationsDir(): string {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const localMigrations = path.join(currentDir, "migrations");
-  if (fs.existsSync(localMigrations)) {
+  if (hasSqlFiles(localMigrations)) {
     return localMigrations;
   }
 
   // 编译到 dist/db/database.js 后回退到源码目录中的 .sql 迁移文件
   const fallbackMigrations = path.resolve(currentDir, "../../src/db/migrations");
-  if (fs.existsSync(fallbackMigrations)) {
+  if (hasSqlFiles(fallbackMigrations)) {
     return fallbackMigrations;
   }
 

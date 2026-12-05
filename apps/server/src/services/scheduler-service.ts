@@ -341,10 +341,15 @@ export class SchedulerService {
       this.db
         .prepare(
           `UPDATE task_runs
-           SET status = 'starting', synced_skill_hashes_json = ?, last_activity_at = ?
+           SET status = 'starting', synced_skill_hashes_json = ?, adapter_state_json = ?, last_activity_at = ?
            WHERE id = ?`,
         )
-        .run(stringifyJson(syncedSkillHashes), now, freshRun.id);
+        .run(
+          stringifyJson(syncedSkillHashes),
+          this.stripPreStartLockWait(freshRun.adapterState),
+          now,
+          freshRun.id,
+        );
 
       this.db
         .prepare(
@@ -404,10 +409,17 @@ export class SchedulerService {
            SET status = 'running',
                pid = ?,
                external_session_id = COALESCE(?, external_session_id),
+               adapter_state_json = ?,
                last_activity_at = ?
            WHERE id = ?`,
         )
-        .run(pid, externalSessionId ?? null, now, runId);
+        .run(
+          pid,
+          externalSessionId ?? null,
+          this.stripPreStartLockWait(run.adapterState),
+          now,
+          runId,
+        );
 
       if (run.runKind !== "execution") {
         return;
@@ -624,7 +636,9 @@ export class SchedulerService {
       );
       const epicBranch = this.resolveEffectiveEpicBranch(freshTask);
       const branchName =
-        workspaceMode === "git_worktree" && epicBranch
+        workspaceMode === "git_worktree" &&
+        freshTask.taskType !== "epic" &&
+        epicBranch
           ? `${epicBranch}/${slugifyBranchSegment(freshTask.title)}-${freshTask.id.slice(0, 6)}`
           : epicBranch;
       const baseCommitSha = this.findLatestUpstreamHeadSha(freshTask.id);
@@ -688,8 +702,10 @@ export class SchedulerService {
         });
         if (!acquired) {
           this.db
-            .prepare("UPDATE task_runs SET status = 'waiting_lock' WHERE id = ?")
-            .run(runId);
+            .prepare(
+              "UPDATE task_runs SET status = 'waiting_lock', adapter_state_json = ? WHERE id = ?",
+            )
+            .run(stringifyJson({ preStartLockWait: true }), runId);
           if (freshTask.status !== "queued") {
             assertTaskTransition(freshTask.status, "queued");
           }
@@ -1035,5 +1051,13 @@ export class SchedulerService {
       )
       .get(taskId, memberId, agentId) as { external_session_id: string } | undefined;
     return row?.external_session_id ?? null;
+  }
+
+  private stripPreStartLockWait(adapterState: Record<string, unknown>): string {
+    if (!("preStartLockWait" in adapterState)) {
+      return stringifyJson(adapterState);
+    }
+    const { preStartLockWait: _removed, ...rest } = adapterState;
+    return stringifyJson(rest);
   }
 }

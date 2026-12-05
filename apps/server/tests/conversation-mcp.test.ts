@@ -2269,3 +2269,388 @@ describe("Task 7 Fix Round 1 Regressions", () => {
     }
   });
 });
+
+describe("Final branch review regressions: MCP guards, consultation resume, build_link URL, and 3-level rollup", () => {
+  it("rejects paused_gate on studio_complete_task, restores waiting_reply on resolveBlocker, and rejects unsafe build_link URLs", async () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "mcp-guards-proj",
+        name: "MCP Guards Project",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(
+        ctx.authService,
+        ctx.runnerService,
+        "Mac-Guards",
+      );
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/mcp-guards",
+        isPrimary: true,
+      });
+
+      const dev = createAgentMember(ctx.memberService, "client-dev", "GuardDev");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev.id });
+      const devRole = ctx.memberService.getRoleProfileBySlug("client-dev")!;
+
+      const task = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Guard Target",
+        taskType: "code",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const [plan] = ctx.schedulerService.dispatchReadyTasks();
+      ctx.schedulerService.markRunStarted(plan.run.id, 1001, "ext-guard");
+      const token = makeTaskToken(plan.run, devRole.id);
+
+      // 1) Unsafe build_link URLs (javascript: / data:) rejected with 400
+      await expectAsyncServiceError(
+        () =>
+          ctx.mcpDispatcher.dispatch(token, "studio_upload_artifact", {
+            name: "xss-link",
+            kind: "build_link",
+            url: "javascript:alert(1)",
+          }),
+        400,
+        "INVALID_ARTIFACT_INPUT",
+      );
+      await expectAsyncServiceError(
+        () =>
+          ctx.mcpDispatcher.dispatch(token, "studio_upload_artifact", {
+            name: "data-link",
+            kind: "build_link",
+            url: "data:text/html,<script>alert(1)</script>",
+          }),
+        400,
+        "INVALID_ARTIFACT_INPUT",
+      );
+
+      // 2) Blocking question -> reportBlocker -> resolveBlocker restores waiting_reply (shouldResumeRun = false)
+      await ctx.mcpDispatcher.dispatch(token, "studio_ask_member", {
+        targetMemberId: ctx.producerMemberId,
+        subject: "Clarify rule",
+        questionMd: "Need clarification",
+        blocking: true,
+      });
+      expect(ctx.taskService.requireRunById(plan.run.id).status).toBe("waiting_reply");
+
+      const blockerRes = await ctx.mcpDispatcher.dispatch(
+        token,
+        "studio_report_blocker",
+        {
+          category: "missing_asset",
+          title: "Missing asset while waiting reply",
+          detailMd: "Also missing sprite",
+        },
+      );
+      const blockerId = validateOutput("studio_report_blocker", blockerRes.output).blockerId;
+      expect(ctx.taskService.requireTaskById(task.id).status).toBe("blocked");
+
+      const resolved = ctx.blockerService.resolveBlocker(
+        blockerId,
+        ctx.producerMemberId,
+        "Sprite added",
+      );
+      expect(resolved.shouldResumeRun).toBe(false);
+      expect(resolved.wakeRunId).toBeNull();
+      expect(resolved.task.status).toBe("in_progress");
+      expect(ctx.taskService.requireRunById(plan.run.id).status).toBe("waiting_reply");
+
+      // 3) studio_complete_task rejects paused_gate with 409 PENDING_GATE_EXISTS
+      ctx.db
+        .prepare("UPDATE task_runs SET status = 'running' WHERE id = ?")
+        .run(plan.run.id);
+      await ctx.mcpDispatcher.dispatch(token, "studio_request_gate", {
+        gateType: "design_approval",
+        onApprove: "resume_task",
+        title: "Need signoff",
+        summaryMd: "Check",
+        artifactIds: [],
+      });
+      expect(ctx.taskService.requireRunById(plan.run.id).status).toBe("paused_gate");
+
+      await expectAsyncServiceError(
+        () =>
+          ctx.mcpDispatcher.dispatch(token, "studio_complete_task", {
+            summaryMd: "Trying to bypass paused_gate",
+          }),
+        409,
+        "PENDING_GATE_EXISTS",
+      );
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("skips non-terminal runs and mismatched agentId sessions in <24h consultation resume", () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "resume-filter-proj",
+        name: "Resume Filter Project",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(
+        ctx.authService,
+        ctx.runnerService,
+        "Mac-Resume",
+        ["antigravity", "opencode2", "codex"],
+        10,
+      );
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/resume-filter",
+        isPrimary: true,
+      });
+
+      const orch = createAgentMember(
+        ctx.memberService,
+        "producer-orchestrator",
+        "OrchRes",
+      );
+      const devA = createAgentMember(ctx.memberService, "client-dev", "DevA");
+      const devB = createAgentMember(ctx.memberService, "server-dev", "DevB");
+      const devC = createAgentMember(
+        ctx.memberService,
+        "design-specialist",
+        "DevC",
+      );
+      for (const m of [orch, devA, devB, devC]) {
+        ctx.memberService.assignMemberToProject({
+          projectId: project.id,
+          memberId: m.id,
+        });
+      }
+
+      const epic = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Shared Epic",
+        taskType: "epic",
+        assigneeMemberId: orch.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const [epicPlan] = ctx.schedulerService.dispatchReadyTasks();
+      const callerTask = ctx.taskService.createSubtask(epicPlan.run, {
+        title: "Caller Subtask",
+        assigneeMemberId: devA.id,
+      });
+      const pausedSibling = ctx.taskService.createSubtask(epicPlan.run, {
+        title: "Paused Sibling",
+        assigneeMemberId: devB.id,
+      });
+      const mismatchTask = ctx.taskService.createSubtask(epicPlan.run, {
+        title: "Mismatched Agent Task",
+        assigneeMemberId: devC.id,
+      });
+      ctx.taskService.completeTask(epicPlan.run.id, {
+        summaryMd: "Delegated",
+        handoffToChildren: true,
+      });
+
+      const plans = ctx.schedulerService.dispatchReadyTasks();
+      const callerPlan = plans.find((p) => p.task.id === callerTask.id)!;
+      const pausedPlan = plans.find((p) => p.task.id === pausedSibling.id)!;
+      const mismatchPlan = plans.find((p) => p.task.id === mismatchTask.id)!;
+      ctx.schedulerService.markRunStarted(callerPlan.run.id, 401, "ext-caller");
+      ctx.schedulerService.markRunStarted(pausedPlan.run.id, 402, "ext-paused-gate");
+      ctx.schedulerService.markRunStarted(mismatchPlan.run.id, 403, "ext-old-opencode");
+
+      // Put pausedPlan in paused_gate (non-terminal) -> must NOT be resumed by Tier 2 or Tier 4a
+      ctx.gateService.requestGate({
+        runId: pausedPlan.run.id,
+        gateType: "design_approval",
+        onApprove: "resume_task",
+        title: "Paused sibling gate",
+        summaryMd: "Waiting",
+        artifactIds: [],
+      });
+
+      const askPausedDirect = ctx.conversationService.askMember(callerPlan.run.id, {
+        targetTaskId: pausedSibling.id,
+        subject: "Direct paused check",
+        questionMd: "Should not resume paused_gate session",
+        blocking: false,
+      });
+      expect(askPausedDirect.routedTier).toBe("consultation");
+      const directStart = askPausedDirect.sideEffects.find((e) => e.type === "run.start");
+      expect(directStart?.type).toBe("run.start");
+      if (directStart?.type === "run.start") {
+        expect(directStart.message.externalSessionId).toBeNull();
+      }
+
+      const askPausedRole = ctx.conversationService.askMember(callerPlan.run.id, {
+        roleSlug: "server-dev",
+        subject: "Epic paused check",
+        questionMd: "Should not resume paused_gate in epic",
+        blocking: false,
+      });
+      expect(askPausedRole.routedTier).toBe("consultation");
+      const roleStart = askPausedRole.sideEffects.find((e) => e.type === "run.start");
+      if (roleStart?.type === "run.start") {
+        expect(roleStart.message.externalSessionId).toBeNull();
+      }
+
+      // Complete mismatchTask (recorded with agentId='opencode2'), then override devC to 'codex' -> must NOT reuse 'ext-old-opencode'
+      ctx.taskService.completeTask(mismatchPlan.run.id, { summaryMd: "Done" });
+      ctx.db
+        .prepare("UPDATE members SET agent_override_json = ? WHERE id = ?")
+        .run(JSON.stringify({ agentId: "codex" }), devC.id);
+
+      const askMismatch = ctx.conversationService.askMember(callerPlan.run.id, {
+        targetTaskId: mismatchTask.id,
+        subject: "Agent mismatch check",
+        questionMd: "Should not pass opencode2 sessionId to codex",
+        blocking: false,
+      });
+      expect(askMismatch.routedTier).toBe("consultation");
+      const mismatchStart = askMismatch.sideEffects.find((e) => e.type === "run.start");
+      if (mismatchStart?.type === "run.start") {
+        expect(mismatchStart.message.agentId).toBe("codex");
+        expect(mismatchStart.message.externalSessionId).toBeNull();
+      }
+
+      const askMismatchEpic = ctx.conversationService.askMember(callerPlan.run.id, {
+        roleSlug: "design-specialist",
+        subject: "Epic mismatch check",
+        questionMd: "Should not pass opencode2 sessionId to codex in epic",
+        blocking: false,
+      });
+      expect(askMismatchEpic.routedTier).toBe("consultation");
+      const mismatchEpicStart = askMismatchEpic.sideEffects.find(
+        (e) => e.type === "run.start",
+      );
+      if (mismatchEpicStart?.type === "run.start") {
+        expect(mismatchEpicStart.message.agentId).toBe("codex");
+        expect(mismatchEpicStart.message.externalSessionId).toBeNull();
+      }
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("handles 3-level Epic rollup in studio_complete_task with child artifactIds and rolled-up task.updated effects", async () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "mcp-3level-proj",
+        name: "MCP 3-Level Project",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(
+        ctx.authService,
+        ctx.runnerService,
+        "Mac-3L-MCP",
+      );
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/mcp-3l",
+        isPrimary: true,
+      });
+
+      const orch = createAgentMember(
+        ctx.memberService,
+        "producer-orchestrator",
+        "Orch3LMCP",
+      );
+      const dev = createAgentMember(ctx.memberService, "client-dev", "Dev3LMCP");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: orch.id });
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev.id });
+      const devRole = ctx.memberService.getRoleProfileBySlug("client-dev")!;
+
+      const epic = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Top Epic",
+        taskType: "epic",
+        assigneeMemberId: orch.id,
+        creatorMemberId: ctx.producerMemberId,
+        reviewerMemberId: ctx.producerMemberId,
+        requireFinalGate: true,
+      });
+      const [epicPlan] = ctx.schedulerService.dispatchReadyTasks();
+      const feature = ctx.taskService.createSubtask(epicPlan.run, {
+        title: "Mid Feature",
+        taskType: "code",
+        assigneeMemberId: orch.id,
+        requireFinalGate: false,
+      });
+      ctx.taskService.completeTask(epicPlan.run.id, {
+        summaryMd: "Delegated",
+        handoffToChildren: true,
+      });
+
+      const [featurePlan] = ctx.schedulerService.dispatchReadyTasks();
+      const leaf = ctx.taskService.createSubtask(featurePlan.run, {
+        title: "Leaf Task",
+        taskType: "code",
+        assigneeMemberId: dev.id,
+      });
+      ctx.taskService.completeTask(featurePlan.run.id, {
+        summaryMd: "Delegated leaf",
+        handoffToChildren: true,
+      });
+
+      const [leafPlan] = ctx.schedulerService.dispatchReadyTasks();
+      const leafToken = makeTaskToken(leafPlan.run, devRole.id);
+      const uploadRes = await ctx.mcpDispatcher.dispatch(
+        leafToken,
+        "studio_upload_artifact",
+        {
+          name: "leaf-build",
+          kind: "build_link",
+          url: "https://builds.example.com/leaf-1",
+        },
+      );
+      const artifactId = validateOutput("studio_upload_artifact", uploadRes.output).artifactId;
+
+      const completeRes = await ctx.mcpDispatcher.dispatch(
+        leafToken,
+        "studio_complete_task",
+        {
+          summaryMd: "Leaf finished",
+          artifactIds: [artifactId],
+        },
+      );
+
+      expect(ctx.taskService.requireTaskById(feature.id).status).toBe("done");
+      expect(ctx.taskService.requireTaskById(epic.id).status).toBe("in_review");
+
+      const finalGates = ctx.gateService.listGatesForTask(epic.id, "pending");
+      expect(finalGates).toHaveLength(1);
+      expect(finalGates[0].artifactIds).toEqual([artifactId]);
+
+      expect(
+        completeRes.effects.some(
+          (e) =>
+            e.type === "web.broadcast" &&
+            e.event.type === "task.updated" &&
+            e.event.taskId === feature.id &&
+            e.event.status === "done",
+        ),
+      ).toBe(true);
+      expect(
+        completeRes.effects.some(
+          (e) =>
+            e.type === "web.broadcast" &&
+            e.event.type === "task.updated" &&
+            e.event.taskId === epic.id &&
+            e.event.status === "in_review",
+        ),
+      ).toBe(true);
+      expect(
+        completeRes.effects.some(
+          (e) =>
+            e.type === "web.broadcast" &&
+            e.event.type === "gate.updated" &&
+            e.event.gateId === finalGates[0].id,
+        ),
+      ).toBe(true);
+    } finally {
+      ctx.db.close();
+    }
+  });
+});

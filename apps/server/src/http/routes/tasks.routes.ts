@@ -177,6 +177,8 @@ export async function registerTaskRoutes(
     const ts = Date.now();
 
     for (const cancelled of result.cancelledRuns) {
+      await ctx.transcriptCoalescer.flushRun(cancelled.runId);
+      ctx.wsHub.evictTerminalRun(cancelled.runId);
       ctx.wsHub.sendToRunner(cancelled.runnerId, {
         type: "run.cancel",
         runId: cancelled.runId,
@@ -192,10 +194,46 @@ export async function registerTaskRoutes(
       }
     }
 
+    for (const closedBlocker of result.closedBlockers) {
+      ctx.wsHub.broadcastToWeb(closedBlocker.projectId, {
+        type: "blocker.updated",
+        projectId: closedBlocker.projectId,
+        taskId: closedBlocker.taskId,
+        blockerId: closedBlocker.id,
+        status: closedBlocker.status,
+        category: closedBlocker.category,
+        ts,
+      });
+    }
+
+    for (const closedGate of result.closedGates) {
+      ctx.wsHub.broadcastToWeb(closedGate.projectId, {
+        type: "gate.updated",
+        projectId: closedGate.projectId,
+        taskId: closedGate.taskId,
+        gateId: closedGate.id,
+        status: closedGate.status,
+        ts,
+      });
+    }
+
     for (const cancelledTaskId of result.cancelledTaskIds) {
       const t = ctx.taskService.getTaskById(cancelledTaskId);
       if (t) {
         ctx.wsHub.broadcastTaskUpdated(t, ts);
+      }
+    }
+
+    const finalGateEpicIdSet = new Set(
+      result.finalGateSignals.map((signal) => signal.epicTask.id),
+    );
+    for (const epicId of result.rolledUpEpicIds) {
+      if (result.finalGateNotifiedByHook && finalGateEpicIdSet.has(epicId)) {
+        continue;
+      }
+      const epicTask = ctx.taskService.getTaskById(epicId);
+      if (epicTask) {
+        ctx.wsHub.broadcastTaskUpdated(epicTask, ts);
       }
     }
 

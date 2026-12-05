@@ -50,7 +50,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
     const adminUserId = authService.ensureDefaultAdmin();
     const { producerMemberId } = seedBuiltInStudioPresets(db, adminUserId);
 
-    const revocationSet = new TaskTokenRevocationSet();
+    const revocationSet = new TaskTokenRevocationSet(config.taskTokenTtlSec);
     const projectService = new ProjectService(db);
     const runnerService = new RunnerService(db);
     const skillService = new SkillService(db);
@@ -183,7 +183,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
     await app.register(fastifyCookie);
     await app.register(fastifyMultipart, {
       limits: {
-        fileSize: MAX_ARTIFACT_UPLOAD_BYTES,
+        fileSize: config.maxArtifactUploadBytes ?? MAX_ARTIFACT_UPLOAD_BYTES,
         files: 20,
         fields: 50,
       },

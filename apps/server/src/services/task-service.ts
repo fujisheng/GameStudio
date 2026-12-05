@@ -4,6 +4,9 @@ import { z } from "zod";
 import {
   BlockerCategorySchema,
   BlockerStatusSchema,
+  GateOnApproveSchema,
+  GateStatusSchema,
+  GateTypeSchema,
   RolePermissionsSchema,
   RunKindSchema,
   RunStatusSchema,
@@ -16,6 +19,7 @@ import {
   canTransitionTask,
   type Blocker,
   type BlockerCategory,
+  type Gate,
   type RunStatus,
   type Task,
   type TaskPriority,
@@ -124,11 +128,20 @@ export interface CompleteTaskInput {
   handoffToChildren?: boolean;
 }
 
+export interface EpicFinalGateSignal {
+  projectId: string;
+  epicTask: Task;
+  childIds: string[];
+}
+
 export interface CompleteTaskResult {
   task: Task;
   run: TaskRun;
   unblockedTaskIds: string[];
   epicRollup: EpicRollupResult;
+  rolledUpEpicIds: string[];
+  finalGateSignals: EpicFinalGateSignal[];
+  finalGateNotifiedByHook: boolean;
 }
 
 export interface FailTaskResult {
@@ -149,7 +162,12 @@ export interface CancelTaskResult {
   cancelledTaskIds: string[];
   cancelledRunIds: string[];
   cancelledRuns: CancelledRunInfo[];
+  closedBlockers: Blocker[];
+  closedGates: Gate[];
   epicRollup: EpicRollupResult;
+  rolledUpEpicIds: string[];
+  finalGateSignals: EpicFinalGateSignal[];
+  finalGateNotifiedByHook: boolean;
 }
 
 export interface BlockTaskWithBlockerInput {
@@ -320,6 +338,94 @@ export function mapBlockerRow(row: BlockerRow): Blocker {
   };
 }
 
+export interface GateRow {
+  id: string;
+  project_id: string;
+  task_id: string;
+  run_id: string | null;
+  gate_type: string;
+  on_approve: string;
+  title: string;
+  summary_md: string;
+  reviewer_member_id: string | null;
+  artifact_ids_json: string;
+  interactive_schema_json: string | null;
+  status: string;
+  response_comment: string | null;
+  response_payload_json: string | null;
+  decided_at: number | null;
+  created_at: number;
+}
+
+export function mapGateRow(row: GateRow): Gate {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    taskId: row.task_id,
+    runId: row.run_id,
+    gateType: GateTypeSchema.parse(row.gate_type),
+    onApprove: GateOnApproveSchema.parse(row.on_approve),
+    title: row.title,
+    summaryMd: row.summary_md,
+    reviewerMemberId: row.reviewer_member_id,
+    artifactIds: parseJson<string[]>(row.artifact_ids_json, []),
+    interactiveSchema: row.interactive_schema_json
+      ? parseJson<Record<string, unknown> | null>(row.interactive_schema_json, null)
+      : null,
+    status: GateStatusSchema.parse(row.status),
+    responseComment: row.response_comment,
+    responsePayload: row.response_payload_json
+      ? parseJson<Record<string, unknown> | null>(row.response_payload_json, null)
+      : null,
+    decidedAt: row.decided_at,
+    createdAt: row.created_at,
+  };
+}
+
+/** 收集 Epic 非取消子孙任务的产物 ID，供自动生成的终审闸门关联真实交付物 */
+export function collectChildArtifactIdsForEpic(
+  db: Database.Database,
+  projectId: string,
+  epicTaskId: string,
+): string[] {
+  const descendantIds: string[] = [];
+  const queue: string[] = [epicTaskId];
+  const visited = new Set<string>([epicTaskId]);
+  const childStmt = db.prepare(
+    "SELECT id, status FROM tasks WHERE parent_task_id = ? ORDER BY created_at ASC, id ASC",
+  );
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    const children = childStmt.all(current) as Array<{ id: string; status: string }>;
+    for (const child of children) {
+      if (visited.has(child.id) || child.status === "cancelled") {
+        continue;
+      }
+      visited.add(child.id);
+      descendantIds.push(child.id);
+      queue.push(child.id);
+    }
+  }
+
+  if (descendantIds.length === 0) {
+    return [];
+  }
+
+  const placeholders = descendantIds.map(() => "?").join(", ");
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT id
+       FROM artifacts
+       WHERE project_id = ?
+         AND task_id IN (${placeholders})
+       ORDER BY created_at ASC, id ASC`,
+    )
+    .all(projectId, ...descendantIds) as Array<{ id: string }>;
+
+  return rows.map((row) => row.id);
+}
+
 function assertTransitionOrConflict(from: TaskStatus, to: TaskStatus): void {
   try {
     assertTaskTransition(from, to);
@@ -347,6 +453,10 @@ export class TaskService {
     this.memberService = options.memberService ?? new MemberService(db);
     this.revocationSet = options.revocationSet;
     this.onEpicNeedsFinalGate = options.onEpicNeedsFinalGate;
+  }
+
+  get hasEpicFinalGateHook(): boolean {
+    return Boolean(this.onEpicNeedsFinalGate);
   }
 
   createTask(input: CreateTaskInput): Task {
@@ -612,6 +722,26 @@ export class TaskService {
 
     const { run, task } = this.requireActiveExecutionRun(runId);
 
+    if (run.status === "paused_gate") {
+      throw new ServiceError(
+        `Run '${run.id}' is paused waiting for approval gate`,
+        409,
+        "PENDING_GATE_EXISTS",
+      );
+    }
+    const pendingGate = this.db
+      .prepare(
+        "SELECT id FROM gates WHERE task_id = ? AND status = 'pending' LIMIT 1",
+      )
+      .get(task.id) as { id: string } | undefined;
+    if (pendingGate) {
+      throw new ServiceError(
+        `Task '${task.id}' has pending approval gate '${pendingGate.id}'`,
+        409,
+        "PENDING_GATE_EXISTS",
+      );
+    }
+
     if (data.artifactIds.length > 0) {
       this.verifyArtifactsBelongToProject(data.artifactIds, run.projectId);
     }
@@ -628,15 +758,33 @@ export class TaskService {
       assertTransitionOrConflict(task.status, "done");
     }
 
-    const gateSignals: Array<{
-      projectId: string;
-      epicTask: Task;
-      childIds: string[];
-    }> = [];
+    const gateSignals: EpicFinalGateSignal[] = [];
+    const rolledUpEpicIds: string[] = [];
     const unblockedTaskIds: string[] = [];
     let epicRollup: EpicRollupResult = { action: "none", childIds: [] };
 
     this.db.transaction(() => {
+      const freshRun = this.requireRunById(runId);
+      if (freshRun.status === "paused_gate") {
+        throw new ServiceError(
+          `Run '${runId}' is paused waiting for approval gate`,
+          409,
+          "PENDING_GATE_EXISTS",
+        );
+      }
+      const freshPendingGate = this.db
+        .prepare(
+          "SELECT id FROM gates WHERE task_id = ? AND status = 'pending' LIMIT 1",
+        )
+        .get(task.id) as { id: string } | undefined;
+      if (freshPendingGate) {
+        throw new ServiceError(
+          `Task '${task.id}' has pending approval gate '${freshPendingGate.id}'`,
+          409,
+          "PENDING_GATE_EXISTS",
+        );
+      }
+
       const now = Date.now();
       this.db
         .prepare(
@@ -660,6 +808,7 @@ export class TaskService {
           run.projectId,
           unblockedTaskIds,
           gateSignals,
+          rolledUpEpicIds,
         );
       } else {
         this.db
@@ -681,6 +830,7 @@ export class TaskService {
             run.projectId,
             unblockedTaskIds,
             gateSignals,
+            rolledUpEpicIds,
           );
         }
       }
@@ -697,6 +847,9 @@ export class TaskService {
       run: this.requireRunById(runId),
       unblockedTaskIds,
       epicRollup,
+      rolledUpEpicIds,
+      finalGateSignals: gateSignals,
+      finalGateNotifiedByHook: Boolean(this.onEpicNeedsFinalGate),
     };
   }
 
@@ -803,11 +956,10 @@ export class TaskService {
 
     const cancelledTaskIds: string[] = [];
     const cancelledRuns: CancelledRunInfo[] = [];
-    const gateSignals: Array<{
-      projectId: string;
-      epicTask: Task;
-      childIds: string[];
-    }> = [];
+    const closedBlockers: Blocker[] = [];
+    const closedGates: Gate[] = [];
+    const gateSignals: EpicFinalGateSignal[] = [];
+    const rolledUpEpicIds: string[] = [];
     const unblockedTaskIds: string[] = [];
     let epicRollup: EpicRollupResult = { action: "none", childIds: [] };
 
@@ -862,12 +1014,66 @@ export class TaskService {
         }
       }
 
+      if (cancelledTaskIds.length > 0) {
+        const cancelledPlaceholders = cancelledTaskIds.map(() => "?").join(", ");
+        const openBlockerRows = this.db
+          .prepare(
+            `SELECT id FROM blockers
+             WHERE task_id IN (${cancelledPlaceholders}) AND status = 'open'`,
+          )
+          .all(...cancelledTaskIds) as Array<{ id: string }>;
+        if (openBlockerRows.length > 0) {
+          this.db
+            .prepare(
+              `UPDATE blockers
+               SET status = 'resolved',
+                   resolution_note = COALESCE(NULLIF(resolution_note, ''), '任务已取消'),
+                   resolved_at = ?
+               WHERE task_id IN (${cancelledPlaceholders}) AND status = 'open'`,
+            )
+            .run(now, ...cancelledTaskIds);
+          const refreshedBlockers = this.db
+            .prepare(
+              `SELECT * FROM blockers
+               WHERE id IN (${openBlockerRows.map(() => "?").join(", ")})`,
+            )
+            .all(...openBlockerRows.map((b) => b.id)) as BlockerRow[];
+          closedBlockers.push(...refreshedBlockers.map(mapBlockerRow));
+        }
+
+        const pendingGateRows = this.db
+          .prepare(
+            `SELECT id FROM gates
+             WHERE task_id IN (${cancelledPlaceholders}) AND status = 'pending'`,
+          )
+          .all(...cancelledTaskIds) as Array<{ id: string }>;
+        if (pendingGateRows.length > 0) {
+          this.db
+            .prepare(
+              `UPDATE gates
+               SET status = 'rejected',
+                   response_comment = '任务已取消',
+                   decided_at = ?
+               WHERE task_id IN (${cancelledPlaceholders}) AND status = 'pending'`,
+            )
+            .run(now, ...cancelledTaskIds);
+          const refreshedGates = this.db
+            .prepare(
+              `SELECT * FROM gates
+               WHERE id IN (${pendingGateRows.map(() => "?").join(", ")})`,
+            )
+            .all(...pendingGateRows.map((g) => g.id)) as GateRow[];
+          closedGates.push(...refreshedGates.map(mapGateRow));
+        }
+      }
+
       if (root.parentTaskId) {
         epicRollup = this.processRollupChain(
           root.parentTaskId,
           root.projectId,
           unblockedTaskIds,
           gateSignals,
+          rolledUpEpicIds,
         );
       }
     })();
@@ -885,7 +1091,12 @@ export class TaskService {
       cancelledTaskIds,
       cancelledRunIds: cancelledRuns.map((r) => r.runId),
       cancelledRuns,
+      closedBlockers,
+      closedGates,
       epicRollup,
+      rolledUpEpicIds,
+      finalGateSignals: gateSignals,
+      finalGateNotifiedByHook: Boolean(this.onEpicNeedsFinalGate),
     };
   }
 
@@ -1017,11 +1228,13 @@ export class TaskService {
     targetParentId: string,
     projectId: string,
     unblockedTaskIds: string[],
-    gateSignals: Array<{ projectId: string; epicTask: Task; childIds: string[] }>,
+    gateSignals: EpicFinalGateSignal[],
+    rolledUpEpicIds: string[],
   ): EpicRollupResult {
     const immediate = this.dagService.checkEpicRollup(targetParentId);
 
     if (immediate.action === "create_final_gate") {
+      this.appendUnique(rolledUpEpicIds, [targetParentId]);
       const epicTask = this.requireTaskById(targetParentId);
       gateSignals.push({
         projectId,
@@ -1032,6 +1245,7 @@ export class TaskService {
     }
 
     if (immediate.action === "auto_done") {
+      this.appendUnique(rolledUpEpicIds, [targetParentId]);
       this.appendUnique(
         unblockedTaskIds,
         this.dagService.evaluateReadyTasks(projectId),
@@ -1043,6 +1257,7 @@ export class TaskService {
           projectId,
           unblockedTaskIds,
           gateSignals,
+          rolledUpEpicIds,
         );
       }
     }

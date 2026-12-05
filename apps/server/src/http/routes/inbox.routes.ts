@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { TERMINAL_RUN_STATUSES } from "../../services/task-service.js";
 import {
   requireUserSession,
   validateInput,
@@ -107,6 +108,12 @@ export async function registerInboxRoutes(
           );
         }
       } else {
+        if (result.task.activeRunId) {
+          const restoredRun = ctx.taskService.getRunById(result.task.activeRunId);
+          if (restoredRun) {
+            ctx.wsHub.broadcastRunUpdated(restoredRun, ts);
+          }
+        }
         ctx.wsHub.dispatchReadyRuns();
       }
 
@@ -165,6 +172,15 @@ export async function registerInboxRoutes(
     });
     ctx.wsHub.broadcastTaskUpdated(result.task, ts);
 
+    if (preRunId) {
+      const decidedRun = ctx.taskService.getRunById(preRunId);
+      if (decidedRun && TERMINAL_RUN_STATUSES.has(decidedRun.status)) {
+        await ctx.transcriptCoalescer.flushRun(preRunId);
+        ctx.wsHub.evictTerminalRun(preRunId);
+        ctx.wsHub.broadcastRunUpdated(decidedRun, ts);
+      }
+    }
+
     if (result.wakeRunId) {
       const wakeRun = ctx.taskService.requireRunById(result.wakeRunId);
       const payloadSummary = result.responsePayload
@@ -211,7 +227,18 @@ export async function registerInboxRoutes(
       });
     }
 
-    if (result.createdFinalGate) {
+    const finalGateEpicId = result.createdFinalGate?.taskId ?? null;
+    for (const epicId of result.rolledUpEpicIds) {
+      if (result.finalGateNotifiedByHook && epicId === finalGateEpicId) {
+        continue;
+      }
+      const epicTask = ctx.taskService.getTaskById(epicId);
+      if (epicTask) {
+        ctx.wsHub.broadcastTaskUpdated(epicTask, ts);
+      }
+    }
+
+    if (result.createdFinalGate && !result.finalGateNotifiedByHook) {
       ctx.wsHub.broadcastToWeb(result.createdFinalGate.projectId, {
         type: "gate.updated",
         projectId: result.createdFinalGate.projectId,
