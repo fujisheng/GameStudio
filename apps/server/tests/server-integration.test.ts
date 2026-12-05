@@ -1,0 +1,1405 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import sharp from "sharp";
+import WebSocket from "ws";
+import {
+  ServerToRunnerMessageSchema,
+  ServerToWebEventSchema,
+  type ServerToRunnerMessage,
+  type ServerToWebEvent,
+} from "@gamestudio/protocol";
+import { loadServerConfig } from "../src/config.js";
+import { buildServer } from "../src/app.js";
+
+const tempDirs: string[] = [];
+const cleanups: Array<() => Promise<void>> = [];
+
+function createTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gamestudio-srv-int-"));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const fn = cleanups.pop()!;
+    await fn();
+  }
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function startTestServer(overrides: Record<string, string> = {}) {
+  const dataDir = createTempDir();
+  const config = loadServerConfig({
+    STUDIO_DATA_DIR: dataDir,
+    STUDIO_HOST: "127.0.0.1",
+    STUDIO_PORT: "0",
+    STUDIO_ADMIN_USERNAME: "admin",
+    STUDIO_ADMIN_PASSWORD: "integration-secret-password",
+    STUDIO_TOKEN_SECRET: "integration-hmac-secret-0123456789abcdef",
+    STUDIO_TRANSCRIPT_FLUSH_MS: "500",
+    ...overrides,
+  });
+
+  const server = await buildServer(config);
+  const address = await server.app.listen({ port: 0, host: "127.0.0.1" });
+  const baseUrl = address.replace("http://", "");
+  const httpBase = `http://${baseUrl}`;
+  const wsBase = `ws://${baseUrl}`;
+
+  cleanups.push(async () => {
+    await server.close();
+  });
+
+  return { server, config, dataDir, httpBase, wsBase };
+}
+
+function extractSessionCookie(res: Response): string {
+  const rawSetCookie = res.headers.get("set-cookie");
+  if (!rawSetCookie) {
+    throw new Error("Expected Set-Cookie header in response");
+  }
+  return rawSetCookie.split(";")[0]!;
+}
+
+class JsonWsClient<TIncoming> {
+  readonly messages: TIncoming[] = [];
+  private readonly waiters: Array<{
+    predicate: (msg: TIncoming) => boolean;
+    resolve: (msg: TIncoming) => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }> = [];
+
+  constructor(
+    readonly ws: WebSocket,
+    private readonly parser?: (raw: unknown) => TIncoming,
+  ) {
+    ws.on("message", (data) => {
+      const raw = JSON.parse(data.toString("utf8")) as unknown;
+      const parsed = this.parser ? this.parser(raw) : (raw as TIncoming);
+      this.messages.push(parsed);
+
+      for (let i = 0; i < this.waiters.length; i++) {
+        const waiter = this.waiters[i]!;
+        if (waiter.predicate(parsed)) {
+          this.waiters.splice(i, 1);
+          clearTimeout(waiter.timer);
+          waiter.resolve(parsed);
+          return;
+        }
+      }
+    });
+  }
+
+  send(payload: unknown): void {
+    this.ws.send(JSON.stringify(payload));
+  }
+
+  waitFor<TMatch extends TIncoming>(
+    predicate: (msg: TIncoming) => msg is TMatch,
+    timeoutMs?: number,
+  ): Promise<TMatch>;
+  waitFor(
+    predicate: (msg: TIncoming) => boolean,
+    timeoutMs?: number,
+  ): Promise<TIncoming>;
+  waitFor(
+    predicate: (msg: TIncoming) => boolean,
+    timeoutMs = 5000,
+  ): Promise<TIncoming> {
+    const existing = this.messages.find(predicate);
+    if (existing) {
+      return Promise.resolve(existing);
+    }
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = this.waiters.findIndex((w) => w.timer === timer);
+        if (idx >= 0) {
+          this.waiters.splice(idx, 1);
+        }
+        reject(new Error(`Timed out after ${timeoutMs}ms waiting for WS message`));
+      }, timeoutMs);
+
+      this.waiters.push({ predicate, resolve, reject, timer });
+    });
+  }
+
+  async close(): Promise<void> {
+    if (
+      this.ws.readyState === WebSocket.CLOSED ||
+      this.ws.readyState === WebSocket.CLOSING
+    ) {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      this.ws.once("close", () => resolve());
+      this.ws.close();
+    });
+  }
+}
+
+async function openWs<TIncoming>(
+  url: string,
+  headers: Record<string, string>,
+  parser?: (raw: unknown) => TIncoming,
+): Promise<JsonWsClient<TIncoming>> {
+  const ws = new WebSocket(url, { headers });
+  await new Promise<void>((resolve, reject) => {
+    ws.once("open", () => resolve());
+    ws.once("error", (err) => reject(err));
+    ws.once("unexpected-response", (_req, res) => {
+      reject(new Error(`Unexpected HTTP ${res.statusCode} on WS upgrade`));
+    });
+  });
+  const client = new JsonWsClient<TIncoming>(ws, parser);
+  cleanups.push(() => client.close());
+  return client;
+}
+
+async function loginAsAdmin(httpBase: string): Promise<{
+  cookie: string;
+  producerMemberId: string;
+}> {
+  const res = await fetch(`${httpBase}/api/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      username: "admin",
+      password: "integration-secret-password",
+    }),
+  });
+  expect(res.status).toBe(200);
+  const cookie = extractSessionCookie(res);
+  expect(res.headers.get("set-cookie")).toContain("HttpOnly");
+
+  const meRes = await fetch(`${httpBase}/api/auth/me`, {
+    headers: { cookie },
+  });
+  expect(meRes.status).toBe(200);
+  const meBody = (await meRes.json()) as {
+    user: { username: string };
+    producerMemberId: string;
+  };
+  expect(meBody.user.username).toBe("admin");
+
+  return { cookie, producerMemberId: meBody.producerMemberId };
+}
+
+async function apiJson<T>(
+  httpBase: string,
+  cookie: string,
+  urlPath: string,
+  init: RequestInit = {},
+): Promise<{ status: number; body: T }> {
+  const headers = new Headers(init.headers);
+  if (cookie) {
+    headers.set("cookie", cookie);
+  }
+  if (init.body && !headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
+  const res = await fetch(`${httpBase}${urlPath}`, { ...init, headers });
+  const body = (await res.json()) as T;
+  return { status: res.status, body };
+}
+
+describe("Task 8 Integration: Fastify HTTP API, WsHub, TranscriptCoalescer & Sandbox", () => {
+  it("completes auth -> project -> runner token -> WS register -> run.start -> mcp.invoke -> mcp.result loop", async () => {
+    const { httpBase, wsBase } = await startTestServer();
+
+    const health = await fetch(`${httpBase}/healthz`);
+    expect(health.status).toBe(200);
+
+    // Reject unauthenticated HTTP & WS upgrades cleanly
+    const unauthProj = await fetch(`${httpBase}/api/projects`);
+    expect(unauthProj.status).toBe(401);
+
+    await expect(
+      openWs(`${wsBase}/ws/client`, {}),
+    ).rejects.toThrow(/401/);
+    await expect(
+      openWs(`${wsBase}/ws/runner`, { authorization: "Bearer invalid-token" }),
+    ).rejects.toThrow(/401/);
+
+    // 1. Admin login -> HttpOnly Cookie
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    // 2. Create project + agent member + assign member
+    const { status: projStatus, body: projBody } = await apiJson<{
+      project: { id: string; slug: string };
+    }>(httpBase, cookie, "/api/projects", {
+      method: "POST",
+      body: JSON.stringify({
+        slug: "frost-td",
+        name: "FrostTD",
+        engineType: "unity",
+        priority: 80,
+      }),
+    });
+    expect(projStatus).toBe(201);
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const clientRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+    expect(clientRole).toBeDefined();
+
+    const { status: memberStatus, body: memberBody } = await apiJson<{
+      member: { id: string };
+    }>(httpBase, cookie, "/api/members", {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "agent",
+        displayName: "FrostTD Client Dev",
+        roleProfileId: clientRole.id,
+      }),
+    });
+    expect(memberStatus).toBe(201);
+    const agentMemberId = memberBody.member.id;
+
+    await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+      method: "PUT",
+      body: JSON.stringify({ memberId: agentMemberId, enabled: true }),
+    });
+
+    // 3. Create Runner pairing token
+    const { status: tokStatus, body: tokBody } = await apiJson<{
+      id: string;
+      plainToken: string;
+    }>(httpBase, cookie, "/api/runner-tokens", {
+      method: "POST",
+      body: JSON.stringify({ name: "Mac-Workstation" }),
+    });
+    expect(tokStatus).toBe(201);
+    expect(tokBody.plainToken).toMatch(/^gst_runner_/);
+
+    // 4. Connect web WS client & runner WS client
+    const webWs = await openWs<ServerToWebEvent>(
+      `${wsBase}/ws/client`,
+      { cookie },
+      (raw) => ServerToWebEventSchema.parse(raw),
+    );
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+
+    runnerWs.send({
+      type: "runner.register",
+      name: "Mac-Workstation",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["opencode2", "codex", "claude", "antigravity"],
+      capabilities: ["unity-mac"],
+      maxConcurrentRuns: 4,
+      resourcePools: { "host:unity-slot": 1 },
+      bindings: [
+        {
+          projectId,
+          localPath: "/Volumes/FData/FrostTD",
+          accessible: true,
+        },
+      ],
+    });
+
+    const runnerOnlineEv = await webWs.waitFor(
+      (ev) => ev.type === "runner.updated" && ev.status === "online",
+    );
+    expect(runnerOnlineEv.type).toBe("runner.updated");
+
+    // 5. Create ready task assigned to agent -> auto-dispatches run.start with in-memory taskToken
+    const { status: taskStatus, body: taskBody } = await apiJson<{
+      task: { id: string; status: string; activeRunId: string | null };
+    }>(httpBase, cookie, `/api/projects/${projectId}/tasks`, {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Implement Frost Tower Ability",
+        description: "Add chain frost slow module",
+        taskType: "code",
+        priority: "p1",
+        assigneeMemberId: agentMemberId,
+        creatorMemberId: producerMemberId,
+      }),
+    });
+    expect(taskStatus).toBe(201);
+    const taskId = taskBody.task.id;
+
+    const runStartMsg = await runnerWs.waitFor(
+      (msg): msg is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        msg.type === "run.start" && msg.taskId === taskId,
+    );
+    expect(runStartMsg.taskToken).toBeTruthy();
+    expect(runStartMsg.localPath).toBe("/Volumes/FData/FrostTD");
+
+    // 6. Runner emits run.started -> invoke mcp.invoke -> receives mcp.result
+    runnerWs.send({
+      type: "run.started",
+      runId: runStartMsg.runId,
+      pid: 4242,
+      externalSessionId: "ext-sess-001",
+      ts: Date.now(),
+    });
+
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "run.updated" &&
+        ev.runId === runStartMsg.runId &&
+        ev.status === "running",
+    );
+
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "req-ctx-1",
+      runId: runStartMsg.runId,
+      taskToken: runStartMsg.taskToken,
+      toolName: "studio_get_task_context",
+      args: { includeParent: true, includeArtifacts: true },
+    });
+
+    const ctxResult = await runnerWs.waitFor(
+      (msg): msg is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        msg.type === "mcp.result" && msg.requestId === "req-ctx-1",
+    );
+    expect(ctxResult.ok).toBe(true);
+    expect((ctxResult.result as { task: { id: string } }).task.id).toBe(taskId);
+
+    // Update progress via MCP -> broadcasts task.updated
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "req-prog-1",
+      runId: runStartMsg.runId,
+      taskToken: runStartMsg.taskToken,
+      toolName: "studio_update_progress",
+      args: { progressPct: 60, summary: "Ability module implemented", phase: "verify" },
+    });
+
+    const progResult = await runnerWs.waitFor(
+      (msg): msg is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        msg.type === "mcp.result" && msg.requestId === "req-prog-1",
+    );
+    expect(progResult.ok).toBe(true);
+
+    const taskProgEv = await webWs.waitFor(
+      (ev) =>
+        ev.type === "task.updated" &&
+        ev.taskId === taskId &&
+        ev.progressPct === 60,
+    );
+    expect(taskProgEv.type).toBe("task.updated");
+
+    // Complete task via MCP -> revokes token; replay must be rejected with 403
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "req-done-1",
+      runId: runStartMsg.runId,
+      taskToken: runStartMsg.taskToken,
+      toolName: "studio_complete_task",
+      args: { summaryMd: "Completed cleanly" },
+    });
+
+    const doneResult = await runnerWs.waitFor(
+      (msg): msg is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        msg.type === "mcp.result" && msg.requestId === "req-done-1",
+    );
+    expect(doneResult.ok).toBe(true);
+
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "req-replay-1",
+      runId: runStartMsg.runId,
+      taskToken: runStartMsg.taskToken,
+      toolName: "studio_update_progress",
+      args: { progressPct: 99, summary: "Replay attempt" },
+    });
+    const replayResult = await runnerWs.waitFor(
+      (msg): msg is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        msg.type === "mcp.result" && msg.requestId === "req-replay-1",
+    );
+    expect(replayResult.ok).toBe(false);
+    expect(replayResult.error?.code).toBe(403);
+  });
+
+  it("coalesces 8x100 high-frequency transcript.delta frames into <=2 DB writes/run/sec without SQLITE_BUSY while broadcasting all 800 in real time", async () => {
+    const { server, httpBase, wsBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "burst-proj",
+          name: "Burst Project",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+
+    const { body: memberBody } = await apiJson<{ member: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/members",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "agent",
+          displayName: "Burst Dev",
+          roleProfileId: devRole.id,
+        }),
+      },
+    );
+    const memberId = memberBody.member.id;
+    await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+      method: "PUT",
+      body: JSON.stringify({ memberId, enabled: true }),
+    });
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "BurstRunner" }) },
+    );
+
+    const webWs = await openWs<ServerToWebEvent>(
+      `${wsBase}/ws/client?projectId=${encodeURIComponent(projectId)}`,
+      { cookie },
+      (raw) => ServerToWebEventSchema.parse(raw),
+    );
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+
+    runnerWs.send({
+      type: "runner.register",
+      name: "BurstRunner",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 10,
+      bindings: [{ projectId, localPath: "/tmp/burst-proj", accessible: true }],
+    });
+    await webWs.waitFor((ev) => ev.type === "runner.updated" && ev.status === "online");
+
+    // Create 8 concurrent tasks and collect their 8 active runIds
+    const runStarts: Array<{ taskId: string; runId: string }> = [];
+    for (let i = 0; i < 8; i++) {
+      const { body: tBody } = await apiJson<{ task: { id: string } }>(
+        httpBase,
+        cookie,
+        `/api/projects/${projectId}/tasks`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title: `Burst Task ${i}`,
+            taskType: "code",
+            assigneeMemberId: memberId,
+            creatorMemberId: producerMemberId,
+          }),
+        },
+      );
+      const startMsg = await runnerWs.waitFor(
+        (msg): msg is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+          msg.type === "run.start" && msg.taskId === tBody.task.id,
+      );
+      runnerWs.send({
+        type: "run.started",
+        runId: startMsg.runId,
+        pid: 5000 + i,
+        ts: Date.now(),
+      });
+      runStarts.push({ taskId: tBody.task.id, runId: startMsg.runId });
+    }
+
+    // Instrument real SQLite prepare statements touching `messages` (INSERT/UPDATE)
+    const db = server.db;
+    const origPrepare = db.prepare.bind(db);
+    let messageWriteStatements = 0;
+    let messageFlushTxCount = 0;
+    const origTransaction = db.transaction.bind(db);
+
+    (db as { prepare: typeof db.prepare }).prepare = ((sql: string) => {
+      const stmt = origPrepare(sql);
+      const normalized = sql.replace(/\s+/g, " ").trim().toUpperCase();
+      if (
+        normalized.startsWith("INSERT INTO MESSAGES") ||
+        normalized.startsWith("UPDATE MESSAGES")
+      ) {
+        const origRun = stmt.run.bind(stmt);
+        stmt.run = ((...args: unknown[]) => {
+          messageWriteStatements += 1;
+          return origRun(...args);
+        }) as typeof stmt.run;
+      }
+      return stmt;
+    }) as typeof db.prepare;
+
+    (db as { transaction: typeof db.transaction }).transaction = ((fn: (...args: unknown[]) => unknown) => {
+      const wrapped = origTransaction((...args: unknown[]) => {
+        const before = messageWriteStatements;
+        const result = fn(...args);
+        if (messageWriteStatements > before) {
+          messageFlushTxCount += 1;
+        }
+        return result;
+      });
+      return wrapped;
+    }) as typeof db.transaction;
+
+    // Emit 8 x 100 transcript.delta frames within ~750ms
+    const expectedTextByRun = new Map<string, string>();
+    for (const r of runStarts) {
+      expectedTextByRun.set(r.runId, "");
+    }
+
+    const startWallMs = Date.now();
+    for (let seq = 0; seq < 100; seq++) {
+      for (let rIdx = 0; rIdx < 8; rIdx++) {
+        const { runId } = runStarts[rIdx]!;
+        const chunk = `[r${rIdx}:s${String(seq).padStart(3, "0")}]`;
+        expectedTextByRun.set(runId, expectedTextByRun.get(runId)! + chunk);
+        runnerWs.send({
+          type: "transcript.delta",
+          runId,
+          seq,
+          eventKind: "assistant_delta",
+          text: chunk,
+          ts: Date.now(),
+        });
+      }
+      // Spread bursts over ~750ms to span two 500ms coalescing windows
+      if (seq % 10 === 9 && seq < 99) {
+        await new Promise((resolve) => setTimeout(resolve, 75));
+      }
+    }
+
+    // Verify all 800 transcript.delta events arrive at web client in real time
+    const deadline = Date.now() + 5000;
+    while (
+      webWs.messages.filter((m) => m.type === "transcript.delta").length < 800 &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const receivedDeltas = webWs.messages.filter(
+      (m) => m.type === "transcript.delta",
+    );
+    expect(receivedDeltas).toHaveLength(800);
+
+    // Wait for the 500ms coalescing window to flush remaining buffered deltas
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    const totalElapsedSec = Math.max(1, (Date.now() - startWallMs) / 1000);
+
+    // Restore original methods cleanly
+    (db as { prepare: typeof db.prepare }).prepare = origPrepare;
+    (db as { transaction: typeof db.transaction }).transaction = origTransaction;
+
+    // Verify <= 2 DB writes per run per second and <= 2 batch flush transactions per second
+    const writesPerRunPerSec = messageWriteStatements / 8 / totalElapsedSec;
+    expect(writesPerRunPerSec).toBeLessThanOrEqual(2);
+    expect(messageFlushTxCount).toBeLessThanOrEqual(
+      Math.ceil(totalElapsedSec * 2),
+    );
+    expect(messageWriteStatements).toBeLessThanOrEqual(16);
+
+    // Verify 100% content & seq order integrity via HTTP messages API
+    for (const { taskId, runId } of runStarts) {
+      const { status, body } = await apiJson<{
+        items: Array<{ bodyMd: string; msgType: string }>;
+      }>(httpBase, cookie, `/api/tasks/${taskId}/messages?kind=task_session`);
+      expect(status).toBe(200);
+      const combined = body.items
+        .filter((m) => m.msgType === "chat")
+        .map((m) => m.bodyMd)
+        .join("");
+      expect(combined).toBe(expectedTextByRun.get(runId));
+    }
+  });
+
+  it("streams multipart artifact uploads, serves WebP ETag thumbnails, and isolates /sandbox/artifacts/:id/* with strict CSP and zero Cookie leak", async () => {
+    const { httpBase, wsBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "sandbox-proj",
+          name: "Sandbox Project",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const uiRole = rolesBody.roles.find((r) => r.slug === "ui-artist")!;
+    const { body: memberBody } = await apiJson<{ member: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/members",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "agent",
+          displayName: "UI Artist",
+          roleProfileId: uiRole.id,
+        }),
+      },
+    );
+    const memberId = memberBody.member.id;
+    await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+      method: "PUT",
+      body: JSON.stringify({ memberId, enabled: true }),
+    });
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "ArtRunner" }) },
+    );
+
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    runnerWs.send({
+      type: "runner.register",
+      name: "ArtRunner",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["codex"],
+      capabilities: [],
+      maxConcurrentRuns: 2,
+      bindings: [{ projectId, localPath: "/tmp/art", accessible: true }],
+    });
+
+    const { body: taskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Upload UI screenshot and bbox review HTML",
+          taskType: "art",
+          assigneeMemberId: memberId,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const runStart = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === taskBody.task.id,
+    );
+
+    // 1. Multipart upload real PNG image
+    const pngBuffer = await sharp({
+      create: {
+        width: 800,
+        height: 600,
+        channels: 3,
+        background: { r: 24, g: 144, b: 255 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const imgForm = new FormData();
+    imgForm.append("kind", "image");
+    imgForm.append("name", "design-master.png");
+    imgForm.append("fileName", "design-master.png");
+    imgForm.append(
+      "file",
+      new Blob([new Uint8Array(pngBuffer)], { type: "image/png" }),
+      "design-master.png",
+    );
+
+    const imgUploadRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokBody.plainToken}`,
+        "x-task-token": runStart.taskToken,
+      },
+      body: imgForm,
+    });
+    expect(imgUploadRes.status).toBe(201);
+    const imgArtifact = (await imgUploadRes.json()) as {
+      artifact: { id: string; thumbnailReady: boolean; kind: string };
+    };
+    expect(imgArtifact.artifact.thumbnailReady).toBe(true);
+
+    // 2. Verify WebP thumbnail + ETag + Cache-Control + 304 Not Modified
+    const thumbRes = await fetch(
+      `${httpBase}/api/artifacts/${imgArtifact.artifact.id}/thumbnail`,
+      { headers: { cookie } },
+    );
+    expect(thumbRes.status).toBe(200);
+    expect(thumbRes.headers.get("content-type")).toContain("image/webp");
+    const etag = thumbRes.headers.get("etag");
+    expect(etag).toBeTruthy();
+    expect(thumbRes.headers.get("cache-control")).toBeTruthy();
+
+    const thumbCached = await fetch(
+      `${httpBase}/api/artifacts/${imgArtifact.artifact.id}/thumbnail`,
+      { headers: { cookie, "if-none-match": etag! } },
+    );
+    expect(thumbCached.status).toBe(304);
+
+    // 3. Reject path traversal filenames on multipart upload
+    const evilForm = new FormData();
+    evilForm.append("kind", "image");
+    evilForm.append("name", "../../evil.png");
+    evilForm.append("fileName", "../../evil.png");
+    evilForm.append(
+      "file",
+      new Blob([new Uint8Array(pngBuffer)], { type: "image/png" }),
+      "evil.png",
+    );
+    const evilRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokBody.plainToken}`,
+        "x-task-token": runStart.taskToken,
+      },
+      body: evilForm,
+    });
+    expect(evilRes.status).toBe(400);
+
+    // 4. Multipart upload HTML bundle & verify /sandbox/artifacts/:id/index.html CSP + zero Cookie
+    const htmlContent =
+      "<!doctype html><html><body><h1>BBox Review</h1><script>window.x=1;</script></body></html>";
+    const htmlForm = new FormData();
+    htmlForm.append("kind", "html_bundle");
+    htmlForm.append("name", "bbox-review");
+    htmlForm.append("fileName", "index.html");
+    htmlForm.append("entryFile", "index.html");
+    htmlForm.append(
+      "file",
+      new Blob([htmlContent], { type: "text/html" }),
+      "index.html",
+    );
+
+    const htmlUploadRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokBody.plainToken}`,
+        "x-task-token": runStart.taskToken,
+      },
+      body: htmlForm,
+    });
+    expect(htmlUploadRes.status).toBe(201);
+    const htmlArtifact = (await htmlUploadRes.json()) as {
+      artifact: { id: string };
+    };
+
+    // Request WITHOUT any session cookie (must succeed cleanly & NOT set cookies)
+    const sandboxRes = await fetch(
+      `${httpBase}/sandbox/artifacts/${htmlArtifact.artifact.id}/index.html`,
+    );
+    expect(sandboxRes.status).toBe(200);
+    expect(sandboxRes.headers.get("content-type")).toContain("text/html");
+    expect(sandboxRes.headers.get("content-security-policy")).toBe(
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'",
+    );
+    expect(sandboxRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(sandboxRes.headers.get("set-cookie")).toBeNull();
+    expect(await sandboxRes.text()).toBe(htmlContent);
+
+    // Even when Cookie header is sent by browser, sandbox must never emit Set-Cookie or depend on session auth
+    const sandboxWithCookie = await fetch(
+      `${httpBase}/sandbox/artifacts/${htmlArtifact.artifact.id}/index.html`,
+      { headers: { cookie } },
+    );
+    expect(sandboxWithCookie.status).toBe(200);
+    expect(sandboxWithCookie.headers.get("set-cookie")).toBeNull();
+
+    // Path traversal on sandbox endpoint must fail cleanly with 400/404 and never set cookies
+    const traversalRes = await fetch(
+      `${httpBase}/sandbox/artifacts/${htmlArtifact.artifact.id}/..%2f..%2fgamestudio.db`,
+    );
+    expect([400, 404]).toContain(traversalRes.status);
+    expect(traversalRes.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("dispatches run.message (interrupt/queue) via POST /api/tasks/:id/chat and lock.revoked via POST /api/locks/force-release", async () => {
+    const { httpBase, wsBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "chat-lock-proj",
+          name: "Chat Lock Project",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+
+    const createDev = async (name: string) => {
+      const { body } = await apiJson<{ member: { id: string } }>(
+        httpBase,
+        cookie,
+        "/api/members",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            kind: "agent",
+            displayName: name,
+            roleProfileId: devRole.id,
+          }),
+        },
+      );
+      await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+        method: "PUT",
+        body: JSON.stringify({ memberId: body.member.id, enabled: true }),
+      });
+      return body.member.id;
+    };
+
+    const dev1Id = await createDev("Dev 1");
+    const dev2Id = await createDev("Dev 2");
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "LockRunner" }) },
+    );
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    const webWs = await openWs<ServerToWebEvent>(
+      `${wsBase}/ws/client`,
+      { cookie },
+      (raw) => ServerToWebEventSchema.parse(raw),
+    );
+
+    runnerWs.send({
+      type: "runner.register",
+      name: "LockRunner",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 4,
+      resourcePools: { "host:unity-slot": 1 },
+      bindings: [{ projectId, localPath: "/tmp/lock-proj", accessible: true }],
+    });
+    const runnerRegEv = await webWs.waitFor(
+      (ev): ev is Extract<ServerToWebEvent, { type: "runner.updated" }> =>
+        ev.type === "runner.updated" && ev.status === "online",
+    );
+    const runnerId = runnerRegEv.runnerId;
+
+    // Task 1 & Task 2 running on LockRunner
+    const { body: t1Body } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Task 1 holding lock",
+          taskType: "code",
+          assigneeMemberId: dev1Id,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const run1 = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === t1Body.task.id,
+    );
+    runnerWs.send({
+      type: "run.started",
+      runId: run1.runId,
+      pid: 7001,
+      externalSessionId: "sess-chat-1",
+      ts: Date.now(),
+    });
+
+    const { body: t2Body } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Task 2 queued on lock",
+          taskType: "code",
+          assigneeMemberId: dev2Id,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const run2 = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === t2Body.task.id,
+    );
+    runnerWs.send({
+      type: "run.started",
+      runId: run2.runId,
+      pid: 7002,
+      ts: Date.now(),
+    });
+
+    // 1. Mobile direct chat (mode: 'interrupt') -> sends run.message to online Runner
+    const { status: chatStatus, body: chatBody } = await apiJson<{
+      ok: boolean;
+      delivered: boolean;
+      mode: string;
+      runId: string;
+    }>(httpBase, cookie, `/api/tasks/${t1Body.task.id}/chat`, {
+      method: "POST",
+      body: JSON.stringify({
+        messageMd: "Stop writing new class; reuse ChainBeamModule",
+        mode: "interrupt",
+      }),
+    });
+    expect(chatStatus).toBe(200);
+    expect(chatBody.ok).toBe(true);
+    expect(chatBody.delivered).toBe(true);
+    expect(chatBody.mode).toBe("interrupt");
+
+    const runMsg = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.message" }> =>
+        m.type === "run.message" && m.runId === run1.runId,
+    );
+    expect(runMsg.mode).toBe("interrupt");
+    expect(runMsg.messageMd).toContain("ChainBeamModule");
+    expect(runMsg.externalSessionId).toBe("sess-chat-1");
+    expect(runMsg.taskToken).toBeTruthy();
+
+    // 2. Run1 acquires project:unity-editor, Run2 queues for it, then force-release revokes & grants Run2
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "acq-1",
+      runId: run1.runId,
+      taskToken: run1.taskToken,
+      toolName: "studio_acquire_lock",
+      args: { scope: "project", resourceName: "unity-editor", reason: "verify" },
+    });
+    const acq1Res = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "acq-1",
+    );
+    expect(acq1Res.ok).toBe(true);
+    const lockKey = (acq1Res.result as { lockKey: string }).lockKey;
+
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "acq-2",
+      runId: run2.runId,
+      taskToken: run2.taskToken,
+      toolName: "studio_acquire_lock",
+      args: { scope: "project", resourceName: "unity-editor", reason: "qa" },
+    });
+    const acq2Res = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "acq-2",
+    );
+    expect((acq2Res.result as { status: string }).status).toBe("queued");
+
+    const { status: forceStatus, body: forceBody } = await apiJson<{
+      ok: boolean;
+      lockKey: string;
+      grantedNextRunIds: string[];
+    }>(httpBase, cookie, "/api/locks/force-release", {
+      method: "POST",
+      body: JSON.stringify({
+        lockKey,
+        reason: "Producer manual override",
+      }),
+    });
+    expect(forceStatus).toBe(200);
+    expect(forceBody.ok).toBe(true);
+    expect(forceBody.grantedNextRunIds).toEqual([run2.runId]);
+
+    const revokedMsg = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "lock.revoked" }> =>
+        m.type === "lock.revoked" && m.runId === run1.runId,
+    );
+    expect(revokedMsg.lockKey).toBe(lockKey);
+    expect(revokedMsg.reason).toContain("Producer manual override");
+
+    const grantedMsg = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "lock.granted" }> =>
+        m.type === "lock.granted" && m.runId === run2.runId,
+    );
+    expect(grantedMsg.lockKey).toBe(lockKey);
+    expect(grantedMsg.taskId).toBe(t2Body.task.id);
+    expect(runnerId).toBeTruthy();
+
+    // 3. Verify inbox gate decision resumes paused task & wakes run
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "gate-req-1",
+      runId: run1.runId,
+      taskToken: run1.taskToken,
+      toolName: "studio_request_gate",
+      args: {
+        gateType: "interactive_review",
+        onApprove: "resume_task",
+        title: "Confirm UI Bounds",
+        summaryMd: "Check bbox",
+        artifactIds: [],
+      },
+    });
+    const gateReqRes = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "gate-req-1",
+    );
+    const gateId = (gateReqRes.result as { gateId: string }).gateId;
+
+    const { status: inboxStatus, body: inboxBody } = await apiJson<{
+      gates: Array<{ id: string }>;
+      blockers: Array<{ id: string }>;
+    }>(httpBase, cookie, `/api/inbox?projectId=${encodeURIComponent(projectId)}`);
+    expect(inboxStatus).toBe(200);
+    expect(inboxBody.gates.some((g) => g.id === gateId)).toBe(true);
+
+    const { status: decideStatus, body: decideBody } = await apiJson<{
+      gate: { status: string };
+      wakeRunId: string | null;
+    }>(httpBase, cookie, `/api/gates/${gateId}/decide`, {
+      method: "POST",
+      body: JSON.stringify({
+        decision: "approved",
+        comment: "Looks great",
+        responsePayload: { boxes: [[10, 20, 100, 100]] },
+      }),
+    });
+    expect(decideStatus).toBe(200);
+    expect(decideBody.gate.status).toBe("approved");
+    expect(decideBody.wakeRunId).toBe(run1.runId);
+
+    const gateWakeMsg = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.message" }> =>
+        m.type === "run.message" &&
+        m.runId === run1.runId &&
+        m.messageMd.includes("Looks great"),
+    );
+    expect(gateWakeMsg.payload).toMatchObject({
+      kind: "gate_decision",
+      gateId,
+      decision: "approved",
+    });
+  });
+
+  it("handles tool_use immediate flush, out-of-order seqs, run.exited(0), git conflict escalation, static lock dispatchWaitingRun, and Epic final gate hook", async () => {
+    const { httpBase, wsBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "hooks-proj",
+          name: "Hooks Project",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const leadRole = rolesBody.roles.find((r) => r.slug === "producer-orchestrator")!;
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+
+    const makeAgent = async (name: string, roleProfileId: string) => {
+      const { body } = await apiJson<{ member: { id: string } }>(
+        httpBase,
+        cookie,
+        "/api/members",
+        {
+          method: "POST",
+          body: JSON.stringify({ kind: "agent", displayName: name, roleProfileId }),
+        },
+      );
+      await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+        method: "PUT",
+        body: JSON.stringify({ memberId: body.member.id, enabled: true }),
+      });
+      return body.member.id;
+    };
+
+    const leadId = await makeAgent("Lead Agent", leadRole.id);
+    const dev1Id = await makeAgent("Client Dev 1", devRole.id);
+    const dev2Id = await makeAgent("Client Dev 2", devRole.id);
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "HooksRunner" }) },
+    );
+
+    const webWs = await openWs<ServerToWebEvent>(
+      `${wsBase}/ws/client?projectId=${encodeURIComponent(projectId)}`,
+      { cookie },
+      (raw) => ServerToWebEventSchema.parse(raw),
+    );
+    const runnerWs = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+
+    runnerWs.send({
+      type: "runner.register",
+      name: "HooksRunner",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["antigravity", "opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 4,
+      bindings: [{ projectId, localPath: "/tmp/hooks", accessible: true }],
+    });
+    await webWs.waitFor((ev) => ev.type === "runner.updated" && ev.status === "online");
+
+    // 1. Epic with requireFinalGate: true -> lead hands off to 1 child -> child completes -> Epic gets release_approval gate
+    const { body: epicBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Epic Feature",
+          taskType: "epic",
+          assigneeMemberId: leadId,
+          creatorMemberId: producerMemberId,
+          requireFinalGate: true,
+        }),
+      },
+    );
+    const epicRun = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === epicBody.task.id,
+    );
+    runnerWs.send({
+      type: "run.started",
+      runId: epicRun.runId,
+      pid: 8100,
+      ts: Date.now(),
+    });
+
+    // Out-of-order deltas + tool_use immediate flush + turn_done immediate flush
+    runnerWs.send({
+      type: "transcript.delta",
+      runId: epicRun.runId,
+      seq: 1,
+      eventKind: "assistant_delta",
+      text: "world",
+      ts: Date.now(),
+    });
+    runnerWs.send({
+      type: "transcript.delta",
+      runId: epicRun.runId,
+      seq: 0,
+      eventKind: "assistant_delta",
+      text: "Hello ",
+      ts: Date.now(),
+    });
+    runnerWs.send({
+      type: "transcript.delta",
+      runId: epicRun.runId,
+      seq: 2,
+      eventKind: "tool_use",
+      toolName: "studio_create_subtask",
+      toolCallId: "tc-1",
+      ts: Date.now(),
+    });
+    runnerWs.send({
+      type: "transcript.delta",
+      runId: epicRun.runId,
+      seq: 3,
+      eventKind: "turn_done",
+      ts: Date.now(),
+    });
+
+    // Wait briefly for immediate flushes
+    await new Promise((r) => setTimeout(r, 40));
+    const { body: msgPage } = await apiJson<{
+      items: Array<{ msgType: string; bodyMd: string }>;
+    }>(httpBase, cookie, `/api/tasks/${epicBody.task.id}/messages?kind=task_session`);
+    expect(msgPage.items.map((m) => m.msgType)).toEqual(["chat", "tool_event"]);
+    expect(msgPage.items[0]!.bodyMd).toBe("Hello world");
+
+    // Lead creates 1 subtask via MCP & hands off to children
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "sub-1",
+      runId: epicRun.runId,
+      taskToken: epicRun.taskToken,
+      toolName: "studio_create_subtask",
+      args: {
+        title: "Subtask 1",
+        taskType: "code",
+        assigneeMemberId: dev1Id,
+        requiredLocks: ["project:excel-config"],
+      },
+    });
+    const subRes = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "sub-1",
+    );
+    expect(subRes.ok).toBe(true);
+    const subTaskId = (subRes.result as { taskId: string }).taskId;
+
+    const subRun = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === subTaskId,
+    );
+    runnerWs.send({
+      type: "run.started",
+      runId: subRun.runId,
+      pid: 8101,
+      ts: Date.now(),
+    });
+
+    // Create a second task requiring the SAME static lock -> must wait in waiting_lock until Subtask 1 completes
+    const { body: t2Body } = await apiJson<{
+      task: { id: string; status: string };
+    }>(httpBase, cookie, `/api/projects/${projectId}/tasks`, {
+      method: "POST",
+      body: JSON.stringify({
+        title: "Waiting Static Lock Task",
+        taskType: "config",
+        assigneeMemberId: dev2Id,
+        creatorMemberId: producerMemberId,
+        requiredLocks: ["project:excel-config"],
+      }),
+    });
+    expect(t2Body.task.status).toBe("queued");
+
+    // Lead hands off Epic -> Epic stays in_progress
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "handoff-1",
+      runId: epicRun.runId,
+      taskToken: epicRun.taskToken,
+      toolName: "studio_complete_task",
+      args: { summaryMd: "Split complete", handoffToChildren: true },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "handoff-1",
+    );
+
+    // Heartbeat with active run
+    runnerWs.send({
+      type: "runner.heartbeat",
+      activeRunIds: [subRun.runId],
+      heldLeaseTokens: [],
+      ts: Date.now(),
+    });
+
+    // Complete Subtask 1 -> (a) releases static lock so Task 2 receives run.start, AND (b) triggers onEpicNeedsFinalGate
+    runnerWs.send({
+      type: "mcp.invoke",
+      requestId: "done-sub-1",
+      runId: subRun.runId,
+      taskToken: subRun.taskToken,
+      toolName: "studio_complete_task",
+      args: { summaryMd: "Subtask 1 done" },
+    });
+    await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "done-sub-1",
+    );
+
+    const t2Start = await runnerWs.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === t2Body.task.id,
+    );
+    expect(t2Start.taskId).toBe(t2Body.task.id);
+
+    const finalGateEv = await webWs.waitFor(
+      (ev) => ev.type === "gate.updated" && ev.taskId === epicBody.task.id,
+    );
+    expect(finalGateEv.type).toBe("gate.updated");
+
+    // 2. Test run.exited(0) -> waiting_input & git.merge_result conflict -> spec_conflict blocker
+    runnerWs.send({
+      type: "run.started",
+      runId: t2Start.runId,
+      pid: 8102,
+      ts: Date.now(),
+    });
+    runnerWs.send({
+      type: "run.exited",
+      runId: t2Start.runId,
+      exitCode: 0,
+      ts: Date.now(),
+    });
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "run.updated" &&
+        ev.runId === t2Start.runId &&
+        ev.status === "waiting_input",
+    );
+
+    runnerWs.send({
+      type: "git.merge_result",
+      requestId: "merge-1",
+      projectId,
+      taskId: t2Body.task.id,
+      ok: false,
+      conflictingFiles: ["Assets/Frost.cs"],
+      error: "Merge conflict",
+    });
+    const conflictEv = await webWs.waitFor(
+      (ev) =>
+        ev.type === "blocker.updated" &&
+        ev.taskId === t2Body.task.id &&
+        ev.category === "spec_conflict",
+    );
+    expect(conflictEv.type).toBe("blocker.updated");
+  });
+});

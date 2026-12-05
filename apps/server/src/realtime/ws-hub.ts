@@ -1,0 +1,1234 @@
+import type { IncomingMessage, Server as HttpServer } from "node:http";
+import path from "node:path";
+import type { Duplex } from "node:stream";
+import type Database from "better-sqlite3";
+import { WebSocket, WebSocketServer } from "ws";
+import {
+  RunnerToServerMessageSchema,
+  type Gate,
+  type RunnerToServerMessage,
+  type ServerToRunnerMessage,
+  type ServerToWebEvent,
+  type Task,
+  type TaskRun,
+} from "@gamestudio/protocol";
+import type { AuthService } from "../auth/auth-service.js";
+import { AuthError, type TaskTokenRevocationSet, verifyTaskToken } from "../auth/tokens.js";
+import type { ServerConfig } from "../config.js";
+import { backupDatabase } from "../db/database.js";
+import type { ArtifactService } from "../services/artifact-service.js";
+import type { BlockerService } from "../services/blocker-service.js";
+import type {
+  ConversationService,
+  McpSideEffect,
+} from "../services/conversation-service.js";
+import type { GateService } from "../services/gate-service.js";
+import { ServiceError } from "../services/json-helpers.js";
+import type {
+  LockService,
+  ReleasedGrant,
+  RevokedLockInfo,
+} from "../services/lock-service.js";
+import type { McpDispatcher } from "../services/mcp-dispatcher.js";
+import type { ProjectService } from "../services/project-service.js";
+import type { RunnerService } from "../services/runner-service.js";
+import type {
+  DispatchedRunPlan,
+  SchedulerService,
+} from "../services/scheduler-service.js";
+import type { SkillService } from "../services/skill-service.js";
+import { TERMINAL_RUN_STATUSES, type TaskService } from "../services/task-service.js";
+import type { TranscriptCoalescer } from "./transcript-buffer.js";
+
+const SWEEP_INTERVAL_MS = 15_000;
+const DAILY_MAINTENANCE_MS = 24 * 3600 * 1000;
+
+type RunStartMsg = Extract<ServerToRunnerMessage, { type: "run.start" }>;
+type RunMessageMsg = Extract<ServerToRunnerMessage, { type: "run.message" }>;
+
+export interface WsHubOptions {
+  config: ServerConfig;
+  db: Database.Database;
+  authService: AuthService;
+  projectService: ProjectService;
+  runnerService: RunnerService;
+  skillService: SkillService;
+  taskService: TaskService;
+  schedulerService: SchedulerService;
+  lockService: LockService;
+  blockerService: BlockerService;
+  gateService: GateService;
+  artifactService: ArtifactService;
+  conversationService: ConversationService;
+  mcpDispatcher: McpDispatcher;
+  revocationSet: TaskTokenRevocationSet;
+  transcriptCoalescer: TranscriptCoalescer;
+}
+
+interface RunnerSocketState {
+  tokenId: string;
+  runnerId: string | null;
+}
+
+interface WebClientState {
+  subscribedProjectId: string | null;
+}
+
+interface CachedRunMeta {
+  projectId: string;
+  taskId: string;
+  memberId: string;
+  runnerId: string;
+}
+
+function parseCookiesHeader(rawHeader: string | undefined): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!rawHeader) {
+    return cookies;
+  }
+  for (const part of rawHeader.split(";")) {
+    const eqIndex = part.indexOf("=");
+    if (eqIndex <= 0) {
+      continue;
+    }
+    const key = part.slice(0, eqIndex).trim();
+    const rawVal = part.slice(eqIndex + 1).trim();
+    if (!key) {
+      continue;
+    }
+    try {
+      cookies[key] = decodeURIComponent(rawVal);
+    } catch {
+      cookies[key] = rawVal;
+    }
+  }
+  return cookies;
+}
+
+function rejectUpgrade(socket: Duplex, statusCode: 401 | 404, code: string): void {
+  const statusText = statusCode === 401 ? "Unauthorized" : "Not Found";
+  socket.write(
+    `HTTP/1.1 ${statusCode} ${statusText}\r\n` +
+      "Content-Type: application/json\r\n" +
+      "Connection: close\r\n\r\n" +
+      JSON.stringify({ error: code }),
+  );
+  socket.destroy();
+}
+
+/**
+ * 双向 WebSocket 控制枢纽：
+ * - `/ws/runner`（Bearer Token 鉴权）：分发全部 RunnerToServerMessage 上行帧并投递下行控制指令
+ * - `/ws/client`（Cookie 鉴权）：按项目订阅实时广播任务/Run/闸门/卡点/锁/转写流事件
+ * - 后台巡检定时器：每 15s 扫失联 Runner（>90s）与超时问答（>15m），每日清理过期产物并热备 SQLite
+ */
+export class WsHub {
+  private readonly runnerWss = new WebSocketServer({ noServer: true });
+  private readonly clientWss = new WebSocketServer({ noServer: true });
+  private readonly runnerSockets = new Map<string, WebSocket>();
+  private readonly runnerStates = new WeakMap<WebSocket, RunnerSocketState>();
+  private readonly clientSockets = new Map<WebSocket, WebClientState>();
+  private readonly runMetaCache = new Map<string, CachedRunMeta>();
+  private readonly pendingRunMessages = new Map<string, RunMessageMsg[]>();
+
+  private attachedServer: HttpServer | null = null;
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  private dailyTimer: ReturnType<typeof setInterval> | null = null;
+  private closed = false;
+
+  private readonly upgradeHandler = (
+    req: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+  ) => {
+    this.handleHttpUpgrade(req, socket, head);
+  };
+
+  constructor(private readonly deps: WsHubOptions) {}
+
+  /** 将 WebSocket 升级路由及后台定时器挂载到 HTTP Server */
+  attachToServer(httpServer: HttpServer): void {
+    if (this.attachedServer === httpServer) {
+      return;
+    }
+    this.attachedServer = httpServer;
+    httpServer.on("upgrade", this.upgradeHandler);
+    this.startBackgroundTimers();
+  }
+
+  /** 向指定在线 Runner 下发控制指令，离线时返回 false */
+  sendToRunner(runnerId: string, msg: ServerToRunnerMessage): boolean {
+    const ws = this.runnerSockets.get(runnerId);
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    ws.send(JSON.stringify(msg));
+    return true;
+  }
+
+  /** 向在线 Runner 投递 run.message；若 Runner 离线则暂存，待上线后自动补发 */
+  deliverOrQueueRunMessage(runnerId: string, msg: RunMessageMsg): boolean {
+    if (this.sendToRunner(runnerId, msg)) {
+      return true;
+    }
+    const queue = this.pendingRunMessages.get(runnerId);
+    if (queue) {
+      queue.push(msg);
+    } else {
+      this.pendingRunMessages.set(runnerId, [msg]);
+    }
+    return false;
+  }
+
+  /** 按项目作用域广播实时事件给已鉴权 Web/PWA 客户端（projectId 为 null 时全局广播） */
+  broadcastToWeb(projectId: string | null, ev: ServerToWebEvent): void {
+    const payload = JSON.stringify(ev);
+    for (const [ws, state] of this.clientSockets) {
+      if (ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      if (
+        state.subscribedProjectId === null ||
+        projectId === null ||
+        state.subscribedProjectId === projectId
+      ) {
+        ws.send(payload);
+      }
+    }
+  }
+
+  /** 将当前可出队的就绪任务及等待中 Run 派发给对应在线 Runner */
+  dispatchReadyRuns(): DispatchedRunPlan[] {
+    const plans: DispatchedRunPlan[] = [];
+
+    const waitingRuns = this.deps.db
+      .prepare(
+        `SELECT tr.id
+         FROM task_runs tr
+         INNER JOIN tasks t ON t.id = tr.task_id
+         WHERE tr.run_kind = 'execution'
+           AND tr.status = 'waiting_lock'
+           AND t.active_run_id = tr.id
+           AND t.status IN ('queued', 'ready', 'changes_requested')
+           AND NOT EXISTS (
+             SELECT 1 FROM lock_wait_queue q
+             WHERE q.run_id = tr.id AND q.status = 'waiting'
+           )
+         ORDER BY tr.started_at ASC`,
+      )
+      .all() as Array<{ id: string }>;
+
+    for (const row of waitingRuns) {
+      const plan = this.deps.schedulerService.dispatchWaitingRun(row.id);
+      if (plan) {
+        plans.push(plan);
+      }
+    }
+
+    plans.push(...this.deps.schedulerService.dispatchReadyTasks());
+
+    const ts = Date.now();
+    for (const plan of plans) {
+      this.cacheRunMeta(plan.run);
+      this.sendToRunner(plan.runnerId, plan.startMessage);
+      this.broadcastTaskUpdated(plan.task, ts);
+      this.broadcastRunUpdated(plan.run, ts);
+    }
+
+    return plans;
+  }
+
+  /** 应用 McpDispatcher / ConversationService 产出的副作用队列 */
+  applyMcpSideEffects(effects: McpSideEffect[]): void {
+    let shouldDispatch = false;
+    for (const effect of effects) {
+      switch (effect.type) {
+        case "run.start":
+          this.cacheRunMeta(effect.plan.run);
+          this.sendToRunner(effect.runnerId, effect.message);
+          break;
+        case "run.message":
+          this.deliverOrQueueRunMessage(effect.runnerId, effect.message);
+          break;
+        case "lock.granted":
+          this.sendToRunner(effect.runnerId, effect.message);
+          break;
+        case "web.broadcast":
+          this.broadcastToWeb(effect.projectId, effect.event);
+          break;
+        case "scheduler.dispatch":
+          shouldDispatch = true;
+          break;
+        case "human.notification":
+        case "message.created":
+          break;
+      }
+    }
+
+    if (shouldDispatch) {
+      this.dispatchReadyRuns();
+    }
+  }
+
+  /** 处理锁释放或回收后产生的等待队列授锁结果 */
+  processReleasedGrants(grants: ReleasedGrant[], ts = Date.now()): void {
+    for (const grant of grants) {
+      const stillWaiting = this.deps.db
+        .prepare(
+          "SELECT 1 FROM lock_wait_queue WHERE run_id = ? AND status = 'waiting' LIMIT 1",
+        )
+        .get(grant.runId);
+
+      if (!stillWaiting) {
+        const dispatchedPlan = this.deps.schedulerService.dispatchWaitingRun(
+          grant.runId,
+        );
+        if (dispatchedPlan) {
+          this.cacheRunMeta(dispatchedPlan.run);
+          this.sendToRunner(dispatchedPlan.runnerId, dispatchedPlan.startMessage);
+          this.broadcastTaskUpdated(dispatchedPlan.task, ts);
+          this.broadcastRunUpdated(dispatchedPlan.run, ts);
+        } else {
+          const waitingRun = this.deps.taskService.getRunById(grant.runId);
+          const waitingTask = waitingRun
+            ? this.deps.taskService.getTaskById(waitingRun.taskId)
+            : null;
+          if (
+            waitingRun &&
+            waitingRun.status === "waiting_lock" &&
+            waitingTask &&
+            waitingTask.status === "in_progress"
+          ) {
+            this.deps.db
+              .prepare(
+                `UPDATE task_runs
+                 SET status = 'running', last_activity_at = ?
+                 WHERE id = ? AND status = 'waiting_lock'`,
+              )
+              .run(ts, waitingRun.id);
+
+            const resumedRun = this.deps.taskService.requireRunById(waitingRun.id);
+            this.sendToRunner(grant.runnerId, {
+              type: "lock.granted",
+              lockKey: grant.lockKey,
+              runId: grant.runId,
+              taskId: grant.taskId,
+              leaseToken: grant.leaseToken,
+              leaseExpiresAt: grant.leaseExpiresAt,
+              ticketId: grant.ticketId,
+            });
+            this.broadcastRunUpdated(resumedRun, ts);
+          }
+        }
+      }
+
+      this.broadcastToWeb(grant.projectId, {
+        type: "lock.updated",
+        runnerId: grant.runnerId,
+        lockKey: grant.lockKey,
+        action: "acquired",
+        holderRunId: grant.runId,
+        ts,
+      });
+    }
+  }
+
+  /** 当锁被强释或超时撤回时通知目标 Runner 并广播给 Web 端 */
+  handleLockRevoked(revoked: RevokedLockInfo): void {
+    this.sendToRunner(revoked.runnerId, {
+      type: "lock.revoked",
+      lockKey: revoked.lockKey,
+      runId: revoked.runId,
+      reason: revoked.reason,
+    });
+    this.broadcastToWeb(revoked.projectId, {
+      type: "lock.updated",
+      runnerId: revoked.runnerId,
+      lockKey: revoked.lockKey,
+      action: "revoked",
+      holderRunId: null,
+      ts: Date.now(),
+    });
+  }
+
+  /** 当父级 Epic 所有子任务完成且需要终审闸门时创建 release_approval 闸门并广播 */
+  handleEpicNeedsFinalGate(info: {
+    projectId: string;
+    epicTask: Task;
+    childIds: string[];
+    gate?: Gate;
+  }): void {
+    let gate = info.gate;
+    if (!gate) {
+      const pending = this.deps.gateService.listGatesForTask(
+        info.epicTask.id,
+        "pending",
+      );
+      if (pending.length > 0) {
+        gate = pending[0];
+      } else {
+        gate = this.deps.gateService.requestGate({
+          projectId: info.projectId,
+          taskId: info.epicTask.id,
+          runId: null,
+          gateType: "release_approval",
+          onApprove: "complete_task",
+          title: `Final gate: ${info.epicTask.title}`,
+          summaryMd: `All ${info.childIds.length} child tasks are done. Ready for final Epic approval.`,
+          reviewerMemberId:
+            info.epicTask.reviewerMemberId ?? info.epicTask.creatorMemberId,
+          artifactIds: [],
+        });
+      }
+    }
+
+    const ts = Date.now();
+    const updatedEpic = this.deps.taskService.requireTaskById(info.epicTask.id);
+    this.broadcastToWeb(info.projectId, {
+      type: "gate.updated",
+      projectId: info.projectId,
+      taskId: updatedEpic.id,
+      gateId: gate.id,
+      status: gate.status,
+      ts,
+    });
+    this.broadcastTaskUpdated(updatedEpic, ts);
+  }
+
+  /** 向全部在线 Runner 同步最新的 Studio 级 Skill 列表 */
+  broadcastSkillsSync(): void {
+    const studioSkills = this.deps.skillService.listSkillsForProject();
+    if (studioSkills.length === 0) {
+      return;
+    }
+    const payload = this.deps.skillService.getSkillBundlePayload(
+      studioSkills.map((s) => s.id),
+    );
+    const msg: ServerToRunnerMessage = {
+      type: "skills.sync",
+      skills: payload,
+    };
+    for (const runnerId of this.runnerSockets.keys()) {
+      this.sendToRunner(runnerId, msg);
+    }
+  }
+
+  /** 广播任务状态更新 */
+  broadcastTaskUpdated(task: Task, ts = Date.now()): void {
+    this.broadcastToWeb(task.projectId, {
+      type: "task.updated",
+      projectId: task.projectId,
+      taskId: task.id,
+      status: task.status,
+      progressPct: task.progressPct,
+      statusSummary: task.statusSummary,
+      ts,
+    });
+  }
+
+  /** 广播 Run 状态更新 */
+  broadcastRunUpdated(run: TaskRun, ts = Date.now()): void {
+    this.broadcastToWeb(run.projectId, {
+      type: "run.updated",
+      projectId: run.projectId,
+      taskId: run.taskId,
+      runId: run.id,
+      status: run.status,
+      externalSessionId: run.externalSessionId,
+      ts,
+    });
+  }
+
+  /** 关闭定时器、全部 WebSocket 连接并刷盘转写缓冲 */
+  async close(): Promise<void> {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
+    if (this.dailyTimer) {
+      clearInterval(this.dailyTimer);
+      this.dailyTimer = null;
+    }
+
+    if (this.attachedServer) {
+      this.attachedServer.off("upgrade", this.upgradeHandler);
+      this.attachedServer = null;
+    }
+
+    const closeSocket = (ws: WebSocket) =>
+      new Promise<void>((resolve) => {
+        if (ws.readyState === WebSocket.CLOSED) {
+          resolve();
+          return;
+        }
+        const timer = setTimeout(() => {
+          ws.terminate();
+          resolve();
+        }, 500);
+        ws.once("close", () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        ws.close();
+      });
+
+    const closings: Array<Promise<void>> = [];
+    for (const ws of this.runnerSockets.values()) {
+      closings.push(closeSocket(ws));
+    }
+    for (const ws of this.clientSockets.keys()) {
+      closings.push(closeSocket(ws));
+    }
+    this.runnerSockets.clear();
+    this.clientSockets.clear();
+
+    await Promise.all(closings);
+    await new Promise<void>((resolve) => this.runnerWss.close(() => resolve()));
+    await new Promise<void>((resolve) => this.clientWss.close(() => resolve()));
+    await this.deps.transcriptCoalescer.stop();
+  }
+
+  private startBackgroundTimers(): void {
+    if (!this.sweepTimer) {
+      this.sweepTimer = setInterval(() => {
+        try {
+          this.runPeriodicSweep();
+        } catch {
+          // 后台周期巡检错误不得导致控制面进程崩溃
+        }
+      }, SWEEP_INTERVAL_MS);
+      this.sweepTimer.unref();
+    }
+
+    if (!this.dailyTimer) {
+      this.dailyTimer = setInterval(() => {
+        void this.runDailyMaintenance();
+      }, DAILY_MAINTENANCE_MS);
+      this.dailyTimer.unref();
+    }
+  }
+
+  private runPeriodicSweep(nowMs = Date.now()): void {
+    const graceMs = this.deps.config.disconnectGraceSec * 1000;
+    const newlyOffline = this.deps.runnerService.markStaleRunnersOffline(
+      graceMs,
+      nowMs,
+    );
+    for (const runnerId of newlyOffline) {
+      this.deps.lockService.handleRunnerDisconnect(runnerId, nowMs);
+      this.broadcastToWeb(null, {
+        type: "runner.updated",
+        runnerId,
+        status: "offline",
+        ts: nowMs,
+      });
+    }
+
+    const grants = this.deps.lockService.reclaimExpiredLeases(nowMs);
+    if (grants.length > 0) {
+      this.processReleasedGrants(grants, nowMs);
+    }
+
+    this.reclaimOrphanedRunsBeyondGrace(graceMs, nowMs);
+
+    const escalations = this.deps.conversationService.sweepTimedOutQuestions(nowMs);
+    for (const esc of escalations) {
+      this.applyMcpSideEffects(esc.sideEffects);
+    }
+
+    this.dispatchReadyRuns();
+  }
+
+  private async runDailyMaintenance(): Promise<void> {
+    try {
+      this.deps.artifactService.pruneExpiredArtifacts(Date.now());
+    } catch {
+      // 忽略单次清理失败，继续尝试数据库热备
+    }
+    try {
+      await backupDatabase(
+        this.deps.db,
+        path.join(this.deps.config.dataDir, "backups"),
+        this.deps.config.backupKeepCount,
+      );
+    } catch {
+      // 忽略后台热备异常，等待下周期重试
+    }
+  }
+
+  private reclaimOrphanedRunsBeyondGrace(graceMs: number, nowMs: number): void {
+    const cutoff = nowMs - graceMs;
+    const orphanedRows = this.deps.db
+      .prepare(
+        `SELECT tr.id
+         FROM task_runs tr
+         INNER JOIN runners r ON r.id = tr.runner_id
+         WHERE r.status = 'offline'
+           AND tr.status IN ('starting', 'running')
+           AND (r.last_heartbeat_at IS NULL OR r.last_heartbeat_at <= ?)`,
+      )
+      .all(cutoff) as Array<{ id: string }>;
+
+    for (const row of orphanedRows) {
+      const run = this.deps.taskService.getRunById(row.id);
+      if (!run || TERMINAL_RUN_STATUSES.has(run.status)) {
+        continue;
+      }
+
+      this.deps.db
+        .prepare(
+          `UPDATE task_runs
+           SET status = 'lost', pid = NULL, ended_at = ?, last_activity_at = ?, outcome_summary = ?
+           WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
+        )
+        .run(nowMs, nowMs, "Runner disconnected beyond grace period", run.id);
+      this.deps.revocationSet.revoke(run.id);
+
+      const grants = this.deps.lockService.releaseLocksForRun(run.id, nowMs);
+      if (grants.length > 0) {
+        this.processReleasedGrants(grants, nowMs);
+      }
+
+      const task = this.deps.taskService.getTaskById(run.taskId);
+      if (
+        task &&
+        run.runKind === "execution" &&
+        task.activeRunId === run.id &&
+        task.status === "in_progress"
+      ) {
+        const blocker = this.deps.blockerService.reportBlocker({
+          projectId: task.projectId,
+          taskId: task.id,
+          runId: run.id,
+          reportedByMemberId: run.memberId,
+          ownerMemberId: task.creatorMemberId,
+          category: "tool_or_env_error",
+          title: "Runner disconnected beyond grace period",
+          detailMd: `Runner '${run.runnerId}' remained offline beyond ${this.deps.config.disconnectGraceSec}s while run '${run.id}' was active.`,
+          pauseActiveRun: false,
+        });
+        this.deps.db
+          .prepare(
+            "UPDATE tasks SET active_run_id = NULL, updated_at = ? WHERE id = ? AND active_run_id = ?",
+          )
+          .run(nowMs, task.id, run.id);
+
+        const updatedTask = this.deps.taskService.requireTaskById(task.id);
+        this.broadcastTaskUpdated(updatedTask, nowMs);
+        this.broadcastToWeb(blocker.projectId, {
+          type: "blocker.updated",
+          projectId: blocker.projectId,
+          taskId: blocker.taskId,
+          blockerId: blocker.id,
+          status: blocker.status,
+          category: blocker.category,
+          ts: nowMs,
+        });
+      }
+
+      const lostRun = this.deps.taskService.requireRunById(run.id);
+      this.broadcastRunUpdated(lostRun, nowMs);
+    }
+  }
+
+  private handleHttpUpgrade(
+    req: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+  ): void {
+    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+
+    if (pathname === "/ws/runner") {
+      const authHeader = req.headers.authorization;
+      const token =
+        typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+          ? authHeader.slice(7).trim()
+          : "";
+      const verified = this.deps.authService.verifyRunnerToken(token);
+      if (!verified) {
+        rejectUpgrade(socket, 401, "UNAUTHORIZED");
+        return;
+      }
+
+      const state: RunnerSocketState = {
+        tokenId: verified.id,
+        runnerId: verified.runnerId,
+      };
+      this.runnerWss.handleUpgrade(req, socket, head, (ws) => {
+        this.onRunnerConnected(ws, state);
+      });
+      return;
+    }
+
+    if (pathname === "/ws/client") {
+      const cookies = parseCookiesHeader(req.headers.cookie);
+      const rawSession = cookies[this.deps.config.cookieName] ?? "";
+      const user = this.deps.authService.verifySessionToken(rawSession);
+      if (!user) {
+        rejectUpgrade(socket, 401, "UNAUTHORIZED");
+        return;
+      }
+
+      const urlObj = new URL(req.url ?? "/", "http://localhost");
+      const rawProjectId = urlObj.searchParams.get("projectId")?.trim() || null;
+      const state: WebClientState = {
+        subscribedProjectId: rawProjectId,
+      };
+      this.clientWss.handleUpgrade(req, socket, head, (ws) => {
+        this.onClientConnected(ws, state);
+      });
+      return;
+    }
+
+    rejectUpgrade(socket, 404, "NOT_FOUND");
+  }
+
+  private onRunnerConnected(ws: WebSocket, state: RunnerSocketState): void {
+    this.runnerStates.set(ws, state);
+
+    ws.on("message", (rawData) => {
+      void this.onRunnerMessage(ws, rawData);
+    });
+
+    ws.on("close", () => {
+      const currentState = this.runnerStates.get(ws);
+      const runnerId = currentState?.runnerId;
+      if (!runnerId) {
+        return;
+      }
+      // 仅当关闭的是当前活跃连接时才标记离线，避免重连竞态误杀
+      if (this.runnerSockets.get(runnerId) !== ws) {
+        return;
+      }
+
+      this.runnerSockets.delete(runnerId);
+      const now = Date.now();
+      this.deps.db
+        .prepare("UPDATE runners SET status = 'offline' WHERE id = ?")
+        .run(runnerId);
+      this.deps.lockService.handleRunnerDisconnect(runnerId, now);
+      this.broadcastToWeb(null, {
+        type: "runner.updated",
+        runnerId,
+        status: "offline",
+        ts: now,
+      });
+    });
+  }
+
+  private onClientConnected(ws: WebSocket, state: WebClientState): void {
+    this.clientSockets.set(ws, state);
+
+    ws.on("message", (rawData) => {
+      try {
+        const parsed = JSON.parse(rawData.toString("utf8")) as {
+          type?: unknown;
+          projectId?: unknown;
+        };
+        if (parsed.type === "subscribe") {
+          state.subscribedProjectId =
+            typeof parsed.projectId === "string" && parsed.projectId.trim()
+              ? parsed.projectId.trim()
+              : null;
+        }
+      } catch {
+        // 忽略客户端非 JSON 探测消息
+      }
+    });
+
+    ws.on("close", () => {
+      this.clientSockets.delete(ws);
+    });
+  }
+
+  private async onRunnerMessage(
+    ws: WebSocket,
+    rawData: WebSocket.RawData,
+  ): Promise<void> {
+    let rawJson: unknown;
+    try {
+      rawJson = JSON.parse(rawData.toString("utf8"));
+    } catch {
+      return;
+    }
+
+    const parsed = RunnerToServerMessageSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      return;
+    }
+
+    const msg = parsed.data;
+    const state = this.runnerStates.get(ws);
+    if (!state) {
+      return;
+    }
+
+    try {
+      await this.dispatchRunnerMessage(ws, state, msg);
+    } catch (err) {
+      if (msg.type === "mcp.invoke") {
+        const code =
+          err instanceof AuthError || err instanceof ServiceError
+            ? err.statusCode
+            : 500;
+        const message =
+          err instanceof Error ? err.message : "Internal MCP dispatch error";
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: "mcp.result",
+              requestId: msg.requestId,
+              runId: msg.runId,
+              ok: false,
+              error: { code, message },
+            } satisfies ServerToRunnerMessage),
+          );
+        }
+      }
+    }
+  }
+
+  private async dispatchRunnerMessage(
+    ws: WebSocket,
+    state: RunnerSocketState,
+    msg: RunnerToServerMessage,
+  ): Promise<void> {
+    if (msg.type === "runner.register") {
+      this.handleRunnerRegister(ws, state, msg);
+      return;
+    }
+
+    const runnerId = state.runnerId;
+    if (!runnerId) {
+      if (msg.type === "mcp.invoke") {
+        throw new AuthError("Runner must register before invoking MCP", 401);
+      }
+      return;
+    }
+
+    switch (msg.type) {
+      case "runner.heartbeat": {
+        const runner = this.deps.runnerService.recordHeartbeat(runnerId, msg);
+        this.deps.lockService.renewLeasesForRunner(
+          runnerId,
+          msg.activeRunIds,
+          msg.ts,
+        );
+        this.broadcastToWeb(null, {
+          type: "runner.updated",
+          runnerId: runner.id,
+          status: runner.status,
+          activeRuns: msg.activeRunIds.length,
+          ts: msg.ts,
+        });
+        break;
+      }
+
+      case "mcp.invoke": {
+        await this.handleMcpInvoke(ws, runnerId, msg);
+        break;
+      }
+
+      case "run.started": {
+        this.deps.schedulerService.markRunStarted(
+          msg.runId,
+          msg.pid ?? null,
+          msg.externalSessionId ?? undefined,
+        );
+        if (
+          msg.branchName !== undefined ||
+          msg.baseCommitSha !== undefined ||
+          msg.worktreePath !== undefined
+        ) {
+          this.deps.db
+            .prepare(
+              `UPDATE task_runs
+               SET branch_name = COALESCE(?, branch_name),
+                   base_commit_sha = COALESCE(?, base_commit_sha),
+                   worktree_path = COALESCE(?, worktree_path)
+               WHERE id = ?`,
+            )
+            .run(
+              msg.branchName ?? null,
+              msg.baseCommitSha ?? null,
+              msg.worktreePath ?? null,
+              msg.runId,
+            );
+        }
+        const run = this.deps.taskService.requireRunById(msg.runId);
+        const task = this.deps.taskService.requireTaskById(run.taskId);
+        this.cacheRunMeta(run);
+        this.broadcastRunUpdated(run, msg.ts);
+        this.broadcastTaskUpdated(task, msg.ts);
+        break;
+      }
+
+      case "run.exited": {
+        await this.handleRunExited(msg);
+        break;
+      }
+
+      case "run.failed": {
+        await this.handleRunFailed(msg);
+        break;
+      }
+
+      case "git.sync_result": {
+        const dirtyDetail =
+          msg.dirtyFiles && msg.dirtyFiles.length > 0
+            ? `${msg.error ? `${msg.error}\n` : ""}Dirty files:\n${msg.dirtyFiles
+                .map((f) => `- ${f}`)
+                .join("\n")}`
+            : msg.error;
+        this.deps.schedulerService.recordGitSyncOutcome(msg.taskId, {
+          ok: msg.ok,
+          headCommitSha: msg.headCommitSha,
+          conflictingFiles: msg.conflictingFiles,
+          error: dirtyDetail,
+        });
+        this.broadcastGitOutcomeSideEffects(msg.projectId, msg.taskId, msg.ok);
+        break;
+      }
+
+      case "git.merge_result": {
+        this.deps.schedulerService.recordGitSyncOutcome(msg.taskId, {
+          ok: msg.ok,
+          headCommitSha: msg.headCommitSha,
+          conflictingFiles: msg.conflictingFiles,
+          error: msg.error,
+        });
+        this.broadcastGitOutcomeSideEffects(msg.projectId, msg.taskId, msg.ok);
+        break;
+      }
+
+      case "transcript.delta": {
+        const meta = this.resolveRunMetaCached(msg.runId);
+        if (!meta) {
+          return;
+        }
+        // 纯内存实时向订阅 Web 端广播，禁止逐条直写 SQLite
+        this.broadcastToWeb(meta.projectId, {
+          type: "transcript.delta",
+          projectId: meta.projectId,
+          taskId: meta.taskId,
+          runId: msg.runId,
+          seq: msg.seq,
+          eventKind: msg.eventKind,
+          text: msg.text,
+          toolName: msg.toolName,
+          toolCallId: msg.toolCallId,
+          payload: msg.payload,
+          ts: msg.ts,
+        });
+        this.deps.transcriptCoalescer.pushDelta({
+          ...msg,
+          projectId: meta.projectId,
+          taskId: meta.taskId,
+          memberId: meta.memberId,
+        });
+        break;
+      }
+
+      case "cleanup.report": {
+        // 清理统计无需高频落库，保持无错消费即可
+        break;
+      }
+    }
+  }
+
+  private handleRunnerRegister(
+    ws: WebSocket,
+    state: RunnerSocketState,
+    msg: Extract<RunnerToServerMessage, { type: "runner.register" }>,
+  ): void {
+    const runner = this.deps.runnerService.registerRunner(state.tokenId, {
+      name: msg.name,
+      os: msg.os,
+      arch: msg.arch,
+      adapterType: msg.adapterType,
+      installedAgents: msg.installedAgents,
+      capabilities: msg.capabilities,
+      maxConcurrentRuns: msg.maxConcurrentRuns,
+      resourcePools: msg.resourcePools,
+      artifactsRoot: msg.artifactsRoot ?? null,
+      cacheRoot: msg.cacheRoot ?? null,
+    });
+
+    state.runnerId = runner.id;
+    const prevSocket = this.runnerSockets.get(runner.id);
+    this.runnerSockets.set(runner.id, ws);
+    if (prevSocket && prevSocket !== ws && prevSocket.readyState === WebSocket.OPEN) {
+      prevSocket.close();
+    }
+
+    for (const binding of msg.bindings) {
+      const project = this.deps.projectService.getProjectById(binding.projectId);
+      if (!project) {
+        continue;
+      }
+      const existing = this.deps.projectService
+        .listBindings(binding.projectId)
+        .find((b) => b.runnerId === runner.id);
+
+      this.deps.projectService.upsertRunnerBinding({
+        projectId: binding.projectId,
+        runnerId: runner.id,
+        localPath: binding.localPath,
+        repoKind: existing?.repoKind,
+        adapterMetadata: existing?.adapterMetadata,
+        projectLocks: existing?.projectLocks,
+        isPrimary: existing?.isPrimary,
+        enabled: binding.accessible,
+      });
+    }
+
+    this.broadcastToWeb(null, {
+      type: "runner.updated",
+      runnerId: runner.id,
+      status: runner.status,
+      activeRuns: 0,
+      ts: Date.now(),
+    });
+
+    const queuedMessages = this.pendingRunMessages.get(runner.id);
+    if (queuedMessages && queuedMessages.length > 0) {
+      this.pendingRunMessages.delete(runner.id);
+      for (const queued of queuedMessages) {
+        this.deliverOrQueueRunMessage(runner.id, queued);
+      }
+    }
+
+    this.dispatchReadyRuns();
+  }
+
+  private async handleMcpInvoke(
+    ws: WebSocket,
+    runnerId: string,
+    msg: Extract<RunnerToServerMessage, { type: "mcp.invoke" }>,
+  ): Promise<void> {
+    const tokenPayload = verifyTaskToken(
+      msg.taskToken,
+      this.deps.config.tokenSecret,
+      this.deps.revocationSet,
+    );
+    if (tokenPayload.runId !== msg.runId) {
+      throw new AuthError("runId does not match taskToken", 403, "RUN_ID_MISMATCH");
+    }
+
+    const run = this.deps.taskService.requireRunById(msg.runId);
+    if (run.runnerId !== runnerId) {
+      throw new AuthError(
+        "Runner is not authorized to invoke MCP for another runner's run",
+        403,
+        "RUNNER_MISMATCH",
+      );
+    }
+
+    const res = await this.deps.mcpDispatcher.dispatch(
+      tokenPayload,
+      msg.toolName,
+      msg.args,
+    );
+
+    if (
+      msg.toolName === "studio_complete_task" ||
+      msg.toolName === "studio_fail_task"
+    ) {
+      await this.deps.transcriptCoalescer.flushRun(msg.runId);
+    }
+
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(
+        JSON.stringify({
+          type: "mcp.result",
+          requestId: msg.requestId,
+          runId: msg.runId,
+          ok: true,
+          result: res.output,
+        } satisfies ServerToRunnerMessage),
+      );
+    }
+
+    this.applyMcpSideEffects(res.effects);
+  }
+
+  private async handleRunExited(
+    msg: Extract<RunnerToServerMessage, { type: "run.exited" }>,
+  ): Promise<void> {
+    await this.deps.transcriptCoalescer.flushRun(msg.runId);
+
+    if (msg.externalSessionId || msg.headCommitSha) {
+      this.deps.db
+        .prepare(
+          `UPDATE task_runs
+           SET external_session_id = COALESCE(?, external_session_id),
+               head_commit_sha = COALESCE(?, head_commit_sha)
+           WHERE id = ?`,
+        )
+        .run(msg.externalSessionId ?? null, msg.headCommitSha ?? null, msg.runId);
+    }
+
+    this.deps.schedulerService.handleProcessExit(msg.runId, msg.exitCode);
+
+    const updatedRun = this.deps.taskService.requireRunById(msg.runId);
+    const updatedTask = this.deps.taskService.requireTaskById(updatedRun.taskId);
+
+    if (TERMINAL_RUN_STATUSES.has(updatedRun.status)) {
+      const grants = this.deps.lockService.releaseLocksForRun(msg.runId, msg.ts);
+      if (grants.length > 0) {
+        this.processReleasedGrants(grants, msg.ts);
+      }
+    }
+
+    this.broadcastRunUpdated(updatedRun, msg.ts);
+    this.broadcastTaskUpdated(updatedTask, msg.ts);
+    if (updatedTask.status === "blocked") {
+      this.broadcastLatestOpenBlocker(updatedTask.id, msg.ts);
+    }
+
+    this.dispatchReadyRuns();
+  }
+
+  private async handleRunFailed(
+    msg: Extract<RunnerToServerMessage, { type: "run.failed" }>,
+  ): Promise<void> {
+    await this.deps.transcriptCoalescer.flushRun(msg.runId);
+
+    const existingRun = this.deps.taskService.requireRunById(msg.runId);
+    const existingTask = this.deps.taskService.requireTaskById(existingRun.taskId);
+
+    if (!TERMINAL_RUN_STATUSES.has(existingRun.status)) {
+      const isPrimaryExecution =
+        existingRun.runKind === "execution" &&
+        !this.deps.taskService.isExecutionRunSuperseded(existingTask, existingRun);
+
+      if (isPrimaryExecution) {
+        this.deps.taskService.failTask(
+          msg.runId,
+          "RUN_FAILED",
+          msg.reason,
+        );
+      } else {
+        const failCode =
+          msg.exitCode !== undefined && msg.exitCode !== null && msg.exitCode !== 0
+            ? msg.exitCode
+            : 1;
+        this.deps.schedulerService.handleProcessExit(msg.runId, failCode);
+      }
+    }
+
+    const updatedRun = this.deps.taskService.requireRunById(msg.runId);
+    const updatedTask = this.deps.taskService.requireTaskById(updatedRun.taskId);
+
+    if (TERMINAL_RUN_STATUSES.has(updatedRun.status)) {
+      const grants = this.deps.lockService.releaseLocksForRun(msg.runId, msg.ts);
+      if (grants.length > 0) {
+        this.processReleasedGrants(grants, msg.ts);
+      }
+    }
+
+    this.broadcastRunUpdated(updatedRun, msg.ts);
+    this.broadcastTaskUpdated(updatedTask, msg.ts);
+    if (updatedTask.status === "blocked") {
+      this.broadcastLatestOpenBlocker(updatedTask.id, msg.ts);
+    }
+
+    this.dispatchReadyRuns();
+  }
+
+  private broadcastGitOutcomeSideEffects(
+    projectId: string,
+    taskId: string,
+    ok: boolean,
+  ): void {
+    const ts = Date.now();
+    const task = this.deps.taskService.getTaskById(taskId);
+    if (!task) {
+      return;
+    }
+
+    if (!ok) {
+      const latestRun = this.deps.db
+        .prepare(
+          "SELECT id FROM task_runs WHERE task_id = ? AND run_kind = 'execution' ORDER BY attempt_no DESC, started_at DESC LIMIT 1",
+        )
+        .get(taskId) as { id: string } | undefined;
+      if (latestRun) {
+        const run = this.deps.taskService.getRunById(latestRun.id);
+        if (run && TERMINAL_RUN_STATUSES.has(run.status)) {
+          const grants = this.deps.lockService.releaseLocksForRun(run.id, ts);
+          if (grants.length > 0) {
+            this.processReleasedGrants(grants, ts);
+          }
+          this.broadcastRunUpdated(run, ts);
+        }
+      }
+      this.broadcastLatestOpenBlocker(taskId, ts);
+      this.dispatchReadyRuns();
+    }
+
+    this.broadcastToWeb(projectId, {
+      type: "task.updated",
+      projectId: task.projectId,
+      taskId: task.id,
+      status: task.status,
+      progressPct: task.progressPct,
+      statusSummary: task.statusSummary,
+      ts,
+    });
+  }
+
+  private broadcastLatestOpenBlocker(taskId: string, ts: number): void {
+    const blockers = this.deps.blockerService.listBlockersForTask(taskId);
+    const latestOpen = [...blockers]
+      .reverse()
+      .find((b) => b.status === "open");
+    if (!latestOpen) {
+      return;
+    }
+    this.broadcastToWeb(latestOpen.projectId, {
+      type: "blocker.updated",
+      projectId: latestOpen.projectId,
+      taskId: latestOpen.taskId,
+      blockerId: latestOpen.id,
+      status: latestOpen.status,
+      category: latestOpen.category,
+      ts,
+    });
+  }
+
+  private cacheRunMeta(run: TaskRun): void {
+    this.runMetaCache.set(run.id, {
+      projectId: run.projectId,
+      taskId: run.taskId,
+      memberId: run.memberId,
+      runnerId: run.runnerId,
+    });
+  }
+
+  private resolveRunMetaCached(runId: string): CachedRunMeta | null {
+    const cached = this.runMetaCache.get(runId);
+    if (cached) {
+      return cached;
+    }
+    const run = this.deps.taskService.getRunById(runId);
+    if (!run) {
+      return null;
+    }
+    const meta: CachedRunMeta = {
+      projectId: run.projectId,
+      taskId: run.taskId,
+      memberId: run.memberId,
+      runnerId: run.runnerId,
+    };
+    this.runMetaCache.set(runId, meta);
+    return meta;
+  }
+}
+
+export type { RunStartMsg };
