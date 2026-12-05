@@ -8,9 +8,9 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "tsc -b && npm run copy-assets -w @gamestudio/server",
+    "build": "tsc -b && npm run copy-assets -w @gamestudio/server && npm run build -w @gamestudio/web",
     "test": "vitest run",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b && npm run typecheck -w @gamestudio/web"
   },
   "devDependencies": {
     "typescript": "^5.7.2",

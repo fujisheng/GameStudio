@@ -7,6 +7,7 @@ COPY packages/protocol/package.json ./packages/protocol/package.json
 COPY packages/studio-mcp/package.json ./packages/studio-mcp/package.json
 COPY apps/server/package.json ./apps/server/package.json
 COPY apps/runner/package.json ./apps/runner/package.json
+COPY apps/web/package.json ./apps/web/package.json
 
 RUN npm ci
 
@@ -15,7 +16,7 @@ COPY apps ./apps
 
 RUN npx tsc -b --force packages/protocol packages/studio-mcp apps/server \
   && npm run copy-assets -w @gamestudio/server \
-  && if [ -f apps/web/package.json ]; then npm ci && npm run build -w apps/web; else mkdir -p apps/web/dist; fi \
+  && npm run build -w @gamestudio/web \
   && npm prune --omit=dev \
   && rm -rf node_modules/@gamestudio/runner node_modules/@gamestudio/studio-mcp
 

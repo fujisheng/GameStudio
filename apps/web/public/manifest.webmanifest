@@ -1,0 +1,19 @@
+{
+  "name": "GameStudio 研发指挥台",
+  "short_name": "GameStudio",
+  "description": "多项目多 CLI 游戏研发协同控制台",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#090d16",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
