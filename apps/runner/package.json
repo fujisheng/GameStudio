@@ -1,0 +1,34 @@
+{
+  "name": "@gamestudio/runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "gamestudio-runner": "./dist/cli.js",
+    "gamestudio": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@gamestudio/protocol": "*",
+    "@gamestudio/server": "*",
+    "@gamestudio/studio-mcp": "*",
+    "ws": "^8.18.1",
+    "zod": "^3.24.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.0"
+  }
+}
