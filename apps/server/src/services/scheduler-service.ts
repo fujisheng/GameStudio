@@ -3,7 +3,9 @@ import type Database from "better-sqlite3";
 import {
   assertTaskTransition,
   type ProjectWorkspaceMode,
+  type Runner,
   type ServerToRunnerMessage,
+  type SkillSyncItem,
   type Task,
   type TaskPriority,
   type TaskRun,
@@ -141,6 +143,7 @@ export class SchedulerService {
   private readonly runnerService: RunnerService;
   private readonly skillService: SkillService;
   private readonly memberService: MemberService;
+  private readonly revocationSet?: TaskTokenRevocationSet;
   private readonly tokenSecret: string;
   private readonly taskTokenTtlSec: number;
   private readonly acquireStaticLocks?: SchedulerServiceOptions["acquireStaticLocks"];
@@ -151,6 +154,7 @@ export class SchedulerService {
   ) {
     this.dagService = options.dagService ?? new DagService(db);
     this.memberService = options.memberService ?? new MemberService(db);
+    this.revocationSet = options.revocationSet;
     this.taskService =
       options.taskService ??
       new TaskService(db, {
@@ -255,6 +259,117 @@ export class SchedulerService {
     return plans;
   }
 
+  /** 当静态锁队列授予资源后，为处于 waiting_lock 的执行 Run 生成 run.start 派发计划 */
+  dispatchWaitingRun(runId: string): DispatchedRunPlan | null {
+    const run = this.taskService.requireRunById(runId);
+    if (run.runKind !== "execution" || run.status !== "waiting_lock") {
+      return null;
+    }
+
+    const project = this.projectService.getProjectById(run.projectId);
+    if (!project || project.status !== "active") {
+      return null;
+    }
+
+    const effective = this.tryResolveMemberConfig(run.projectId, run.memberId);
+    if (!effective || !effective.enabled || effective.kind === "human") {
+      return null;
+    }
+
+    const runner = this.runnerService.getRunnerById(run.runnerId);
+    if (!runner || runner.status !== "online") {
+      return null;
+    }
+
+    const binding = this.db
+      .prepare(
+        `SELECT local_path FROM runner_project_bindings
+         WHERE project_id = ? AND runner_id = ? AND enabled = 1
+         LIMIT 1`,
+      )
+      .get(run.projectId, runner.id) as { local_path: string } | undefined;
+    if (!binding) {
+      return null;
+    }
+
+    if (!this.doesRunnerSatisfyMember(runner, effective)) {
+      return null;
+    }
+
+    return this.db.transaction((): DispatchedRunPlan | null => {
+      const freshRun = this.taskService.requireRunById(runId);
+      if (freshRun.runKind !== "execution" || freshRun.status !== "waiting_lock") {
+        return null;
+      }
+
+      const freshTask = this.taskService.requireTaskById(freshRun.taskId);
+      if (
+        freshTask.activeRunId !== freshRun.id ||
+        (freshTask.status !== "queued" &&
+          freshTask.status !== "ready" &&
+          freshTask.status !== "changes_requested")
+      ) {
+        return null;
+      }
+
+      if (!this.dagService.areDependenciesSatisfied(freshTask.id)) {
+        return null;
+      }
+
+      if (!this.hasRunnerCapacity(runner.id, runner.maxConcurrentRuns)) {
+        return null;
+      }
+
+      const now = Date.now();
+      const workspaceMode = resolveWorkspaceMode(
+        freshTask.workspaceMode,
+        effective.defaultWorkspaceMode,
+        project.defaultWorkspaceMode,
+      );
+      const { skills, syncedSkillHashes } = this.resolveSkillsPayload(
+        effective.skillIds,
+      );
+      const taskToken = this.signFreshTaskToken(
+        freshTask.projectId,
+        freshTask.id,
+        freshRun.id,
+        effective,
+        now,
+      );
+
+      assertTaskTransition(freshTask.status, "in_progress");
+      this.db
+        .prepare(
+          `UPDATE task_runs
+           SET status = 'starting', synced_skill_hashes_json = ?, last_activity_at = ?
+           WHERE id = ?`,
+        )
+        .run(stringifyJson(syncedSkillHashes), now, freshRun.id);
+
+      this.db
+        .prepare(
+          "UPDATE tasks SET status = 'in_progress', active_run_id = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(freshRun.id, now, freshTask.id);
+
+      return this.buildDispatchedRunPlan({
+        runId: freshRun.id,
+        taskId: freshTask.id,
+        runnerId: runner.id,
+        localPath: binding.local_path,
+        workspaceMode,
+        projectPriority: project.priority,
+        projectName: project.name,
+        effective,
+        skills,
+        taskToken,
+        branchName: freshRun.branchName,
+        baseCommitSha: freshRun.baseCommitSha,
+        externalSessionId: freshRun.externalSessionId,
+      });
+    })();
+  }
+
   markRunStarted(
     runId: string,
     pid: number | null,
@@ -266,6 +381,18 @@ export class SchedulerService {
         `Run '${runId}' is already in terminal status '${run.status}'`,
         409,
         "RUN_ALREADY_TERMINAL",
+      );
+    }
+
+    const task = this.taskService.requireTaskById(run.taskId);
+    if (
+      run.runKind === "execution" &&
+      this.taskService.isExecutionRunSuperseded(task, run)
+    ) {
+      throw new ServiceError(
+        `Run '${runId}' has been superseded by a newer execution run on task '${task.id}'`,
+        409,
+        "RUN_SUPERSEDED",
       );
     }
 
@@ -282,7 +409,10 @@ export class SchedulerService {
         )
         .run(pid, externalSessionId ?? null, now, runId);
 
-      const task = this.taskService.requireTaskById(run.taskId);
+      if (run.runKind !== "execution") {
+        return;
+      }
+
       if (
         task.status === "ready" ||
         task.status === "queued" ||
@@ -308,11 +438,13 @@ export class SchedulerService {
     const task = this.taskService.requireTaskById(taskId);
     const targetRunRow = (task.activeRunId
       ? this.db
-          .prepare("SELECT * FROM task_runs WHERE id = ? LIMIT 1")
+          .prepare(
+            "SELECT * FROM task_runs WHERE id = ? AND run_kind = 'execution' LIMIT 1",
+          )
           .get(task.activeRunId)
       : this.db
           .prepare(
-            "SELECT * FROM task_runs WHERE task_id = ? ORDER BY attempt_no DESC, started_at DESC LIMIT 1",
+            "SELECT * FROM task_runs WHERE task_id = ? AND run_kind = 'execution' ORDER BY attempt_no DESC, started_at DESC LIMIT 1",
           )
           .get(taskId)) as TaskRunRow | undefined;
 
@@ -376,9 +508,10 @@ export class SchedulerService {
 
   /**
    * 进程退出安全网：
-   * - exitCode === 0 且 Run 仍为 starting/running 时置为 waiting_input（绝不猜 done），Task 保持 in_progress
-   * - exitCode === 0 且 Run 已终态或已让出回合（waiting_lock/waiting_reply/paused_gate）时不覆盖
-   * - exitCode !== 0 且未终态时标为 failed、Task 置 blocked 并生成 tool_or_env_error 卡点
+   * - consultation 或已被新 Run 接替的旧 execution Run 退出时仅更新该 task_runs 记录，绝不改写主任务状态或清空 active_run_id
+   * - 当前活跃 execution Run：exitCode === 0 且仍为 starting/running 时置为 waiting_input（绝不猜 done），Task 保持 in_progress
+   * - 当前活跃 execution Run：exitCode === 0 且已让出回合（waiting_lock/waiting_reply/paused_gate）时不覆盖
+   * - 当前活跃 execution Run：exitCode !== 0 且未终态时标为 failed、Task 置 blocked 并生成 tool_or_env_error 卡点
    */
   handleProcessExit(runId: string, exitCode: number): void {
     const run = this.taskService.requireRunById(runId);
@@ -386,21 +519,35 @@ export class SchedulerService {
       return;
     }
 
-    if (exitCode === 0) {
+    const task = this.taskService.requireTaskById(run.taskId);
+    const isNonPrimaryRun =
+      run.runKind !== "execution" ||
+      this.taskService.isExecutionRunSuperseded(task, run);
+
+    if (isNonPrimaryRun) {
       const now = Date.now();
-      if (run.status === "starting" || run.status === "running") {
+      if (exitCode === 0) {
+        this.markRunExitedCleanly(run, now);
+      } else {
         this.db
           .prepare(
-            "UPDATE task_runs SET status = 'waiting_input', pid = NULL, last_activity_at = ? WHERE id = ?",
+            `UPDATE task_runs
+             SET status = 'failed', pid = NULL, ended_at = ?, last_activity_at = ?, outcome_summary = ?
+             WHERE id = ?`,
           )
-          .run(now, runId);
-      } else if (run.pid !== null) {
-        this.db
-          .prepare(
-            "UPDATE task_runs SET pid = NULL, last_activity_at = ? WHERE id = ?",
-          )
-          .run(now, runId);
+          .run(
+            now,
+            now,
+            `Non-primary (${run.runKind}) run exited with code ${exitCode}.`,
+            runId,
+          );
+        this.revocationSet?.revoke(runId);
       }
+      return;
+    }
+
+    if (exitCode === 0) {
+      this.markRunExitedCleanly(run, Date.now());
       return;
     }
 
@@ -409,6 +556,22 @@ export class SchedulerService {
       "PROCESS_EXIT_NON_ZERO",
       `Task run '${runId}' exited unexpectedly with exit code ${exitCode}.`,
     );
+  }
+
+  private markRunExitedCleanly(run: TaskRun, now: number): void {
+    if (run.status === "starting" || run.status === "running") {
+      this.db
+        .prepare(
+          "UPDATE task_runs SET status = 'waiting_input', pid = NULL, last_activity_at = ? WHERE id = ?",
+        )
+        .run(now, run.id);
+    } else if (run.pid !== null) {
+      this.db
+        .prepare(
+          "UPDATE task_runs SET pid = NULL, last_activity_at = ? WHERE id = ?",
+        )
+        .run(now, run.id);
+    }
   }
 
   private tryCreateRunPlan(
@@ -431,7 +594,7 @@ export class SchedulerService {
       return null;
     }
 
-    return this.db.transaction(() => {
+    return this.db.transaction((): DispatchedRunPlan | null => {
       const freshTask = this.taskService.requireTaskById(task.id);
       if (
         freshTask.activeRunId !== null ||
@@ -442,18 +605,13 @@ export class SchedulerService {
         return null;
       }
 
-      const activeRow = this.db
-        .prepare(
-          "SELECT COUNT(*) AS count FROM task_runs WHERE runner_id = ? AND status IN ('starting', 'running')",
-        )
-        .get(selected.runnerId) as { count: number };
-      if (activeRow.count >= runner.maxConcurrentRuns) {
+      if (!this.hasRunnerCapacity(selected.runnerId, runner.maxConcurrentRuns)) {
         return null;
       }
 
       const attemptRow = this.db
         .prepare(
-          "SELECT COALESCE(MAX(attempt_no), 0) + 1 AS next_attempt FROM task_runs WHERE task_id = ?",
+          "SELECT COALESCE(MAX(attempt_no), 0) + 1 AS next_attempt FROM task_runs WHERE task_id = ? AND run_kind = 'execution'",
         )
         .get(freshTask.id) as { next_attempt: number };
 
@@ -472,26 +630,22 @@ export class SchedulerService {
       const baseCommitSha = this.findLatestUpstreamHeadSha(freshTask.id);
       const externalSessionId =
         freshTask.status === "changes_requested"
-          ? this.findLastExternalSessionId(freshTask.id)
+          ? this.findLastExternalSessionId(
+              freshTask.id,
+              effective.memberId,
+              effective.agentId,
+            )
           : null;
 
-      const skills = this.skillService.getSkillBundlePayload(effective.skillIds);
-      const syncedSkillHashes: Record<string, string> = {};
-      for (const skill of skills) {
-        syncedSkillHashes[skill.skillId] = skill.contentHash;
-      }
-
-      const exp = Math.floor(now / 1000) + this.taskTokenTtlSec;
-      const taskToken = signTaskToken(
-        {
-          projectId: freshTask.projectId,
-          taskId: freshTask.id,
-          runId,
-          memberId: effective.memberId,
-          roleProfileId: effective.roleProfileId,
-          exp,
-        },
-        this.tokenSecret,
+      const { skills, syncedSkillHashes } = this.resolveSkillsPayload(
+        effective.skillIds,
+      );
+      const taskToken = this.signFreshTaskToken(
+        freshTask.projectId,
+        freshTask.id,
+        runId,
+        effective,
+        now,
       );
 
       this.db
@@ -555,55 +709,151 @@ export class SchedulerService {
         )
         .run(runId, now, freshTask.id);
 
-      const parentTitle = freshTask.parentTaskId
-        ? (
-            this.db
-              .prepare("SELECT title FROM tasks WHERE id = ? LIMIT 1")
-              .get(freshTask.parentTaskId) as { title: string } | undefined
-          )?.title ?? null
-        : null;
-      const briefMd = buildTaskBriefMd(freshTask, projectName, parentTitle);
-
-      const runRow = assertFound(
-        this.db
-          .prepare("SELECT * FROM task_runs WHERE id = ? LIMIT 1")
-          .get(runId) as TaskRunRow | undefined,
-        "Dispatched run missing after insert",
-        "INTERNAL_ERROR",
-      );
-
-      const updatedTask = this.taskService.requireTaskById(freshTask.id);
-      const startMessage: RunStartMessage = {
-        type: "run.start",
+      return this.buildDispatchedRunPlan({
         runId,
-        taskToken,
-        projectId: updatedTask.projectId,
-        taskId: updatedTask.id,
-        agentId: effective.agentId,
+        taskId: freshTask.id,
+        runnerId: runner.id,
         localPath: selected.localPath,
         workspaceMode,
-        briefMd,
+        projectPriority,
+        projectName,
+        effective,
         skills,
-        memberId: effective.memberId,
-        roleProfileId: effective.roleProfileId,
-        runKind: "execution",
-        model: effective.model,
-        effort: effective.effort,
-        systemPrompt: effective.systemPrompt,
+        taskToken,
         branchName,
         baseCommitSha,
         externalSessionId,
-      };
-
-      return {
-        runnerId: runner.id,
-        run: mapTaskRunRow(runRow),
-        task: updatedTask,
-        projectPriority,
-        requiredLocks: updatedTask.requiredLocks,
-        startMessage,
-      };
+      });
     })();
+  }
+
+  private hasRunnerCapacity(runnerId: string, maxConcurrentRuns: number): boolean {
+    const activeRow = this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM task_runs WHERE runner_id = ? AND status IN ('starting', 'running')",
+      )
+      .get(runnerId) as { count: number };
+    return activeRow.count < maxConcurrentRuns;
+  }
+
+  private doesRunnerSatisfyMember(
+    runner: Runner,
+    effective: EffectiveMemberConfig,
+  ): boolean {
+    if (
+      effective.preferredRunnerId !== null &&
+      runner.id !== effective.preferredRunnerId
+    ) {
+      return false;
+    }
+    if (!runner.installedAgents.includes(effective.agentId)) {
+      return false;
+    }
+    return effective.requiredCapabilities.every((cap) =>
+      runner.capabilities.includes(cap),
+    );
+  }
+
+  private resolveSkillsPayload(skillIds: string[]): {
+    skills: SkillSyncItem[];
+    syncedSkillHashes: Record<string, string>;
+  } {
+    const skills = this.skillService.getSkillBundlePayload(skillIds);
+    const syncedSkillHashes: Record<string, string> = {};
+    for (const skill of skills) {
+      syncedSkillHashes[skill.skillId] = skill.contentHash;
+    }
+    return { skills, syncedSkillHashes };
+  }
+
+  private signFreshTaskToken(
+    projectId: string,
+    taskId: string,
+    runId: string,
+    effective: EffectiveMemberConfig,
+    nowMs: number,
+  ): string {
+    const exp = Math.floor(nowMs / 1000) + this.taskTokenTtlSec;
+    return signTaskToken(
+      {
+        projectId,
+        taskId,
+        runId,
+        memberId: effective.memberId,
+        roleProfileId: effective.roleProfileId,
+        exp,
+      },
+      this.tokenSecret,
+    );
+  }
+
+  private buildDispatchedRunPlan(params: {
+    runId: string;
+    taskId: string;
+    runnerId: string;
+    localPath: string;
+    workspaceMode: ProjectWorkspaceMode;
+    projectPriority: number;
+    projectName: string;
+    effective: EffectiveMemberConfig;
+    skills: SkillSyncItem[];
+    taskToken: string;
+    branchName: string | null;
+    baseCommitSha: string | null;
+    externalSessionId: string | null;
+  }): DispatchedRunPlan {
+    const updatedTask = this.taskService.requireTaskById(params.taskId);
+    const parentTitle = updatedTask.parentTaskId
+      ? (
+          this.db
+            .prepare("SELECT title FROM tasks WHERE id = ? LIMIT 1")
+            .get(updatedTask.parentTaskId) as { title: string } | undefined
+        )?.title ?? null
+      : null;
+    const briefMd = buildTaskBriefMd(
+      updatedTask,
+      params.projectName,
+      parentTitle,
+    );
+
+    const runRow = assertFound(
+      this.db
+        .prepare("SELECT * FROM task_runs WHERE id = ? LIMIT 1")
+        .get(params.runId) as TaskRunRow | undefined,
+      "Dispatched run missing after update",
+      "INTERNAL_ERROR",
+    );
+
+    const startMessage: RunStartMessage = {
+      type: "run.start",
+      runId: params.runId,
+      taskToken: params.taskToken,
+      projectId: updatedTask.projectId,
+      taskId: updatedTask.id,
+      agentId: params.effective.agentId,
+      localPath: params.localPath,
+      workspaceMode: params.workspaceMode,
+      briefMd,
+      skills: params.skills,
+      memberId: params.effective.memberId,
+      roleProfileId: params.effective.roleProfileId,
+      runKind: "execution",
+      model: params.effective.model,
+      effort: params.effective.effort,
+      systemPrompt: params.effective.systemPrompt,
+      branchName: params.branchName,
+      baseCommitSha: params.baseCommitSha,
+      externalSessionId: params.externalSessionId,
+    };
+
+    return {
+      runnerId: params.runnerId,
+      run: mapTaskRunRow(runRow),
+      task: updatedTask,
+      projectPriority: params.projectPriority,
+      requiredLocks: updatedTask.requiredLocks,
+      startMessage,
+    };
   }
 
   private tryResolveMemberConfig(
@@ -630,10 +880,12 @@ export class SchedulerService {
          FROM task_dependencies td
          INNER JOIN task_runs tr ON tr.task_id = td.depends_on_task_id
          WHERE td.task_id = ?
+           AND tr.run_kind = 'execution'
            AND tr.id = (
              SELECT tr2.id
              FROM task_runs tr2
              WHERE tr2.task_id = td.depends_on_task_id
+               AND tr2.run_kind = 'execution'
              ORDER BY (tr2.status = 'succeeded') DESC, tr2.attempt_no DESC, tr2.started_at DESC
              LIMIT 1
            )`,
@@ -755,6 +1007,7 @@ export class SchedulerService {
          FROM task_dependencies td
          INNER JOIN task_runs tr ON tr.task_id = td.depends_on_task_id
          WHERE td.task_id = ?
+           AND tr.run_kind = 'execution'
            AND tr.head_commit_sha IS NOT NULL
          ORDER BY (tr.status = 'succeeded') DESC, tr.ended_at DESC, tr.started_at DESC
          LIMIT 1`,
@@ -763,16 +1016,24 @@ export class SchedulerService {
     return row?.head_commit_sha ?? null;
   }
 
-  private findLastExternalSessionId(taskId: string): string | null {
+  private findLastExternalSessionId(
+    taskId: string,
+    memberId: string,
+    agentId: string,
+  ): string | null {
     const row = this.db
       .prepare(
         `SELECT external_session_id
          FROM task_runs
-         WHERE task_id = ? AND external_session_id IS NOT NULL
+         WHERE task_id = ?
+           AND run_kind = 'execution'
+           AND member_id = ?
+           AND agent_id = ?
+           AND external_session_id IS NOT NULL
          ORDER BY attempt_no DESC, started_at DESC
          LIMIT 1`,
       )
-      .get(taskId) as { external_session_id: string } | undefined;
+      .get(taskId, memberId, agentId) as { external_session_id: string } | undefined;
     return row?.external_session_id ?? null;
   }
 }

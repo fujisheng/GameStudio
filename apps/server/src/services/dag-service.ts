@@ -129,6 +129,27 @@ export class DagService {
     const depStatus = TaskStatusSchema.parse(depRow.status);
 
     this.db.transaction(() => {
+      if (taskStatus === "ready") {
+        const artifactCount =
+          parsedCondition === "artifact_ready"
+            ? (
+                this.db
+                  .prepare(
+                    "SELECT COUNT(*) AS count FROM artifacts WHERE task_id = ?",
+                  )
+                  .get(dependsOnTaskId) as { count: number }
+              ).count
+            : 0;
+
+        if (!isDependencySatisfied(parsedCondition, depStatus, artifactCount)) {
+          throw new ServiceError(
+            `Cannot add unsatisfied dependency '${dependsOnTaskId}' to task '${taskId}' in 'ready' status`,
+            409,
+            "INVALID_TASK_STATE",
+          );
+        }
+      }
+
       const existingEdges = this.db
         .prepare(
           "SELECT task_id, depends_on_task_id FROM task_dependencies WHERE project_id = ?",
@@ -167,26 +188,6 @@ export class DagService {
           uniqueCode: "DEPENDENCY_ALREADY_EXISTS",
         },
       );
-
-      // 若任务原本处于未启动的 ready 状态且新增了未满足前置依赖，需退回 backlog 等待 evaluateReadyTasks 解锁
-      if (taskStatus === "ready") {
-        const artifactCount =
-          parsedCondition === "artifact_ready"
-            ? (
-                this.db
-                  .prepare(
-                    "SELECT COUNT(*) AS count FROM artifacts WHERE task_id = ?",
-                  )
-                  .get(dependsOnTaskId) as { count: number }
-              ).count
-            : 0;
-
-        if (!isDependencySatisfied(parsedCondition, depStatus, artifactCount)) {
-          this.db
-            .prepare("UPDATE tasks SET status = 'backlog', updated_at = ? WHERE id = ?")
-            .run(Date.now(), taskId);
-        }
-      }
     })();
 
     return {

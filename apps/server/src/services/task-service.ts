@@ -585,7 +585,7 @@ export class TaskService {
       );
     }
 
-    const run = this.requireRunById(runId);
+    const { run } = this.requireActiveExecutionRun(runId);
     const now = Date.now();
     const formattedSummary = phase ? `[${phase}] ${summary}` : summary;
 
@@ -610,16 +610,7 @@ export class TaskService {
       "INVALID_COMPLETE_TASK_INPUT",
     );
 
-    const run = this.requireRunById(runId);
-    if (TERMINAL_RUN_STATUSES.has(run.status)) {
-      throw new ServiceError(
-        `Run '${runId}' is already in terminal status '${run.status}'`,
-        409,
-        "RUN_ALREADY_TERMINAL",
-      );
-    }
-
-    const task = this.requireTaskById(run.taskId);
+    const { run, task } = this.requireActiveExecutionRun(runId);
 
     if (data.artifactIds.length > 0) {
       this.verifyArtifactsBelongToProject(data.artifactIds, run.projectId);
@@ -710,16 +701,7 @@ export class TaskService {
   }
 
   failTask(runId: string, reasonCode: string, detailMd: string): FailTaskResult {
-    const run = this.requireRunById(runId);
-    if (TERMINAL_RUN_STATUSES.has(run.status)) {
-      throw new ServiceError(
-        `Run '${runId}' is already in terminal status '${run.status}'`,
-        409,
-        "RUN_ALREADY_TERMINAL",
-      );
-    }
-
-    const task = this.requireTaskById(run.taskId);
+    const { run, task } = this.requireActiveExecutionRun(runId);
     const title = reasonCode.trim() || "Task execution failed";
 
     const blocker = this.blockTaskWithBlocker({
@@ -981,6 +963,54 @@ export class TaskService {
       )
       .all(parentTaskId) as TaskRow[];
     return rows.map(mapTaskRow);
+  }
+
+  /** 校验运行实例为未完结且未被接替的 execution Run 并返回对应 Task */
+  private requireActiveExecutionRun(runId: string): {
+    run: TaskRun;
+    task: Task;
+  } {
+    const run = this.requireRunById(runId);
+    if (run.runKind !== "execution") {
+      throw new ServiceError(
+        `Run '${runId}' has runKind '${run.runKind}' and cannot transition task '${run.taskId}'`,
+        409,
+        "INVALID_RUN_KIND",
+      );
+    }
+    if (TERMINAL_RUN_STATUSES.has(run.status)) {
+      throw new ServiceError(
+        `Run '${runId}' is already in terminal status '${run.status}'`,
+        409,
+        "RUN_ALREADY_TERMINAL",
+      );
+    }
+
+    const task = this.requireTaskById(run.taskId);
+    if (this.isExecutionRunSuperseded(task, run)) {
+      throw new ServiceError(
+        `Run '${runId}' has been superseded by a newer execution run on task '${task.id}'`,
+        409,
+        "RUN_SUPERSEDED",
+      );
+    }
+
+    return { run, task };
+  }
+
+  /** 判断指定 execution Run 是否已被同一任务的更新运行实例接替 */
+  isExecutionRunSuperseded(task: Task, run: TaskRun): boolean {
+    if (task.activeRunId !== null && task.activeRunId !== run.id) {
+      return true;
+    }
+    const newerRow = this.db
+      .prepare(
+        `SELECT 1 FROM task_runs
+         WHERE task_id = ? AND run_kind = 'execution' AND attempt_no > ?
+         LIMIT 1`,
+      )
+      .get(task.id, run.attemptNo);
+    return newerRow !== undefined;
   }
 
   private processRollupChain(

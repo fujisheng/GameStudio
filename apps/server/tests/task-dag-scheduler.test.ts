@@ -222,6 +222,33 @@ describe("DagService: cycle detection, cross-project rejection, and ready propag
         "CROSS_PROJECT_DEPENDENCY",
       );
 
+      // Adding an unsatisfied dependency to an already 'ready' task must throw 409 (never bypass state machine ready -> backlog)
+      const readyStandalone = ctx.taskService.createTask({
+        projectId: frostTd.id,
+        title: "Already Ready Task",
+        taskType: "code",
+        creatorMemberId: ctx.producerMemberId,
+      });
+      expect(readyStandalone.status).toBe("ready");
+      expectServiceError(
+        () => ctx.dagService.addDependency(frostTd.id, readyStandalone.id, tA.id),
+        409,
+        "INVALID_TASK_STATE",
+      );
+      expect(ctx.taskService.getTaskById(readyStandalone.id)?.status).toBe("ready");
+
+      // Adding an already-satisfied ('done') dependency to a 'ready' task is permitted and keeps 'ready'
+      const alreadyDoneDep = ctx.taskService.createTask({
+        projectId: frostTd.id,
+        title: "Already Done Dep",
+        taskType: "code",
+        creatorMemberId: ctx.producerMemberId,
+      });
+      ctx.taskService.transitionStatus(alreadyDoneDep.id, "in_progress");
+      ctx.taskService.transitionStatus(alreadyDoneDep.id, "done");
+      ctx.dagService.addDependency(frostTd.id, readyStandalone.id, alreadyDoneDep.id);
+      expect(ctx.taskService.getTaskById(readyStandalone.id)?.status).toBe("ready");
+
       // T1 -> T3 done dependency + T2 -> T4 artifact_ready dependency + unrelated draft
       const t1 = ctx.taskService.createTask({
         projectId: frostTd.id,
@@ -997,7 +1024,7 @@ describe("SchedulerService: locality affinity, project priority, paused freeze, 
       expect(secondAttempt.run.attemptNo).toBe(2);
       expect(secondAttempt.startMessage.externalSessionId).toBe("sess-reopen-1");
 
-      // Static lock hook returning false holds task in queued/waiting_lock without dispatching
+      // Static lock hook returning false holds task in queued/waiting_lock, then dispatchWaitingRun starts it upon lock grant
       const lockHoldingScheduler = new SchedulerService(ctx.db, {
         taskService: ctx.taskService,
         dagService: ctx.dagService,
@@ -1022,9 +1049,294 @@ describe("SchedulerService: locality affinity, project priority, paused freeze, 
       const lockedTaskAfter = ctx.taskService.getTaskById(lockedTask.id)!;
       expect(lockedTaskAfter.status).toBe("queued");
       expect(lockedTaskAfter.activeRunId).not.toBeNull();
-      expect(ctx.taskService.getRunById(lockedTaskAfter.activeRunId!)?.status).toBe(
-        "waiting_lock",
+      const waitingRunId = lockedTaskAfter.activeRunId!;
+      expect(ctx.taskService.getRunById(waitingRunId)?.status).toBe("waiting_lock");
+
+      // Subsequent dispatchReadyTasks must not duplicate or fail on active waiting_lock run
+      expect(ctx.schedulerService.dispatchReadyTasks()).toEqual([]);
+
+      // Granting the lock calls dispatchWaitingRun -> returns complete DispatchedRunPlan and starts task
+      const grantedPlan = ctx.schedulerService.dispatchWaitingRun(waitingRunId);
+      expect(grantedPlan).not.toBeNull();
+      expect(grantedPlan!.run.id).toBe(waitingRunId);
+      expect(grantedPlan!.run.status).toBe("starting");
+      expect(grantedPlan!.task.status).toBe("in_progress");
+      expect(ServerToRunnerMessageSchema.safeParse(grantedPlan!.startMessage).success).toBe(true);
+      const waitingTokenClaims = verifyTaskToken(
+        grantedPlan!.startMessage.taskToken,
+        ctx.config.tokenSecret,
+        ctx.revocationSet,
       );
+      expect(waitingTokenClaims.runId).toBe(waitingRunId);
+
+      // changes_requested -> queued (waiting_lock) -> dispatchWaitingRun preserves externalSessionId
+      const lockedReopenTask = ctx.taskService.createTask({
+        projectId: frostTd.id,
+        title: "Locked Reopenable Task",
+        taskType: "config",
+        creatorMemberId: ctx.producerMemberId,
+        assigneeMemberId: sharedClientDev.id,
+        requiredLocks: ["project:excel-config"],
+      });
+      const [firstLockedPlan] = ctx.schedulerService.dispatchReadyTasks();
+      ctx.schedulerService.markRunStarted(firstLockedPlan.run.id, 8888, "sess-locked-1");
+      ctx.db
+        .prepare("UPDATE task_runs SET status = 'succeeded', pid = NULL WHERE id = ?")
+        .run(firstLockedPlan.run.id);
+      ctx.db
+        .prepare("UPDATE tasks SET status = 'in_review', active_run_id = NULL WHERE id = ?")
+        .run(lockedReopenTask.id);
+      ctx.taskService.transitionStatus(lockedReopenTask.id, "changes_requested");
+
+      expect(lockHoldingScheduler.dispatchReadyTasks()).toHaveLength(0);
+      const lockedReopenQueued = ctx.taskService.getTaskById(lockedReopenTask.id)!;
+      expect(lockedReopenQueued.status).toBe("queued");
+      const waitingReopenRun = ctx.taskService.getRunById(lockedReopenQueued.activeRunId!)!;
+      expect(waitingReopenRun.status).toBe("waiting_lock");
+      expect(waitingReopenRun.externalSessionId).toBe("sess-locked-1");
+
+      const resumedFromLock = ctx.schedulerService.dispatchWaitingRun(waitingReopenRun.id)!;
+      expect(resumedFromLock.run.status).toBe("starting");
+      expect(resumedFromLock.task.status).toBe("in_progress");
+      expect(resumedFromLock.startMessage.externalSessionId).toBe("sess-locked-1");
+    } finally {
+      ctx.db.close();
+    }
+  });
+});
+
+describe("Consultation and superseded run isolation", () => {
+  it("isolates consultation runs from locality, git sync, session resume, and task transitions, and blocks superseded execution runs", () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "frost-td",
+        name: "FrostTD",
+        engineType: "unity",
+        defaultWorkspaceMode: "shared_locked",
+      });
+      const macRunner = registerOnlineRunner(
+        ctx.authService,
+        ctx.runnerService,
+        "MacBook-M3",
+        "darwin",
+        ["antigravity", "opencode2", "codex"],
+      );
+      const winRunner = registerOnlineRunner(
+        ctx.authService,
+        ctx.runnerService,
+        "Win-RTX4090",
+        "win32",
+        ["opencode2", "codex"],
+      );
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: macRunner.id,
+        localPath: "/Volumes/FData/FrostTD",
+        isPrimary: true,
+      });
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: winRunner.id,
+        localPath: "D:\\Work\\FrostTD",
+        isPrimary: false,
+      });
+
+      const winDesigner = createAgentMember(
+        ctx.memberService,
+        "design-specialist",
+        "Win Designer",
+        winRunner.id,
+      );
+      const macConsultant = createAgentMember(
+        ctx.memberService,
+        "tech-lead",
+        "Mac Consultant",
+        macRunner.id,
+      );
+      const sharedClientDev = createAgentMember(
+        ctx.memberService,
+        "client-dev",
+        "Shared Client Dev",
+      );
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: winDesigner.id });
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: macConsultant.id });
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: sharedClientDev.id });
+
+      const upstream = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Upstream Design",
+        taskType: "design",
+        creatorMemberId: ctx.producerMemberId,
+        assigneeMemberId: winDesigner.id,
+      });
+      const downstream = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Downstream Code",
+        taskType: "code",
+        creatorMemberId: ctx.producerMemberId,
+        assigneeMemberId: sharedClientDev.id,
+        dependsOnTaskIds: [upstream.id],
+      });
+
+      const [upstreamPlan] = ctx.schedulerService.dispatchReadyTasks();
+      ctx.schedulerService.markRunStarted(upstreamPlan.run.id, 3001, "exec-sess-win");
+      ctx.schedulerService.recordGitSyncOutcome(upstream.id, {
+        ok: true,
+        headCommitSha: "exec-sha-111",
+      });
+
+      // Insert a newer consultation run on Mac Runner attached to the same upstream task
+      const consultRunId = "consult-run-1";
+      const now = Date.now();
+      ctx.db
+        .prepare(
+          `INSERT INTO task_runs (
+             id, project_id, task_id, member_id, attempt_no, run_kind,
+             runner_id, adapter_type, agent_id, external_session_id,
+             head_commit_sha, status, started_at, last_activity_at
+           )
+           VALUES (?, ?, ?, ?, 2, 'consultation', ?, 'native-cli', 'antigravity', 'consult-sess-mac', 'consult-sha-999', 'starting', ?, ?)`,
+        )
+        .run(consultRunId, project.id, upstream.id, macConsultant.id, macRunner.id, now + 10, now + 10);
+
+      // Consultation run lifecycle must not mutate main task status/activeRunId or create blockers
+      ctx.schedulerService.markRunStarted(consultRunId, 4001, "consult-sess-mac");
+      expect(ctx.taskService.getTaskById(upstream.id)?.activeRunId).toBe(upstreamPlan.run.id);
+
+      expectServiceError(
+        () => ctx.taskService.completeTask(consultRunId, { summaryMd: "Nope" }),
+        409,
+        "INVALID_RUN_KIND",
+      );
+      expectServiceError(
+        () => ctx.taskService.failTask(consultRunId, "ERR", "Nope"),
+        409,
+        "INVALID_RUN_KIND",
+      );
+      expectServiceError(
+        () => ctx.taskService.updateProgress(consultRunId, 99, "Nope"),
+        409,
+        "INVALID_RUN_KIND",
+      );
+
+      // Non-zero exit on consultation run fails only that consultation run, NOT upstream task
+      ctx.schedulerService.handleProcessExit(consultRunId, 1);
+      expect(ctx.taskService.getRunById(consultRunId)?.status).toBe("failed");
+      expect(ctx.revocationSet.isRevoked(consultRunId)).toBe(true);
+      expect(ctx.taskService.getTaskById(upstream.id)?.status).toBe("in_progress");
+      expect(ctx.taskService.getTaskById(upstream.id)?.activeRunId).toBe(upstreamPlan.run.id);
+      const upstreamBlockers = ctx.db
+        .prepare("SELECT COUNT(*) AS count FROM blockers WHERE task_id = ?")
+        .get(upstream.id) as { count: number };
+      expect(upstreamBlockers.count).toBe(0);
+
+      // Complete upstream execution run -> downstream locality & baseCommitSha ignore consultation run
+      ctx.taskService.completeTask(upstreamPlan.run.id, { summaryMd: "Design done" });
+      expect(ctx.schedulerService.selectRunnerForTask(downstream.id)).toEqual({
+        runnerId: winRunner.id,
+        localPath: "D:\\Work\\FrostTD",
+      });
+      const [downstreamPlan] = ctx.schedulerService.dispatchReadyTasks();
+      expect(downstreamPlan.runnerId).toBe(winRunner.id);
+      expect(downstreamPlan.startMessage.baseCommitSha).toBe("exec-sha-111");
+
+      // Reopen upstream via changes_requested -> ignores consultation session, resumes execution session
+      ctx.db
+        .prepare("UPDATE tasks SET status = 'changes_requested', active_run_id = NULL WHERE id = ?")
+        .run(upstream.id);
+      const [upstreamAttempt2] = ctx.schedulerService.dispatchReadyTasks();
+      expect(upstreamAttempt2.run.attemptNo).toBe(2);
+      expect(upstreamAttempt2.startMessage.externalSessionId).toBe("exec-sess-win");
+      ctx.taskService.completeTask(upstreamAttempt2.run.id, { summaryMd: "Design updated" });
+
+      // Superseded execution run protection (attempt 1 paused_gate while attempt 2 is active and after attempt 2 finishes)
+      const gatedTask = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Superseded Guard Task",
+        taskType: "code",
+        creatorMemberId: ctx.producerMemberId,
+        assigneeMemberId: sharedClientDev.id,
+      });
+      ctx.taskService.completeTask(downstreamPlan.run.id, { summaryMd: "Done" });
+      const [attempt1] = ctx.schedulerService.dispatchReadyTasks();
+      ctx.schedulerService.markRunStarted(attempt1.run.id, 5001, "sess-sup-1");
+      ctx.db
+        .prepare("UPDATE task_runs SET status = 'paused_gate', pid = NULL WHERE id = ?")
+        .run(attempt1.run.id);
+      ctx.db
+        .prepare("UPDATE tasks SET status = 'changes_requested', active_run_id = NULL WHERE id = ?")
+        .run(gatedTask.id);
+
+      const [attempt2] = ctx.schedulerService.dispatchReadyTasks();
+      expect(attempt2.run.attemptNo).toBe(2);
+      ctx.schedulerService.markRunStarted(attempt2.run.id, 5002, "sess-sup-2");
+
+      // Superseded attempt1 cannot mutate or transition gatedTask
+      expectServiceError(
+        () => ctx.taskService.completeTask(attempt1.run.id, { summaryMd: "Stale complete" }),
+        409,
+        "RUN_SUPERSEDED",
+      );
+      expectServiceError(
+        () => ctx.taskService.failTask(attempt1.run.id, "STALE_FAIL", "Stale fail"),
+        409,
+        "RUN_SUPERSEDED",
+      );
+      expectServiceError(
+        () => ctx.schedulerService.markRunStarted(attempt1.run.id, 5009),
+        409,
+        "RUN_SUPERSEDED",
+      );
+
+      // Superseded attempt1 process exit only closes attempt1 row and never blocks gatedTask or clears attempt2
+      ctx.schedulerService.handleProcessExit(attempt1.run.id, 1);
+      expect(ctx.taskService.getRunById(attempt1.run.id)?.status).toBe("failed");
+      expect(ctx.revocationSet.isRevoked(attempt1.run.id)).toBe(true);
+      expect(ctx.taskService.getTaskById(gatedTask.id)?.status).toBe("in_progress");
+      expect(ctx.taskService.getTaskById(gatedTask.id)?.activeRunId).toBe(attempt2.run.id);
+      const gatedBlockers = ctx.db
+        .prepare("SELECT COUNT(*) AS count FROM blockers WHERE task_id = ?")
+        .get(gatedTask.id) as { count: number };
+      expect(gatedBlockers.count).toBe(0);
+
+      // Complete attempt2 cleanly -> gatedTask becomes done
+      ctx.taskService.completeTask(attempt2.run.id, { summaryMd: "Attempt 2 done" });
+      expect(ctx.taskService.getTaskById(gatedTask.id)?.status).toBe("done");
+
+      // Post-completion stale attempt protection (activeRunId is now null, newer attempt already exists)
+      const postCompleteStaleTask = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Post-Complete Stale Guard",
+        taskType: "code",
+        creatorMemberId: ctx.producerMemberId,
+        assigneeMemberId: sharedClientDev.id,
+      });
+      const [staleAttempt1] = ctx.schedulerService.dispatchReadyTasks();
+      ctx.db
+        .prepare("UPDATE task_runs SET status = 'paused_gate' WHERE id = ?")
+        .run(staleAttempt1.run.id);
+      ctx.db
+        .prepare("UPDATE tasks SET status = 'changes_requested', active_run_id = NULL WHERE id = ?")
+        .run(postCompleteStaleTask.id);
+      const [freshAttempt2] = ctx.schedulerService.dispatchReadyTasks();
+      ctx.taskService.completeTask(freshAttempt2.run.id, { summaryMd: "Fresh attempt 2 done" });
+      expect(ctx.taskService.getTaskById(postCompleteStaleTask.id)?.status).toBe("done");
+      expect(ctx.taskService.getTaskById(postCompleteStaleTask.id)?.activeRunId).toBeNull();
+
+      expectServiceError(
+        () => ctx.taskService.completeTask(staleAttempt1.run.id, { summaryMd: "Stale" }),
+        409,
+        "RUN_SUPERSEDED",
+      );
+      expectServiceError(
+        () => ctx.taskService.failTask(staleAttempt1.run.id, "STALE", "Stale"),
+        409,
+        "RUN_SUPERSEDED",
+      );
+      ctx.schedulerService.handleProcessExit(staleAttempt1.run.id, 1);
+      expect(ctx.taskService.getRunById(staleAttempt1.run.id)?.status).toBe("failed");
+      expect(ctx.taskService.getTaskById(postCompleteStaleTask.id)?.status).toBe("done");
     } finally {
       ctx.db.close();
     }
