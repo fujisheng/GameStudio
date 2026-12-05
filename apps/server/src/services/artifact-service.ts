@@ -359,8 +359,13 @@ export class ArtifactService {
     }
 
     const now = Date.now();
+    const {
+      thumbnailRelPath: _ignoredThumbRelPath,
+      thumbnailReady: _ignoredThumbReady,
+      ...sanitizedMetadata
+    } = data.metadata;
     const nextMetadata: Record<string, unknown> = {
-      ...data.metadata,
+      ...sanitizedMetadata,
       thumbnailReady,
       ...(thumbnailRelPath ? { thumbnailRelPath } : {}),
     };
@@ -458,13 +463,16 @@ export class ArtifactService {
   /** 解析产物 480px WebP 缩略图文件；若无缩略图或降级未生成返回 null */
   getThumbnailFile(artifactId: string): ResolvedArtifactFile | null {
     const artifact = this.requireArtifactById(artifactId);
-    const relThumb = artifact.metadata.thumbnailRelPath;
-    if (artifact.metadata.thumbnailReady !== true || typeof relThumb !== "string") {
+    if (!artifact.thumbnailReady) {
       return null;
     }
 
-    const safeThumbRel = this.validateSafeRelFileName(relThumb);
-    const absThumb = resolveInsideBase(this.artifactsDir, safeThumbRel);
+    const deterministicThumbRel = path.posix.join(
+      artifact.projectId,
+      artifact.taskId,
+      `${artifact.id}.thumb.webp`,
+    );
+    const absThumb = resolveInsideBase(this.artifactsDir, deterministicThumbRel);
     if (!fs.existsSync(absThumb) || !fs.statSync(absThumb).isFile()) {
       return null;
     }
@@ -472,7 +480,7 @@ export class ArtifactService {
     return {
       artifact,
       absPath: absThumb,
-      storageRelPath: safeThumbRel,
+      storageRelPath: deterministicThumbRel,
       fileName: path.basename(absThumb),
       mimeType: "image/webp",
       sizeBytes: fs.statSync(absThumb).size,
@@ -526,16 +534,15 @@ export class ArtifactService {
         }
       }
 
-      const thumbRel = artifact.metadata.thumbnailRelPath;
-      if (typeof thumbRel === "string" && thumbRel.length > 0) {
-        try {
-          const safeThumbRel = this.validateSafeRelFileName(thumbRel);
-          const absThumb = resolveInsideBase(this.artifactsDir, safeThumbRel);
-          if (fs.existsSync(absThumb)) {
-            freedBytes += removeFileCountingBytes(absThumb);
-          }
-        } catch {
-          // Ignore malformed thumbnail metadata during cleanup
+      if (artifact.thumbnailReady) {
+        const deterministicThumbRel = path.posix.join(
+          artifact.projectId,
+          artifact.taskId,
+          `${artifact.id}.thumb.webp`,
+        );
+        const absThumb = resolveInsideBase(this.artifactsDir, deterministicThumbRel);
+        if (fs.existsSync(absThumb)) {
+          freedBytes += removeFileCountingBytes(absThumb);
         }
       }
 

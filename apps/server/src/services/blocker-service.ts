@@ -113,7 +113,7 @@ export class BlockerService {
       "INVALID_BLOCKER_INPUT",
     );
 
-    const run = data.runId ? this.taskService.requireRunById(data.runId) : null;
+    let run = data.runId ? this.taskService.requireRunById(data.runId) : null;
     const taskId = data.taskId ?? run?.taskId;
     if (!taskId) {
       throw new ServiceError(
@@ -124,6 +124,12 @@ export class BlockerService {
     }
 
     const task = this.taskService.requireTaskById(taskId);
+    if (data.runId === undefined && task.activeRunId) {
+      const activeRun = this.taskService.getRunById(task.activeRunId);
+      if (activeRun && !TERMINAL_RUN_STATUSES.has(activeRun.status)) {
+        run = activeRun;
+      }
+    }
     const projectId = data.projectId ?? run?.projectId ?? task.projectId;
 
     ensureRowExists(

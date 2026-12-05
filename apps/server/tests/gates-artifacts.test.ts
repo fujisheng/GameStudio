@@ -820,4 +820,240 @@ describe("ArtifactService: path traversal guard, WebP thumbnails, corrupt image 
       ctx.db.close();
     }
   });
+
+  it("strips caller thumbnailRelPath/thumbnailReady and never deletes arbitrary artifactsDir files during pruneExpiredArtifacts", async () => {
+    const ctx = setupContext();
+    try {
+      const projA = ctx.projectService.createProject({
+        slug: "proj-a",
+        name: "Project A",
+        engineType: "unity",
+        artifactRetentionDays: 30,
+      });
+      const projB = ctx.projectService.createProject({
+        slug: "proj-b",
+        name: "Project B",
+        engineType: "unity",
+        artifactRetentionDays: 30,
+      });
+      const taskA = ctx.taskService.createTask({
+        projectId: projA.id,
+        title: "Protected target artifact",
+        taskType: "art",
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const taskB = ctx.taskService.createTask({
+        projectId: projB.id,
+        title: "Malicious metadata upload",
+        taskType: "config",
+        creatorMemberId: ctx.producerMemberId,
+      });
+
+      const protectedArtifact = await ctx.artifactService.saveUploadedStream(
+        {
+          projectId: projA.id,
+          taskId: taskA.id,
+          uploadedByMemberId: ctx.producerMemberId,
+          kind: "markdown",
+          name: "secret-spec.md",
+          mimeType: "text/markdown",
+          pinned: true,
+        },
+        Readable.from([Buffer.from("# Protected")]),
+      );
+      const protectedAbsPath = ctx.artifactService.getArtifactFile(protectedArtifact.id).absPath;
+
+      // Attempt to smuggle another artifact's storageRelPath via metadata.thumbnailRelPath
+      const maliciousArtifact = await ctx.artifactService.saveUploadedStream(
+        {
+          projectId: projB.id,
+          taskId: taskB.id,
+          uploadedByMemberId: ctx.producerMemberId,
+          kind: "json",
+          name: "payload.json",
+          mimeType: "application/json",
+          pinned: false,
+          metadata: {
+            note: "user-tag",
+            thumbnailReady: true,
+            thumbnailRelPath: protectedArtifact.storageRelPath,
+          },
+        },
+        Readable.from([Buffer.from('{"ok":true}')]),
+      );
+
+      expect(maliciousArtifact.thumbnailReady).toBe(false);
+      expect(maliciousArtifact.metadata.thumbnailReady).toBe(false);
+      expect(maliciousArtifact.metadata.thumbnailRelPath).toBeUndefined();
+      expect(maliciousArtifact.metadata.note).toBe("user-tag");
+      expect(ctx.artifactService.getThumbnailFile(maliciousArtifact.id)).toBeNull();
+
+      // Even if metadata_json in DB were tampered directly, pruning must ignore non-deterministic thumbnailRelPath
+      const nowMs = Date.now();
+      const expiredAt = nowMs - 35 * 24 * 3600 * 1000;
+      ctx.db
+        .prepare("UPDATE artifacts SET created_at = ?, metadata_json = ? WHERE id = ?")
+        .run(
+          expiredAt,
+          JSON.stringify({
+            thumbnailReady: true,
+            thumbnailRelPath: protectedArtifact.storageRelPath,
+          }),
+          maliciousArtifact.id,
+        );
+
+      const pruneRes = ctx.artifactService.pruneExpiredArtifacts(nowMs);
+      expect(pruneRes.deletedCount).toBe(1);
+      expect(fs.existsSync(protectedAbsPath)).toBe(true);
+      expect(ctx.artifactService.getArtifactById(protectedArtifact.id)).not.toBeNull();
+    } finally {
+      ctx.db.close();
+    }
+  });
+});
+
+describe("Omitting runId on active tasks falls back to task.activeRunId", () => {
+  it("requestGate and decideGate without runId pause, complete/resume, release locks, and revoke token for activeRunId", () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "fallback-gate",
+        name: "Fallback Gate",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(ctx.authService, ctx.runnerService, "Mac-1");
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/fallback-gate",
+        isPrimary: true,
+      });
+      const dev = createAgentMember(ctx.memberService, "tech-lead", "DevBot");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev.id });
+
+      const task = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Active task gated by taskId only",
+        taskType: "code",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const plans = ctx.schedulerService.dispatchReadyTasks();
+      expect(plans).toHaveLength(1);
+      const runId = plans[0].run.id;
+      ctx.schedulerService.markRunStarted(runId, 7777, "ext-fallback-1");
+
+      const lockRes = ctx.lockService.acquireLock({
+        runnerId: runner.id,
+        projectId: project.id,
+        taskId: task.id,
+        runId,
+        scope: "project",
+        resourceName: "unity-editor",
+      });
+      expect(lockRes.status).toBe("acquired");
+
+      // 1) requestGate omitting runId pauses activeRunId and sets gate.runId
+      const resumeGate = ctx.gateService.requestGate({
+        taskId: task.id,
+        gateType: "interactive_review",
+        onApprove: "resume_task",
+        title: "Pause without runId",
+        summaryMd: "Confirm step 1",
+        artifactIds: [],
+      });
+      expect(resumeGate.runId).toBe(runId);
+      expect(ctx.taskService.requireRunById(runId).status).toBe("paused_gate");
+
+      // Even if gate.run_id were null in DB, decideGate falls back to task.activeRunId
+      ctx.db.prepare("UPDATE gates SET run_id = NULL WHERE id = ?").run(resumeGate.id);
+      const resumeDecision = ctx.gateService.decideGate(
+        resumeGate.id,
+        "approved",
+        "Continue",
+        { step: 1 },
+      );
+      expect(resumeDecision.wakeRunId).toBe(runId);
+      expect(resumeDecision.externalSessionId).toBe("ext-fallback-1");
+      expect(ctx.taskService.requireRunById(runId).status).toBe("running");
+
+      // 2) complete_task gate omitting runId releases locks and revokes token
+      const finalGate = ctx.gateService.requestGate({
+        taskId: task.id,
+        gateType: "release_approval",
+        onApprove: "complete_task",
+        title: "Finish without runId",
+        summaryMd: "All done",
+        artifactIds: [],
+      });
+      expect(finalGate.runId).toBe(runId);
+
+      ctx.db.prepare("UPDATE gates SET run_id = NULL WHERE id = ?").run(finalGate.id);
+      const completeDecision = ctx.gateService.decideGate(finalGate.id, "approved", "Ship it");
+      expect(completeDecision.task.status).toBe("done");
+      expect(completeDecision.task.activeRunId).toBeNull();
+      expect(ctx.taskService.requireRunById(runId).status).toBe("succeeded");
+      expect(ctx.lockService.listActiveLocksAndQueue().locks).toHaveLength(0);
+      expect(ctx.revocationSet.isRevoked(runId)).toBe(true);
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("reportBlocker without runId pauses task.activeRunId to waiting_input and resolveBlocker resumes it", () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "fallback-blocker",
+        name: "Fallback Blocker",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(ctx.authService, ctx.runnerService, "Mac-1");
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/fallback-blocker",
+        isPrimary: true,
+      });
+      const dev = createAgentMember(ctx.memberService, "tech-lead", "DevBot");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev.id });
+
+      const task = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Active task blocked by taskId only",
+        taskType: "code",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const plans = ctx.schedulerService.dispatchReadyTasks();
+      expect(plans).toHaveLength(1);
+      const runId = plans[0].run.id;
+      ctx.schedulerService.markRunStarted(runId, 8888, "ext-fallback-blocker");
+
+      const blocker = ctx.blockerService.reportBlocker({
+        taskId: task.id,
+        reportedByMemberId: ctx.producerMemberId,
+        category: "human_decision",
+        title: "Hold on producer decision",
+        detailMd: "Paused via taskId only",
+      });
+
+      expect(blocker.runId).toBe(runId);
+      expect(ctx.taskService.requireTaskById(task.id).status).toBe("blocked");
+      expect(ctx.taskService.requireTaskById(task.id).activeRunId).toBe(runId);
+      expect(ctx.taskService.requireRunById(runId).status).toBe("waiting_input");
+
+      const resolved = ctx.blockerService.resolveBlocker(
+        blocker.id,
+        ctx.producerMemberId,
+        "Proceed with option A",
+      );
+      expect(resolved.shouldResumeRun).toBe(true);
+      expect(resolved.wakeRunId).toBe(runId);
+      expect(resolved.task.status).toBe("in_progress");
+      expect(ctx.taskService.requireRunById(runId).status).toBe("running");
+    } finally {
+      ctx.db.close();
+    }
+  });
 });

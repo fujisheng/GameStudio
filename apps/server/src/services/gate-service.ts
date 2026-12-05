@@ -232,7 +232,7 @@ export class GateService {
       "INVALID_GATE_INPUT",
     );
 
-    const run = data.runId ? this.taskService.requireRunById(data.runId) : null;
+    let run = data.runId ? this.taskService.requireRunById(data.runId) : null;
     const taskId = data.taskId ?? run?.taskId;
     if (!taskId) {
       throw new ServiceError(
@@ -243,6 +243,12 @@ export class GateService {
     }
 
     const task = this.taskService.requireTaskById(taskId);
+    if (data.runId === undefined && task.activeRunId) {
+      const activeRun = this.taskService.getRunById(task.activeRunId);
+      if (activeRun && !TERMINAL_RUN_STATUSES.has(activeRun.status)) {
+        run = activeRun;
+      }
+    }
     const projectId = data.projectId ?? run?.projectId ?? task.projectId;
 
     ensureRowExists(
@@ -412,7 +418,8 @@ export class GateService {
       }
 
       const task = this.taskService.requireTaskById(gate.taskId);
-      const run = gate.runId ? this.taskService.getRunById(gate.runId) : null;
+      const targetRunId = gate.runId ?? task.activeRunId;
+      const run = targetRunId ? this.taskService.getRunById(targetRunId) : null;
       externalSessionId = run?.externalSessionId ?? null;
 
       this.db
@@ -449,7 +456,7 @@ export class GateService {
             )
             .run(responseComment || gate.title, now, task.id);
 
-          if (gate.runId) {
+          if (targetRunId) {
             this.db
               .prepare(
                 `UPDATE task_runs
@@ -460,9 +467,9 @@ export class GateService {
                      outcome_summary = ?
                  WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
               )
-              .run(now, now, responseComment || gate.title, gate.runId);
-            this.lockService?.releaseLocksForRun(gate.runId, now);
-            runIdToRevoke = gate.runId;
+              .run(now, now, responseComment || gate.title, targetRunId);
+            this.lockService?.releaseLocksForRun(targetRunId, now);
+            runIdToRevoke = targetRunId;
           }
 
           this.appendUnique(
@@ -494,15 +501,15 @@ export class GateService {
             )
             .run(responseComment || gate.title, now, task.id);
 
-          if (gate.runId && run && !TERMINAL_RUN_STATUSES.has(run.status)) {
+          if (targetRunId && run && !TERMINAL_RUN_STATUSES.has(run.status)) {
             this.db
               .prepare(
                 `UPDATE task_runs
                  SET status = 'running', last_activity_at = ?
                  WHERE id = ?`,
               )
-              .run(now, gate.runId);
-            wakeRunId = gate.runId;
+              .run(now, targetRunId);
+            wakeRunId = targetRunId;
           }
         }
       } else if (parsedDecision === "changes_requested") {
@@ -518,7 +525,7 @@ export class GateService {
           )
           .run(responseComment || "Changes requested at gate", now, task.id);
 
-        if (gate.runId) {
+        if (targetRunId) {
           this.db
             .prepare(
               `UPDATE task_runs
@@ -533,10 +540,10 @@ export class GateService {
               now,
               now,
               responseComment || "Changes requested at review gate",
-              gate.runId,
+              targetRunId,
             );
-          this.lockService?.releaseLocksForRun(gate.runId, now);
-          runIdToRevoke = gate.runId;
+          this.lockService?.releaseLocksForRun(targetRunId, now);
+          runIdToRevoke = targetRunId;
         }
 
         feedback = {
@@ -559,7 +566,7 @@ export class GateService {
           )
           .run(rejectionSummary, now, task.id);
 
-        if (gate.runId) {
+        if (targetRunId) {
           this.db
             .prepare(
               `UPDATE task_runs
@@ -570,9 +577,9 @@ export class GateService {
                    outcome_summary = ?
                WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
             )
-            .run(now, now, rejectionSummary, gate.runId);
-          this.lockService?.releaseLocksForRun(gate.runId, now);
-          runIdToRevoke = gate.runId;
+            .run(now, now, rejectionSummary, targetRunId);
+          this.lockService?.releaseLocksForRun(targetRunId, now);
+          runIdToRevoke = targetRunId;
         }
 
         const blockerId = crypto.randomUUID();
@@ -590,7 +597,7 @@ export class GateService {
             blockerId,
             gate.projectId,
             task.id,
-            gate.runId,
+            targetRunId,
             reportedByMemberId,
             task.creatorMemberId,
             `Gate rejected: ${gate.title}`,
