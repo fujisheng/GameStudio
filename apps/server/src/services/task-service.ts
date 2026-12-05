@@ -1,0 +1,1156 @@
+import crypto from "node:crypto";
+import type Database from "better-sqlite3";
+import { z } from "zod";
+import {
+  BlockerCategorySchema,
+  BlockerStatusSchema,
+  RolePermissionsSchema,
+  RunKindSchema,
+  RunStatusSchema,
+  TaskPrioritySchema,
+  TaskSchema,
+  TaskStatusSchema,
+  TaskTypeSchema,
+  WorkspaceModeSchema,
+  assertTaskTransition,
+  canTransitionTask,
+  type Blocker,
+  type BlockerCategory,
+  type RunStatus,
+  type Task,
+  type TaskPriority,
+  type TaskRun,
+  type TaskStatus,
+  type TaskType,
+  type WorkspaceMode,
+} from "@gamestudio/protocol";
+import type { TaskTokenRevocationSet } from "../auth/tokens.js";
+import { DagService, type EpicRollupResult } from "./dag-service.js";
+import {
+  ServiceError,
+  assertFound,
+  ensureRowExists,
+  parseJson,
+  parseWithSchema,
+  stringifyJson,
+} from "./json-helpers.js";
+import { MemberService } from "./member-service.js";
+
+export const TERMINAL_RUN_STATUSES = new Set<RunStatus>([
+  "succeeded",
+  "failed",
+  "cancelled",
+  "lost",
+]);
+
+const CreateTaskInputSchema = TaskSchema.omit({
+  id: true,
+  progressPct: true,
+  statusSummary: true,
+  activeRunId: true,
+  createdAt: true,
+  updatedAt: true,
+}).extend({
+  status: TaskStatusSchema.optional(),
+  dependsOnTaskIds: z.array(z.string().min(1)).default([]),
+});
+
+const CreateSubtaskInputSchema = z.object({
+  title: z.string().min(1),
+  description: z.string().default(""),
+  acceptanceCriteria: z.string().default(""),
+  taskType: TaskTypeSchema.default("code"),
+  priority: TaskPrioritySchema.default("p2"),
+  roleSlug: z.string().min(1).optional(),
+  assigneeMemberId: z.string().min(1).optional(),
+  parentTaskId: z.string().min(1).optional(),
+  dependsOnTaskIds: z.array(z.string().min(1)).default([]),
+  workspaceMode: WorkspaceModeSchema.default("inherit"),
+  epicBranch: z.string().nullable().optional(),
+  requiredLocks: z.array(z.string().min(1)).default([]),
+  requireFinalGate: z.boolean().default(false),
+});
+
+const CompleteTaskInputSchema = z.object({
+  summaryMd: z.string().min(1),
+  artifactIds: z.array(z.string().min(1)).default([]),
+  handoffToChildren: z.boolean().default(false),
+});
+
+export interface CreateTaskInput {
+  projectId: string;
+  parentTaskId?: string | null;
+  title: string;
+  description?: string;
+  acceptanceCriteria?: string;
+  taskType: TaskType;
+  priority?: TaskPriority;
+  assigneeMemberId?: string | null;
+  creatorMemberId: string;
+  reviewerMemberId?: string | null;
+  status?: TaskStatus;
+  workspaceMode?: WorkspaceMode;
+  epicBranch?: string | null;
+  requiredLocks?: string[];
+  requireFinalGate?: boolean;
+  dependsOnTaskIds?: string[];
+}
+
+export interface CreateSubtaskInput {
+  title: string;
+  description?: string;
+  acceptanceCriteria?: string;
+  taskType?: TaskType;
+  priority?: TaskPriority;
+  roleSlug?: string;
+  assigneeMemberId?: string;
+  parentTaskId?: string;
+  dependsOnTaskIds?: string[];
+  workspaceMode?: WorkspaceMode;
+  epicBranch?: string | null;
+  requiredLocks?: string[];
+  requireFinalGate?: boolean;
+}
+
+export interface TransitionTaskMeta {
+  progressPct?: number;
+  statusSummary?: string;
+  activeRunId?: string | null;
+}
+
+export interface CompleteTaskInput {
+  summaryMd: string;
+  artifactIds?: string[];
+  handoffToChildren?: boolean;
+}
+
+export interface CompleteTaskResult {
+  task: Task;
+  run: TaskRun;
+  unblockedTaskIds: string[];
+  epicRollup: EpicRollupResult;
+}
+
+export interface FailTaskResult {
+  task: Task;
+  run: TaskRun;
+  blocker: Blocker;
+}
+
+export interface CancelledRunInfo {
+  runId: string;
+  runnerId: string;
+  taskId: string;
+  pid: number | null;
+}
+
+export interface CancelTaskResult {
+  task: Task;
+  cancelledTaskIds: string[];
+  cancelledRunIds: string[];
+  cancelledRuns: CancelledRunInfo[];
+  epicRollup: EpicRollupResult;
+}
+
+export interface BlockTaskWithBlockerInput {
+  projectId: string;
+  taskId: string;
+  runId: string | null;
+  reportedByMemberId: string;
+  ownerMemberId?: string | null;
+  category: BlockerCategory;
+  title: string;
+  detailMd: string;
+  suggestedOptions?: string[];
+  outcomeSummary?: string;
+  statusSummary?: string;
+}
+
+export interface TaskServiceOptions {
+  dagService?: DagService;
+  memberService?: MemberService;
+  revocationSet?: TaskTokenRevocationSet;
+  onEpicNeedsFinalGate?: (info: {
+    projectId: string;
+    epicTask: Task;
+    childIds: string[];
+  }) => void;
+}
+
+export interface TaskRow {
+  id: string;
+  project_id: string;
+  parent_task_id: string | null;
+  title: string;
+  description: string;
+  acceptance_criteria: string;
+  task_type: string;
+  priority: string;
+  assignee_member_id: string | null;
+  creator_member_id: string;
+  reviewer_member_id: string | null;
+  status: string;
+  workspace_mode: string;
+  epic_branch: string | null;
+  required_locks_json: string;
+  require_final_gate: number;
+  progress_pct: number;
+  status_summary: string;
+  active_run_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface TaskRunRow {
+  id: string;
+  project_id: string;
+  task_id: string;
+  member_id: string;
+  attempt_no: number;
+  run_kind: string;
+  runner_id: string;
+  adapter_type: string;
+  agent_id: string;
+  external_session_id: string | null;
+  pid: number | null;
+  branch_name: string | null;
+  base_commit_sha: string | null;
+  head_commit_sha: string | null;
+  worktree_path: string | null;
+  adapter_state_json: string;
+  synced_skill_hashes_json: string;
+  status: string;
+  started_at: number;
+  last_activity_at: number;
+  ended_at: number | null;
+  outcome_summary: string | null;
+}
+
+export interface BlockerRow {
+  id: string;
+  project_id: string;
+  task_id: string;
+  run_id: string | null;
+  reported_by_member_id: string;
+  owner_member_id: string | null;
+  category: string;
+  title: string;
+  detail_md: string;
+  suggested_options_json: string;
+  status: string;
+  resolution_note: string | null;
+  resolved_by_member_id: string | null;
+  resolved_at: number | null;
+  created_at: number;
+}
+
+export function mapTaskRow(row: TaskRow): Task {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    parentTaskId: row.parent_task_id,
+    title: row.title,
+    description: row.description,
+    acceptanceCriteria: row.acceptance_criteria,
+    taskType: TaskTypeSchema.parse(row.task_type),
+    priority: TaskPrioritySchema.parse(row.priority),
+    assigneeMemberId: row.assignee_member_id,
+    creatorMemberId: row.creator_member_id,
+    reviewerMemberId: row.reviewer_member_id,
+    status: TaskStatusSchema.parse(row.status),
+    workspaceMode: WorkspaceModeSchema.parse(row.workspace_mode),
+    epicBranch: row.epic_branch,
+    requiredLocks: parseJson<string[]>(row.required_locks_json, []),
+    requireFinalGate: row.require_final_gate === 1,
+    progressPct: row.progress_pct,
+    statusSummary: row.status_summary,
+    activeRunId: row.active_run_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function mapTaskRunRow(row: TaskRunRow): TaskRun {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    taskId: row.task_id,
+    memberId: row.member_id,
+    attemptNo: row.attempt_no,
+    runKind: RunKindSchema.parse(row.run_kind),
+    runnerId: row.runner_id,
+    adapterType: row.adapter_type,
+    agentId: row.agent_id,
+    externalSessionId: row.external_session_id,
+    pid: row.pid,
+    branchName: row.branch_name,
+    baseCommitSha: row.base_commit_sha,
+    headCommitSha: row.head_commit_sha,
+    worktreePath: row.worktree_path,
+    adapterState: parseJson<Record<string, unknown>>(row.adapter_state_json, {}),
+    syncedSkillHashes: parseJson<Record<string, string>>(
+      row.synced_skill_hashes_json,
+      {},
+    ),
+    status: RunStatusSchema.parse(row.status),
+    startedAt: row.started_at,
+    lastActivityAt: row.last_activity_at,
+    endedAt: row.ended_at,
+    outcomeSummary: row.outcome_summary,
+  };
+}
+
+export function mapBlockerRow(row: BlockerRow): Blocker {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    taskId: row.task_id,
+    runId: row.run_id,
+    reportedByMemberId: row.reported_by_member_id,
+    ownerMemberId: row.owner_member_id,
+    category: BlockerCategorySchema.parse(row.category),
+    title: row.title,
+    detailMd: row.detail_md,
+    suggestedOptions: parseJson<string[]>(row.suggested_options_json, []),
+    status: BlockerStatusSchema.parse(row.status),
+    resolutionNote: row.resolution_note,
+    resolvedByMemberId: row.resolved_by_member_id,
+    resolvedAt: row.resolved_at,
+    createdAt: row.created_at,
+  };
+}
+
+function assertTransitionOrConflict(from: TaskStatus, to: TaskStatus): void {
+  try {
+    assertTaskTransition(from, to);
+  } catch (err) {
+    throw new ServiceError(
+      err instanceof Error ? err.message : `Illegal task transition: ${from} -> ${to}`,
+      409,
+      "ILLEGAL_TASK_TRANSITION",
+    );
+  }
+}
+
+/** 任务生命周期、子任务拆解、显式完结/失败、级联取消与 Epic 汇总联动服务 */
+export class TaskService {
+  private readonly dagService: DagService;
+  private readonly memberService: MemberService;
+  private readonly revocationSet?: TaskTokenRevocationSet;
+  private readonly onEpicNeedsFinalGate?: TaskServiceOptions["onEpicNeedsFinalGate"];
+
+  constructor(
+    private readonly db: Database.Database,
+    options: TaskServiceOptions = {},
+  ) {
+    this.dagService = options.dagService ?? new DagService(db);
+    this.memberService = options.memberService ?? new MemberService(db);
+    this.revocationSet = options.revocationSet;
+    this.onEpicNeedsFinalGate = options.onEpicNeedsFinalGate;
+  }
+
+  createTask(input: CreateTaskInput): Task {
+    const data = parseWithSchema(
+      CreateTaskInputSchema,
+      input,
+      "INVALID_TASK_INPUT",
+    );
+
+    ensureRowExists(
+      this.db,
+      "projects",
+      data.projectId,
+      `Project '${data.projectId}' not found`,
+      "PROJECT_NOT_FOUND",
+    );
+    ensureRowExists(
+      this.db,
+      "members",
+      data.creatorMemberId,
+      `Member '${data.creatorMemberId}' not found`,
+      "MEMBER_NOT_FOUND",
+    );
+    if (data.assigneeMemberId) {
+      ensureRowExists(
+        this.db,
+        "members",
+        data.assigneeMemberId,
+        `Member '${data.assigneeMemberId}' not found`,
+        "MEMBER_NOT_FOUND",
+      );
+    }
+    if (data.reviewerMemberId) {
+      ensureRowExists(
+        this.db,
+        "members",
+        data.reviewerMemberId,
+        `Member '${data.reviewerMemberId}' not found`,
+        "MEMBER_NOT_FOUND",
+      );
+    }
+    if (data.parentTaskId) {
+      const parent = this.requireTaskById(data.parentTaskId);
+      if (parent.projectId !== data.projectId) {
+        throw new ServiceError(
+          `Parent task '${data.parentTaskId}' belongs to a different project`,
+          400,
+          "CROSS_PROJECT_PARENT",
+        );
+      }
+    }
+
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    const initialStatus: TaskStatus =
+      data.status ?? (data.dependsOnTaskIds.length > 0 ? "backlog" : "ready");
+
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO tasks (
+             id, project_id, parent_task_id, title, description, acceptance_criteria,
+             task_type, priority, assignee_member_id, creator_member_id, reviewer_member_id,
+             status, workspace_mode, epic_branch, required_locks_json, require_final_gate,
+             progress_pct, status_summary, active_run_id, created_at, updated_at
+           )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', NULL, ?, ?)`,
+        )
+        .run(
+          id,
+          data.projectId,
+          data.parentTaskId,
+          data.title,
+          data.description,
+          data.acceptanceCriteria,
+          data.taskType,
+          data.priority,
+          data.assigneeMemberId,
+          data.creatorMemberId,
+          data.reviewerMemberId,
+          initialStatus,
+          data.workspaceMode,
+          data.epicBranch,
+          stringifyJson(data.requiredLocks),
+          data.requireFinalGate ? 1 : 0,
+          now,
+          now,
+        );
+
+      for (const depId of data.dependsOnTaskIds) {
+        this.dagService.addDependency(data.projectId, id, depId);
+      }
+
+      if (data.dependsOnTaskIds.length > 0) {
+        const depsSatisfied = this.dagService.areDependenciesSatisfied(id);
+        if (data.status === undefined && depsSatisfied) {
+          assertTransitionOrConflict("backlog", "ready");
+          this.db
+            .prepare("UPDATE tasks SET status = 'ready', updated_at = ? WHERE id = ?")
+            .run(Date.now(), id);
+        } else if (data.status === "ready" && !depsSatisfied) {
+          throw new ServiceError(
+            "Cannot create task in 'ready' status with unsatisfied dependencies",
+            400,
+            "UNSATISFIED_DEPENDENCIES",
+          );
+        }
+      }
+    })();
+
+    return this.requireTaskById(id);
+  }
+
+  createSubtask(creatorRun: TaskRun | string, input: CreateSubtaskInput): Task {
+    const runId = typeof creatorRun === "string" ? creatorRun : creatorRun.id;
+    const run = this.requireRunById(runId);
+
+    if (!this.canMemberCreateTask(run.projectId, run.memberId)) {
+      throw new ServiceError(
+        `Member '${run.memberId}' does not have permission to create subtasks`,
+        403,
+        "FORBIDDEN_CREATE_TASK",
+      );
+    }
+
+    const data = parseWithSchema(
+      CreateSubtaskInputSchema,
+      input,
+      "INVALID_SUBTASK_INPUT",
+    );
+
+    const parentTaskId = data.parentTaskId ?? run.taskId;
+    const parentTask = this.requireTaskById(parentTaskId);
+    if (parentTask.projectId !== run.projectId) {
+      throw new ServiceError(
+        `Parent task '${parentTaskId}' belongs to a different project`,
+        403,
+        "CROSS_PROJECT_FORBIDDEN",
+      );
+    }
+
+    let assigneeMemberId: string | null = data.assigneeMemberId ?? null;
+    if (!assigneeMemberId && data.roleSlug) {
+      assigneeMemberId = this.resolveProjectAssigneeByRole(
+        run.projectId,
+        data.roleSlug,
+      );
+    }
+
+    const epicBranch =
+      data.epicBranch !== undefined ? data.epicBranch : parentTask.epicBranch;
+
+    return this.createTask({
+      projectId: run.projectId,
+      parentTaskId,
+      title: data.title,
+      description: data.description,
+      acceptanceCriteria: data.acceptanceCriteria,
+      taskType: data.taskType,
+      priority: data.priority,
+      assigneeMemberId,
+      creatorMemberId: run.memberId,
+      workspaceMode: data.workspaceMode,
+      epicBranch,
+      requiredLocks: data.requiredLocks,
+      requireFinalGate: data.requireFinalGate,
+      dependsOnTaskIds: data.dependsOnTaskIds,
+    });
+  }
+
+  transitionStatus(
+    taskId: string,
+    toStatus: TaskStatus,
+    meta: TransitionTaskMeta = {},
+  ): Task {
+    const parsedStatus = parseWithSchema(
+      TaskStatusSchema,
+      toStatus,
+      "INVALID_TASK_STATUS",
+    );
+    const existing = this.requireTaskById(taskId);
+    assertTransitionOrConflict(existing.status, parsedStatus);
+
+    if (
+      meta.progressPct !== undefined &&
+      (!Number.isInteger(meta.progressPct) ||
+        meta.progressPct < 0 ||
+        meta.progressPct > 100)
+    ) {
+      throw new ServiceError(
+        "progressPct must be an integer between 0 and 100",
+        400,
+        "INVALID_PROGRESS_PCT",
+      );
+    }
+
+    const nextProgress =
+      meta.progressPct !== undefined
+        ? meta.progressPct
+        : parsedStatus === "done"
+          ? 100
+          : existing.progressPct;
+    const nextSummary = meta.statusSummary ?? existing.statusSummary;
+    const nextActiveRunId =
+      meta.activeRunId !== undefined ? meta.activeRunId : existing.activeRunId;
+
+    this.db
+      .prepare(
+        `UPDATE tasks
+         SET status = ?, progress_pct = ?, status_summary = ?, active_run_id = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        parsedStatus,
+        nextProgress,
+        nextSummary,
+        nextActiveRunId,
+        Date.now(),
+        taskId,
+      );
+
+    return this.requireTaskById(taskId);
+  }
+
+  updateProgress(
+    runId: string,
+    progressPct: number,
+    summary: string,
+    phase?: string,
+  ): Task {
+    if (!Number.isInteger(progressPct) || progressPct < 0 || progressPct > 100) {
+      throw new ServiceError(
+        "progressPct must be an integer between 0 and 100",
+        400,
+        "INVALID_PROGRESS_PCT",
+      );
+    }
+
+    const run = this.requireRunById(runId);
+    const now = Date.now();
+    const formattedSummary = phase ? `[${phase}] ${summary}` : summary;
+
+    this.db.transaction(() => {
+      this.db
+        .prepare("UPDATE task_runs SET last_activity_at = ? WHERE id = ?")
+        .run(now, runId);
+      this.db
+        .prepare(
+          "UPDATE tasks SET progress_pct = ?, status_summary = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(progressPct, formattedSummary, now, run.taskId);
+    })();
+
+    return this.requireTaskById(run.taskId);
+  }
+
+  completeTask(runId: string, input: CompleteTaskInput): CompleteTaskResult {
+    const data = parseWithSchema(
+      CompleteTaskInputSchema,
+      input,
+      "INVALID_COMPLETE_TASK_INPUT",
+    );
+
+    const run = this.requireRunById(runId);
+    if (TERMINAL_RUN_STATUSES.has(run.status)) {
+      throw new ServiceError(
+        `Run '${runId}' is already in terminal status '${run.status}'`,
+        409,
+        "RUN_ALREADY_TERMINAL",
+      );
+    }
+
+    const task = this.requireTaskById(run.taskId);
+
+    if (data.artifactIds.length > 0) {
+      this.verifyArtifactsBelongToProject(data.artifactIds, run.projectId);
+    }
+
+    if (data.handoffToChildren) {
+      if (task.status !== "in_progress") {
+        throw new ServiceError(
+          `Cannot handoff task '${task.id}' to children from status '${task.status}'`,
+          409,
+          "ILLEGAL_TASK_TRANSITION",
+        );
+      }
+    } else {
+      assertTransitionOrConflict(task.status, "done");
+    }
+
+    const gateSignals: Array<{
+      projectId: string;
+      epicTask: Task;
+      childIds: string[];
+    }> = [];
+    const unblockedTaskIds: string[] = [];
+    let epicRollup: EpicRollupResult = { action: "none", childIds: [] };
+
+    this.db.transaction(() => {
+      const now = Date.now();
+      this.db
+        .prepare(
+          `UPDATE task_runs
+           SET status = 'succeeded', pid = NULL, ended_at = ?, last_activity_at = ?, outcome_summary = ?
+           WHERE id = ?`,
+        )
+        .run(now, now, data.summaryMd, runId);
+
+      if (data.handoffToChildren) {
+        this.db
+          .prepare(
+            `UPDATE tasks
+             SET active_run_id = NULL, status_summary = ?, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(data.summaryMd, now, task.id);
+
+        epicRollup = this.processRollupChain(
+          task.id,
+          run.projectId,
+          unblockedTaskIds,
+          gateSignals,
+        );
+      } else {
+        this.db
+          .prepare(
+            `UPDATE tasks
+             SET status = 'done', progress_pct = 100, status_summary = ?, active_run_id = NULL, updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(data.summaryMd, now, task.id);
+
+        this.appendUnique(
+          unblockedTaskIds,
+          this.dagService.evaluateReadyTasks(run.projectId),
+        );
+
+        if (task.parentTaskId) {
+          epicRollup = this.processRollupChain(
+            task.parentTaskId,
+            run.projectId,
+            unblockedTaskIds,
+            gateSignals,
+          );
+        }
+      }
+    })();
+
+    this.revocationSet?.revoke(runId);
+
+    for (const signal of gateSignals) {
+      this.onEpicNeedsFinalGate?.(signal);
+    }
+
+    return {
+      task: this.requireTaskById(task.id),
+      run: this.requireRunById(runId),
+      unblockedTaskIds,
+      epicRollup,
+    };
+  }
+
+  failTask(runId: string, reasonCode: string, detailMd: string): FailTaskResult {
+    const run = this.requireRunById(runId);
+    if (TERMINAL_RUN_STATUSES.has(run.status)) {
+      throw new ServiceError(
+        `Run '${runId}' is already in terminal status '${run.status}'`,
+        409,
+        "RUN_ALREADY_TERMINAL",
+      );
+    }
+
+    const task = this.requireTaskById(run.taskId);
+    const title = reasonCode.trim() || "Task execution failed";
+
+    const blocker = this.blockTaskWithBlocker({
+      projectId: run.projectId,
+      taskId: task.id,
+      runId,
+      reportedByMemberId: run.memberId,
+      ownerMemberId: task.creatorMemberId,
+      category: "tool_or_env_error",
+      title,
+      detailMd,
+      outcomeSummary: detailMd,
+      statusSummary: title,
+    });
+
+    return {
+      task: this.requireTaskById(task.id),
+      run: this.requireRunById(runId),
+      blocker,
+    };
+  }
+
+  /** 将指定 Run（若有）标为 failed、任务流转至 blocked 并生成类型化卡点（供 failTask / exit / git 冲突复用） */
+  blockTaskWithBlocker(input: BlockTaskWithBlockerInput): Blocker {
+    const blockerId = crypto.randomUUID();
+    const now = Date.now();
+
+    this.db.transaction(() => {
+      const task = this.requireTaskById(input.taskId);
+
+      if (task.status !== "blocked") {
+        if (canTransitionTask(task.status, "blocked")) {
+          assertTransitionOrConflict(task.status, "blocked");
+        } else if (canTransitionTask(task.status, "ready")) {
+          // 例如 changes_requested 在同步/启动阶段失败时先经合法路径归位后再阻断
+          assertTransitionOrConflict(task.status, "ready");
+          assertTransitionOrConflict("ready", "blocked");
+        } else {
+          assertTransitionOrConflict(task.status, "blocked");
+        }
+      }
+
+      if (input.runId) {
+        this.db
+          .prepare(
+            `UPDATE task_runs
+             SET status = 'failed', pid = NULL, ended_at = ?, last_activity_at = ?, outcome_summary = ?
+             WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
+          )
+          .run(now, now, input.outcomeSummary ?? input.detailMd, input.runId);
+      }
+
+      this.db
+        .prepare(
+          `UPDATE tasks
+           SET status = 'blocked', active_run_id = NULL, status_summary = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(input.statusSummary ?? input.title, now, input.taskId);
+
+      this.db
+        .prepare(
+          `INSERT INTO blockers (
+             id, project_id, task_id, run_id, reported_by_member_id, owner_member_id,
+             category, title, detail_md, suggested_options_json, status, created_at
+           )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+        )
+        .run(
+          blockerId,
+          input.projectId,
+          input.taskId,
+          input.runId,
+          input.reportedByMemberId,
+          input.ownerMemberId ?? null,
+          input.category,
+          input.title,
+          input.detailMd,
+          stringifyJson(input.suggestedOptions ?? []),
+          now,
+        );
+    })();
+
+    if (input.runId) {
+      this.revocationSet?.revoke(input.runId);
+    }
+
+    const row = this.db
+      .prepare("SELECT * FROM blockers WHERE id = ? LIMIT 1")
+      .get(blockerId) as BlockerRow | undefined;
+    return mapBlockerRow(
+      assertFound(row, "Blocker missing after creation", "INTERNAL_ERROR"),
+    );
+  }
+
+  cancelTask(taskId: string): CancelTaskResult {
+    const root = this.requireTaskById(taskId);
+    assertTransitionOrConflict(root.status, "cancelled");
+
+    const cancelledTaskIds: string[] = [];
+    const cancelledRuns: CancelledRunInfo[] = [];
+    const gateSignals: Array<{
+      projectId: string;
+      epicTask: Task;
+      childIds: string[];
+    }> = [];
+    const unblockedTaskIds: string[] = [];
+    let epicRollup: EpicRollupResult = { action: "none", childIds: [] };
+
+    this.db.transaction(() => {
+      const subtreeIds = this.collectSubtreeTaskIds(taskId);
+      const now = Date.now();
+
+      const updateTaskStmt = this.db.prepare(
+        "UPDATE tasks SET status = 'cancelled', active_run_id = NULL, updated_at = ? WHERE id = ?",
+      );
+
+      for (const id of subtreeIds) {
+        const current = this.requireTaskById(id);
+        if (current.status === "done" || current.status === "cancelled") {
+          continue;
+        }
+        assertTransitionOrConflict(current.status, "cancelled");
+        updateTaskStmt.run(now, id);
+        cancelledTaskIds.push(id);
+      }
+
+      if (subtreeIds.length > 0) {
+        const placeholders = subtreeIds.map(() => "?").join(", ");
+        const activeRunRows = this.db
+          .prepare(
+            `SELECT id, runner_id, task_id, pid
+             FROM task_runs
+             WHERE task_id IN (${placeholders})
+               AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
+          )
+          .all(...subtreeIds) as Array<{
+          id: string;
+          runner_id: string;
+          task_id: string;
+          pid: number | null;
+        }>;
+
+        const cancelRunStmt = this.db.prepare(
+          `UPDATE task_runs
+           SET status = 'cancelled', pid = NULL, ended_at = ?, last_activity_at = ?, outcome_summary = 'Task cancelled'
+           WHERE id = ?`,
+        );
+
+        for (const runRow of activeRunRows) {
+          cancelRunStmt.run(now, now, runRow.id);
+          cancelledRuns.push({
+            runId: runRow.id,
+            runnerId: runRow.runner_id,
+            taskId: runRow.task_id,
+            pid: runRow.pid,
+          });
+        }
+      }
+
+      if (root.parentTaskId) {
+        epicRollup = this.processRollupChain(
+          root.parentTaskId,
+          root.projectId,
+          unblockedTaskIds,
+          gateSignals,
+        );
+      }
+    })();
+
+    for (const cancelled of cancelledRuns) {
+      this.revocationSet?.revoke(cancelled.runId);
+    }
+
+    for (const signal of gateSignals) {
+      this.onEpicNeedsFinalGate?.(signal);
+    }
+
+    return {
+      task: this.requireTaskById(taskId),
+      cancelledTaskIds,
+      cancelledRunIds: cancelledRuns.map((r) => r.runId),
+      cancelledRuns,
+      epicRollup,
+    };
+  }
+
+  getTaskById(taskId: string): Task | null {
+    const row = this.db
+      .prepare("SELECT * FROM tasks WHERE id = ? LIMIT 1")
+      .get(taskId) as TaskRow | undefined;
+    return row ? mapTaskRow(row) : null;
+  }
+
+  requireTaskById(taskId: string): Task {
+    const row = this.db
+      .prepare("SELECT * FROM tasks WHERE id = ? LIMIT 1")
+      .get(taskId) as TaskRow | undefined;
+    return mapTaskRow(
+      assertFound(row, `Task '${taskId}' not found`, "TASK_NOT_FOUND"),
+    );
+  }
+
+  getRunById(runId: string): TaskRun | null {
+    const row = this.db
+      .prepare("SELECT * FROM task_runs WHERE id = ? LIMIT 1")
+      .get(runId) as TaskRunRow | undefined;
+    return row ? mapTaskRunRow(row) : null;
+  }
+
+  requireRunById(runId: string): TaskRun {
+    const row = this.db
+      .prepare("SELECT * FROM task_runs WHERE id = ? LIMIT 1")
+      .get(runId) as TaskRunRow | undefined;
+    return mapTaskRunRow(
+      assertFound(row, `Task run '${runId}' not found`, "RUN_NOT_FOUND"),
+    );
+  }
+
+  listTasks(
+    projectId: string,
+    filter: { status?: TaskStatus; parentTaskId?: string | null } = {},
+  ): Task[] {
+    const conditions = ["project_id = ?"];
+    const params: unknown[] = [projectId];
+
+    if (filter.status !== undefined) {
+      conditions.push("status = ?");
+      params.push(filter.status);
+    }
+    if (filter.parentTaskId === null) {
+      conditions.push("parent_task_id IS NULL");
+    } else if (filter.parentTaskId !== undefined) {
+      conditions.push("parent_task_id = ?");
+      params.push(filter.parentTaskId);
+    }
+
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM tasks WHERE ${conditions.join(" AND ")} ORDER BY created_at ASC, id ASC`,
+      )
+      .all(...params) as TaskRow[];
+    return rows.map(mapTaskRow);
+  }
+
+  listSubtasks(parentTaskId: string, status?: TaskStatus): Task[] {
+    if (status) {
+      const rows = this.db
+        .prepare(
+          "SELECT * FROM tasks WHERE parent_task_id = ? AND status = ? ORDER BY created_at ASC, id ASC",
+        )
+        .all(parentTaskId, status) as TaskRow[];
+      return rows.map(mapTaskRow);
+    }
+
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM tasks WHERE parent_task_id = ? ORDER BY created_at ASC, id ASC",
+      )
+      .all(parentTaskId) as TaskRow[];
+    return rows.map(mapTaskRow);
+  }
+
+  private processRollupChain(
+    targetParentId: string,
+    projectId: string,
+    unblockedTaskIds: string[],
+    gateSignals: Array<{ projectId: string; epicTask: Task; childIds: string[] }>,
+  ): EpicRollupResult {
+    const immediate = this.dagService.checkEpicRollup(targetParentId);
+
+    if (immediate.action === "create_final_gate") {
+      const epicTask = this.requireTaskById(targetParentId);
+      gateSignals.push({
+        projectId,
+        epicTask,
+        childIds: immediate.childIds,
+      });
+      return immediate;
+    }
+
+    if (immediate.action === "auto_done") {
+      this.appendUnique(
+        unblockedTaskIds,
+        this.dagService.evaluateReadyTasks(projectId),
+      );
+      const parentTask = this.requireTaskById(targetParentId);
+      if (parentTask.parentTaskId) {
+        this.processRollupChain(
+          parentTask.parentTaskId,
+          projectId,
+          unblockedTaskIds,
+          gateSignals,
+        );
+      }
+    }
+
+    return immediate;
+  }
+
+  private appendUnique(target: string[], additions: string[]): void {
+    const seen = new Set(target);
+    for (const id of additions) {
+      if (!seen.has(id)) {
+        seen.add(id);
+        target.push(id);
+      }
+    }
+  }
+
+  private collectSubtreeTaskIds(rootTaskId: string): string[] {
+    const result: string[] = [];
+    const queue: string[] = [rootTaskId];
+    const visited = new Set<string>();
+    const childStmt = this.db.prepare(
+      "SELECT id FROM tasks WHERE parent_task_id = ? ORDER BY created_at ASC, id ASC",
+    );
+
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (visited.has(current)) {
+        continue;
+      }
+      visited.add(current);
+      result.push(current);
+
+      const children = childStmt.all(current) as Array<{ id: string }>;
+      for (const child of children) {
+        if (!visited.has(child.id)) {
+          queue.push(child.id);
+        }
+      }
+    }
+
+    return result;
+  }
+
+  private canMemberCreateTask(projectId: string, memberId: string): boolean {
+    const pm = this.db
+      .prepare(
+        "SELECT 1 FROM project_members WHERE project_id = ? AND member_id = ? LIMIT 1",
+      )
+      .get(projectId, memberId);
+
+    if (pm) {
+      const effective = this.memberService.resolveEffectiveMemberConfig(
+        projectId,
+        memberId,
+      );
+      return effective.enabled && effective.permissions.canCreateTask;
+    }
+
+    const row = this.db
+      .prepare(
+        `SELECT m.is_active, rp.permissions_json
+         FROM members m
+         INNER JOIN role_profiles rp ON rp.id = m.role_profile_id
+         WHERE m.id = ? LIMIT 1`,
+      )
+      .get(memberId) as
+      | { is_active: number; permissions_json: string }
+      | undefined;
+
+    const found = assertFound(
+      row,
+      `Member '${memberId}' not found`,
+      "MEMBER_NOT_FOUND",
+    );
+    if (found.is_active !== 1) {
+      return false;
+    }
+    const permissions = RolePermissionsSchema.parse(
+      parseJson<Record<string, unknown>>(found.permissions_json, {}),
+    );
+    return permissions.canCreateTask;
+  }
+
+  private resolveProjectAssigneeByRole(
+    projectId: string,
+    roleSlug: string,
+  ): string | null {
+    const role = this.memberService.getRoleProfileBySlug(roleSlug);
+    if (!role) {
+      throw new ServiceError(
+        `Role profile '${roleSlug}' not found`,
+        404,
+        "ROLE_PROFILE_NOT_FOUND",
+      );
+    }
+
+    const row = this.db
+      .prepare(
+        `SELECT m.id
+         FROM project_members pm
+         INNER JOIN members m ON m.id = pm.member_id
+         INNER JOIN role_profiles rp ON rp.id = COALESCE(pm.role_override_id, m.role_profile_id)
+         WHERE pm.project_id = ?
+           AND pm.enabled = 1
+           AND m.is_active = 1
+           AND rp.slug = ?
+         ORDER BY (m.kind = 'agent') DESC, m.id ASC
+         LIMIT 1`,
+      )
+      .get(projectId, roleSlug) as { id: string } | undefined;
+
+    return row?.id ?? null;
+  }
+
+  private verifyArtifactsBelongToProject(
+    artifactIds: string[],
+    projectId: string,
+  ): void {
+    const stmt = this.db.prepare(
+      "SELECT id, project_id FROM artifacts WHERE id = ? LIMIT 1",
+    );
+    for (const artifactId of artifactIds) {
+      const row = stmt.get(artifactId) as
+        | { id: string; project_id: string }
+        | undefined;
+      const found = assertFound(
+        row,
+        `Artifact '${artifactId}' not found`,
+        "ARTIFACT_NOT_FOUND",
+      );
+      if (found.project_id !== projectId) {
+        throw new ServiceError(
+          `Artifact '${artifactId}' belongs to a different project`,
+          403,
+          "CROSS_PROJECT_FORBIDDEN",
+        );
+      }
+    }
+  }
+}

@@ -1,0 +1,778 @@
+import crypto from "node:crypto";
+import type Database from "better-sqlite3";
+import {
+  assertTaskTransition,
+  type ProjectWorkspaceMode,
+  type ServerToRunnerMessage,
+  type Task,
+  type TaskPriority,
+  type TaskRun,
+  type WorkspaceMode,
+} from "@gamestudio/protocol";
+import { signTaskToken, type TaskTokenRevocationSet } from "../auth/tokens.js";
+import type { ServerConfig } from "../config.js";
+import { DagService } from "./dag-service.js";
+import { ServiceError, assertFound, parseJson, stringifyJson } from "./json-helpers.js";
+import { MemberService, type EffectiveMemberConfig } from "./member-service.js";
+import { ProjectService } from "./project-service.js";
+import { RunnerService } from "./runner-service.js";
+import { SkillService } from "./skill-service.js";
+import {
+  TERMINAL_RUN_STATUSES,
+  TaskService,
+  mapTaskRunRow,
+  type TaskRow,
+  type TaskRunRow,
+  mapTaskRow,
+} from "./task-service.js";
+
+export interface SelectedRunner {
+  runnerId: string;
+  localPath: string;
+}
+
+export interface GitSyncOutcome {
+  ok: boolean;
+  headCommitSha?: string;
+  conflictingFiles?: string[];
+  error?: string;
+}
+
+export interface StaticLockAcquireInput {
+  runnerId: string;
+  projectId: string;
+  taskId: string;
+  runId: string;
+  requiredLocks: string[];
+  projectPriority: number;
+  taskPriority: TaskPriority;
+}
+
+export type RunStartMessage = Extract<ServerToRunnerMessage, { type: "run.start" }>;
+
+export interface DispatchedRunPlan {
+  runnerId: string;
+  run: TaskRun;
+  task: Task;
+  projectPriority: number;
+  requiredLocks: string[];
+  startMessage: RunStartMessage;
+}
+
+export interface SchedulerServiceOptions {
+  taskService?: TaskService;
+  dagService?: DagService;
+  projectService?: ProjectService;
+  runnerService?: RunnerService;
+  skillService?: SkillService;
+  memberService?: MemberService;
+  revocationSet?: TaskTokenRevocationSet;
+  config?: Pick<ServerConfig, "tokenSecret" | "taskTokenTtlSec">;
+  acquireStaticLocks?: (input: StaticLockAcquireInput) => boolean;
+}
+
+interface CandidateRunnerRow {
+  id: string;
+  installed_agents_json: string;
+  capabilities_json: string;
+  max_concurrent_runs: number;
+  local_path: string;
+  is_primary: number;
+  active_runs: number;
+}
+
+interface ReadyTaskCandidateRow extends TaskRow {
+  project_priority: number;
+  project_workspace_mode: ProjectWorkspaceMode;
+  project_name: string;
+}
+
+function resolveWorkspaceMode(
+  taskMode: WorkspaceMode,
+  roleMode: WorkspaceMode,
+  projectMode: ProjectWorkspaceMode,
+): ProjectWorkspaceMode {
+  if (taskMode !== "inherit") {
+    return taskMode;
+  }
+  if (roleMode !== "inherit") {
+    return roleMode;
+  }
+  return projectMode;
+}
+
+function slugifyBranchSegment(value: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "task";
+}
+
+function buildTaskBriefMd(
+  task: Task,
+  projectName: string,
+  parentTitle: string | null,
+): string {
+  const lines = [
+    `# ${task.title}`,
+    "",
+    `- Project: ${projectName} (${task.projectId})`,
+    `- Task ID: ${task.id}`,
+    `- Type: ${task.taskType} | Priority: ${task.priority}`,
+  ];
+  if (parentTitle) {
+    lines.push(`- Parent Task: ${parentTitle} (${task.parentTaskId})`);
+  }
+  if (task.description.trim()) {
+    lines.push("", "## Description", "", task.description.trim());
+  }
+  if (task.acceptanceCriteria.trim()) {
+    lines.push("", "## Acceptance Criteria", "", task.acceptanceCriteria.trim());
+  }
+  return lines.join("\n");
+}
+
+/** 同机亲和 + 项目优先级调度选路、Run 启动、Git 同步结果处理与退出安全网服务 */
+export class SchedulerService {
+  private readonly dagService: DagService;
+  private readonly taskService: TaskService;
+  private readonly projectService: ProjectService;
+  private readonly runnerService: RunnerService;
+  private readonly skillService: SkillService;
+  private readonly memberService: MemberService;
+  private readonly tokenSecret: string;
+  private readonly taskTokenTtlSec: number;
+  private readonly acquireStaticLocks?: SchedulerServiceOptions["acquireStaticLocks"];
+
+  constructor(
+    private readonly db: Database.Database,
+    options: SchedulerServiceOptions = {},
+  ) {
+    this.dagService = options.dagService ?? new DagService(db);
+    this.memberService = options.memberService ?? new MemberService(db);
+    this.taskService =
+      options.taskService ??
+      new TaskService(db, {
+        dagService: this.dagService,
+        memberService: this.memberService,
+        revocationSet: options.revocationSet,
+      });
+    this.projectService = options.projectService ?? new ProjectService(db);
+    this.runnerService = options.runnerService ?? new RunnerService(db);
+    this.skillService = options.skillService ?? new SkillService(db);
+    this.tokenSecret =
+      options.config?.tokenSecret ?? crypto.randomBytes(32).toString("hex");
+    this.taskTokenTtlSec = options.config?.taskTokenTtlSec ?? 12 * 3600;
+    this.acquireStaticLocks = options.acquireStaticLocks;
+  }
+
+  /**
+   * 为就绪任务选择最合适 Runner：
+   * 1. preferredRunnerId / runner_override_id 强固定校验
+   * 2. 在线 + 已绑定启用本项目 + 安装目标 CLI + 满足全部 capabilities + 剩余并发槽位 > 0
+   * 3. 同机亲和加分（命中上游依赖最后 Run 所在 Runner 优先）
+   * 4. is_primary 与剩余并发余量降序
+   */
+  selectRunnerForTask(taskId: string): SelectedRunner | null {
+    const task = this.taskService.requireTaskById(taskId);
+    const project = this.projectService.getProjectById(task.projectId);
+    if (!project || project.status !== "active") {
+      return null;
+    }
+
+    if (!task.assigneeMemberId) {
+      return null;
+    }
+
+    const effective = this.tryResolveMemberConfig(
+      task.projectId,
+      task.assigneeMemberId,
+    );
+    if (!effective || !effective.enabled || effective.kind === "human") {
+      return null;
+    }
+
+    const localityHits = this.computeUpstreamLocalityHits(task.id);
+    return this.selectBestRunnerCandidate(
+      task.projectId,
+      effective,
+      localityHits,
+    );
+  }
+
+  /** 按项目优先级 DESC、任务优先级 ASC、创建时间 ASC 批量出队派发就绪任务 */
+  dispatchReadyTasks(): DispatchedRunPlan[] {
+    const candidates = this.db
+      .prepare(
+        `SELECT t.*, p.priority AS project_priority,
+                p.default_workspace_mode AS project_workspace_mode,
+                p.name AS project_name
+         FROM tasks t
+         INNER JOIN projects p ON p.id = t.project_id
+         WHERE p.status = 'active'
+           AND t.status IN ('ready', 'queued', 'changes_requested')
+           AND t.active_run_id IS NULL
+           AND t.assignee_member_id IS NOT NULL
+         ORDER BY
+           p.priority DESC,
+           CASE t.priority
+             WHEN 'p0' THEN 0
+             WHEN 'p1' THEN 1
+             WHEN 'p2' THEN 2
+             ELSE 3
+           END ASC,
+           t.created_at ASC,
+           t.id ASC`,
+      )
+      .all() as ReadyTaskCandidateRow[];
+
+    const plans: DispatchedRunPlan[] = [];
+
+    for (const candidateRow of candidates) {
+      const task = mapTaskRow(candidateRow);
+      if (!this.dagService.areDependenciesSatisfied(task.id)) {
+        continue;
+      }
+
+      const selected = this.selectRunnerForTask(task.id);
+      if (!selected) {
+        continue;
+      }
+
+      const plan = this.tryCreateRunPlan(
+        task,
+        selected,
+        candidateRow.project_priority,
+        candidateRow.project_workspace_mode,
+        candidateRow.project_name,
+      );
+      if (plan) {
+        plans.push(plan);
+      }
+    }
+
+    return plans;
+  }
+
+  markRunStarted(
+    runId: string,
+    pid: number | null,
+    externalSessionId?: string,
+  ): void {
+    const run = this.taskService.requireRunById(runId);
+    if (TERMINAL_RUN_STATUSES.has(run.status)) {
+      throw new ServiceError(
+        `Run '${runId}' is already in terminal status '${run.status}'`,
+        409,
+        "RUN_ALREADY_TERMINAL",
+      );
+    }
+
+    const now = Date.now();
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE task_runs
+           SET status = 'running',
+               pid = ?,
+               external_session_id = COALESCE(?, external_session_id),
+               last_activity_at = ?
+           WHERE id = ?`,
+        )
+        .run(pid, externalSessionId ?? null, now, runId);
+
+      const task = this.taskService.requireTaskById(run.taskId);
+      if (
+        task.status === "ready" ||
+        task.status === "queued" ||
+        task.status === "changes_requested"
+      ) {
+        assertTaskTransition(task.status, "in_progress");
+        this.db
+          .prepare(
+            "UPDATE tasks SET status = 'in_progress', active_run_id = ?, updated_at = ? WHERE id = ?",
+          )
+          .run(runId, now, task.id);
+      } else if (task.status === "in_progress" && task.activeRunId === null) {
+        this.db
+          .prepare(
+            "UPDATE tasks SET active_run_id = ?, updated_at = ? WHERE id = ?",
+          )
+          .run(runId, now, task.id);
+      }
+    })();
+  }
+
+  recordGitSyncOutcome(taskId: string, outcome: GitSyncOutcome): void {
+    const task = this.taskService.requireTaskById(taskId);
+    const targetRunRow = (task.activeRunId
+      ? this.db
+          .prepare("SELECT * FROM task_runs WHERE id = ? LIMIT 1")
+          .get(task.activeRunId)
+      : this.db
+          .prepare(
+            "SELECT * FROM task_runs WHERE task_id = ? ORDER BY attempt_no DESC, started_at DESC LIMIT 1",
+          )
+          .get(taskId)) as TaskRunRow | undefined;
+
+    const targetRun = targetRunRow ? mapTaskRunRow(targetRunRow) : null;
+    const now = Date.now();
+
+    if (outcome.ok) {
+      this.db.transaction(() => {
+        if (targetRun && outcome.headCommitSha) {
+          this.db
+            .prepare(
+              "UPDATE task_runs SET head_commit_sha = ?, last_activity_at = ? WHERE id = ?",
+            )
+            .run(outcome.headCommitSha, now, targetRun.id);
+        }
+        this.db
+          .prepare("UPDATE tasks SET updated_at = ? WHERE id = ?")
+          .run(now, taskId);
+      })();
+      return;
+    }
+
+    const conflicts = outcome.conflictingFiles ?? [];
+    const hasConflicts = conflicts.length > 0;
+    const category = hasConflicts ? "spec_conflict" : "tool_or_env_error";
+    const title = hasConflicts ? "Git merge conflict aborted" : "Git sync aborted";
+
+    const detailLines: string[] = [];
+    if (outcome.error) {
+      detailLines.push(outcome.error);
+    }
+    if (hasConflicts) {
+      detailLines.push(
+        "Conflicting files:",
+        ...conflicts.map((filePath) => `- ${filePath}`),
+      );
+    }
+    const detailMd =
+      detailLines.length > 0 ? detailLines.join("\n") : "Git sync failed.";
+
+    const activeRunId =
+      targetRun && !TERMINAL_RUN_STATUSES.has(targetRun.status)
+        ? targetRun.id
+        : null;
+    const reportedByMemberId =
+      targetRun?.memberId ?? task.assigneeMemberId ?? task.creatorMemberId;
+
+    this.taskService.blockTaskWithBlocker({
+      projectId: task.projectId,
+      taskId: task.id,
+      runId: activeRunId,
+      reportedByMemberId,
+      ownerMemberId: task.creatorMemberId,
+      category,
+      title,
+      detailMd,
+      outcomeSummary: detailMd,
+      statusSummary: title,
+    });
+  }
+
+  /**
+   * 进程退出安全网：
+   * - exitCode === 0 且 Run 仍为 starting/running 时置为 waiting_input（绝不猜 done），Task 保持 in_progress
+   * - exitCode === 0 且 Run 已终态或已让出回合（waiting_lock/waiting_reply/paused_gate）时不覆盖
+   * - exitCode !== 0 且未终态时标为 failed、Task 置 blocked 并生成 tool_or_env_error 卡点
+   */
+  handleProcessExit(runId: string, exitCode: number): void {
+    const run = this.taskService.requireRunById(runId);
+    if (TERMINAL_RUN_STATUSES.has(run.status)) {
+      return;
+    }
+
+    if (exitCode === 0) {
+      const now = Date.now();
+      if (run.status === "starting" || run.status === "running") {
+        this.db
+          .prepare(
+            "UPDATE task_runs SET status = 'waiting_input', pid = NULL, last_activity_at = ? WHERE id = ?",
+          )
+          .run(now, runId);
+      } else if (run.pid !== null) {
+        this.db
+          .prepare(
+            "UPDATE task_runs SET pid = NULL, last_activity_at = ? WHERE id = ?",
+          )
+          .run(now, runId);
+      }
+      return;
+    }
+
+    this.taskService.failTask(
+      runId,
+      "PROCESS_EXIT_NON_ZERO",
+      `Task run '${runId}' exited unexpectedly with exit code ${exitCode}.`,
+    );
+  }
+
+  private tryCreateRunPlan(
+    task: Task,
+    selected: SelectedRunner,
+    projectPriority: number,
+    projectWorkspaceMode: ProjectWorkspaceMode,
+    projectName: string,
+  ): DispatchedRunPlan | null {
+    const effective = this.tryResolveMemberConfig(
+      task.projectId,
+      task.assigneeMemberId!,
+    );
+    if (!effective) {
+      return null;
+    }
+
+    const runner = this.runnerService.getRunnerById(selected.runnerId);
+    if (!runner || runner.status !== "online") {
+      return null;
+    }
+
+    return this.db.transaction(() => {
+      const freshTask = this.taskService.requireTaskById(task.id);
+      if (
+        freshTask.activeRunId !== null ||
+        (freshTask.status !== "ready" &&
+          freshTask.status !== "queued" &&
+          freshTask.status !== "changes_requested")
+      ) {
+        return null;
+      }
+
+      const activeRow = this.db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM task_runs WHERE runner_id = ? AND status IN ('starting', 'running')",
+        )
+        .get(selected.runnerId) as { count: number };
+      if (activeRow.count >= runner.maxConcurrentRuns) {
+        return null;
+      }
+
+      const attemptRow = this.db
+        .prepare(
+          "SELECT COALESCE(MAX(attempt_no), 0) + 1 AS next_attempt FROM task_runs WHERE task_id = ?",
+        )
+        .get(freshTask.id) as { next_attempt: number };
+
+      const runId = crypto.randomUUID();
+      const now = Date.now();
+      const workspaceMode = resolveWorkspaceMode(
+        freshTask.workspaceMode,
+        effective.defaultWorkspaceMode,
+        projectWorkspaceMode,
+      );
+      const epicBranch = this.resolveEffectiveEpicBranch(freshTask);
+      const branchName =
+        workspaceMode === "git_worktree" && epicBranch
+          ? `${epicBranch}/${slugifyBranchSegment(freshTask.title)}-${freshTask.id.slice(0, 6)}`
+          : epicBranch;
+      const baseCommitSha = this.findLatestUpstreamHeadSha(freshTask.id);
+      const externalSessionId =
+        freshTask.status === "changes_requested"
+          ? this.findLastExternalSessionId(freshTask.id)
+          : null;
+
+      const skills = this.skillService.getSkillBundlePayload(effective.skillIds);
+      const syncedSkillHashes: Record<string, string> = {};
+      for (const skill of skills) {
+        syncedSkillHashes[skill.skillId] = skill.contentHash;
+      }
+
+      const exp = Math.floor(now / 1000) + this.taskTokenTtlSec;
+      const taskToken = signTaskToken(
+        {
+          projectId: freshTask.projectId,
+          taskId: freshTask.id,
+          runId,
+          memberId: effective.memberId,
+          roleProfileId: effective.roleProfileId,
+          exp,
+        },
+        this.tokenSecret,
+      );
+
+      this.db
+        .prepare(
+          `INSERT INTO task_runs (
+             id, project_id, task_id, member_id, attempt_no, run_kind,
+             runner_id, adapter_type, agent_id, external_session_id, pid,
+             branch_name, base_commit_sha, head_commit_sha, worktree_path,
+             adapter_state_json, synced_skill_hashes_json, status,
+             started_at, last_activity_at, ended_at, outcome_summary
+           )
+           VALUES (?, ?, ?, ?, ?, 'execution', ?, ?, ?, ?, NULL, ?, ?, NULL, NULL, '{}', ?, 'starting', ?, ?, NULL, NULL)`,
+        )
+        .run(
+          runId,
+          freshTask.projectId,
+          freshTask.id,
+          effective.memberId,
+          attemptRow.next_attempt,
+          runner.id,
+          runner.adapterType,
+          effective.agentId,
+          externalSessionId,
+          branchName,
+          baseCommitSha,
+          stringifyJson(syncedSkillHashes),
+          now,
+          now,
+        );
+
+      if (freshTask.requiredLocks.length > 0 && this.acquireStaticLocks) {
+        const acquired = this.acquireStaticLocks({
+          runnerId: runner.id,
+          projectId: freshTask.projectId,
+          taskId: freshTask.id,
+          runId,
+          requiredLocks: freshTask.requiredLocks,
+          projectPriority,
+          taskPriority: freshTask.priority,
+        });
+        if (!acquired) {
+          this.db
+            .prepare("UPDATE task_runs SET status = 'waiting_lock' WHERE id = ?")
+            .run(runId);
+          if (freshTask.status !== "queued") {
+            assertTaskTransition(freshTask.status, "queued");
+          }
+          this.db
+            .prepare(
+              "UPDATE tasks SET status = 'queued', active_run_id = ?, updated_at = ? WHERE id = ?",
+            )
+            .run(runId, now, freshTask.id);
+          return null;
+        }
+      }
+
+      assertTaskTransition(freshTask.status, "in_progress");
+      this.db
+        .prepare(
+          "UPDATE tasks SET status = 'in_progress', active_run_id = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(runId, now, freshTask.id);
+
+      const parentTitle = freshTask.parentTaskId
+        ? (
+            this.db
+              .prepare("SELECT title FROM tasks WHERE id = ? LIMIT 1")
+              .get(freshTask.parentTaskId) as { title: string } | undefined
+          )?.title ?? null
+        : null;
+      const briefMd = buildTaskBriefMd(freshTask, projectName, parentTitle);
+
+      const runRow = assertFound(
+        this.db
+          .prepare("SELECT * FROM task_runs WHERE id = ? LIMIT 1")
+          .get(runId) as TaskRunRow | undefined,
+        "Dispatched run missing after insert",
+        "INTERNAL_ERROR",
+      );
+
+      const updatedTask = this.taskService.requireTaskById(freshTask.id);
+      const startMessage: RunStartMessage = {
+        type: "run.start",
+        runId,
+        taskToken,
+        projectId: updatedTask.projectId,
+        taskId: updatedTask.id,
+        agentId: effective.agentId,
+        localPath: selected.localPath,
+        workspaceMode,
+        briefMd,
+        skills,
+        memberId: effective.memberId,
+        roleProfileId: effective.roleProfileId,
+        runKind: "execution",
+        model: effective.model,
+        effort: effective.effort,
+        systemPrompt: effective.systemPrompt,
+        branchName,
+        baseCommitSha,
+        externalSessionId,
+      };
+
+      return {
+        runnerId: runner.id,
+        run: mapTaskRunRow(runRow),
+        task: updatedTask,
+        projectPriority,
+        requiredLocks: updatedTask.requiredLocks,
+        startMessage,
+      };
+    })();
+  }
+
+  private tryResolveMemberConfig(
+    projectId: string,
+    memberId: string,
+  ): EffectiveMemberConfig | null {
+    try {
+      return this.memberService.resolveEffectiveMemberConfig(projectId, memberId);
+    } catch (err) {
+      if (
+        err instanceof ServiceError &&
+        (err.code === "PROJECT_MEMBER_NOT_FOUND" || err.code === "MEMBER_NOT_FOUND")
+      ) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  private computeUpstreamLocalityHits(taskId: string): Map<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT tr.runner_id
+         FROM task_dependencies td
+         INNER JOIN task_runs tr ON tr.task_id = td.depends_on_task_id
+         WHERE td.task_id = ?
+           AND tr.id = (
+             SELECT tr2.id
+             FROM task_runs tr2
+             WHERE tr2.task_id = td.depends_on_task_id
+             ORDER BY (tr2.status = 'succeeded') DESC, tr2.attempt_no DESC, tr2.started_at DESC
+             LIMIT 1
+           )`,
+      )
+      .all(taskId) as Array<{ runner_id: string }>;
+
+    const hits = new Map<string, number>();
+    for (const row of rows) {
+      hits.set(row.runner_id, (hits.get(row.runner_id) ?? 0) + 1);
+    }
+    return hits;
+  }
+
+  private selectBestRunnerCandidate(
+    projectId: string,
+    effective: EffectiveMemberConfig,
+    localityHits: Map<string, number>,
+  ): SelectedRunner | null {
+    const candidates = this.db
+      .prepare(
+        `SELECT r.id, r.installed_agents_json, r.capabilities_json, r.max_concurrent_runs,
+                b.local_path, b.is_primary,
+                (SELECT COUNT(*) FROM task_runs tr
+                 WHERE tr.runner_id = r.id AND tr.status IN ('starting', 'running')) AS active_runs
+         FROM runners r
+         INNER JOIN runner_project_bindings b ON b.runner_id = r.id
+         WHERE b.project_id = ?
+           AND b.enabled = 1
+           AND r.status = 'online'`,
+      )
+      .all(projectId) as CandidateRunnerRow[];
+
+    const eligible = candidates
+      .filter((candidate) => {
+        if (
+          effective.preferredRunnerId !== null &&
+          candidate.id !== effective.preferredRunnerId
+        ) {
+          return false;
+        }
+        const installedAgents = parseJson<string[]>(
+          candidate.installed_agents_json,
+          [],
+        );
+        if (!installedAgents.includes(effective.agentId)) {
+          return false;
+        }
+        const capabilities = parseJson<string[]>(candidate.capabilities_json, []);
+        if (
+          !effective.requiredCapabilities.every((cap) =>
+            capabilities.includes(cap),
+          )
+        ) {
+          return false;
+        }
+        return candidate.max_concurrent_runs - candidate.active_runs > 0;
+      })
+      .map((candidate) => ({
+        runnerId: candidate.id,
+        localPath: candidate.local_path,
+        localityScore: localityHits.get(candidate.id) ?? 0,
+        isPrimary: candidate.is_primary,
+        remainingSlots: candidate.max_concurrent_runs - candidate.active_runs,
+      }));
+
+    if (eligible.length === 0) {
+      return null;
+    }
+
+    eligible.sort((a, b) => {
+      if (b.localityScore !== a.localityScore) {
+        return b.localityScore - a.localityScore;
+      }
+      if (b.isPrimary !== a.isPrimary) {
+        return b.isPrimary - a.isPrimary;
+      }
+      if (b.remainingSlots !== a.remainingSlots) {
+        return b.remainingSlots - a.remainingSlots;
+      }
+      return a.runnerId.localeCompare(b.runnerId);
+    });
+
+    return {
+      runnerId: eligible[0].runnerId,
+      localPath: eligible[0].localPath,
+    };
+  }
+
+  private resolveEffectiveEpicBranch(task: Task): string | null {
+    if (task.epicBranch) {
+      return task.epicBranch;
+    }
+    let parentId = task.parentTaskId;
+    const visited = new Set<string>();
+    const stmt = this.db.prepare(
+      "SELECT parent_task_id, epic_branch FROM tasks WHERE id = ? LIMIT 1",
+    );
+
+    while (parentId && !visited.has(parentId)) {
+      visited.add(parentId);
+      const row = stmt.get(parentId) as
+        | { parent_task_id: string | null; epic_branch: string | null }
+        | undefined;
+      if (!row) {
+        break;
+      }
+      if (row.epic_branch) {
+        return row.epic_branch;
+      }
+      parentId = row.parent_task_id;
+    }
+    return null;
+  }
+
+  private findLatestUpstreamHeadSha(taskId: string): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT tr.head_commit_sha
+         FROM task_dependencies td
+         INNER JOIN task_runs tr ON tr.task_id = td.depends_on_task_id
+         WHERE td.task_id = ?
+           AND tr.head_commit_sha IS NOT NULL
+         ORDER BY (tr.status = 'succeeded') DESC, tr.ended_at DESC, tr.started_at DESC
+         LIMIT 1`,
+      )
+      .get(taskId) as { head_commit_sha: string } | undefined;
+    return row?.head_commit_sha ?? null;
+  }
+
+  private findLastExternalSessionId(taskId: string): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT external_session_id
+         FROM task_runs
+         WHERE task_id = ? AND external_session_id IS NOT NULL
+         ORDER BY attempt_no DESC, started_at DESC
+         LIMIT 1`,
+      )
+      .get(taskId) as { external_session_id: string } | undefined;
+    return row?.external_session_id ?? null;
+  }
+}
