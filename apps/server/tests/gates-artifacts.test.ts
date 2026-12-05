@@ -1,0 +1,823 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Readable } from "node:stream";
+import sharp from "sharp";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadServerConfig } from "../src/config.js";
+import { openDatabase, runMigrations } from "../src/db/database.js";
+import { AuthService } from "../src/auth/auth-service.js";
+import { TaskTokenRevocationSet } from "../src/auth/tokens.js";
+import { ServiceError } from "../src/services/json-helpers.js";
+import { seedBuiltInStudioPresets } from "../src/services/seed-presets.js";
+import { ProjectService } from "../src/services/project-service.js";
+import { RunnerService } from "../src/services/runner-service.js";
+import { MemberService } from "../src/services/member-service.js";
+import { SkillService } from "../src/services/skill-service.js";
+import { DagService } from "../src/services/dag-service.js";
+import { TaskService } from "../src/services/task-service.js";
+import { LockService } from "../src/services/lock-service.js";
+import { SchedulerService } from "../src/services/scheduler-service.js";
+import { BlockerService } from "../src/services/blocker-service.js";
+import { GateService } from "../src/services/gate-service.js";
+import { ArtifactService } from "../src/services/artifact-service.js";
+
+const tempDirs: string[] = [];
+
+function setupContext() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gamestudio-gate-art-test-"));
+  tempDirs.push(dir);
+  const config = loadServerConfig({
+    STUDIO_DATA_DIR: dir,
+    STUDIO_ADMIN_PASSWORD: "test-password",
+    STUDIO_TOKEN_SECRET: "test-secret-key-0123456789abcdef",
+  });
+  const db = openDatabase(config.dataDir);
+  runMigrations(db);
+  const authService = new AuthService(db, config);
+  const adminUserId = authService.ensureDefaultAdmin();
+  const { producerMemberId } = seedBuiltInStudioPresets(db, adminUserId);
+
+  const projectService = new ProjectService(db);
+  const runnerService = new RunnerService(db);
+  const memberService = new MemberService(db);
+  const skillService = new SkillService(db);
+  const revocationSet = new TaskTokenRevocationSet();
+  const dagService = new DagService(db);
+  const lockService = new LockService(db, { config });
+  const taskService = new TaskService(db, {
+    dagService,
+    memberService,
+    revocationSet,
+  });
+  const schedulerService = new SchedulerService(db, {
+    taskService,
+    dagService,
+    projectService,
+    runnerService,
+    skillService,
+    memberService,
+    revocationSet,
+    config,
+  });
+  const blockerService = new BlockerService(db, { taskService });
+  const gateService = new GateService(db, {
+    taskService,
+    dagService,
+    lockService,
+    revocationSet,
+  });
+  const artifactService = new ArtifactService(db, { config });
+
+  return {
+    db,
+    config,
+    authService,
+    adminUserId,
+    producerMemberId,
+    projectService,
+    runnerService,
+    memberService,
+    skillService,
+    revocationSet,
+    dagService,
+    lockService,
+    taskService,
+    schedulerService,
+    blockerService,
+    gateService,
+    artifactService,
+  };
+}
+
+function createAgentMember(
+  memberService: MemberService,
+  roleSlug: string,
+  displayName: string,
+) {
+  const role = memberService.getRoleProfileBySlug(roleSlug);
+  if (!role) {
+    throw new Error(`Missing role ${roleSlug}`);
+  }
+  return memberService.createMember({
+    kind: "agent",
+    displayName,
+    roleProfileId: role.id,
+  });
+}
+
+function registerOnlineRunner(
+  authService: AuthService,
+  runnerService: RunnerService,
+  name: string,
+) {
+  const token = authService.createRunnerToken(name);
+  return runnerService.registerRunner(token.id, {
+    name,
+    os: "darwin",
+    arch: "arm64",
+    installedAgents: ["opencode2", "codex", "antigravity"],
+    capabilities: ["unity", "godot"],
+    maxConcurrentRuns: 4,
+  });
+}
+
+function expectServiceError(fn: () => unknown, statusCode: number, code?: string) {
+  try {
+    fn();
+    expect.unreachable(`Expected ServiceError(${statusCode})`);
+  } catch (err) {
+    expect(err).toBeInstanceOf(ServiceError);
+    const serviceErr = err as ServiceError;
+    expect(serviceErr.statusCode).toBe(statusCode);
+    if (code) {
+      expect(serviceErr.code).toBe(code);
+    }
+  }
+}
+
+async function expectAsyncServiceError(
+  promise: Promise<unknown>,
+  statusCode: number,
+  code?: string,
+) {
+  try {
+    await promise;
+    expect.unreachable(`Expected ServiceError(${statusCode})`);
+  } catch (err) {
+    expect(err).toBeInstanceOf(ServiceError);
+    const serviceErr = err as ServiceError;
+    expect(serviceErr.statusCode).toBe(statusCode);
+    if (code) {
+      expect(serviceErr.code).toBe(code);
+    }
+  }
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("GateService: dual-mode approvals (resume_task vs complete_task), changes_requested, and rejected", () => {
+  it("handles resume_task with responsePayload, changes_requested feedback, and rejected transition safely", async () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "gate-demo",
+        name: "Gate Demo",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(ctx.authService, ctx.runnerService, "Mac-1");
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/gate-demo",
+        isPrimary: true,
+      });
+      const artist = createAgentMember(ctx.memberService, "ui-artist", "ArtBot");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: artist.id });
+
+      const task = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Draw interactive character bboxes",
+        taskType: "art",
+        assigneeMemberId: artist.id,
+        creatorMemberId: ctx.producerMemberId,
+        reviewerMemberId: ctx.producerMemberId,
+      });
+
+      const plans = ctx.schedulerService.dispatchReadyTasks();
+      expect(plans).toHaveLength(1);
+      const runId = plans[0].run.id;
+      ctx.schedulerService.markRunStarted(runId, 4321, "ext-session-bbox-1");
+
+      const htmlArtifact = await ctx.artifactService.saveUploadedStream(
+        {
+          projectId: project.id,
+          taskId: task.id,
+          runId,
+          uploadedByMemberId: artist.id,
+          kind: "html_bundle",
+          name: "bbox-review.html",
+          entryFile: "bbox-review.html",
+          mimeType: "text/html",
+        },
+        Readable.from([Buffer.from("<html><body><div id='bbox'></div></body></html>")]),
+      );
+      expect(htmlArtifact.pinned).toBe(false);
+
+      // 1) Request interactive_review gate with on_approve = 'resume_task'
+      const resumeGate = ctx.gateService.requestGate({
+        runId,
+        gateType: "interactive_review",
+        onApprove: "resume_task",
+        title: "Confirm sprite bounding boxes",
+        summaryMd: "Select sprite boxes in bbox-review.html",
+        artifactIds: [htmlArtifact.id],
+        interactiveSchema: { type: "bbox_selector", maxBoxes: 8 },
+      });
+
+      expect(resumeGate.status).toBe("pending");
+      expect(ctx.taskService.requireTaskById(task.id).status).toBe("in_review");
+      expect(ctx.taskService.requireRunById(runId).status).toBe("paused_gate");
+
+      // 2) Approve resume_task with responsePayload
+      const payload = {
+        boxes: [
+          { label: "idle", x: 10, y: 12, width: 64, height: 64 },
+          { label: "attack", x: 80, y: 12, width: 72, height: 64 },
+        ],
+      };
+      const resumeDecision = ctx.gateService.decideGate(
+        resumeGate.id,
+        "approved",
+        "Boxes look accurate",
+        payload,
+      );
+
+      expect(resumeDecision.gate.status).toBe("approved");
+      expect(resumeDecision.responsePayload).toEqual(payload);
+      expect(resumeDecision.task.status).toBe("in_progress");
+      expect(resumeDecision.task.activeRunId).toBe(runId);
+      expect(resumeDecision.wakeRunId).toBe(runId);
+      expect(resumeDecision.externalSessionId).toBe("ext-session-bbox-1");
+      expect(ctx.taskService.requireRunById(runId).status).toBe("running");
+
+      // Associated artifact is pinned = 1
+      expect(ctx.artifactService.requireArtifactById(htmlArtifact.id).pinned).toBe(true);
+
+      // Re-deciding an already decided gate throws 409
+      expectServiceError(
+        () => ctx.gateService.decideGate(resumeGate.id, "rejected", "too late"),
+        409,
+        "GATE_ALREADY_DECIDED",
+      );
+
+      // 3) Request final gate, then request changes -> task goes to changes_requested and can re-dispatch
+      const secondGate = ctx.gateService.requestGate({
+        runId,
+        gateType: "art_style_review",
+        onApprove: "complete_task",
+        title: "Final sprite sheet review",
+        summaryMd: "Check final cut sprites",
+        artifactIds: [htmlArtifact.id],
+      });
+
+      const changesResult = ctx.gateService.decideGate(
+        secondGate.id,
+        "changes_requested",
+        "Tighten padding around attack frame",
+        { paddingPx: 2 },
+      );
+
+      expect(changesResult.gate.status).toBe("changes_requested");
+      expect(changesResult.task.status).toBe("changes_requested");
+      expect(changesResult.task.activeRunId).toBeNull();
+      expect(changesResult.externalSessionId).toBe("ext-session-bbox-1");
+      expect(changesResult.feedback).toEqual({
+        comment: "Tighten padding around attack frame",
+        responsePayload: { paddingPx: 2 },
+      });
+
+      // Scheduler can re-dispatch changes_requested task and resume external session
+      const retryPlans = ctx.schedulerService.dispatchReadyTasks();
+      expect(retryPlans).toHaveLength(1);
+      const retryRunId = retryPlans[0].run.id;
+      expect(retryPlans[0].startMessage.externalSessionId).toBe("ext-session-bbox-1");
+      ctx.schedulerService.markRunStarted(retryRunId, 5555, "ext-session-bbox-1");
+
+      // 4) Request gate and reject it -> legal transition in_review -> blocked + open blocker
+      const thirdGate = ctx.gateService.requestGate({
+        runId: retryRunId,
+        gateType: "art_style_review",
+        onApprove: "complete_task",
+        title: "Third review",
+        summaryMd: "Check again",
+        artifactIds: [htmlArtifact.id],
+      });
+
+      const rejectResult = ctx.gateService.decideGate(
+        thirdGate.id,
+        "rejected",
+        "Wrong art direction; needs producer re-scoping",
+      );
+      expect(rejectResult.gate.status).toBe("rejected");
+      expect(rejectResult.task.status).toBe("blocked");
+      expect(rejectResult.task.activeRunId).toBeNull();
+      expect(rejectResult.blocker).not.toBeNull();
+      expect(rejectResult.blocker?.status).toBe("open");
+      expect(rejectResult.blocker?.category).toBe("human_decision");
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("completes task on complete_task approval, pins artifacts, releases locks, unblocks DAG, and rolls up parent Epic", async () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "dag-gate",
+        name: "DAG Gate",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(ctx.authService, ctx.runnerService, "Mac-1");
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/dag-gate",
+        isPrimary: true,
+      });
+      const dev = createAgentMember(ctx.memberService, "tech-lead", "DevBot");
+      ctx.memberService.assignMemberToProject({ projectId: project.id, memberId: dev.id });
+
+      const epic = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Combat Epic",
+        taskType: "epic",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+        reviewerMemberId: ctx.producerMemberId,
+        requireFinalGate: true,
+      });
+
+      // Dispatch Epic, let it split into childA and hand off
+      const epicPlans = ctx.schedulerService.dispatchReadyTasks();
+      expect(epicPlans).toHaveLength(1);
+      const epicRunId = epicPlans[0].run.id;
+      ctx.schedulerService.markRunStarted(epicRunId, 1001, "epic-sess");
+
+      const childA = ctx.taskService.createSubtask(epicRunId, {
+        title: "Implement hitbox",
+        taskType: "code",
+        assigneeMemberId: dev.id,
+      });
+      ctx.taskService.completeTask(epicRunId, {
+        summaryMd: "Delegated to childA",
+        handoffToChildren: true,
+      });
+
+      const downstream = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "QA Verify Hitbox",
+        taskType: "qa",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+        dependsOnTaskIds: [childA.id],
+      });
+      expect(downstream.status).toBe("backlog");
+
+      // Dispatch childA
+      const childPlans = ctx.schedulerService.dispatchReadyTasks();
+      expect(childPlans).toHaveLength(1);
+      expect(childPlans[0].task.id).toBe(childA.id);
+      const childRunId = childPlans[0].run.id;
+      ctx.schedulerService.markRunStarted(childRunId, 1002, "child-sess");
+
+      const lockRes = ctx.lockService.acquireLock({
+        runnerId: runner.id,
+        projectId: project.id,
+        taskId: childA.id,
+        runId: childRunId,
+        scope: "project",
+        resourceName: "unity-editor",
+      });
+      expect(lockRes.status).toBe("acquired");
+
+      const reportArtifact = await ctx.artifactService.saveUploadedStream(
+        {
+          projectId: project.id,
+          taskId: childA.id,
+          runId: childRunId,
+          uploadedByMemberId: dev.id,
+          kind: "markdown",
+          name: "hitbox-notes.md",
+          mimeType: "text/markdown",
+        },
+        Readable.from([Buffer.from("# Hitbox Notes\nAll green.")]),
+      );
+
+      const gate = ctx.gateService.requestGate({
+        runId: childRunId,
+        gateType: "design_approval",
+        onApprove: "complete_task",
+        title: "Approve hitbox implementation",
+        summaryMd: "Ready for release",
+        artifactIds: [reportArtifact.id],
+      });
+
+      const decision = ctx.gateService.decideGate(gate.id, "approved", "LGTM");
+      expect(decision.task.status).toBe("done");
+      expect(decision.task.progressPct).toBe(100);
+      expect(decision.task.activeRunId).toBeNull();
+      expect(ctx.taskService.requireRunById(childRunId).status).toBe("succeeded");
+
+      // Artifact pinned
+      expect(ctx.artifactService.requireArtifactById(reportArtifact.id).pinned).toBe(true);
+
+      // Lock released
+      expect(ctx.lockService.listActiveLocksAndQueue().locks).toHaveLength(0);
+
+      // Downstream task unblocked to ready
+      expect(decision.unblockedTaskIds).toContain(downstream.id);
+      expect(ctx.taskService.requireTaskById(downstream.id).status).toBe("ready");
+
+      // Parent Epic rolled up to in_review and created pending final gate
+      expect(decision.epicRollup.action).toBe("create_final_gate");
+      expect(ctx.taskService.requireTaskById(epic.id).status).toBe("in_review");
+      expect(decision.createdFinalGate).not.toBeNull();
+      expect(decision.createdFinalGate?.taskId).toBe(epic.id);
+      expect(decision.createdFinalGate?.status).toBe("pending");
+    } finally {
+      ctx.db.close();
+    }
+  });
+});
+
+describe("BlockerService & GateService: global inbox aggregation and blocker resolution", () => {
+  it("aggregates open blockers and pending gates across projects and handles blocker resolution resume vs ready", () => {
+    const ctx = setupContext();
+    try {
+      const projHigh = ctx.projectService.createProject({
+        slug: "proj-high",
+        name: "High Priority Project",
+        engineType: "unity",
+        priority: 90,
+      });
+      const projLow = ctx.projectService.createProject({
+        slug: "proj-low",
+        name: "Low Priority Project",
+        engineType: "godot",
+        priority: 30,
+      });
+
+      const runner = registerOnlineRunner(ctx.authService, ctx.runnerService, "Mac-1");
+      ctx.projectService.upsertRunnerBinding({
+        projectId: projHigh.id,
+        runnerId: runner.id,
+        localPath: "/tmp/proj-high",
+        isPrimary: true,
+      });
+      ctx.projectService.upsertRunnerBinding({
+        projectId: projLow.id,
+        runnerId: runner.id,
+        localPath: "/tmp/proj-low",
+        isPrimary: true,
+      });
+
+      const dev = createAgentMember(ctx.memberService, "tech-lead", "DevBot");
+      ctx.memberService.assignMemberToProject({ projectId: projHigh.id, memberId: dev.id });
+      ctx.memberService.assignMemberToProject({ projectId: projLow.id, memberId: dev.id });
+
+      // Task in projHigh with an active run
+      const tHighRun = ctx.taskService.createTask({
+        projectId: projHigh.id,
+        title: "Need design choice",
+        taskType: "code",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const tHighGate = ctx.taskService.createTask({
+        projectId: projHigh.id,
+        title: "Need style signoff",
+        taskType: "art",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+
+      // Task in projLow without active run, plus a gate task
+      const tLowNoRun = ctx.taskService.createTask({
+        projectId: projLow.id,
+        title: "Missing texture pack",
+        taskType: "art",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const tLowGate = ctx.taskService.createTask({
+        projectId: projLow.id,
+        title: "QA build signoff",
+        taskType: "qa",
+        assigneeMemberId: dev.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+
+      // Dispatch tHighRun, tHighGate, tLowGate (keep tLowNoRun un-started by skipping or reporting before dispatch)
+      // Report blocker on tLowNoRun while ready (no active run)
+      const bLow = ctx.blockerService.reportBlocker({
+        projectId: projLow.id,
+        taskId: tLowNoRun.id,
+        reportedByMemberId: ctx.producerMemberId,
+        category: "missing_asset",
+        title: "Missing hero.fbx",
+        detailMd: "Cannot proceed without hero.fbx",
+        suggestedOptions: ["Upload asset", "Use placeholder"],
+      });
+      expect(bLow.status).toBe("open");
+      expect(ctx.taskService.requireTaskById(tLowNoRun.id).status).toBe("blocked");
+
+      // Dispatch remaining 3 ready tasks
+      const plans = ctx.schedulerService.dispatchReadyTasks();
+      expect(plans).toHaveLength(3);
+      for (const p of plans) {
+        ctx.schedulerService.markRunStarted(p.run.id, 2000, `sess-${p.task.id}`);
+      }
+      const highRunId = ctx.taskService.requireTaskById(tHighRun.id).activeRunId!;
+      const highGateRunId = ctx.taskService.requireTaskById(tHighGate.id).activeRunId!;
+      const lowGateRunId = ctx.taskService.requireTaskById(tLowGate.id).activeRunId!;
+
+      // Report 2 blockers on tHighRun (first pauses the run to waiting_input)
+      const bHigh1 = ctx.blockerService.reportBlocker({
+        runId: highRunId,
+        category: "human_decision",
+        title: "Choose damage formula",
+        detailMd: "Linear vs exponential scaling?",
+        suggestedOptions: ["Linear", "Exponential"],
+      });
+      const bHigh2 = ctx.blockerService.reportBlocker({
+        runId: highRunId,
+        category: "spec_conflict",
+        title: "Cooldown mismatch in spec",
+        detailMd: "GDD says 3s, table says 5s",
+      });
+      expect(ctx.taskService.requireTaskById(tHighRun.id).status).toBe("blocked");
+      expect(ctx.taskService.requireRunById(highRunId).status).toBe("waiting_input");
+
+      // Create pending gates in both projects
+      const gHigh = ctx.gateService.requestGate({
+        runId: highGateRunId,
+        gateType: "art_style_review",
+        onApprove: "complete_task",
+        title: "ProjHigh Art Gate",
+        summaryMd: "Review style",
+        artifactIds: [],
+      });
+      const gLow = ctx.gateService.requestGate({
+        runId: lowGateRunId,
+        gateType: "playable_qa_review",
+        onApprove: "complete_task",
+        title: "ProjLow QA Gate",
+        summaryMd: "Review build",
+        artifactIds: [],
+      });
+
+      // Global aggregation without filter
+      const allOpenBlockers = ctx.blockerService.listGlobalOpenBlockers();
+      expect(allOpenBlockers).toHaveLength(3);
+      expect(allOpenBlockers[0].projectId).toBe(projHigh.id);
+      expect(allOpenBlockers[2].id).toBe(bLow.id);
+
+      // Filtered by projectId
+      const lowBlockers = ctx.blockerService.listGlobalOpenBlockers(projLow.id);
+      expect(lowBlockers.map((b) => b.id)).toEqual([bLow.id]);
+
+      const allPendingGates = ctx.gateService.listGlobalPendingGates();
+      expect(allPendingGates).toHaveLength(2);
+      expect(allPendingGates[0].id).toBe(gHigh.id);
+      expect(allPendingGates[1].id).toBe(gLow.id);
+
+      const lowGates = ctx.gateService.listGlobalPendingGates(projLow.id);
+      expect(lowGates.map((g) => g.id)).toEqual([gLow.id]);
+
+      // Resolve first blocker on tHighRun: another open blocker remains -> stays blocked, shouldResumeRun = false
+      const res1 = ctx.blockerService.resolveBlocker(
+        bHigh1.id,
+        ctx.producerMemberId,
+        "Use exponential",
+      );
+      expect(res1.taskId).toBe(tHighRun.id);
+      expect(res1.shouldResumeRun).toBe(false);
+      expect(ctx.taskService.requireTaskById(tHighRun.id).status).toBe("blocked");
+
+      // Resolving already-resolved blocker throws 409
+      expectServiceError(
+        () => ctx.blockerService.resolveBlocker(bHigh1.id, ctx.producerMemberId, "dup"),
+        409,
+        "BLOCKER_ALREADY_RESOLVED",
+      );
+
+      // Resolve second blocker on tHighRun: no open blockers remain + active waiting run -> in_progress, shouldResumeRun = true
+      const res2 = ctx.blockerService.resolveBlocker(
+        bHigh2.id,
+        ctx.producerMemberId,
+        "Use 3s per GDD",
+      );
+      expect(res2.taskId).toBe(tHighRun.id);
+      expect(res2.shouldResumeRun).toBe(true);
+      expect(ctx.taskService.requireTaskById(tHighRun.id).status).toBe("in_progress");
+      expect(ctx.taskService.requireRunById(highRunId).status).toBe("running");
+
+      // Resolve blocker on tLowNoRun: no active run -> ready, shouldResumeRun = false
+      const resLow = ctx.blockerService.resolveBlocker(
+        bLow.id,
+        ctx.producerMemberId,
+        "Uploaded hero.fbx",
+      );
+      expect(resLow.taskId).toBe(tLowNoRun.id);
+      expect(resLow.shouldResumeRun).toBe(false);
+      expect(ctx.taskService.requireTaskById(tLowNoRun.id).status).toBe("ready");
+
+      expect(ctx.blockerService.listGlobalOpenBlockers()).toHaveLength(0);
+    } finally {
+      ctx.db.close();
+    }
+  });
+});
+
+describe("ArtifactService: path traversal guard, WebP thumbnails, corrupt image degradation, and retention pruning", () => {
+  it("rejects traversal/backslash paths, generates 480px WebP thumbnails, degrades gracefully on corrupt images, and prunes only unpinned expired artifacts", async () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "art-proj",
+        name: "Art Project",
+        engineType: "unity",
+        artifactRetentionDays: 30,
+      });
+      const task = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Upload character sprites",
+        taskType: "art",
+        creatorMemberId: ctx.producerMemberId,
+      });
+
+      // 1) Path traversal / unsafe filename rejections
+      expectServiceError(
+        () => ctx.artifactService.validateSafeRelFileName("../../evil.png"),
+        400,
+        "INVALID_PATH",
+      );
+      expectServiceError(
+        () => ctx.artifactService.validateSafeRelFileName("a\\b.png"),
+        400,
+        "INVALID_PATH",
+      );
+      expectServiceError(
+        () => ctx.artifactService.validateSafeRelFileName("/etc/passwd"),
+        400,
+        "INVALID_PATH",
+      );
+      expectServiceError(
+        () => ctx.artifactService.validateSafeRelFileName("foo\0bar.png"),
+        400,
+        "INVALID_PATH",
+      );
+
+      await expectAsyncServiceError(
+        ctx.artifactService.saveUploadedStream(
+          {
+            projectId: project.id,
+            taskId: task.id,
+            uploadedByMemberId: ctx.producerMemberId,
+            kind: "image",
+            name: "../../evil.png",
+            mimeType: "image/png",
+          },
+          Readable.from([Buffer.from("bad")]),
+        ),
+        400,
+        "INVALID_PATH",
+      );
+
+      await expectAsyncServiceError(
+        ctx.artifactService.saveUploadedStream(
+          {
+            projectId: project.id,
+            taskId: task.id,
+            uploadedByMemberId: ctx.producerMemberId,
+            kind: "image",
+            name: "a\\b.png",
+            mimeType: "image/png",
+          },
+          Readable.from([Buffer.from("bad")]),
+        ),
+        400,
+        "INVALID_PATH",
+      );
+
+      // 2) Valid PNG stream -> saved to disk + readable 480px max WebP thumbnail
+      const validPngBuffer = await sharp({
+        create: {
+          width: 800,
+          height: 600,
+          channels: 4,
+          background: { r: 30, g: 144, b: 255, alpha: 1 },
+        },
+      })
+        .png()
+        .toBuffer();
+
+      const validArtifact = await ctx.artifactService.saveUploadedStream(
+        {
+          projectId: project.id,
+          taskId: task.id,
+          uploadedByMemberId: ctx.producerMemberId,
+          kind: "image",
+          name: "hero-concept.png",
+          mimeType: "image/png",
+          pinned: false,
+        },
+        Readable.from([validPngBuffer.subarray(0, 128), validPngBuffer.subarray(128)]),
+      );
+
+      expect(validArtifact.sizeBytes).toBe(validPngBuffer.length);
+      expect(validArtifact.thumbnailReady).toBe(true);
+      expect(validArtifact.metadata.thumbnailReady).toBe(true);
+
+      const resolvedOriginal = ctx.artifactService.getArtifactFile(validArtifact.id);
+      expect(fs.existsSync(resolvedOriginal.absPath)).toBe(true);
+      expect(resolvedOriginal.mimeType).toBe("image/png");
+
+      const resolvedThumb = ctx.artifactService.getThumbnailFile(validArtifact.id);
+      expect(resolvedThumb).not.toBeNull();
+      expect(resolvedThumb!.mimeType).toBe("image/webp");
+      const thumbMeta = await sharp(resolvedThumb!.absPath).metadata();
+      expect(thumbMeta.format).toBe("webp");
+      expect(thumbMeta.width).toBe(480);
+      expect(thumbMeta.height).toBe(360);
+
+      // 3) Corrupt fake PNG bytes -> succeeds without crashing and reports thumbnailReady: false
+      const corruptBytes = Buffer.from("not-an-image");
+      const corruptArtifact = await ctx.artifactService.saveUploadedStream(
+        {
+          projectId: project.id,
+          taskId: task.id,
+          uploadedByMemberId: ctx.producerMemberId,
+          kind: "image",
+          name: "corrupt.png",
+          mimeType: "image/png",
+        },
+        Readable.from([corruptBytes]),
+      );
+
+      expect(corruptArtifact.sizeBytes).toBe(corruptBytes.length);
+      expect(corruptArtifact.thumbnailReady).toBe(false);
+      expect(corruptArtifact.metadata.thumbnailReady).toBe(false);
+      expect(ctx.artifactService.getThumbnailFile(corruptArtifact.id)).toBeNull();
+      expect(fs.existsSync(ctx.artifactService.getArtifactFile(corruptArtifact.id).absPath)).toBe(
+        true,
+      );
+
+      // 4) HTML bundle subPath resolution & traversal rejection
+      const htmlArtifact = await ctx.artifactService.saveUploadedStream(
+        {
+          projectId: project.id,
+          taskId: task.id,
+          uploadedByMemberId: ctx.producerMemberId,
+          kind: "html_bundle",
+          name: "index.html",
+          entryFile: "index.html",
+          mimeType: "text/html",
+          pinned: true,
+        },
+        Readable.from([Buffer.from("<html><script src='assets/app.js'></script></html>")]),
+      );
+      const bundleDir = path.dirname(ctx.artifactService.getArtifactFile(htmlArtifact.id).absPath);
+      fs.mkdirSync(path.join(bundleDir, "assets"), { recursive: true });
+      fs.writeFileSync(path.join(bundleDir, "assets", "app.js"), "console.log('ok');", "utf8");
+
+      const subJs = ctx.artifactService.getArtifactFile(htmlArtifact.id, "assets/app.js");
+      expect(subJs.mimeType).toContain("javascript");
+      expect(fs.readFileSync(subJs.absPath, "utf8")).toBe("console.log('ok');");
+
+      expectServiceError(
+        () => ctx.artifactService.getArtifactFile(htmlArtifact.id, "../../secret.txt"),
+        400,
+        "INVALID_PATH",
+      );
+
+      // 5) pruneExpiredArtifacts skips pinned = 1 and deletes expired unpinned records + files
+      const nowMs = Date.now();
+      const dayMs = 24 * 3600 * 1000;
+      // Backdate validArtifact (unpinned) by 31 days and htmlArtifact (pinned) by 45 days;
+      // keep corruptArtifact (unpinned) fresh at 5 days ago
+      ctx.db
+        .prepare("UPDATE artifacts SET created_at = ? WHERE id = ?")
+        .run(nowMs - 31 * dayMs, validArtifact.id);
+      ctx.db
+        .prepare("UPDATE artifacts SET created_at = ? WHERE id = ?")
+        .run(nowMs - 45 * dayMs, htmlArtifact.id);
+      ctx.db
+        .prepare("UPDATE artifacts SET created_at = ? WHERE id = ?")
+        .run(nowMs - 5 * dayMs, corruptArtifact.id);
+
+      const pruneRes = ctx.artifactService.pruneExpiredArtifacts(nowMs);
+      expect(pruneRes.deletedCount).toBe(1);
+      expect(pruneRes.freedBytes).toBeGreaterThanOrEqual(validPngBuffer.length);
+
+      expect(ctx.artifactService.getArtifactById(validArtifact.id)).toBeNull();
+      expect(fs.existsSync(resolvedOriginal.absPath)).toBe(false);
+      expect(fs.existsSync(resolvedThumb!.absPath)).toBe(false);
+
+      // Pinned old artifact & fresh unpinned artifact remain intact
+      expect(ctx.artifactService.getArtifactById(htmlArtifact.id)).not.toBeNull();
+      expect(fs.existsSync(ctx.artifactService.getArtifactFile(htmlArtifact.id).absPath)).toBe(
+        true,
+      );
+      expect(ctx.artifactService.getArtifactById(corruptArtifact.id)).not.toBeNull();
+    } finally {
+      ctx.db.close();
+    }
+  });
+});
