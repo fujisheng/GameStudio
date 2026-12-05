@@ -6,6 +6,7 @@ import {
   McpToolInputSchemas,
   MessageTypeSchema,
   SenderKindSchema,
+  canTransitionTask,
   type Blocker,
   type Conversation,
   type ConversationKind,
@@ -874,6 +875,14 @@ export class ConversationService {
       : (caller as MemberReplyActor).projectId;
 
     const questionMsg = this.requireMessageById(input.messageId);
+    if (questionMsg.msgType !== "question") {
+      throw new ServiceError(
+        `Message '${input.messageId}' is not a question (msgType '${questionMsg.msgType}')`,
+        400,
+        "INVALID_REPLY_TARGET",
+      );
+    }
+
     const conversation = this.requireConversationById(questionMsg.conversationId);
 
     if (actorProjectId !== undefined && conversation.projectId !== actorProjectId) {
@@ -881,6 +890,25 @@ export class ConversationService {
         `Message '${input.messageId}' belongs to a different project`,
         403,
         "CROSS_PROJECT_FORBIDDEN",
+      );
+    }
+
+    if (run) {
+      if (!this.isRunAuthorizedToReply(run, questionMsg)) {
+        throw new ServiceError(
+          `Run '${run.id}' is not an authorized recipient for question '${questionMsg.id}'`,
+          403,
+          "FORBIDDEN_REPLY_TARGET",
+        );
+      }
+    } else if (
+      actorMember.kind !== "human" &&
+      questionMsg.payload.targetMemberId !== actorMember.id
+    ) {
+      throw new ServiceError(
+        `Member '${actorMember.id}' is not an authorized recipient for question '${questionMsg.id}'`,
+        403,
+        "FORBIDDEN_REPLY_TARGET",
       );
     }
 
@@ -892,21 +920,93 @@ export class ConversationService {
     }
 
     const nowMs = Math.trunc(this.now());
-    const replyMessage = this.appendMessage({
-      conversationId: conversation.id,
-      senderMemberId: actorMember.id,
-      senderKind: resolveSenderKindForMember(actorMember),
-      msgType: "reply",
-      bodyMd: input.replyMd,
-      payload: {
-        artifactIds: input.artifactIds,
-        ...(run ? { replierRunId: run.id } : {}),
-      },
-      turnPairId: questionMsg.turnPairId,
-      replyToMessageId: questionMsg.id,
-      createdAt: nowMs,
-    });
+    const askerRunId =
+      typeof questionMsg.payload.callerRunId === "string"
+        ? questionMsg.payload.callerRunId
+        : null;
 
+    const txResult = this.db.transaction(() => {
+      const createdReply = this.appendMessage({
+        conversationId: conversation.id,
+        senderMemberId: actorMember.id,
+        senderKind: resolveSenderKindForMember(actorMember),
+        msgType: "reply",
+        bodyMd: input.replyMd,
+        payload: {
+          artifactIds: input.artifactIds,
+          ...(run ? { replierRunId: run.id } : {}),
+        },
+        turnPairId: questionMsg.turnPairId,
+        replyToMessageId: questionMsg.id,
+        createdAt: nowMs,
+      });
+
+      let wokeRun: TaskRun | null = null;
+      let queuedLiveRun: TaskRun | null = null;
+
+      if (askerRunId) {
+        const askerRun = this.taskService.getRunById(askerRunId);
+        const askerTask = askerRun
+          ? this.taskService.getTaskById(askerRun.taskId)
+          : null;
+
+        if (
+          askerRun &&
+          askerTask &&
+          askerRun.projectId === conversation.projectId &&
+          !TERMINAL_RUN_STATUSES.has(askerRun.status) &&
+          askerTask.status !== "done" &&
+          askerTask.status !== "cancelled"
+        ) {
+          if (
+            askerRun.status === "waiting_reply" ||
+            (askerRun.status === "waiting_input" &&
+              askerTask.status === "in_progress")
+          ) {
+            const updateResult = this.db
+              .prepare(
+                `UPDATE task_runs
+                 SET status = 'running', last_activity_at = ?
+                 WHERE id = ? AND status IN ('waiting_reply', 'waiting_input')`,
+              )
+              .run(nowMs, askerRun.id);
+
+            if (updateResult.changes > 0) {
+              wokeRun = this.taskService.requireRunById(askerRun.id);
+            }
+          } else if (
+            askerRun.status === "starting" ||
+            askerRun.status === "running"
+          ) {
+            queuedLiveRun = askerRun;
+          }
+        }
+      }
+
+      let completedConsultRun: TaskRun | null = null;
+      if (run && run.runKind === "consultation") {
+        const consultUpdate = this.db
+          .prepare(
+            `UPDATE task_runs
+             SET status = 'succeeded', pid = NULL, ended_at = ?, last_activity_at = ?, outcome_summary = ?
+             WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
+          )
+          .run(nowMs, nowMs, `Replied to message ${questionMsg.id}`, run.id);
+
+        if (consultUpdate.changes > 0) {
+          completedConsultRun = this.taskService.requireRunById(run.id);
+        }
+      }
+
+      return {
+        replyMessage: createdReply,
+        wokeRun,
+        queuedLiveRun,
+        completedConsultRun,
+      };
+    })();
+
+    const { replyMessage, wokeRun, queuedLiveRun, completedConsultRun } = txResult;
     const sideEffects: McpSideEffect[] = [
       {
         type: "message.created",
@@ -918,92 +1018,42 @@ export class ConversationService {
     ];
 
     let wokeRunId: string | null = null;
-    const askerRunId =
-      typeof questionMsg.payload.callerRunId === "string"
-        ? questionMsg.payload.callerRunId
-        : null;
+    if (wokeRun || queuedLiveRun) {
+      const wakeMd = formatReplyWakeMd({
+        questionId: questionMsg.id,
+        replyMessage,
+        artifactIds: input.artifactIds,
+      });
 
-    if (askerRunId) {
-      const askerRun = this.taskService.getRunById(askerRunId);
-      const askerTask = askerRun
-        ? this.taskService.getTaskById(askerRun.taskId)
-        : null;
+      if (wokeRun) {
+        wokeRunId = wokeRun.id;
+        const wakeToken = this.signFreshTaskTokenForRun(wokeRun, nowMs);
 
-      if (
-        askerRun &&
-        askerTask &&
-        askerRun.projectId === conversation.projectId &&
-        !TERMINAL_RUN_STATUSES.has(askerRun.status) &&
-        askerTask.status !== "done" &&
-        askerTask.status !== "cancelled"
-      ) {
-        const wakeMd = formatReplyWakeMd({
-          questionId: questionMsg.id,
-          replyMessage,
-          artifactIds: input.artifactIds,
-        });
-
-        if (askerRun.status === "waiting_reply") {
-          this.db
-            .prepare(
-              `UPDATE task_runs
-               SET status = 'running', last_activity_at = ?
-               WHERE id = ? AND status = 'waiting_reply'`,
-            )
-            .run(nowMs, askerRun.id);
-
-          wokeRunId = askerRun.id;
-          const wakeToken = this.signFreshTaskTokenForRun(askerRun, nowMs);
-
-          sideEffects.push(
-            {
-              type: "web.broadcast",
-              projectId: askerRun.projectId,
-              event: {
-                type: "run.updated",
-                projectId: askerRun.projectId,
-                taskId: askerRun.taskId,
-                runId: askerRun.id,
-                status: "running",
-                externalSessionId: askerRun.externalSessionId,
-                ts: nowMs,
-              },
+        sideEffects.push(
+          {
+            type: "web.broadcast",
+            projectId: wokeRun.projectId,
+            event: {
+              type: "run.updated",
+              projectId: wokeRun.projectId,
+              taskId: wokeRun.taskId,
+              runId: wokeRun.id,
+              status: "running",
+              externalSessionId: wokeRun.externalSessionId,
+              ts: nowMs,
             },
-            {
-              type: "run.message",
-              runnerId: askerRun.runnerId,
-              message: {
-                type: "run.message",
-                runId: askerRun.id,
-                mode: "queue",
-                messageMd: wakeMd,
-                messageId: replyMessage.id,
-                externalSessionId: askerRun.externalSessionId,
-                taskToken: wakeToken,
-                payload: {
-                  kind: "question_reply",
-                  questionMessageId: questionMsg.id,
-                  replyMessageId: replyMessage.id,
-                  turnPairId: questionMsg.turnPairId,
-                  artifactIds: input.artifactIds,
-                },
-              },
-            },
-          );
-        } else if (
-          askerRun.status === "starting" ||
-          askerRun.status === "running"
-        ) {
-          sideEffects.push({
+          },
+          {
             type: "run.message",
-            runnerId: askerRun.runnerId,
+            runnerId: wokeRun.runnerId,
             message: {
               type: "run.message",
-              runId: askerRun.id,
+              runId: wokeRun.id,
               mode: "queue",
               messageMd: wakeMd,
               messageId: replyMessage.id,
-              externalSessionId: askerRun.externalSessionId,
+              externalSessionId: wokeRun.externalSessionId,
+              taskToken: wakeToken,
               payload: {
                 kind: "question_reply",
                 questionMessageId: questionMsg.id,
@@ -1012,34 +1062,46 @@ export class ConversationService {
                 artifactIds: input.artifactIds,
               },
             },
-          });
-        }
+          },
+        );
+      } else if (queuedLiveRun) {
+        sideEffects.push({
+          type: "run.message",
+          runnerId: queuedLiveRun.runnerId,
+          message: {
+            type: "run.message",
+            runId: queuedLiveRun.id,
+            mode: "queue",
+            messageMd: wakeMd,
+            messageId: replyMessage.id,
+            externalSessionId: queuedLiveRun.externalSessionId,
+            payload: {
+              kind: "question_reply",
+              questionMessageId: questionMsg.id,
+              replyMessageId: replyMessage.id,
+              turnPairId: questionMsg.turnPairId,
+              artifactIds: input.artifactIds,
+            },
+          },
+        });
       }
     }
 
     let consultationCompletedRunId: string | null = null;
-    if (run && run.runKind === "consultation") {
-      this.db
-        .prepare(
-          `UPDATE task_runs
-           SET status = 'succeeded', pid = NULL, ended_at = ?, last_activity_at = ?, outcome_summary = ?
-           WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
-        )
-        .run(nowMs, nowMs, `Replied to message ${questionMsg.id}`, run.id);
-
-      this.revocationSet?.revoke(run.id);
-      consultationCompletedRunId = run.id;
+    if (completedConsultRun) {
+      this.revocationSet?.revoke(completedConsultRun.id);
+      consultationCompletedRunId = completedConsultRun.id;
 
       sideEffects.push({
         type: "web.broadcast",
-        projectId: run.projectId,
+        projectId: completedConsultRun.projectId,
         event: {
           type: "run.updated",
-          projectId: run.projectId,
-          taskId: run.taskId,
-          runId: run.id,
+          projectId: completedConsultRun.projectId,
+          taskId: completedConsultRun.taskId,
+          runId: completedConsultRun.id,
           status: "succeeded",
-          externalSessionId: run.externalSessionId,
+          externalSessionId: completedConsultRun.externalSessionId,
           ts: nowMs,
         },
       });
@@ -1097,114 +1159,153 @@ export class ConversationService {
         continue;
       }
 
-      const callerRunId =
-        typeof payload.callerRunId === "string" ? payload.callerRunId : null;
-      const callerRun = callerRunId
-        ? this.taskService.getRunById(callerRunId)
-        : null;
-      if (callerRun && TERMINAL_RUN_STATUSES.has(callerRun.status)) {
+      try {
+        const result = this.db.transaction((): EscalatedBlocker | null => {
+          const alreadyHandled = this.db
+            .prepare(
+              `SELECT 1 FROM messages
+               WHERE reply_to_message_id = ?
+                 AND msg_type IN ('reply', 'escalation')
+               LIMIT 1`,
+            )
+            .get(row.id);
+          if (alreadyHandled) {
+            return null;
+          }
+
+          const task = this.taskService.getTaskById(row.task_id);
+          if (
+            !task ||
+            task.status === "done" ||
+            task.status === "cancelled" ||
+            (task.status !== "blocked" && !canTransitionTask(task.status, "blocked"))
+          ) {
+            return null;
+          }
+
+          const callerRunId =
+            typeof payload.callerRunId === "string" ? payload.callerRunId : null;
+          const callerRun = callerRunId
+            ? this.taskService.getRunById(callerRunId)
+            : null;
+          if (callerRun && TERMINAL_RUN_STATUSES.has(callerRun.status)) {
+            return null;
+          }
+
+          const isSupersededRun =
+            callerRun !== null &&
+            callerRun.runKind === "execution" &&
+            this.taskService.isExecutionRunSuperseded(task, callerRun);
+          const effectiveRun = isSupersededRun ? null : callerRun;
+
+          const subject =
+            typeof payload.subject === "string" && payload.subject.trim()
+              ? payload.subject.trim()
+              : "Unanswered question";
+          const reportedByMemberId =
+            row.sender_member_id ??
+            task.assigneeMemberId ??
+            task.creatorMemberId;
+
+          const blocker = this.blockerService.reportBlocker({
+            projectId: row.project_id,
+            taskId: row.task_id,
+            runId: effectiveRun?.id ?? null,
+            reportedByMemberId,
+            ownerMemberId: task.creatorMemberId,
+            category: "human_decision",
+            title: `Question timed out (${this.questionTimeoutSec}s): ${subject}`,
+            detailMd: `Question '${row.id}' received no reply within ${Math.round(this.questionTimeoutSec / 60)} minutes.\n\nQuestion:\n${row.body_md}`,
+            pauseActiveRun: effectiveRun !== null,
+          });
+
+          const escalationMsg = this.appendMessage({
+            conversationId: row.conversation_id,
+            senderKind: "system",
+            msgType: "escalation",
+            bodyMd: `Question '${row.id}' timed out and was escalated to blocker '${blocker.id}'.`,
+            payload: {
+              blockerId: blocker.id,
+              reason: "QUESTION_TIMEOUT",
+              timedOutQuestionId: row.id,
+            },
+            turnPairId: row.turn_pair_id,
+            replyToMessageId: row.id,
+            createdAt: ts,
+          });
+
+          const updatedTask = this.taskService.requireTaskById(row.task_id);
+          const sideEffects: McpSideEffect[] = [
+            {
+              type: "message.created",
+              projectId: row.project_id,
+              taskId: row.task_id,
+              conversationId: row.conversation_id,
+              message: escalationMsg,
+            },
+            {
+              type: "web.broadcast",
+              projectId: row.project_id,
+              event: {
+                type: "blocker.updated",
+                projectId: row.project_id,
+                taskId: row.task_id,
+                blockerId: blocker.id,
+                status: blocker.status,
+                category: blocker.category,
+                ts,
+              },
+            },
+            {
+              type: "web.broadcast",
+              projectId: row.project_id,
+              event: {
+                type: "task.updated",
+                projectId: row.project_id,
+                taskId: updatedTask.id,
+                status: updatedTask.status,
+                progressPct: updatedTask.progressPct,
+                statusSummary: updatedTask.statusSummary,
+                ts,
+              },
+            },
+          ];
+
+          if (effectiveRun) {
+            const refreshedRun = this.taskService.requireRunById(effectiveRun.id);
+            sideEffects.push({
+              type: "web.broadcast",
+              projectId: row.project_id,
+              event: {
+                type: "run.updated",
+                projectId: row.project_id,
+                taskId: row.task_id,
+                runId: refreshedRun.id,
+                status: refreshedRun.status,
+                externalSessionId: refreshedRun.externalSessionId,
+                ts,
+              },
+            });
+          }
+
+          return {
+            questionMessageId: row.id,
+            escalationMessageId: escalationMsg.id,
+            taskId: row.task_id,
+            projectId: row.project_id,
+            runId: effectiveRun?.id ?? null,
+            blocker,
+            sideEffects,
+          };
+        })();
+
+        if (result) {
+          escalated.push(result);
+        }
+      } catch {
+        // 单个超时候选的异常不影响全局其他项目与任务继续扫描
         continue;
       }
-
-      const subject =
-        typeof payload.subject === "string" && payload.subject.trim()
-          ? payload.subject.trim()
-          : "Unanswered question";
-      const reportedByMemberId =
-        row.sender_member_id ??
-        row.task_assignee_member_id ??
-        row.task_creator_member_id;
-
-      const blocker = this.blockerService.reportBlocker({
-        projectId: row.project_id,
-        taskId: row.task_id,
-        runId: callerRun?.id ?? null,
-        reportedByMemberId,
-        ownerMemberId: row.task_creator_member_id,
-        category: "human_decision",
-        title: `Question timed out (${this.questionTimeoutSec}s): ${subject}`,
-        detailMd: `Question '${row.id}' received no reply within ${Math.round(this.questionTimeoutSec / 60)} minutes.\n\nQuestion:\n${row.body_md}`,
-        pauseActiveRun: true,
-      });
-
-      const escalationMsg = this.appendMessage({
-        conversationId: row.conversation_id,
-        senderKind: "system",
-        msgType: "escalation",
-        bodyMd: `Question '${row.id}' timed out and was escalated to blocker '${blocker.id}'.`,
-        payload: {
-          blockerId: blocker.id,
-          reason: "QUESTION_TIMEOUT",
-          timedOutQuestionId: row.id,
-        },
-        turnPairId: row.turn_pair_id,
-        replyToMessageId: row.id,
-        createdAt: ts,
-      });
-
-      const updatedTask = this.taskService.requireTaskById(row.task_id);
-      const sideEffects: McpSideEffect[] = [
-        {
-          type: "message.created",
-          projectId: row.project_id,
-          taskId: row.task_id,
-          conversationId: row.conversation_id,
-          message: escalationMsg,
-        },
-        {
-          type: "web.broadcast",
-          projectId: row.project_id,
-          event: {
-            type: "blocker.updated",
-            projectId: row.project_id,
-            taskId: row.task_id,
-            blockerId: blocker.id,
-            status: blocker.status,
-            category: blocker.category,
-            ts,
-          },
-        },
-        {
-          type: "web.broadcast",
-          projectId: row.project_id,
-          event: {
-            type: "task.updated",
-            projectId: row.project_id,
-            taskId: updatedTask.id,
-            status: updatedTask.status,
-            progressPct: updatedTask.progressPct,
-            statusSummary: updatedTask.statusSummary,
-            ts,
-          },
-        },
-      ];
-
-      if (callerRun) {
-        const refreshedRun = this.taskService.requireRunById(callerRun.id);
-        sideEffects.push({
-          type: "web.broadcast",
-          projectId: row.project_id,
-          event: {
-            type: "run.updated",
-            projectId: row.project_id,
-            taskId: row.task_id,
-            runId: refreshedRun.id,
-            status: refreshedRun.status,
-            externalSessionId: refreshedRun.externalSessionId,
-            ts,
-          },
-        });
-      }
-
-      escalated.push({
-        questionMessageId: row.id,
-        escalationMessageId: escalationMsg.id,
-        taskId: row.task_id,
-        projectId: row.project_id,
-        runId: callerRun?.id ?? null,
-        blocker,
-        sideEffects,
-      });
     }
 
     return escalated;
@@ -1221,24 +1322,31 @@ export class ConversationService {
     turnCount: number;
     nowMs: number;
   }): AskMemberResult {
-    const questionMsg = this.appendMessage({
-      conversationId: params.thread.id,
-      senderMemberId: params.callerMember.id,
-      senderKind: resolveSenderKindForMember(params.callerMember),
-      msgType: "question",
-      bodyMd: params.input.questionMd,
-      payload: {
-        subject: params.input.subject,
-        blocking: params.input.blocking,
-        routedTier: "human",
-        targetMemberId: params.humanMember.id,
-        roleSlug: params.input.roleSlug ?? null,
-        targetTaskId: params.input.targetTaskId ?? null,
-        callerRunId: params.callerRun.id,
-      },
-      turnPairId: params.turnPairId,
-      createdAt: params.nowMs,
-    });
+    const { questionMsg, waitingRun } = this.db.transaction(() => {
+      const msg = this.appendMessage({
+        conversationId: params.thread.id,
+        senderMemberId: params.callerMember.id,
+        senderKind: resolveSenderKindForMember(params.callerMember),
+        msgType: "question",
+        bodyMd: params.input.questionMd,
+        payload: {
+          subject: params.input.subject,
+          blocking: params.input.blocking,
+          routedTier: "human",
+          targetMemberId: params.humanMember.id,
+          roleSlug: params.input.roleSlug ?? null,
+          targetTaskId: params.input.targetTaskId ?? null,
+          callerRunId: params.callerRun.id,
+        },
+        turnPairId: params.turnPairId,
+        createdAt: params.nowMs,
+      });
+
+      const updated = params.input.blocking
+        ? this.markRunWaitingReplyInTx(params.callerRun, params.nowMs)
+        : null;
+      return { questionMsg: msg, waitingRun: updated };
+    })();
 
     const sideEffects: McpSideEffect[] = [
       {
@@ -1262,8 +1370,20 @@ export class ConversationService {
       },
     ];
 
-    if (params.input.blocking) {
-      this.markRunWaitingReply(params.callerRun, params.nowMs, sideEffects);
+    if (waitingRun) {
+      sideEffects.push({
+        type: "web.broadcast",
+        projectId: waitingRun.projectId,
+        event: {
+          type: "run.updated",
+          projectId: waitingRun.projectId,
+          taskId: waitingRun.taskId,
+          runId: waitingRun.id,
+          status: waitingRun.status,
+          externalSessionId: waitingRun.externalSessionId,
+          ts: params.nowMs,
+        },
+      });
     }
 
     return {
@@ -1291,25 +1411,32 @@ export class ConversationService {
       | "role_project_active";
     nowMs: number;
   }): AskMemberResult {
-    const questionMsg = this.appendMessage({
-      conversationId: params.thread.id,
-      senderMemberId: params.callerMember.id,
-      senderKind: resolveSenderKindForMember(params.callerMember),
-      msgType: "question",
-      bodyMd: params.input.questionMd,
-      payload: {
-        subject: params.input.subject,
-        blocking: params.input.blocking,
-        routedTier: params.routedTier,
-        targetMemberId: params.targetRun.memberId,
-        targetRunId: params.targetRun.id,
-        targetTaskId: params.targetRun.taskId,
-        roleSlug: params.input.roleSlug ?? null,
-        callerRunId: params.callerRun.id,
-      },
-      turnPairId: params.turnPairId,
-      createdAt: params.nowMs,
-    });
+    const { questionMsg, waitingRun } = this.db.transaction(() => {
+      const msg = this.appendMessage({
+        conversationId: params.thread.id,
+        senderMemberId: params.callerMember.id,
+        senderKind: resolveSenderKindForMember(params.callerMember),
+        msgType: "question",
+        bodyMd: params.input.questionMd,
+        payload: {
+          subject: params.input.subject,
+          blocking: params.input.blocking,
+          routedTier: params.routedTier,
+          targetMemberId: params.targetRun.memberId,
+          targetRunId: params.targetRun.id,
+          targetTaskId: params.targetRun.taskId,
+          roleSlug: params.input.roleSlug ?? null,
+          callerRunId: params.callerRun.id,
+        },
+        turnPairId: params.turnPairId,
+        createdAt: params.nowMs,
+      });
+
+      const updated = params.input.blocking
+        ? this.markRunWaitingReplyInTx(params.callerRun, params.nowMs)
+        : null;
+      return { questionMsg: msg, waitingRun: updated };
+    })();
 
     const deliveryToken =
       params.targetRun.status === "waiting_input"
@@ -1356,8 +1483,20 @@ export class ConversationService {
       },
     ];
 
-    if (params.input.blocking) {
-      this.markRunWaitingReply(params.callerRun, params.nowMs, sideEffects);
+    if (waitingRun) {
+      sideEffects.push({
+        type: "web.broadcast",
+        projectId: waitingRun.projectId,
+        event: {
+          type: "run.updated",
+          projectId: waitingRun.projectId,
+          taskId: waitingRun.taskId,
+          runId: waitingRun.id,
+          status: waitingRun.status,
+          externalSessionId: waitingRun.externalSessionId,
+          ts: params.nowMs,
+        },
+      });
     }
 
     return {
@@ -1735,31 +1874,66 @@ export class ConversationService {
     };
   }
 
-  private markRunWaitingReply(
-    callerRun: TaskRun,
-    nowMs: number,
-    sideEffects: McpSideEffect[],
-  ): void {
+  private isRunAuthorizedToReply(run: TaskRun, questionMsg: Message): boolean {
+    const payload = questionMsg.payload;
+    const callerRunId =
+      typeof payload.callerRunId === "string" ? payload.callerRunId : null;
+    if (callerRunId && run.id === callerRunId) {
+      return false;
+    }
+
+    if (payload.routedTier === "human") {
+      return run.memberId === payload.targetMemberId;
+    }
+
+    const targetRunId =
+      typeof payload.targetRunId === "string" ? payload.targetRunId : null;
+    const targetTaskId =
+      typeof payload.targetTaskId === "string" ? payload.targetTaskId : null;
+    const targetMemberId =
+      typeof payload.targetMemberId === "string" ? payload.targetMemberId : null;
+    const roleSlug =
+      typeof payload.roleSlug === "string" ? payload.roleSlug : null;
+
+    if (targetRunId) {
+      if (run.id === targetRunId) {
+        return true;
+      }
+      if (
+        targetTaskId &&
+        run.runKind === "execution" &&
+        run.taskId === targetTaskId &&
+        (!targetMemberId || run.memberId === targetMemberId)
+      ) {
+        const origTarget = this.taskService.getRunById(targetRunId);
+        if (origTarget && TERMINAL_RUN_STATUSES.has(origTarget.status)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    if (targetTaskId) {
+      return run.taskId === targetTaskId;
+    }
+    if (targetMemberId) {
+      return run.memberId === targetMemberId;
+    }
+    if (roleSlug) {
+      const effective = this.tryResolveEffectiveMember(run.projectId, run.memberId);
+      return effective?.roleSlug === roleSlug;
+    }
+    return false;
+  }
+
+  private markRunWaitingReplyInTx(callerRun: TaskRun, nowMs: number): TaskRun {
     this.db
       .prepare(
         "UPDATE task_runs SET status = 'waiting_reply', pid = NULL, last_activity_at = ? WHERE id = ?",
       )
       .run(nowMs, callerRun.id);
 
-    const updated = this.taskService.requireRunById(callerRun.id);
-    sideEffects.push({
-      type: "web.broadcast",
-      projectId: updated.projectId,
-      event: {
-        type: "run.updated",
-        projectId: updated.projectId,
-        taskId: updated.taskId,
-        runId: updated.id,
-        status: updated.status,
-        externalSessionId: updated.externalSessionId,
-        ts: nowMs,
-      },
-    });
+    return this.taskService.requireRunById(callerRun.id);
   }
 
   private resolveTurnPairId(callerMemberId: string, input: AskMemberInput): string {

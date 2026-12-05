@@ -728,29 +728,39 @@ export class McpDispatcher {
     );
 
     const ts = Math.trunc(this.now());
-    const result = this.lockService.acquireLock({
-      runnerId: run.runnerId,
-      projectId: run.projectId,
-      taskId: run.taskId,
-      runId: run.id,
-      scope: args.scope,
-      resourceName: args.resourceName,
-      reason: args.reason,
-      nowMs: ts,
-    });
+    const { result, updatedRun } = this.db.transaction(() => {
+      const lockResult = this.lockService.acquireLock({
+        runnerId: run.runnerId,
+        projectId: run.projectId,
+        taskId: run.taskId,
+        runId: run.id,
+        scope: args.scope,
+        resourceName: args.resourceName,
+        reason: args.reason,
+        nowMs: ts,
+      });
+
+      if (lockResult.status === "queued") {
+        this.db
+          .prepare(
+            `UPDATE task_runs
+             SET status = 'waiting_lock', pid = NULL, last_activity_at = ?
+             WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
+          )
+          .run(ts, run.id);
+
+        return {
+          result: lockResult,
+          updatedRun: this.taskService.requireRunById(run.id),
+        };
+      }
+
+      return { result: lockResult, updatedRun: null };
+    })();
 
     const effects: McpSideEffect[] = [];
 
-    if (result.status === "queued") {
-      this.db
-        .prepare(
-          `UPDATE task_runs
-           SET status = 'waiting_lock', pid = NULL, last_activity_at = ?
-           WHERE id = ? AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
-        )
-        .run(ts, run.id);
-
-      const updatedRun = this.taskService.requireRunById(run.id);
+    if (result.status === "queued" && updatedRun) {
       effects.push(
         this.makeRunUpdatedEffect(updatedRun, ts),
         {
@@ -1125,50 +1135,58 @@ export class McpDispatcher {
         )
         .get(grant.runId);
 
-      const dispatchedPlan = !waitingQueueRow
-        ? this.schedulerService.dispatchWaitingRun(grant.runId)
-        : null;
+      if (!waitingQueueRow) {
+        const dispatchedPlan = this.schedulerService.dispatchWaitingRun(grant.runId);
 
-      if (dispatchedPlan) {
-        effects.push(
-          {
-            type: "run.start",
-            runnerId: dispatchedPlan.runnerId,
-            plan: dispatchedPlan,
-            message: dispatchedPlan.startMessage,
-          },
-          this.makeTaskUpdatedEffect(dispatchedPlan.task, ts),
-          this.makeRunUpdatedEffect(dispatchedPlan.run, ts),
-        );
-      } else {
-        const waitingRun = this.taskService.getRunById(grant.runId);
-        if (waitingRun && waitingRun.status === "waiting_lock") {
-          this.db
-            .prepare(
-              `UPDATE task_runs
-               SET status = 'running', last_activity_at = ?
-               WHERE id = ? AND status = 'waiting_lock'`,
-            )
-            .run(ts, waitingRun.id);
-
-          const resumedRun = this.taskService.requireRunById(waitingRun.id);
+        if (dispatchedPlan) {
           effects.push(
             {
-              type: "lock.granted",
-              runnerId: grant.runnerId,
-              grant,
-              message: {
-                type: "lock.granted",
-                lockKey: grant.lockKey,
-                runId: grant.runId,
-                taskId: grant.taskId,
-                leaseToken: grant.leaseToken,
-                leaseExpiresAt: grant.leaseExpiresAt,
-                ticketId: grant.ticketId,
-              },
+              type: "run.start",
+              runnerId: dispatchedPlan.runnerId,
+              plan: dispatchedPlan,
+              message: dispatchedPlan.startMessage,
             },
-            this.makeRunUpdatedEffect(resumedRun, ts),
+            this.makeTaskUpdatedEffect(dispatchedPlan.task, ts),
+            this.makeRunUpdatedEffect(dispatchedPlan.run, ts),
           );
+        } else {
+          const waitingRun = this.taskService.getRunById(grant.runId);
+          const waitingTask = waitingRun
+            ? this.taskService.getTaskById(waitingRun.taskId)
+            : null;
+          if (
+            waitingRun &&
+            waitingRun.status === "waiting_lock" &&
+            waitingTask &&
+            waitingTask.status === "in_progress"
+          ) {
+            this.db
+              .prepare(
+                `UPDATE task_runs
+                 SET status = 'running', last_activity_at = ?
+                 WHERE id = ? AND status = 'waiting_lock'`,
+              )
+              .run(ts, waitingRun.id);
+
+            const resumedRun = this.taskService.requireRunById(waitingRun.id);
+            effects.push(
+              {
+                type: "lock.granted",
+                runnerId: grant.runnerId,
+                grant,
+                message: {
+                  type: "lock.granted",
+                  lockKey: grant.lockKey,
+                  runId: grant.runId,
+                  taskId: grant.taskId,
+                  leaseToken: grant.leaseToken,
+                  leaseExpiresAt: grant.leaseExpiresAt,
+                  ticketId: grant.ticketId,
+                },
+              },
+              this.makeRunUpdatedEffect(resumedRun, ts),
+            );
+          }
         }
       }
 

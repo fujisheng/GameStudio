@@ -1683,3 +1683,589 @@ describe("McpDispatcher: 13-tool coverage, Epic rollup final gate, lock queuing 
     }
   });
 });
+
+describe("Task 7 Fix Round 1 Regressions", () => {
+  it("preserves static pre-start waiting_lock across partial multi-lock release and runner capacity exhaustion", async () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "proj-static-locks",
+        name: "Static Lock Project",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(
+        ctx.authService,
+        ctx.runnerService,
+        "Mac-Static",
+        ["antigravity", "opencode2", "codex"],
+        3,
+      );
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/proj-static-locks",
+        isPrimary: true,
+      });
+
+      const dev1 = createAgentMember(ctx.memberService, "client-dev", "Dev-1");
+      const dev2 = createAgentMember(ctx.memberService, "server-dev", "Dev-2");
+      const dev3 = createAgentMember(
+        ctx.memberService,
+        "design-specialist",
+        "Dev-3",
+      );
+      for (const m of [dev1, dev2, dev3]) {
+        ctx.memberService.assignMemberToProject({
+          projectId: project.id,
+          memberId: m.id,
+        });
+      }
+
+      const staticScheduler = new SchedulerService(ctx.db, {
+        taskService: ctx.taskService,
+        dagService: ctx.dagService,
+        projectService: ctx.projectService,
+        runnerService: ctx.runnerService,
+        skillService: ctx.skillService,
+        memberService: ctx.memberService,
+        revocationSet: ctx.revocationSet,
+        config: ctx.config,
+        acquireStaticLocks: ({
+          runnerId,
+          projectId,
+          taskId,
+          runId,
+          requiredLocks,
+          projectPriority,
+          taskPriority,
+        }) => {
+          let allAcquired = true;
+          for (const lockSpec of requiredLocks) {
+            const scope = lockSpec.startsWith("host:") ? "host" : "project";
+            const res = ctx.lockService.acquireLock({
+              runnerId,
+              projectId,
+              taskId,
+              runId,
+              scope,
+              resourceName: lockSpec,
+              projectPriority,
+              taskPriority,
+            });
+            if (res.status !== "acquired") {
+              allAcquired = false;
+            }
+          }
+          return allAcquired;
+        },
+      });
+      const dispatcher = new McpDispatcher(ctx.db, {
+        taskService: ctx.taskService,
+        dagService: ctx.dagService,
+        schedulerService: staticScheduler,
+        lockService: ctx.lockService,
+        blockerService: ctx.blockerService,
+        gateService: ctx.gateService,
+        artifactService: ctx.artifactService,
+        conversationService: ctx.conversationService,
+        memberService: ctx.memberService,
+        projectService: ctx.projectService,
+        revocationSet: ctx.revocationSet,
+        config: ctx.config,
+      });
+
+      const holderATask = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Holder A (unity-editor)",
+        taskType: "code",
+        priority: "p0",
+        assigneeMemberId: dev1.id,
+        creatorMemberId: ctx.producerMemberId,
+        requiredLocks: ["project:unity-editor"],
+      });
+      const holderBTask = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Holder B (unity-slot)",
+        taskType: "code",
+        priority: "p1",
+        assigneeMemberId: dev2.id,
+        creatorMemberId: ctx.producerMemberId,
+        requiredLocks: ["host:unity-slot"],
+      });
+
+      const initialPlans = staticScheduler.dispatchReadyTasks();
+      expect(initialPlans).toHaveLength(2);
+      const planA = initialPlans.find((p) => p.task.id === holderATask.id)!;
+      const planB = initialPlans.find((p) => p.task.id === holderBTask.id)!;
+      staticScheduler.markRunStarted(planA.run.id, 601);
+      staticScheduler.markRunStarted(planB.run.id, 602);
+
+      // Now runner has 2/2 active runs AND both locks are held.
+      // Create queued task requiring BOTH static locks!
+      const multiLockTask = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Multi-Lock Static Task",
+        taskType: "design",
+        priority: "p2",
+        assigneeMemberId: dev3.id,
+        creatorMemberId: ctx.producerMemberId,
+        requiredLocks: ["project:unity-editor", "host:unity-slot"],
+      });
+      expect(staticScheduler.dispatchReadyTasks()).toHaveLength(0);
+      const queuedTask1 = ctx.taskService.requireTaskById(multiLockTask.id);
+      expect(queuedTask1.status).toBe("queued");
+      const staticRunId = queuedTask1.activeRunId!;
+      expect(ctx.taskService.requireRunById(staticRunId).status).toBe(
+        "waiting_lock",
+      );
+
+      // Find lease tokens held by planA and planB
+      const snapshot = ctx.lockService.listActiveLocksAndQueue(runner.id);
+      const lockA = snapshot.locks.find((l) => l.holderRunId === planA.run.id)!;
+      const lockB = snapshot.locks.find((l) => l.holderRunId === planB.run.id)!;
+      const dev1Role = ctx.memberService.getRoleProfileBySlug("client-dev")!;
+      const dev2Role = ctx.memberService.getRoleProfileBySlug("server-dev")!;
+
+      // Release 1st lock -> multiLockTask acquires lockA, STILL waits on lockB -> must stay waiting_lock & queued!
+      const rel1 = await dispatcher.dispatch(
+        makeTaskToken(planA.run, dev1Role.id),
+        "studio_release_lock",
+        {
+          scope: "project",
+          resourceName: "unity-editor",
+          leaseToken: lockA.leaseToken,
+        },
+      );
+      expect(
+        validateOutput("studio_release_lock", rel1.output).grantedNextRunIds,
+      ).toEqual([staticRunId]);
+      expect(
+        rel1.effects.some(
+          (e) => e.type === "lock.granted" || e.type === "run.start",
+        ),
+      ).toBe(false);
+      expect(ctx.taskService.requireRunById(staticRunId).status).toBe(
+        "waiting_lock",
+      );
+      expect(ctx.taskService.requireTaskById(multiLockTask.id).status).toBe(
+        "queued",
+      );
+
+      // Release 2nd lock while runner capacity is full (maxConcurrentRuns lowered to 2 while planA & planB are still 'running')
+      // dispatchWaitingRun returns null; run must stay waiting_lock & queued (NOT corrupted to 'running'!)
+      ctx.db
+        .prepare("UPDATE runners SET max_concurrent_runs = 2 WHERE id = ?")
+        .run(runner.id);
+      const rel2 = await dispatcher.dispatch(
+        makeTaskToken(planB.run, dev2Role.id),
+        "studio_release_lock",
+        {
+          scope: "host",
+          resourceName: "unity-slot",
+          leaseToken: lockB.leaseToken,
+        },
+      );
+      expect(
+        validateOutput("studio_release_lock", rel2.output).grantedNextRunIds,
+      ).toEqual([staticRunId]);
+      expect(
+        rel2.effects.some(
+          (e) => e.type === "lock.granted" || e.type === "run.start",
+        ),
+      ).toBe(false);
+      expect(ctx.taskService.requireRunById(staticRunId).status).toBe(
+        "waiting_lock",
+      );
+      expect(ctx.taskService.requireTaskById(multiLockTask.id).status).toBe(
+        "queued",
+      );
+
+      // Once planA finishes & frees a runner slot, dispatchWaitingRun cleanly starts staticRunId!
+      await dispatcher.dispatch(
+        makeTaskToken(planA.run, dev1Role.id),
+        "studio_complete_task",
+        { summaryMd: "Holder A done" },
+      );
+      const dispatched = staticScheduler.dispatchWaitingRun(staticRunId);
+      expect(dispatched).not.toBeNull();
+      expect(dispatched!.run.status).toBe("starting");
+      expect(dispatched!.task.status).toBe("in_progress");
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("isolates stale/superseded candidates and preserves atomicity during sweepTimedOutQuestions", () => {
+    const nowRef = { value: 1_700_000_000_000 };
+    const ctx = setupContext(nowRef);
+    try {
+      const projA = ctx.projectService.createProject({
+        slug: "proj-sweep-a",
+        name: "Sweep A",
+        engineType: "unity",
+      });
+      const projB = ctx.projectService.createProject({
+        slug: "proj-sweep-b",
+        name: "Sweep B",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(
+        ctx.authService,
+        ctx.runnerService,
+        "Mac-Sweep",
+      );
+      for (const proj of [projA, projB]) {
+        ctx.projectService.upsertRunnerBinding({
+          projectId: proj.id,
+          runnerId: runner.id,
+          localPath: `/tmp/${proj.slug}`,
+          isPrimary: true,
+        });
+      }
+
+      const devA1 = createAgentMember(ctx.memberService, "client-dev", "Dev-A1");
+      const devA2 = createAgentMember(
+        ctx.memberService,
+        "design-specialist",
+        "Dev-A2",
+      );
+      const devB = createAgentMember(ctx.memberService, "server-dev", "Dev-B");
+      ctx.memberService.assignMemberToProject({
+        projectId: projA.id,
+        memberId: devA1.id,
+      });
+      ctx.memberService.assignMemberToProject({
+        projectId: projA.id,
+        memberId: devA2.id,
+      });
+      ctx.memberService.assignMemberToProject({
+        projectId: projB.id,
+        memberId: devB.id,
+      });
+
+      const taskStaleState = ctx.taskService.createTask({
+        projectId: projA.id,
+        title: "Task changes_requested",
+        taskType: "code",
+        assigneeMemberId: devA1.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const taskSuperseded = ctx.taskService.createTask({
+        projectId: projA.id,
+        title: "Task Superseded",
+        taskType: "design",
+        assigneeMemberId: devA2.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const taskValidB = ctx.taskService.createTask({
+        projectId: projB.id,
+        title: "Valid Timed Out Task B",
+        taskType: "code",
+        assigneeMemberId: devB.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+
+      const plans = ctx.schedulerService.dispatchReadyTasks();
+      const stalePlan = plans.find((p) => p.task.id === taskStaleState.id)!;
+      const supPlan1 = plans.find((p) => p.task.id === taskSuperseded.id)!;
+      const validBPlan = plans.find((p) => p.task.id === taskValidB.id)!;
+
+      // Both stalePlan and supPlan1 ask blocking questions at t=now
+      ctx.conversationService.askMember(stalePlan.run.id, {
+        targetMemberId: ctx.producerMemberId,
+        subject: "Stale task status question",
+        questionMd: "Will become changes_requested",
+        blocking: true,
+      });
+      ctx.conversationService.askMember(supPlan1.run.id, {
+        targetMemberId: ctx.producerMemberId,
+        subject: "Superseded run question",
+        questionMd: "Run 1 will be superseded by Run 2",
+        blocking: true,
+      });
+      const validBAsk = ctx.conversationService.askMember(validBPlan.run.id, {
+        targetMemberId: ctx.producerMemberId,
+        subject: "Valid timeout B",
+        questionMd: "Should still sweep!",
+        blocking: true,
+      });
+
+      // Put taskStaleState into backlog (cannot transition directly to blocked and not auto-dispatched)
+      ctx.db
+        .prepare("UPDATE tasks SET status = 'backlog', active_run_id = NULL WHERE id = ?")
+        .run(taskStaleState.id);
+
+      // Supersede supPlan1 with a newer execution attempt_no=2 (non-terminal!)
+      const supRun2Id = "sup-run-2";
+      ctx.db
+        .prepare(
+          `INSERT INTO task_runs (
+             id, project_id, task_id, member_id, attempt_no, run_kind,
+             runner_id, adapter_type, agent_id, status, started_at, last_activity_at
+           )
+           VALUES (?, ?, ?, ?, 2, 'execution', ?, 'native-cli', 'opencode2', 'running', ?, ?)`,
+        )
+        .run(
+          supRun2Id,
+          projA.id,
+          taskSuperseded.id,
+          devA2.id,
+          runner.id,
+          nowRef.value + 1000,
+          nowRef.value + 1000,
+        );
+      ctx.db
+        .prepare("UPDATE tasks SET active_run_id = ? WHERE id = ?")
+        .run(supRun2Id, taskSuperseded.id);
+
+      // Sweep at +15m: must NOT abort on taskStaleState or supPlan1, and must cleanly escalate supPlan1 (with runId=null) & validBAsk!
+      const escalated = ctx.conversationService.sweepTimedOutQuestions(
+        nowRef.value + 15 * 60 * 1000,
+      );
+      expect(escalated.some((e) => e.taskId === taskValidB.id)).toBe(true);
+      expect(
+        escalated.find((e) => e.taskId === taskValidB.id)?.questionMessageId,
+      ).toBe(validBAsk.messageId);
+
+      const supEscalated = escalated.find((e) => e.taskId === taskSuperseded.id);
+      expect(supEscalated).toBeDefined();
+      expect(supEscalated!.runId).toBeNull();
+      expect(ctx.taskService.requireRunById(supRun2Id).status).toBe("running");
+
+      // Test rollback atomicity if escalation message insert fails mid-sweep
+      const atomicTask = ctx.taskService.createTask({
+        projectId: projB.id,
+        title: "Atomicity Check Task",
+        taskType: "code",
+        assigneeMemberId: devB.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const atomicPlan = ctx.schedulerService
+        .dispatchReadyTasks()
+        .find((p) => p.task.id === atomicTask.id)!;
+      const atomicAsk = ctx.conversationService.askMember(atomicPlan.run.id, {
+        targetMemberId: ctx.producerMemberId,
+        subject: "Atomic check",
+        questionMd: "Rollback test",
+        blocking: true,
+      });
+
+      const originalAppend = ctx.conversationService.appendMessage.bind(
+        ctx.conversationService,
+      );
+      ctx.conversationService.appendMessage = () => {
+        throw new Error("Simulated escalation write failure");
+      };
+      const failedSweep = ctx.conversationService.sweepTimedOutQuestions(
+        nowRef.value + 30 * 60 * 1000,
+      );
+      expect(failedSweep).toHaveLength(0);
+      // Blocker creation rolled back cleanly, task stays in_progress and no orphaned blocker exists!
+      expect(ctx.blockerService.listBlockersForTask(atomicTask.id)).toHaveLength(
+        0,
+      );
+      expect(ctx.taskService.requireTaskById(atomicTask.id).status).toBe(
+        "in_progress",
+      );
+
+      // Restore appendMessage -> subsequent sweep succeeds once!
+      ctx.conversationService.appendMessage = originalAppend;
+      const recoveredSweep = ctx.conversationService.sweepTimedOutQuestions(
+        nowRef.value + 30 * 60 * 1000,
+      );
+      expect(recoveredSweep).toHaveLength(1);
+      expect(recoveredSweep[0].questionMessageId).toBe(atomicAsk.messageId);
+    } finally {
+      ctx.db.close();
+    }
+  });
+
+  it("enforces replyMessage target/msgType authorization and wakes waiting_input runs on non-blocking replies", async () => {
+    const ctx = setupContext();
+    try {
+      const project = ctx.projectService.createProject({
+        slug: "proj-reply-auth",
+        name: "Reply Auth Project",
+        engineType: "unity",
+      });
+      const runner = registerOnlineRunner(
+        ctx.authService,
+        ctx.runnerService,
+        "Mac-ReplyAuth",
+      );
+      ctx.projectService.upsertRunnerBinding({
+        projectId: project.id,
+        runnerId: runner.id,
+        localPath: "/tmp/proj-reply-auth",
+        isPrimary: true,
+      });
+
+      const asker = createAgentMember(ctx.memberService, "ui-artist", "Asker");
+      const target = createAgentMember(
+        ctx.memberService,
+        "design-specialist",
+        "Target",
+      );
+      const bystander = createAgentMember(
+        ctx.memberService,
+        "client-dev",
+        "Bystander",
+      );
+      for (const m of [asker, target, bystander]) {
+        ctx.memberService.assignMemberToProject({
+          projectId: project.id,
+          memberId: m.id,
+        });
+      }
+
+      const taskAsker = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Asker Task",
+        taskType: "art",
+        assigneeMemberId: asker.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const taskTarget = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Target Task",
+        taskType: "design",
+        assigneeMemberId: target.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+      const taskBystander = ctx.taskService.createTask({
+        projectId: project.id,
+        title: "Bystander Task",
+        taskType: "code",
+        assigneeMemberId: bystander.id,
+        creatorMemberId: ctx.producerMemberId,
+      });
+
+      const plans = ctx.schedulerService.dispatchReadyTasks();
+      const askerPlan = plans.find((p) => p.task.id === taskAsker.id)!;
+      const targetPlan = plans.find((p) => p.task.id === taskTarget.id)!;
+      const bystanderPlan = plans.find((p) => p.task.id === taskBystander.id)!;
+      ctx.schedulerService.markRunStarted(askerPlan.run.id, 701, "ext-asker");
+      ctx.schedulerService.markRunStarted(targetPlan.run.id, 702, "ext-target");
+      ctx.schedulerService.markRunStarted(
+        bystanderPlan.run.id,
+        703,
+        "ext-bystander",
+      );
+
+      // 1. Replying to non-question message -> 400 INVALID_REPLY_TARGET
+      const conv = ctx.conversationService.getOrCreateConversation(
+        project.id,
+        taskAsker.id,
+        "structured_thread",
+      );
+      const chatMsg = ctx.conversationService.appendMessage({
+        conversationId: conv.id,
+        senderMemberId: ctx.producerMemberId,
+        senderKind: "human",
+        msgType: "chat",
+        bodyMd: "Just a note",
+      });
+      expectSyncServiceError(
+        () =>
+          ctx.conversationService.replyMessage(targetPlan.run.id, {
+            messageId: chatMsg.id,
+            replyMd: "Cannot reply to chat",
+            artifactIds: [],
+          }),
+        400,
+        "INVALID_REPLY_TARGET",
+      );
+
+      // 2. Question addressed to human cannot be spoofed by any agent run -> 403 FORBIDDEN_REPLY_TARGET
+      const humanQuestion = ctx.conversationService.askMember(
+        askerPlan.run.id,
+        {
+          targetMemberId: ctx.producerMemberId,
+          subject: "Human only",
+          questionMd: "Need producer decision",
+          blocking: false,
+        },
+      );
+      expectSyncServiceError(
+        () =>
+          ctx.conversationService.replyMessage(bystanderPlan.run.id, {
+            messageId: humanQuestion.messageId!,
+            replyMd: "Spoofed human reply",
+            artifactIds: [],
+          }),
+        403,
+        "FORBIDDEN_REPLY_TARGET",
+      );
+
+      // 3. Non-blocking question to targetPlan, then asker finishes turn cleanly (waiting_input)
+      const nonBlockingAsk = ctx.conversationService.askMember(
+        askerPlan.run.id,
+        {
+          targetTaskId: taskTarget.id,
+          subject: "Async config check",
+          questionMd: "What max wave count?",
+          blocking: false,
+        },
+      );
+      expect(ctx.taskService.requireRunById(askerPlan.run.id).status).toBe(
+        "running",
+      );
+      ctx.schedulerService.handleProcessExit(askerPlan.run.id, 0);
+      expect(ctx.taskService.requireRunById(askerPlan.run.id).status).toBe(
+        "waiting_input",
+      );
+
+      // Unrelated bystander run in same project cannot reply -> 403 FORBIDDEN_REPLY_TARGET
+      const bystanderRole = ctx.memberService.getRoleProfileBySlug("client-dev")!;
+      await expectAsyncServiceError(
+        () =>
+          ctx.mcpDispatcher.dispatch(
+            makeTaskToken(bystanderPlan.run, bystanderRole.id),
+            "studio_reply_message",
+            {
+              messageId: nonBlockingAsk.messageId!,
+              replyMd: "Spoofed bystander reply",
+            },
+          ),
+        403,
+        "FORBIDDEN_REPLY_TARGET",
+      );
+
+      // Self-reply by asker also rejected -> 403 FORBIDDEN_REPLY_TARGET
+      expectSyncServiceError(
+        () =>
+          ctx.conversationService.replyMessage(askerPlan.run.id, {
+            messageId: nonBlockingAsk.messageId!,
+            replyMd: "Self reply",
+            artifactIds: [],
+          }),
+        403,
+        "FORBIDDEN_REPLY_TARGET",
+      );
+
+      // Intended target replies -> wakes waiting_input askerRun back to running with fresh taskToken!
+      const validReply = ctx.conversationService.replyMessage(
+        targetPlan.run.id,
+        {
+          messageId: nonBlockingAsk.messageId!,
+          replyMd: "Max wave count is 20",
+          artifactIds: [],
+        },
+      );
+      expect(validReply.wokeRunId).toBe(askerPlan.run.id);
+      expect(ctx.taskService.requireRunById(askerPlan.run.id).status).toBe(
+        "running",
+      );
+      const wakeMsg = validReply.sideEffects.find(
+        (e) => e.type === "run.message" && e.message.runId === askerPlan.run.id,
+      );
+      expect(wakeMsg).toBeDefined();
+      if (wakeMsg?.type === "run.message") {
+        expect(wakeMsg.message.taskToken).toBeTruthy();
+        expect(wakeMsg.message.externalSessionId).toBe("ext-asker");
+      }
+    } finally {
+      ctx.db.close();
+    }
+  });
+});
