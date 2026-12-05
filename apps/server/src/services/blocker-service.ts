@@ -338,13 +338,26 @@ export class BlockerService {
           )
           .run(note || task.statusSummary, now, task.id);
 
-        this.db
-          .prepare(
-            `UPDATE task_runs
-             SET status = 'running', last_activity_at = ?
-             WHERE id = ? AND status IN ('starting', 'waiting_input', 'waiting_reply', 'paused_gate', 'waiting_lock')`,
-          )
-          .run(now, activeRun.id);
+        const runnerRow = this.db
+          .prepare("SELECT status FROM runners WHERE id = ? LIMIT 1")
+          .get(activeRun.runnerId) as { status: string } | undefined;
+
+        if (runnerRow?.status === "online") {
+          this.db
+            .prepare(
+              `UPDATE task_runs
+               SET status = 'running', last_activity_at = ?
+               WHERE id = ? AND status IN ('starting', 'waiting_input', 'waiting_reply', 'paused_gate', 'waiting_lock')`,
+            )
+            .run(now, activeRun.id);
+        } else {
+          // Runner 离线时保留 Run 暂停态，防止巡检误判 lost，待重连投递唤醒指令后再置 running
+          this.db
+            .prepare(
+              "UPDATE task_runs SET last_activity_at = ? WHERE id = ?",
+            )
+            .run(now, activeRun.id);
+        }
 
         shouldResumeRun = true;
         wakeRunId = activeRun.id;

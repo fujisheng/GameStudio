@@ -10,7 +10,6 @@ import {
   TaskTypeSchema,
   WorkspaceModeSchema,
 } from "@gamestudio/protocol";
-import { signTaskToken } from "../../auth/tokens.js";
 import { ServiceError } from "../../services/json-helpers.js";
 import { buildLockKey } from "../../services/lock-service.js";
 import {
@@ -296,42 +295,12 @@ export async function registerTaskRoutes(
       };
     }
 
-    const effective = ctx.memberService.resolveEffectiveMemberConfig(
-      activeRun.projectId,
-      activeRun.memberId,
-    );
-    const taskToken = signTaskToken(
-      {
-        projectId: activeRun.projectId,
-        taskId: activeRun.taskId,
-        runId: activeRun.id,
-        memberId: activeRun.memberId,
-        roleProfileId: effective.roleProfileId,
-        exp: Math.floor(nowMs / 1000) + ctx.config.taskTokenTtlSec,
-      },
-      ctx.config.tokenSecret,
-    );
-
-    if (activeRun.status === "waiting_input") {
-      ctx.db
-        .prepare(
-          "UPDATE task_runs SET status = 'running', last_activity_at = ? WHERE id = ?",
-        )
-        .run(nowMs, activeRun.id);
-      ctx.wsHub.broadcastRunUpdated(
-        ctx.taskService.requireRunById(activeRun.id),
-        nowMs,
-      );
-    }
-
-    const delivered = ctx.wsHub.deliverOrQueueRunMessage(activeRun.runnerId, {
-      type: "run.message",
+    const { delivered } = ctx.wsHub.deliverWakeupMessage({
+      runnerId: activeRun.runnerId,
       runId: activeRun.id,
       mode: body.mode,
       messageMd: body.messageMd,
       messageId: createdMsg.id,
-      externalSessionId: activeRun.externalSessionId,
-      taskToken,
       payload: {
         kind: "human_chat",
         mode: body.mode,

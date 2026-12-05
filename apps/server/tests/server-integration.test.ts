@@ -104,16 +104,19 @@ class JsonWsClient<TIncoming> {
   waitFor<TMatch extends TIncoming>(
     predicate: (msg: TIncoming) => msg is TMatch,
     timeoutMs?: number,
+    fromIndex?: number,
   ): Promise<TMatch>;
   waitFor(
     predicate: (msg: TIncoming) => boolean,
     timeoutMs?: number,
+    fromIndex?: number,
   ): Promise<TIncoming>;
   waitFor(
     predicate: (msg: TIncoming) => boolean,
     timeoutMs = 5000,
+    fromIndex = 0,
   ): Promise<TIncoming> {
-    const existing = this.messages.find(predicate);
+    const existing = this.messages.slice(fromIndex).find(predicate);
     if (existing) {
       return Promise.resolve(existing);
     }
@@ -841,6 +844,53 @@ describe("Task 8 Integration: Fastify HTTP API, WsHub, TranscriptCoalescer & San
     expect(sandboxWithCookie.status).toBe(200);
     expect(sandboxWithCookie.headers.get("set-cookie")).toBeNull();
 
+    // 5. Same-origin XSS protection on /api/artifacts/:id/raw and /file for HTML & SVG artifacts
+    for (const suffix of ["raw", "file"]) {
+      const rawHtmlRes = await fetch(
+        `${httpBase}/api/artifacts/${htmlArtifact.artifact.id}/${suffix}`,
+        { headers: { cookie } },
+      );
+      expect(rawHtmlRes.status).toBe(200);
+      expect(rawHtmlRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(rawHtmlRes.headers.get("content-disposition")).toMatch(
+        /^attachment;/,
+      );
+      expect(rawHtmlRes.headers.get("content-security-policy")).toContain(
+        "sandbox",
+      );
+    }
+
+    const svgContent = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    const svgForm = new FormData();
+    svgForm.append("kind", "file");
+    svgForm.append("name", "xss.svg");
+    svgForm.append("fileName", "xss.svg");
+    svgForm.append(
+      "file",
+      new Blob([svgContent], { type: "image/svg+xml" }),
+      "xss.svg",
+    );
+    const svgUploadRes = await fetch(`${httpBase}/api/runner/artifacts/upload`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokBody.plainToken}`,
+        "x-task-token": runStart.taskToken,
+      },
+      body: svgForm,
+    });
+    expect(svgUploadRes.status).toBe(201);
+    const svgArtifact = (await svgUploadRes.json()) as {
+      artifact: { id: string };
+    };
+    const rawSvgRes = await fetch(
+      `${httpBase}/api/artifacts/${svgArtifact.artifact.id}/raw`,
+      { headers: { cookie } },
+    );
+    expect(rawSvgRes.status).toBe(200);
+    expect(rawSvgRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(rawSvgRes.headers.get("content-disposition")).toMatch(/^attachment;/);
+    expect(rawSvgRes.headers.get("content-security-policy")).toContain("sandbox");
+
     // Path traversal on sandbox endpoint must fail cleanly with 400/404 and never set cookies
     const traversalRes = await fetch(
       `${httpBase}/sandbox/artifacts/${htmlArtifact.artifact.id}/..%2f..%2fgamestudio.db`,
@@ -1401,5 +1451,614 @@ describe("Task 8 Integration: Fastify HTTP API, WsHub, TranscriptCoalescer & San
         ev.category === "spec_conflict",
     );
     expect(conflictEv.type).toBe("blocker.updated");
+  });
+
+  it("rejects cross-runner ownership spoofing on WS lifecycle, transcript, and git frames", async () => {
+    const { server, httpBase, wsBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "ownership-proj",
+          name: "Ownership Project",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+
+    const { body: memberBody } = await apiJson<{ member: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/members",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "agent",
+          displayName: "Owned Dev",
+          roleProfileId: devRole.id,
+        }),
+      },
+    );
+    const devId = memberBody.member.id;
+    await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+      method: "PUT",
+      body: JSON.stringify({ memberId: devId, enabled: true }),
+    });
+
+    const { body: tokA } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "Runner-A" }) },
+    );
+    const { body: tokB } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "Runner-B" }) },
+    );
+
+    const webWs = await openWs<ServerToWebEvent>(
+      `${wsBase}/ws/client?projectId=${encodeURIComponent(projectId)}`,
+      { cookie },
+      (raw) => ServerToWebEventSchema.parse(raw),
+    );
+    const runnerA = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokA.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    const runnerB = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokB.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+
+    // Runner A registers on projectId first (primary); Runner B registers without owning taskA
+    runnerA.send({
+      type: "runner.register",
+      name: "Runner-A",
+      os: "darwin",
+      arch: "arm64",
+      installedAgents: ["opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 4,
+      bindings: [{ projectId, localPath: "/tmp/own-a", accessible: true }],
+    });
+    await webWs.waitFor((ev) => ev.type === "runner.updated" && ev.status === "online");
+
+    runnerB.send({
+      type: "runner.register",
+      name: "Runner-B",
+      os: "linux",
+      arch: "x64",
+      installedAgents: ["opencode2"],
+      capabilities: [],
+      maxConcurrentRuns: 4,
+      bindings: [],
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Task A starts on Runner A (Runner B is not bound to projectId)
+    const { body: taskBody } = await apiJson<{ task: { id: string } }>(
+      httpBase,
+      cookie,
+      `/api/projects/${projectId}/tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Runner A Exclusive Task",
+          taskType: "code",
+          assigneeMemberId: devId,
+          creatorMemberId: producerMemberId,
+        }),
+      },
+    );
+    const runStartA = await runnerA.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+        m.type === "run.start" && m.taskId === taskBody.task.id,
+    );
+    runnerA.send({
+      type: "run.started",
+      runId: runStartA.runId,
+      pid: 9101,
+      ts: Date.now(),
+    });
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "run.updated" &&
+        ev.runId === runStartA.runId &&
+        ev.status === "running",
+    );
+
+    // Runner B attempts to spoof run.started, transcript.delta, run.exited, run.failed, git.sync_result, git.merge_result
+    runnerB.send({
+      type: "run.started",
+      runId: runStartA.runId,
+      pid: 99999,
+      externalSessionId: "hijacked-sess",
+      ts: Date.now(),
+    });
+    runnerB.send({
+      type: "transcript.delta",
+      runId: runStartA.runId,
+      seq: 0,
+      eventKind: "assistant_delta",
+      text: "SPOOFED_DELTA",
+      ts: Date.now(),
+    });
+    runnerB.send({
+      type: "run.exited",
+      runId: runStartA.runId,
+      exitCode: 1,
+      ts: Date.now(),
+    });
+    runnerB.send({
+      type: "run.failed",
+      runId: runStartA.runId,
+      reason: "spoofed failure",
+      ts: Date.now(),
+    });
+    runnerB.send({
+      type: "git.sync_result",
+      requestId: "spoof-git-sync",
+      projectId,
+      taskId: taskBody.task.id,
+      ok: false,
+      error: "spoofed dirty tree",
+    });
+    runnerB.send({
+      type: "git.merge_result",
+      requestId: "spoof-git-merge",
+      projectId,
+      taskId: taskBody.task.id,
+      ok: false,
+      conflictingFiles: ["spoof.cs"],
+      error: "spoofed conflict",
+    });
+
+    await new Promise((r) => setTimeout(r, 80));
+    await server.transcriptCoalescer.flushAll();
+
+    // Verify zero impact on Runner A's run, task, transcript, or blockers
+    const { body: detailBody } = await apiJson<{
+      task: { status: string };
+      runs: Array<{ id: string; status: string; pid: number | null; externalSessionId: string | null }>;
+      blockers: Array<{ id: string }>;
+    }>(httpBase, cookie, `/api/tasks/${taskBody.task.id}`);
+    expect(detailBody.task.status).toBe("in_progress");
+    expect(detailBody.runs[0]!.status).toBe("running");
+    expect(detailBody.runs[0]!.pid).toBe(9101);
+    expect(detailBody.runs[0]!.externalSessionId).toBeNull();
+    expect(detailBody.blockers).toHaveLength(0);
+
+    const { body: msgsBody } = await apiJson<{ items: Array<{ bodyMd: string }> }>(
+      httpBase,
+      cookie,
+      `/api/tasks/${taskBody.task.id}/messages?kind=task_session`,
+    );
+    expect(msgsBody.items).toHaveLength(0);
+    expect(
+      webWs.messages.some(
+        (m) => m.type === "transcript.delta" && m.text === "SPOOFED_DELTA",
+      ),
+    ).toBe(false);
+
+    // Abruptly reset Runner B socket (exercises WS error/close resilience without crashing server)
+    runnerB.ws.terminate();
+    await new Promise((r) => setTimeout(r, 40));
+
+    // Legitimate Runner A can still complete its run normally
+    runnerA.send({
+      type: "mcp.invoke",
+      requestId: "legit-complete",
+      runId: runStartA.runId,
+      taskToken: runStartA.taskToken,
+      toolName: "studio_complete_task",
+      args: { summaryMd: "Legitimately finished" },
+    });
+    const completeRes = await runnerA.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "legit-complete",
+    );
+    expect(completeRes.ok).toBe(true);
+  });
+
+  it("preserves offline waiting runs & held locks across >90s sleep and delivers fresh tokens upon runner reconnect", async () => {
+    const { server, httpBase, wsBase } = await startTestServer();
+    const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
+
+    const { body: projBody } = await apiJson<{ project: { id: string } }>(
+      httpBase,
+      cookie,
+      "/api/projects",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          slug: "offline-wake-proj",
+          name: "Offline Wake Project",
+          engineType: "unity",
+        }),
+      },
+    );
+    const projectId = projBody.project.id;
+
+    const { body: rolesBody } = await apiJson<{
+      roles: Array<{ id: string; slug: string }>;
+    }>(httpBase, cookie, "/api/roles");
+    const devRole = rolesBody.roles.find((r) => r.slug === "client-dev")!;
+
+    const makeDev = async (name: string) => {
+      const { body } = await apiJson<{ member: { id: string } }>(
+        httpBase,
+        cookie,
+        "/api/members",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            kind: "agent",
+            displayName: name,
+            roleProfileId: devRole.id,
+          }),
+        },
+      );
+      await apiJson(httpBase, cookie, `/api/projects/${projectId}/members`, {
+        method: "PUT",
+        body: JSON.stringify({ memberId: body.member.id, enabled: true }),
+      });
+      return body.member.id;
+    };
+
+    const dev1 = await makeDev("Wake Dev 1");
+    const dev2 = await makeDev("Wake Dev 2");
+    const dev3 = await makeDev("Wake Dev 3");
+
+    const { body: tokBody } = await apiJson<{ plainToken: string }>(
+      httpBase,
+      cookie,
+      "/api/runner-tokens",
+      { method: "POST", body: JSON.stringify({ name: "SleepRunner" }) },
+    );
+
+    const webWs = await openWs<ServerToWebEvent>(
+      `${wsBase}/ws/client?projectId=${encodeURIComponent(projectId)}`,
+      { cookie },
+      (raw) => ServerToWebEventSchema.parse(raw),
+    );
+    const runnerWs1 = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+
+    const registerRunner = (ws: JsonWsClient<ServerToRunnerMessage>) => {
+      ws.send({
+        type: "runner.register",
+        name: "SleepRunner",
+        os: "darwin",
+        arch: "arm64",
+        installedAgents: ["opencode2"],
+        capabilities: [],
+        maxConcurrentRuns: 6,
+        bindings: [{ projectId, localPath: "/tmp/sleep", accessible: true }],
+      });
+    };
+
+    registerRunner(runnerWs1);
+    const onlineEv = await webWs.waitFor(
+      (ev): ev is Extract<ServerToWebEvent, { type: "runner.updated" }> =>
+        ev.type === "runner.updated" && ev.status === "online",
+    );
+    const runnerId = onlineEv.runnerId;
+
+    const createAndStartTask = async (title: string, assigneeMemberId: string, sess: string) => {
+      const { body: tBody } = await apiJson<{ task: { id: string } }>(
+        httpBase,
+        cookie,
+        `/api/projects/${projectId}/tasks`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title,
+            taskType: "code",
+            assigneeMemberId,
+            creatorMemberId: producerMemberId,
+          }),
+        },
+      );
+      const start = await runnerWs1.waitFor(
+        (m): m is Extract<ServerToRunnerMessage, { type: "run.start" }> =>
+          m.type === "run.start" && m.taskId === tBody.task.id,
+      );
+      runnerWs1.send({
+        type: "run.started",
+        runId: start.runId,
+        pid: 12000 + Math.floor(Math.random() * 1000),
+        externalSessionId: sess,
+        ts: Date.now(),
+      });
+      await webWs.waitFor(
+        (ev) =>
+          ev.type === "run.updated" &&
+          ev.runId === start.runId &&
+          ev.status === "running",
+      );
+      return { taskId: tBody.task.id, start };
+    };
+
+    // Task 1: waiting_input (exited 0) + holds project:unity-editor lock
+    const t1 = await createAndStartTask("Wait Input Task", dev1, "sess-wake-1");
+    runnerWs1.send({
+      type: "mcp.invoke",
+      requestId: "lock-hold-1",
+      runId: t1.start.runId,
+      taskToken: t1.start.taskToken,
+      toolName: "studio_acquire_lock",
+      args: { scope: "project", resourceName: "unity-editor" },
+    });
+    const lockRes = await runnerWs1.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "lock-hold-1",
+    );
+    expect(lockRes.ok).toBe(true);
+
+    runnerWs1.send({
+      type: "run.exited",
+      runId: t1.start.runId,
+      exitCode: 0,
+      ts: Date.now(),
+    });
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "run.updated" &&
+        ev.runId === t1.start.runId &&
+        ev.status === "waiting_input",
+    );
+
+    // Task 2: paused_gate (resume_task)
+    const t2 = await createAndStartTask("Paused Gate Task", dev2, "sess-wake-2");
+    runnerWs1.send({
+      type: "mcp.invoke",
+      requestId: "gate-wake-req",
+      runId: t2.start.runId,
+      taskToken: t2.start.taskToken,
+      toolName: "studio_request_gate",
+      args: {
+        gateType: "interactive_review",
+        onApprove: "resume_task",
+        title: "Offline gate",
+        summaryMd: "Check while runner asleep",
+        artifactIds: [],
+      },
+    });
+    const gateRes = await runnerWs1.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "gate-wake-req",
+    );
+    const gateId = (gateRes.result as { gateId: string }).gateId;
+
+    // Task 3: waiting_reply (question to human producer)
+    const t3 = await createAndStartTask("Waiting Reply Task", dev3, "sess-wake-3");
+    runnerWs1.send({
+      type: "mcp.invoke",
+      requestId: "ask-human-req",
+      runId: t3.start.runId,
+      taskToken: t3.start.taskToken,
+      toolName: "studio_ask_member",
+      args: {
+        targetMemberId: producerMemberId,
+        subject: "Offline question",
+        questionMd: "Proceed with option A?",
+        blocking: true,
+      },
+    });
+    const askRes = await runnerWs1.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "ask-human-req",
+    );
+    const questionMsgId = (askRes.result as { messageId: string }).messageId;
+
+    // Runner disconnects (workstation sleeps)
+    await runnerWs1.close();
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "runner.updated" &&
+        ev.runnerId === runnerId &&
+        ev.status === "offline",
+    );
+
+    // While offline, producer wakes all 3 via chat, gate approval, and question reply
+    const { body: chatOffline } = await apiJson<{
+      ok: boolean;
+      delivered: boolean;
+      queuedOffline: boolean;
+    }>(httpBase, cookie, `/api/tasks/${t1.taskId}/chat`, {
+      method: "POST",
+      body: JSON.stringify({
+        messageMd: "Wake up chat while offline",
+        mode: "interrupt",
+      }),
+    });
+    expect(chatOffline.ok).toBe(true);
+    expect(chatOffline.delivered).toBe(false);
+    expect(chatOffline.queuedOffline).toBe(true);
+
+    const { status: gateDecideStatus } = await apiJson(
+      httpBase,
+      cookie,
+      `/api/gates/${gateId}/decide`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision: "approved", comment: "Go ahead offline" }),
+      },
+    );
+    expect(gateDecideStatus).toBe(200);
+
+    const { status: replyStatus } = await apiJson(
+      httpBase,
+      cookie,
+      `/api/messages/${questionMsgId}/reply`,
+      {
+        method: "POST",
+        body: JSON.stringify({ replyMd: "Yes, use option A" }),
+      },
+    );
+    expect(replyStatus).toBe(200);
+
+    // Verify all 3 runs stay in their non-running waiting states while offline
+    const checkRunStatus = (runId: string) =>
+      (
+        server.db
+          .prepare("SELECT status FROM task_runs WHERE id = ?")
+          .get(runId) as { status: string }
+      ).status;
+    expect(checkRunStatus(t1.start.runId)).toBe("waiting_input");
+    expect(checkRunStatus(t2.start.runId)).toBe("paused_gate");
+    expect(checkRunStatus(t3.start.runId)).toBe("waiting_reply");
+
+    // Advance periodic sweep past 90s offline -> waiting runs must NOT become lost or blocked!
+    server.wsHub.runPeriodicSweep(Date.now() + 95_000);
+    expect(checkRunStatus(t1.start.runId)).toBe("waiting_input");
+    expect(checkRunStatus(t2.start.runId)).toBe("paused_gate");
+    expect(checkRunStatus(t3.start.runId)).toBe("waiting_reply");
+
+    // Now test reconnect lock preservation near 90s threshold:
+    // Re-seed lock (since >90s sweep reclaimed old lock while asleep) and simulate disconnect at -85s -> reconnect -> sweep at +6s
+    const runnerWs2 = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    registerRunner(runnerWs2);
+
+    // All 3 queued wakeups must arrive with fresh taskTokens & externalSessionIds, and transition runs to running!
+    const wake1 = await runnerWs2.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.message" }> =>
+        m.type === "run.message" && m.runId === t1.start.runId,
+    );
+    const wake2 = await runnerWs2.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.message" }> =>
+        m.type === "run.message" && m.runId === t2.start.runId,
+    );
+    const wake3 = await runnerWs2.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "run.message" }> =>
+        m.type === "run.message" && m.runId === t3.start.runId,
+    );
+
+    expect(wake1.mode).toBe("interrupt");
+    expect(wake1.externalSessionId).toBe("sess-wake-1");
+    expect(wake1.taskToken).toBeTruthy();
+    expect(wake2.externalSessionId).toBe("sess-wake-2");
+    expect(wake2.taskToken).toBeTruthy();
+    expect(wake3.externalSessionId).toBe("sess-wake-3");
+    expect(wake3.taskToken).toBeTruthy();
+
+    expect(checkRunStatus(t1.start.runId)).toBe("running");
+    expect(checkRunStatus(t2.start.runId)).toBe("running");
+    expect(checkRunStatus(t3.start.runId)).toBe("running");
+
+    // Delivered fresh token must work immediately in mcp.invoke (NOT revoked as lost!)
+    runnerWs2.send({
+      type: "mcp.invoke",
+      requestId: "wake-ctx-check",
+      runId: t1.start.runId,
+      taskToken: wake1.taskToken!,
+      toolName: "studio_get_task_context",
+      args: {},
+    });
+    const wakeCtxRes = await runnerWs2.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "wake-ctx-check",
+    );
+    expect(wakeCtxRes.ok).toBe(true);
+
+    // Re-acquire lock on runnerWs2, simulate disconnect 85s ago, reconnect at 85s, sweep at +6s (91s since disconnect) BEFORE any heartbeat!
+    runnerWs2.send({
+      type: "mcp.invoke",
+      requestId: "lock-reacq",
+      runId: t1.start.runId,
+      taskToken: wake1.taskToken!,
+      toolName: "studio_acquire_lock",
+      args: { scope: "project", resourceName: "unity-editor" },
+    });
+    const reacqRes = await runnerWs2.waitFor(
+      (m): m is Extract<ServerToRunnerMessage, { type: "mcp.result" }> =>
+        m.type === "mcp.result" && m.requestId === "lock-reacq",
+    );
+    expect(reacqRes.ok).toBe(true);
+
+    // Put run1 in waiting_input so run itself isn't reaped, then disconnect & backdate disconnectedAt + acquired_at
+    runnerWs2.send({
+      type: "run.exited",
+      runId: t1.start.runId,
+      exitCode: 0,
+      ts: Date.now(),
+    });
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "run.updated" &&
+        ev.runId === t1.start.runId &&
+        ev.status === "waiting_input",
+    );
+
+    const eightyFiveSecAgo = Date.now() - 85_000;
+    server.db
+      .prepare("UPDATE resource_locks SET acquired_at = ? WHERE holder_run_id = ?")
+      .run(eightyFiveSecAgo, t1.start.runId);
+
+    const offlineCursor2 = webWs.messages.length;
+    await runnerWs2.close();
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "runner.updated" &&
+        ev.runnerId === runnerId &&
+        ev.status === "offline",
+      5000,
+      offlineCursor2,
+    );
+
+    // Backdate runner_disconnect timestamp in lock_service by replaying disconnect at eightyFiveSecAgo
+    const lockSvc = (server.wsHub as unknown as {
+      deps: { lockService: { handleRunnerDisconnect: (id: string, ts: number) => void; disconnectedAtByRunner: Map<string, number> } };
+    }).deps.lockService;
+    lockSvc.disconnectedAtByRunner.set(runnerId, eightyFiveSecAgo);
+
+    // Reconnect at 85s BEFORE 90s expires, without sending runner.heartbeat
+    const onlineCursor3 = webWs.messages.length;
+    const runnerWs3 = await openWs<ServerToRunnerMessage>(
+      `${wsBase}/ws/runner`,
+      { authorization: `Bearer ${tokBody.plainToken}` },
+      (raw) => ServerToRunnerMessageSchema.parse(raw),
+    );
+    registerRunner(runnerWs3);
+    await webWs.waitFor(
+      (ev) =>
+        ev.type === "runner.updated" &&
+        ev.runnerId === runnerId &&
+        ev.status === "online",
+      5000,
+      onlineCursor3,
+    );
+
+    // Sweep at +6s (91s after disconnect) -> held lock must STILL remain intact!
+    server.wsHub.runPeriodicSweep(Date.now() + 6_000);
+    const { body: locksAfterReconnect } = await apiJson<{
+      locks: Array<{ holderRunId: string }>;
+    }>(httpBase, cookie, `/api/locks?runnerId=${encodeURIComponent(runnerId)}`);
+    expect(locksAfterReconnect.locks.some((l) => l.holderRunId === t1.start.runId)).toBe(true);
+    expect(
+      runnerWs3.messages.some((m) => m.type === "lock.revoked"),
+    ).toBe(false);
   });
 });

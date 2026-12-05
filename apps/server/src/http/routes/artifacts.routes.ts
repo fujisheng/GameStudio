@@ -266,6 +266,7 @@ export async function registerArtifactRoutes(
       }
 
       reply.header("Content-Type", "image/webp");
+      reply.header("X-Content-Type-Options", "nosniff");
       return reply.send(fs.createReadStream(thumb.absPath));
     },
   );
@@ -273,7 +274,16 @@ export async function registerArtifactRoutes(
   const serveRawArtifact = async (req: FastifyRequest, reply: FastifyReply) => {
     const { id } = req.params as { id: string };
     const resolved = ctx.artifactService.getArtifactFile(id);
+    const safeAsciiName = resolved.fileName.replace(/["\\\r\n]/g, "_");
+    const encodedName = encodeURIComponent(resolved.fileName);
+
     reply.header("Content-Type", resolved.mimeType);
+    reply.header(
+      "Content-Disposition",
+      `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodedName}`,
+    );
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Content-Security-Policy", "sandbox; default-src 'none'");
     reply.header("Cache-Control", "private, max-age=3600");
     return reply.send(fs.createReadStream(resolved.absPath));
   };

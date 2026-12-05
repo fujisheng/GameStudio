@@ -502,13 +502,28 @@ export class GateService {
             .run(responseComment || gate.title, now, task.id);
 
           if (targetRunId && run && !TERMINAL_RUN_STATUSES.has(run.status)) {
-            this.db
-              .prepare(
-                `UPDATE task_runs
-                 SET status = 'running', last_activity_at = ?
-                 WHERE id = ?`,
-              )
-              .run(now, targetRunId);
+            const runnerRow = this.db
+              .prepare("SELECT status FROM runners WHERE id = ? LIMIT 1")
+              .get(run.runnerId) as { status: string } | undefined;
+
+            if (runnerRow?.status === "online") {
+              this.db
+                .prepare(
+                  `UPDATE task_runs
+                   SET status = 'running', last_activity_at = ?
+                   WHERE id = ?`,
+                )
+                .run(now, targetRunId);
+            } else {
+              // Runner 离线时维持 paused_gate，待重连投递唤醒后再切回 running
+              this.db
+                .prepare(
+                  `UPDATE task_runs
+                   SET last_activity_at = ?
+                   WHERE id = ?`,
+                )
+                .run(now, targetRunId);
+            }
             wakeRunId = targetRunId;
           }
         }

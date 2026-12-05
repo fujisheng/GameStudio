@@ -942,6 +942,7 @@ export class ConversationService {
       });
 
       let wokeRun: TaskRun | null = null;
+      let deferredWakeRun: TaskRun | null = null;
       let queuedLiveRun: TaskRun | null = null;
 
       if (askerRunId) {
@@ -963,16 +964,30 @@ export class ConversationService {
             (askerRun.status === "waiting_input" &&
               askerTask.status === "in_progress")
           ) {
-            const updateResult = this.db
-              .prepare(
-                `UPDATE task_runs
-                 SET status = 'running', last_activity_at = ?
-                 WHERE id = ? AND status IN ('waiting_reply', 'waiting_input')`,
-              )
-              .run(nowMs, askerRun.id);
+            const runnerRow = this.db
+              .prepare("SELECT status FROM runners WHERE id = ? LIMIT 1")
+              .get(askerRun.runnerId) as { status: string } | undefined;
 
-            if (updateResult.changes > 0) {
-              wokeRun = this.taskService.requireRunById(askerRun.id);
+            if (runnerRow?.status === "online") {
+              const updateResult = this.db
+                .prepare(
+                  `UPDATE task_runs
+                   SET status = 'running', last_activity_at = ?
+                   WHERE id = ? AND status IN ('waiting_reply', 'waiting_input')`,
+                )
+                .run(nowMs, askerRun.id);
+
+              if (updateResult.changes > 0) {
+                wokeRun = this.taskService.requireRunById(askerRun.id);
+              }
+            } else {
+              // Runner 离线时保留 waiting_reply / waiting_input，待重连投递回复后再激活为 running
+              this.db
+                .prepare(
+                  "UPDATE task_runs SET last_activity_at = ? WHERE id = ?",
+                )
+                .run(nowMs, askerRun.id);
+              deferredWakeRun = this.taskService.requireRunById(askerRun.id);
             }
           } else if (
             askerRun.status === "starting" ||
@@ -1001,12 +1016,19 @@ export class ConversationService {
       return {
         replyMessage: createdReply,
         wokeRun,
+        deferredWakeRun,
         queuedLiveRun,
         completedConsultRun,
       };
     })();
 
-    const { replyMessage, wokeRun, queuedLiveRun, completedConsultRun } = txResult;
+    const {
+      replyMessage,
+      wokeRun,
+      deferredWakeRun,
+      queuedLiveRun,
+      completedConsultRun,
+    } = txResult;
     const sideEffects: McpSideEffect[] = [
       {
         type: "message.created",
@@ -1018,19 +1040,20 @@ export class ConversationService {
     ];
 
     let wokeRunId: string | null = null;
-    if (wokeRun || queuedLiveRun) {
+    if (wokeRun || deferredWakeRun || queuedLiveRun) {
       const wakeMd = formatReplyWakeMd({
         questionId: questionMsg.id,
         replyMessage,
         artifactIds: input.artifactIds,
       });
 
-      if (wokeRun) {
-        wokeRunId = wokeRun.id;
-        const wakeToken = this.signFreshTaskTokenForRun(wokeRun, nowMs);
+      const targetWakeRun = wokeRun ?? deferredWakeRun;
+      if (targetWakeRun) {
+        wokeRunId = targetWakeRun.id;
+        const wakeToken = this.signFreshTaskTokenForRun(targetWakeRun, nowMs);
 
-        sideEffects.push(
-          {
+        if (wokeRun) {
+          sideEffects.push({
             type: "web.broadcast",
             projectId: wokeRun.projectId,
             event: {
@@ -1042,28 +1065,29 @@ export class ConversationService {
               externalSessionId: wokeRun.externalSessionId,
               ts: nowMs,
             },
-          },
-          {
+          });
+        }
+
+        sideEffects.push({
+          type: "run.message",
+          runnerId: targetWakeRun.runnerId,
+          message: {
             type: "run.message",
-            runnerId: wokeRun.runnerId,
-            message: {
-              type: "run.message",
-              runId: wokeRun.id,
-              mode: "queue",
-              messageMd: wakeMd,
-              messageId: replyMessage.id,
-              externalSessionId: wokeRun.externalSessionId,
-              taskToken: wakeToken,
-              payload: {
-                kind: "question_reply",
-                questionMessageId: questionMsg.id,
-                replyMessageId: replyMessage.id,
-                turnPairId: questionMsg.turnPairId,
-                artifactIds: input.artifactIds,
-              },
+            runId: targetWakeRun.id,
+            mode: "queue",
+            messageMd: wakeMd,
+            messageId: replyMessage.id,
+            externalSessionId: targetWakeRun.externalSessionId,
+            taskToken: wakeToken,
+            payload: {
+              kind: "question_reply",
+              questionMessageId: questionMsg.id,
+              replyMessageId: replyMessage.id,
+              turnPairId: questionMsg.turnPairId,
+              artifactIds: input.artifactIds,
             },
           },
-        );
+        });
       } else if (queuedLiveRun) {
         sideEffects.push({
           type: "run.message",

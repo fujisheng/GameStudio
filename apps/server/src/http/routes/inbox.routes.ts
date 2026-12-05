@@ -1,6 +1,5 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { signTaskToken } from "../../auth/tokens.js";
 import {
   requireUserSession,
   validateInput,
@@ -23,25 +22,6 @@ const ReplyMessageBodySchema = z.object({
   artifactIds: z.array(z.string().min(1)).default([]),
   memberId: z.string().min(1).optional(),
 });
-
-function buildFreshRunToken(ctx: AppContext, runId: string, nowMs: number): string {
-  const run = ctx.taskService.requireRunById(runId);
-  const effective = ctx.memberService.resolveEffectiveMemberConfig(
-    run.projectId,
-    run.memberId,
-  );
-  return signTaskToken(
-    {
-      projectId: run.projectId,
-      taskId: run.taskId,
-      runId: run.id,
-      memberId: run.memberId,
-      roleProfileId: effective.roleProfileId,
-      exp: Math.floor(nowMs / 1000) + ctx.config.taskTokenTtlSec,
-    },
-    ctx.config.tokenSecret,
-  );
-}
 
 /** 注册跨项目制作人全局收件箱（卡点解决、双向闸门裁决与真人问答回复）路由 */
 export async function registerInboxRoutes(
@@ -81,6 +61,14 @@ export async function registerInboxRoutes(
         "INVALID_RESOLVE_BLOCKER_INPUT",
       );
       const ts = Date.now();
+      const preBlocker = ctx.blockerService.getBlockerById(id);
+      const preRunId =
+        preBlocker?.runId ??
+        (preBlocker ? ctx.taskService.getTaskById(preBlocker.taskId)?.activeRunId ?? null : null);
+      const preRunStatus = preRunId
+        ? (ctx.taskService.getRunById(preRunId)?.status ?? null)
+        : null;
+
       const result = ctx.blockerService.resolveBlocker(
         id,
         body.resolvedByMemberId ?? ctx.producerMemberId,
@@ -100,21 +88,24 @@ export async function registerInboxRoutes(
 
       if (result.shouldResumeRun && result.wakeRunId) {
         const wakeRun = ctx.taskService.requireRunById(result.wakeRunId);
-        const taskToken = buildFreshRunToken(ctx, wakeRun.id, ts);
-        ctx.wsHub.deliverOrQueueRunMessage(wakeRun.runnerId, {
-          type: "run.message",
+        const { delivered } = ctx.wsHub.deliverWakeupMessage({
+          runnerId: wakeRun.runnerId,
           runId: wakeRun.id,
           mode: "queue",
           messageMd: `[STUDIO_BLOCKER_RESOLVED] ${result.blocker.title}\n\n${result.blocker.resolutionNote ?? ""}`,
-          externalSessionId: wakeRun.externalSessionId,
-          taskToken,
           payload: {
             kind: "blocker_resolved",
             blockerId: result.blocker.id,
             resolutionNote: result.blocker.resolutionNote,
           },
+          fallbackWaitingStatus: preRunStatus,
         });
-        ctx.wsHub.broadcastRunUpdated(wakeRun, ts);
+        if (delivered) {
+          ctx.wsHub.broadcastRunUpdated(
+            ctx.taskService.requireRunById(wakeRun.id),
+            ts,
+          );
+        }
       } else {
         ctx.wsHub.dispatchReadyRuns();
       }
@@ -149,6 +140,14 @@ export async function registerInboxRoutes(
       "INVALID_GATE_DECISION_INPUT",
     );
     const ts = Date.now();
+    const preGate = ctx.gateService.getGateById(id);
+    const preRunId =
+      preGate?.runId ??
+      (preGate ? ctx.taskService.getTaskById(preGate.taskId)?.activeRunId ?? null : null);
+    const preRunStatus = preRunId
+      ? (ctx.taskService.getRunById(preRunId)?.status ?? null)
+      : null;
+
     const result = ctx.gateService.decideGate(
       id,
       body.decision,
@@ -168,17 +167,14 @@ export async function registerInboxRoutes(
 
     if (result.wakeRunId) {
       const wakeRun = ctx.taskService.requireRunById(result.wakeRunId);
-      const taskToken = buildFreshRunToken(ctx, wakeRun.id, ts);
       const payloadSummary = result.responsePayload
         ? `\n\nPayload:\n\`\`\`json\n${JSON.stringify(result.responsePayload)}\n\`\`\``
         : "";
-      ctx.wsHub.deliverOrQueueRunMessage(wakeRun.runnerId, {
-        type: "run.message",
+      const { delivered } = ctx.wsHub.deliverWakeupMessage({
+        runnerId: wakeRun.runnerId,
         runId: wakeRun.id,
         mode: "queue",
         messageMd: `[STUDIO_GATE_DECISION] Gate '${result.gate.title}' ${result.gate.status}${result.responseComment ? `: ${result.responseComment}` : ""}${payloadSummary}`,
-        externalSessionId: wakeRun.externalSessionId,
-        taskToken,
         payload: {
           kind: "gate_decision",
           gateId: result.gate.id,
@@ -186,8 +182,14 @@ export async function registerInboxRoutes(
           comment: result.responseComment,
           responsePayload: result.responsePayload,
         },
+        fallbackWaitingStatus: preRunStatus,
       });
-      ctx.wsHub.broadcastRunUpdated(wakeRun, ts);
+      if (delivered) {
+        ctx.wsHub.broadcastRunUpdated(
+          ctx.taskService.requireRunById(wakeRun.id),
+          ts,
+        );
+      }
     }
 
     for (const unblockedId of result.unblockedTaskIds) {

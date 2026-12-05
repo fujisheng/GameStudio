@@ -6,6 +6,8 @@ import { WebSocket, WebSocketServer } from "ws";
 import {
   RunnerToServerMessageSchema,
   type Gate,
+  type RunMessageMode,
+  type RunStatus,
   type RunnerToServerMessage,
   type ServerToRunnerMessage,
   type ServerToWebEvent,
@@ -13,7 +15,12 @@ import {
   type TaskRun,
 } from "@gamestudio/protocol";
 import type { AuthService } from "../auth/auth-service.js";
-import { AuthError, type TaskTokenRevocationSet, verifyTaskToken } from "../auth/tokens.js";
+import {
+  AuthError,
+  signTaskToken,
+  type TaskTokenRevocationSet,
+  verifyTaskToken,
+} from "../auth/tokens.js";
 import type { ServerConfig } from "../config.js";
 import { backupDatabase } from "../db/database.js";
 import type { ArtifactService } from "../services/artifact-service.js";
@@ -81,6 +88,20 @@ interface CachedRunMeta {
   runnerId: string;
 }
 
+interface PendingRunMessageEntry {
+  runId: string;
+  mode: RunMessageMode;
+  messageMd: string;
+  messageId?: string;
+  payload?: Record<string, unknown>;
+}
+
+const WAITING_WAKEABLE_RUN_STATUSES = new Set<RunStatus>([
+  "waiting_input",
+  "waiting_reply",
+  "paused_gate",
+]);
+
 function parseCookiesHeader(rawHeader: string | undefined): Record<string, string> {
   const cookies: Record<string, string> = {};
   if (!rawHeader) {
@@ -129,7 +150,7 @@ export class WsHub {
   private readonly runnerStates = new WeakMap<WebSocket, RunnerSocketState>();
   private readonly clientSockets = new Map<WebSocket, WebClientState>();
   private readonly runMetaCache = new Map<string, CachedRunMeta>();
-  private readonly pendingRunMessages = new Map<string, RunMessageMsg[]>();
+  private readonly pendingRunMessages = new Map<string, PendingRunMessageEntry[]>();
 
   private attachedServer: HttpServer | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -144,7 +165,10 @@ export class WsHub {
     this.handleHttpUpgrade(req, socket, head);
   };
 
-  constructor(private readonly deps: WsHubOptions) {}
+  constructor(private readonly deps: WsHubOptions) {
+    this.runnerWss.on("error", () => {});
+    this.clientWss.on("error", () => {});
+  }
 
   /** 将 WebSocket 升级路由及后台定时器挂载到 HTTP Server */
   attachToServer(httpServer: HttpServer): void {
@@ -156,28 +180,128 @@ export class WsHub {
     this.startBackgroundTimers();
   }
 
-  /** 向指定在线 Runner 下发控制指令，离线时返回 false */
+  /** 向指定在线 Runner 下发控制指令，离线或发送失败时返回 false */
   sendToRunner(runnerId: string, msg: ServerToRunnerMessage): boolean {
     const ws = this.runnerSockets.get(runnerId);
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
+    if (!ws) {
       return false;
     }
-    ws.send(JSON.stringify(msg));
-    return true;
+    return this.safeWsSend(ws, JSON.stringify(msg));
   }
 
-  /** 向在线 Runner 投递 run.message；若 Runner 离线则暂存，待上线后自动补发 */
+  /** 向在线 Runner 投递 run.message；若 Runner 离线则暂存，待上线后重新签发令牌并激活运行 */
   deliverOrQueueRunMessage(runnerId: string, msg: RunMessageMsg): boolean {
-    if (this.sendToRunner(runnerId, msg)) {
-      return true;
+    return this.deliverWakeupMessage({
+      runnerId,
+      runId: msg.runId,
+      mode: msg.mode,
+      messageMd: msg.messageMd,
+      messageId: msg.messageId,
+      payload: msg.payload,
+      fallbackWaitingStatus:
+        msg.payload?.kind === "question_reply" ? "waiting_reply" : null,
+    }).delivered;
+  }
+
+  /**
+   * 投递唤醒/直聊消息给目标 Run：
+   * - Runner WS 在线时：若 Run 处于暂停/等待态先切回 running 并广播，再附带最新 taskToken 投递
+   * - Runner WS 离线时：保持或回退 Run 为等待态（避免巡检误判 lost），仅入队待重连后刷新投递
+   */
+  deliverWakeupMessage(params: {
+    runnerId: string;
+    runId: string;
+    mode?: RunMessageMode;
+    messageMd: string;
+    messageId?: string;
+    payload?: Record<string, unknown>;
+    fallbackWaitingStatus?: RunStatus | null;
+  }): { delivered: boolean } {
+    const run = this.deps.taskService.getRunById(params.runId);
+    if (!run || TERMINAL_RUN_STATUSES.has(run.status)) {
+      return { delivered: false };
     }
-    const queue = this.pendingRunMessages.get(runnerId);
-    if (queue) {
-      queue.push(msg);
-    } else {
-      this.pendingRunMessages.set(runnerId, [msg]);
+
+    const mode = params.mode ?? "queue";
+    const nowMs = Date.now();
+    const ws = this.runnerSockets.get(params.runnerId);
+
+    const queuePending = (currentStatus: RunStatus) => {
+      if (
+        params.fallbackWaitingStatus &&
+        WAITING_WAKEABLE_RUN_STATUSES.has(params.fallbackWaitingStatus) &&
+        currentStatus === "running"
+      ) {
+        this.deps.db
+          .prepare(
+            "UPDATE task_runs SET status = ?, last_activity_at = ? WHERE id = ? AND status = 'running'",
+          )
+          .run(params.fallbackWaitingStatus, nowMs, run.id);
+      }
+
+      const queue = this.pendingRunMessages.get(params.runnerId);
+      const entry: PendingRunMessageEntry = {
+        runId: run.id,
+        mode,
+        messageMd: params.messageMd,
+        messageId: params.messageId,
+        payload: params.payload,
+      };
+      if (queue) {
+        queue.push(entry);
+      } else {
+        this.pendingRunMessages.set(params.runnerId, [entry]);
+      }
+    };
+
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      queuePending(run.status);
+      return { delivered: false };
     }
-    return false;
+
+    const taskToken = this.signFreshRunToken(run, nowMs);
+    const prevStatus = run.status;
+    let activeRun = run;
+
+    if (WAITING_WAKEABLE_RUN_STATUSES.has(run.status)) {
+      this.deps.db
+        .prepare(
+          `UPDATE task_runs
+           SET status = 'running', last_activity_at = ?
+           WHERE id = ? AND status IN ('waiting_input', 'waiting_reply', 'paused_gate')`,
+        )
+        .run(nowMs, run.id);
+      activeRun = this.deps.taskService.requireRunById(run.id);
+    }
+
+    const msg: RunMessageMsg = {
+      type: "run.message",
+      runId: activeRun.id,
+      mode,
+      messageMd: params.messageMd,
+      ...(params.messageId ? { messageId: params.messageId } : {}),
+      externalSessionId: activeRun.externalSessionId,
+      taskToken,
+      ...(params.payload ? { payload: params.payload } : {}),
+    };
+
+    if (!this.sendToRunner(params.runnerId, msg)) {
+      if (WAITING_WAKEABLE_RUN_STATUSES.has(prevStatus)) {
+        this.deps.db
+          .prepare(
+            "UPDATE task_runs SET status = ?, last_activity_at = ? WHERE id = ? AND status = 'running'",
+          )
+          .run(prevStatus, nowMs, activeRun.id);
+      }
+      queuePending(prevStatus);
+      return { delivered: false };
+    }
+
+    if (WAITING_WAKEABLE_RUN_STATUSES.has(prevStatus)) {
+      this.broadcastRunUpdated(activeRun, nowMs);
+    }
+
+    return { delivered: true };
   }
 
   /** 按项目作用域广播实时事件给已鉴权 Web/PWA 客户端（projectId 为 null 时全局广播） */
@@ -192,7 +316,9 @@ export class WsHub {
         projectId === null ||
         state.subscribedProjectId === projectId
       ) {
-        ws.send(payload);
+        this.safeWsSend(ws, payload, () => {
+          this.clientSockets.delete(ws);
+        });
       }
     }
   }
@@ -513,7 +639,8 @@ export class WsHub {
     }
   }
 
-  private runPeriodicSweep(nowMs = Date.now()): void {
+  /** 执行一次周期性失联 Runner、超期锁、孤儿 Run 与超时问答巡检 */
+  runPeriodicSweep(nowMs = Date.now()): void {
     const graceMs = this.deps.config.disconnectGraceSec * 1000;
     const newlyOffline = this.deps.runnerService.markStaleRunnersOffline(
       graceMs,
@@ -691,6 +818,14 @@ export class WsHub {
   private onRunnerConnected(ws: WebSocket, state: RunnerSocketState): void {
     this.runnerStates.set(ws, state);
 
+    ws.on("error", () => {
+      try {
+        ws.terminate();
+      } catch {
+        // 忽略错误终止时的二次异常
+      }
+    });
+
     ws.on("message", (rawData) => {
       void this.onRunnerMessage(ws, rawData);
     });
@@ -723,6 +858,15 @@ export class WsHub {
 
   private onClientConnected(ws: WebSocket, state: WebClientState): void {
     this.clientSockets.set(ws, state);
+
+    ws.on("error", () => {
+      this.clientSockets.delete(ws);
+      try {
+        ws.terminate();
+      } catch {
+        // 忽略错误终止时的二次异常
+      }
+    });
 
     ws.on("message", (rawData) => {
       try {
@@ -779,7 +923,8 @@ export class WsHub {
         const message =
           err instanceof Error ? err.message : "Internal MCP dispatch error";
         if (ws.readyState === WebSocket.OPEN) {
-          ws.send(
+          this.safeWsSend(
+            ws,
             JSON.stringify({
               type: "mcp.result",
               requestId: msg.requestId,
@@ -835,6 +980,10 @@ export class WsHub {
       }
 
       case "run.started": {
+        const ownedRun = this.getOwnedRun(runnerId, msg.runId);
+        if (!ownedRun) {
+          return;
+        }
         this.deps.schedulerService.markRunStarted(
           msg.runId,
           msg.pid ?? null,
@@ -869,16 +1018,19 @@ export class WsHub {
       }
 
       case "run.exited": {
-        await this.handleRunExited(msg);
+        await this.handleRunExited(runnerId, msg);
         break;
       }
 
       case "run.failed": {
-        await this.handleRunFailed(msg);
+        await this.handleRunFailed(runnerId, msg);
         break;
       }
 
       case "git.sync_result": {
+        if (!this.isRunnerAuthorizedForGitTask(runnerId, msg.projectId, msg.taskId)) {
+          return;
+        }
         const dirtyDetail =
           msg.dirtyFiles && msg.dirtyFiles.length > 0
             ? `${msg.error ? `${msg.error}\n` : ""}Dirty files:\n${msg.dirtyFiles
@@ -896,6 +1048,9 @@ export class WsHub {
       }
 
       case "git.merge_result": {
+        if (!this.isRunnerAuthorizedForGitTask(runnerId, msg.projectId, msg.taskId)) {
+          return;
+        }
         this.deps.schedulerService.recordGitSyncOutcome(msg.taskId, {
           ok: msg.ok,
           headCommitSha: msg.headCommitSha,
@@ -908,7 +1063,7 @@ export class WsHub {
 
       case "transcript.delta": {
         const meta = this.resolveRunMetaCached(msg.runId);
-        if (!meta) {
+        if (!meta || meta.runnerId !== runnerId) {
           return;
         }
         // 纯内存实时向订阅 Web 端广播，禁止逐条直写 SQLite
@@ -966,6 +1121,9 @@ export class WsHub {
       prevSocket.close();
     }
 
+    // 重连成功立即解除失联宽限倒计时，防止首轮心跳前误回收已持锁
+    this.deps.lockService.handleRunnerReconnect(runner.id);
+
     for (const binding of msg.bindings) {
       const project = this.deps.projectService.getProjectById(binding.projectId);
       if (!project) {
@@ -999,7 +1157,14 @@ export class WsHub {
     if (queuedMessages && queuedMessages.length > 0) {
       this.pendingRunMessages.delete(runner.id);
       for (const queued of queuedMessages) {
-        this.deliverOrQueueRunMessage(runner.id, queued);
+        this.deliverWakeupMessage({
+          runnerId: runner.id,
+          runId: queued.runId,
+          mode: queued.mode,
+          messageMd: queued.messageMd,
+          messageId: queued.messageId,
+          payload: queued.payload,
+        });
       }
     }
 
@@ -1043,7 +1208,8 @@ export class WsHub {
     }
 
     if (ws.readyState === WebSocket.OPEN) {
-      ws.send(
+      this.safeWsSend(
+        ws,
         JSON.stringify({
           type: "mcp.result",
           requestId: msg.requestId,
@@ -1058,8 +1224,12 @@ export class WsHub {
   }
 
   private async handleRunExited(
+    runnerId: string,
     msg: Extract<RunnerToServerMessage, { type: "run.exited" }>,
   ): Promise<void> {
+    if (!this.getOwnedRun(runnerId, msg.runId)) {
+      return;
+    }
     await this.deps.transcriptCoalescer.flushRun(msg.runId);
 
     if (msg.externalSessionId || msg.headCommitSha) {
@@ -1095,8 +1265,12 @@ export class WsHub {
   }
 
   private async handleRunFailed(
+    runnerId: string,
     msg: Extract<RunnerToServerMessage, { type: "run.failed" }>,
   ): Promise<void> {
+    if (!this.getOwnedRun(runnerId, msg.runId)) {
+      return;
+    }
     await this.deps.transcriptCoalescer.flushRun(msg.runId);
 
     const existingRun = this.deps.taskService.requireRunById(msg.runId);
@@ -1228,6 +1402,91 @@ export class WsHub {
     };
     this.runMetaCache.set(runId, meta);
     return meta;
+  }
+
+  private getOwnedRun(runnerId: string, runId: string): TaskRun | null {
+    const run = this.deps.taskService.getRunById(runId);
+    if (!run || run.runnerId !== runnerId) {
+      return null;
+    }
+    return run;
+  }
+
+  private isRunnerAuthorizedForGitTask(
+    runnerId: string,
+    projectId: string,
+    taskId: string,
+  ): boolean {
+    const task = this.deps.taskService.getTaskById(taskId);
+    if (!task || task.projectId !== projectId) {
+      return false;
+    }
+    const binding = this.deps.db
+      .prepare(
+        "SELECT 1 FROM runner_project_bindings WHERE project_id = ? AND runner_id = ? AND enabled = 1 LIMIT 1",
+      )
+      .get(projectId, runnerId);
+    if (!binding) {
+      return false;
+    }
+
+    if (task.activeRunId) {
+      const activeRun = this.deps.taskService.getRunById(task.activeRunId);
+      return activeRun !== null && activeRun.runnerId === runnerId;
+    }
+
+    const latestRun = this.deps.db
+      .prepare(
+        "SELECT runner_id FROM task_runs WHERE task_id = ? AND run_kind = 'execution' ORDER BY attempt_no DESC, started_at DESC LIMIT 1",
+      )
+      .get(taskId) as { runner_id: string } | undefined;
+
+    return latestRun !== undefined && latestRun.runner_id === runnerId;
+  }
+
+  private signFreshRunToken(run: TaskRun, nowMs: number): string {
+    const roleRow = this.deps.db
+      .prepare(
+        `SELECT COALESCE(pm.role_override_id, m.role_profile_id) AS role_profile_id
+         FROM members m
+         LEFT JOIN project_members pm ON pm.project_id = ? AND pm.member_id = m.id
+         WHERE m.id = ?
+         LIMIT 1`,
+      )
+      .get(run.projectId, run.memberId) as { role_profile_id: string } | undefined;
+
+    return signTaskToken(
+      {
+        projectId: run.projectId,
+        taskId: run.taskId,
+        runId: run.id,
+        memberId: run.memberId,
+        roleProfileId: roleRow?.role_profile_id ?? "role-client-dev",
+        exp: Math.floor(nowMs / 1000) + this.deps.config.taskTokenTtlSec,
+      },
+      this.deps.config.tokenSecret,
+    );
+  }
+
+  private safeWsSend(
+    ws: WebSocket,
+    payload: string,
+    onFailure?: () => void,
+  ): boolean {
+    if (ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      ws.send(payload, (err) => {
+        if (err) {
+          onFailure?.();
+        }
+      });
+      return true;
+    } catch {
+      onFailure?.();
+      return false;
+    }
   }
 }
 

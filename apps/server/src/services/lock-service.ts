@@ -674,6 +674,11 @@ export class LockService {
     }
   }
 
+  /** Runner 重新连入注册时立即清除失联宽限计时器，避免首轮心跳前误回收已持锁 */
+  handleRunnerReconnect(runnerId: string): void {
+    this.disconnectedAtByRunner.delete(runnerId);
+  }
+
   /** 扫描并回收已超 300s 租约或超过 90s 掉线宽限期的锁，并将释放容量按优先级授给等待队列 */
   reclaimExpiredLeases(nowMs = Date.now()): ReleasedGrant[] {
     const ts = assertFiniteTimestamp(nowMs, "nowMs");
