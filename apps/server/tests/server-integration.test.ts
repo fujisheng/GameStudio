@@ -647,7 +647,7 @@ describe("Task 8 Integration: Fastify HTTP API, WsHub, TranscriptCoalescer & San
   });
 
   it("streams multipart artifact uploads, serves WebP ETag thumbnails, and isolates /sandbox/artifacts/:id/* with strict CSP and zero Cookie leak", async () => {
-    const { httpBase, wsBase } = await startTestServer();
+    const { server, httpBase, wsBase } = await startTestServer();
     const { cookie, producerMemberId } = await loginAsAdmin(httpBase);
 
     const { body: projBody } = await apiJson<{ project: { id: string } }>(
@@ -835,13 +835,27 @@ describe("Task 8 Integration: Fastify HTTP API, WsHub, TranscriptCoalescer & San
       `${httpBase}/sandbox/artifacts/${htmlArtifact.artifact.id}/index.html`,
     );
     expect(sandboxRes.status).toBe(200);
-    expect(sandboxRes.headers.get("content-type")).toContain("text/html");
+    expect(sandboxRes.headers.get("content-type")).toBe(
+      "text/html; charset=utf-8",
+    );
     expect(sandboxRes.headers.get("content-security-policy")).toBe(
       "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'",
     );
     expect(sandboxRes.headers.get("x-content-type-options")).toBe("nosniff");
     expect(sandboxRes.headers.get("set-cookie")).toBeNull();
     expect(await sandboxRes.text()).toBe(htmlContent);
+
+    // Even for legacy rows saved as bare "text/html" without charset, sandbox enforces UTF-8
+    server.db
+      .prepare("UPDATE artifacts SET mime_type = 'text/html' WHERE id = ?")
+      .run(htmlArtifact.artifact.id);
+    const bareSandboxRes = await fetch(
+      `${httpBase}/sandbox/artifacts/${htmlArtifact.artifact.id}/index.html`,
+    );
+    expect(bareSandboxRes.status).toBe(200);
+    expect(bareSandboxRes.headers.get("content-type")).toBe(
+      "text/html; charset=utf-8",
+    );
 
     // Even when Cookie header is sent by browser, sandbox must never emit Set-Cookie or depend on session auth
     const sandboxWithCookie = await fetch(

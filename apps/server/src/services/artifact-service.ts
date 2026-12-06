@@ -115,6 +115,25 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   ".wasm": "application/wasm",
 };
 
+const TEXT_UTF8_MIME_TYPES = new Set([
+  "text/html",
+  "text/plain",
+  "text/css",
+  "text/markdown",
+  "text/javascript",
+  "application/javascript",
+  "application/json",
+]);
+
+function normalizeTextMimeType(rawMime: string): string {
+  const trimmed = rawMime.trim();
+  const baseType = trimmed.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (TEXT_UTF8_MIME_TYPES.has(baseType) && !/;\s*charset=/i.test(trimmed)) {
+    return `${trimmed}; charset=utf-8`;
+  }
+  return trimmed;
+}
+
 function inferMimeType(filePath: string): string {
   const ext = path.posix.extname(filePath.toLowerCase());
   return MIME_BY_EXTENSION[ext] ?? "application/octet-stream";
@@ -332,7 +351,9 @@ export class ArtifactService {
     }
 
     const sizeBytes = fs.statSync(absPath).size;
-    const mimeType = data.mimeType?.trim() || inferMimeType(safeFileName);
+    const mimeType = normalizeTextMimeType(
+      data.mimeType?.trim() || inferMimeType(safeFileName),
+    );
 
     let thumbnailReady = false;
     let thumbnailRelPath: string | null = null;
@@ -465,7 +486,7 @@ export class ArtifactService {
       absPath: targetAbs,
       storageRelPath: targetRel,
       fileName: path.basename(targetAbs),
-      mimeType,
+      mimeType: normalizeTextMimeType(mimeType),
       sizeBytes: fs.statSync(targetAbs).size,
     };
   }

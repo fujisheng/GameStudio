@@ -1672,5 +1672,16 @@ describe("@gamestudio/web PWA & Workbench", () => {
         requiredTools: ["unity-cli", "shader-lint"],
       });
     });
+
+    // Clicking a specific project in desktop sidebar while on governance/nodes tab navigates straight to Board
+    await user.click(screen.getByTestId("sidebar-project-star-drifter"));
+    const boardSelect = (await screen.findByLabelText(
+      "看板当前项目",
+    )) as HTMLSelectElement;
+    expect(boardSelect.value).toBe("proj-bubble");
+    await user.click(screen.getByTestId("sidebar-project-frost-td"));
+    expect((screen.getByLabelText("看板当前项目") as HTMLSelectElement).value).toBe(
+      "proj-frosttd",
+    );
   });
 });

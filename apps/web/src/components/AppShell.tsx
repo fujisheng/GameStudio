@@ -186,7 +186,10 @@ export function AppShell() {
                   key={p.id}
                   type="button"
                   data-testid={`sidebar-project-${p.slug}`}
-                  onClick={() => setSelectedProjectId(p.id)}
+                  onClick={() => {
+                    setSelectedProjectId(p.id);
+                    setActiveTab("board");
+                  }}
                   className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition ${
                     selected
                       ? "bg-slate-800 text-cyan-200 font-medium"
