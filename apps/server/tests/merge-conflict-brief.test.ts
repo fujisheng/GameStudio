@@ -11,7 +11,11 @@ import { openDatabase, runMigrations } from "../src/db/database.js";
 import { buildMergeConflictBrief } from "../src/scheduling/merge-conflict-brief.js";
 import type { MergeQueueItem, SchedulingTicket } from "../src/scheduling/types.js";
 
-const TEMP_BASE = "/Volumes/FData/MacStorage/Temporary/gamestudio";
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : "/tmp");
 
 describe("MergeConflictBrief protocol helpers & server feature-first extractor (TDD)", () => {
   let tmpRoot: string;

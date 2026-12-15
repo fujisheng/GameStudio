@@ -9,7 +9,11 @@ import { writeOpenCodeCoordinatorConfig } from "../src/scheduling/acp-provider-r
 import { BUILT_IN_ROLE_PRESETS } from "../src/services/seed-presets.js";
 import { FakeAcpDriver, callMcpTool } from "./helpers/fake-acp-driver.js";
 
-const TEMP_BASE = "/Volumes/FData/MacStorage/Temporary/gamestudio";
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : "/tmp");
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, {

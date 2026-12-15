@@ -20,7 +20,11 @@ import {
   selectHeterogeneousReviewer,
 } from "../src/scheduling/cross-cli-collaboration.js";
 
-const TEMP_BASE = "/Volumes/FData/MacStorage/Temporary/gamestudio";
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : "/tmp");
 
 function makeProviders(): DiscoveredProviderInfo[] {
   return [

@@ -7,7 +7,11 @@ import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
 import { FakeAcpDriver, callMcpTool } from "./helpers/fake-acp-driver.js";
 
-const TEMP_BASE = "/Volumes/FData/MacStorage/Temporary/gamestudio";
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : "/tmp");
 const TINY_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
   "base64",

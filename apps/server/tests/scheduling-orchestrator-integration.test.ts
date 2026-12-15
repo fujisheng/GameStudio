@@ -15,7 +15,11 @@ import type { ConnectivityProbe } from "../src/scheduling/failure-recovery.js";
 import type { SchedulingResilienceOptions } from "../src/scheduling/scheduling-orchestrator.js";
 import { callMcpTool, FakeAcpDriver } from "./helpers/fake-acp-driver.js";
 
-const TEMP_BASE = "/Volumes/FData/MacStorage/Temporary/gamestudio";
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : "/tmp");
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, {

@@ -6,7 +6,11 @@ import { EffectsQueue, EffectLaterError } from "../src/scheduling/effects-queue.
 import { WorkerSlots } from "../src/scheduling/worker-slots.js";
 import { SchedulingEngine } from "../src/scheduling/scheduling-engine.js";
 
-const TEMP_BASE = "/Volumes/FData/MacStorage/Temporary/gamestudio";
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : "/tmp");
 
 describe("Scheduling Engine, Durable Effects & WorkerSlots (TDD)", () => {
   let tmpDir: string;
