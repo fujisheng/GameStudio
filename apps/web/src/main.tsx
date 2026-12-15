@@ -1,17 +1,26 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import "./styles/fonts.css";
 import "./index.css";
 import { App } from "./App";
+import { notifyMobileAppReady } from "./lib/update-manager";
+import { registerStudioServiceWorker } from "./lib/web-build";
+import {
+  applyStudioTypographyAttributes,
+  readInitialStudioTypography,
+} from "./lib/typography";
 
-if (
-  import.meta.env.PROD &&
-  typeof navigator !== "undefined" &&
-  "serviceWorker" in navigator
-) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => undefined);
-  });
+try {
+  applyStudioTypographyAttributes(
+    document.documentElement,
+    readInitialStudioTypography(window.localStorage),
+  );
+} catch {
+  // ignore initial storage errors
 }
+
+registerStudioServiceWorker();
+void notifyMobileAppReady();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

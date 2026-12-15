@@ -18,19 +18,19 @@ const PAD = 24;
 function statusStrokeColor(status: TaskStatus): string {
   switch (status) {
     case "done":
-      return "#10b981";
+      return "var(--gs-success)";
     case "in_progress":
     case "queued":
-      return "#22d3ee";
+      return "var(--gs-terminal-text)";
     case "in_review":
-      return "#f59e0b";
+      return "var(--gs-warning)";
     case "blocked":
     case "changes_requested":
-      return "#f43f5e";
+      return "var(--gs-danger)";
     case "ready":
-      return "#818cf8";
+      return "var(--gs-terminal-muted)";
     default:
-      return "#475569";
+      return "var(--gs-border-strong)";
   }
 }
 
@@ -114,14 +114,14 @@ export function DagGraph({
 
   if (tasks.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-8 text-center text-xs text-slate-400">
+      <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-8 text-center text-xs gs-text-muted">
         当前项目暂无任务节点，点击「+ 新建任务」即可创建 DAG 节点。
       </div>
     );
   }
 
   return (
-    <div className="overflow-auto rounded-2xl border border-slate-800 bg-slate-950/90 p-2">
+    <div className="gs-keep-dark overflow-auto rounded-2xl border border-[var(--gs-terminal-border)] bg-[var(--gs-terminal-bg)] p-2">
       <svg
         role="img"
         aria-label="项目任务 DAG 依赖图"
@@ -140,7 +140,7 @@ export function DagGraph({
             markerHeight="6"
             orient="auto-start-reverse"
           >
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--gs-terminal-muted)" />
           </marker>
           <marker
             id="dag-arrow-active"
@@ -151,7 +151,7 @@ export function DagGraph({
             markerHeight="6"
             orient="auto-start-reverse"
           >
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#22d3ee" />
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--gs-terminal-text)" />
           </marker>
         </defs>
 
@@ -177,7 +177,7 @@ export function DagGraph({
               data-edge={`${dep.dependsOnTaskId}->${dep.taskId}`}
               d={d}
               fill="none"
-              stroke={highlighted ? "#22d3ee" : "#475569"}
+              stroke={highlighted ? "var(--gs-terminal-text)" : "var(--gs-border-strong)"}
               strokeWidth={highlighted ? 2.2 : 1.5}
               strokeDasharray={
                 dep.condition === "artifact_ready" ? "5 4" : undefined
@@ -191,7 +191,7 @@ export function DagGraph({
 
         {Array.from(layout.positions.values()).map(({ x, y, task }) => {
           const selected = selectedTaskId === task.id;
-          const stroke = selected ? "#22d3ee" : statusStrokeColor(task.status);
+          const stroke = selected ? "var(--gs-terminal-text)" : statusStrokeColor(task.status);
           const titleDisplay =
             task.title.length > 16
               ? `${task.title.slice(0, 15)}…`
@@ -218,23 +218,23 @@ export function DagGraph({
                 width={NODE_W}
                 height={NODE_H}
                 rx={12}
-                fill={selected ? "#0f1e36" : "#0f172a"}
+                fill={selected ? "var(--gs-terminal-header)" : "var(--gs-terminal-bg)"}
                 stroke={stroke}
                 strokeWidth={selected ? 2 : 1.2}
               />
               <text
                 x={x + 12}
                 y={y + 21}
-                fill="#94a3b8"
+                fill="var(--gs-terminal-muted)"
                 fontSize={10}
-                fontFamily="ui-monospace, monospace"
+                fontFamily="var(--gs-font-mono)"
               >
                 {task.priority.toUpperCase()} · {TASK_STATUS_LABELS[task.status]}
               </text>
               <text
                 x={x + 12}
                 y={y + 42}
-                fill="#f1f5f9"
+                fill="var(--gs-terminal-text)"
                 fontSize={12}
                 fontWeight={600}
               >
@@ -246,7 +246,7 @@ export function DagGraph({
                 width={NODE_W - 24}
                 height={5}
                 rx={2.5}
-                fill="#1e293b"
+                fill="var(--gs-terminal-border)"
               />
               <rect
                 x={x + 12}

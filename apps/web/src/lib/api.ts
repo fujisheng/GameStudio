@@ -1,21 +1,59 @@
 import type {
   AgentOverride,
+  ApplyProjectStandardizationBody,
   Artifact,
+  BlindReviewResult,
   Blocker,
+  CapabilityCategory,
+  ClassifiedProjectDoc,
   Conversation,
   ConversationKind,
+  DiscoveredLocalSkill,
+  Discussion,
+  DiscussionAttachment,
+  DiscussionMessage,
+  DiscussionMode,
+  DiscussionStatus,
+  DispatchAttachment,
+  ExecutionModelSource,
+  ExecutionTraceBatchSummary,
+  ExecutionTraceCoordinatorMeta,
+  ExecutionTraceEdge,
+  ExecutionTraceEdgeKind,
+  ExecutionTraceNode,
+  ExecutionTraceNodeKind,
+  ExecutionTraceStep,
+  ExecutionTraceStepKind,
   Gate,
+  KnowledgeAdmissionScope,
+  KnowledgeAdmissionStatus,
+  KnowledgeDocType,
+  KnowledgeExclusionReason,
+  LanDiscoveryStatusResponse,
+  LanPairingRequestPublic,
+  LanPairingStatus,
+  LanServerInfo,
+  ListTaskReportsQuery,
   LockScope,
   LockWaitQueueItem,
   Member,
   MemberKind,
   Message,
   MessageType,
+  PairedDevice,
   Project,
   ProjectEngineType,
+  ProjectExecutionTrace,
   ProjectMember,
   ProjectStatus,
+  ProjectStructureAudit,
+  ProjectStructureManifest,
   ProjectWorkspaceMode,
+  ProtectedZone,
+  RelayConnectionState,
+  RelayPairingCodeResponse,
+  RelayPublicConfig,
+  RelayRuntimeStatus,
   RepoKind,
   ResourceLock,
   RoleDepartment,
@@ -27,19 +65,237 @@ import type {
   RunStatus,
   Runner,
   RunnerProjectBinding,
+  SchedulingTaskType,
+  ManualHandoffRequest,
+  ModelFallbackPolicy,
+  ModelFallbackTarget,
+  QuotaPoolCooldown,
+  SchedulingInteraction,
   SenderKind,
+  CapabilityDoctorReport,
+  CapabilityRunRequest,
+  CapabilityRunResult,
   Skill,
+  SkillDetailResponse,
+  SkillReadinessReport,
+  StandardizationApplyResult,
+  StandardizationBackupSummary,
+  StandardizationCheckItem,
+  StandardizationGrade,
+  StandardizationMode,
+  StandardizationRollbackResult,
   SkillScope,
+  SkillStatus,
+  STUDIO_GLOBAL_SCOPE_ID,
+  StudioGlobalBoardProjectPulse,
+  StudioGlobalBoardQuery,
+  StudioGlobalBoardResponse,
+  StudioGlobalBoardTaskItem,
+  StudioGlobalTaskReportBrief,
+  StudioGlobalThreadStatus,
+  SubscriptionQuotaItem,
+  SubscriptionUsageSummary,
+  TaskTypeRoutingConfig,
+  TaskTypeRoutingRule,
   Task,
   TaskDependency,
   TaskDependencyCondition,
   TaskPriority,
+  TaskReportArchitecture,
+  TaskReportArchitectureModule,
+  TaskReportCompleteness,
+  TaskReportDecisionItem,
+  TaskReportDecisionOwner,
+  TaskReportDiffFileStatus,
+  TaskReportDiffFileSummary,
+  TaskReportDiffFilesResponse,
+  TaskReportDiffHunk,
+  TaskReportDiffLine,
+  TaskReportDiffLineType,
+  TaskReportDiffSourceKind,
+  TaskReportFileDiffResponse,
+  TaskReportFileDiffState,
+  TaskReportImplementation,
+  TaskReportOutcome,
+  TaskReportPayload,
+  TaskReportSource,
+  TaskReportTechnicalChoice,
   TaskRun,
   TaskStatus,
   TaskType,
+  UpdateChannel,
+  UpdateDistributionStatus,
+  UpdateRelayConfigInput,
+  UpdateSubscriptionQuotaConfigInput,
+  UpsertTaskReportInput,
   User,
+  UserPermission,
+  UserRole,
+  WorkflowRun,
+  WorkflowStageDef,
+  WorkflowTemplate,
+  WorkerSessionSummary,
+  WorkerStreamEntry,
   WorkspaceMode,
+  CustomPluginPreviewStatusResponse,
+  GenerateUnitySampleBody,
+  ListStudioPluginsQuery,
+  PluginSettingField,
+  RegisterStudioPluginInput,
+  StudioPluginKind,
+  StudioPluginManifest,
+  StudioPluginRecord,
+  StudioPluginSource,
+  StudioPluginStatus,
+  TriggerUnityWebGLBuildBody,
+  UnityEditorInstallation,
+  UnityPreviewBuildInfo,
+  UnityPreviewBuildJob,
+  UnityPreviewBuildSource,
+  UnityPreviewCompression,
+  UnityPreviewStatusResponse,
+  UnityProjectInspection,
+  UpdateStudioPluginState,
+  UpdateUnityPreviewConfigBody,
 } from "@gamestudio/protocol";
+import {
+  getAppSessionToken,
+  getRelayAccessToken,
+  resolveApiUrl,
+  resolveMediaUrl,
+  resolveSandboxUrl,
+  setAppSessionToken,
+  usesAppBearerAuth,
+} from "./runtime";
+import { validateRelayUrl } from "@gamestudio/protocol";
+
+export type {
+  BlindReviewResult,
+  ExecutionModelSource,
+  ExecutionTraceBatchSummary,
+  ManualHandoffRequest,
+  ModelFallbackPolicy,
+  ModelFallbackTarget,
+  QuotaPoolCooldown,
+  SchedulingInteraction,
+  ExecutionTraceCoordinatorMeta,
+  ExecutionTraceEdge,
+  ExecutionTraceEdgeKind,
+  ExecutionTraceNode,
+  ExecutionTraceNodeKind,
+  ExecutionTraceStep,
+  ExecutionTraceStepKind,
+  ProjectExecutionTrace,
+  LanDiscoveryStatusResponse,
+  LanPairingRequestPublic,
+  LanPairingStatus,
+  LanServerInfo,
+  PairedDevice,
+  SubscriptionQuotaItem,
+  SubscriptionUsageSummary,
+  UpdateSubscriptionQuotaConfigInput,
+  CustomPluginPreviewStatusResponse,
+  GenerateUnitySampleBody,
+  ListStudioPluginsQuery,
+  PluginSettingField,
+  RegisterStudioPluginInput,
+  StudioPluginKind,
+  StudioPluginManifest,
+  StudioPluginRecord,
+  StudioPluginSource,
+  StudioPluginStatus,
+  TriggerUnityWebGLBuildBody,
+  UnityEditorInstallation,
+  UnityPreviewBuildInfo,
+  UnityPreviewBuildJob,
+  UnityPreviewBuildSource,
+  UnityPreviewCompression,
+  UnityPreviewStatusResponse,
+  UnityProjectInspection,
+  UpdateStudioPluginState,
+  UpdateUnityPreviewConfigBody,
+};
+
+export type StarterGameGenre =
+  | "tower_defense"
+  | "roguelike"
+  | "card"
+  | "puzzle"
+  | "adventure"
+  | "custom";
+
+export type BlueprintStage =
+  | "ideation"
+  | "concept_review"
+  | "blueprints"
+  | "task_plan"
+  | "executing"
+  | "review_done";
+
+export type BlueprintDocKey = "concept" | "tech" | "art" | "gameplay" | "qa";
+
+export interface PlannedTaskItem {
+  key: string;
+  title: string;
+  description: string;
+  discipline: "design" | "tech" | "art" | "config" | "qa";
+  taskType: TaskType;
+  capabilitySlugs: string[];
+  dependsOnKeys: string[];
+  acceptanceCriteria: string;
+  requireGate: boolean;
+}
+
+export interface BlueprintRevisionEntry {
+  id: string;
+  targetDoc: BlueprintDocKey;
+  note: string;
+  createdTaskId: string | null;
+  notifiedRunIds: string[];
+  createdAt: number;
+}
+
+export interface ProjectBlueprint {
+  projectId: string;
+  stage: BlueprintStage;
+  ideaMd: string;
+  conceptDocMd: string;
+  techDocMd: string;
+  artDocMd: string;
+  gameplayDocMd: string;
+  qaDocMd: string;
+  plannedTasks: PlannedTaskItem[];
+  revisionHistory: BlueprintRevisionEntry[];
+  discussionId: string | null;
+  activeWorkflowRunId: string | null;
+  pendingAiAction: string | null;
+  updatedAt: number;
+}
+
+export interface CreateProjectFromIdeaPayload {
+  name?: string;
+  idea: string;
+  genre?: StarterGameGenre;
+  artStyle?: string;
+  runnerId?: string;
+  autoStartResearch?: boolean;
+}
+
+export interface CreateProjectFromIdeaResponse {
+  project: Project;
+  binding: RunnerProjectBinding | null;
+  discussion: Discussion;
+  blueprint: ProjectBlueprint;
+  previewUrl: string;
+  aiDispatched: boolean;
+  warning: string | null;
+}
+
+export interface ProjectArtifactsResponse {
+  artifacts: ArtifactRecord[];
+  hasLiveWebPreview: boolean;
+  liveWebPreviewUrl: string | null;
+}
 
 export interface ArtifactRecord extends Artifact {
   thumbnailReady: boolean;
@@ -143,6 +399,768 @@ export interface LockSnapshot {
   waitQueue: LockWaitQueueItem[];
 }
 
+export type TrustLevel = "confirm_every_step" | "key_decisions" | "full_auto";
+export type DispatchThreadStatus =
+  | "idle"
+  | "planning"
+  | "working"
+  | "needs_you"
+  | "new_outcome"
+  | "error"
+  | "paused";
+export type DispatchMessageRole = "user" | "dispatcher" | "system";
+export type DispatchMessageKind =
+  | "text"
+  | "progress_capsule"
+  | "decision_card"
+  | "outcome_card"
+  | "error";
+export type DispatchMessageStatus =
+  | "sent"
+  | "pending_decision"
+  | "resolved"
+  | "superseded";
+export type WorkerJobStatus =
+  | "queued"
+  | "starting"
+  | "running"
+  | "needs_input"
+  | "done"
+  | "failed"
+  | "stopped";
+
+export interface DiscoveredProviderModel {
+  id: string;
+  name: string;
+}
+
+export interface DiscoveredProviderInfo {
+  id: string;
+  displayName: string;
+  available: boolean;
+  resolvedPath: string | null;
+  version: string | null;
+  supportsHttpMcp: boolean;
+  supportsStdioMcp: boolean;
+  modes?: string[];
+  models?: DiscoveredProviderModel[];
+  error?: string | null;
+}
+
+export interface RuntimeStatus {
+  available: boolean;
+  appRunning: boolean;
+  reachable: boolean;
+  driverName: string;
+  runtimeId: string | null;
+  appVersion: string | null;
+  hosts: Array<{
+    id: string;
+    name: string;
+    kind: string;
+    machineName?: string;
+    platform?: string;
+  }>;
+  agents: Array<{ id: string; name: string; default: boolean }>;
+  providers?: DiscoveredProviderInfo[];
+  error?: string | null;
+}
+
+export type WorkerLivePhase =
+  | "initializing"
+  | "thinking"
+  | "tool_running"
+  | "responding"
+  | "waiting_human";
+
+export interface WorkerLiveActivity {
+  phase: WorkerLivePhase;
+  currentToolTitle: string | null;
+  lastEventAt: number;
+  phaseStartedAt: number;
+  toolCallCount: number;
+  consecutiveFailureStreak: number;
+}
+
+export interface TicketRecoveryInfo {
+  state: "waiting_network" | "auto_retrying";
+  reason: string;
+  attempt: number;
+  nextRetryAt: number | null;
+}
+
+export interface SchedulingTicket {
+  id: string;
+  projectId: string;
+  title: string;
+  mandate: string;
+  roleLabel: string;
+  taskType?: SchedulingTaskType;
+  status:
+    | "queued"
+    | "running"
+    | "waiting_human"
+    | "ready_to_merge"
+    | "merging"
+    | "merge_blocked"
+    | "merged"
+    | "blocked"
+    | "failed"
+    | "stopped";
+  workspaceMode: "isolated_worktree" | "serial_shared";
+  worktreePath: string | null;
+  branchName: string | null;
+  baseGitRef: string | null;
+  targetBranch: string | null;
+  mergeCommitSha: string | null;
+  retainedReason: string | null;
+  dependsOn: string[];
+  originMessageId: string | null;
+  activeAssignmentId: string | null;
+  providerId: string;
+  modelId: string | null;
+  modelTier?: ModelTier;
+  modelSource?: ExecutionModelSource;
+  latestReport: {
+    state: "progress" | "ready" | "blocked" | "failed" | "dropped";
+    summary: string;
+    humanAction?: string | null;
+    deliverables?: string[];
+    verificationEvidence?: string;
+  } | null;
+  humanAction: string | null;
+  handedBackTriggers: string[];
+  liveActivity?: WorkerLiveActivity | null;
+  recovery?: TicketRecoveryInfo | null;
+  createdAt: number;
+  updatedAt: number;
+  endedAt: number | null;
+}
+
+export interface MergeQueueItem {
+  id: string;
+  projectId: string;
+  ticketId: string;
+  status:
+    | "queued"
+    | "rebasing"
+    | "gate_checking"
+    | "integrating"
+    | "needs_human"
+    | "merged"
+    | "discarded";
+  tier: "L0" | "L1" | "L2";
+  mergeStrategy: "no_ff" | "squash";
+  requireApproval: boolean;
+  conflictingFiles: string[];
+  gateReport: Record<string, unknown> | null;
+  integratorAttempts: number;
+  mergedCommitSha: string | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+  mergedAt: number | null;
+}
+
+export type ModelTier = "t1" | "t2" | "t3";
+export type KnowledgeDocStatus = "canonical" | "draft" | "superseded" | "archived";
+
+export interface GateCheckItem {
+  name: string;
+  ok: boolean;
+  severity: "hard" | "advisory";
+  detail: string;
+}
+
+export interface GateReport {
+  status: "passed" | "failed" | "skipped";
+  checks: GateCheckItem[];
+  ranAt: number;
+}
+
+export interface DispatchCompactionRecord {
+  id: string;
+  projectId: string;
+  seqNo: number;
+  coveredMessageCount: number;
+  coveredFromAt: number | null;
+  coveredToAt: number | null;
+  summaryMd: string;
+  constraintsAdded: string[];
+  openItems: string[];
+  sourceRefs: string[];
+  estimatedTokensSaved: number;
+  createdAt: number;
+}
+
+export interface ProjectLedgersPayload {
+  workspaceRoot: string | null;
+  constraintsPath: string;
+  repoMapPath: string;
+  stateDigestPath: string;
+  constraintsMd: string;
+  repoMapMd: string;
+  stateDigestMd: string;
+  updatedAt: number;
+}
+
+export interface ProjectMetricsPayload {
+  projectId: string;
+  totalJobs: number;
+  doneJobs: number;
+  failedJobs: number;
+  activeJobs: number;
+  tierBreakdown: Record<ModelTier, number>;
+  gatePassedCount: number;
+  gateFailedCount: number;
+  totalDurationMs: number;
+  avgDurationMs: number;
+  totalInputTokens: number;
+  totalCachedTokens: number;
+  totalOutputTokens: number;
+  totalCostUsd: number;
+  todayStudioCostUsd: number;
+  dailyBudgetUsd: number;
+  compactionCount: number;
+  estimatedTokensSaved: number;
+  skillsSummary: {
+    activeCount: number;
+    staleCount: number;
+    lowSuccessCount: number;
+  };
+}
+
+export interface EvolutionProposal {
+  id: string;
+  projectId: string | null;
+  projectName?: string;
+  sourceJobId: string | null;
+  triggerKind: string;
+  proposalKind:
+    | "constraint"
+    | "project_skill"
+    | "studio_skill"
+    | "workflow_template"
+    | "tool_script";
+  slug: string;
+  title: string;
+  rationaleMd: string;
+  evidence: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  verificationStatus: "pending" | "passed" | "failed";
+  verificationLog: string;
+  status: "draft" | "approved" | "rejected";
+  targetRef: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+export interface StudioSettings {
+  dispatcherAgent: string;
+  dispatcherModel: string;
+  workerAgent: string;
+  workerModel: string;
+  trustLevel: TrustLevel;
+  maxAutoHealRounds: number;
+  fastPathEnabled?: boolean;
+  tierT1Model?: string;
+  tierT2Model?: string;
+  tierT3Model?: string;
+  dailyBudgetUsd?: number;
+  workerStallTimeoutSec?: number;
+  evolutionMode?: "off" | "approval_required" | "auto_project";
+  maxConcurrentWorkers?: number;
+  mergeAutoL0?: boolean;
+  mergeStrategy?: "no_ff" | "squash";
+  taskRouting?: Record<SchedulingTaskType, TaskTypeRoutingRule>;
+  modelFallbackPolicy?: ModelFallbackPolicy;
+  updatedAt: number;
+}
+
+export interface ProjectDispatchThread {
+  projectId: string;
+  orcaEnvironment?: string;
+  orcaRepoId?: string | null;
+  orcaRepoPath: string | null;
+  orcaRunId?: string | null;
+  dispatcherAgent: string | null;
+  dispatcherModel: string | null;
+  effectiveDispatcherAgent?: string;
+  effectiveDispatcherModel?: string | null;
+  effectiveDispatcherModelLabel?: string;
+  dispatcherModelSource?: ExecutionModelSource;
+  status: DispatchThreadStatus;
+  activeGoal: string;
+  latestDigest: string;
+  lastError: string | null;
+  interruptedTurn?: { userInput: string; startedAt: number } | null;
+  compactedUpToAt?: number | null;
+  compactionCount?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DispatchMessage {
+  id: string;
+  projectId: string;
+  role: DispatchMessageRole;
+  kind: DispatchMessageKind;
+  contentMd: string;
+  payload: Record<string, unknown>;
+  status: DispatchMessageStatus;
+  decisionChoice: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+export interface WorkerJob {
+  id: string;
+  projectId: string;
+  dispatchMessageId: string | null;
+  orcaEnvironment?: string;
+  orcaRunId?: string | null;
+  orcaDispatchId: string | null;
+  taskTitle: string;
+  roleLabel: string;
+  taskType?: SchedulingTaskType;
+  agentId: string;
+  modelId: string | null;
+  effectiveModelLabel?: string;
+  modelSource?: ExecutionModelSource;
+  runtimeDetectedModel?: string | null;
+  worktreeMode: string;
+  skillIds: string[];
+  specMd: string;
+  dependsOnJobIds: string[];
+  attemptNo: number;
+  maxAutoHealRounds: number;
+  status: WorkerJobStatus;
+  lastError: string | null;
+  resultSummary: string | null;
+  previewUrl: string | null;
+  blockedReason?: string | null;
+  baseGitRef?: string | null;
+  checkpointPath?: string | null;
+  modelTier?: ModelTier;
+  gateStatus?: string | null;
+  gateReport?: GateReport | null;
+  inputTokens?: number;
+  cachedTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  resumeMode?: string | null;
+  startedAt?: number | null;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+  archivedAt?: number | null;
+  archivedReason?: string | null;
+  deliverables?: KnowledgeItemRef[];
+  referencedDocs?: KnowledgeItemRef[];
+  liveActivity?: WorkerLiveActivity | null;
+  activeWorkersCount?: number;
+  workerSessions?: WorkerSessionSummary[];
+}
+
+export type KnowledgeCategory = "design" | "tech" | "art" | "qa" | "general";
+export type KnowledgeFileKind =
+  | "markdown"
+  | "json"
+  | "text"
+  | "image"
+  | "video"
+  | "audio";
+export type KnowledgeSourceGroup = "ledger" | "docs" | "superpowers" | "root";
+export type KnowledgeSortBy =
+  | "recommended"
+  | "updated_desc"
+  | "updated_asc"
+  | "title_asc"
+  | "path_asc";
+
+export type {
+  ApplyProjectStandardizationBody,
+  ClassifiedProjectDoc,
+  KnowledgeAdmissionScope,
+  KnowledgeAdmissionStatus,
+  KnowledgeDocType,
+  KnowledgeExclusionReason,
+  ListTaskReportsQuery,
+  ProjectStructureAudit,
+  ProjectStructureManifest,
+  ProtectedZone,
+  StandardizationApplyResult,
+  StandardizationBackupSummary,
+  StandardizationCheckItem,
+  StandardizationGrade,
+  StandardizationMode,
+  StandardizationRollbackResult,
+  TaskReportArchitecture,
+  TaskReportArchitectureModule,
+  TaskReportCompleteness,
+  TaskReportDecisionItem,
+  TaskReportDecisionOwner,
+  TaskReportDiffFileStatus,
+  TaskReportDiffFileSummary,
+  TaskReportDiffFilesResponse,
+  TaskReportDiffHunk,
+  TaskReportDiffLine,
+  TaskReportDiffLineType,
+  TaskReportDiffSourceKind,
+  TaskReportFileDiffResponse,
+  TaskReportFileDiffState,
+  TaskReportImplementation,
+  TaskReportOutcome,
+  TaskReportPayload,
+  TaskReportSource,
+  TaskReportTechnicalChoice,
+  UpsertTaskReportInput,
+};
+
+export interface KnowledgeItemRef {
+  path: string;
+  name: string;
+  title: string;
+  category: KnowledgeCategory;
+  kind: KnowledgeFileKind;
+  rawUrl?: string;
+  docStatus?: KnowledgeDocStatus;
+  sourceGroup?: KnowledgeSourceGroup;
+  docType?: KnowledgeDocType;
+  admissionStatus?: KnowledgeAdmissionStatus;
+}
+
+export interface ProjectKnowledgeItem extends KnowledgeItemRef {
+  sizeBytes: number;
+  updatedAt: number;
+  excerpt: string;
+  docStatus?: KnowledgeDocStatus;
+  sourceGroup?: KnowledgeSourceGroup;
+  docType?: KnowledgeDocType;
+  admissionStatus?: KnowledgeAdmissionStatus;
+  exclusionReason?: KnowledgeExclusionReason;
+  exclusionDetail?: string;
+  docVersion?: string;
+  supersedes?: string;
+  supersededBy?: string;
+  isLedger?: boolean;
+  producedByJobId?: string | null;
+  producedByRole?: string | null;
+  producedByTitle?: string | null;
+}
+
+export interface ExcludedKnowledgeCandidate {
+  path: string;
+  name: string;
+  title: string;
+  category: KnowledgeCategory;
+  kind: KnowledgeFileKind;
+  docType: KnowledgeDocType;
+  exclusionReason: KnowledgeExclusionReason;
+  exclusionDetail: string;
+  rawUrl?: string;
+  sizeBytes: number;
+  updatedAt: number;
+  excerpt: string;
+  producedByJobId?: string | null;
+  producedByRole?: string | null;
+  producedByTitle?: string | null;
+}
+
+export interface KnowledgeGovernanceSummary {
+  totalScanned: number;
+  admittedCount: number;
+  excludedCount: number;
+  excludedByReason: Record<KnowledgeExclusionReason, number>;
+  excludedItems: ExcludedKnowledgeCandidate[];
+}
+
+export interface ProjectKnowledgeListing {
+  workspaceRoot: string | null;
+  counts: Record<KnowledgeCategory | "all", number>;
+  lifecycleCounts?: Record<KnowledgeDocStatus, number>;
+  sourceCounts?: Record<KnowledgeSourceGroup, number>;
+  kindCounts?: Partial<Record<KnowledgeFileKind, number>>;
+  governance?: KnowledgeGovernanceSummary;
+  items: ProjectKnowledgeItem[];
+}
+
+export interface TaskReportProcessArtifact {
+  path: string;
+  name: string;
+  title: string;
+  category: string;
+  kind: string;
+  docType?: string;
+  rawUrl?: string;
+}
+
+export interface TaskReportRecord {
+  taskId: string;
+  projectId: string;
+  title: string;
+  roleLabel: string;
+  status: string;
+  source: TaskReportSource;
+  agentId: string | null;
+  modelId: string | null;
+  modelTier: string | null;
+  attemptNo: number;
+  branchName: string | null;
+  mergeCommitSha: string | null;
+  durationMs: number | null;
+  executiveSummary: string;
+  decisions: TaskReportDecisionItem[];
+  technicalChoices: TaskReportTechnicalChoice[];
+  architecture: TaskReportArchitecture;
+  implementation: TaskReportImplementation;
+  outcome: TaskReportOutcome;
+  gateReport: GateReport | null;
+  processArtifacts: TaskReportProcessArtifact[];
+  wikiDocsUpdated: KnowledgeItemRef[];
+  completeness: TaskReportCompleteness;
+  reportMdPath: string | null;
+  markdownContent: string;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+}
+
+export interface ProjectRollupDecisionItem {
+  taskId: string;
+  taskTitle: string;
+  roleLabel: string;
+  title: string;
+  decision: string;
+  rationale: string;
+  owner: string;
+  updatedAt: number;
+}
+
+export interface ProjectRollupTechChoiceItem {
+  taskId: string;
+  taskTitle: string;
+  roleLabel: string;
+  topic: string;
+  chosen: string;
+  rationale: string;
+  alternatives: string[];
+  updatedAt: number;
+}
+
+export interface ProjectRollupArchitectureHighlight {
+  taskId: string;
+  taskTitle: string;
+  roleLabel: string;
+  overview: string;
+  modulesCount: number;
+  dataFlow: string;
+  updatedAt: number;
+}
+
+export interface ProjectTaskReportsSummary {
+  totalTasks: number;
+  completedTasks: number;
+  runningTasks: number;
+  attentionTasks: number;
+  structuredReportsCount: number;
+  synthesizedReportsCount: number;
+  coveragePercent: number;
+  totalDecisionsCount: number;
+  totalTechChoicesCount: number;
+  totalProcessArtifactsCount: number;
+  recentDecisions: ProjectRollupDecisionItem[];
+  recentTechChoices: ProjectRollupTechChoiceItem[];
+  architectureHighlights: ProjectRollupArchitectureHighlight[];
+}
+
+export interface ProjectTaskReportsResponse {
+  summary: ProjectTaskReportsSummary;
+  reports: TaskReportRecord[];
+  unlinkedProcessArtifacts: ExcludedKnowledgeCandidate[];
+}
+
+export interface DispatchProjectOverviewItem {
+  projectId: string;
+  projectName: string;
+  slug: string;
+  engineType: ProjectEngineType;
+  status: DispatchThreadStatus;
+  activeWorkersCount: number;
+  runningCount?: number;
+  queuedCount?: number;
+  attentionCount?: number;
+  reportCount?: number;
+  totalJobsCount?: number;
+  doneJobsCount?: number;
+  pendingDecisionCount: number;
+  activeGoal: string;
+  latestDigest: string;
+  repoPath: string | null;
+  orcaEnvironment?: string;
+  dispatcherAgent: string;
+  dispatcherModel: string;
+  updatedAt: number;
+}
+
+export interface PendingDecisionItem {
+  messageId: string;
+  projectId: string;
+  projectName: string;
+  title: string;
+  question: string;
+  options: Array<{ id: string; label: string; description?: string }>;
+  createdAt: number;
+  scope?: "project" | "global";
+  linkedProjectId?: string | null;
+  linkedProjectMessageId?: string | null;
+  mergeQueueDecision?: boolean;
+  conflictingFiles?: string[];
+  worktreePath?: string | null;
+  mergeConflictBrief?: import("@gamestudio/protocol").MergeConflictBrief | null;
+}
+
+export interface StudioGlobalOverviewThread {
+  status: DispatchThreadStatus;
+  activeGoal: string;
+  latestDigest: string;
+  pendingDecisionCount: number;
+  updatedAt: number;
+}
+
+export interface DispatchOverview {
+  projects: DispatchProjectOverviewItem[];
+  pendingDecisions: PendingDecisionItem[];
+  pendingEvolutionCount?: number;
+  pendingEvolutions?: EvolutionProposal[];
+  globalThread?: StudioGlobalOverviewThread | null;
+  runningCount?: number;
+  attentionCount?: number;
+  doneTodayCount?: number;
+}
+
+export { STUDIO_GLOBAL_SCOPE_ID };
+export type {
+  StudioGlobalBoardProjectPulse,
+  StudioGlobalBoardQuery,
+  StudioGlobalBoardResponse,
+  StudioGlobalBoardTaskItem,
+  StudioGlobalTaskReportBrief,
+  StudioGlobalThreadStatus,
+};
+
+export interface StudioGlobalThread {
+  id: "global";
+  dispatcherAgent: string;
+  dispatcherModel: string;
+  effectiveDispatcherAgent?: string;
+  effectiveDispatcherModel?: string | null;
+  effectiveDispatcherModelLabel?: string;
+  status: StudioGlobalThreadStatus;
+  activeGoal: string;
+  latestDigest: string;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StudioGlobalDispatchMessage {
+  id: string;
+  role: "user" | "dispatcher" | "system";
+  kind: DispatchMessageKind;
+  contentMd: string;
+  payload: Record<string, unknown>;
+  targetProjectIds: string[];
+  linkedProjectId: string | null;
+  linkedProjectMessageId: string | null;
+  status: "sent" | "pending_decision" | "resolved" | "error";
+  decisionChoice: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+export interface StudioGlobalDispatchState {
+  thread: StudioGlobalThread;
+  messages: StudioGlobalDispatchMessage[];
+  messagePagination?: DispatchMessagePagination;
+  userMessageOutline?: DispatchOutlineItem[];
+  activeTickets?: unknown[];
+  pendingDecisionIds?: string[];
+}
+
+export interface StudioGlobalMessagesPage {
+  messages: StudioGlobalDispatchMessage[];
+  pagination: DispatchMessagePagination;
+  targetFound?: boolean;
+}
+
+export interface DispatchMessagePagination {
+  totalCount: number;
+  hasMoreOlder: boolean;
+  hasMoreNewer: boolean;
+  oldestCursor: string | null;
+  newestCursor: string | null;
+}
+
+export interface DispatchOutlineItem {
+  id: string;
+  turnIndex: number;
+  preview: string;
+  createdAt: number;
+}
+
+export interface DispatchMessagesPage {
+  messages: DispatchMessage[];
+  pagination: DispatchMessagePagination;
+  targetFound?: boolean;
+}
+
+export interface ProjectDispatchState {
+  thread: ProjectDispatchThread;
+  messages: DispatchMessage[];
+  jobs: WorkerJob[];
+  archivedJobsCount?: number;
+  archivedDagTasksCount?: number;
+  skills: Skill[];
+  screenshots?: Array<{ name: string; url: string }>;
+  knowledgeCount?: number;
+  compactionsCount?: number;
+  latestCompaction?: DispatchCompactionRecord | null;
+  pendingEvolutionsCount?: number;
+  metrics?: ProjectMetricsPayload;
+  messagePagination?: DispatchMessagePagination;
+  userMessageOutline?: DispatchOutlineItem[];
+  pendingDecisionIds?: string[];
+}
+
+export interface WorkerLogEntry {
+  id?: string;
+  role?: string;
+  subject?: string;
+  body: string;
+  createdAt?: string | number | null;
+}
+
+export type { WorkerSessionSummary, WorkerStreamEntry };
+
+export interface WorkerLogsResponse {
+  job: WorkerJob;
+  workers?: WorkerSessionSummary[];
+  activeWorkersCount?: number;
+  canSendMessage?: boolean;
+  cannotSendReason?: string | null;
+  liveActivity?: WorkerLiveActivity | null;
+  entries?: WorkerStreamEntry[];
+  messages: WorkerLogEntry[];
+}
+
+export interface SendWorkerMessageResponse {
+  accepted?: boolean;
+  job: WorkerJob;
+  entry?: WorkerStreamEntry;
+  deliveryStatus?: WorkerStreamEntry["deliveryStatus"];
+}
+
 export interface CreateProjectPayload {
   slug: string;
   name: string;
@@ -186,6 +1204,17 @@ export interface CreateSkillPayload {
   bundlePath?: string | null;
   requiredTools?: string[];
   requiredLocks?: string[];
+  category?: CapabilityCategory;
+  preferredAgentId?: string | null;
+  checklist?: string[];
+  expectedOutputs?: string[];
+  tags?: string[];
+  engines?: ProjectEngineType[];
+  taskTypes?: SchedulingTaskType[];
+  genres?: string[];
+  license?: string | null;
+  upstream?: string | null;
+  status?: SkillStatus;
 }
 
 export type UpdateSkillPayload = Partial<
@@ -235,6 +1264,84 @@ export interface CreateTaskPayload {
   requiredLocks?: string[];
   requireFinalGate?: boolean;
   dependsOnTaskIds?: string[];
+  capabilityIds?: string[];
+  preferredAgentId?: string | null;
+  autoAssign?: boolean;
+}
+
+export interface RunnerPathInspection {
+  ok: boolean;
+  localPath: string;
+  exists: boolean;
+  isDirectory: boolean;
+  isGitRepo: boolean;
+  detectedEngine: ProjectEngineType;
+  hasAgentsMd: boolean;
+  agentsMdPreview?: string | null;
+  discoveredSkills: DiscoveredLocalSkill[];
+  error?: string;
+}
+
+export interface QuickSetupProjectPayload {
+  slug: string;
+  name: string;
+  description?: string;
+  engineType: ProjectEngineType;
+  priority?: number;
+  defaultWorkspaceMode?: ProjectWorkspaceMode;
+  baseBranch?: string;
+  gitRemote?: string;
+  runnerId?: string;
+  localPath?: string;
+  repoKind?: RepoKind;
+  projectLocks?: string[];
+  syncLocalSkills?: boolean;
+  standardizeOnImport?: boolean;
+  standardizationMode?: StandardizationMode;
+  standardizationOptions?: Partial<ApplyProjectStandardizationBody>;
+}
+
+export interface CreateUserPayload {
+  username: string;
+  displayName: string;
+  password: string;
+  role?: UserRole;
+  preset?: "super_admin" | "producer" | "collaborator" | "viewer";
+  allProjects?: boolean;
+  permissions?: UserPermission[];
+  projectAccess?: Array<{
+    projectId: string;
+    permissionsOverride?: UserPermission[] | null;
+  }>;
+  mustChangePassword?: boolean;
+  isActive?: boolean;
+}
+
+export interface UpdateUserPayload {
+  username?: string;
+  displayName?: string;
+  role?: UserRole;
+  allProjects?: boolean;
+  permissions?: UserPermission[];
+  projectAccess?: Array<{
+    projectId: string;
+    permissionsOverride?: UserPermission[] | null;
+  }>;
+  isActive?: boolean;
+}
+
+export interface WorkflowRunDetailResponse {
+  run: WorkflowRun;
+  epicTask: Task | null;
+  stageTasks: Task[];
+  dependencies: TaskDependency[];
+  gates: Gate[];
+}
+
+export interface DiscussionDetailResponse {
+  discussion: Discussion;
+  messages: DiscussionMessage[];
+  attachments: DiscussionAttachment[];
 }
 
 export class ApiError extends Error {
@@ -248,13 +1355,83 @@ export class ApiError extends Error {
   }
 }
 
+export interface UnauthorizedApiEvent {
+  path: string;
+  status: number;
+  code: string;
+  message: string;
+}
+
+const UNAUTHORIZED_IGNORED_AUTH_PATHS = new Set<string>([
+  "/api/auth/login",
+  "/api/auth/me",
+  "/api/auth/logout",
+  "/api/auth/change-password",
+]);
+
+const unauthorizedApiListeners = new Set<(event: UnauthorizedApiEvent) => void>();
+
+/** 订阅运行期业务接口 401 鉴权失效事件（自动排除登录/登出/自检/改密路由） */
+export function subscribeUnauthorizedApi(
+  listener: (event: UnauthorizedApiEvent) => void,
+): () => void {
+  unauthorizedApiListeners.add(listener);
+  return () => {
+    unauthorizedApiListeners.delete(listener);
+  };
+}
+
+function notifyUnauthorizedApi(
+  rawPath: string,
+  status: number,
+  code: string,
+  message: string,
+): void {
+  if (status !== 401) return;
+  let pathname = rawPath.split("?")[0] ?? rawPath;
+  try {
+    if (/^https?:\/\//i.test(rawPath)) {
+      pathname = new URL(rawPath).pathname;
+    }
+  } catch {
+    // ignore URL parse error
+  }
+  if (UNAUTHORIZED_IGNORED_AUTH_PATHS.has(pathname)) {
+    return;
+  }
+  const ev: UnauthorizedApiEvent = { path: rawPath, status, code, message };
+  for (const listener of unauthorizedApiListeners) {
+    try {
+      listener(ev);
+    } catch {
+      // ignore subscriber failure
+    }
+  }
+}
+
+function buildAppAuthHeaders(initial?: HeadersInit): Headers {
+  const headers = new Headers(initial);
+  if (usesAppBearerAuth()) {
+    headers.set("X-GameStudio-Client", "app");
+    const token = getAppSessionToken();
+    if (token && !headers.has("Authorization")) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  }
+  const relayToken = getRelayAccessToken();
+  if (relayToken && !headers.has("X-Relay-Token")) {
+    headers.set("X-Relay-Token", relayToken);
+  }
+  return headers;
+}
+
 async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
+  const headers = buildAppAuthHeaders(init.headers);
   if (init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  const res = await fetch(path, {
+  const res = await fetch(resolveApiUrl(path), {
     ...init,
     credentials: "include",
     headers,
@@ -262,11 +1439,13 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 
   const text = await res.text();
   let parsed: unknown = null;
+  let jsonParseFailed = false;
   if (text.length > 0) {
     try {
       parsed = JSON.parse(text);
     } catch {
       parsed = null;
+      jsonParseFailed = true;
     }
   }
 
@@ -292,7 +1471,16 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
         message = obj.message;
       }
     }
+    notifyUnauthorizedApi(path, res.status, code, message);
     throw new ApiError(res.status, code, message);
+  }
+
+  if (res.status !== 204 && jsonParseFailed) {
+    throw new ApiError(
+      502,
+      "INVALID_JSON_RESPONSE",
+      "服务端返回了非 JSON 响应，请检查连接地址或稍后重试",
+    );
   }
 
   return parsed as T;
@@ -310,37 +1498,268 @@ function buildQuery(params: Record<string, string | number | undefined | null>):
 }
 
 export function artifactThumbnailUrl(artifactId: string): string {
-  return `/api/artifacts/${encodeURIComponent(artifactId)}/thumbnail`;
+  return resolveMediaUrl(`/api/artifacts/${encodeURIComponent(artifactId)}/thumbnail`);
 }
 
 export function artifactRawUrl(artifactId: string): string {
-  return `/api/artifacts/${encodeURIComponent(artifactId)}/raw`;
+  return resolveMediaUrl(`/api/artifacts/${encodeURIComponent(artifactId)}/raw`);
 }
 
 export function artifactSandboxUrl(artifactId: string): string {
-  return `/sandbox/artifacts/${encodeURIComponent(artifactId)}/`;
+  return resolveSandboxUrl(`/sandbox/artifacts/${encodeURIComponent(artifactId)}/`);
+}
+
+export type { DispatchAttachment };
+
+export function dispatchAttachmentUrl(
+  projectId: string,
+  attachmentId: string,
+): string {
+  return resolveMediaUrl(
+    `/api/projects/${encodeURIComponent(projectId)}/dispatch/attachments/${encodeURIComponent(attachmentId)}`,
+  );
+}
+
+export function discussionAttachmentUrl(
+  discussionId: string,
+  attachmentId: string,
+): string {
+  return resolveMediaUrl(
+    `/api/discussions/${encodeURIComponent(discussionId)}/attachments/${encodeURIComponent(attachmentId)}`,
+  );
+}
+
+export function projectLivePreviewUrl(
+  projectId: string,
+  nonce?: number,
+): string {
+  const base = `/sandbox/projects/${encodeURIComponent(projectId)}/preview`;
+  return resolveSandboxUrl(nonce !== undefined ? `${base}?v=${nonce}` : base);
+}
+
+export function unityPreviewSandboxUrl(
+  projectId: string,
+  nonce?: number,
+): string {
+  const base = `/sandbox/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/`;
+  return resolveSandboxUrl(nonce !== undefined ? `${base}?v=${nonce}` : base);
+}
+
+export function customPluginPreviewSandboxUrl(
+  projectId: string,
+  pluginId: string,
+  nonce?: number,
+): string {
+  const base = `/sandbox/projects/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(pluginId)}/preview/`;
+  return resolveSandboxUrl(nonce !== undefined ? `${base}?v=${nonce}` : base);
+}
+
+export interface ClientConnectInfo {
+  port: number;
+  localUrl: string;
+  lanUrls: string[];
+  recommendedMobileUrl: string;
+  relay?: {
+    enabled: boolean;
+    state: RelayConnectionState;
+    nodeId: string;
+    nodeName: string;
+    endpointUrl: string | null;
+  };
+}
+
+export type {
+  RelayConnectionState,
+  RelayPairingCodeResponse,
+  RelayPublicConfig,
+  RelayRuntimeStatus,
+  UpdateChannel,
+  UpdateDistributionStatus,
+  UpdateRelayConfigInput,
+};
+
+export interface HealthzStatus {
+  status: string;
+  serverVersion?: string;
+  uptimeSec: number;
+  runnersOnline: number;
+  serverStartedAt: number;
+  loadedWebBuildId: string | null;
+  webBuildId: string | null;
+  buildMismatch: boolean;
+  serverCodeStale: boolean;
+  pendingMigrationsCount: number;
 }
 
 export const api = {
   // --- Auth & Runner Tokens ---
-  login(password: string, username?: string) {
-    return requestJson<{ user: User; producerMemberId: string }>("/api/auth/login", {
+  async login(password: string, username?: string) {
+    const isApp = usesAppBearerAuth();
+    const res = await requestJson<{
+      user: User;
+      producerMemberId: string;
+      sessionToken?: string;
+    }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({
         password,
         ...(username && username.trim() ? { username: username.trim() } : {}),
+        ...(isApp ? { clientMode: "app" as const } : {}),
       }),
+    });
+    if (res.sessionToken) {
+      setAppSessionToken(res.sessionToken);
+    }
+    return res;
+  },
+
+  async logout() {
+    try {
+      return await requestJson<{ ok: boolean }>("/api/auth/logout", {
+        method: "POST",
+      });
+    } finally {
+      setAppSessionToken(null);
+    }
+  },
+
+  getClientConnectInfo() {
+    return requestJson<ClientConnectInfo>("/api/client/connect-info");
+  },
+
+  // --- Self-Hosted Relay ---
+  getRelayConfig() {
+    return requestJson<{ config: RelayPublicConfig }>("/api/relay/config");
+  },
+
+  updateRelayConfig(patch: UpdateRelayConfigInput) {
+    return requestJson<{ config: RelayPublicConfig }>("/api/relay/config", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
     });
   },
 
-  logout() {
-    return requestJson<{ ok: boolean }>("/api/auth/logout", {
+  rotateRelayClientToken() {
+    return requestJson<{ config: RelayPublicConfig }>("/api/relay/rotate-token", {
       method: "POST",
+      body: "{}",
     });
+  },
+
+  reconnectRelay() {
+    return requestJson<{ status: RelayRuntimeStatus }>("/api/relay/reconnect", {
+      method: "POST",
+      body: "{}",
+    });
+  },
+
+  createRelayPairingCode() {
+    return requestJson<RelayPairingCodeResponse>("/api/relay/pairing-code", {
+      method: "POST",
+      body: "{}",
+    });
+  },
+
+  async redeemRelayPairingCode(
+    relayUrl: string,
+    code: string,
+    allowInsecureLan = false,
+  ): Promise<{
+    nodeId: string;
+    nodeName: string;
+    relayToken: string;
+    endpointUrl: string;
+    normalizedRelayUrl: string;
+  }> {
+    const check = validateRelayUrl(relayUrl, { allowInsecureLan });
+    if (!check.ok) {
+      throw new ApiError(400, check.code, check.message);
+    }
+    const res = await fetch(`${check.normalizedUrl}/relay/pair/redeem`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: code.trim() }),
+    });
+    const text = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = JSON.parse(text || "{}") as Record<string, unknown>;
+    } catch {
+      parsed = {};
+    }
+    if (!res.ok) {
+      throw new ApiError(
+        res.status,
+        typeof parsed.error === "string" ? parsed.error : `HTTP_${res.status}`,
+        typeof parsed.message === "string"
+          ? parsed.message
+          : "兑换配对码失败，请确认中转服务器地址与配对码",
+      );
+    }
+    return {
+      nodeId: String(parsed.nodeId ?? ""),
+      nodeName: String(parsed.nodeName ?? ""),
+      relayToken: String(parsed.relayToken ?? ""),
+      endpointUrl: String(parsed.endpointUrl ?? ""),
+      normalizedRelayUrl: check.normalizedUrl,
+    };
   },
 
   me() {
     return requestJson<{ user: User; producerMemberId: string }>("/api/auth/me");
+  },
+
+  updateMe(patch: { username?: string; displayName?: string }) {
+    return requestJson<{ user: User; producerMemberId: string }>("/api/auth/me", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  },
+
+  changeOwnPassword(currentPassword: string, newPassword: string) {
+    return requestJson<{ ok: boolean; user: User }>("/api/auth/change-password", {
+      method: "POST",
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+  },
+
+  // --- Users & RBAC ---
+  listUsers() {
+    return requestJson<{ users: User[] }>("/api/users");
+  },
+
+  createUser(payload: CreateUserPayload) {
+    return requestJson<{ user: User }>("/api/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateUser(id: string, patch: UpdateUserPayload) {
+    return requestJson<{ user: User }>(`/api/users/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  },
+
+  resetUserPassword(
+    id: string,
+    newPassword: string,
+    mustChangePassword = true,
+  ) {
+    return requestJson<{ ok: boolean; user: User }>(
+      `/api/users/${encodeURIComponent(id)}/reset-password`,
+      {
+        method: "POST",
+        body: JSON.stringify({ newPassword, mustChangePassword }),
+      },
+    );
+  },
+
+  deleteUser(id: string) {
+    return requestJson<{ ok: boolean }>(`/api/users/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
   },
 
   listRunnerTokens() {
@@ -373,6 +1792,79 @@ export const api = {
     });
   },
 
+  quickSetupProject(payload: QuickSetupProjectPayload) {
+    return requestJson<{
+      project: Project;
+      binding: RunnerProjectBinding | null;
+      syncedSkills: Skill[];
+      syncWarning: string | null;
+      standardization: StandardizationApplyResult | null;
+    }>("/api/projects/quick-setup", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  previewProjectStandardization(payload: {
+    localPath: string;
+    projectName?: string;
+    engineType?: ProjectEngineType;
+    mode?: StandardizationMode;
+  }) {
+    return requestJson<{
+      inspection: RunnerPathInspection;
+      audit: ProjectStructureAudit;
+    }>("/api/projects/standardization/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getProjectStandardization(projectId: string) {
+    return requestJson<{ audit: ProjectStructureAudit }>(
+      `/api/projects/${encodeURIComponent(projectId)}/standardization`,
+    );
+  },
+
+  applyProjectStandardization(
+    projectId: string,
+    payload: Partial<ApplyProjectStandardizationBody>,
+  ) {
+    return requestJson<{ result: StandardizationApplyResult }>(
+      `/api/projects/${encodeURIComponent(projectId)}/standardization/apply`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  rollbackProjectStandardization(projectId: string, runId: string) {
+    return requestJson<{ result: StandardizationRollbackResult }>(
+      `/api/projects/${encodeURIComponent(projectId)}/standardization/rollback`,
+      {
+        method: "POST",
+        body: JSON.stringify({ runId }),
+      },
+    );
+  },
+
+  syncLocalSkills(
+    projectId: string,
+    payload: { runnerId?: string; localPath?: string } = {},
+  ) {
+    return requestJson<{
+      runnerId: string;
+      inspection: RunnerPathInspection;
+      createdCount: number;
+      updatedCount: number;
+      skills: Skill[];
+    }>(`/api/projects/${encodeURIComponent(projectId)}/sync-local-skills`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
   getProject(id: string) {
     return requestJson<{ project: Project; bindings: RunnerProjectBinding[] }>(
       `/api/projects/${encodeURIComponent(id)}`,
@@ -397,6 +1889,16 @@ export const api = {
         body: JSON.stringify({ status }),
       },
     );
+  },
+
+  deleteProject(id: string) {
+    return requestJson<{
+      deleted: boolean;
+      project: Project;
+      backupPath: string;
+    }>(`/api/projects/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
   },
 
   listBindings(projectId: string) {
@@ -438,6 +1940,44 @@ export const api = {
     );
   },
 
+  getSkillDetail(skillId: string) {
+    return requestJson<SkillDetailResponse>(
+      `/api/skills/${encodeURIComponent(skillId)}/detail`,
+    );
+  },
+
+  listSkillsReadiness(projectId?: string) {
+    return requestJson<{ items: SkillReadinessReport[] }>(
+      `/api/skills/readiness${buildQuery({ projectId })}`,
+    );
+  },
+
+  getCapabilityDoctor(slug?: string) {
+    return requestJson<CapabilityDoctorReport>(
+      `/api/capabilities/doctor${buildQuery({ slug })}`,
+    );
+  },
+
+  runCapabilityAction(slug: string, payload: CapabilityRunRequest) {
+    return requestJson<{ result: CapabilityRunResult }>(
+      `/api/capabilities/${encodeURIComponent(slug)}/run`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  setSkillStatus(skillId: string, status: SkillStatus) {
+    return requestJson<{ skill: Skill }>(
+      `/api/skills/${encodeURIComponent(skillId)}/status`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status }),
+      },
+    );
+  },
+
   createSkill(payload: CreateSkillPayload) {
     return requestJson<{ skill: Skill }>("/api/skills", {
       method: "POST",
@@ -460,6 +2000,12 @@ export const api = {
       `/api/skills/${encodeURIComponent(id)}/promote`,
       { method: "POST" },
     );
+  },
+
+  deleteSkill(id: string) {
+    return requestJson<{ ok: boolean }>(`/api/skills/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
   },
 
   listRoles() {
@@ -501,6 +2047,16 @@ export const api = {
   getRunner(id: string) {
     return requestJson<{ runner: Runner }>(
       `/api/runners/${encodeURIComponent(id)}`,
+    );
+  },
+
+  inspectRunnerPath(runnerId: string, localPath: string, scanSkills = true) {
+    return requestJson<{ inspection: RunnerPathInspection }>(
+      `/api/runners/${encodeURIComponent(runnerId)}/inspect-path`,
+      {
+        method: "POST",
+        body: JSON.stringify({ localPath, scanSkills }),
+      },
     );
   },
 
@@ -699,10 +2255,1613 @@ export const api = {
   async getArtifactRawText(artifactId: string): Promise<string> {
     const res = await fetch(artifactRawUrl(artifactId), {
       credentials: "include",
+      headers: buildAppAuthHeaders(),
     });
     if (!res.ok) {
+      notifyUnauthorizedApi(
+        `/api/artifacts/${encodeURIComponent(artifactId)}`,
+        res.status,
+        `HTTP_${res.status}`,
+        "无法读取产物内容",
+      );
       throw new ApiError(res.status, `HTTP_${res.status}`, "无法读取产物内容");
     }
     return res.text();
+  },
+
+  // --- Workflows ---
+  listWorkflowTemplates(projectId?: string) {
+    return requestJson<{ templates: WorkflowTemplate[] }>(
+      `/api/workflows/templates${buildQuery({ projectId })}`,
+    );
+  },
+
+  createWorkflowTemplate(payload: {
+    slug: string;
+    name: string;
+    description?: string;
+    category?: CapabilityCategory;
+    scope?: SkillScope;
+    projectId?: string | null;
+    stages: WorkflowStageDef[];
+  }) {
+    return requestJson<{ template: WorkflowTemplate }>(
+      "/api/workflows/templates",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  updateWorkflowTemplate(
+    id: string,
+    patch: Partial<{
+      slug: string;
+      name: string;
+      description: string;
+      category: CapabilityCategory;
+      stages: WorkflowStageDef[];
+    }>,
+  ) {
+    return requestJson<{ template: WorkflowTemplate }>(
+      `/api/workflows/templates/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    );
+  },
+
+  deleteWorkflowTemplate(id: string) {
+    return requestJson<{ ok: boolean }>(
+      `/api/workflows/templates/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  listWorkflowRuns(projectId?: string) {
+    return requestJson<{ runs: WorkflowRun[] }>(
+      `/api/workflows/runs${buildQuery({ projectId })}`,
+    );
+  },
+
+  getWorkflowRun(id: string) {
+    return requestJson<WorkflowRunDetailResponse>(
+      `/api/workflows/runs/${encodeURIComponent(id)}`,
+    );
+  },
+
+  startWorkflowRun(payload: {
+    templateId?: string;
+    templateName?: string;
+    customStages?: WorkflowStageDef[];
+    projectId: string;
+    title: string;
+    goalMd?: string;
+    priority?: TaskPriority;
+    sourceDiscussionId?: string | null;
+  }) {
+    return requestJson<{
+      workflowRun: WorkflowRun;
+      epicTask: Task;
+      stageTasks: Task[];
+      dependencies: TaskDependency[];
+    }>("/api/workflows/runs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  // --- Discussions ---
+  listDiscussions(projectId?: string, status?: DiscussionStatus) {
+    return requestJson<{ discussions: Discussion[] }>(
+      `/api/discussions${buildQuery({ projectId, status })}`,
+    );
+  },
+
+  createDiscussion(payload: {
+    projectId?: string | null;
+    title: string;
+    topicMd?: string;
+    mode?: DiscussionMode;
+    capabilityIds?: string[];
+    preferredAgentId?: string | null;
+    runnerId?: string | null;
+  }) {
+    return requestJson<{ discussion: Discussion }>("/api/discussions", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getDiscussion(id: string) {
+    return requestJson<DiscussionDetailResponse>(
+      `/api/discussions/${encodeURIComponent(id)}`,
+    );
+  },
+
+  updateDiscussion(
+    id: string,
+    patch: Partial<{
+      title: string;
+      topicMd: string;
+      summaryMd: string;
+      mode: DiscussionMode;
+      status: DiscussionStatus;
+      capabilityIds: string[];
+      preferredAgentId: string | null;
+      runnerId: string | null;
+    }>,
+  ) {
+    return requestJson<{ discussion: Discussion }>(
+      `/api/discussions/${encodeURIComponent(id)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    );
+  },
+
+  deleteDiscussion(id: string) {
+    return requestJson<{ ok: boolean }>(
+      `/api/discussions/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  async uploadDiscussionAttachment(
+    discussionId: string,
+    file: File,
+  ): Promise<DiscussionAttachment> {
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    const res = await fetch(
+      resolveApiUrl(`/api/discussions/${encodeURIComponent(discussionId)}/attachments`),
+      {
+        method: "POST",
+        credentials: "include",
+        headers: buildAppAuthHeaders(),
+        body: fd,
+      },
+    );
+    const body = (await res.json().catch(() => ({}))) as {
+      attachment?: DiscussionAttachment;
+      message?: string;
+    };
+    if (!res.ok || !body.attachment) {
+      notifyUnauthorizedApi(
+        `/api/discussions/${encodeURIComponent(discussionId)}/attachments`,
+        res.status,
+        `HTTP_${res.status}`,
+        body.message || "上传附件失败",
+      );
+      throw new ApiError(
+        res.status,
+        `HTTP_${res.status}`,
+        body.message || "上传附件失败",
+      );
+    }
+    return body.attachment;
+  },
+
+  sendDiscussionMessage(
+    discussionId: string,
+    payload: {
+      bodyMd: string;
+      attachmentIds?: string[];
+      capabilityIds?: string[];
+      preferredAgentId?: string | null;
+      mode?: DiscussionMode;
+      runnerId?: string | null;
+    },
+  ) {
+    return requestJson<{
+      discussion: Discussion;
+      humanMessage: DiscussionMessage;
+      dispatched: boolean;
+      runId: string | null;
+      warning: string | null;
+    }>(`/api/discussions/${encodeURIComponent(discussionId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  cancelDiscussionRun(discussionId: string) {
+    return requestJson<{ ok: boolean; discussion: Discussion }>(
+      `/api/discussions/${encodeURIComponent(discussionId)}/cancel`,
+      { method: "POST" },
+    );
+  },
+
+  promoteDiscussionToTask(
+    discussionId: string,
+    payload: {
+      projectId?: string;
+      title?: string;
+      description?: string;
+      taskType?: TaskType;
+      priority?: TaskPriority;
+      requireFinalGate?: boolean;
+      capabilityIds?: string[];
+      preferredAgentId?: string | null;
+    },
+  ) {
+    return requestJson<{ discussion: Discussion; task: Task }>(
+      `/api/discussions/${encodeURIComponent(discussionId)}/promote-task`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  promoteDiscussionToWorkflow(
+    discussionId: string,
+    payload: {
+      projectId?: string;
+      templateId?: string;
+      customStages?: WorkflowStageDef[];
+      title?: string;
+      goalMd?: string;
+      priority?: TaskPriority;
+    },
+  ) {
+    return requestJson<{
+      discussion: Discussion;
+      workflowRun: WorkflowRun;
+      epicTask: Task;
+      stageTasks: Task[];
+    }>(
+      `/api/discussions/${encodeURIComponent(discussionId)}/promote-workflow`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  saveDiscussionAsCapability(
+    discussionId: string,
+    payload: {
+      slug: string;
+      name: string;
+      description?: string;
+      scope?: SkillScope;
+      projectId?: string | null;
+      category?: CapabilityCategory;
+      requiredLocks?: string[];
+      contentMd?: string;
+    },
+  ) {
+    return requestJson<{ skill: Skill }>(
+      `/api/discussions/${encodeURIComponent(discussionId)}/save-capability`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  createProjectFromIdea(payload: CreateProjectFromIdeaPayload) {
+    return requestJson<CreateProjectFromIdeaResponse>(
+      "/api/projects/create-from-idea",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  listProjectArtifacts(projectId: string) {
+    return requestJson<ProjectArtifactsResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/artifacts`,
+    );
+  },
+
+  getProjectBlueprint(projectId: string) {
+    return requestJson<{ blueprint: ProjectBlueprint }>(
+      `/api/projects/${encodeURIComponent(projectId)}/blueprint`,
+    );
+  },
+
+  updateProjectBlueprint(
+    projectId: string,
+    patch: Partial<{
+      stage: BlueprintStage;
+      ideaMd: string;
+      conceptDocMd: string;
+      techDocMd: string;
+      artDocMd: string;
+      gameplayDocMd: string;
+      qaDocMd: string;
+      plannedTasks: PlannedTaskItem[];
+      discussionId: string | null;
+    }>,
+  ) {
+    return requestJson<{ blueprint: ProjectBlueprint }>(
+      `/api/projects/${encodeURIComponent(projectId)}/blueprint`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    );
+  },
+
+  researchBlueprintConcept(
+    projectId: string,
+    payload: { idea?: string; runnerId?: string | null } = {},
+  ) {
+    return requestJson<{
+      blueprint: ProjectBlueprint;
+      humanMessage: DiscussionMessage;
+      dispatched: boolean;
+      warning: string | null;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/blueprint/research-concept`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  generateBlueprintSpecs(
+    projectId: string,
+    payload: {
+      target?: "all" | "tech" | "art" | "gameplay" | "qa";
+      customNote?: string;
+      runnerId?: string | null;
+    } = {},
+  ) {
+    return requestJson<{
+      blueprint: ProjectBlueprint;
+      humanMessage: DiscussionMessage;
+      dispatched: boolean;
+      warning: string | null;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/blueprint/generate-specs`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  generateBlueprintTasks(
+    projectId: string,
+    payload: { customNote?: string; runnerId?: string | null } = {},
+  ) {
+    return requestJson<{
+      blueprint: ProjectBlueprint;
+      humanMessage: DiscussionMessage;
+      dispatched: boolean;
+      warning: string | null;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/blueprint/generate-tasks`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  launchBlueprintExecution(projectId: string) {
+    return requestJson<{
+      blueprint: ProjectBlueprint;
+      workflowRun: WorkflowRun;
+      epicTask: Task;
+      stageTasks: Task[];
+    }>(`/api/projects/${encodeURIComponent(projectId)}/blueprint/launch`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  },
+
+  reviseBlueprintMidFlight(
+    projectId: string,
+    payload: {
+      targetDoc: BlueprintDocKey;
+      note: string;
+      updatedDocMd?: string;
+      createRevisionTask?: boolean;
+      notifyActiveRuns?: "none" | "queue" | "interrupt";
+    },
+  ) {
+    return requestJson<{
+      blueprint: ProjectBlueprint;
+      revision: BlueprintRevisionEntry;
+      createdTask: Task | null;
+      notifiedRunIds: string[];
+    }>(`/api/projects/${encodeURIComponent(projectId)}/blueprint/revise`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getHealthz() {
+    return requestJson<HealthzStatus>("/healthz");
+  },
+
+  getUpdateStatus(channel: UpdateChannel = "stable") {
+    return requestJson<UpdateDistributionStatus>(
+      `/api/updates/status?channel=${encodeURIComponent(channel)}`,
+    );
+  },
+
+  rollbackUpdateSlot(payload: { channel: UpdateChannel; releaseId: string }) {
+    return requestJson<UpdateDistributionStatus>("/api/updates/rollback", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getRuntimeStatus() {
+    return requestJson<{ status: RuntimeStatus }>("/api/runtime/status");
+  },
+
+  getRuntimeProviders(refresh = false) {
+    const query = refresh ? "?refresh=1" : "";
+    return requestJson<{
+      driverName: string;
+      providers: DiscoveredProviderInfo[];
+    }>(`/api/runtime/providers${query}`);
+  },
+
+  getSubscriptionUsage(refresh = false) {
+    const query = refresh ? "?refresh=1" : "";
+    return requestJson<{ usage: SubscriptionUsageSummary }>(
+      `/api/runtime/usage${query}`,
+    );
+  },
+
+  getQuotaCooldowns() {
+    return requestJson<{ cooldowns: QuotaPoolCooldown[] }>(
+      "/api/runtime/quota-cooldowns",
+    );
+  },
+
+  clearQuotaCooldown(poolKey: string) {
+    return requestJson<{ cleared: boolean; cooldowns: QuotaPoolCooldown[] }>(
+      `/api/runtime/quota-cooldowns/${encodeURIComponent(poolKey)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  updateSubscriptionQuotaConfig(
+    providerId: string,
+    patch: UpdateSubscriptionQuotaConfigInput,
+  ) {
+    return requestJson<{ usage: SubscriptionUsageSummary }>(
+      `/api/runtime/usage/providers/${encodeURIComponent(providerId)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(patch),
+      },
+    );
+  },
+
+  getSchedulingTickets(projectId: string) {
+    return requestJson<{
+      tickets: SchedulingTicket[];
+      mergeQueue: MergeQueueItem[];
+    }>(`/api/projects/${encodeURIComponent(projectId)}/scheduling/tickets`);
+  },
+
+  approveTicketMerge(projectId: string, ticketId: string) {
+    return requestJson<{ mergeItem: MergeQueueItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/scheduling/tickets/${encodeURIComponent(ticketId)}/merge/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  discardTicketMerge(projectId: string, ticketId: string) {
+    return requestJson<{ mergeItem: MergeQueueItem }>(
+      `/api/projects/${encodeURIComponent(projectId)}/scheduling/tickets/${encodeURIComponent(ticketId)}/merge/discard`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  retrySchedulingTicket(projectId: string, ticketId: string) {
+    return requestJson<{ ticket: SchedulingTicket }>(
+      `/api/projects/${encodeURIComponent(projectId)}/scheduling/tickets/${encodeURIComponent(ticketId)}/retry`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  getTicketInteractions(projectId: string, ticketId: string) {
+    return requestJson<{ interactions: SchedulingInteraction[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/scheduling/tickets/${encodeURIComponent(ticketId)}/interactions`,
+    );
+  },
+
+  manualHandoffTicket(
+    projectId: string,
+    ticketId: string,
+    payload: Pick<ManualHandoffRequest, "providerId"> &
+      Partial<Pick<ManualHandoffRequest, "modelId" | "note">>,
+  ) {
+    return requestJson<{ ticket: SchedulingTicket }>(
+      `/api/projects/${encodeURIComponent(projectId)}/scheduling/tickets/${encodeURIComponent(ticketId)}/handoff`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  getStudioSettings() {
+    return requestJson<{ settings: StudioSettings }>("/api/studio/settings");
+  },
+
+  updateStudioSettings(
+    patch: Partial<{
+      dispatcherAgent: string;
+      dispatcherModel: string;
+      workerAgent: string;
+      workerModel: string;
+      trustLevel: TrustLevel;
+      maxAutoHealRounds: number;
+      fastPathEnabled: boolean;
+      tierT1Model: string;
+      tierT2Model: string;
+      tierT3Model: string;
+      dailyBudgetUsd: number;
+      workerStallTimeoutSec: number;
+      evolutionMode: "off" | "approval_required" | "auto_project";
+      maxConcurrentWorkers: number;
+      mergeAutoL0: boolean;
+      mergeStrategy: "no_ff" | "squash";
+      taskRouting: TaskTypeRoutingConfig;
+      modelFallbackPolicy: Partial<ModelFallbackPolicy>;
+    }>,
+  ) {
+    return requestJson<{ settings: StudioSettings }>("/api/studio/settings", {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  },
+
+  getDispatchOverview() {
+    return requestJson<DispatchOverview>("/api/dispatch/overview");
+  },
+
+  getGlobalDispatchBoard(query: Partial<StudioGlobalBoardQuery> = {}) {
+    const params = new URLSearchParams();
+    if (query.projectId) {
+      params.set("projectId", query.projectId);
+    }
+    if (query.status) {
+      params.set("status", query.status);
+    }
+    if (query.q && query.q.trim()) {
+      params.set("q", query.q.trim());
+    }
+    if (query.includeRecentDone !== undefined) {
+      params.set("includeRecentDone", query.includeRecentDone ? "1" : "0");
+    }
+    if (typeof query.recentDoneLimit === "number") {
+      params.set("recentDoneLimit", String(query.recentDoneLimit));
+    }
+    if (typeof query.limit === "number") {
+      params.set("limit", String(query.limit));
+    }
+    const qs = params.toString();
+    return requestJson<StudioGlobalBoardResponse>(
+      `/api/dispatch/global/board${qs ? `?${qs}` : ""}`,
+    );
+  },
+
+  getGlobalDispatch(options: { messageLimit?: number } = {}) {
+    const params = new URLSearchParams();
+    if (
+      typeof options.messageLimit === "number" &&
+      Number.isFinite(options.messageLimit) &&
+      options.messageLimit > 0
+    ) {
+      params.set("messageLimit", String(Math.floor(options.messageLimit)));
+    }
+    const qs = params.toString();
+    return requestJson<StudioGlobalDispatchState>(
+      `/api/dispatch/global${qs ? `?${qs}` : ""}`,
+    );
+  },
+
+  listGlobalDispatchMessages(
+    options: {
+      limit?: number;
+      beforeCursor?: string;
+      afterCursor?: string;
+      aroundMessageId?: string;
+    } = {},
+  ) {
+    const params = new URLSearchParams();
+    if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+      params.set("limit", String(Math.floor(options.limit)));
+    }
+    if (options.beforeCursor) {
+      params.set("beforeCursor", options.beforeCursor);
+    }
+    if (options.afterCursor) {
+      params.set("afterCursor", options.afterCursor);
+    }
+    if (options.aroundMessageId) {
+      params.set("aroundMessageId", options.aroundMessageId);
+    }
+    const qs = params.toString();
+    return requestJson<StudioGlobalMessagesPage>(
+      `/api/dispatch/global/messages${qs ? `?${qs}` : ""}`,
+    );
+  },
+
+  async uploadGlobalDispatchAttachment(file: File): Promise<DispatchAttachment> {
+    const fd = new FormData();
+    fd.append("file", file, file.name || "image.png");
+    const res = await fetch(resolveApiUrl("/api/dispatch/global/attachments"), {
+      method: "POST",
+      credentials: "include",
+      headers: buildAppAuthHeaders(),
+      body: fd,
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      attachment?: DispatchAttachment;
+      message?: string;
+      error?: { code?: string; message?: string };
+    };
+    if (!res.ok || !body.attachment) {
+      notifyUnauthorizedApi(
+        "/api/dispatch/global/attachments",
+        res.status,
+        body.error?.code || `HTTP_${res.status}`,
+        body.error?.message || body.message || "上传图片失败",
+      );
+      throw new ApiError(
+        res.status,
+        body.error?.code || `HTTP_${res.status}`,
+        body.error?.message || body.message || "上传图片失败",
+      );
+    }
+    return body.attachment;
+  },
+
+  sendGlobalDispatchMessage(params: {
+    text: string;
+    targetProjectIds?: string[];
+    attachmentIds?: string[];
+    signal?: AbortSignal;
+  }) {
+    const attachmentIds = params.attachmentIds?.filter(Boolean) ?? [];
+    const targetProjectIds = params.targetProjectIds?.filter(Boolean) ?? [];
+    const payload = {
+      text: params.text,
+      targetProjectIds,
+      ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+    };
+    return requestJson<{
+      userMessage: StudioGlobalDispatchMessage;
+      thread: StudioGlobalThread;
+    }>("/api/dispatch/global/messages", {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal: params.signal,
+    });
+  },
+
+  resolveGlobalDispatchDecision(
+    messageId: string,
+    choiceOrInput:
+      | string
+      | {
+          choice?: string;
+          freeText?: string;
+          customNote?: string;
+        },
+    customNote?: string,
+  ) {
+    const rawChoice =
+      typeof choiceOrInput === "string"
+        ? choiceOrInput
+        : (choiceOrInput.choice ?? "");
+    const rawFreeText =
+      typeof choiceOrInput === "string"
+        ? (customNote ?? "")
+        : (choiceOrInput.freeText ??
+          choiceOrInput.customNote ??
+          customNote ??
+          "");
+    const choice = rawChoice.trim() || undefined;
+    const freeText = rawFreeText.trim() || undefined;
+    const payload: Record<string, string> = {};
+    if (choice) {
+      payload.choice = choice;
+    }
+    if (freeText) {
+      payload.freeText = freeText;
+      if (choice) {
+        payload.customNote = freeText;
+      }
+    }
+    return requestJson<{
+      message: StudioGlobalDispatchMessage;
+      thread: StudioGlobalThread;
+    }>(
+      `/api/dispatch/global/decisions/${encodeURIComponent(messageId)}/resolve`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  createCraftProject(payload: {
+    name?: string;
+    idea: string;
+    engineType?: ProjectEngineType;
+    genre?: StarterGameGenre;
+    artStyle?: string;
+    localPath?: string;
+    autoStart?: boolean;
+  }) {
+    return requestJson<{
+      project: Project;
+      thread: ProjectDispatchThread;
+      userMessage: DispatchMessage | null;
+    }>("/api/dispatch/projects", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getProjectDispatch(
+    projectId: string,
+    options: { messageLimit?: number } = {},
+  ) {
+    const params = new URLSearchParams();
+    if (
+      typeof options.messageLimit === "number" &&
+      Number.isFinite(options.messageLimit) &&
+      options.messageLimit > 0
+    ) {
+      params.set("messageLimit", String(Math.floor(options.messageLimit)));
+    }
+    const qs = params.toString();
+    return requestJson<ProjectDispatchState>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch${qs ? `?${qs}` : ""}`,
+    );
+  },
+
+  listDispatchMessages(
+    projectId: string,
+    options: {
+      limit?: number;
+      beforeCursor?: string;
+      afterCursor?: string;
+      aroundMessageId?: string;
+    } = {},
+  ) {
+    const params = new URLSearchParams();
+    if (typeof options.limit === "number" && Number.isFinite(options.limit)) {
+      params.set("limit", String(Math.floor(options.limit)));
+    }
+    if (options.beforeCursor) {
+      params.set("beforeCursor", options.beforeCursor);
+    }
+    if (options.afterCursor) {
+      params.set("afterCursor", options.afterCursor);
+    }
+    if (options.aroundMessageId) {
+      params.set("aroundMessageId", options.aroundMessageId);
+    }
+    const qs = params.toString();
+    return requestJson<DispatchMessagesPage>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/messages${qs ? `?${qs}` : ""}`,
+    );
+  },
+
+  getProjectExecutionTrace(
+    projectId: string,
+    options: {
+      capsuleMessageId?: string;
+      scope?: "latest" | "all";
+      includeInbox?: boolean;
+    } = {},
+  ) {
+    const params = new URLSearchParams();
+    if (options.capsuleMessageId) {
+      params.set("capsuleMessageId", options.capsuleMessageId);
+    }
+    if (options.scope) {
+      params.set("scope", options.scope);
+    }
+    if (options.includeInbox !== undefined) {
+      params.set("includeInbox", options.includeInbox ? "1" : "0");
+    }
+    const qs = params.toString();
+    return requestJson<ProjectExecutionTrace>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/trace${qs ? `?${qs}` : ""}`,
+    );
+  },
+
+  async uploadDispatchAttachment(
+    projectId: string,
+    file: File,
+  ): Promise<DispatchAttachment> {
+    const fd = new FormData();
+    fd.append("file", file, file.name || "image.png");
+    const res = await fetch(
+      resolveApiUrl(
+        `/api/projects/${encodeURIComponent(projectId)}/dispatch/attachments`,
+      ),
+      {
+        method: "POST",
+        credentials: "include",
+        headers: buildAppAuthHeaders(),
+        body: fd,
+      },
+    );
+    const body = (await res.json().catch(() => ({}))) as {
+      attachment?: DispatchAttachment;
+      message?: string;
+      error?: { code?: string; message?: string };
+    };
+    if (!res.ok || !body.attachment) {
+      notifyUnauthorizedApi(
+        `/api/projects/${encodeURIComponent(projectId)}/dispatch/attachments`,
+        res.status,
+        body.error?.code || `HTTP_${res.status}`,
+        body.error?.message || body.message || "上传图片失败",
+      );
+      throw new ApiError(
+        res.status,
+        body.error?.code || `HTTP_${res.status}`,
+        body.error?.message || body.message || "上传图片失败",
+      );
+    }
+    return body.attachment;
+  },
+
+  sendDispatchMessage(
+    projectId: string,
+    text: string,
+    options?: { signal?: AbortSignal; attachmentIds?: string[] },
+  ) {
+    const attachmentIds = options?.attachmentIds?.filter(Boolean) ?? [];
+    const payload =
+      attachmentIds.length > 0 ? { text, attachmentIds } : { text };
+    return requestJson<{
+      userMessage: DispatchMessage;
+      thread: ProjectDispatchThread;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/dispatch/messages`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal: options?.signal,
+    });
+  },
+
+  resolveDispatchDecision(
+    projectId: string,
+    messageId: string,
+    choiceOrInput:
+      | string
+      | {
+          choice?: string;
+          freeText?: string;
+          customNote?: string;
+        },
+    customNote?: string,
+  ) {
+    const rawChoice =
+      typeof choiceOrInput === "string"
+        ? choiceOrInput
+        : (choiceOrInput.choice ?? "");
+    const rawFreeText =
+      typeof choiceOrInput === "string"
+        ? (customNote ?? "")
+        : (choiceOrInput.freeText ??
+          choiceOrInput.customNote ??
+          customNote ??
+          "");
+    const choice = rawChoice.trim() || undefined;
+    const freeText = rawFreeText.trim() || undefined;
+    const payload: Record<string, string> = {};
+    if (choice) {
+      payload.choice = choice;
+    }
+    if (freeText) {
+      payload.freeText = freeText;
+      if (choice) {
+        payload.customNote = freeText;
+      }
+    }
+    return requestJson<{
+      message: DispatchMessage;
+      thread: ProjectDispatchThread;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/decisions/${encodeURIComponent(messageId)}/resolve`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  updateProjectDispatchSettings(
+    projectId: string,
+    patch: Partial<{
+      dispatcherAgent: string | null;
+      dispatcherModel: string | null;
+      status: DispatchThreadStatus;
+    }>,
+  ) {
+    return requestJson<{ thread: ProjectDispatchThread }>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/settings`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    );
+  },
+
+  getDispatchWorkerLogs(
+    projectId: string,
+    jobId: string,
+    limit = 120,
+    raw = false,
+    assignmentId?: string,
+  ) {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (raw) params.set("raw", "1");
+    if (assignmentId) params.set("assignmentId", assignmentId);
+    return requestJson<WorkerLogsResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/workers/${encodeURIComponent(jobId)}/logs?${params.toString()}`,
+    );
+  },
+
+  sendDispatchWorkerMessage(
+    projectId: string,
+    jobId: string,
+    message: string,
+    interrupt = false,
+  ) {
+    return requestJson<SendWorkerMessageResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/workers/${encodeURIComponent(jobId)}/messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({ message, interrupt }),
+      },
+    );
+  },
+
+  steerDispatchWorker(
+    projectId: string,
+    jobId: string,
+    message: string,
+    interrupt = false,
+  ) {
+    return requestJson<SendWorkerMessageResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/workers/${encodeURIComponent(jobId)}/steer`,
+      {
+        method: "POST",
+        body: JSON.stringify({ message, interrupt }),
+      },
+    );
+  },
+
+  stopDispatchWorker(projectId: string, jobId: string) {
+    return requestJson<{ job: WorkerJob }>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/workers/${encodeURIComponent(jobId)}/stop`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  retryDispatchWorker(
+    projectId: string,
+    jobId: string,
+    mode: "incremental" | "escalate_t3" | "rollback_fresh" = "incremental",
+  ) {
+    return requestJson<{ job: WorkerJob }>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/workers/${encodeURIComponent(jobId)}/retry`,
+      {
+        method: "POST",
+        body: JSON.stringify({ mode }),
+      },
+    );
+  },
+
+  archiveDispatchWorker(
+    projectId: string,
+    jobId: string,
+    options?: { mode?: "archive" | "permanent"; reason?: string },
+  ) {
+    const mode = options?.mode ?? "archive";
+    const qs = buildQuery({ mode });
+    return requestJson<{
+      ok: boolean;
+      jobId: string;
+      mode: "archive" | "permanent";
+      archivedAt: number | null;
+      alreadyArchived?: boolean;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/workers/${encodeURIComponent(jobId)}${qs}`,
+      {
+        method: "DELETE",
+        body: JSON.stringify({
+          mode,
+          ...(options?.reason ? { reason: options.reason } : {}),
+        }),
+      },
+    );
+  },
+
+  restoreDispatchWorker(projectId: string, jobId: string) {
+    return requestJson<{ ok: boolean; jobId: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/workers/${encodeURIComponent(jobId)}/restore`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  listArchivedBoardItems(projectId: string) {
+    return requestJson<{ jobs: WorkerJob[]; dagTasks: Task[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/board/archived`,
+    );
+  },
+
+  batchCleanupBoardItems(
+    projectId: string,
+    payload: {
+      jobIds?: string[];
+      dagTaskIds?: string[];
+      mode?: "archive" | "permanent";
+      reason?: string;
+    },
+  ) {
+    return requestJson<{
+      ok: boolean;
+      mode: "archive" | "permanent";
+      cleanedJobIds: string[];
+      cleanedDagTaskIds: string[];
+      skippedJobIds: string[];
+      skippedDagTaskIds: string[];
+      failedItems?: Array<{ kind: "job" | "dag"; id: string; error: string }>;
+      totalCleaned: number;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/board/cleanup`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          jobIds: payload.jobIds ?? [],
+          dagTaskIds: payload.dagTaskIds ?? [],
+          mode: payload.mode ?? "archive",
+          ...(payload.reason ? { reason: payload.reason } : {}),
+        }),
+      },
+    );
+  },
+
+  batchRestoreBoardItems(
+    projectId: string,
+    payload: { jobIds?: string[]; dagTaskIds?: string[] },
+  ) {
+    return requestJson<{
+      ok: boolean;
+      restoredJobIds: string[];
+      restoredDagTaskIds: string[];
+      totalRestored: number;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/board/restore`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          jobIds: payload.jobIds ?? [],
+          dagTaskIds: payload.dagTaskIds ?? [],
+        }),
+      },
+    );
+  },
+
+  archiveDagTask(
+    taskId: string,
+    options?: { mode?: "archive" | "permanent"; reason?: string },
+  ) {
+    const mode = options?.mode ?? "archive";
+    const qs = buildQuery({ mode });
+    return requestJson<{
+      ok: boolean;
+      taskId: string;
+      mode: "archive" | "permanent";
+      archivedAt?: number | null;
+      alreadyArchived?: boolean;
+    }>(`/api/tasks/${encodeURIComponent(taskId)}${qs}`, {
+      method: "DELETE",
+      body: JSON.stringify({
+        mode,
+        ...(options?.reason ? { reason: options.reason } : {}),
+      }),
+    });
+  },
+
+  restoreDagTask(taskId: string) {
+    return requestJson<{ ok: boolean; task: Task }>(
+      `/api/tasks/${encodeURIComponent(taskId)}/restore`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  recoverInterruptedThread(projectId: string) {
+    return requestJson<{ recovered: boolean; thread: ProjectDispatchThread }>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/recover`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  compactProjectHistory(projectId: string) {
+    return requestJson<{
+      compaction: DispatchCompactionRecord | null;
+      thread: ProjectDispatchThread;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/dispatch/compact`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  },
+
+  getProjectMetrics(projectId: string) {
+    return requestJson<ProjectMetricsPayload>(
+      `/api/projects/${encodeURIComponent(projectId)}/dispatch/metrics`,
+    );
+  },
+
+  getProjectKnowledge(projectId: string) {
+    return requestJson<ProjectKnowledgeListing>(
+      `/api/projects/${encodeURIComponent(projectId)}/knowledge`,
+    );
+  },
+
+  getProjectKnowledgeFile(projectId: string, filePath: string) {
+    return requestJson<{ item: ProjectKnowledgeItem; content: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/knowledge/file?path=${encodeURIComponent(filePath)}`,
+    );
+  },
+
+  saveProjectKnowledgeFile(
+    projectId: string,
+    payload: {
+      category: KnowledgeCategory;
+      fileName: string;
+      content: string;
+      docType?: KnowledgeDocType;
+    },
+  ) {
+    return requestJson<{ item: ProjectKnowledgeItem; content: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/knowledge/file`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  getProjectLedgers(projectId: string) {
+    return requestJson<ProjectLedgersPayload>(
+      `/api/projects/${encodeURIComponent(projectId)}/knowledge/ledgers`,
+    );
+  },
+
+  refreshProjectLedgers(projectId: string) {
+    return requestJson<ProjectLedgersPayload>(
+      `/api/projects/${encodeURIComponent(projectId)}/knowledge/ledgers/refresh`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  updateKnowledgeDocStatus(
+    projectId: string,
+    filePath: string,
+    status: KnowledgeDocStatus,
+    supersededBy?: string,
+  ) {
+    return requestJson<{ item: ProjectKnowledgeItem; content: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/knowledge/status`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ path: filePath, status, supersededBy }),
+      },
+    );
+  },
+
+  updateKnowledgeDocAdmission(
+    projectId: string,
+    filePath: string,
+    admitted: boolean,
+    docType?: KnowledgeDocType,
+  ) {
+    return requestJson<{ item: ProjectKnowledgeItem; content: string }>(
+      `/api/projects/${encodeURIComponent(projectId)}/knowledge/admission`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ path: filePath, admitted, docType }),
+      },
+    );
+  },
+
+  listProjectTaskReports(projectId: string, query?: ListTaskReportsQuery) {
+    const qs = new URLSearchParams();
+    if (query?.status && query.status !== "all") qs.set("status", query.status);
+    if (query?.source && query.source !== "all") qs.set("source", query.source);
+    if (query?.role) qs.set("role", query.role);
+    if (query?.q) qs.set("q", query.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<ProjectTaskReportsResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/task-reports${suffix}`,
+    );
+  },
+
+  getProjectTaskReport(projectId: string, taskId: string) {
+    return requestJson<{ report: TaskReportRecord }>(
+      `/api/projects/${encodeURIComponent(projectId)}/task-reports/${encodeURIComponent(taskId)}`,
+    );
+  },
+
+  upsertProjectTaskReport(
+    projectId: string,
+    taskId: string,
+    payload: UpsertTaskReportInput,
+  ) {
+    return requestJson<{ report: TaskReportRecord }>(
+      `/api/projects/${encodeURIComponent(projectId)}/task-reports/${encodeURIComponent(taskId)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  getTaskReportDiffFiles(projectId: string, taskId: string) {
+    return requestJson<TaskReportDiffFilesResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/task-reports/${encodeURIComponent(taskId)}/diff-files`,
+    );
+  },
+
+  getTaskReportFileDiff(
+    projectId: string,
+    taskId: string,
+    params: {
+      path: string;
+      oldPath?: string | null;
+      contextLines?: number;
+      offsetLines?: number;
+      maxLines?: number;
+      forceLarge?: boolean;
+    },
+  ) {
+    const qs = new URLSearchParams();
+    qs.set("path", params.path);
+    if (params.oldPath) qs.set("oldPath", params.oldPath);
+    if (params.contextLines !== undefined) {
+      qs.set("contextLines", String(params.contextLines));
+    }
+    if (params.offsetLines !== undefined) {
+      qs.set("offsetLines", String(params.offsetLines));
+    }
+    if (params.maxLines !== undefined) {
+      qs.set("maxLines", String(params.maxLines));
+    }
+    if (params.forceLarge) {
+      qs.set("forceLarge", "true");
+    }
+    return requestJson<TaskReportFileDiffResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/task-reports/${encodeURIComponent(taskId)}/diff?${qs.toString()}`,
+    );
+  },
+
+  buildTaskReportDiffRawUrl(
+    projectId: string,
+    taskId: string,
+    filePath: string,
+    side: "new" | "old" = "new",
+  ): string {
+    return `/api/projects/${encodeURIComponent(projectId)}/task-reports/${encodeURIComponent(taskId)}/diff-raw?path=${encodeURIComponent(filePath)}&side=${side}`;
+  },
+
+  listEvolutionProposals(filters?: {
+    projectId?: string;
+    status?: "draft" | "approved" | "rejected" | "all";
+  }) {
+    const qs = new URLSearchParams();
+    if (filters?.projectId) qs.set("projectId", filters.projectId);
+    if (filters?.status) qs.set("status", filters.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<{ proposals: EvolutionProposal[] }>(
+      `/api/evolution/proposals${suffix}`,
+    );
+  },
+
+  reflectProjectEvolution(
+    projectId: string,
+    payload?: { triggerKind?: string; sourceJobId?: string; note?: string },
+  ) {
+    return requestJson<{ proposals: EvolutionProposal[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/evolution/reflect`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+    );
+  },
+
+  approveEvolutionProposal(proposalId: string) {
+    return requestJson<{ proposal: EvolutionProposal }>(
+      `/api/evolution/proposals/${encodeURIComponent(proposalId)}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  rejectEvolutionProposal(proposalId: string, reason?: string) {
+    return requestJson<{ proposal: EvolutionProposal }>(
+      `/api/evolution/proposals/${encodeURIComponent(proposalId)}/reject`,
+      {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      },
+    );
+  },
+
+  /** 探测指定局域网服务端的最小服务标识（免鉴权） */
+  async lanDiscover(baseUrl: string): Promise<LanServerInfo> {
+    const clean = baseUrl.trim().replace(/\/+$/, "");
+    const res = await fetch(`${clean}/api/lan/discover`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) {
+      throw new ApiError(res.status, "LAN_DISCOVER_FAILED", "无法连接到该局域网 GameStudio 服务");
+    }
+    return (await res.json()) as LanServerInfo;
+  },
+
+  /** 手机端向发现的局域网服务端发起首次配对授权请求 */
+  async createLanPairingRequest(
+    baseUrl: string,
+    payload: {
+      deviceId: string;
+      deviceName: string;
+      devicePlatform: "android" | "ios" | "web" | "desktop";
+      deviceModel?: string;
+      appVersion?: string;
+    },
+  ): Promise<{ request: LanPairingRequestPublic; pollSecret: string }> {
+    const clean = baseUrl.trim().replace(/\/+$/, "");
+    const res = await fetch(`${clean}/api/lan/pair/request`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const text = await res.text();
+    const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    if (!res.ok) {
+      throw new ApiError(
+        res.status,
+        typeof data.error === "string" ? data.error : "LAN_PAIRING_REQUEST_FAILED",
+        typeof data.message === "string" ? data.message : "发起局域网授权请求失败",
+      );
+    }
+    return data as { request: LanPairingRequestPublic; pollSecret: string };
+  },
+
+  /** 手机端轮询局域网配对状态（桌面批准后一次性返回 sessionToken） */
+  async pollLanPairingStatus(
+    baseUrl: string,
+    requestId: string,
+    pollSecret: string,
+  ): Promise<{
+    status: LanPairingStatus;
+    expiresAt: number;
+    claimed?: boolean;
+    sessionToken?: string;
+    deviceRecordId?: string;
+    user?: User;
+    producerMemberId?: string;
+  }> {
+    const clean = baseUrl.trim().replace(/\/+$/, "");
+    const res = await fetch(
+      `${clean}/api/lan/pair/requests/${encodeURIComponent(requestId)}/status`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pollSecret }),
+      },
+    );
+    const text = await res.text();
+    const data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    if (!res.ok) {
+      throw new ApiError(
+        res.status,
+        typeof data.error === "string" ? data.error : "LAN_PAIRING_POLL_FAILED",
+        typeof data.message === "string" ? data.message : "查询配对状态失败",
+      );
+    }
+    return data as {
+      status: LanPairingStatus;
+      expiresAt: number;
+      claimed?: boolean;
+      sessionToken?: string;
+      deviceRecordId?: string;
+      user?: User;
+      producerMemberId?: string;
+    };
+  },
+
+  /** 桌面端读取局域网发现状态、待确认配对请求与已授权设备列表 */
+  getLanDiscoveryStatus() {
+    return requestJson<LanDiscoveryStatusResponse>("/api/lan/status");
+  },
+
+  /** 桌面端确认授权手机连接并记住设备 */
+  approveLanPairingRequest(requestId: string) {
+    return requestJson<{ request: LanPairingRequestPublic; device: PairedDevice }>(
+      `/api/lan/pair/requests/${encodeURIComponent(requestId)}/approve`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  /** 桌面端拒绝手机配对请求 */
+  rejectLanPairingRequest(requestId: string) {
+    return requestJson<{ request: LanPairingRequestPublic }>(
+      `/api/lan/pair/requests/${encodeURIComponent(requestId)}/reject`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  /** 桌面端撤销已授权移动设备（立即失效令牌与断开 WS） */
+  revokePairedDevice(deviceRecordId: string) {
+    return requestJson<{
+      ok: boolean;
+      device: PairedDevice;
+      disconnectedSockets: number;
+    }>(`/api/lan/devices/${encodeURIComponent(deviceRecordId)}`, {
+      method: "DELETE",
+    });
+  },
+
+  /** 插件商店：查询已安装与可发现插件目录 */
+  listStudioPlugins(query: Partial<ListStudioPluginsQuery> = {}) {
+    const params = new URLSearchParams();
+    if (query.kind && query.kind !== "all") {
+      params.set("kind", query.kind);
+    }
+    if (query.engineType && query.engineType !== "all") {
+      params.set("engineType", query.engineType);
+    }
+    if (query.installedOnly !== undefined) {
+      params.set("installedOnly", String(query.installedOnly));
+    }
+    if (query.q && query.q.trim()) {
+      params.set("q", query.q.trim());
+    }
+    const qs = params.toString();
+    return requestJson<{ plugins: StudioPluginRecord[] }>(
+      qs ? `/api/plugins?${qs}` : "/api/plugins",
+    );
+  },
+
+  /** 插件管理：安装/卸载/启用/禁用/保存插件配置 */
+  updateStudioPlugin(pluginId: string, patch: UpdateStudioPluginState) {
+    return requestJson<{ plugin: StudioPluginRecord }>(
+      `/api/plugins/${encodeURIComponent(pluginId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    );
+  },
+
+  /** 插件商店：注册新的游戏预览或能力插件 */
+  registerStudioPlugin(input: RegisterStudioPluginInput) {
+    return requestJson<{ plugin: StudioPluginRecord }>("/api/plugins/register", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  /** 插件管理：删除自定义注册插件 */
+  deleteStudioPlugin(pluginId: string) {
+    return requestJson<{ deleted: boolean; pluginId: string }>(
+      `/api/plugins/${encodeURIComponent(pluginId)}`,
+      {
+        method: "DELETE",
+      },
+    );
+  },
+
+  /** Unity 游戏预览插件：获取工程检测、WebGL 构建定位与无头打包任务状态 */
+  getUnityPreviewStatus(projectId: string) {
+    return requestJson<UnityPreviewStatusResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/status`,
+    );
+  },
+
+  /** Unity 游戏预览插件：绑定项目级自定义 WebGL 构建目录 */
+  updateUnityPreviewConfig(
+    projectId: string,
+    payload: UpdateUnityPreviewConfigBody,
+  ) {
+    return requestJson<UnityPreviewStatusResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/config`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Unity 游戏预览插件：触发本机 Unity Editor 无头 WebGL 打包 */
+  triggerUnityWebGLBuild(
+    projectId: string,
+    payload: Partial<TriggerUnityWebGLBuildBody> = {},
+  ) {
+    return requestJson<{
+      buildJob: UnityPreviewBuildJob;
+      status: UnityPreviewStatusResponse;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/build`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Unity 游戏预览插件：生成可交互 WASM 校验样本用于实机预览验证 */
+  generateUnityPreviewSample(
+    projectId: string,
+    payload: Partial<GenerateUnitySampleBody> = {},
+  ) {
+    return requestJson<UnityPreviewStatusResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/sample`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** 通用自定义游戏预览插件：查询可预览构建状态 */
+  getCustomPluginPreviewStatus(projectId: string, pluginId: string) {
+    return requestJson<CustomPluginPreviewStatusResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(pluginId)}/preview-status`,
+    );
   },
 };

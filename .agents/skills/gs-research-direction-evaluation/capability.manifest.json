@@ -1,0 +1,108 @@
+{
+  "slug": "gs-research-direction-evaluation",
+  "name": "产品方向评估与互动 HTML 决策室",
+  "category": "design",
+  "ownerRole": "researcher",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot",
+    "custom"
+  ],
+  "taskTypes": [
+    "design",
+    "docs_ops"
+  ],
+  "license": "MIT",
+  "upstream": "5-Axis Weighted Direction Matrix, RICE / Kill-Criteria Lean Validation",
+  "description": "通过 5 维加权评估模型（市场需求/差异化/团队 AI 产能匹配/原型验证速度/商业化天花板）与止损红线，一键生成零外链单文件交互 HTML 决策室。",
+  "tags": [
+    "builtin",
+    "v2",
+    "researcher",
+    "direction",
+    "evaluation",
+    "decision-room",
+    "mvp",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "所有候选方向是否经过 5 维加权评分与产能匹配现实校验？",
+    "每个候选方向是否列出 Top 3 致命假设与止损红线 (Kill-Criteria)？",
+    "胜出方向是否附带 7 天 Web 可玩原型 MVP 验证实验单？"
+  ],
+  "expectedOutputs": [
+    "decision-room.html",
+    "decision-room.json"
+  ],
+  "cliSpec": {
+    "namespace": "eval-dir",
+    "actions": [
+      {
+        "id": "build-decision-room",
+        "label": "计算 5 维方向评估并生成交互决策室 HTML",
+        "description": "计算加权排名、止损红线并输出零外链 decision-room.html 供停靠栏预览拍板",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-research-direction-evaluation:build-decision-room --json",
+        "params": [
+          {
+            "name": "input",
+            "label": "候选方向 JSON 路径（留空跑 3 方向示例）",
+            "type": "path",
+            "required": false,
+            "defaultValue": ""
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "html",
+            "pathHint": "decision-room.html"
+          },
+          {
+            "kind": "json",
+            "pathHint": "decision-room.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/eval-dir",
+    "aliases": [
+      "/decision-room",
+      "/direction"
+    ],
+    "intakeCard": {
+      "title": "产品方向 5 维评估决策室",
+      "description": "量化对比候选立项方向并生成可视化决策室 HTML",
+      "maxQuestions": 2,
+      "fields": [
+        {
+          "name": "input",
+          "label": "评估配置 JSON（留空跑示例）",
+          "type": "path",
+          "required": false,
+          "defaultValue": ""
+        }
+      ]
+    },
+    "approvalCards": [
+      "direction_decision"
+    ]
+  },
+  "uiSpec": {
+    "workshopPanel": "matrix_editor",
+    "inspectorViewer": "decision_room",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "5 维方向加权评估、Kill-Criteria 止损红线与单文件 HTML 决策室",
+    "l1ContractPath": "SKILL.md",
+    "l2References": []
+  },
+  "externalTools": []
+}

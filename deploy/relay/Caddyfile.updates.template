@@ -1,0 +1,30 @@
+# GameStudio 自有服务器 HTTPS 更新镜像模板（Phase 2，复用 deploy/relay 同宿主机 Caddy）
+# 启用方式：在 deploy/relay/.env.relay 中设置 UPDATES_DOMAIN=updates.your-domain.com，
+# 并将 Caddyfile 指向本模板或将本站点块并入 Caddyfile。
+
+{$UPDATES_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Access-Control-Allow-Origin "*"
+		Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+	}
+
+	# 清单文件严禁缓存，确保客户端第一时间感知新版本与回滚
+	@manifests {
+		path */latest.json */mobile-manifest.json */SHA256SUMS.txt
+	}
+	header @manifests Cache-Control "no-store, no-cache, must-revalidate"
+
+	# 版本化不可变产物包开启长缓存
+	@artifacts {
+		path */artifacts/*
+	}
+	header @artifacts Cache-Control "public, max-age=31536000, immutable"
+
+	root * /srv/updates
+	file_server
+}

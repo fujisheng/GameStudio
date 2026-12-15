@@ -1,0 +1,2103 @@
+import crypto from "node:crypto";
+import http from "node:http";
+import { z } from "zod";
+import {
+  GlobalCoordCreateProjectArgsSchema,
+  GlobalCoordGetTicketReportArgsSchema,
+  GlobalCoordListCapabilitiesArgsSchema,
+  GlobalCoordRequestStatusArgsSchema,
+  GlobalCoordRetryTicketArgsSchema,
+  GlobalCoordUpdateProjectStatusArgsSchema,
+  GlobalRouteDecisionItemSchema,
+  SCHEDULING_TASK_TYPES,
+  SchedulingTaskTypeSchema,
+  TaskReportPayloadSchema,
+  auditCoordinatorBoundary,
+  formatCoordinatorBoundaryRejection,
+  type BlindReviewResult,
+  type GlobalCoordCreateProjectArgs,
+  type GlobalCoordGetTicketReportArgs,
+  type GlobalCoordListCapabilitiesArgs,
+  type GlobalCoordRequestStatusArgs,
+  type GlobalCoordRetryTicketArgs,
+  type GlobalCoordUpdateProjectStatusArgs,
+  type GlobalRouteDecisionItem,
+  type SchedulingTaskType,
+  type TaskReportPayload,
+} from "@gamestudio/protocol";
+import type { SchedulingEngine } from "./scheduling-engine.js";
+import type { MergeQueueService } from "./merge-queue-service.js";
+import type { GlobalRouteDecisionResult, RouteDecisionItem } from "./types.js";
+import type { SessionRole } from "./runtime-driver.js";
+import type { WorkerStreamStore } from "./worker-stream-store.js";
+
+export interface ScopedMcpTokenRecord {
+  token: string;
+  role: SessionRole;
+  projectId: string;
+  allowedProjectIds?: Set<string> | null;
+  authorUserId?: string | null;
+  canManageProjects?: boolean;
+  ticketId?: string;
+  assignmentId?: string;
+  createdAt: number;
+}
+
+export interface SchedulingMcpCallbacks {
+  onCoordAskUser?: (input: {
+    projectId: string;
+    question: string;
+    options: string[];
+  }) => Promise<{ messageId: string }> | { messageId: string };
+  onCoordReply?: (input: {
+    projectId: string;
+    text: string;
+  }) => Promise<void> | void;
+  onCoordRequestStatus?: (input: {
+    projectId: string;
+    ticketId: string;
+  }) => Promise<{ asked: boolean; detail: string }> | { asked: boolean; detail: string };
+  onCoordRoute?: (input: {
+    projectId: string;
+    decisions: RouteDecisionItem[];
+  }) => void;
+  onGlobalCoordListProjects?: (input: {
+    allowedProjectIds: Set<string> | null;
+  }) => Array<{
+    projectId: string;
+    name: string;
+    slug: string;
+    engineType: string;
+    status: string;
+    activeWorkersCount: number;
+    pendingDecisionCount: number;
+    activeGoal: string;
+    latestDigest: string;
+  }>;
+  onGlobalCoordGetProjectDigest?: (input: {
+    projectId: string;
+    allowedProjectIds: Set<string> | null;
+  }) => {
+    projectId: string;
+    name: string;
+    engineType: string;
+    constraintsExcerpt: string;
+    stateDigestExcerpt: string;
+  };
+  onGlobalCoordProjectExists?: (projectId: string) => boolean;
+  onGlobalCoordReadProducerContext?: (triggerId: string) => string[];
+  onGlobalCoordRoute?: (input: {
+    decisions: GlobalRouteDecisionItem[];
+    results: GlobalRouteDecisionResult[];
+    replyText?: string;
+  }) => void;
+  onGlobalCoordAskUser?: (input: {
+    question: string;
+    options: string[];
+    kind?: "project_disambiguation" | "clarification";
+    allowedProjectIds?: Set<string> | null;
+  }) => Promise<{ messageId: string }> | { messageId: string };
+  onGlobalCoordReply?: (input: {
+    text: string;
+  }) => Promise<void> | void;
+  onGlobalCoordCreateProject?: (
+    input: GlobalCoordCreateProjectArgs & {
+      authorUserId?: string | null;
+      allowedProjectIds: Set<string> | null;
+    },
+  ) => Promise<{
+    created: boolean;
+    needsConfirmation?: boolean;
+    messageId?: string;
+    projectId?: string;
+    slug?: string;
+    name?: string;
+    engineType?: string;
+    workspacePath?: string | null;
+    autoStarted?: boolean;
+    nextStep?: string;
+  }>;
+  onGlobalCoordUpdateProjectStatus?: (
+    input: GlobalCoordUpdateProjectStatusArgs,
+  ) => Promise<{
+    ok: boolean;
+    projectId: string;
+    name: string;
+    previousStatus: string;
+    status: string;
+  }> | {
+    ok: boolean;
+    projectId: string;
+    name: string;
+    previousStatus: string;
+    status: string;
+  };
+  onGlobalCoordGetStudioHealth?: (input: {
+    allowedProjectIds: Set<string> | null;
+  }) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  onGlobalCoordListCapabilities?: (
+    input: GlobalCoordListCapabilitiesArgs & {
+      allowedProjectIds: Set<string> | null;
+    },
+  ) => Promise<{ capabilities: Array<Record<string, unknown>> }> | {
+    capabilities: Array<Record<string, unknown>>;
+  };
+  onGlobalCoordGetTicketReport?: (
+    input: GlobalCoordGetTicketReportArgs,
+  ) => Promise<Record<string, unknown>> | Record<string, unknown>;
+  onGlobalCoordRetryTicket?: (
+    input: GlobalCoordRetryTicketArgs,
+  ) => Promise<{ ok: boolean; ticketId: string; projectId: string; status: string }>;
+  onGlobalCoordRequestStatus?: (
+    input: GlobalCoordRequestStatusArgs,
+  ) => Promise<{ asked: boolean; detail: string }> | { asked: boolean; detail: string };
+  onWorkerReport?: (input: {
+    projectId: string;
+    ticketId: string;
+    state: string;
+    summary: string;
+    humanAction?: string | null;
+    taskReport?: TaskReportPayload;
+  }) => void;
+  onWorkerInputsRead?: (input: {
+    projectId: string;
+    ticketId: string;
+    triggerIds: string[];
+  }) => void;
+  onWorkerHandback?: (input: {
+    projectId: string;
+    ticketId: string;
+    triggerId: string;
+    reason: string;
+  }) => void;
+  onWorkerRequestMerge?: (input: {
+    projectId: string;
+    ticketId: string;
+    summary: string;
+    verificationEvidence?: string;
+    taskReport?: TaskReportPayload;
+  }) => void;
+  onWorkerConsultPeer?: (input: {
+    projectId: string;
+    ticketId: string;
+    assignmentId?: string;
+    question: string;
+    targetProviderId?: string;
+    targetModelId?: string;
+    targetTaskType?: SchedulingTaskType;
+    focusFiles?: string[];
+  }) => Promise<{
+    interactionId: string;
+    providerId: string;
+    modelId: string | null;
+    advice: string;
+  }>;
+  onWorkerRequestReview?: (input: {
+    projectId: string;
+    ticketId: string;
+    assignmentId?: string;
+    summary?: string;
+    focusAreas?: string[];
+    targetProviderId?: string;
+    targetModelId?: string;
+  }) => Promise<BlindReviewResult>;
+  onWorkerDelegateStage?: (input: {
+    projectId: string;
+    ticketId: string;
+    assignmentId?: string;
+    handoffSummary: string;
+    nextStageMandate: string;
+    targetTaskType?: SchedulingTaskType;
+    targetProviderId?: string;
+    targetModelId?: string;
+  }) => Promise<{
+    interactionId: string;
+    targetProviderId: string;
+    targetModelId: string;
+  }>;
+  onIntegratorResolved?: (input: {
+    projectId: string;
+    ticketId: string;
+    summary: string;
+  }) => void;
+  onIntegratorEscalate?: (input: {
+    projectId: string;
+    ticketId: string;
+    reason: string;
+  }) => void;
+}
+
+const CoordRouteItemSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("accept"),
+    triggerId: z.string().min(1),
+    title: z.string().min(1).max(200),
+    mandate: z.string().min(1),
+    roleLabel: z.string().optional(),
+    taskType: SchedulingTaskTypeSchema.optional(),
+    workspaceMode: z.enum(["isolated_worktree", "serial_shared"]).optional(),
+    dependsOn: z.array(z.string()).optional(),
+    providerId: z.string().optional(),
+    modelId: z.string().nullable().optional(),
+  }),
+  z.object({
+    kind: z.literal("attach"),
+    triggerId: z.string().min(1),
+    ticketId: z.string().min(1),
+    note: z.string().min(1),
+  }),
+  z.object({
+    kind: z.literal("stop"),
+    triggerId: z.string().min(1),
+    ticketId: z.string().min(1),
+    reason: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("ignore"),
+    triggerId: z.string().min(1),
+    reason: z.string().min(1),
+  }),
+]);
+
+const CoordRouteArgsSchema = z.object({
+  decisions: z.array(CoordRouteItemSchema).min(1).max(20),
+  replyText: z.string().max(4000).optional(),
+});
+
+const CoordNoteArgsSchema = z.object({
+  ticketId: z.string().min(1),
+  text: z.string().min(1),
+});
+
+const CoordAskUserArgsSchema = z.object({
+  question: z.string().min(1),
+  options: z.array(z.string().min(1)).max(8).optional(),
+});
+
+const CoordRequestStatusArgsSchema = z.object({
+  ticketId: z.string().min(1),
+});
+
+const CoordReplyArgsSchema = z.object({
+  text: z.string().min(1),
+});
+
+const GlobalCoordListTicketsArgsSchema = z.object({
+  projectId: z.string().trim().min(1).optional(),
+  status: z.string().trim().min(1).optional(),
+});
+
+const GlobalCoordGetProjectDigestArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+});
+
+const GlobalCoordRouteArgsSchema = z.object({
+  decisions: z.array(GlobalRouteDecisionItemSchema).min(1).max(20),
+  replyText: z.string().max(4000).optional(),
+});
+
+const GlobalCoordNoteArgsSchema = z.object({
+  projectId: z.string().trim().min(1),
+  ticketId: z.string().trim().min(1),
+  text: z.string().min(1),
+});
+
+const GlobalCoordAskUserArgsSchema = z.object({
+  question: z.string().min(1),
+  options: z.array(z.string().min(1)).max(12).optional(),
+  kind: z.enum(["project_disambiguation", "clarification"]).optional(),
+});
+
+const GlobalCoordReplyArgsSchema = z.object({
+  text: z.string().min(1),
+});
+
+const WorkerReportArgsSchema = z.object({
+  state: z.enum(["progress", "ready", "blocked", "failed", "dropped"]),
+  summary: z.string().min(1),
+  humanAction: z.string().nullable().optional(),
+  deliverables: z.array(z.string()).optional(),
+  taskReport: TaskReportPayloadSchema.optional(),
+});
+
+const WorkerHandbackArgsSchema = z.object({
+  triggerId: z.string().min(1),
+  reason: z.string().min(1).max(500),
+});
+
+const WorkerRequestMergeArgsSchema = z.object({
+  summary: z.string().min(1),
+  verificationEvidence: z.string().optional(),
+  taskReport: TaskReportPayloadSchema.optional(),
+});
+
+const WorkerReadContextArgsSchema = z.object({
+  offset: z.number().int().min(0).optional(),
+  limit: z.number().int().min(1).max(50).optional(),
+});
+
+const WorkerReadSessionArgsSchema = z.object({
+  afterSeq: z.number().int().min(0).optional(),
+  limit: z.number().int().min(1).max(60).optional(),
+  scope: z.enum(["conversation", "tools", "all"]).optional(),
+});
+
+const WorkerSearchSessionArgsSchema = z.object({
+  query: z.string().trim().min(1).max(200),
+  scope: z.enum(["conversation", "tools", "all"]).optional(),
+  limit: z.number().int().min(1).max(40).optional(),
+});
+
+const WorkerConsultPeerArgsSchema = z.object({
+  question: z.string().trim().min(1).max(4000),
+  targetProviderId: z.string().trim().max(120).optional(),
+  targetModelId: z.string().trim().max(200).optional(),
+  targetTaskType: SchedulingTaskTypeSchema.optional(),
+  focusFiles: z.array(z.string().trim().min(1)).max(12).optional(),
+});
+
+const WorkerRequestReviewArgsSchema = z.object({
+  summary: z.string().trim().max(2000).optional(),
+  focusAreas: z.array(z.string().trim().min(1)).max(8).optional(),
+  targetProviderId: z.string().trim().max(120).optional(),
+  targetModelId: z.string().trim().max(200).optional(),
+});
+
+const WorkerDelegateStageArgsSchema = z.object({
+  handoffSummary: z.string().trim().min(1).max(4000),
+  nextStageMandate: z.string().trim().min(1).max(4000),
+  targetTaskType: SchedulingTaskTypeSchema.optional(),
+  targetProviderId: z.string().trim().max(120).optional(),
+  targetModelId: z.string().trim().max(200).optional(),
+});
+
+const IntegratorResolvedArgsSchema = z.object({
+  summary: z.string().min(1),
+});
+
+const IntegratorEscalateArgsSchema = z.object({
+  reason: z.string().min(1),
+});
+
+interface McpToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+const COORDINATOR_TOOLS: McpToolDefinition[] = [
+  {
+    name: "coord_list_tickets",
+    description: "列出当前项目所有工单状态、修改范围（mandate）、工作区目录与合并队列状态。",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "coord_route",
+    description:
+      "提交结构化调度决策数组（accept 新开独立/串行工单、attach 并入在跑同工单、stop 终止工单、ignore 忽略）。可选附带 `replyText` 在同一次工具调用中向制作人返回简短调度答复，省去额外一轮 `coord_reply`。mandate/note 仅可转述制作人诉求、已拍板硬约束、验收要求与「方案由 Worker 自主设计」授权，严禁附带总控自己的技术方案、架构拓扑或实现路径。",
+    inputSchema: {
+      type: "object",
+      required: ["decisions"],
+      properties: {
+        replyText: {
+          type: "string",
+          description:
+            "可选：与本次路由同步发送给制作人的简短调度答复（同样受角色边界校验；填写后无需再单独调用 coord_reply）",
+        },
+        decisions: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            required: ["kind", "triggerId"],
+            properties: {
+              kind: { type: "string", enum: ["accept", "attach", "stop", "ignore"] },
+              triggerId: { type: "string" },
+              ticketId: { type: "string" },
+              title: { type: "string" },
+              mandate: {
+                type: "string",
+                description:
+                  "仅包含制作人诉求、已拍板决定、硬约束与验收要求；严禁写入技术方案、架构拓扑或实现步骤",
+              },
+              roleLabel: { type: "string" },
+              taskType: {
+                type: "string",
+                enum: [...SCHEDULING_TASK_TYPES],
+                description:
+                  "可选任务类型（design / coding / frontend_ui / art_audio / qa_verify / docs_ops / integration），用于按工作室路由规则自动匹配 CLI 与模型",
+              },
+              workspaceMode: { type: "string", enum: ["isolated_worktree", "serial_shared"] },
+              dependsOn: { type: "array", items: { type: "string" } },
+              providerId: { type: "string" },
+              modelId: { type: "string" },
+              note: {
+                type: "string",
+                description: "仅转述制作人补充诉求或硬约束；严禁写入技术方案或实现设计",
+              },
+              reason: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "coord_note",
+    description:
+      "向在跑工单追加只读跨工单背景事实（不扩大该工单授权范围，严禁夹带技术方案或设计决策）。",
+    inputSchema: {
+      type: "object",
+      required: ["ticketId", "text"],
+      properties: {
+        ticketId: { type: "string" },
+        text: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "coord_ask_user",
+    description:
+      "仅在制作人诉求存在缺失信息、歧义或待拍板硬约束时创建确认卡提问（禁止替 Worker 预拟技术方案或架构选型）。",
+    inputSchema: {
+      type: "object",
+      required: ["question"],
+      properties: {
+        question: { type: "string" },
+        options: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+  {
+    name: "coord_request_status",
+    description: "向指定在跑工单请求一次进展汇报。",
+    inputSchema: {
+      type: "object",
+      required: ["ticketId"],
+      properties: {
+        ticketId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "coord_reply",
+    description:
+      "向当前对话线程汇报调度结果、工单状态、Worker 进度转呈或澄清说明（严禁输出任何技术方案、架构思路、拓扑概述、实现路径或未经工单验证的方案预告）。",
+    inputSchema: {
+      type: "object",
+      required: ["text"],
+      properties: {
+        text: { type: "string" },
+      },
+    },
+  },
+];
+
+const GLOBAL_COORDINATOR_TOOLS: McpToolDefinition[] = [
+  {
+    name: "global_coord_list_projects",
+    description:
+      "只读列出当前制作人权限范围内所有项目的摘要（projectId / name / slug / engineType / status / activeWorkersCount / pendingDecisionCount / activeGoal / latestDigest）。",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "global_coord_list_tickets",
+    description:
+      "只读列出跨项目或指定项目的活动工单与近期已完成工单标题索引（严格按用户权限过滤）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "string" },
+        status: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "global_coord_get_project_digest",
+    description:
+      "只读按需读取指定项目的 CONSTRAINTS.md 与 STATE_DIGEST.md 摘要（禁止读取源码）。",
+    inputSchema: {
+      type: "object",
+      required: ["projectId"],
+      properties: {
+        projectId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "global_coord_get_ticket_report",
+    description:
+      "只读获取指定项目工单的结构化任务报告与交付摘要，用于跨项目进度汇报与结论转呈（严禁总控自行编造结论）。",
+    inputSchema: {
+      type: "object",
+      required: ["projectId", "ticketId"],
+      properties: {
+        projectId: { type: "string" },
+        ticketId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "global_coord_get_studio_health",
+    description:
+      "只读获取全工作室运行态势：Worker 并发槽位占用、队列长度、在线 ACP CLI 与可用模型、订阅额度池冷却、待拍板数与项目数。",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "global_coord_list_capabilities",
+    description:
+      "只读查询工作室通用能力包或指定项目的能力清单（slug / name / description / category / engines / taskTypes），帮助总控准确分配 taskType。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: { type: "string" },
+        category: { type: "string" },
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+      },
+    },
+  },
+  {
+    name: "global_coord_create_project",
+    description:
+      "创建新的游戏项目并初始化工作区与默认调度线程（需 project_manage 权限；若传入 localPath 或 requireConfirmation=true 将弹出创建确认卡等待制作人拍板）。严禁在 idea 中夹带技术方案或架构设计。",
+    inputSchema: {
+      type: "object",
+      required: ["name", "idea"],
+      properties: {
+        name: { type: "string", description: "项目名称（1-80 字符）" },
+        idea: {
+          type: "string",
+          description: "制作人原始游戏想法或项目定位摘要（严禁写入技术方案或架构设计）",
+        },
+        engineType: {
+          type: "string",
+          enum: ["unity", "unreal", "godot", "web", "custom"],
+        },
+        genre: {
+          type: "string",
+          enum: ["tower_defense", "roguelike", "card", "puzzle", "adventure", "custom"],
+        },
+        artStyle: { type: "string" },
+        localPath: {
+          type: "string",
+          description: "可选本地已有工程路径；填写时将自动弹确认卡由制作人核对路径",
+        },
+        autoStart: {
+          type: "boolean",
+          description: "默认 false；如由全局调度创建后继续用 global_coord_route 派单请保持 false",
+        },
+        requireConfirmation: { type: "boolean" },
+        triggerId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "global_coord_update_project_status",
+    description:
+      "非破坏性调整项目生命周期状态（active / paused / archived），绝不删除代码或磁盘文件（需 project_manage 权限）。",
+    inputSchema: {
+      type: "object",
+      required: ["projectId", "status"],
+      properties: {
+        projectId: { type: "string" },
+        status: { type: "string", enum: ["active", "paused", "archived"] },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "global_coord_route",
+    description:
+      "提交跨项目调度决策数组（每条 accept/attach/stop 必须显式携带 projectId），可选附带 `replyText` 一步回复。严禁输出技术方案、架构思路、拓扑或分步实现计划；具体方案归属目标项目 Worker 自主设计。",
+    inputSchema: {
+      type: "object",
+      required: ["decisions"],
+      properties: {
+        replyText: { type: "string" },
+        decisions: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            required: ["kind", "triggerId"],
+            properties: {
+              kind: { type: "string", enum: ["accept", "attach", "stop", "ignore"] },
+              triggerId: { type: "string" },
+              projectId: { type: "string" },
+              ticketId: { type: "string" },
+              title: { type: "string" },
+              mandate: { type: "string" },
+              roleLabel: { type: "string" },
+              taskType: { type: "string", enum: [...SCHEDULING_TASK_TYPES] },
+              workspaceMode: { type: "string", enum: ["isolated_worktree", "serial_shared"] },
+              dependsOn: { type: "array", items: { type: "string" } },
+              providerId: { type: "string" },
+              modelId: { type: "string" },
+              note: { type: "string" },
+              reason: { type: "string" },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "global_coord_note",
+    description:
+      "向指定项目的在跑工单追加只读背景事实（不扩大授权范围，严禁夹带技术方案或设计决策）。",
+    inputSchema: {
+      type: "object",
+      required: ["projectId", "ticketId", "text"],
+      properties: {
+        projectId: { type: "string" },
+        ticketId: { type: "string" },
+        text: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "global_coord_retry_ticket",
+    description:
+      "重新排队重试指定项目下失败、受阻或已停止的工单并唤起 Worker 继续执行。",
+    inputSchema: {
+      type: "object",
+      required: ["projectId", "ticketId"],
+      properties: {
+        projectId: { type: "string" },
+        ticketId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "global_coord_request_status",
+    description: "向指定项目正在运行的 Worker 工单请求一次即时进展汇报。",
+    inputSchema: {
+      type: "object",
+      required: ["projectId", "ticketId"],
+      properties: {
+        projectId: { type: "string" },
+        ticketId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "global_coord_ask_user",
+    description:
+      "当全局指令未明确目标项目或缺失关键业务约束时创建确认卡提问（禁止盲猜项目，禁止替 Worker 拟定技术选项）。",
+    inputSchema: {
+      type: "object",
+      required: ["question"],
+      properties: {
+        question: { type: "string" },
+        options: { type: "array", items: { type: "string" } },
+        kind: { type: "string", enum: ["project_disambiguation", "clarification"] },
+      },
+    },
+  },
+  {
+    name: "global_coord_reply",
+    description:
+      "向全局通用调度会话汇报跨项目状态汇总或澄清说明（严禁输出任何技术方案、架构思路、拓扑或实现预告）。",
+    inputSchema: {
+      type: "object",
+      required: ["text"],
+      properties: {
+        text: { type: "string" },
+      },
+    },
+  },
+];
+
+const WORKER_TOOLS: McpToolDefinition[] = [
+  {
+    name: "worker_read_context",
+    description: "读取当前工单任务书、附加要求、只读背景备注与上游上下文。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        offset: { type: "integer", minimum: 0 },
+        limit: { type: "integer", minimum: 1, maximum: 50 },
+      },
+    },
+  },
+  {
+    name: "worker_report",
+    description:
+      "汇报工单状态（progress/ready/blocked/failed/dropped），需要人类拍板时传 humanAction；结单（state='ready'）时建议附带结构化 taskReport（含决策、实施、技术选型与理由、达成效果、整体架构设计）。",
+    inputSchema: {
+      type: "object",
+      required: ["state", "summary"],
+      properties: {
+        state: { type: "string", enum: ["progress", "ready", "blocked", "failed", "dropped"] },
+        summary: { type: "string" },
+        humanAction: { type: ["string", "null"] },
+        deliverables: { type: "array", items: { type: "string" } },
+        taskReport: {
+          type: "object",
+          description:
+            "结构化任务报告（收口至独立任务报告体系，不污染 Wiki）：包含 executiveSummary、decisions、technicalChoices、architecture、implementation、outcome、processArtifactPaths、wikiDocsUpdated。",
+        },
+      },
+    },
+  },
+  {
+    name: "worker_handback",
+    description: "当被合并/追加的新消息超出当前工单范围时，原样退回总控重新拆单。",
+    inputSchema: {
+      type: "object",
+      required: ["triggerId", "reason"],
+      properties: {
+        triggerId: { type: "string" },
+        reason: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "worker_request_merge",
+    description:
+      "在隔离 Worktree 完成开发提交并通过自测后，正式提交本地合入队列等待 L0 门禁与合入主干；建议附带结构化 taskReport 沉淀决策、实施方案、技术选型理由、最终效果与架构设计。",
+    inputSchema: {
+      type: "object",
+      required: ["summary"],
+      properties: {
+        summary: { type: "string" },
+        verificationEvidence: { type: "string" },
+        taskReport: {
+          type: "object",
+          description:
+            "结构化任务报告（自动写入任务报告体系，不进入 Wiki）：包含 executiveSummary、decisions、technicalChoices、architecture、implementation、outcome、processArtifactPaths、wikiDocsUpdated。",
+        },
+      },
+    },
+  },
+  {
+    name: "worker_check_inputs",
+    description: "拉取工单运行期间新到但尚未读取的追单（attach/note/human_reply）输入并标记已读。",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "worker_read_session",
+    description:
+      "按 seq 游标只读分页回看当前工单的历史对话与汇报（跨 CLI 交接后按需查阅前序细节，默认只读对话避免噪音）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        afterSeq: { type: "integer", minimum: 0 },
+        limit: { type: "integer", minimum: 1, maximum: 60 },
+        scope: { type: "string", enum: ["conversation", "tools", "all"] },
+      },
+    },
+  },
+  {
+    name: "worker_search_session",
+    description: "在当前工单持久化历史对话与工具轨迹中按关键词检索相关片段。",
+    inputSchema: {
+      type: "object",
+      required: ["query"],
+      properties: {
+        query: { type: "string" },
+        scope: { type: "string", enum: ["conversation", "tools", "all"] },
+        limit: { type: "integer", minimum: 1, maximum: 40 },
+      },
+    },
+  },
+  {
+    name: "worker_consult_peer",
+    description:
+      "跨 CLI 发起一次严格只读的专家会诊（目标 CLI 不可修改工作区），仅在遇到复杂架构、并发或领域难题需要第二意见时按需调用。",
+    inputSchema: {
+      type: "object",
+      required: ["question"],
+      properties: {
+        question: { type: "string" },
+        targetProviderId: { type: "string" },
+        targetModelId: { type: "string" },
+        targetTaskType: { type: "string", enum: [...SCHEDULING_TASK_TYPES] },
+        focusFiles: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+  {
+    name: "worker_request_review",
+    description:
+      "合入前主动请求异构 CLI / 模型进行只读独立盲审（基于工单原始需求与 Git Diff，返回结构化 verdict 与 findings）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        summary: { type: "string" },
+        focusAreas: { type: "array", items: { type: "string" } },
+        targetProviderId: { type: "string" },
+        targetModelId: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "worker_delegate_stage",
+    description:
+      "在当前阶段提交完毕后，把同一隔离 Worktree 单写者安全交棒给更擅长下一阶段（如前端 UI / 测试 / 美术）的目标 CLI/模型继续完成并合入。",
+    inputSchema: {
+      type: "object",
+      required: ["handoffSummary", "nextStageMandate"],
+      properties: {
+        handoffSummary: { type: "string" },
+        nextStageMandate: { type: "string" },
+        targetTaskType: { type: "string", enum: [...SCHEDULING_TASK_TYPES] },
+        targetProviderId: { type: "string" },
+        targetModelId: { type: "string" },
+      },
+    },
+  },
+];
+
+const PEER_TOOLS: McpToolDefinition[] = [
+  {
+    name: "worker_read_session",
+    description: "只读分页查看当前工单的历史对话与汇报（供专家会诊/盲审了解上下文）。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        afterSeq: { type: "integer", minimum: 0 },
+        limit: { type: "integer", minimum: 1, maximum: 60 },
+        scope: { type: "string", enum: ["conversation", "tools", "all"] },
+      },
+    },
+  },
+  {
+    name: "worker_search_session",
+    description: "在当前工单持久化历史记录中搜索关键词。",
+    inputSchema: {
+      type: "object",
+      required: ["query"],
+      properties: {
+        query: { type: "string" },
+        scope: { type: "string", enum: ["conversation", "tools", "all"] },
+        limit: { type: "integer", minimum: 1, maximum: 40 },
+      },
+    },
+  },
+];
+
+const INTEGRATOR_TOOLS: McpToolDefinition[] = [
+  {
+    name: "worker_read_session",
+    description: "只读分页查看待合入工单的前序执行对话与阶段汇报。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        afterSeq: { type: "integer", minimum: 0 },
+        limit: { type: "integer", minimum: 1, maximum: 60 },
+        scope: { type: "string", enum: ["conversation", "tools", "all"] },
+      },
+    },
+  },
+  {
+    name: "worker_search_session",
+    description: "在待合入工单的历史对话与工具记录中搜索关键词。",
+    inputSchema: {
+      type: "object",
+      required: ["query"],
+      properties: {
+        query: { type: "string" },
+        scope: { type: "string", enum: ["conversation", "tools", "all"] },
+        limit: { type: "integer", minimum: 1, maximum: 40 },
+      },
+    },
+  },
+  {
+    name: "integrator_report_resolved",
+    description: "在合入工作区解决完冲突并通过验证提交后，通知合并队列继续合入。",
+    inputSchema: {
+      type: "object",
+      required: ["summary"],
+      properties: {
+        summary: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "integrator_escalate",
+    description: "当冲突无法自动安全解决时，升级至 L2 制作人人工裁决（保留工作区现场）。",
+    inputSchema: {
+      type: "object",
+      required: ["reason"],
+      properties: {
+        reason: { type: "string" },
+      },
+    },
+  },
+];
+
+const TOOLS_BY_ROLE: Record<SessionRole, McpToolDefinition[]> = {
+  coordinator: COORDINATOR_TOOLS,
+  global_coordinator: GLOBAL_COORDINATOR_TOOLS,
+  worker: WORKER_TOOLS,
+  integrator: INTEGRATOR_TOOLS,
+  peer: PEER_TOOLS,
+};
+
+const TOOL_NAMES_BY_ROLE: Record<SessionRole, Set<string>> = {
+  coordinator: new Set(COORDINATOR_TOOLS.map((t) => t.name)),
+  global_coordinator: new Set(GLOBAL_COORDINATOR_TOOLS.map((t) => t.name)),
+  worker: new Set(WORKER_TOOLS.map((t) => t.name)),
+  integrator: new Set(INTEGRATOR_TOOLS.map((t) => t.name)),
+  peer: new Set(PEER_TOOLS.map((t) => t.name)),
+};
+
+export interface SchedulingMcpGatewayDeps {
+  engine: SchedulingEngine;
+  mergeQueue: MergeQueueService;
+  streamStore?: WorkerStreamStore;
+  callbacks?: SchedulingMcpCallbacks;
+}
+
+/**
+ * Loopback-only HTTP MCP server hosting strictly role-isolated tools for
+ * coordinator, worker, and integrator ACP sessions.
+ */
+export class SchedulingMcpGateway {
+  private readonly tokens = new Map<string, ScopedMcpTokenRecord>();
+  private readonly sseClients = new Set<http.ServerResponse>();
+  private readonly toolsListedTokens = new Set<string>();
+  private readonly toolsListedWaiters = new Map<
+    string,
+    Array<(ready: boolean) => void>
+  >();
+  private readonly callbacks: SchedulingMcpCallbacks;
+  private server: http.Server | null = null;
+  private boundPort: number | null = null;
+
+  constructor(private readonly deps: SchedulingMcpGatewayDeps) {
+    this.callbacks = deps.callbacks ?? {};
+  }
+
+  async start(): Promise<{ port: number; baseUrl: string }> {
+    if (this.server && this.boundPort !== null) {
+      return { port: this.boundPort, baseUrl: `http://127.0.0.1:${this.boundPort}` };
+    }
+    const srv = http.createServer((req, res) => {
+      void this.handleHttpRequest(req, res);
+    });
+    await new Promise<void>((resolve, reject) => {
+      srv.once("error", reject);
+      srv.listen(0, "127.0.0.1", () => {
+        srv.removeListener("error", reject);
+        resolve();
+      });
+    });
+    const addr = srv.address();
+    if (!addr || typeof addr === "string") {
+      srv.close();
+      throw new Error("Failed to bind loopback port for SchedulingMcpGateway");
+    }
+    this.server = srv;
+    this.boundPort = addr.port;
+    return { port: addr.port, baseUrl: `http://127.0.0.1:${addr.port}` };
+  }
+
+  async stop(): Promise<void> {
+    for (const sse of this.sseClients) {
+      try {
+        sse.end();
+      } catch {}
+    }
+    this.sseClients.clear();
+    if (this.server) {
+      const s = this.server;
+      this.server = null;
+      this.boundPort = null;
+      await new Promise<void>((resolve) => {
+        s.close(() => resolve());
+      });
+    }
+  }
+
+  getPort(): number | null {
+    return this.boundPort;
+  }
+
+  issueToken(params: Omit<ScopedMcpTokenRecord, "token" | "createdAt">): string {
+    const token = crypto.randomBytes(24).toString("hex");
+    this.tokens.set(token, {
+      ...params,
+      token,
+      createdAt: Date.now(),
+    });
+    return token;
+  }
+
+  updateTokenAllowedProjects(
+    token: string,
+    allowedProjectIds: Set<string> | null,
+  ): void {
+    this.updateTokenGlobalContext(token, { allowedProjectIds });
+  }
+
+  updateTokenGlobalContext(
+    token: string,
+    ctx: {
+      allowedProjectIds?: Set<string> | null;
+      authorUserId?: string | null;
+      canManageProjects?: boolean;
+    },
+  ): void {
+    const rec = this.tokens.get(token);
+    if (!rec) return;
+    if (ctx.allowedProjectIds !== undefined) {
+      rec.allowedProjectIds = ctx.allowedProjectIds;
+    }
+    if (ctx.authorUserId !== undefined) {
+      rec.authorUserId = ctx.authorUserId;
+    }
+    if (ctx.canManageProjects !== undefined) {
+      rec.canManageProjects = ctx.canManageProjects;
+    }
+  }
+
+  grantTokenProjectAccess(token: string, projectId: string): void {
+    const rec = this.tokens.get(token);
+    if (!rec || !projectId) return;
+    if (rec.allowedProjectIds instanceof Set) {
+      rec.allowedProjectIds.add(projectId);
+    }
+  }
+
+  revokeToken(token: string): void {
+    this.tokens.delete(token);
+    this.toolsListedTokens.delete(token);
+    const waiters = this.toolsListedWaiters.get(token);
+    if (waiters) {
+      this.toolsListedWaiters.delete(token);
+      for (const resolve of waiters) resolve(false);
+    }
+  }
+
+  waitForToolsListed(token: string, timeoutMs = 1500): Promise<boolean> {
+    if (this.toolsListedTokens.has(token)) {
+      return Promise.resolve(true);
+    }
+    if (!this.tokens.has(token)) {
+      return Promise.resolve(false);
+    }
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => {
+        const list = this.toolsListedWaiters.get(token);
+        if (list) {
+          const next = list.filter((fn) => fn !== done);
+          if (next.length > 0) this.toolsListedWaiters.set(token, next);
+          else this.toolsListedWaiters.delete(token);
+        }
+        done(false);
+      }, timeoutMs);
+      timer.unref?.();
+
+      const existing = this.toolsListedWaiters.get(token) ?? [];
+      existing.push(done);
+      this.toolsListedWaiters.set(token, existing);
+    });
+  }
+
+  getHttpMcpUrl(token: string): string {
+    if (this.boundPort === null) {
+      throw new Error("SchedulingMcpGateway is not started");
+    }
+    return `http://127.0.0.1:${this.boundPort}/mcp/${token}`;
+  }
+
+  private async handleHttpRequest(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+  ): Promise<void> {
+    const reqUrl = (req.url ?? "").split("?")[0] ?? "";
+    const match = /^\/mcp\/([a-zA-Z0-9._-]+)$/.exec(reqUrl);
+    if (!match) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Not found" }));
+      return;
+    }
+
+    const tokenRecord = this.tokens.get(match[1]!);
+    if (!tokenRecord) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Unauthorized or revoked MCP session token" }));
+      return;
+    }
+
+    if (req.method === "GET") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      res.write(": connected\n\n");
+      this.sseClients.add(res);
+      req.on("close", () => {
+        this.sseClients.delete(res);
+      });
+      return;
+    }
+
+    if (req.method === "DELETE") {
+      this.revokeToken(tokenRecord.token);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (req.method !== "POST") {
+      res.writeHead(405, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Method not allowed" }));
+      return;
+    }
+
+    const bodyText = await new Promise<string>((resolve) => {
+      let acc = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk) => {
+        acc += chunk;
+      });
+      req.on("end", () => resolve(acc));
+    });
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(bodyText);
+    } catch {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: "Parse error" },
+        }),
+      );
+      return;
+    }
+
+    if (Array.isArray(parsed)) {
+      const responses = (
+        await Promise.all(parsed.map((item) => this.handleJsonRpcMessage(item, tokenRecord)))
+      ).filter((r) => r !== null);
+      if (responses.length === 0) {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(responses));
+      return;
+    }
+
+    const reply = await this.handleJsonRpcMessage(parsed, tokenRecord);
+    if (reply === null) {
+      res.writeHead(202);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(reply));
+  }
+
+  private async handleJsonRpcMessage(
+    msg: unknown,
+    session: ScopedMcpTokenRecord,
+  ): Promise<Record<string, unknown> | null> {
+    if (!msg || typeof msg !== "object") {
+      return {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32600, message: "Invalid JSON-RPC request" },
+      };
+    }
+
+    const req = msg as {
+      id?: string | number | null;
+      method?: string;
+      params?: Record<string, unknown>;
+    };
+    const hasId = req.id !== undefined && req.id !== null;
+    const method = req.method ?? "";
+
+    if (!method) {
+      return hasId
+        ? { jsonrpc: "2.0", id: req.id, error: { code: -32600, message: "Missing method" } }
+        : null;
+    }
+
+    if (method === "notifications/initialized" || method.startsWith("notifications/")) {
+      return null;
+    }
+
+    if (method === "initialize") {
+      return {
+        jsonrpc: "2.0",
+        id: req.id,
+        result: {
+          protocolVersion: "2025-03-26",
+          capabilities: { tools: {} },
+          serverInfo: {
+            name: `gamestudio-${session.role}-mcp`,
+            version: "3.0.0",
+          },
+        },
+      };
+    }
+
+    if (method === "ping") {
+      return { jsonrpc: "2.0", id: req.id, result: {} };
+    }
+
+    if (method === "tools/list") {
+      this.toolsListedTokens.add(session.token);
+      const waiters = this.toolsListedWaiters.get(session.token);
+      if (waiters) {
+        this.toolsListedWaiters.delete(session.token);
+        for (const resolve of waiters) resolve(true);
+      }
+      return {
+        jsonrpc: "2.0",
+        id: req.id,
+        result: { tools: TOOLS_BY_ROLE[session.role] },
+      };
+    }
+
+    if (method === "tools/call") {
+      const toolName = String(req.params?.name ?? "");
+      const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
+      if (!TOOL_NAMES_BY_ROLE[session.role].has(toolName)) {
+        return {
+          jsonrpc: "2.0",
+          id: req.id,
+          error: {
+            code: -32601,
+            message: `Tool '${toolName}' is not permitted for role '${session.role}'`,
+          },
+        };
+      }
+
+      try {
+        const result = await this.executeTool(session, toolName, args);
+        return {
+          jsonrpc: "2.0",
+          id: req.id,
+          result: {
+            content: [{ type: "text", text: JSON.stringify(result) }],
+          },
+        };
+      } catch (err) {
+        return {
+          jsonrpc: "2.0",
+          id: req.id,
+          error: {
+            code: -32003,
+            message: err instanceof Error ? err.message : String(err),
+          },
+        };
+      }
+    }
+
+    // Crucial: any unknown method (such as `server/discover` from `agy acp`) receives -32601
+    if (!hasId) return null;
+    return {
+      jsonrpc: "2.0",
+      id: req.id,
+      error: { code: -32601, message: `Method '${method}' not found` },
+    };
+  }
+
+  private assertProjectAllowed(
+    session: ScopedMcpTokenRecord,
+    projectId: string,
+  ): void {
+    if (
+      session.allowedProjectIds !== undefined &&
+      session.allowedProjectIds !== null &&
+      !session.allowedProjectIds.has(projectId)
+    ) {
+      throw new Error(`Access denied for project '${projectId}'`);
+    }
+  }
+
+  private assertLiveWorkerTicket(session: ScopedMcpTokenRecord): string {
+    const ticketId = session.ticketId;
+    if (!ticketId) {
+      throw new Error(`Session role '${session.role}' missing bound ticketId`);
+    }
+    const ticket = this.deps.engine.getTicket(ticketId);
+    if (!ticket) {
+      throw new Error(`Ticket '${ticketId}' not found`);
+    }
+    if (
+      ticket.endedAt != null ||
+      ticket.status === "merged" ||
+      ticket.status === "stopped"
+    ) {
+      throw new Error(`Ticket '${ticketId}' has ended; write tools are revoked`);
+    }
+    return ticketId;
+  }
+
+  private async executeTool(
+    session: ScopedMcpTokenRecord,
+    toolName: string,
+    rawArgs: Record<string, unknown>,
+  ): Promise<unknown> {
+    switch (toolName) {
+      case "coord_list_tickets": {
+        const tickets = this.deps.engine.listTickets(session.projectId);
+        const mergeQueue = this.deps.mergeQueue.listProjectQueue(session.projectId);
+        return { tickets, mergeQueue };
+      }
+
+      case "coord_route": {
+        const parsed = CoordRouteArgsSchema.parse(rawArgs);
+        const trimmedReply = parsed.replyText?.trim() ?? "";
+        if (trimmedReply) {
+          const replyAudit = auditCoordinatorBoundary({
+            channel: "coord_reply",
+            text: trimmedReply,
+          });
+          if (!replyAudit.allowed) {
+            throw new Error(formatCoordinatorBoundaryRejection(replyAudit));
+          }
+        }
+        const results = this.deps.engine.routeBatch(
+          session.projectId,
+          parsed.decisions as RouteDecisionItem[],
+        );
+        const acceptedDecisions = (
+          parsed.decisions as RouteDecisionItem[]
+        ).filter((_, idx) => results[idx]?.accepted);
+        if (acceptedDecisions.length > 0) {
+          this.callbacks.onCoordRoute?.({
+            projectId: session.projectId,
+            decisions: acceptedDecisions,
+          });
+          if (trimmedReply) {
+            await this.callbacks.onCoordReply?.({
+              projectId: session.projectId,
+              text: trimmedReply,
+            });
+          }
+          return {
+            results,
+            ...(trimmedReply
+              ? {
+                  replied: true,
+                  nextStep: "回复已送达制作人，请立即结束本轮，无需重复输出多余文本",
+                }
+              : {}),
+          };
+        }
+        return {
+          results,
+          allRejected: true,
+          ...(trimmedReply
+            ? {
+                replied: false,
+                nextStep:
+                  "所有路由决策均被拒绝，未向制作人发送 replyText。请根据 refusedReason 修正参数后重试，或改用 coord_reply / coord_ask_user。",
+              }
+            : {}),
+        };
+      }
+
+      case "coord_note": {
+        const parsed = CoordNoteArgsSchema.parse(rawArgs);
+        const noteAudit = auditCoordinatorBoundary({
+          channel: "coord_note",
+          text: parsed.text,
+        });
+        if (!noteAudit.allowed) {
+          throw new Error(formatCoordinatorBoundaryRejection(noteAudit));
+        }
+        const input = this.deps.engine.addNote(parsed.ticketId, parsed.text);
+        return { ok: true, inputId: input.id };
+      }
+
+      case "coord_ask_user": {
+        const parsed = CoordAskUserArgsSchema.parse(rawArgs);
+        const askText = [parsed.question, ...(parsed.options ?? [])].join("\n");
+        const askAudit = auditCoordinatorBoundary({
+          channel: "coord_ask_user",
+          text: askText,
+        });
+        if (!askAudit.allowed) {
+          throw new Error(formatCoordinatorBoundaryRejection(askAudit));
+        }
+        const out = await this.callbacks.onCoordAskUser?.({
+          projectId: session.projectId,
+          question: parsed.question,
+          options: parsed.options ?? [],
+        });
+        return {
+          ok: true,
+          ...(out ?? {}),
+          nextStep: "确认卡已发送给制作人，请立即结束本轮等待回复",
+        };
+      }
+
+      case "coord_request_status": {
+        const parsed = CoordRequestStatusArgsSchema.parse(rawArgs);
+        const ticket = this.deps.engine.getTicket(parsed.ticketId);
+        if (!ticket || ticket.projectId !== session.projectId) {
+          throw new Error(`Ticket '${parsed.ticketId}' not found`);
+        }
+        const res = await this.callbacks.onCoordRequestStatus?.({
+          projectId: session.projectId,
+          ticketId: parsed.ticketId,
+        });
+        return res ?? { asked: false, detail: `Ticket status is '${ticket.status}'` };
+      }
+
+      case "coord_reply": {
+        const parsed = CoordReplyArgsSchema.parse(rawArgs);
+        const replyAudit = auditCoordinatorBoundary({
+          channel: "coord_reply",
+          text: parsed.text,
+        });
+        if (!replyAudit.allowed) {
+          throw new Error(formatCoordinatorBoundaryRejection(replyAudit));
+        }
+        await this.callbacks.onCoordReply?.({
+          projectId: session.projectId,
+          text: parsed.text,
+        });
+        return {
+          ok: true,
+          nextStep: "回复已送达制作人，请立即结束本轮，无需重复输出多余文本",
+        };
+      }
+
+      case "global_coord_list_projects": {
+        const projects =
+          this.callbacks.onGlobalCoordListProjects?.({
+            allowedProjectIds: session.allowedProjectIds ?? null,
+          }) ?? [];
+        return { projects };
+      }
+
+      case "global_coord_list_tickets": {
+        const parsed = GlobalCoordListTicketsArgsSchema.parse(rawArgs);
+        if (parsed.projectId) {
+          this.assertProjectAllowed(session, parsed.projectId);
+        }
+        const all = this.deps.engine.listAllTickets({
+          allowedProjectIds: session.allowedProjectIds ?? null,
+        });
+        const filtered = all.filter((t) => {
+          if (parsed.projectId && t.projectId !== parsed.projectId) return false;
+          if (parsed.status && t.status !== parsed.status) return false;
+          return true;
+        });
+        const isTerminal = (s: string) =>
+          s === "merged" || s === "failed" || s === "stopped";
+        const active = filtered.filter((t) => !isTerminal(t.status));
+        const recentCompletedByProject = new Map<string, typeof filtered>();
+        for (const t of filtered) {
+          if (!isTerminal(t.status)) continue;
+          const bucket = recentCompletedByProject.get(t.projectId) ?? [];
+          if (bucket.length < 3) {
+            bucket.push(t);
+            recentCompletedByProject.set(t.projectId, bucket);
+          }
+        }
+        return {
+          activeTickets: active.slice(0, 40).map((t) => ({
+            id: t.id,
+            projectId: t.projectId,
+            title: t.title,
+            roleLabel: t.roleLabel,
+            status: t.status,
+            originScope: t.originScope ?? "project",
+            updatedAt: t.updatedAt,
+          })),
+          recentCompletedTickets: Array.from(
+            recentCompletedByProject.values(),
+          )
+            .flat()
+            .map((t) => ({
+              id: t.id,
+              projectId: t.projectId,
+              title: t.title,
+              status: t.status,
+              endedAt: t.endedAt,
+            })),
+        };
+      }
+
+      case "global_coord_get_project_digest": {
+        const parsed = GlobalCoordGetProjectDigestArgsSchema.parse(rawArgs);
+        this.assertProjectAllowed(session, parsed.projectId);
+        if (!this.callbacks.onGlobalCoordGetProjectDigest) {
+          throw new Error("Project digest callback is not configured");
+        }
+        return this.callbacks.onGlobalCoordGetProjectDigest({
+          projectId: parsed.projectId,
+          allowedProjectIds: session.allowedProjectIds ?? null,
+        });
+      }
+
+      case "global_coord_get_ticket_report": {
+        const parsed = GlobalCoordGetTicketReportArgsSchema.parse(rawArgs);
+        this.assertProjectAllowed(session, parsed.projectId);
+        if (!this.callbacks.onGlobalCoordGetTicketReport) {
+          throw new Error("Global ticket report callback is not configured");
+        }
+        return this.callbacks.onGlobalCoordGetTicketReport(parsed);
+      }
+
+      case "global_coord_get_studio_health": {
+        if (!this.callbacks.onGlobalCoordGetStudioHealth) {
+          throw new Error("Studio health callback is not configured");
+        }
+        return this.callbacks.onGlobalCoordGetStudioHealth({
+          allowedProjectIds: session.allowedProjectIds ?? null,
+        });
+      }
+
+      case "global_coord_list_capabilities": {
+        const parsed = GlobalCoordListCapabilitiesArgsSchema.parse(rawArgs);
+        if (parsed.projectId) {
+          this.assertProjectAllowed(session, parsed.projectId);
+        }
+        if (!this.callbacks.onGlobalCoordListCapabilities) {
+          throw new Error("Capabilities list callback is not configured");
+        }
+        return this.callbacks.onGlobalCoordListCapabilities({
+          ...parsed,
+          allowedProjectIds: session.allowedProjectIds ?? null,
+        });
+      }
+
+      case "global_coord_create_project": {
+        if (session.canManageProjects === false) {
+          throw new Error("Permission 'project_manage' required to create projects");
+        }
+        const parsed = GlobalCoordCreateProjectArgsSchema.parse(rawArgs);
+        const producerTexts = parsed.triggerId
+          ? this.callbacks.onGlobalCoordReadProducerContext?.(parsed.triggerId) ?? []
+          : [];
+        const ideaAudit = auditCoordinatorBoundary({
+          channel: "global_coord_route_mandate",
+          text: parsed.idea,
+          producerTexts,
+        });
+        if (!ideaAudit.allowed) {
+          throw new Error(formatCoordinatorBoundaryRejection(ideaAudit));
+        }
+        if (!this.callbacks.onGlobalCoordCreateProject) {
+          throw new Error("Global project creation callback is not configured");
+        }
+        const created = await this.callbacks.onGlobalCoordCreateProject({
+          ...parsed,
+          authorUserId: session.authorUserId ?? null,
+          allowedProjectIds: session.allowedProjectIds ?? null,
+        });
+        if (created.created && created.projectId) {
+          this.grantTokenProjectAccess(session.token, created.projectId);
+        }
+        return created;
+      }
+
+      case "global_coord_update_project_status": {
+        if (session.canManageProjects === false) {
+          throw new Error("Permission 'project_manage' required to update project status");
+        }
+        const parsed = GlobalCoordUpdateProjectStatusArgsSchema.parse(rawArgs);
+        this.assertProjectAllowed(session, parsed.projectId);
+        if (!this.callbacks.onGlobalCoordUpdateProjectStatus) {
+          throw new Error("Global project status callback is not configured");
+        }
+        return this.callbacks.onGlobalCoordUpdateProjectStatus(parsed);
+      }
+
+      case "global_coord_route": {
+        const parsed = GlobalCoordRouteArgsSchema.parse(rawArgs);
+        const trimmedReply = parsed.replyText?.trim() ?? "";
+        if (trimmedReply) {
+          const replyAudit = auditCoordinatorBoundary({
+            channel: "global_coord_reply",
+            text: trimmedReply,
+          });
+          if (!replyAudit.allowed) {
+            throw new Error(formatCoordinatorBoundaryRejection(replyAudit));
+          }
+        }
+
+        const results: GlobalRouteDecisionResult[] = [];
+        for (const item of parsed.decisions) {
+          if (item.kind === "ignore") {
+            const [res] = this.deps.engine.routeBatch(
+              item.projectId ?? "__studio_global__",
+              [{ kind: "ignore", triggerId: item.triggerId, reason: item.reason }],
+              { originScope: "studio_global", originGlobalMessageId: item.triggerId },
+            );
+            results.push({ ...(res!), ...(item.projectId ? { projectId: item.projectId } : {}) });
+            continue;
+          }
+
+          const targetProjectId = item.projectId;
+          if (
+            session.allowedProjectIds !== undefined &&
+            session.allowedProjectIds !== null &&
+            !session.allowedProjectIds.has(targetProjectId)
+          ) {
+            results.push({
+              kind: item.kind,
+              triggerId: item.triggerId,
+              projectId: targetProjectId,
+              accepted: false,
+              refusedReason: `Access denied for project '${targetProjectId}'`,
+            });
+            continue;
+          }
+          if (
+            this.callbacks.onGlobalCoordProjectExists &&
+            !this.callbacks.onGlobalCoordProjectExists(targetProjectId)
+          ) {
+            results.push({
+              kind: item.kind,
+              triggerId: item.triggerId,
+              projectId: targetProjectId,
+              accepted: false,
+              refusedReason: `Project '${targetProjectId}' not found`,
+            });
+            continue;
+          }
+
+          const producerTexts =
+            this.callbacks.onGlobalCoordReadProducerContext?.(item.triggerId) ?? [];
+          const singleDecision: RouteDecisionItem =
+            item.kind === "accept"
+              ? {
+                  kind: "accept",
+                  triggerId: item.triggerId,
+                  title: item.title,
+                  mandate: item.mandate,
+                  roleLabel: item.roleLabel,
+                  taskType: item.taskType,
+                  workspaceMode: item.workspaceMode,
+                  dependsOn: item.dependsOn,
+                  providerId: item.providerId,
+                  modelId: item.modelId,
+                  priorityHuman: item.priorityHuman,
+                }
+              : item.kind === "attach"
+                ? {
+                    kind: "attach",
+                    triggerId: item.triggerId,
+                    ticketId: item.ticketId,
+                    note: item.note,
+                  }
+                : {
+                    kind: "stop",
+                    triggerId: item.triggerId,
+                    ticketId: item.ticketId,
+                    reason: item.reason,
+                  };
+          const [res] = this.deps.engine.routeBatch(
+            targetProjectId,
+            [singleDecision],
+            {
+              originScope: "studio_global",
+              originGlobalMessageId: item.triggerId,
+              producerTexts,
+            },
+          );
+          results.push({
+            ...(res!),
+            projectId: targetProjectId,
+          });
+        }
+
+        const acceptedDecisions = parsed.decisions.filter(
+          (_, idx) => results[idx]?.accepted,
+        );
+        if (acceptedDecisions.length > 0) {
+          this.callbacks.onGlobalCoordRoute?.({
+            decisions: parsed.decisions,
+            results,
+            ...(trimmedReply ? { replyText: trimmedReply } : {}),
+          });
+          return {
+            results,
+            ...(trimmedReply
+              ? {
+                  replied: true,
+                  nextStep: "回复已送达制作人，请立即结束本轮，无需重复输出多余文本",
+                }
+              : {}),
+          };
+        }
+        return {
+          results,
+          allRejected: true,
+          ...(trimmedReply
+            ? {
+                replied: false,
+                nextStep:
+                  "所有路由决策均被拒绝，未向制作人发送 replyText。请检查 refusedReason 修正参数（如先调用 global_coord_create_project 新建项目，或用 global_coord_ask_user 确认目标项目）后重试，或改用 global_coord_reply。",
+              }
+            : {}),
+        };
+      }
+
+      case "global_coord_note": {
+        const parsed = GlobalCoordNoteArgsSchema.parse(rawArgs);
+        this.assertProjectAllowed(session, parsed.projectId);
+        const ticket = this.deps.engine.getTicket(parsed.ticketId);
+        if (!ticket || ticket.projectId !== parsed.projectId) {
+          throw new Error(
+            `Ticket '${parsed.ticketId}' not found in project '${parsed.projectId}'`,
+          );
+        }
+        const noteAudit = auditCoordinatorBoundary({
+          channel: "global_coord_note",
+          text: parsed.text,
+        });
+        if (!noteAudit.allowed) {
+          throw new Error(formatCoordinatorBoundaryRejection(noteAudit));
+        }
+        const input = this.deps.engine.addNote(parsed.ticketId, parsed.text);
+        return { ok: true, inputId: input.id };
+      }
+
+      case "global_coord_retry_ticket": {
+        const parsed = GlobalCoordRetryTicketArgsSchema.parse(rawArgs);
+        this.assertProjectAllowed(session, parsed.projectId);
+        const ticket = this.deps.engine.getTicket(parsed.ticketId);
+        if (!ticket || ticket.projectId !== parsed.projectId) {
+          throw new Error(
+            `Ticket '${parsed.ticketId}' not found in project '${parsed.projectId}'`,
+          );
+        }
+        if (!this.callbacks.onGlobalCoordRetryTicket) {
+          throw new Error("Global retry ticket callback is not configured");
+        }
+        return this.callbacks.onGlobalCoordRetryTicket(parsed);
+      }
+
+      case "global_coord_request_status": {
+        const parsed = GlobalCoordRequestStatusArgsSchema.parse(rawArgs);
+        this.assertProjectAllowed(session, parsed.projectId);
+        const ticket = this.deps.engine.getTicket(parsed.ticketId);
+        if (!ticket || ticket.projectId !== parsed.projectId) {
+          throw new Error(
+            `Ticket '${parsed.ticketId}' not found in project '${parsed.projectId}'`,
+          );
+        }
+        if (!this.callbacks.onGlobalCoordRequestStatus) {
+          throw new Error("Global request status callback is not configured");
+        }
+        return this.callbacks.onGlobalCoordRequestStatus(parsed);
+      }
+
+      case "global_coord_ask_user": {
+        const parsed = GlobalCoordAskUserArgsSchema.parse(rawArgs);
+        const askText = [parsed.question, ...(parsed.options ?? [])].join("\n");
+        const askAudit = auditCoordinatorBoundary({
+          channel: "global_coord_ask_user",
+          text: askText,
+        });
+        if (!askAudit.allowed) {
+          throw new Error(formatCoordinatorBoundaryRejection(askAudit));
+        }
+        const out = await this.callbacks.onGlobalCoordAskUser?.({
+          question: parsed.question,
+          options: parsed.options ?? [],
+          kind: parsed.kind,
+          allowedProjectIds: session.allowedProjectIds ?? null,
+        });
+        return {
+          ok: true,
+          ...(out ?? {}),
+          nextStep: "确认卡已发送给制作人，请立即结束本轮等待回复",
+        };
+      }
+
+      case "global_coord_reply": {
+        const parsed = GlobalCoordReplyArgsSchema.parse(rawArgs);
+        const replyAudit = auditCoordinatorBoundary({
+          channel: "global_coord_reply",
+          text: parsed.text,
+        });
+        if (!replyAudit.allowed) {
+          throw new Error(formatCoordinatorBoundaryRejection(replyAudit));
+        }
+        await this.callbacks.onGlobalCoordReply?.({
+          text: parsed.text,
+        });
+        return {
+          ok: true,
+          nextStep: "回复已送达制作人，请立即结束本轮，无需重复输出多余文本",
+        };
+      }
+
+      case "worker_read_context": {
+        const ticketId = session.ticketId;
+        if (!ticketId) throw new Error("Missing ticketId");
+        const parsed = WorkerReadContextArgsSchema.parse(rawArgs);
+        const ticket = this.deps.engine.getTicket(ticketId);
+        if (!ticket) throw new Error(`Ticket '${ticketId}' not found`);
+        const allInputs = this.deps.engine.listInputs(ticketId);
+        const offset = parsed.offset ?? 0;
+        const limit = parsed.limit ?? 20;
+        const inputs = allInputs.slice(offset, offset + limit);
+        return {
+          ticket: {
+            id: ticket.id,
+            title: ticket.title,
+            mandate: ticket.mandate,
+            roleLabel: ticket.roleLabel,
+            status: ticket.status,
+            workspaceMode: ticket.workspaceMode,
+            worktreePath: ticket.worktreePath,
+            branchName: ticket.branchName,
+            targetBranch: ticket.targetBranch,
+          },
+          inputs,
+          totalInputs: allInputs.length,
+        };
+      }
+
+      case "worker_check_inputs": {
+        const ticketId = this.assertLiveWorkerTicket(session);
+        const pending = this.deps.engine.listPendingInputs(ticketId);
+        if (pending.length > 0) {
+          this.deps.engine.markInputsDelivered(
+            ticketId,
+            pending.map((i) => i.id),
+          );
+          this.callbacks.onWorkerInputsRead?.({
+            projectId: session.projectId,
+            ticketId,
+            triggerIds: pending.map((i) => i.triggerId),
+          });
+        }
+        return {
+          inputs: pending.map((i) => ({
+            id: i.id,
+            triggerId: i.triggerId,
+            kind: i.kind,
+            fromHuman: i.fromHuman,
+            text: i.text,
+            createdAt: i.createdAt,
+          })),
+        };
+      }
+
+      case "worker_report": {
+        const ticketId = this.assertLiveWorkerTicket(session);
+        const parsed = WorkerReportArgsSchema.parse(rawArgs);
+        if (parsed.state === "ready") {
+          const blockedByPending = this.consumePendingInputsGuard(ticketId);
+          if (blockedByPending) return blockedByPending;
+        }
+        const updated = this.deps.engine.workerReport(ticketId, {
+          state: parsed.state,
+          summary: parsed.summary,
+          humanAction: parsed.humanAction,
+          deliverables: parsed.deliverables,
+          ...(parsed.taskReport ? { taskReport: parsed.taskReport } : {}),
+        });
+        this.callbacks.onWorkerReport?.({
+          projectId: session.projectId,
+          ticketId,
+          state: parsed.state,
+          summary: parsed.summary,
+          humanAction: parsed.humanAction,
+          ...(parsed.taskReport ? { taskReport: parsed.taskReport } : {}),
+        });
+        return { ok: true, ticketStatus: updated.status };
+      }
+
+      case "worker_handback": {
+        const ticketId = this.assertLiveWorkerTicket(session);
+        const parsed = WorkerHandbackArgsSchema.parse(rawArgs);
+        const res = this.deps.engine.workerHandback(
+          ticketId,
+          parsed.triggerId,
+          parsed.reason,
+        );
+        this.callbacks.onWorkerHandback?.({
+          projectId: session.projectId,
+          ticketId,
+          triggerId: parsed.triggerId,
+          reason: parsed.reason,
+        });
+        return res;
+      }
+
+      case "worker_request_merge": {
+        const ticketId = this.assertLiveWorkerTicket(session);
+        const parsed = WorkerRequestMergeArgsSchema.parse(rawArgs);
+        const blockedByPending = this.consumePendingInputsGuard(ticketId);
+        if (blockedByPending) return blockedByPending;
+        const prevTicket = this.deps.engine.getTicket(ticketId);
+        const wasAlreadyMergeHandoff =
+          prevTicket?.status === "ready_to_merge" ||
+          prevTicket?.status === "merging" ||
+          prevTicket?.status === "merge_blocked";
+        const updated = this.deps.engine.workerReport(ticketId, {
+          state: "ready",
+          summary: parsed.summary,
+          verificationEvidence: parsed.verificationEvidence,
+          ...(parsed.taskReport ? { taskReport: parsed.taskReport } : {}),
+        });
+        if (updated.status === "ready_to_merge" && !wasAlreadyMergeHandoff) {
+          this.deps.mergeQueue.enqueueMerge(ticketId);
+        }
+        if (!wasAlreadyMergeHandoff) {
+          this.callbacks.onWorkerRequestMerge?.({
+            projectId: session.projectId,
+            ticketId,
+            summary: parsed.summary,
+            verificationEvidence: parsed.verificationEvidence,
+            ...(parsed.taskReport ? { taskReport: parsed.taskReport } : {}),
+          });
+        }
+        return { ok: true, ticketStatus: updated.status };
+      }
+
+      case "integrator_report_resolved": {
+        const ticketId = this.assertLiveWorkerTicket(session);
+        const parsed = IntegratorResolvedArgsSchema.parse(rawArgs);
+        this.callbacks.onIntegratorResolved?.({
+          projectId: session.projectId,
+          ticketId,
+          summary: parsed.summary,
+        });
+        return { ok: true };
+      }
+
+      case "integrator_escalate": {
+        const ticketId = this.assertLiveWorkerTicket(session);
+        const parsed = IntegratorEscalateArgsSchema.parse(rawArgs);
+        this.callbacks.onIntegratorEscalate?.({
+          projectId: session.projectId,
+          ticketId,
+          reason: parsed.reason,
+        });
+        return { ok: true };
+      }
+
+      case "worker_read_session": {
+        const ticketId = session.ticketId;
+        if (!ticketId) {
+          throw new Error(`Session role '${session.role}' missing bound ticketId`);
+        }
+        const parsed = WorkerReadSessionArgsSchema.parse(rawArgs);
+        if (!this.deps.streamStore) {
+          return { entries: [], hasMore: false, nextAfterSeq: 0, totalCount: 0 };
+        }
+        return this.deps.streamStore.readSessionWindow(ticketId, {
+          afterSeq: parsed.afterSeq,
+          limit: parsed.limit,
+          scope: parsed.scope,
+        });
+      }
+
+      case "worker_search_session": {
+        const ticketId = session.ticketId;
+        if (!ticketId) {
+          throw new Error(`Session role '${session.role}' missing bound ticketId`);
+        }
+        const parsed = WorkerSearchSessionArgsSchema.parse(rawArgs);
+        if (!this.deps.streamStore) {
+          return { hits: [] };
+        }
+        const hits = this.deps.streamStore.searchSessionEntries(ticketId, {
+          query: parsed.query,
+          scope: parsed.scope,
+          limit: parsed.limit,
+        });
+        return { hits };
+      }
+
+      case "worker_consult_peer": {
+        const ticketId = this.assertLiveWorkerTicket(session);
+        const parsed = WorkerConsultPeerArgsSchema.parse(rawArgs);
+        if (!this.callbacks.onWorkerConsultPeer) {
+          throw new Error("Cross-CLI consultation is not configured");
+        }
+        return this.callbacks.onWorkerConsultPeer({
+          projectId: session.projectId,
+          ticketId,
+          assignmentId: session.assignmentId,
+          ...parsed,
+        });
+      }
+
+      case "worker_request_review": {
+        const ticketId = this.assertLiveWorkerTicket(session);
+        const parsed = WorkerRequestReviewArgsSchema.parse(rawArgs);
+        if (!this.callbacks.onWorkerRequestReview) {
+          throw new Error("Cross-CLI blind review is not configured");
+        }
+        return this.callbacks.onWorkerRequestReview({
+          projectId: session.projectId,
+          ticketId,
+          assignmentId: session.assignmentId,
+          ...parsed,
+        });
+      }
+
+      case "worker_delegate_stage": {
+        const ticketId = this.assertLiveWorkerTicket(session);
+        const parsed = WorkerDelegateStageArgsSchema.parse(rawArgs);
+        const blockedByPending = this.consumePendingInputsGuard(ticketId);
+        if (blockedByPending) return blockedByPending;
+        if (!this.callbacks.onWorkerDelegateStage) {
+          throw new Error("Cross-CLI stage delegation is not configured");
+        }
+        const out = await this.callbacks.onWorkerDelegateStage({
+          projectId: session.projectId,
+          ticketId,
+          assignmentId: session.assignmentId,
+          ...parsed,
+        });
+        return {
+          ok: true,
+          delegated: true,
+          message:
+            "已安全交棒给下一阶段专业执行器，请立即结束本轮输出且不要再继续修改工作区文件。",
+          ...out,
+        };
+      }
+
+      default:
+        throw new Error(`Unknown MCP tool '${toolName}'`);
+    }
+  }
+
+  private consumePendingInputsGuard(ticketId: string) {
+    const pending = this.deps.engine.listPendingInputs(ticketId);
+    if (pending.length === 0) return null;
+    this.deps.engine.markInputsDelivered(
+      ticketId,
+      pending.map((i) => i.id),
+    );
+    return {
+      ok: false,
+      reason: "PENDING_INPUTS_REQUIRE_HANDLING",
+      message:
+        "结单前发现新的追单/补充说明（已随本响应下发并标记已读）。请先处理或评估这些追加输入，完成后再次调用结单工具。",
+      pendingInputs: pending.map((i) => ({
+        id: i.id,
+        triggerId: i.triggerId,
+        kind: i.kind,
+        fromHuman: i.fromHuman,
+        text: i.text,
+      })),
+    };
+  }
+}

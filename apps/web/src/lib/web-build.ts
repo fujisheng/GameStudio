@@ -1,0 +1,168 @@
+import type { HealthzStatus } from "./api";
+
+declare const __GS_WEB_BUILD_ID__: string | undefined;
+
+export const SW_CACHE_VERSION_PLACEHOLDER = "__GS_SW_CACHE_VERSION__";
+export const SW_CACHE_PREFIX = "gamestudio-shell-";
+
+export interface FrontendFreshnessState {
+  /** Current browser tab is executing an older JS/CSS bundle than server's webBuildId */
+  clientBundleStale: boolean;
+  /** Server process has not been restarted after backend code changes or pending DB migrations */
+  serverRestartRecommended: boolean;
+  /** Server's boot-time webBuildId differs from the latest dist/build-meta.json on disk */
+  serverWebBuildMismatch: boolean;
+  /** True when any frontend or backend drift exists */
+  hasAnyDrift: boolean;
+  clientBuildId: string | null;
+  latestWebBuildId: string | null;
+}
+
+export function stampServiceWorkerSource(source: string, buildId: string): string {
+  const safeId = buildId.trim();
+  if (!safeId) {
+    return source;
+  }
+  return source.split(SW_CACHE_VERSION_PLACEHOLDER).join(safeId);
+}
+
+export function getClientWebBuildId(): string | null {
+  if (typeof window !== "undefined") {
+    const override = (window as unknown as { __GS_WEB_BUILD_ID__?: unknown }).__GS_WEB_BUILD_ID__;
+    if (typeof override === "string" && override.trim()) {
+      return override.trim();
+    }
+  }
+  if (typeof __GS_WEB_BUILD_ID__ === "string" && __GS_WEB_BUILD_ID__.trim()) {
+    return __GS_WEB_BUILD_ID__.trim();
+  }
+  return null;
+}
+
+export function evaluateFrontendFreshness(input: {
+  clientBuildId: string | null;
+  healthz: HealthzStatus | null;
+}): FrontendFreshnessState {
+  const clientBuildId = input.clientBuildId?.trim() || null;
+  const latestWebBuildId = input.healthz?.webBuildId?.trim() || null;
+  const clientBundleStale = Boolean(
+    clientBuildId && latestWebBuildId && clientBuildId !== latestWebBuildId,
+  );
+  const serverRestartRecommended = Boolean(
+    input.healthz &&
+      (input.healthz.serverCodeStale || input.healthz.pendingMigrationsCount > 0),
+  );
+  const serverWebBuildMismatch = Boolean(input.healthz?.buildMismatch);
+
+  return {
+    clientBundleStale,
+    serverRestartRecommended,
+    serverWebBuildMismatch,
+    hasAnyDrift: clientBundleStale || serverRestartRecommended || serverWebBuildMismatch,
+    clientBuildId,
+    latestWebBuildId,
+  };
+}
+
+export async function purgeCachesAndReloadLatestWeb(deps?: {
+  cachesApi?: CacheStorage | null;
+  serviceWorker?: ServiceWorkerContainer | null;
+  reload?: () => void;
+}): Promise<void> {
+  const cachesApi =
+    deps && "cachesApi" in deps
+      ? deps.cachesApi
+      : typeof caches !== "undefined"
+        ? caches
+        : null;
+  const serviceWorker =
+    deps && "serviceWorker" in deps
+      ? deps.serviceWorker
+      : typeof navigator !== "undefined" && "serviceWorker" in navigator
+        ? navigator.serviceWorker
+        : null;
+  const reload =
+    deps?.reload ??
+    (() => {
+      if (typeof window !== "undefined") {
+        window.location.reload();
+      }
+    });
+
+  if (cachesApi) {
+    try {
+      const keys = await cachesApi.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith(SW_CACHE_PREFIX))
+          .map((key) => cachesApi.delete(key)),
+      );
+    } catch {
+      // Ignore storage errors in restricted WebViews
+    }
+  }
+
+  if (serviceWorker && typeof serviceWorker.getRegistrations === "function") {
+    try {
+      const regs = await serviceWorker.getRegistrations();
+      await Promise.all(
+        regs.map(async (reg) => {
+          try {
+            reg.waiting?.postMessage({ type: "SKIP_WAITING" });
+          } catch {
+            // ignore
+          }
+          try {
+            await reg.update();
+          } catch {
+            // ignore
+          }
+        }),
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  reload();
+}
+
+export function registerStudioServiceWorker(): void {
+  const clientBuildId = getClientWebBuildId();
+  if (typeof document !== "undefined" && clientBuildId) {
+    document.documentElement.dataset.webBuildId = clientBuildId;
+  }
+
+  if (
+    !import.meta.env.PROD ||
+    typeof window === "undefined" ||
+    typeof navigator === "undefined" ||
+    !("serviceWorker" in navigator)
+  ) {
+    return;
+  }
+
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker
+      .register("/sw.js", { updateViaCache: "none" })
+      .then((registration) => {
+        void registration.update().catch(() => undefined);
+
+        let lastUpdateAt = Date.now();
+        const triggerUpdate = () => {
+          const now = Date.now();
+          if (now - lastUpdateAt < 15_000) return;
+          lastUpdateAt = now;
+          void registration.update().catch(() => undefined);
+        };
+
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") {
+            triggerUpdate();
+          }
+        });
+        window.addEventListener("focus", triggerUpdate);
+      })
+      .catch(() => undefined);
+  });
+}

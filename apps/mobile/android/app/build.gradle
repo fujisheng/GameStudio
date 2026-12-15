@@ -1,0 +1,104 @@
+apply plugin: 'com.android.application'
+
+def mobilePkgFile = file("../../package.json")
+def mobilePkg = mobilePkgFile.exists() ? new groovy.json.JsonSlurper().parse(mobilePkgFile) : [:]
+def resolvedVersionName = (project.findProperty("versionName") ?: mobilePkg.version ?: "0.4.0").toString().trim()
+def resolvedVersionCode = (project.findProperty("versionCode") ?: mobilePkg.androidVersionCode ?: 6).toString().trim().toInteger()
+
+// 从环境变量或未入库的 android/keystore.properties 读取长期 Release Keystore 凭据（严禁硬编码密钥）
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file("keystore.properties")
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+def releaseStorePath = System.getenv("GS_ANDROID_KEYSTORE_PATH") ?: keystoreProps.getProperty("storeFile", "")
+def releaseStorePassword = System.getenv("GS_ANDROID_KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword", "")
+def releaseKeyAlias = System.getenv("GS_ANDROID_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias", "gamestudio-release")
+def releaseKeyPassword = System.getenv("GS_ANDROID_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword", releaseStorePassword)
+def hasReleaseKeystore = releaseStorePath && file(releaseStorePath).exists() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+android {
+    namespace "com.gamestudio.workbench"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.gamestudio.workbench"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    flavorDimensions "distribution"
+    productFlavors {
+        direct {
+            dimension "distribution"
+            buildConfigField "boolean", "IS_DIRECT_DISTRIBUTION", "true"
+        }
+        play {
+            dimension "distribution"
+            buildConfigField "boolean", "IS_DIRECT_DISTRIBUTION", "false"
+        }
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                storeFile file(releaseStorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+                v1SigningEnabled true
+                v2SigningEnabled true
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

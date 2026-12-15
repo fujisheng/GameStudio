@@ -1,0 +1,1073 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openDatabase, runMigrations } from "../src/db/database.js";
+import { EffectsQueue } from "../src/scheduling/effects-queue.js";
+import { WorkerSlots } from "../src/scheduling/worker-slots.js";
+import { SchedulingEngine } from "../src/scheduling/scheduling-engine.js";
+import {
+  AcpClient,
+  buildSanitizedAcpEnv,
+  evaluatePermissionRequest,
+} from "../src/scheduling/acp-client.js";
+import {
+  AcpProviderRegistry,
+  pickPreferredSubscriptionModel,
+  writeOpenCodeCoordinatorConfig,
+} from "../src/scheduling/acp-provider-registry.js";
+import { SchedulingMcpGateway } from "../src/scheduling/scheduling-mcp-gateway.js";
+import { AcpRuntimeDriver } from "../src/scheduling/acp-runtime-driver.js";
+import { WorktreeManager } from "../src/scheduling/worktree-manager.js";
+import { MergeQueueService } from "../src/scheduling/merge-queue-service.js";
+import { WorkerActivityTracker } from "../src/scheduling/worker-activity-tracker.js";
+import {
+  COORDINATOR_SANDBOX_POLICY,
+  GLOBAL_COORDINATOR_SANDBOX_POLICY,
+  WORKER_SANDBOX_POLICY,
+  resolveMcpServerName,
+} from "../src/scheduling/runtime-driver.js";
+
+const TEMP_BASE = "/Volumes/FData/MacStorage/Temporary/gamestudio";
+
+function writeFakeAcpScript(
+  filePath: string,
+  opts: {
+    httpMcp?: boolean;
+    requestTools?: boolean;
+    pidLogFile?: string;
+    supportLoadSession?: boolean;
+    failLoadSession?: boolean;
+    methodLogFile?: string;
+  },
+): void {
+  const script = `
+const fs = require("node:fs");
+const http = require("node:http");
+${opts.pidLogFile ? `fs.appendFileSync(${JSON.stringify(opts.pidLogFile)}, String(process.pid) + "\\n");` : ""}
+let buf = "";
+let currentSessionId = "fake-sess-1";
+const pendingPermResolvers = new Map();
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + "\\n");
+}
+function logMethod(m) {
+  ${opts.methodLogFile ? `fs.appendFileSync(${JSON.stringify(opts.methodLogFile)}, m + "\\n");` : ""}
+}
+async function hitHttpMcp(url, bodyObj) {
+  return new Promise((resolve) => {
+    try {
+      const req = http.request(url, { method: "POST", headers: { "Content-Type": "application/json" } }, (res) => {
+        let out = "";
+        res.on("data", c => out += c);
+        res.on("end", () => resolve({ status: res.statusCode, body: out }));
+      });
+      req.on("error", (e) => resolve({ status: 0, err: e.message }));
+      req.end(JSON.stringify(bodyObj));
+    } catch (e) { resolve({ status: 0, err: String(e) }); }
+  });
+}
+process.stdin.on("data", async (chunk) => {
+  buf += chunk.toString();
+  for (;;) {
+    const idx = buf.indexOf("\\n");
+    if (idx === -1) break;
+    const line = buf.slice(0, idx).trim();
+    buf = buf.slice(idx + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method) logMethod(msg.method);
+    if (msg.method === "initialize") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: ${Boolean(opts.supportLoadSession)},
+            mcpCapabilities: { http: ${Boolean(opts.httpMcp)}, sse: false },
+            promptCapabilities: { embeddedContext: true }
+          },
+          agentInfo: { name: "FakeACP", version: "1.0.0" }
+        }
+      });
+    } else if (msg.method === "session/load") {
+      if (${Boolean(opts.failLoadSession)}) {
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: { code: -32004, message: "Session not found" }
+        });
+      } else {
+        const mcpHttp = (msg.params.mcpServers || []).find(s => s.type === "http");
+        if (mcpHttp) {
+          await hitHttpMcp(mcpHttp.url, { jsonrpc: "2.0", id: 97, method: "initialize", params: {} });
+          await hitHttpMcp(mcpHttp.url, { jsonrpc: "2.0", id: 98, method: "tools/list", params: {} });
+        }
+        currentSessionId = msg.params.sessionId || currentSessionId;
+        send({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: {
+            sessionId: currentSessionId,
+            configOptions: [
+              { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "build", options: [{ value: "build", name: "Build" }] }
+            ]
+          }
+        });
+      }
+    } else if (msg.method === "session/new") {
+      // Simulate probing HTTP MCP server if given
+      const mcpHttp = (msg.params.mcpServers || []).find(s => s.type === "http");
+      if (mcpHttp) {
+        await hitHttpMcp(mcpHttp.url, { jsonrpc: "2.0", id: 99, method: "initialize", params: {} });
+        await hitHttpMcp(mcpHttp.url, { jsonrpc: "2.0", id: 100, method: "tools/list", params: {} });
+      }
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          sessionId: currentSessionId,
+          configOptions: [
+            { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: "build", options: [{ value: "build", name: "Build" }, { value: "gs-coordinator", name: "gs-coordinator" }] }
+          ]
+        }
+      });
+    } else if (msg.method === "session/set_config_option") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { configOptions: [{ id: msg.params.configId, currentValue: msg.params.value }] }
+      });
+    } else if (msg.method === "session/prompt") {
+      if (${Boolean(opts.requestTools)}) {
+        // Ask permission for forbidden 'read' tool and await response like a real ACP agent
+        await new Promise((resolvePerm) => {
+          pendingPermResolvers.set("perm-read", resolvePerm);
+          send({
+            jsonrpc: "2.0",
+            id: "perm-read",
+            method: "session/request_permission",
+            params: {
+              sessionId: msg.params.sessionId,
+              toolCall: { kind: "read", title: "Read file", rawInput: { path: "/etc/passwd" } },
+              options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }]
+            }
+          });
+        });
+      }
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: msg.params.sessionId,
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ECHO:" + (msg.params.prompt?.[0]?.text || "") } }
+        }
+      });
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { stopReason: "end_turn", envLeak: process.env.ORCA_AGENT_SESSION_ID || null }
+      });
+    } else if (msg.method === "session/cancel") {
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    } else if (msg.method === "session/close") {
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    } else if (msg.id !== undefined && msg.result !== undefined) {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: currentSessionId,
+          update: { sessionUpdate: "permission_probe_result", content: { type: "text", text: JSON.stringify(msg.result) } }
+        }
+      });
+      const r = pendingPermResolvers.get(String(msg.id));
+      if (r) { pendingPermResolvers.delete(String(msg.id)); r(); }
+    }
+  }
+});
+`;
+  fs.writeFileSync(filePath, script, "utf8");
+}
+
+describe("Self-Hosted ACP Driver, Provider Registry & MCP Sandbox (TDD)", () => {
+  let tmpRoot: string;
+  let db: ReturnType<typeof openDatabase>;
+  let queue: EffectsQueue;
+  let slots: WorkerSlots;
+  let engine: SchedulingEngine;
+  let worktrees: WorktreeManager;
+  let mergeQueue: MergeQueueService;
+  let gateway: SchedulingMcpGateway;
+  const projectId = "proj-acp-test";
+
+  beforeEach(async () => {
+    fs.mkdirSync(TEMP_BASE, { recursive: true });
+    tmpRoot = fs.mkdtempSync(path.join(TEMP_BASE, "gs-acp-tests-"));
+    db = openDatabase(path.join(tmpRoot, "data"));
+    runMigrations(db);
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO projects (id, slug, name, engine_type, priority, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(projectId, "acp-proj", "ACP Proj", "web", 10, now, now);
+
+    queue = new EffectsQueue(db, { sweepIntervalMs: 60_000 });
+    slots = new WorkerSlots(3);
+    engine = new SchedulingEngine(db, queue, slots);
+    worktrees = new WorktreeManager();
+    mergeQueue = new MergeQueueService(db, engine, worktrees);
+    gateway = new SchedulingMcpGateway({
+      engine,
+      mergeQueue,
+    });
+    await gateway.start();
+  });
+
+  afterEach(async () => {
+    await gateway?.stop();
+    await queue?.stop();
+    try {
+      if (db?.open) db.close();
+    } catch {}
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it("evaluates tool sandbox policies strictly for coordinator vs workspace-contained worker", () => {
+    // Coordinator blocks read, write, bash, glob, grep, browser, subagent; allows coord_* MCP tools
+    const readDenial = evaluatePermissionRequest(COORDINATOR_SANDBOX_POLICY, {
+      toolCall: { kind: "read", title: "Read source file", rawInput: { path: "/Volumes/FData/GameStudio/package.json" } },
+      options: [{ optionId: "allow_1", kind: "allow_once" }, { optionId: "deny_1", kind: "reject_once" }],
+    });
+    expect(readDenial.allowed).toBe(false);
+    expect(readDenial.optionId).toBe("deny_1");
+
+    const bashDenial = evaluatePermissionRequest(COORDINATOR_SANDBOX_POLICY, {
+      toolCall: { kind: "execute", title: "Run bash command", rawInput: { command: "ls" } },
+      options: [{ optionId: "allow_1", kind: "allow_once" }, { optionId: "deny_1", kind: "reject_once" }],
+    });
+    expect(bashDenial.allowed).toBe(false);
+
+    const codeModeAllow = evaluatePermissionRequest(COORDINATOR_SANDBOX_POLICY, {
+      toolCall: { kind: "other", name: "execute", title: "execute" },
+      options: [{ optionId: "allow_1", kind: "allow_once" }, { optionId: "deny_1", kind: "reject_once" }],
+    });
+    expect(codeModeAllow.allowed).toBe(true);
+
+    const mcpAllow = evaluatePermissionRequest(COORDINATOR_SANDBOX_POLICY, {
+      toolCall: { kind: "mcp", title: "gs-coord:coord_route", name: "coord_route" },
+      options: [{ optionId: "allow_1", kind: "allow_once" }, { optionId: "deny_1", kind: "reject_once" }],
+    });
+    expect(mcpAllow.allowed).toBe(true);
+    expect(mcpAllow.optionId).toBe("allow_1");
+
+    // Global coordinator enforces the same strict sandbox, allows gsglobal MCP & execute wrapper, blocks opencode.worktree_list
+    expect(resolveMcpServerName("global_coordinator")).toBe("gsglobal");
+    expect(resolveMcpServerName("coordinator")).toBe("gs-coordinator");
+
+    const globalMcpAllow = evaluatePermissionRequest(GLOBAL_COORDINATOR_SANDBOX_POLICY, {
+      toolCall: { kind: "mcp", title: "gsglobal:global_coord_route", name: "global_coord_route" },
+      options: [{ optionId: "allow_g", kind: "allow_once" }, { optionId: "deny_g", kind: "reject_once" }],
+    });
+    expect(globalMcpAllow.allowed).toBe(true);
+
+    const globalCodeModeAllow = evaluatePermissionRequest(GLOBAL_COORDINATOR_SANDBOX_POLICY, {
+      toolCall: { kind: "other", name: "execute", title: "execute" },
+      options: [{ optionId: "allow_g", kind: "allow_once" }, { optionId: "deny_g", kind: "reject_once" }],
+    });
+    expect(globalCodeModeAllow.allowed).toBe(true);
+
+    const globalWorktreeDeny = evaluatePermissionRequest(GLOBAL_COORDINATOR_SANDBOX_POLICY, {
+      toolCall: { kind: "other", name: "worktree_list", title: "opencode.worktree_list" },
+      options: [{ optionId: "allow_g", kind: "allow_once" }, { optionId: "deny_g", kind: "reject_once" }],
+    });
+    expect(globalWorktreeDeny.allowed).toBe(false);
+    expect(globalWorktreeDeny.optionId).toBe("deny_g");
+
+    const globalReadDeny = evaluatePermissionRequest(GLOBAL_COORDINATOR_SANDBOX_POLICY, {
+      toolCall: { kind: "read", title: "Read file", rawInput: { path: "/etc/hosts" } },
+      options: [{ optionId: "allow_g", kind: "allow_once" }, { optionId: "deny_g", kind: "reject_once" }],
+    });
+    expect(globalReadDeny.allowed).toBe(false);
+
+    // Worker allows writes inside assigned worktree, rejects path traversal outside worktree
+    const wtPolicy = {
+      ...WORKER_SANDBOX_POLICY,
+      allowedWorkspaceRoot: path.join(tmpRoot, "wt-a"),
+    };
+    fs.mkdirSync(wtPolicy.allowedWorkspaceRoot, { recursive: true });
+
+    const insideRes = evaluatePermissionRequest(wtPolicy, {
+      toolCall: { kind: "edit", title: "Edit inside worktree", rawInput: { filePath: path.join(wtPolicy.allowedWorkspaceRoot, "src/main.ts") } },
+      options: [{ optionId: "allow_w", kind: "allow_once" }, { optionId: "deny_w", kind: "reject_once" }],
+    });
+    expect(insideRes.allowed).toBe(true);
+
+    const escapeRes = evaluatePermissionRequest(wtPolicy, {
+      toolCall: { kind: "edit", title: "Edit host file", rawInput: { filePath: "/etc/hosts" } },
+      options: [{ optionId: "allow_w", kind: "allow_once" }, { optionId: "deny_w", kind: "reject_once" }],
+    });
+    expect(escapeRes.allowed).toBe(false);
+  });
+
+  it("strips Orca and host Antigravity env vars from spawned ACP processes", () => {
+    const clean = buildSanitizedAcpEnv({
+      PATH: "/usr/bin",
+      ORCA_AGENT_SESSION_ID: "leak-id",
+      ORCA_AGENT_SESSION_SPAWN_TOKEN: "leak-tok",
+      ORCA_CHAT_SCRATCH_DIR: "/tmp/leak",
+      ANTIGRAVITY_SOURCE_METADATA: "leak-meta",
+      ANTIGRAVITY_APP_DATA_DIR: "/tmp/agy",
+    });
+    expect(clean.ORCA_AGENT_SESSION_ID).toBeUndefined();
+    expect(clean.ORCA_AGENT_SESSION_SPAWN_TOKEN).toBeUndefined();
+    expect(clean.ORCA_CHAT_SCRATCH_DIR).toBeUndefined();
+    expect(clean.ANTIGRAVITY_SOURCE_METADATA).toBeUndefined();
+    expect(clean.ANTIGRAVITY_APP_DATA_DIR).toBeUndefined();
+    expect(clean.PATH).toBe("/usr/bin");
+  });
+
+  it("drives fake ACP subprocess lifecycle, handles permission denials, and records streaming updates", async () => {
+    const fakeAgentPath = path.join(tmpRoot, "fake-acp.cjs");
+    writeFakeAcpScript(fakeAgentPath, { httpMcp: true, requestTools: true });
+
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [fakeAgentPath],
+      cwd: tmpRoot,
+      sandboxPolicy: COORDINATOR_SANDBOX_POLICY,
+      extraEnv: { ORCA_AGENT_SESSION_ID: "should-be-stripped" },
+    });
+
+    const updates: string[] = [];
+    client.onUpdate((u) => updates.push(JSON.stringify(u)));
+
+    const init = await client.initialize();
+    expect(init.agentInfo?.name).toBe("FakeACP");
+    expect(init.supportsHttpMcp).toBe(true);
+
+    const sess = await client.newSession({ cwd: tmpRoot, mcpServers: [] });
+    expect(sess.sessionId).toBe("fake-sess-1");
+
+    const promptRes = await client.prompt(sess.sessionId, "Dispatch UI task");
+    expect(promptRes.text).toContain("ECHO:Dispatch UI task");
+    expect(updates.some((u) => u.includes("deny"))).toBe(true);
+
+    await client.close();
+  });
+
+  it("supports extensible ACP provider discovery and custom provider registration (claude/codex readiness)", async () => {
+    const fakeAcpPath = path.join(tmpRoot, "custom-claude-acp.cjs");
+    writeFakeAcpScript(fakeAcpPath, { httpMcp: true });
+
+    const registry = new AcpProviderRegistry();
+    expect(registry.listDescriptors().map((d) => d.id)).toEqual(
+      expect.arrayContaining(["opencode2", "antigravity"]),
+    );
+
+    registry.registerProvider({
+      id: "claude",
+      displayName: "Claude Code CLI",
+      command: process.execPath,
+      args: [fakeAcpPath],
+      preferredMcpTransport: "http",
+    });
+
+    const discovered = await registry.discoverAll({ forceRefresh: true });
+    const claude = discovered.find((d) => d.id === "claude");
+    expect(claude).toBeDefined();
+    expect(claude?.available).toBe(true);
+    expect(claude?.supportsHttpMcp).toBe(true);
+    expect(claude?.version).toBe("1.0.0");
+
+    // Second call uses cache unless forceRefresh
+    const cached = await registry.discoverAll();
+    expect(cached.find((d) => d.id === "claude")?.available).toBe(true);
+  }, 15_000);
+
+  it("enforces role-isolated HTTP MCP gateway, answers -32601 to server/discover, and rejects ended ticket writes", async () => {
+    const coordToken = gateway.issueToken({ role: "coordinator", projectId });
+    const coordUrl = gateway.getHttpMcpUrl(coordToken);
+
+    // 1. Unknown method `server/discover` (probed by agy acp) must immediately return -32601
+    const discoverResp = await fetch(coordUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "server/discover", params: {} }),
+    });
+    expect(discoverResp.status).toBe(200);
+    const discoverJson = (await discoverResp.json()) as { error?: { code: number } };
+    expect(discoverJson.error?.code).toBe(-32601);
+
+    // 2. Unauthorized token rejected
+    const badResp = await fetch(gateway.getHttpMcpUrl("invalid-token"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(badResp.status).toBe(401);
+
+    // 3. Coordinator tools/list only contains coord_* tools
+    const listResp = await fetch(coordUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    });
+    const listJson = (await listResp.json()) as { result: { tools: Array<{ name: string }> } };
+    const coordToolNames = listJson.result.tools.map((t) => t.name);
+    expect(coordToolNames).toContain("coord_route");
+    expect(coordToolNames).not.toContain("worker_report");
+
+    // 4. Coordinator calls coord_route -> creates ticket in SchedulingEngine
+    const callResp = await fetch(coordUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: {
+          name: "coord_route",
+          arguments: {
+            decisions: [
+              {
+                kind: "accept",
+                triggerId: "mcp-t1",
+                title: "Build Inventory",
+                mandate: "Create inventory grid",
+              },
+            ],
+          },
+        },
+      }),
+    });
+    const callJson = (await callResp.json()) as { result: { content: Array<{ text: string }> } };
+    const parsedRoute = JSON.parse(callJson.result.content[0]!.text) as { results: Array<{ ticketId: string }> };
+    const ticketId = parsedRoute.results[0]!.ticketId;
+    expect(engine.getTicket(ticketId)?.title).toBe("Build Inventory");
+
+    // 5. Worker token cannot call coord_route, CAN call worker_report, and stops working once ticket ends
+    const workerToken = gateway.issueToken({ role: "worker", projectId, ticketId });
+    const workerUrl = gateway.getHttpMcpUrl(workerToken);
+
+    const crossRole = await fetch(workerUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "coord_route", arguments: { decisions: [] } },
+      }),
+    });
+    const crossJson = (await crossRole.json()) as { error?: { code: number } };
+    expect(crossJson.error).toBeDefined();
+
+    // End the ticket, then attempt worker_report -> must be rejected
+    engine.stopTicket(ticketId, "ended_test");
+    const endedReport = await fetch(workerUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: {
+          name: "worker_report",
+          arguments: { state: "progress", summary: "late write" },
+        },
+      }),
+    });
+    const endedJson = (await endedReport.json()) as { error?: { message: string } };
+    expect(endedJson.error?.message).toMatch(/ended/i);
+  });
+
+  it("keeps warm Coordinator ACP session across turns (zero cold re-spawn) and writes opencode.json sandbox config", async () => {
+    const fakeAgentPath = path.join(tmpRoot, "warm-acp.cjs");
+    const pidLogFile = path.join(tmpRoot, "pids.log");
+    writeFakeAcpScript(fakeAgentPath, { httpMcp: true, pidLogFile });
+
+    const registry = new AcpProviderRegistry({ skipDefaultBuiltins: true });
+    registry.registerProvider({
+      id: "opencode2",
+      displayName: "Fake OpenCode ACP",
+      command: process.execPath,
+      args: [fakeAgentPath],
+      coordinatorModeId: "gs-coordinator",
+      configureCoordinatorWorkspace: (dir) => {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(
+          path.join(dir, "opencode.json"),
+          JSON.stringify({
+            agents: {
+              "gs-coordinator": {
+                mode: "primary",
+                permissions: [
+                  { action: "*", resource: "*", effect: "deny" },
+                  { action: "gs-coord*", resource: "*", effect: "allow" },
+                ],
+              },
+            },
+          }),
+        );
+      },
+    });
+
+    const driver = new AcpRuntimeDriver({
+      dataDir: path.join(tmpRoot, "data"),
+      registry,
+      mcpGateway: gateway,
+    });
+
+    const h1 = await driver.startCoordinatorTurn({
+      projectId,
+      providerId: "opencode2",
+      prompt: "First turn",
+    });
+    const t0 = performance.now();
+    const h2 = await driver.startCoordinatorTurn({
+      projectId,
+      providerId: "opencode2",
+      prompt: "Second turn",
+    });
+    const elapsedMs = performance.now() - t0;
+
+    expect(h1.sessionId).toBe(h2.sessionId);
+    expect(h1.text).toContain("ECHO:First turn");
+    expect(h2.text).toContain("ECHO:Second turn");
+    expect(elapsedMs).toBeLessThan(150);
+
+    // Only ONE process spawned across both turns!
+    const pids = fs.readFileSync(pidLogFile, "utf8").trim().split("\n");
+    expect(pids).toHaveLength(1);
+
+    // Coordinator sandbox opencode.json generated cleanly
+    const ocConfigPath = path.join(tmpRoot, "data", "coordinators", projectId, "opencode.json");
+    expect(fs.existsSync(ocConfigPath)).toBe(true);
+    const ocConfig = JSON.parse(fs.readFileSync(ocConfigPath, "utf8")) as {
+      agents: { "gs-coordinator": { permissions: Array<{ action: string; effect: string }> } };
+    };
+    expect(ocConfig.agents["gs-coordinator"].permissions[0]).toEqual({
+      action: "*",
+      resource: "*",
+      effect: "deny",
+    });
+
+    await driver.close();
+  });
+
+  it("writes OpenCode v2 agent/permission schema + isolated XDG_CONFIG_HOME, auto-picks subscription model over free tier, and waits for MCP tools/list", async () => {
+    const coordDir = path.join(tmpRoot, "coord-xdg");
+    const cfgRes = writeOpenCodeCoordinatorConfig(coordDir);
+    expect(cfgRes?.extraEnv?.XDG_CONFIG_HOME).toBe(
+      path.join(coordDir, ".xdg-config"),
+    );
+
+    const ocConfig = JSON.parse(
+      fs.readFileSync(path.join(coordDir, "opencode.json"), "utf8"),
+    ) as {
+      agent: { "gs-coordinator": { permission: Record<string, string> } };
+    };
+    expect(ocConfig.agent["gs-coordinator"].permission).toMatchObject({
+      read: "deny",
+      edit: "deny",
+      write: "deny",
+      bash: "deny",
+      shell: "deny",
+      glob: "deny",
+      grep: "deny",
+      subagent: "deny",
+      external_directory: "deny",
+      execute: "allow",
+    });
+
+    const xdgOpencodeJson = path.join(
+      coordDir,
+      ".xdg-config",
+      "opencode",
+      "opencode.json",
+    );
+    expect(JSON.parse(fs.readFileSync(xdgOpencodeJson, "utf8"))).toEqual({
+      plugins: [],
+      lsp: {},
+      mcp: {},
+    });
+
+    expect(
+      pickPreferredSubscriptionModel("opencode/muse-ember-1.1-free", [
+        { value: "opencode/muse-ember-1.1-free", name: "Free" },
+        { value: "opencode-go/qwen3.8-max", name: "Qwen" },
+        { value: "opencode-go/glm-5.3-flash", name: "GLM Flash" },
+      ]),
+    ).toBe("opencode-go/glm-5.3-flash");
+    expect(
+      pickPreferredSubscriptionModel("opencode-go/qwen3.8-max", [
+        { value: "opencode-go/qwen3.8-max", name: "Qwen" },
+      ]),
+    ).toBeNull();
+
+    const tok1 = gateway.issueToken({ role: "coordinator", projectId });
+    const tok2 = gateway.issueToken({ role: "coordinator", projectId });
+
+    const wait1Promise = gateway.waitForToolsListed(tok1, 500);
+    await fetch(gateway.getHttpMcpUrl(tok1), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/list" }),
+    });
+    expect(await wait1Promise).toBe(true);
+    expect(await gateway.waitForToolsListed(tok2, 60)).toBe(false);
+
+    // Global coordinator OpenCode config denies worktree/todowrite/todoread and uses global_coord_* description
+    const globalCoordDir = path.join(tmpRoot, "coord-global-xdg");
+    writeOpenCodeCoordinatorConfig(globalCoordDir, "gsglobal");
+    const globalOcConfig = JSON.parse(
+      fs.readFileSync(path.join(globalCoordDir, "opencode.json"), "utf8"),
+    ) as {
+      agent: { "gs-coordinator": { description: string; permission: Record<string, string> } };
+    };
+    expect(globalOcConfig.agent["gs-coordinator"].description).toContain("global_coord_*");
+    expect(globalOcConfig.agent["gs-coordinator"].description).toMatch(/no solution/i);
+    expect(globalOcConfig.agent["gs-coordinator"].permission).toMatchObject({
+      worktree: "deny",
+      todowrite: "deny",
+      todoread: "deny",
+      execute: "allow",
+    });
+  });
+
+  it("supports timeoutMs: 0 infinite-duration prompts, activity-resetting idleTimeoutMs, and immediate crash failure", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(TEMP_BASE, "gs-acp-prompt-timeout-"));
+
+    const scriptPath = path.join(tmpDir, "fake-prompt-cli.cjs");
+    fs.writeFileSync(
+      scriptPath,
+      `
+let buf = "";
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + "\\n");
+}
+process.stdin.on("data", (chunk) => {
+  buf += chunk.toString("utf8");
+  for (;;) {
+    const idx = buf.indexOf("\\n");
+    if (idx === -1) break;
+    const line = buf.slice(0, idx).trim();
+    buf = buf.slice(idx + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+    } else if (msg.method === "session/new") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "s-1", configOptions: [] } });
+    } else if (msg.method === "session/prompt") {
+      const text = msg.params?.prompt?.[0]?.text || "";
+      if (text.includes("stream-and-finish")) {
+        let step = 0;
+        const t = setInterval(() => {
+          step += 1;
+          send({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "s-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "p" + step } } }
+          });
+          if (step >= 5) {
+            clearInterval(t);
+            send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+          }
+        }, 70);
+      } else if (text.includes("crash-child")) {
+        setTimeout(() => process.exit(1), 40);
+      } else if (text.includes("go-silent")) {
+        // Never responds and emits nothing
+      }
+    }
+  }
+});
+`,
+    );
+
+    const client = new AcpClient({
+      command: process.execPath,
+      args: [scriptPath],
+      cwd: tmpDir,
+      sandboxPolicy: WORKER_SANDBOX_POLICY,
+    });
+
+    try {
+      await client.initialize();
+      const sess = await client.newSession({ cwd: tmpDir, mcpServers: [] });
+
+      // 1. Worker mode (timeoutMs=0, idleTimeoutMs=0) completes long streaming work without timeout
+      const okRes = await client.prompt(sess.sessionId, "stream-and-finish", {
+        timeoutMs: 0,
+        idleTimeoutMs: 0,
+      });
+      expect(okRes.stopReason).toBe("end_turn");
+      expect(okRes.text).toBe("p1p2p3p4p5");
+
+      // 2. Idle timer resets on every session/update (~350ms total > 200ms idleTimeoutMs!)
+      const resetRes = await client.prompt(sess.sessionId, "stream-and-finish", {
+        timeoutMs: 0,
+        idleTimeoutMs: 200,
+      });
+      expect(resetRes.stopReason).toBe("end_turn");
+
+      // 3. Truly silent coordinator rejects after idleTimeoutMs
+      await expect(
+        client.prompt(sess.sessionId, "go-silent", {
+          timeoutMs: 0,
+          idleTimeoutMs: 120,
+        }),
+      ).rejects.toThrow(/idle/i);
+
+      // 4. Child process crash fails immediately under timeoutMs: 0
+      await expect(
+        client.prompt(sess.sessionId, "crash-child", {
+          timeoutMs: 0,
+          idleTimeoutMs: 0,
+        }),
+      ).rejects.toThrow(/exited|not running/i);
+    } finally {
+      await client.close().catch(() => undefined);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("WorkerActivityTracker tracks live execution phases and emits non-destructive loop warnings after 5 identical failed tool calls", () => {
+    const tracker = new WorkerActivityTracker({ loopThreshold: 5 });
+    tracker.start("tkt-track-1", 1000);
+    expect(tracker.get("tkt-track-1")).toMatchObject({
+      phase: "initializing",
+      currentToolTitle: null,
+      toolCallCount: 0,
+      consecutiveFailureStreak: 0,
+    });
+
+    tracker.onEvent(
+      "tkt-track-1",
+      { type: "agent_thought_chunk", text: "planning" },
+      1100,
+    );
+    expect(tracker.get("tkt-track-1")?.phase).toBe("thinking");
+
+    tracker.onEvent(
+      "tkt-track-1",
+      {
+        type: "tool_call",
+        raw: { update: { sessionUpdate: "tool_call", title: "npx vitest run", status: "in_progress" } },
+      },
+      1200,
+    );
+    expect(tracker.get("tkt-track-1")).toMatchObject({
+      phase: "tool_running",
+      currentToolTitle: "npx vitest run",
+      toolCallCount: 1,
+    });
+
+    tracker.onEvent(
+      "tkt-track-1",
+      { type: "agent_message_chunk", text: "done check" },
+      1300,
+    );
+    expect(tracker.get("tkt-track-1")?.phase).toBe("responding");
+
+    // 4 consecutive failures do not trigger warning; completed resets streak
+    for (let i = 0; i < 4; i++) {
+      const r = tracker.onEvent(
+        "tkt-track-1",
+        {
+          type: "tool_call_update",
+          raw: {
+            update: {
+              sessionUpdate: "tool_call_update",
+              title: "edit src/a.ts",
+              status: "failed",
+              rawOutput: "syntax error",
+            },
+          },
+        },
+        1400 + i,
+      );
+      expect(r.loopDetected).toBeUndefined();
+    }
+    expect(tracker.get("tkt-track-1")?.consecutiveFailureStreak).toBe(4);
+
+    tracker.onEvent(
+      "tkt-track-1",
+      {
+        type: "tool_call_update",
+        raw: { update: { sessionUpdate: "tool_call_update", title: "edit src/a.ts", status: "completed" } },
+      },
+      1500,
+    );
+    expect(tracker.get("tkt-track-1")?.consecutiveFailureStreak).toBe(0);
+
+    // 5 identical failures trigger loopDetected exactly once
+    let warningCount = 0;
+    for (let i = 0; i < 6; i++) {
+      const r = tracker.onEvent(
+        "tkt-track-1",
+        {
+          type: "tool_call_update",
+          raw: {
+            update: {
+              sessionUpdate: "tool_call_update",
+              title: "edit src/stuck.ts",
+              status: "failed",
+              rawOutput: "permission denied line 12",
+            },
+          },
+        },
+        1600 + i,
+      );
+      if (r.loopDetected) warningCount += 1;
+    }
+    expect(warningCount).toBe(1);
+
+    tracker.onWaitingHuman("tkt-track-1", 1700);
+    expect(tracker.get("tkt-track-1")?.phase).toBe("waiting_human");
+
+    tracker.clear("tkt-track-1");
+    expect(tracker.get("tkt-track-1")).toBeNull();
+  });
+
+  it("supports inline replyText in coord_route with boundary enforcement and rotates warm Coordinator after maxWarmCoordinatorTurns", async () => {
+    const replies: string[] = [];
+    const gwWithReply = new SchedulingMcpGateway({
+      engine,
+      mergeQueue,
+      callbacks: {
+        onCoordReply: ({ text }) => {
+          replies.push(text);
+        },
+      },
+    });
+    await gwWithReply.start();
+    try {
+      const coordToken = gwWithReply.issueToken({ role: "coordinator", projectId });
+      const coordUrl = gwWithReply.getHttpMcpUrl(coordToken);
+
+      // 1. Boundary violation inside replyText must fail BEFORE routeBatch creates a ticket
+      const badResp = await fetch(coordUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "coord_route",
+            arguments: {
+              decisions: [
+                {
+                  kind: "accept",
+                  triggerId: "tr-inline-bad",
+                  title: "Should Not Create",
+                  mandate: "Specific design delegated to Worker",
+                },
+              ],
+              replyText: "技术方案：采用 WebSocket 反向代理实现",
+            },
+          },
+        }),
+      });
+      const badJson = (await badResp.json()) as {
+        error?: { message?: string };
+        result?: { isError?: boolean };
+      };
+      expect(Boolean(badJson.error || badJson.result?.isError)).toBe(true);
+      expect(
+        engine.listTickets(projectId).some((t) => t.title === "Should Not Create"),
+      ).toBe(false);
+      expect(replies).toEqual([]);
+
+      // 2. Valid replyText routes ticket and delivers onCoordReply in one round
+      const okResp = await fetch(coordUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "coord_route",
+            arguments: {
+              decisions: [
+                {
+                  kind: "accept",
+                  triggerId: "tr-inline-ok",
+                  title: "Audio Mix Ticket",
+                  mandate: "Adjust audio mix levels; technical design delegated to Worker",
+                },
+              ],
+              replyText: "已派单工单 Audio Mix Ticket 执行，技术方案由 Worker 自主设计。",
+            },
+          },
+        }),
+      });
+      const okJson = (await okResp.json()) as {
+        result: { content: Array<{ text: string }> };
+      };
+      const parsed = JSON.parse(okJson.result.content[0]!.text) as {
+        results: Array<{ accepted: boolean; ticketId: string }>;
+        replied?: boolean;
+      };
+      expect(parsed.replied).toBe(true);
+      expect(parsed.results[0]?.accepted).toBe(true);
+      expect(replies).toEqual([
+        "已派单工单 Audio Mix Ticket 执行，技术方案由 Worker 自主设计。",
+      ]);
+
+      // 3. Warm Coordinator rotation after maxWarmCoordinatorTurns = 2
+      const fakeAgentPath = path.join(tmpRoot, "rotate-acp.cjs");
+      const pidLogFile = path.join(tmpRoot, "rotate-pids.log");
+      writeFakeAcpScript(fakeAgentPath, { httpMcp: true, pidLogFile });
+
+      const registry = new AcpProviderRegistry({ skipDefaultBuiltins: true });
+      registry.registerProvider({
+        id: "opencode2",
+        displayName: "Fake OpenCode ACP",
+        command: process.execPath,
+        args: [fakeAgentPath],
+        coordinatorModeId: "gs-coordinator",
+      });
+
+      const driver = new AcpRuntimeDriver({
+        dataDir: path.join(tmpRoot, "data-rotate"),
+        registry,
+        mcpGateway: gwWithReply,
+        maxWarmCoordinatorTurns: 2,
+      });
+
+      try {
+        expect(driver.hasWarmCoordinator(projectId, "opencode2", null)).toBe(false);
+        await driver.startCoordinatorTurn({
+          projectId,
+          providerId: "opencode2",
+          prompt: "turn 1",
+        });
+        expect(driver.hasWarmCoordinator(projectId, "opencode2", null)).toBe(true);
+        await driver.startCoordinatorTurn({
+          projectId,
+          providerId: "opencode2",
+          prompt: "turn 2",
+        });
+        // Exhausted 2 turns -> ready to rotate on next turn
+        expect(driver.hasWarmCoordinator(projectId, "opencode2", null)).toBe(false);
+        await driver.startCoordinatorTurn({
+          projectId,
+          providerId: "opencode2",
+          prompt: "turn 3",
+        });
+        const pids = fs
+          .readFileSync(pidLogFile, "utf8")
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean);
+        expect(pids.length).toBe(2);
+        expect(pids[0]).not.toBe(pids[1]);
+      } finally {
+        await driver.close();
+      }
+    } finally {
+      await gwWithReply.stop();
+    }
+  });
+
+  it("resumes prior session via session/load with fallback to session/new, and guards AcpClient spawn/pipe errors", async () => {
+    // 1. AcpClient rejects cleanly on non-existent binary (no uncaught EventEmitter error)
+    const missingClient = new AcpClient({
+      command: path.join(tmpRoot, "does-not-exist-binary"),
+      args: [],
+      cwd: tmpRoot,
+      sandboxPolicy: WORKER_SANDBOX_POLICY,
+    });
+    await expect(missingClient.initialize()).rejects.toThrow();
+
+    // 2. session/load hit: preserves sessionId and delivers resumePrompt
+    const loadScript = path.join(tmpRoot, "load-ok.cjs");
+    const methodLogOk = path.join(tmpRoot, "methods-ok.log");
+    writeFakeAcpScript(loadScript, {
+      httpMcp: true,
+      supportLoadSession: true,
+      methodLogFile: methodLogOk,
+    });
+    const regOk = new AcpProviderRegistry({ skipDefaultBuiltins: true });
+    regOk.registerProvider({
+      id: "antigravity",
+      displayName: "Fake Load ACP",
+      command: process.execPath,
+      args: [loadScript],
+      preferredMcpTransport: "http",
+    });
+    const drvOk = new AcpRuntimeDriver({
+      dataDir: path.join(tmpRoot, "data-load-ok"),
+      registry: regOk,
+      mcpGateway: gateway,
+    });
+    try {
+      const h = await drvOk.startSession({
+        projectId,
+        role: "worker",
+        providerId: "antigravity",
+        cwd: tmpRoot,
+        ticketId: "tkt-resume-1",
+        initialPrompt: "FULL_INITIAL_PROMPT",
+        resumeSessionId: "prev-sess-999",
+        resumePrompt: "SHORT_RESUME_PROMPT",
+        sandboxPolicy: WORKER_SANDBOX_POLICY,
+      });
+      expect(h.sessionId).toBe("prev-sess-999");
+      expect(h.text).toContain("SHORT_RESUME_PROMPT");
+      const methods = fs.readFileSync(methodLogOk, "utf8");
+      expect(methods).toContain("session/load");
+      expect(methods).not.toContain("session/new");
+    } finally {
+      await drvOk.close();
+    }
+
+    // 3. session/load failure -> seamless fallback to session/new + initialPrompt
+    const fallbackScript = path.join(tmpRoot, "load-fail.cjs");
+    const methodLogFail = path.join(tmpRoot, "methods-fail.log");
+    writeFakeAcpScript(fallbackScript, {
+      httpMcp: true,
+      supportLoadSession: true,
+      failLoadSession: true,
+      methodLogFile: methodLogFail,
+    });
+    const regFail = new AcpProviderRegistry({ skipDefaultBuiltins: true });
+    regFail.registerProvider({
+      id: "antigravity",
+      displayName: "Fake Fallback ACP",
+      command: process.execPath,
+      args: [fallbackScript],
+      preferredMcpTransport: "http",
+    });
+    const drvFail = new AcpRuntimeDriver({
+      dataDir: path.join(tmpRoot, "data-load-fail"),
+      registry: regFail,
+      mcpGateway: gateway,
+    });
+    try {
+      const h = await drvFail.startSession({
+        projectId,
+        role: "worker",
+        providerId: "antigravity",
+        cwd: tmpRoot,
+        ticketId: "tkt-resume-2",
+        initialPrompt: "FULL_INITIAL_PROMPT",
+        resumeSessionId: "stale-sess-888",
+        resumePrompt: "SHORT_RESUME_PROMPT",
+        sandboxPolicy: WORKER_SANDBOX_POLICY,
+      });
+      expect(h.sessionId).toBe("fake-sess-1");
+      expect(h.text).toContain("FULL_INITIAL_PROMPT");
+      const methods = fs.readFileSync(methodLogFail, "utf8");
+      expect(methods).toContain("session/load");
+      expect(methods).toContain("session/new");
+    } finally {
+      await drvFail.close();
+    }
+  });
+});

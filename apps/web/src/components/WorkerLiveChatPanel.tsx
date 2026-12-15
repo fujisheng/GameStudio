@@ -1,0 +1,1402 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { StudioIcon } from "./icons";
+import { MarkdownContent } from "./MarkdownContent";
+import type {
+  WorkerJobStatus,
+  WorkerLiveActivity,
+  WorkerLogEntry,
+  WorkerStreamEntry,
+} from "../lib/api";
+import {
+  computeWorkerSessionMetrics,
+  describeToolCall,
+  extractThinkingPreview,
+  formatLiveActivityHeadline,
+  groupWorkerStreamBlocks,
+  parsePlanChecklistStats,
+  sliceExpandedProcessEntries,
+  type DescribedToolCall,
+} from "../lib/worker-stream-presenter";
+
+export interface WorkerLiveChatPanelProps {
+  projectId?: string | null;
+  taskTitle: string;
+  roleLabel: string;
+  jobStatus: WorkerJobStatus | string;
+  entries: WorkerStreamEntry[];
+  rawLogs: WorkerLogEntry[];
+  loading: boolean;
+  showRawLogs?: boolean;
+  onToggleRawLogs?: (next: boolean) => void;
+  onRefresh?: () => void;
+  liveActivity: WorkerLiveActivity | null;
+  canSendMessage: boolean;
+  cannotSendReason: string | null;
+  showComposer: boolean;
+  draftText: string;
+  onDraftChange: (value: string) => void;
+  interruptMode?: boolean;
+  onInterruptModeChange?: (next: boolean) => void;
+  sending: boolean;
+  onSend: () => void;
+  fallbackEmptySummary?: string | null;
+  compact?: boolean;
+  embedded?: boolean;
+  hideHeaderContext?: boolean;
+  variant?: "canvas" | "drawer";
+  runtimeMetaLabel?: string | null;
+  elapsedLabel?: string | null;
+  selectedRoundLabel?: string | null;
+  onClearRoundFilter?: () => void;
+  jobErrorBanner?: string | null;
+  onExpandFocused?: () => void;
+  onOpenInCanvas?: () => void;
+  sendShortcut?: "enter" | "mod_enter";
+}
+
+function formatEntryClock(ts?: number | string | null): string {
+  if (!ts) return "";
+  try {
+    const d = typeof ts === "number" ? new Date(ts) : new Date(ts);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return "";
+  }
+}
+
+function formatDeliveryLabel(status?: WorkerStreamEntry["deliveryStatus"]): {
+  label: string;
+  toneClass: string;
+} | null {
+  switch (status) {
+    case "queued":
+      return { label: "排队投递中…", toneClass: "gs-text-muted" };
+    case "delivered":
+      return { label: "已送达 Worker", toneClass: "gs-status-text-success" };
+    case "read":
+      return { label: "Worker 已读取", toneClass: "gs-status-text-success" };
+    case "failed":
+      return { label: "投递失败", toneClass: "gs-status-text-danger" };
+    default:
+      return null;
+  }
+}
+
+function formatProgressSubjectLabel(subject: string): string {
+  switch (subject) {
+    case "plan":
+      return "执行计划";
+    case "question":
+      return "请求确认";
+    case "ready":
+    case "report":
+      return "阶段总结";
+    case "failed":
+    case "blocked":
+      return "执行受阻";
+    default:
+      return "进度汇报";
+  }
+}
+
+function normalizeFallbackEntries(
+  entries: WorkerStreamEntry[],
+  rawLogs: WorkerLogEntry[],
+): WorkerStreamEntry[] {
+  if (entries.length > 0) {
+    return entries;
+  }
+  return rawLogs.map((log, idx) => {
+    const roleRaw = (log.role ?? "").trim().toLowerCase();
+    const role: WorkerStreamEntry["role"] =
+      roleRaw === "user"
+        ? "user"
+        : roleRaw === "system"
+          ? "system"
+          : "assistant";
+    const subject = log.subject ?? "message";
+    const kind: WorkerStreamEntry["kind"] =
+      role === "user"
+        ? "user_prompt"
+        : role === "system"
+          ? "system_event"
+          : roleRaw === "reasoning" || subject === "thought"
+            ? "thinking"
+            : subject === "tool_call" || subject === "tool_call_update"
+              ? "tool_call"
+              : subject === "progress" ||
+                  subject === "report" ||
+                  subject === "question" ||
+                  subject === "plan"
+                ? "progress_report"
+                : "assistant_message";
+    const ts =
+      typeof log.createdAt === "number"
+        ? log.createdAt
+        : log.createdAt
+          ? Date.parse(log.createdAt) || Date.now()
+          : Date.now();
+    return {
+      id: log.id ?? `fallback-${idx}`,
+      ticketId: "",
+      assignmentId: null,
+      seq: idx + 1,
+      role,
+      kind,
+      subject,
+      body: log.body,
+      streaming: false,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+  });
+}
+
+function BorderlessToolRow({
+  entry,
+  desc,
+  expanded,
+  onToggle,
+  copiedId,
+  onCopyOutput,
+  isCanvas,
+  emphasizeMode = "normal",
+}: {
+  entry: WorkerStreamEntry;
+  desc: DescribedToolCall;
+  expanded: boolean;
+  onToggle: () => void;
+  copiedId: string | null;
+  onCopyOutput: (id: string, text: string) => void;
+  isCanvas: boolean;
+  emphasizeMode?: "normal" | "live" | "failed";
+}) {
+  const hasOutput = Boolean(desc.cleanedOutput);
+  const statusTone =
+    desc.status === "running"
+      ? "gs-status-text-info"
+      : desc.status === "failed"
+        ? "gs-status-text-danger"
+        : "gs-text-muted";
+
+  const accentClass =
+    emphasizeMode === "failed" || desc.status === "failed"
+      ? "border-l-2 border-[var(--gs-danger)] bg-[var(--gs-danger-soft)]/50 pl-2.5 pr-2 py-1 rounded-r-md"
+      : emphasizeMode === "live" || desc.status === "running"
+        ? "border-l-2 border-[var(--gs-info)] pl-2.5 pr-1 py-0.5"
+        : "px-1.5 -mx-1.5 py-0.5 rounded-md hover:bg-[var(--gs-surface-subtle)]/70";
+
+  return (
+    <div
+      data-testid={
+        entry.toolCallId
+          ? `worker-tool-call-${entry.toolCallId}`
+          : `worker-tool-call-${entry.id}`
+      }
+      className={`transition ${accentClass} ${
+        isCanvas ? "text-[12px]" : "text-[11px]"
+      }`}
+    >
+      <button
+        type="button"
+        disabled={!hasOutput}
+        onClick={() => hasOutput && onToggle()}
+        className="flex w-full items-center justify-between gap-2 text-left disabled:cursor-default"
+      >
+        <span className="inline-flex items-center gap-2 min-w-0">
+          {desc.status === "running" ? (
+            <StudioIcon name="loader" size="xs" spin className="shrink-0" />
+          ) : desc.status === "failed" ? (
+            <StudioIcon
+              name="alert-triangle"
+              size="xs"
+              tone="danger"
+              className="shrink-0"
+            />
+          ) : (
+            <StudioIcon
+              name={desc.icon}
+              size="xs"
+              tone="muted"
+              className="shrink-0"
+            />
+          )}
+          <span
+            className={`shrink-0 font-medium ${
+              desc.status === "failed"
+                ? "gs-status-text-danger"
+                : "gs-text-muted"
+            }`}
+          >
+            {desc.verb}
+          </span>
+          <span
+            title={desc.fullTarget}
+            className="font-mono text-[var(--gs-code-text)] truncate"
+          >
+            {desc.target}
+          </span>
+        </span>
+
+        <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] tabular-nums">
+          {desc.durationLabel && (
+            <span className="gs-text-muted font-mono">{desc.durationLabel}</span>
+          )}
+          {(desc.status === "running" || desc.status === "failed") && (
+            <span className={statusTone}>
+              {desc.status === "running" ? "运行中" : "失败"}
+            </span>
+          )}
+          {hasOutput && (
+            <span
+              className="gs-chevron inline-flex shrink-0"
+              data-open={expanded ? "true" : "false"}
+            >
+              <StudioIcon name="chevron-right" size="xs" tone="muted" />
+            </span>
+          )}
+        </span>
+      </button>
+
+      {expanded && desc.cleanedOutput && (
+        <div className="gs-stream-reveal mt-1.5 space-y-1 pl-5">
+          <div className="flex items-center justify-between text-[10px] gs-text-muted">
+            <span>输出摘要</span>
+            <button
+              type="button"
+              onClick={() => onCopyOutput(entry.id, desc.cleanedOutput!)}
+              className="inline-flex items-center gap-1 hover:text-[var(--gs-text)] transition"
+            >
+              <StudioIcon
+                name={copiedId === entry.id ? "check" : "copy"}
+                size="xs"
+              />
+              <span>{copiedId === entry.id ? "已复制" : "复制"}</span>
+            </button>
+          </div>
+          <pre className="max-h-56 overflow-auto rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface)] p-2.5 font-mono text-[11px] leading-[1.55] text-[var(--gs-text-secondary)] whitespace-pre-wrap break-all">
+            {desc.cleanedOutput}
+          </pre>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BorderlessThinkingRow({
+  entry,
+  expanded,
+  onToggle,
+  isCanvas,
+}: {
+  entry: WorkerStreamEntry;
+  expanded: boolean;
+  onToggle: () => void;
+  isCanvas: boolean;
+}) {
+  const preview = extractThinkingPreview(entry.body, entry.streaming);
+  return (
+    <div
+      data-testid={`worker-thinking-${entry.id}`}
+      className="px-1.5 -mx-1.5 py-0.5 rounded-md hover:bg-[var(--gs-surface-subtle)]/70 transition"
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        className={`flex w-full items-center justify-between gap-2 text-left gs-text-muted hover:text-[var(--gs-text-secondary)] transition ${
+          isCanvas ? "text-[11.5px]" : "text-[11px]"
+        }`}
+      >
+        <span className="inline-flex items-center gap-2 min-w-0">
+          {entry.streaming ? (
+            <StudioIcon name="loader" size="xs" spin className="shrink-0" />
+          ) : (
+            <StudioIcon
+              name="sparkles"
+              size="xs"
+              tone="muted"
+              className="shrink-0 opacity-75"
+            />
+          )}
+          <span className="font-medium shrink-0">
+            {entry.streaming ? "思考中" : "思考"}
+          </span>
+          <span className="truncate opacity-85">· {preview}</span>
+        </span>
+        <span
+          className="gs-chevron inline-flex shrink-0"
+          data-open={expanded ? "true" : "false"}
+        >
+          <StudioIcon name="chevron-right" size="xs" />
+        </span>
+      </button>
+      {expanded && (
+        <div className="gs-stream-reveal mt-1.5 pl-5 text-[12px] leading-[1.65] gs-text-muted whitespace-pre-wrap break-words">
+          {entry.body}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function WorkerLiveChatPanel({
+  projectId = null,
+  taskTitle,
+  roleLabel,
+  jobStatus,
+  entries,
+  rawLogs,
+  loading,
+  liveActivity,
+  canSendMessage,
+  cannotSendReason,
+  showComposer,
+  draftText,
+  onDraftChange,
+  sending,
+  onSend,
+  fallbackEmptySummary,
+  compact = false,
+  embedded = false,
+  hideHeaderContext = false,
+  variant = "drawer",
+  runtimeMetaLabel = null,
+  elapsedLabel = null,
+  selectedRoundLabel = null,
+  onClearRoundFilter,
+  jobErrorBanner = null,
+  onExpandFocused,
+  onOpenInCanvas,
+  sendShortcut = "enter",
+}: WorkerLiveChatPanelProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
+  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [expandedEarlier, setExpandedEarlier] = useState<
+    Record<string, boolean>
+  >({});
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [composing, setComposing] = useState(false);
+  const [justSentPulse, setJustSentPulse] = useState(false);
+  const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (sendPulseTimerRef.current !== null) {
+        clearTimeout(sendPulseTimerRef.current);
+      }
+    };
+  }, []);
+
+  const isCanvas = variant === "canvas";
+
+  const displayEntries = useMemo(
+    () => normalizeFallbackEntries(entries, rawLogs),
+    [entries, rawLogs],
+  );
+
+  const blocks = useMemo(
+    () => groupWorkerStreamBlocks(displayEntries),
+    [displayEntries],
+  );
+
+  const metrics = useMemo(
+    () => computeWorkerSessionMetrics(displayEntries, liveActivity),
+    [displayEntries, liveActivity],
+  );
+
+  const isRunning =
+    jobStatus === "running" ||
+    jobStatus === "starting" ||
+    jobStatus === "queued" ||
+    jobStatus === "ready_to_merge" ||
+    jobStatus === "merging";
+
+  const isMergingDisplay =
+    jobStatus === "merging" ||
+    jobStatus === "ready_to_merge" ||
+    Boolean(
+      liveActivity?.currentToolTitle &&
+        (liveActivity.currentToolTitle.startsWith("合并") ||
+          liveActivity.currentToolTitle.startsWith("L1 ")),
+    );
+
+  const liveHeadline = formatLiveActivityHeadline(liveActivity);
+
+  const scrollToBottom = (behavior: ScrollBehavior = "auto") => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (behavior === "smooth" && typeof el.scrollTo === "function") {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    } else {
+      el.scrollTop = el.scrollHeight;
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          if (stickToBottomRef.current && scrollRef.current) {
+            scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+          }
+        });
+      }
+    }
+    stickToBottomRef.current = true;
+    setHasUnreadBelow(false);
+  };
+
+  const triggerSend = () => {
+    stickToBottomRef.current = true;
+    setHasUnreadBelow(false);
+    scrollToBottom("auto");
+    setJustSentPulse(true);
+    if (sendPulseTimerRef.current !== null) {
+      clearTimeout(sendPulseTimerRef.current);
+    }
+    sendPulseTimerRef.current = setTimeout(() => {
+      setJustSentPulse(false);
+    }, 280);
+    onSend();
+  };
+
+  const lastEntryFingerprint = useMemo(() => {
+    const last = displayEntries[displayEntries.length - 1];
+    if (!last) return `empty:${liveHeadline ?? ""}`;
+    return `${displayEntries.length}:${blocks.length}:${last.id}:${last.body.length}:${last.updatedAt}:${last.toolStatus ?? ""}:${last.deliveryStatus ?? ""}:${liveHeadline ?? ""}`;
+  }, [blocks.length, displayEntries, liveHeadline]);
+
+  useEffect(() => {
+    if (stickToBottomRef.current) {
+      scrollToBottom("auto");
+    } else if (displayEntries.length > 0) {
+      setHasUnreadBelow(true);
+    }
+  }, [lastEntryFingerprint, sending]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 48;
+    stickToBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setHasUnreadBelow(false);
+    }
+  };
+
+  const toggleExpanded = (id: string) => {
+    setExpandedItems((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleCopyOutput = (id: string, text: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(text).catch(() => undefined);
+    }
+    setCopiedId(id);
+    setTimeout(() => {
+      setCopiedId((cur) => (cur === id ? null : cur));
+    }, 1500);
+  };
+
+  const streamHeightClass = compact
+    ? embedded
+      ? "max-h-[300px] min-h-[140px]"
+      : "max-h-[260px] min-h-[150px]"
+    : "flex-1 min-h-0";
+
+  const innerColumnClass = isCanvas
+    ? "mx-auto w-full max-w-[760px] space-y-4"
+    : "space-y-3";
+
+  const lastBlock = blocks[blocks.length - 1];
+  const lastBlockAlreadyLive = Boolean(
+    lastBlock &&
+      ((lastBlock.type === "assistant_message" && lastBlock.entry.streaming) ||
+        (lastBlock.type === "process_run" && lastBlock.summary.isLive)),
+  );
+
+  const metaItems: Array<{ key: string; node: ReactNode }> = [];
+  if (runtimeMetaLabel) {
+    metaItems.push({
+      key: "runtime",
+      node: (
+        <span
+          title={runtimeMetaLabel}
+          className="font-mono truncate max-w-[200px] sm:max-w-[240px]"
+        >
+          {runtimeMetaLabel}
+        </span>
+      ),
+    });
+  }
+  if (elapsedLabel) {
+    metaItems.push({
+      key: "elapsed",
+      node: <span className="whitespace-nowrap">已用 {elapsedLabel}</span>,
+    });
+  }
+  if (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0) {
+    metaItems.push({
+      key: "tools",
+      node: (
+        <span className="whitespace-nowrap">
+          {metrics.totalToolCalls > 0
+            ? `${metrics.totalToolCalls} 步工具`
+            : `${metrics.totalThoughts} 段思考`}
+        </span>
+      ),
+    });
+  }
+  if (metrics.planProgress) {
+    metaItems.push({
+      key: "plan",
+      node: (
+        <span className="whitespace-nowrap">
+          进度 {metrics.planProgress.done}/{metrics.planProgress.total}
+        </span>
+      ),
+    });
+  }
+  if (metrics.failedToolCalls > 0) {
+    metaItems.push({
+      key: "failed",
+      node: (
+        <span className="gs-status-text-danger font-medium whitespace-nowrap">
+          {metrics.failedToolCalls} 项失败
+        </span>
+      ),
+    });
+  }
+  if (selectedRoundLabel) {
+    metaItems.push({
+      key: "round",
+      node: (
+        <button
+          type="button"
+          onClick={onClearRoundFilter}
+          title="点击清除轮次过滤，查看全部轮次"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0 text-[10.5px] font-medium text-[var(--gs-text-secondary)] bg-[var(--gs-surface-subtle)] hover:bg-[var(--gs-surface-hover)] transition whitespace-nowrap"
+        >
+          <span>仅看 {selectedRoundLabel}</span>
+          <StudioIcon name="close" size="xs" />
+        </button>
+      ),
+    });
+  }
+
+  const sessionMetaNode =
+    metaItems.length > 0 ? (
+      <div
+        data-testid="worker-session-meta-footer"
+        className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-[1.45] gs-text-muted tabular-nums min-w-0"
+      >
+        {metaItems.map((item, idx) => (
+          <span
+            key={item.key}
+            className="inline-flex items-center gap-1.5 min-w-0"
+          >
+            {idx > 0 && (
+              <span aria-hidden="true" className="opacity-45 shrink-0">
+                ·
+              </span>
+            )}
+            {item.node}
+          </span>
+        ))}
+      </div>
+    ) : null;
+
+  return (
+    <div
+      data-testid="worker-live-chat-panel"
+      data-panel-variant={variant}
+      className={
+        isCanvas
+          ? "flex flex-1 min-h-0 flex-col bg-[var(--gs-bg)]"
+          : embedded
+            ? `overflow-hidden rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-bg)] flex flex-col ${
+                compact ? "" : "flex-1 min-h-0"
+              }`
+            : `gs-card overflow-hidden rounded-2xl border flex flex-col ${
+                compact ? "" : "flex-1 min-h-0"
+              }`
+      }
+    >
+      {/* 画布模式保持顶部纯净（元信息收敛至底部左下角）；抽屉模式仅保留紧凑标题与展开导航 */}
+      {!isCanvas && (
+        <div className="flex flex-wrap items-center justify-between gap-2 gap-y-1.5 min-w-0 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-3.5 py-2 text-[11px]">
+          <div className="flex items-center gap-2 min-w-[116px] max-w-full flex-1">
+            <StudioIcon
+              name="message"
+              size="sm"
+              tone="secondary"
+              className="shrink-0"
+            />
+            <span
+              title={
+                hideHeaderContext
+                  ? "Worker 实时输出"
+                  : `Worker 实时输出 (${taskTitle})`
+              }
+              className="truncate font-semibold text-[var(--gs-text)]"
+            >
+              {hideHeaderContext
+                ? "Worker 实时输出"
+                : `Worker 实时输出 (${taskTitle})`}
+            </span>
+            {!hideHeaderContext && liveActivity && isRunning && liveHeadline && (
+              <span
+                data-testid="worker-chat-live-phase"
+                className="hidden sm:inline-flex overflow-hidden items-center gap-1 rounded-full bg-[var(--gs-success-soft)] border border-[var(--gs-success-border)] px-2 py-0 text-[10px] font-medium gs-status-text-success shrink-0 max-w-[160px]"
+              >
+                <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe shrink-0" />
+                <span className="min-w-0 truncate">{liveHeadline}</span>
+              </span>
+            )}
+          </div>
+
+          {(compact && onExpandFocused) || onOpenInCanvas ? (
+            <div className="flex items-center gap-2.5 shrink-0 gs-text-muted">
+              {compact && onExpandFocused && (
+                <button
+                  type="button"
+                  data-testid="worker-chat-expand-focused"
+                  onClick={onExpandFocused}
+                  className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] transition"
+                >
+                  聚焦对话
+                </button>
+              )}
+              {onOpenInCanvas && (
+                <button
+                  type="button"
+                  data-testid="worker-chat-open-canvas"
+                  onClick={onOpenInCanvas}
+                  title="在宽阔主画布中查看实时会话与步骤详情"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] transition"
+                >
+                  <StudioIcon name="maximize" size="xs" />
+                  <span>主画布展开</span>
+                </button>
+              )}
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      {/* 主对话流 */}
+      <div className={`relative flex flex-col ${compact ? "" : "flex-1 min-h-0"}`}>
+        <div
+          ref={scrollRef}
+            onScroll={handleScroll}
+            data-testid="worker-chat-stream"
+            className={`bg-[var(--gs-bg)] gs-selectable ${streamHeightClass} overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane ${
+              isCanvas ? "px-3.5 sm:px-8 py-4 sm:py-6" : "px-3.5 py-3"
+            }`}
+          >
+            <div className={innerColumnClass}>
+              {loading && displayEntries.length === 0 ? (
+                <div className="flex items-center justify-center gap-2 py-10 text-xs gs-text-muted">
+                  <StudioIcon name="loader" size="xs" spin />
+                  <span>同步 Worker 实时会话流中…</span>
+                </div>
+              ) : displayEntries.length === 0 ? (
+                <div className="py-8 text-center space-y-1.5">
+                  <div className="text-xs font-medium text-[var(--gs-text-secondary)]">
+                    {isMergingDisplay
+                      ? "Worker 已完成开发，正在自动合入主干并执行门禁校验…"
+                      : isRunning
+                        ? "Worker 已就绪，正在等待首条输出…"
+                        : "暂无实时对话记录"}
+                  </div>
+                  {fallbackEmptySummary && (
+                    <p className="text-[11.5px] gs-text-muted leading-relaxed max-w-[520px] mx-auto">
+                      {fallbackEmptySummary}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                blocks.map((block) => {
+                  // 1) Initial task mandate (quiet inline editorial disclosure)
+                  if (block.type === "origin_prompt") {
+                    const entry = block.entry;
+                    const expanded = Boolean(expandedItems[entry.id]);
+                    const firstLine = extractThinkingPreview(entry.body, false);
+                    return (
+                      <div
+                        key={entry.id}
+                        data-testid="worker-origin-prompt"
+                        className="space-y-1.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleExpanded(entry.id)}
+                          aria-expanded={expanded}
+                          className="gs-process-toggle gs-worker-disclosure group inline-flex max-w-full items-center gap-1.5 px-1.5 py-0.5 -mx-1.5 text-left text-[12px]"
+                        >
+                          <span className="truncate">
+                            任务目标 · {firstLine}
+                          </span>
+                          <span
+                            className="gs-chevron inline-flex shrink-0 opacity-75"
+                            data-open={expanded ? "true" : "false"}
+                          >
+                            <StudioIcon name="chevron-right" size="xs" />
+                          </span>
+                        </button>
+                        {expanded && (
+                          <div className="gs-stream-reveal pl-3 border-l border-[var(--gs-hairline)] text-[12.5px] leading-[1.65] text-[var(--gs-text-secondary)] whitespace-pre-wrap break-words">
+                            {entry.body}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+
+                  // 2) Direct producer message bubble (right-aligned)
+                  if (block.type === "user_message") {
+                    const entry = block.entry;
+                    const delivery = formatDeliveryLabel(entry.deliveryStatus);
+                    return (
+                      <div
+                        key={entry.id}
+                        data-testid={`worker-user-msg-${entry.id}`}
+                        className="flex flex-col items-end gap-1"
+                      >
+                        <div
+                          className={`gs-user-bubble rounded-[16px] rounded-br-[4px] whitespace-pre-wrap break-words ${
+                            isCanvas
+                              ? "gs-chat-prose max-w-[86%] sm:max-w-[76%] px-4 py-2.5"
+                              : "gs-chat-prose-compact max-w-[88%] px-3.5 py-2"
+                          }`}
+                        >
+                          {entry.body}
+                        </div>
+                        <div className="flex items-center gap-1.5 px-1 text-[10px] tabular-nums">
+                          {delivery && (
+                            <span
+                              data-testid={`worker-msg-delivery-${entry.id}`}
+                              className={delivery.toneClass}
+                            >
+                              {delivery.label}
+                            </span>
+                          )}
+                          {formatEntryClock(entry.createdAt) && (
+                            <span className="gs-text-muted">
+                              {formatEntryClock(entry.createdAt)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  // 3) Orca-style collapsible borderless process_run (merged thinking + tool calls)
+                  if (block.type === "process_run") {
+                    const expanded = Boolean(expandedItems[block.id]);
+
+                    if (block.presentation === "single_tool") {
+                      const entry = block.entries[0]!;
+                      return (
+                        <div
+                          key={block.id}
+                          data-testid={`worker-process-run-${block.id}`}
+                          data-process-presentation={block.presentation}
+                          data-expanded={expanded ? "true" : "false"}
+                        >
+                          <BorderlessToolRow
+                            entry={entry}
+                            desc={describeToolCall(entry)}
+                            expanded={Boolean(expandedItems[entry.id])}
+                            onToggle={() => toggleExpanded(entry.id)}
+                            copiedId={copiedId}
+                            onCopyOutput={handleCopyOutput}
+                            isCanvas={isCanvas}
+                          />
+                        </div>
+                      );
+                    }
+
+                    if (block.presentation === "single_thinking") {
+                      const entry = block.entries[0]!;
+                      return (
+                        <div
+                          key={block.id}
+                          data-testid={`worker-process-run-${block.id}`}
+                          data-process-presentation={block.presentation}
+                          data-expanded={expanded ? "true" : "false"}
+                        >
+                          <BorderlessThinkingRow
+                            entry={entry}
+                            expanded={Boolean(expandedItems[entry.id])}
+                            onToggle={() => toggleExpanded(entry.id)}
+                            isCanvas={isCanvas}
+                          />
+                        </div>
+                      );
+                    }
+
+                    if (block.presentation === "live_only") {
+                      return (
+                        <div
+                          key={block.id}
+                          data-testid={`worker-process-run-${block.id}`}
+                          data-process-presentation={block.presentation}
+                          data-expanded="false"
+                          className="space-y-1.5"
+                        >
+                          {block.failedEntries.map((entry) => (
+                            <BorderlessToolRow
+                              key={entry.id}
+                              entry={entry}
+                              desc={describeToolCall(entry)}
+                              expanded={Boolean(expandedItems[entry.id])}
+                              onToggle={() => toggleExpanded(entry.id)}
+                              copiedId={copiedId}
+                              onCopyOutput={handleCopyOutput}
+                              isCanvas={isCanvas}
+                              emphasizeMode="failed"
+                            />
+                          ))}
+                          {block.runningEntries.map((entry) => (
+                            <BorderlessToolRow
+                              key={entry.id}
+                              entry={entry}
+                              desc={describeToolCall(entry)}
+                              expanded={Boolean(expandedItems[entry.id])}
+                              onToggle={() => toggleExpanded(entry.id)}
+                              copiedId={copiedId}
+                              onCopyOutput={handleCopyOutput}
+                              isCanvas={isCanvas}
+                              emphasizeMode="live"
+                            />
+                          ))}
+                          {block.liveThinkingEntry && (
+                            <BorderlessThinkingRow
+                              entry={block.liveThinkingEntry}
+                              expanded={Boolean(
+                                expandedItems[block.liveThinkingEntry.id],
+                              )}
+                              onToggle={() =>
+                                toggleExpanded(block.liveThinkingEntry!.id)
+                              }
+                              isCanvas={isCanvas}
+                            />
+                          )}
+                        </div>
+                      );
+                    }
+
+                    const visibleFailedCollapsed =
+                      block.failedEntries.slice(-2);
+                    const hiddenFailedCount =
+                      block.failedEntries.length -
+                      visibleFailedCollapsed.length;
+
+                    const { visibleEntries, hiddenEarlierCount } = expanded
+                      ? sliceExpandedProcessEntries(
+                          block.entries,
+                          Boolean(expandedEarlier[block.id]),
+                        )
+                      : { visibleEntries: [], hiddenEarlierCount: 0 };
+
+                    return (
+                      <div
+                        key={block.id}
+                        data-testid={`worker-process-run-${block.id}`}
+                        data-process-presentation={block.presentation}
+                        data-expanded={expanded ? "true" : "false"}
+                        className="space-y-1.5"
+                      >
+                        <button
+                          type="button"
+                          data-testid={`worker-process-toggle-${block.id}`}
+                          aria-expanded={expanded}
+                          title={block.summary.detailLine || block.summary.headline}
+                          onClick={() => toggleExpanded(block.id)}
+                          className="gs-process-toggle gs-worker-disclosure group inline-flex max-w-full items-center gap-1.5 px-1.5 py-0.5 -mx-1.5 text-left text-[12.5px]"
+                        >
+                          {block.summary.hasIssues ? (
+                            <StudioIcon
+                              name="alert-triangle"
+                              size="xs"
+                              tone="danger"
+                              className="shrink-0"
+                            />
+                          ) : block.summary.isLive && !expanded ? (
+                            <StudioIcon
+                              name="loader"
+                              size="xs"
+                              spin
+                              className="shrink-0 gs-text-muted"
+                            />
+                          ) : null}
+                          <span className="truncate">
+                            {block.summary.headline}
+                          </span>
+                          {block.summary.durationLabel && (
+                            <span className="shrink-0 font-mono text-[11.5px] opacity-80 tabular-nums">
+                              · {block.summary.durationLabel}
+                            </span>
+                          )}
+                          {(expanded || block.summary.hasIssues) &&
+                            block.summary.detailLine && (
+                              <span className="truncate text-[11.5px] opacity-80">
+                                · {block.summary.detailLine}
+                              </span>
+                            )}
+                          <span
+                            className="gs-chevron inline-flex shrink-0 opacity-75"
+                            data-open={expanded ? "true" : "false"}
+                          >
+                            <StudioIcon name="chevron-right" size="xs" />
+                          </span>
+                        </button>
+
+                        {expanded ? (
+                          <div className="gs-timeline-rail gs-stream-reveal space-y-1 py-0.5">
+                            {hiddenEarlierCount > 0 && (
+                              <button
+                                type="button"
+                                data-testid={`worker-process-show-earlier-${block.id}`}
+                                onClick={() =>
+                                  setExpandedEarlier((prev) => ({
+                                    ...prev,
+                                    [block.id]: true,
+                                  }))
+                                }
+                                className="gs-process-toggle inline-flex items-center gap-1.5 px-2 py-1 -mx-2 text-[11.5px] font-medium gs-text-muted hover:text-[var(--gs-text)]"
+                              >
+                                <StudioIcon name="arrow-up" size="xs" />
+                                <span>展开更早的 {hiddenEarlierCount} 步</span>
+                              </button>
+                            )}
+                            {visibleEntries.map((entry) =>
+                              entry.kind === "thinking" ? (
+                                <BorderlessThinkingRow
+                                  key={entry.id}
+                                  entry={entry}
+                                  expanded={Boolean(expandedItems[entry.id])}
+                                  onToggle={() => toggleExpanded(entry.id)}
+                                  isCanvas={isCanvas}
+                                />
+                              ) : (
+                                <BorderlessToolRow
+                                  key={entry.id}
+                                  entry={entry}
+                                  desc={describeToolCall(entry)}
+                                  expanded={Boolean(expandedItems[entry.id])}
+                                  onToggle={() => toggleExpanded(entry.id)}
+                                  copiedId={copiedId}
+                                  onCopyOutput={handleCopyOutput}
+                                  isCanvas={isCanvas}
+                                />
+                              ),
+                            )}
+                          </div>
+                        ) : (
+                          (visibleFailedCollapsed.length > 0 ||
+                            block.runningEntries.length > 0 ||
+                            block.liveThinkingEntry) && (
+                            <div className="ml-[7px] pl-3.5 space-y-1.5 py-0.5">
+                              {hiddenFailedCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpanded(block.id)}
+                                  className="text-[11px] font-medium gs-status-text-danger hover:underline"
+                                >
+                                  还有 {hiddenFailedCount} 项较早失败，点击展开查看
+                                </button>
+                              )}
+                              {visibleFailedCollapsed.map((entry) => (
+                                <BorderlessToolRow
+                                  key={entry.id}
+                                  entry={entry}
+                                  desc={describeToolCall(entry)}
+                                  expanded={Boolean(expandedItems[entry.id])}
+                                  onToggle={() => toggleExpanded(entry.id)}
+                                  copiedId={copiedId}
+                                  onCopyOutput={handleCopyOutput}
+                                  isCanvas={isCanvas}
+                                  emphasizeMode="failed"
+                                />
+                              ))}
+                              {block.runningEntries.map((entry) => (
+                                <BorderlessToolRow
+                                  key={entry.id}
+                                  entry={entry}
+                                  desc={describeToolCall(entry)}
+                                  expanded={Boolean(expandedItems[entry.id])}
+                                  onToggle={() => toggleExpanded(entry.id)}
+                                  copiedId={copiedId}
+                                  onCopyOutput={handleCopyOutput}
+                                  isCanvas={isCanvas}
+                                  emphasizeMode="live"
+                                />
+                              ))}
+                              {block.liveThinkingEntry && (
+                                <BorderlessThinkingRow
+                                  entry={block.liveThinkingEntry}
+                                  expanded={Boolean(
+                                    expandedItems[block.liveThinkingEntry.id],
+                                  )}
+                                  onToggle={() =>
+                                    toggleExpanded(block.liveThinkingEntry!.id)
+                                  }
+                                  isCanvas={isCanvas}
+                                />
+                              )}
+                            </div>
+                          )
+                        )}
+                      </div>
+                    );
+                  }
+
+                  // 4) Progress / Plan / Attention / Failure reports
+                  if (block.type === "progress_report") {
+                    const entry = block.entry;
+                    const planStats =
+                      entry.subject === "plan"
+                        ? parsePlanChecklistStats(entry.body)
+                        : null;
+                    const isDangerReport =
+                      entry.subject === "failed" || entry.subject === "blocked";
+                    const isWarningReport = entry.subject === "question";
+                    const containerClass = isDangerReport
+                      ? "gs-callout gs-callout-danger rounded-xl px-4 py-3 space-y-1.5"
+                      : isWarningReport
+                        ? "gs-callout gs-callout-warning rounded-xl px-4 py-3 space-y-1.5"
+                        : "border-l-2 border-[var(--gs-border-strong)] pl-3.5 py-0.5 space-y-1.5";
+
+                    return (
+                      <div
+                        key={entry.id}
+                        data-testid={`worker-progress-${entry.id}`}
+                        className={containerClass}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text-secondary)]">
+                            <StudioIcon
+                              name={
+                                isDangerReport
+                                  ? "alert-triangle"
+                                  : isWarningReport
+                                    ? "alert-circle"
+                                    : entry.subject === "plan"
+                                      ? "check-circle"
+                                      : "layers"
+                              }
+                              size="xs"
+                              tone={
+                                isDangerReport
+                                  ? "danger"
+                                  : isWarningReport
+                                    ? "warning"
+                                    : "muted"
+                              }
+                            />
+                            <span>{formatProgressSubjectLabel(entry.subject)}</span>
+                            {planStats && (
+                              <span className="text-[11px] font-mono tabular-nums gs-text-muted font-normal">
+                                {planStats.done}/{planStats.total}
+                              </span>
+                            )}
+                          </span>
+                          {formatEntryClock(entry.createdAt) && (
+                            <span className="gs-text-muted tabular-nums text-[10.5px]">
+                              {formatEntryClock(entry.createdAt)}
+                            </span>
+                          )}
+                        </div>
+                        <MarkdownContent
+                          content={entry.body}
+                          context={{ surface: "chat", projectId }}
+                          className="gs-chat-prose-compact"
+                        />
+                      </div>
+                    );
+                  }
+
+                  // 5) System lifecycle & cross-CLI collaboration milestone lines (borderless)
+                  if (block.type === "system_event") {
+                    const entry = block.entry;
+                    const collabMeta: Record<
+                      string,
+                      {
+                        icon:
+                          | "git-branch"
+                          | "users"
+                          | "shield-check"
+                          | "arrow-right";
+                        label: string;
+                      }
+                    > = {
+                      handoff: { icon: "git-branch", label: "跨 CLI 接力" },
+                      consult: { icon: "users", label: "只读会诊" },
+                      review: { icon: "shield-check", label: "异构盲审" },
+                      delegate: { icon: "arrow-right", label: "专业接棒" },
+                    };
+                    const matchedCollab = entry.subject
+                      ? collabMeta[entry.subject]
+                      : undefined;
+                    if (matchedCollab && entry.subject) {
+                      return (
+                        <div
+                          key={entry.id}
+                          data-testid={`worker-${entry.subject}-event-${entry.id}`}
+                          className="border-y border-[var(--gs-hairline)] py-2 text-[11.5px] flex items-center justify-between gap-2"
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0 text-[var(--gs-text-secondary)]">
+                            <StudioIcon
+                              name={matchedCollab.icon}
+                              size="xs"
+                              tone="muted"
+                              className="shrink-0"
+                            />
+                            <span
+                              title={matchedCollab.label}
+                              className="font-semibold shrink-0"
+                            >
+                              {matchedCollab.label}
+                            </span>
+                            <span className="truncate gs-text-muted">
+                              {entry.body}
+                            </span>
+                          </span>
+                          {formatEntryClock(entry.createdAt) && (
+                            <span className="text-[10.5px] gs-text-muted tabular-nums shrink-0">
+                              {formatEntryClock(entry.createdAt)}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    }
+                    return (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-center gap-2 py-0.5 text-[10.5px] gs-text-muted"
+                      >
+                        <span className="h-px flex-1 bg-[var(--gs-hairline)]" />
+                        <span className="truncate max-w-[85%]">{entry.body}</span>
+                        <span className="h-px flex-1 bg-[var(--gs-hairline)]" />
+                      </div>
+                    );
+                  }
+
+                  // 6) Assistant / Worker Markdown prose (clean borderless editorial flow matching reference)
+                  const entry = block.entry;
+                  const entryClock = formatEntryClock(entry.createdAt);
+                  return (
+                    <div
+                      key={entry.id}
+                      data-testid={`worker-assistant-msg-${entry.id}`}
+                      title={
+                        entryClock
+                          ? `${roleLabel} Worker · ${entryClock}`
+                          : undefined
+                      }
+                      className="space-y-1.5"
+                    >
+                      {entry.streaming && (
+                        <div className="flex items-center gap-2 text-[11.5px] gs-text-muted">
+                          <span className="inline-flex items-center gap-1 gs-status-text-success">
+                            <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
+                            <span>实时输出中</span>
+                          </span>
+                        </div>
+                      )}
+                      <div>
+                        <MarkdownContent
+                          content={entry.body}
+                          context={{ surface: "chat", projectId }}
+                          className={isCanvas ? undefined : "gs-chat-prose-compact"}
+                        />
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+
+              {/* 关键失败横幅（仅在工单处于 failed 且有错误原因时强调呈现） */}
+              {jobErrorBanner && (
+                <div
+                  role="alert"
+                  data-testid="worker-job-error-banner"
+                  className="gs-callout gs-callout-danger rounded-xl px-4 py-3 text-[12.5px] leading-relaxed flex items-start gap-2.5"
+                >
+                  <StudioIcon
+                    name="alert-triangle"
+                    size="sm"
+                    tone="danger"
+                    className="mt-0.5 shrink-0"
+                  />
+                  <div className="min-w-0 whitespace-pre-wrap break-words">
+                    {jobErrorBanner}
+                  </div>
+                </div>
+              )}
+
+              {/* 底部实时活跃行 */}
+              {isRunning && liveActivity && !lastBlockAlreadyLive && (
+                <div
+                  data-testid="worker-chat-live-indicator"
+                  className="flex items-center gap-2 pt-1 text-[12px] gs-text-muted tabular-nums"
+                >
+                  <StudioIcon name="loader" size="xs" spin className="shrink-0" />
+                  <span className="truncate">
+                    {liveHeadline ?? "执行中"}
+                    {metrics.planProgress
+                      ? ` · ${metrics.planProgress.done}/${metrics.planProgress.total} 步`
+                      : ""}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+        {/* 向上阅读历史时的新消息回到底部圆形悬浮钮 */}
+        {hasUnreadBelow && (
+          <button
+            type="button"
+            data-testid="worker-scroll-to-bottom"
+            aria-label="回到底部"
+            title="回到底部"
+            onClick={() => scrollToBottom("smooth")}
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] text-[var(--gs-text-muted)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition"
+          >
+            <StudioIcon name="arrow-down" size="xs" />
+          </button>
+        )}
+      </div>
+
+      {/* 直接向 Worker 发送双向消息输入框（统一悬浮圆角卡片） */}
+      {showComposer && (
+        <div
+          data-testid="worker-chat-composer"
+          className={
+            isCanvas
+              ? "shrink-0 bg-[var(--gs-bg)] px-3 sm:px-8 pb-2.5 sm:pb-5 pt-1.5 sm:pt-2"
+              : "shrink-0 bg-[var(--gs-bg)] px-2.5 pb-2.5 pt-1.5"
+          }
+        >
+          <div
+            data-testid="worker-chat-composer-shell"
+            className={
+              isCanvas
+                ? `gs-composer gs-mobile-composer-shell mx-auto w-full max-w-[760px] rounded-[20px] border px-3.5 sm:px-4 pt-2.5 sm:pt-3 pb-2.5 transition ${
+                    !canSendMessage ? "opacity-75" : ""
+                  }`
+                : `gs-composer w-full rounded-[16px] border px-3 pt-2 pb-2 transition ${
+                    !canSendMessage ? "opacity-75" : ""
+                  }`
+            }
+          >
+            <textarea
+              data-testid="drawer-steer-input"
+              rows={compact ? 1 : 2}
+              value={draftText}
+              disabled={!canSendMessage || sending}
+              onChange={(e) => onDraftChange(e.target.value)}
+              onCompositionStart={() => setComposing(true)}
+              onCompositionEnd={() => setComposing(false)}
+              onKeyDown={(e) => {
+                if (
+                  composing ||
+                  e.nativeEvent.isComposing ||
+                  !canSendMessage ||
+                  !draftText.trim() ||
+                  sending
+                ) {
+                  return;
+                }
+                if (sendShortcut === "mod_enter") {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    triggerSend();
+                  }
+                } else if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  triggerSend();
+                }
+              }}
+              placeholder={
+                canSendMessage
+                  ? `给「${roleLabel}」发消息，纠偏、提问或补充要求…`
+                  : (cannotSendReason ?? "该 Worker 会话已结束，当前为只读回看")
+              }
+              className={`gs-chat-input w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)] disabled:opacity-60 disabled:cursor-not-allowed ${
+                isCanvas ? "" : "gs-chat-prose-compact"
+              }`}
+            />
+
+            <div
+              className={
+                isCanvas
+                  ? "mt-1.5 flex items-end sm:items-center justify-between gap-3 pt-1.5"
+                  : "mt-1 flex items-end justify-between gap-2 pt-1"
+              }
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                {sessionMetaNode}
+                {!canSendMessage && (
+                  <span
+                    data-testid="worker-composer-readonly-hint"
+                    className="text-[11px] gs-text-muted truncate"
+                  >
+                    {cannotSendReason ?? "会话已结束"}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="drawer-steer-send"
+                  disabled={!canSendMessage || sending || !draftText.trim()}
+                  onClick={triggerSend}
+                  className={`gs-btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-xl font-semibold disabled:opacity-40 transition ${
+                    isCanvas
+                      ? "h-8 sm:h-7 px-3.5 sm:px-3 text-[12.5px] sm:text-xs"
+                      : "h-7 px-3 text-xs"
+                  } ${justSentPulse ? "gs-send-feedback-pulse" : ""}`}
+                >
+                  {sending ? (
+                    <StudioIcon name="loader" size={isCanvas ? "sm" : "xs"} spin />
+                  ) : (
+                    <StudioIcon
+                      name="send"
+                      size={isCanvas ? "sm" : "xs"}
+                      weight="fill"
+                    />
+                  )}
+                  <span>{sending ? "发送中" : "发送"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!showComposer && sessionMetaNode && (
+        <div
+          className={
+            isCanvas
+              ? "shrink-0 bg-[var(--gs-bg)] px-3.5 sm:px-8 pb-3 pt-1"
+              : "shrink-0 bg-[var(--gs-bg)] px-3.5 pb-2 pt-1"
+          }
+        >
+          <div className={isCanvas ? "mx-auto w-full max-w-[760px]" : ""}>
+            {sessionMetaNode}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,228 @@
+{
+  "slug": "gs-design-systems-and-monetization",
+  "name": "游戏系统设计与商业化建模仿真（经济/抽卡/战令）",
+  "category": "design",
+  "ownerRole": "designer",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot",
+    "custom"
+  ],
+  "taskTypes": [
+    "design",
+    "coding"
+  ],
+  "license": "MIT",
+  "upstream": "Machinations Stock-and-Flow, F2P Monetization Craft, haris-musa/excel-mcp-server",
+  "description": "覆盖六大商业游戏系统蓝本与 IAP/战令/抽卡/IAA 商业化方法论；内置 90 天经济水龙头-回收槽仿真、5 万次抽卡保底蒙特卡洛与战令活跃档位仿真 CLI。",
+  "tags": [
+    "builtin",
+    "v2",
+    "designer",
+    "monetization",
+    "economy",
+    "gacha",
+    "battlepass",
+    "iap",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "软/硬货币是否建立明确的 Faucet 水龙头与 Sink 回收槽平衡并通过 90 天仿真？",
+    "抽卡保底是否通过蒙特卡洛仿真验证综合出率、P50/P90/P99 与公示合规？",
+    "是否明确防 Pay-to-Win 体验崩坏红线（不剥夺免费玩家核心心流）？"
+  ],
+  "expectedOutputs": [
+    "economy-sim.json",
+    "gacha-sim.json",
+    "battlepass-sim.json",
+    "docs/design/sys-monetization.md"
+  ],
+  "cliSpec": {
+    "namespace": "monetize",
+    "actions": [
+      {
+        "id": "sim-economy",
+        "label": "90 天 Stock-and-Flow 经济闭环仿真",
+        "description": "模拟每日货币产出(Faucet)与消耗(Sink)，输出存量曲线、通胀倍数与预警",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-design-systems-and-monetization:sim-economy --days 90 --json",
+        "params": [
+          {
+            "name": "days",
+            "label": "仿真天数",
+            "type": "number",
+            "required": false,
+            "defaultValue": 90
+          },
+          {
+            "name": "dailyFaucet",
+            "label": "日均产出(Faucet)",
+            "type": "number",
+            "required": false,
+            "defaultValue": 1200
+          },
+          {
+            "name": "dailySink",
+            "label": "日均回收(Sink)",
+            "type": "number",
+            "required": false,
+            "defaultValue": 1080
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "economy-sim.json"
+          }
+        ],
+        "requiresApproval": null
+      },
+      {
+        "id": "sim-gacha",
+        "label": "抽卡软/硬保底蒙特卡洛仿真",
+        "description": "固定种子运行万级抽卡模拟，输出均值抽数、综合出率与 P50/P90/P99 直方图",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-design-systems-and-monetization:sim-gacha --runs 20000 --seed 42 --json",
+        "params": [
+          {
+            "name": "runs",
+            "label": "模拟次数",
+            "type": "number",
+            "required": false,
+            "defaultValue": 20000
+          },
+          {
+            "name": "baseRate",
+            "label": "基础出率",
+            "type": "number",
+            "required": false,
+            "defaultValue": 0.006
+          },
+          {
+            "name": "softPityStart",
+            "label": "软保底起始抽",
+            "type": "number",
+            "required": false,
+            "defaultValue": 74
+          },
+          {
+            "name": "hardPity",
+            "label": "硬保底抽数",
+            "type": "number",
+            "required": false,
+            "defaultValue": 90
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "gacha-sim.json"
+          }
+        ],
+        "requiresApproval": null
+      },
+      {
+        "id": "sim-battlepass",
+        "label": "战令 (Battle Pass) 活跃达成率与回本仿真",
+        "description": "验算轻度/核心/重度三档玩家的满级天数与付费轨性价比",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-design-systems-and-monetization:sim-battlepass --seasonDays 42 --maxLevel 50 --json",
+        "params": [
+          {
+            "name": "seasonDays",
+            "label": "赛季天数",
+            "type": "number",
+            "required": false,
+            "defaultValue": 42
+          },
+          {
+            "name": "maxLevel",
+            "label": "满级等级",
+            "type": "number",
+            "required": false,
+            "defaultValue": 50
+          },
+          {
+            "name": "priceUsd",
+            "label": "售价 (USD)",
+            "type": "number",
+            "required": false,
+            "defaultValue": 9.99
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "battlepass-sim.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/monetize",
+    "aliases": [
+      "/sim-economy",
+      "/sim-gacha",
+      "/economy"
+    ],
+    "intakeCard": {
+      "title": "经济与商业化数值仿真工作台",
+      "description": "1 秒运行 90 天经济闭环或万次抽卡保底蒙特卡洛验算",
+      "maxQuestions": 3,
+      "fields": [
+        {
+          "name": "days",
+          "label": "经济仿真天数",
+          "type": "number",
+          "required": false,
+          "defaultValue": 90
+        },
+        {
+          "name": "dailyFaucet",
+          "label": "日均产出",
+          "type": "number",
+          "required": false,
+          "defaultValue": 1200
+        },
+        {
+          "name": "dailySink",
+          "label": "日均回收",
+          "type": "number",
+          "required": false,
+          "defaultValue": 1080
+        }
+      ]
+    },
+    "approvalCards": []
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "economy_charts",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "六大商业系统蓝本、IAP/战令/抽卡商业化设计与无头仿真 CLI",
+    "l1ContractPath": "SKILL.md",
+    "l2References": [
+      "references/f2p-monetization-and-systems.md"
+    ]
+  },
+  "externalTools": [
+    {
+      "id": "excel-mcp-server",
+      "name": "Excel MCP (479 公式 & Goal Seek，可选)",
+      "kind": "mcp",
+      "optional": true,
+      "binary": "excel-mcp-server",
+      "envVars": [
+        "EXCEL_MCP_URL"
+      ],
+      "setupHint": "接入 haris-musa/excel-mcp-server 可直接演算复杂多 Sheet 商业化定价表。",
+      "fallbackHint": "内置零依赖经济/抽卡/战令仿真 CLI 开箱即用。"
+    }
+  ]
+}

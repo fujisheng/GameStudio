@@ -1,0 +1,101 @@
+{
+  "slug": "gs-gameplay-level-whitebox",
+  "name": "关卡动线设计、2D 地图与 Unity 3D 白盒校验",
+  "category": "design",
+  "ownerRole": "gameplay",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot"
+  ],
+  "taskTypes": [
+    "design",
+    "coding"
+  ],
+  "license": "MIT",
+  "upstream": "deepnight/ldtk, Tiled, Unity ProBuilder",
+  "description": "规范空间动线、视觉引导与遭遇战节拍；内置 BFS/A* 连通性与死胡同比例校验 CLI，兼容 LDtk/Tiled JSON 与 Unity ProBuilder 白盒。",
+  "tags": [
+    "builtin",
+    "v2",
+    "gameplay",
+    "level",
+    "ldtk",
+    "tiled",
+    "probuilder",
+    "whitebox",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "起点至终点是否通过 BFS 最短路径可达性验证且无孤立不可达可行走区？",
+    "死胡同占比是否在合理体验区间内，且关键地标与掩体具备清晰视觉引导？",
+    "Unity 3D 白盒是否完成通道尺寸与 NavMesh 烘焙连通校验？"
+  ],
+  "expectedOutputs": [
+    "level-validation.json",
+    "白盒地图或 ProBuilder 场景"
+  ],
+  "cliSpec": {
+    "namespace": "level",
+    "actions": [
+      {
+        "id": "validate-level",
+        "label": "关卡 BFS 连通性、最短路径与死胡同检测",
+        "description": "对 2D 网格/LDtk/Tiled 地图运行 BFS 路径验算，检测孤立区域与死胡同占比",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-gameplay-level-whitebox:validate-level --json",
+        "params": [
+          {
+            "name": "input",
+            "label": "关卡 JSON 路径（留空跑 12x8 竞技场白盒）",
+            "type": "path",
+            "required": false,
+            "defaultValue": ""
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "level-validation.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/level",
+    "aliases": [
+      "/whitebox",
+      "/ldtk"
+    ],
+    "intakeCard": {
+      "title": "关卡白盒连通性与动线校验",
+      "maxQuestions": 2,
+      "fields": [
+        {
+          "name": "input",
+          "label": "地图 JSON 路径（可选）",
+          "type": "path",
+          "required": false,
+          "defaultValue": ""
+        }
+      ]
+    },
+    "approvalCards": []
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "decision_room",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "2D LDtk/Tiled BFS 连通校验与 Unity ProBuilder 3D 关卡白盒",
+    "l1ContractPath": "SKILL.md",
+    "l2References": []
+  },
+  "externalTools": []
+}

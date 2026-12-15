@@ -13,7 +13,10 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "skipLibCheck": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": {
+      "@gamestudio/protocol": ["../../packages/protocol/src/index.ts"]
+    }
   },
   "include": ["src", "tests"]
 }

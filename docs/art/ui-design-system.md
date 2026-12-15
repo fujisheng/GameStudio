@@ -1,0 +1,117 @@
+---
+status: canonical
+version: 2.5
+---
+
+# GameStudio UI 设计规范与基准参考（v2）
+
+本文档定义 GameStudio 桌面端与 Web 端唯一现行 UI 视觉与布局约束，灵感对齐 Codex 桌面端极简生产力体验。所有界面改动均须满足下列几何与色彩规则，并参照 `docs/art/ui-reference/` 基准截图校验。
+
+## 1. 核心三栏几何与防遮挡硬约束
+
+1. **桌面三栏 flex 布局（`AppShell.tsx`）**：
+   - **左侧项目树导航栏**：桌面端默认宽度 `252px`（`DEFAULT_LEFT_SIDEBAR_WIDTH = 252`），支持鼠标拖拽句柄（`data-testid="left-sidebar-resize-handle"`）在 `200px .. 420px` 区间内调整宽度（跨会话持久化于 `localStorage` `gamestudio_left_sidebar_width`，双击句柄或设置中心重置回 `252px`，支持键盘 `ArrowLeft`/`ArrowRight`/`Home`/`End`/`Enter`）；采用按项目折叠的树状结构（点击项目展开/收起该项目的 **会话**、**任务看板**、**项目知识库** 等专属视图），避免传统全局扁平导航割裂项目上下文。
+   - **中间主工作区**：纯净对话/看板/知识库画布，并在桌面端动态保留至少 `340px` 最小可读宽度（`MIN_MAIN_CANVAS_WIDTH = 340`），防止左右两栏同时拉到最大时挤压主区或出现横向溢出。会话视图保持干净输入框与消息流，严禁在消息流上方堆叠多余多标签栏。
+   - **右侧停靠检查栏（`ExecutionInspectorDrawer.tsx` & `TaskInspectorDrawer.tsx`）**：桌面端**必须采用文档流内并排停靠（non-overlay flex dock）**，开启后压缩中间主工作区宽度，**绝不允许使用 `fixed/absolute` 浮层遮挡中间主会话区**。默认宽度 `420px`（`DEFAULT_RIGHT_PANEL_WIDTH = 420`），拖拽句柄（`data-testid="right-panel-resize-handle"` / `task-inspector-resize-handle`）允许调节范围为 `340px .. 680px`（持久化于 `gamestudio_right_panel_width`）。两侧统一使用 `.gs-resize-handle` 扁平胶囊抓手（复用 `--gs-*` 变量、尊重 `prefers-reduced-motion`）。
+2. **macOS 原生窗口拖拽区预留（`apps/desktop/src-tauri/tauri.conf.json`）**：
+   - 桌面窗体启用 `titleBarStyle: "Overlay"` 与 `hiddenTitle: true`（`trafficLightPosition: { x: 16, y: 24 }`），左侧栏顶部与主顶部条须保留 `data-tauri-drag-region` 且避开红绿灯点击区。
+
+## 2. Codex 风格页脚收口与 5 分类设置中心
+
+1. **极简页脚原则（`AppShell.tsx`）**：
+   - 左侧栏左下角仅保留极简头像触发器（`data-testid="account-menu-trigger"`）及点击展开的悬浮菜单（`data-testid="account-menu-popover"`），以及经制作人拍板登记例外的「订阅额度使用范围指示器」（`data-testid="subscription-quota-trigger"`，点击一次展开紧凑浮动概览弹框 `subscription-quota-popover`）。
+   - 禁止将主题切换、服务器连接状态、设置入口或登出按钮散落平铺在左下角侧栏底部。
+2. **独立设置中心（`StudioSettingsView.tsx`）**：
+   - 通过头像菜单“设置”（`data-testid="nav-settings"`）打开独立模态框，左侧分为 5 类：
+     1. `常规与外观`（明暗主题、6 套预设调色板、左右两侧栏默认宽度滑块与重置、桌面通知、发送快捷键）
+     2. `总控与 Agent`（Orca 环境、信任级别 `trustLevel`、Dispatcher/Worker Agent 与模型配置）
+     3. `效能与自进化`（Fast Path 路由开关、自进化模式 `evolutionMode`）
+     4. `多端与远程`（控制面连接地址、移动端/远程端信息）
+     5. `账户与安全`（账号修改密码与安全提示入口）
+
+## 3. 主题色板与 Design Tokens（`apps/web/src/index.css` & `lib/palettes.ts`）
+
+- **默认主题与石墨深炭基准（`neutral` Dark）**：默认采用石墨深炭中性配色（主画布 `--gs-bg: #181818`、左树/顶栏/右停靠栏框架 `--gs-sidebar / --gs-topbar-bg / .gs-desktop-dock: #212121`、输入框 `--gs-composer: #252525`、激活态胶囊 `--gs-surface-subtle: #2d2d2d`、行内代码冷灰蓝 `--gs-code-text: #93b4d0`），配对纯净浅色模式（`#fafafa` / `#f2f2f2` / `#ffffff`）。
+- **语义变量前缀 `--gs-*`**：严禁在组件中硬编码高亮紫/蓝背景色破坏克制中性氛围，必须通过 `--gs-bg`、`--gs-sidebar`、`--gs-surface`、`--gs-surface-subtle`、`--gs-surface-hover`、`--gs-composer`、`--gs-border`、`--gs-border-strong`、`--gs-text`、`--gs-text-secondary`、`--gs-text-muted`、`--gs-accent`、`--gs-accent-fg`、`--gs-code-text` 适配 Light/Dark 模式。
+- **子 Worker 会话详情展示**：`WorkerLiveChatPanel.tsx` 采用无框内联过程折叠行（`.gs-worker-disclosure`，末尾 `›` 箭头）、去重复说话人横幅的纯白正文流、冷灰蓝工具目标与居中圆形回到底部按钮，与全站会话质感同源统一。
+- **6 套内置调色板**：`neutral`（中性灰，默认）、`warm`（暖岩灰）、`obsidian`（极夜黑）、`slate`（静谧蓝灰）、`sage`（苔原绿灰）、`amber`（琥珀砂灰）。
+
+## 4. 视觉验收基准图清单（`docs/art/ui-reference/`）
+
+| 基准截图 | 核心验证画面与关注点 |
+| :--- | :--- |
+| ![纯净会话浅色基准](ui-reference/01-chat-clean-light.png) | `01-chat-clean-light.png`：浅色主题下极简左侧项目树 + 中间纯净对话栏（无顶部冗余装饰） |
+| ![右侧停靠栏浅色基准](ui-reference/02-docked-panel-light.png) | `02-docked-panel-light.png`：右侧停靠检查栏打开时与主会话并排挤压、零遮挡 |
+| ![右侧停靠栏深色基准](ui-reference/03-docked-preview-dark.png) | `03-docked-preview-dark.png`：深色模式下右侧停靠栏与沙箱/详情渲染对比度正常 |
+| ![极简页脚与头像菜单](ui-reference/05-clean-footer-avatar-menu.png) | `05-clean-footer-avatar-menu.png`：左下角仅留头像触发器，设置/账户收口到弹出菜单 |
+| ![Codex 设置中心弹窗](ui-reference/06-codex-settings.png) | `06-codex-settings.png`：独立 5 分类设置中心模态框排版与调色板卡片效果 |
+
+## 5. 扁平简洁组件统一基准（Unified Flat Controls）
+
+全站以「扁平、简洁、高可读性」为视觉基调，禁用原生 OS 风格下拉框、重阴影、内发光高光与毛玻璃模糊遮罩：
+
+1. **统一下拉选择器（`StudioSelect`，`apps/web/src/components/ui/StudioSelect.tsx`）**：
+   - 全站所有组件禁用原生 `<select>`，统一复用 `<StudioSelect />`（触发器 `role="combobox"` + Portal 挂载 `role="listbox"` + `.gs-select-trigger` / `.gs-select-popover` / `.gs-select-option` / `.gs-select-group-label`）。
+   - 支持纯文本筛选/分组展示、完整键盘导航（`ArrowUp` / `ArrowDown` / `Home` / `End` / `Enter` / `Escape` 阻断冒泡）、防越界视口自动翻转以及未知历史值回显保留。
+2. **统一表单控件与语义按钮（`apps/web/src/index.css` & `lib/theme-tokens.ts`）**：
+   - 输入框统一 `.gs-input`；复选框统一 `.gs-checkbox`（基于 `--gs-accent` / `--gs-accent-fg`）；滑动条统一 `.gs-range`；开关统一 `gs-switch-control`（`.gs-switch-track` + `.gs-switch-thumb`）。
+   - 语义动作按钮统一 `.gs-btn-primary` / `.gs-btn-ghost` / `.gs-btn-danger` / `.gs-btn-warning` / `.gs-btn-success`，禁止直接使用 `emerald/amber/rose/cyan/indigo` 等硬编码 Tailwind 色值。
+3. **无重阴影与无模糊遮罩层级**：
+   - 卡片、输入框、顶栏与移动底栏保持纯平 `1px` 边界分割（`--gs-shadow-card: none`、`--gs-shadow-composer: none`、`--gs-inner-highlight: transparent`），移除卡片 hover 上浮位移与 `backdrop-filter` 模糊，模态遮罩统一使用 `.gs-modal-scrim`（`var(--gs-scrim)`）。
+4. **统一会话输入区（Unified Floating Chat Composer）**：
+   - 所有会话视图（项目主对话 `ProjectDispatcherChatView`、Worker 实时会话画布与抽屉 `WorkerLiveChatPanel`、任务会话 `TaskChatPanel`、全局调度会话 `StudioGlobalDispatcherChatView`）必须统一采用悬浮圆角 `.gs-composer` 卡片置于 `--gs-bg` 主画布之上（桌面画布 `max-w-[760px]` / `rounded-[20px]`、紧凑抽屉 `rounded-[16px]`），内部嵌套无边框透明 `<textarea>` 与克制单色工具操作行。
+   - 严禁在底部输入区外部再铺设全宽 `border-t bg-[var(--gs-composer)]` 分割底栏，严禁为内部 `<textarea>` 再叠加 `.gs-input` 嵌套边框，也严禁使用高饱和黄色/警示色胶囊（如 `.gs-badge-warning` / `.gs-callout-warning`）渲染常驻发送模式切换按钮。
+
+## 6. 克制的状态信号体系（Status Signal System）
+
+1. **五类全站统一语义（`apps/web/src/lib/status-signals.ts` & `StatusSignalIndicator.tsx`）**：
+   - `in_progress`（进行中）：`running` / `working` / `starting` / `planning` / `active` 使用绿点（`--gs-success`）配合 `.gs-dot-breathe`；过渡连接/重连（`connecting` / `reconnecting` / `auto_retrying`）使用琥珀点（`--gs-warning`）+ `.gs-dot-breathe`。**其余一切状态严禁呼吸动效**。
+   - `unread_completion`（未读新成果）：仅用于后台项目、工单或报告刚完成且制作人尚未查看的场景；渲染**静态绿点**（`showDot: true, breathing: false`），不绑定任何呼吸/脉冲动画。
+   - `attention`（待拍板 / 等待网络 / 降级）：静态琥珀点（`--gs-warning`）或对应文字徽章。
+   - `blocked_error`（失败 / 受阻 / 断连）：静态危险红点（`--gs-danger`）。
+   - `quiet`（默认安静态）：系统就绪（ACP/Relay/WebSocket/LAN `ready`/`connected`）、空闲、排队、已停止、已取消、**已读已完成**、Wiki 规范状态与能力可用状态一律 **0 绿点**，以柔和中性文本/徽章及静音图标（`check` / `check-circle` / `clock` / `pause`，`tone="muted"`）表达可读状态。
+2. **「看过即归位 / 消解」契约**：
+   - 按 `userId` 持久化至 `gamestudio_completion_seen_v1:<userId>`；冷启动与首次加载对当前已有完成态建立基线，**历史已完成项目与历史报告不亮绿点**。
+   - 制作人点击对应项目行、任务卡片、报告项、右栏检查器或切入对应视图后，立即调用消解回调并永久归位为安静已读态，跨页面切换与刷新不再复燃。
+3. **无障碍减动效与双主题对比度**：
+   - 统一以 2.4s `@keyframes gsDotBreathe` / `.gs-dot-breathe` 替代离散 `animate-pulse`；在 `@media (prefers-reduced-motion: reduce)` 与 `html[data-reduced-motion="true"]` 下完全停止呼吸动效。
+   - 全站状态指示器严格绑定 `--gs-success` / `--gs-warning` / `--gs-danger` / `--gs-muted` 与 `--gs-nav-unread-dot` 主题变量，在 6 套调色板（`neutral` / `warm` / `obsidian` / `slate` / `sage` / `amber`）的 Light / Dark 模式下均满足对比度要求。
+
+## 7. 克制的标签色彩语义规范（Tag & Badge Color Semantics）
+
+全站 Tag / Pill / Badge 遵守「**默认中性、语义独占、同义同色**」三项铁律：
+
+1. **默认中性原则（`gs-badge gs-badge-neutral`）**：
+   - 凡仅表达分类、来源（`结构化提交` / `人工修订` / `自动合成` / `内置` / `本地同步`）、作用域（`项目专属` / `工作室通用`）、角色归属、CUI 指令、序号（`#N`）、五维完整度与数值指标、排序提示（`最新` / `最新在前`）、Git 文件变更字母（`A/M/D/R/C/T/!/·`）、常规/低优先级（`P2` / `P3`）、能力运行就绪基线（`已启用` / `开箱已就绪` / `平滑降级可用`）以及安静已完成态（`已完成` / `排队中` / `在线` / `已暂停` / `草案` / `已归档` / `已回滚` / `已确认`），一律使用中性标签 `gs-badge gs-badge-neutral` 或等价的 `--gs-surface-subtle` / `--gs-text-secondary` 令牌，严禁以彩色装点普通分类或定态文案。
+2. **退场蓝色标签（零 `.gs-badge-info`）**：
+   - `.gs-badge-info` 与 `getStatusBadgeClass("info")` 退出全站所有组件与辅助函数中的标签表达；CSS 层与 `StatusTone` 仅保留 `--gs-info` / `.gs-callout-info` 供提示横幅（如 Markdown `[!NOTE]`）向后兼容。
+3. **保留三类语义色及跨视图一致性矩阵（禁同色多义、禁同义多色）**：
+   - **绿色（`gs-badge-success` / `--gs-success`）**：仅用于**正在活跃运行中**的状态（`running` / `starting` / `working` / `planning` / `in_progress` / workflow `active`）与**显式通过判定结果**（门禁 `passed`、CLI `ok`、目录规范 `standard`、自进化校验 `passed`、心流区间 `flow`）。已完成/已合入/已确认等静止终态不再占用绿色。
+   - **琥珀黄（`gs-badge-warning` / `--gs-warning`）**：仅用于**待人工裁决 / 需注意 / 异常退化 / 成本与安全风险**（`in_review`、`needs_input`、`needs_you`、`pending_decision`、`待拍板`/`待处理`/`待确认`计数、`P1`、`waiting_network` / `auto_retrying` / `自愈第 N 轮`、阻塞排队、`isStale` / `已过期`、`deprecated` / `已停用`、`superseded` / `已替代`、`missing_required`、`cost_estimate`、弱兜底警示、`degraded` / 忙碌池 / 资源锁占用 / 合入冲突风险、Trace `worker_question` / `worker_auto_heal` / `timeout`）。
+   - **红色（`gs-badge-danger` / `--gs-danger`）**：仅用于**失败 / 错误 / 活跃阻塞 / 严重风险**（`failed`、`error`、`blocked`、`changes_requested`、`lost`、门禁 `failed`、CLI `!ok`、自进化 `failed`、规范 `unstandardized`、活跃 blocker、`已吊销`、`P0`、心流 `anxiety`、Trace `worker_failed`）。
+4. **标签与动作按钮职责隔离**：
+   - 可点击 `<button>` 严禁混用 `gs-badge-*` 类名，必须统一使用 `.gs-btn-primary` / `.gs-btn-ghost` / `.gs-btn-success` / `.gs-btn-warning` / `.gs-btn-danger`（配合 `tests/tag-color-semantics.test.tsx` 静态门禁约束与 12 套主题×调色板 WCAG AA 对比度校验）。
+
+## 8. 三域字体体系与移动端光学排版规范（Typography System）
+
+1. **三域独立可控令牌（`apps/web/src/lib/typography.ts` & `apps/web/src/index.css`）**：
+   - **界面字体（`--gs-font-ui` / `--gs-ui-font-size`）**：作用于全局导航树、顶栏、设置、按钮、标签与卡片；支持 5 套预设（`Studio 默认` / `系统原生` / `几何人文` / `精密工程` / `柔和圆体`）及 3 档字号（`13px` / `14px` / `15px`），并桥接 Tailwind `--font-sans` 与 `--default-font-family`。
+   - **对话字体（`--gs-font-chat` / `--gs-chat-font-size` / `--gs-chat-line-height`）**：通过 `.gs-chat-prose` / `.gs-chat-prose-compact` / `.gs-chat-input` 专用于总控与任务会话流、用户气泡、Markdown `surface="chat"` 与输入框；支持 6 套预设（`现代清晰` / `系统原生` / `温润人文` / `书卷宋体` / `文雅楷体` / `精密工程`）、`13..18px` 字号与 `1.55 / 1.72 / 1.88` 行高。
+   - **代码字体（`--gs-font-mono` / `--gs-code-font-size` / `--gs-code-line-height`）**：通过 `code/pre/.font-mono/.gs-code-block-pre/.gs-diff-table` 作用于代码块、行内代码、Diff 对比与架构图等宽文本；支持 5 套预设（`JetBrains Mono` / `Fira Code` / `IBM Plex Mono` / `系统原生等宽` / `经典终端`）、`11..16px` 字号与 `1.48 / 1.62 / 1.78` 行高，并桥接 Tailwind `--font-mono`。
+2. **100% 离线自托管 WOFF2 与中西文光学对齐（`apps/web/src/styles/fonts.css`）**：
+   - 内置 7 组 `@fontsource` 拉丁 WOFF2（`GS Inter` / `GS Plus Jakarta Sans` / `GS IBM Plex Sans` / `GS Source Serif 4` / `GS JetBrains Mono` / `GS Fira Code` / `GS IBM Plex Mono`），零外链请求；配置显式拉丁 `unicode-range`、`size-adjust`（97%~103%）与 `font-display: swap`，确保 CJK 立即回退至各平台原生优质中文字体（苹方 / 冬青黑体 / 鸿蒙 / MiSans / 思源黑体 / 微软雅黑 / 宋体 / 楷体）且不发生字体加载闪烁或乱码。
+3. **移动端（`< 640px`）光学放大与防缩放**：
+   - 移动端自动将有效界面与对话字号提升 `+1px`（默认 `15px`）、代码下限 `12px`，输入框强制 `max(16px, var(--gs-chat-font-size-effective))` 防止 WebView 聚焦自动缩放，并配合 `.gs-chat-prose` 柔和字距提升手机端可读性。
+4. **设置入口收口与持久化**：
+   - 统一收口于 `StudioSettingsView.tsx` 的「`常规与外观` -> `字体与排版`」（含实时三域预览与 `恢复默认`），以 JSON 持久化至 `localStorage` `gamestudio_typography_v1` 并于 `main.tsx` 首屏挂载前同步注入，不向左下角页脚泄漏任何额外控件。
+
+## 9. 精雕光学图标体系规范（Studio Craft Icon System v2）
+
+1. **100% 自研统一几何规范（`apps/web/src/components/icons/`）**：
+   - 全站 115 枚语义图标全部由自研 `Studio Craft v2` 原创绘制并注册于 `STUDIO_ICON_REGISTRY`（`source: "studio-craft"`），统一 `viewBox="0 0 256 256"`、圆润倒角端帽（`strokeLinecap="round"` / `strokeLinejoin="round"`）、连续方圆（Squircle）轮廓与均衡正负空间留白，消除第三方图标库混搭与许可依赖。
+   - 按语义划分为 `navigation` / `action` / `status` / `domain` / `brand` 五类，同步服务 Web 桌面端、Tauri 桌面应用及 Capacitor 移动端（`apps/mobile`）。
+2. **光学字号自适应线宽引擎（`resolveOpticalStrokeWidth`）**：
+   - 借鉴 SF Symbols 光学补偿机制，按渲染尺寸动态校准 256×256 坐标线宽（`12px → 22`、`14px → 20.5`、`16px → 19`、`20px → 17.5`、`>=24px → 16`），确保各尺寸下实际渲染描边保持在 `1.03px–1.55px` 清晰区间，小字号不糊边、不变细发虚。
+   - 尺寸严格对齐 4/8px 光学栅格（`xs=12 / sm=14 / md=16 / lg=20 / xl=24 / 2xl=32`），禁用非栅格奇数像素尺寸；侧栏与抽屉导航及工具栏操作小图标统一使用 `md`（`16px`），移动端顶栏面板开关使用 `lg`（`20px`）。
+3. **主题色板联动与交互态（`--gs-icon-*`）**：
+   - 禁止图标内硬编码任何 hex 颜色，统一通过 `currentColor`、`--gs-icon-*` 语义色令牌与 `.gs-icon-duotone-fill`（`--gs-icon-duotone-opacity`: Light `0.14` / Dark `0.22`）自适应 6 套调色板与双主题；覆盖 `hover` 态提亮、`active` 微缩反馈、`disabled` 降透明及 `prefers-reduced-motion` / `data-reduced-motion` 减弱动效守卫。

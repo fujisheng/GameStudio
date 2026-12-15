@@ -1,0 +1,1077 @@
+import { useEffect, useMemo, useState } from "react";
+import { StudioIcon } from "./icons";
+import {
+  api,
+  type GateReport,
+  type TaskReportDiffFileSummary,
+  type TaskReportRecord,
+  type TaskReportSource,
+  type WorkerJob,
+} from "../lib/api";
+import { reconcileReportChangedFiles } from "../lib/report-diff-utils";
+import { formatLiveActivityHeadline } from "../lib/worker-stream-presenter";
+import { mergeTaskDeliverables } from "../lib/inspector-focus";
+import type { MediaLightboxItem } from "../lib/media-viewer";
+import { resolveMediaUrl } from "../lib/runtime";
+import { InlineMediaThumbnail, MediaLightbox } from "./media";
+import { MarkdownContent } from "./MarkdownContent";
+import { TaskReportChangedFilesList } from "./TaskReportChangedFilesList";
+import type { WorkerLiveActivity } from "../lib/api";
+
+type DimensionKey =
+  | "decisions"
+  | "technicalChoices"
+  | "architecture"
+  | "implementation";
+
+const SOURCE_META: Readonly<
+  Record<TaskReportSource, { label: string; badgeClass: string }>
+> = {
+  structured: {
+    label: "结构化提交",
+    badgeClass: "gs-badge gs-badge-neutral",
+  },
+  manual: {
+    label: "人工修订",
+    badgeClass: "gs-badge gs-badge-neutral",
+  },
+  synthesized: {
+    label: "自动合成",
+    badgeClass: "gs-badge gs-badge-neutral",
+  },
+};
+
+const OWNER_LABEL_MAP: Readonly<Record<string, string>> = {
+  producer: "制作人拍板",
+  worker: "Worker 自主",
+  constraint: "硬约束锁定",
+  team: "团队共识",
+};
+
+const SECTION_LABELS: Readonly<Record<string, string>> = {
+  decisions: "关键决策",
+  technicalChoices: "技术选型",
+  architecture: "架构设计",
+  implementation: "实施方案",
+  outcome: "达成效果",
+};
+
+export interface InspectorTaskReportBodyProps {
+  projectId: string | null;
+  taskId: string;
+  job: WorkerJob | null;
+  structuredReport: TaskReportRecord | null;
+  loadingStructuredReport: boolean;
+  liveActivity?: WorkerLiveActivity | null;
+  diffFiles?: ReadonlyArray<TaskReportDiffFileSummary>;
+  diffTotals?: { files: number; additions: number; deletions: number } | null;
+  diffUnavailableReason?: string | null;
+  loadingDiffFiles?: boolean;
+  activeDiffFilePath?: string | null;
+  onOpenFileDiff?: (file: TaskReportDiffFileSummary) => void;
+  onOpenLiveSession?: () => void;
+  onOpenFullTaskReport?: (taskId: string, projectId: string) => void;
+  onOpenKnowledgeDoc: (path: string) => void;
+}
+
+export function InspectorTaskReportBody({
+  projectId,
+  taskId,
+  job,
+  structuredReport,
+  loadingStructuredReport,
+  liveActivity,
+  diffFiles,
+  diffTotals,
+  diffUnavailableReason,
+  loadingDiffFiles = false,
+  activeDiffFilePath,
+  onOpenFileDiff,
+  onOpenLiveSession,
+  onOpenFullTaskReport,
+  onOpenKnowledgeDoc,
+}: InspectorTaskReportBodyProps) {
+  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [selectedReportDocPath, setSelectedReportDocPath] = useState<
+    string | null
+  >(null);
+  const [reportDocContent, setReportDocContent] = useState<string | null>(null);
+  const [reportDocKind, setReportDocKind] = useState<
+    "markdown" | "json" | "text" | null
+  >(null);
+  const [loadingReportDoc, setLoadingReportDoc] = useState(false);
+  const [specExpanded, setSpecExpanded] = useState(false);
+  const [expandedDims, setExpandedDims] = useState<
+    Partial<Record<DimensionKey, boolean>>
+  >({});
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+
+  const mergedDeliverables = useMemo(
+    () => mergeTaskDeliverables(job, structuredReport),
+    [job, structuredReport],
+  );
+
+  const effectiveDiffFiles = useMemo(() => {
+    if (diffFiles && diffFiles.length > 0) {
+      return [...diffFiles];
+    }
+    return reconcileReportChangedFiles(
+      structuredReport?.implementation.changedFiles ?? [],
+      null,
+    );
+  }, [diffFiles, structuredReport]);
+
+  const imageLightboxItems = useMemo<MediaLightboxItem[]>(
+    () =>
+      mergedDeliverables.imageDocs.map((img) => {
+        const rawPath = img.rawUrl
+          ? img.rawUrl
+          : projectId
+            ? `/api/projects/${encodeURIComponent(projectId)}/knowledge/raw?path=${encodeURIComponent(img.path)}`
+            : img.path;
+        return {
+          id: `inspector-shot:${img.path}`,
+          src: resolveMediaUrl(rawPath),
+          alt: img.title || img.name,
+          title: img.name,
+          sourcePath: img.path,
+          sourceLabel: "任务视觉产出",
+          wikiPath: img.path,
+        };
+      }),
+    [mergedDeliverables.imageDocs, projectId],
+  );
+
+  const effectiveReportDoc = useMemo(
+    () =>
+      mergedDeliverables.textDocs.find(
+        (d) => d.path === selectedReportDocPath,
+      ) ??
+      mergedDeliverables.textDocs.find((d) => d.kind === "markdown") ??
+      mergedDeliverables.textDocs[0] ??
+      null,
+    [mergedDeliverables.textDocs, selectedReportDocPath],
+  );
+
+  const populatedDimensions = useMemo<DimensionKey[]>(() => {
+    if (!structuredReport) return [];
+    const list: DimensionKey[] = [];
+    if (structuredReport.decisions.length > 0) list.push("decisions");
+    if (structuredReport.technicalChoices.length > 0) {
+      list.push("technicalChoices");
+    }
+    const arch = structuredReport.architecture;
+    if (
+      arch.overview.trim() ||
+      arch.modules.length > 0 ||
+      arch.dataFlow.trim() ||
+      arch.boundaries.length > 0
+    ) {
+      list.push("architecture");
+    }
+    const impl = structuredReport.implementation;
+    if (
+      impl.approach.trim() ||
+      impl.steps.length > 0 ||
+      impl.changedFiles.length > 0
+    ) {
+      list.push("implementation");
+    }
+    return list;
+  }, [structuredReport]);
+
+  // Reset local disclosure state when switching tasks
+  useEffect(() => {
+    setSelectedReportDocPath(null);
+    setSpecExpanded(false);
+    setCopiedSummary(false);
+    setExpandedDims({});
+    setLightboxIdx(null);
+  }, [taskId]);
+
+  // Smart default: auto-open the first populated structured dimension once report loads
+  useEffect(() => {
+    if (populatedDimensions.length === 0) return;
+    setExpandedDims((prev) => {
+      if (Object.keys(prev).length > 0) return prev;
+      return { [populatedDimensions[0]!]: true };
+    });
+  }, [populatedDimensions]);
+
+  // Load inline preview for selected deliverable doc
+  useEffect(() => {
+    if (!projectId || !effectiveReportDoc) {
+      setReportDocContent(null);
+      setReportDocKind(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingReportDoc(true);
+    void api
+      .getProjectKnowledgeFile(projectId, effectiveReportDoc.path)
+      .then((res) => {
+        if (!cancelled) {
+          setReportDocContent(res.content);
+          setReportDocKind(
+            res.item.kind === "markdown" || res.item.kind === "json"
+              ? res.item.kind
+              : "text",
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setReportDocContent(null);
+          setReportDocKind(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingReportDoc(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, effectiveReportDoc?.path]);
+
+  const effectiveSummary =
+    structuredReport?.executiveSummary?.trim() ||
+    job?.resultSummary?.trim() ||
+    "";
+  const effectiveGateReport: GateReport | null =
+    structuredReport?.gateReport ?? job?.gateReport ?? null;
+  const gateChecks = effectiveGateReport?.checks ?? [];
+  const passedGateCount = gateChecks.filter((c) => c.ok).length;
+
+  const outcome = structuredReport?.outcome ?? null;
+  const hasDistinctAchieved = Boolean(
+    outcome?.achieved?.trim() &&
+      outcome.achieved.trim() !== effectiveSummary.trim(),
+  );
+  const hasOutcomeDetails = Boolean(
+    hasDistinctAchieved ||
+      (outcome?.metrics.length ?? 0) > 0 ||
+      outcome?.verification?.trim() ||
+      (outcome?.risksOrFollowups.length ?? 0) > 0,
+  );
+
+  const hasArtifacts =
+    mergedDeliverables.wikiDocs.length > 0 ||
+    mergedDeliverables.textDocs.length > 0 ||
+    mergedDeliverables.imageDocs.length > 0;
+  const totalArtifactsCount =
+    mergedDeliverables.wikiDocs.length +
+    mergedDeliverables.textDocs.length +
+    mergedDeliverables.imageDocs.length;
+
+  const referencedDocs = job?.referencedDocs ?? [];
+  const hasSpecSection = referencedDocs.length > 0 || Boolean(job?.specMd?.trim());
+
+  const status = job?.status ?? structuredReport?.status ?? "done";
+  const isRunning =
+    status === "running" ||
+    status === "starting" ||
+    status === "queued" ||
+    status === "needs_input";
+  const livePhaseHeadline = formatLiveActivityHeadline(
+    liveActivity ?? job?.liveActivity,
+  );
+
+  const handleCopySummary = async () => {
+    const text = effectiveSummary || structuredReport?.markdownContent || "";
+    if (!text) return;
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 1800);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
+
+  const toggleDimension = (key: DimensionKey) => {
+    setExpandedDims((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  return (
+    <div data-testid="drawer-task-report-view" className="gs-stack-section">
+      {/* ============ 1. 核心结论与达成效果（最高优先级） ============ */}
+      <section
+        data-testid="drawer-report-summary-section"
+        className="gs-card rounded-2xl border p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text)]">
+              <StudioIcon name="sparkles" size="sm" tone="accent" />
+              <span>核心结论与验收</span>
+            </span>
+            {structuredReport && (
+              <>
+                <span
+                  className={`${SOURCE_META[structuredReport.source].badgeClass} px-1.5 py-0 text-[10px]`}
+                >
+                  {SOURCE_META[structuredReport.source].label}
+                </span>
+                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-mono tabular-nums">
+                  五维 {structuredReport.completeness.score}/
+                  {structuredReport.completeness.total}
+                </span>
+              </>
+            )}
+            {loadingStructuredReport && !structuredReport && (
+              <StudioIcon name="loader" size="xs" spin tone="muted" />
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {effectiveSummary && (
+              <button
+                type="button"
+                onClick={() => void handleCopySummary()}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
+              >
+                <StudioIcon
+                  name={copiedSummary ? "check" : "copy"}
+                  size="xs"
+                />
+                <span>{copiedSummary ? "已复制" : "复制"}</span>
+              </button>
+            )}
+            {projectId && onOpenFullTaskReport && (
+              <button
+                type="button"
+                data-testid="drawer-open-full-task-report"
+                onClick={() => onOpenFullTaskReport(taskId, projectId)}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
+              >
+                <StudioIcon name="external-link" size="xs" />
+                <span>完整报告</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {job?.lastError && (
+          <div className="gs-callout gs-callout-danger rounded-xl p-3 text-xs leading-relaxed">
+            {job.lastError}
+          </div>
+        )}
+
+        {isRunning && (
+          <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]/75 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--gs-text)]">
+                <StudioIcon name="loader" size="xs" spin />
+                <span>{livePhaseHeadline ?? "任务正在实时执行中"}</span>
+              </span>
+              {(liveActivity?.toolCallCount ?? job?.liveActivity?.toolCallCount ?? 0) > 0 && (
+                <span className="font-mono text-[10.5px] gs-text-muted">
+                  已调用 {liveActivity?.toolCallCount ?? job?.liveActivity?.toolCallCount} 次工具
+                </span>
+              )}
+            </div>
+            {!effectiveSummary && (
+              <p className="text-[11.5px] gs-text-muted leading-relaxed">
+                完整五维结论将在任务完成后自动汇总；执行过程中可随时进入 Worker 实时会话查看输出并与 Worker 直接对话。
+              </p>
+            )}
+            {onOpenLiveSession && (
+              <button
+                type="button"
+                data-testid="report-jump-live-worker-chat"
+                onClick={onOpenLiveSession}
+                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+              >
+                <StudioIcon name="message" size="xs" />
+                <span>进入实时会话</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {effectiveSummary ? (
+          <MarkdownContent
+            content={effectiveSummary}
+            className="gs-wiki-prose text-[12.5px] leading-relaxed"
+            context={{ surface: "report", projectId }}
+          />
+        ) : !isRunning ? (
+          <p className="text-xs gs-text-muted leading-relaxed">
+            暂无执行汇报正文。
+          </p>
+        ) : null}
+
+        {/* 达成效果、量化指标、验收证据与遗留风险 */}
+        {hasOutcomeDetails && outcome && (
+          <div className="space-y-2.5 pt-2.5 border-t border-[var(--gs-hairline)]">
+            {hasDistinctAchieved && (
+              <div className="space-y-1">
+                <div className="text-[10.5px] font-semibold gs-text-muted">
+                  达成效果
+                </div>
+                <MarkdownContent
+                  content={outcome.achieved}
+                  className="gs-wiki-prose text-xs"
+                  context={{ surface: "report", projectId }}
+                />
+              </div>
+            )}
+
+            {outcome.metrics.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {outcome.metrics.map((metric, idx) => (
+                  <span key={idx} className="gs-inspector-metric-pill">
+                    <StudioIcon name="check-circle" size="xs" tone="success" />
+                    <span>{metric}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {outcome.verification?.trim() && (
+              <div className="gs-inspector-dim-item space-y-1">
+                <div className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--gs-text-secondary)]">
+                  <StudioIcon name="shield-check" size="xs" tone="success" />
+                  <span>验收证据</span>
+                </div>
+                <MarkdownContent
+                  content={outcome.verification}
+                  className="gs-wiki-prose text-[11.5px]"
+                  context={{ surface: "report", projectId }}
+                />
+              </div>
+            )}
+
+            {outcome.risksOrFollowups.length > 0 && (
+              <div className="gs-callout gs-callout-warning rounded-xl px-3 py-2 space-y-1 text-[11.5px]">
+                <div className="font-semibold">遗留风险 / 后续关注</div>
+                <ul className="list-disc pl-4 space-y-0.5 leading-relaxed">
+                  {outcome.risksOrFollowups.map((risk, idx) => (
+                    <li key={idx}>{risk}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* ============ 2. 0-Token 确定性门禁校验 ============ */}
+      {gateChecks.length > 0 && effectiveGateReport && (
+        <section
+          data-testid="drawer-gate-report-card"
+          className="gs-card rounded-2xl border p-4 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text)]">
+              <StudioIcon
+                name="shield-check"
+                size="sm"
+                tone={
+                  effectiveGateReport.status === "failed" ? "danger" : "success"
+                }
+              />
+              <span>确定性门禁校验</span>
+            </span>
+            <span
+              className={`${
+                effectiveGateReport.status === "failed"
+                  ? "gs-badge gs-badge-danger"
+                  : "gs-badge gs-badge-success"
+              } px-2 py-0.5 text-[10.5px] tabular-nums`}
+            >
+              {passedGateCount}/{gateChecks.length} 通过
+            </span>
+          </div>
+          <div className="divide-y divide-[var(--gs-hairline)]">
+            {gateChecks.map((chk) => (
+              <div
+                key={chk.name}
+                className="flex flex-wrap items-start justify-between gap-2 sm:gap-3 py-2 first:pt-0 last:pb-0 text-[11.5px] min-w-0"
+              >
+                <span className="inline-flex items-center gap-2 font-mono text-[var(--gs-text)] min-w-0">
+                  <StudioIcon
+                    name={chk.ok ? "check-circle" : "alert-triangle"}
+                    size="xs"
+                    tone={chk.ok ? "success" : "danger"}
+                  />
+                  <span className="truncate">{chk.name}</span>
+                </span>
+                <span
+                  className={`min-w-0 max-w-[55%] break-words [overflow-wrap:anywhere] text-right ${
+                    chk.ok
+                      ? "gs-text-muted"
+                      : chk.severity === "hard"
+                        ? "gs-status-text-danger font-medium"
+                        : "gs-status-text-warning font-medium"
+                  }`}
+                >
+                  {chk.detail}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* ============ 2B. 改动文件（点击查看代码 Diff） ============ */}
+      {effectiveDiffFiles.length > 0 && (
+        <section
+          data-testid="drawer-report-changed-files-section"
+          className="gs-card rounded-2xl border p-4"
+        >
+          <TaskReportChangedFilesList
+            compact
+            files={effectiveDiffFiles}
+            activeFilePath={activeDiffFilePath}
+            loading={loadingDiffFiles}
+            totals={diffTotals}
+            unavailableReason={diffUnavailableReason}
+            onSelectFile={(file) => onOpenFileDiff?.(file)}
+          />
+        </section>
+      )}
+
+      {/* ============ 3. 五维结构化报告维度（按需折叠，零噪音） ============ */}
+      {structuredReport && populatedDimensions.length > 0 && (
+        <section
+          data-testid="drawer-structured-report-dimensions"
+          className="gs-card overflow-hidden rounded-2xl border divide-y divide-[var(--gs-hairline)]"
+        >
+          {/* 关键决策 */}
+          {structuredReport.decisions.length > 0 && (
+            <div>
+              <button
+                type="button"
+                aria-expanded={Boolean(expandedDims.decisions)}
+                onClick={() => toggleDimension("decisions")}
+                className="gs-inspector-dim-trigger"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text)]">
+                  <StudioIcon name="shield-check" size="sm" tone="accent" />
+                  <span>关键决策</span>
+                  <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
+                    {structuredReport.decisions.length}
+                  </span>
+                </span>
+                <StudioIcon
+                  name="chevron-right"
+                  size="sm"
+                  tone="muted"
+                  className="gs-chevron"
+                  data-open={expandedDims.decisions ? "true" : "false"}
+                />
+              </button>
+              <div
+                className="gs-collapse"
+                data-open={expandedDims.decisions ? "true" : "false"}
+              >
+                <div className="gs-collapse-inner">
+                  <div className="px-3.5 pb-3.5 space-y-2">
+                    {structuredReport.decisions.map((d, idx) => (
+                      <div key={idx} className="gs-inspector-dim-item space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+                          <span className="min-w-0 max-w-full text-xs font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                            {d.title}
+                          </span>
+                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[9.5px]">
+                            {OWNER_LABEL_MAP[d.owner] ?? d.owner}
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
+                          {d.decision}
+                        </p>
+                        {d.rationale && (
+                          <p className="text-[11px] gs-text-muted leading-relaxed break-words [overflow-wrap:anywhere]">
+                            依据：{d.rationale}
+                          </p>
+                        )}
+                        {d.alternatives.length > 0 && (
+                          <p className="text-[10.5px] gs-text-muted">
+                            未采纳备选：{d.alternatives.join("；")}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 技术方案与选型 */}
+          {structuredReport.technicalChoices.length > 0 && (
+            <div>
+              <button
+                type="button"
+                aria-expanded={Boolean(expandedDims.technicalChoices)}
+                onClick={() => toggleDimension("technicalChoices")}
+                className="gs-inspector-dim-trigger"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text)]">
+                  <StudioIcon name="cpu" size="sm" tone="accent" />
+                  <span>技术方案与选型</span>
+                  <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
+                    {structuredReport.technicalChoices.length}
+                  </span>
+                </span>
+                <StudioIcon
+                  name="chevron-right"
+                  size="sm"
+                  tone="muted"
+                  className="gs-chevron"
+                  data-open={expandedDims.technicalChoices ? "true" : "false"}
+                />
+              </button>
+              <div
+                className="gs-collapse"
+                data-open={expandedDims.technicalChoices ? "true" : "false"}
+              >
+                <div className="gs-collapse-inner">
+                  <div className="px-3.5 pb-3.5 space-y-2">
+                    {structuredReport.technicalChoices.map((tc, idx) => (
+                      <div key={idx} className="gs-inspector-dim-item space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+                          <span className="min-w-0 max-w-full text-xs font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                            {tc.topic}
+                          </span>
+                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[9.5px]">
+                            选定方案
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] font-medium text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                          {tc.chosen}
+                        </p>
+                        {tc.rationale && (
+                          <p className="text-[11px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
+                            选型理由：{tc.rationale}
+                          </p>
+                        )}
+                        {tc.alternatives.length > 0 && (
+                          <p className="text-[10.5px] gs-text-muted">
+                            备选对比：{tc.alternatives.join(" / ")}
+                          </p>
+                        )}
+                        {tc.tradeoffs && (
+                          <p className="text-[10.5px] gs-text-muted">
+                            权衡取舍：{tc.tradeoffs}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 整体架构设计 */}
+          {populatedDimensions.includes("architecture") && (
+            <div>
+              <button
+                type="button"
+                aria-expanded={Boolean(expandedDims.architecture)}
+                onClick={() => toggleDimension("architecture")}
+                className="gs-inspector-dim-trigger"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text)]">
+                  <StudioIcon name="layers" size="sm" tone="accent" />
+                  <span>整体架构设计</span>
+                  {structuredReport.architecture.modules.length > 0 && (
+                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
+                      {structuredReport.architecture.modules.length} 模块
+                    </span>
+                  )}
+                </span>
+                <StudioIcon
+                  name="chevron-right"
+                  size="sm"
+                  tone="muted"
+                  className="gs-chevron"
+                  data-open={expandedDims.architecture ? "true" : "false"}
+                />
+              </button>
+              <div
+                className="gs-collapse"
+                data-open={expandedDims.architecture ? "true" : "false"}
+              >
+                <div className="gs-collapse-inner">
+                  <div className="px-3.5 pb-3.5 space-y-2 text-[11.5px]">
+                    {structuredReport.architecture.overview && (
+                      <MarkdownContent
+                        content={structuredReport.architecture.overview}
+                        className="gs-wiki-prose text-[11.5px]"
+                        context={{ surface: "report", projectId }}
+                      />
+                    )}
+                    {structuredReport.architecture.dataFlow && (
+                      <div className="gs-inspector-dim-item font-mono text-[10.5px] text-[var(--gs-text-secondary)] break-words">
+                        数据流：{structuredReport.architecture.dataFlow}
+                      </div>
+                    )}
+                    {structuredReport.architecture.modules.length > 0 && (
+                      <div className="space-y-1.5">
+                        {structuredReport.architecture.modules.map((mod, idx) => (
+                          <div
+                            key={idx}
+                            className="gs-inspector-dim-item space-y-0.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1 min-w-0">
+                              <span className="min-w-0 max-w-full font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                                {mod.name}
+                              </span>
+                              {mod.paths.length > 0 && (
+                                <span className="font-mono text-[10px] gs-text-muted truncate max-w-full">
+                                  {mod.paths.join(", ")}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] gs-text-secondary leading-relaxed">
+                              {mod.responsibility}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {structuredReport.architecture.boundaries.length > 0 && (
+                      <ul className="list-disc pl-4 space-y-0.5 text-[11px] gs-text-muted leading-relaxed">
+                        {structuredReport.architecture.boundaries.map(
+                          (b, idx) => (
+                            <li key={idx}>{b}</li>
+                          ),
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 实施方案 */}
+          {populatedDimensions.includes("implementation") && (
+            <div>
+              <button
+                type="button"
+                aria-expanded={Boolean(expandedDims.implementation)}
+                onClick={() => toggleDimension("implementation")}
+                className="gs-inspector-dim-trigger"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text)]">
+                  <StudioIcon name="git-branch" size="sm" tone="accent" />
+                  <span>实施方案</span>
+                  {structuredReport.implementation.changedFiles.length > 0 && (
+                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
+                      {structuredReport.implementation.changedFiles.length} 文件
+                    </span>
+                  )}
+                </span>
+                <StudioIcon
+                  name="chevron-right"
+                  size="sm"
+                  tone="muted"
+                  className="gs-chevron"
+                  data-open={expandedDims.implementation ? "true" : "false"}
+                />
+              </button>
+              <div
+                className="gs-collapse"
+                data-open={expandedDims.implementation ? "true" : "false"}
+              >
+                <div className="gs-collapse-inner">
+                  <div className="px-3.5 pb-3.5 space-y-2 text-[11.5px]">
+                    {structuredReport.implementation.approach && (
+                      <MarkdownContent
+                        content={structuredReport.implementation.approach}
+                        className="gs-wiki-prose text-[11.5px]"
+                        context={{ surface: "report", projectId }}
+                      />
+                    )}
+                    {structuredReport.implementation.steps.length > 0 && (
+                      <ol className="list-decimal pl-4 space-y-1 text-[var(--gs-text-secondary)] leading-relaxed">
+                        {structuredReport.implementation.steps.map(
+                          (step, idx) => (
+                            <li key={idx}>{step}</li>
+                          ),
+                        )}
+                      </ol>
+                    )}
+                    {structuredReport.implementation.changedFiles.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {structuredReport.implementation.changedFiles.map(
+                          (filePath) => (
+                            <button
+                              key={filePath}
+                              type="button"
+                              onClick={() => {
+                                const matched =
+                                  effectiveDiffFiles.find(
+                                    (f) => f.path === filePath,
+                                  ) ??
+                                  ({
+                                    path: filePath,
+                                    status: "modified",
+                                    additions: 0,
+                                    deletions: 0,
+                                    isBinary: false,
+                                    isImage: false,
+                                    inReport: true,
+                                    inGit: false,
+                                  } satisfies TaskReportDiffFileSummary);
+                                onOpenFileDiff?.(matched);
+                              }}
+                              title={`点击查看 ${filePath} 的 Diff`}
+                              className="inline-flex items-center gap-1 rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] break-all transition cursor-pointer"
+                            >
+                              <StudioIcon name="file-code" size="xs" tone="muted" className="shrink-0" />
+                              <span>{filePath}</span>
+                            </button>
+                          ),
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 缺失维度轻提示 */}
+          {structuredReport.completeness.missingSections.length > 0 &&
+            projectId &&
+            onOpenFullTaskReport && (
+              <div className="flex items-center justify-between gap-2 bg-[var(--gs-inspector-band-bg)] px-3.5 py-2 text-[11px] gs-text-muted">
+                <span className="truncate">
+                  待补充：
+                  {structuredReport.completeness.missingSections
+                    .map((s) => SECTION_LABELS[s] ?? s)
+                    .join("、")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onOpenFullTaskReport(taskId, projectId)}
+                  className="shrink-0 font-medium text-[var(--gs-text)] hover:underline"
+                >
+                  补充维度
+                </button>
+              </div>
+            )}
+        </section>
+      )}
+
+      {/* ============ 4. 本任务交付文档与产出 ============ */}
+      {hasArtifacts && (
+        <section className="gs-card rounded-2xl border p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text)]">
+              <StudioIcon name="book-open" size="sm" tone="secondary" />
+              <span>本任务交付与产出 ({totalArtifactsCount})</span>
+            </div>
+            {effectiveReportDoc && (
+              <button
+                type="button"
+                onClick={() => onOpenKnowledgeDoc(effectiveReportDoc.path)}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+              >
+                <StudioIcon name="external-link" size="xs" />
+                <span>在 Wiki 中打开</span>
+              </button>
+            )}
+          </div>
+
+          {mergedDeliverables.wikiDocs.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[10.5px] font-semibold gs-text-muted">
+                同步固化的 Wiki 文档
+              </div>
+              <div className="flex flex-wrap gap-1.5 min-w-0">
+                {mergedDeliverables.wikiDocs.map((doc) => (
+                  <button
+                    key={doc.path}
+                    type="button"
+                    title={doc.path}
+                    onClick={() => onOpenKnowledgeDoc(doc.path)}
+                    className="gs-btn-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px]"
+                  >
+                    <StudioIcon name="book-open" size="xs" tone="accent" className="shrink-0" />
+                    <span className="min-w-0 truncate font-mono">{doc.path}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {mergedDeliverables.textDocs.length > 0 && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap gap-1.5 min-w-0">
+                {mergedDeliverables.textDocs.map((doc) => {
+                  const activeDoc = effectiveReportDoc?.path === doc.path;
+                  return (
+                    <button
+                      key={doc.path}
+                      type="button"
+                      title={doc.path}
+                      data-active={activeDoc ? "true" : "false"}
+                      onClick={() => setSelectedReportDocPath(doc.path)}
+                      className="gs-inspector-pill inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-left text-[11px]"
+                    >
+                      <StudioIcon name="file-text" size="xs" className="shrink-0" />
+                      <span className="min-w-0 truncate font-mono">{doc.path}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {effectiveReportDoc && (
+                <div
+                  data-testid="drawer-inline-report-content"
+                  className="gs-wiki-paper rounded-xl overflow-hidden"
+                >
+                  <div className="flex items-center justify-between gap-2 min-w-0 border-b border-[var(--gs-hairline)] bg-[var(--gs-inspector-band-bg)] px-3 py-1.5 text-[10.5px] font-mono gs-text-muted">
+                    <span className="truncate">{effectiveReportDoc.path}</span>
+                    <span className="uppercase shrink-0">
+                      {reportDocKind ?? effectiveReportDoc.kind}
+                    </span>
+                  </div>
+                  <div className="p-3.5 max-h-80 overflow-y-auto gs-scroll-pane">
+                    {loadingReportDoc ? (
+                      <div className="flex items-center gap-2 text-xs gs-text-muted py-4 justify-center">
+                        <StudioIcon name="loader" size="sm" spin />
+                        <span>加载文档正文中…</span>
+                      </div>
+                    ) : reportDocKind === "markdown" ? (
+                      <MarkdownContent
+                        content={reportDocContent ?? ""}
+                        className="gs-wiki-prose text-xs"
+                        context={{
+                          surface: "report",
+                          projectId,
+                          docPath: effectiveReportDoc.path,
+                        }}
+                      />
+                    ) : (
+                      <pre className="font-mono text-[11px] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed text-[var(--gs-text-secondary)]">
+                        {reportDocContent ?? ""}
+                      </pre>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {imageLightboxItems.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium gs-text-muted">
+                <StudioIcon name="image" size="sm" />
+                <span>视觉产出与截图 ({imageLightboxItems.length})</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {imageLightboxItems.map((imgItem, idx) => (
+                  <InlineMediaThumbnail
+                    key={imgItem.id}
+                    item={imgItem}
+                    variant="grid"
+                    buttonTestId={`inspector-visual-shot-${imgItem.sourcePath ?? imgItem.id}`}
+                    onOpen={() => setLightboxIdx(idx)}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ============ 5. 参考依据与可折叠任务书（低权重收口） ============ */}
+      {hasSpecSection && (
+        <section
+          data-testid="drawer-task-spec-section"
+          className="gs-card rounded-2xl border p-4 space-y-2.5"
+        >
+          <div className="text-xs font-semibold text-[var(--gs-text)]">
+            参考依据与任务书 ({referencedDocs.length})
+          </div>
+          {referencedDocs.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 min-w-0">
+              {referencedDocs.map((doc) => (
+                <button
+                  key={doc.path}
+                  type="button"
+                  title={doc.path}
+                  onClick={() => onOpenKnowledgeDoc(doc.path)}
+                  className="gs-btn-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px]"
+                >
+                  <StudioIcon name="book-open" size="xs" tone="muted" className="shrink-0" />
+                  <span className="min-w-0 truncate font-mono">{doc.path}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {job?.specMd?.trim() && (
+            <>
+              <button
+                type="button"
+                aria-expanded={specExpanded}
+                onClick={() => setSpecExpanded((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition pt-0.5"
+              >
+                <StudioIcon
+                  name="chevron-right"
+                  size="sm"
+                  className="gs-chevron"
+                  data-open={specExpanded ? "true" : "false"}
+                />
+                <span>完整派单任务书（Spec & Wiki 约束）</span>
+              </button>
+
+              <div
+                className="gs-collapse"
+                data-open={specExpanded ? "true" : "false"}
+              >
+                <div className="gs-collapse-inner">
+                  {specExpanded && (
+                    <div className="gs-surface-subtle mt-2 rounded-xl border p-3.5 max-h-72 overflow-y-auto gs-scroll-pane">
+                      <MarkdownContent
+                        content={job.specMd}
+                        className="gs-wiki-prose text-xs"
+                        context={{ surface: "report", projectId }}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
+      <MediaLightbox
+        testId="inspector-image-lightbox"
+        open={lightboxIdx !== null && imageLightboxItems.length > 0}
+        items={imageLightboxItems}
+        index={lightboxIdx ?? 0}
+        onIndexChange={(next) => setLightboxIdx(next)}
+        onClose={() => setLightboxIdx(null)}
+        extraActions={(item) =>
+          item.wikiPath ? (
+            <button
+              type="button"
+              onClick={() => {
+                const targetPath = item.wikiPath!;
+                setLightboxIdx(null);
+                onOpenKnowledgeDoc(targetPath);
+              }}
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium"
+            >
+              <StudioIcon name="external-link" size="xs" />
+              <span>在 Wiki 中查看</span>
+            </button>
+          ) : null
+        }
+      />
+    </div>
+  );
+}

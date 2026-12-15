@@ -1,0 +1,2834 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-palette="neutral">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>GameStudio · 通用调度无项目修复与通用工作区双端设计稿 v2.0</title>
+  <style>
+    /* ========================================================================
+     * GameStudio Canonical Design Tokens (--gs-* from apps/web/src/index.css & palettes.ts)
+     * 6 Palettes (neutral / warm / obsidian / slate / sage / amber) x Light/Dark
+     * Zero external dependencies, zero info-blue badges
+     * ======================================================================== */
+    :root,
+    html[data-theme="light"] {
+      color-scheme: light;
+      --gs-bg: #fafafa;
+      --gs-sidebar: #f2f2f2;
+      --gs-surface: #ffffff;
+      --gs-surface-subtle: #ebebeb;
+      --gs-surface-hover: #e3e3e3;
+      --gs-surface-elevated: #ffffff;
+      --gs-composer: #ffffff;
+      --gs-border-subtle: rgba(0, 0, 0, 0.05);
+      --gs-hairline: rgba(0, 0, 0, 0.075);
+      --gs-border: rgba(0, 0, 0, 0.105);
+      --gs-border-strong: rgba(0, 0, 0, 0.18);
+      --gs-text: #181818;
+      --gs-text-secondary: #454545;
+      --gs-text-muted: #6b6b6b;
+      --gs-accent: #181818;
+      --gs-accent-fg: #ffffff;
+      --gs-accent-soft: rgba(0, 0, 0, 0.055);
+      --gs-user-bubble: #ededed;
+      --gs-user-bubble-text: #181818;
+      --gs-code-bg: rgba(44, 88, 124, 0.075);
+      --gs-code-border: rgba(44, 88, 124, 0.14);
+      --gs-code-text: #27547a;
+      --gs-ring: rgba(24, 24, 24, 0.22);
+      --gs-card-accent-rail: var(--gs-border-strong);
+      --gs-topbar-bg: var(--gs-sidebar);
+      --gs-tabbar-bg: var(--gs-surface);
+      --gs-dock-shadow: -1px 0 0 var(--gs-border);
+      --gs-sidebar-shadow: inset -1px 0 0 var(--gs-hairline);
+      --gs-scrim: rgba(0, 0, 0, 0.42);
+      --gs-shadow-floating: 0 8px 24px -6px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.05);
+      --gs-shadow-popover: 0 6px 18px -4px rgba(0, 0, 0, 0.09), 0 1px 2px rgba(0, 0, 0, 0.05);
+
+      --gs-success: #047857;
+      --gs-success-soft: rgba(5, 150, 105, 0.085);
+      --gs-success-border: rgba(5, 150, 105, 0.25);
+      --gs-warning: #b45309;
+      --gs-warning-soft: rgba(217, 119, 6, 0.085);
+      --gs-warning-border: rgba(217, 119, 6, 0.27);
+      --gs-danger: #be123c;
+      --gs-danger-soft: rgba(225, 29, 72, 0.08);
+      --gs-danger-border: rgba(225, 29, 72, 0.26);
+      --gs-board-progress-track: rgba(0, 0, 0, 0.075);
+      --gs-board-progress-done: #047857;
+      --gs-board-progress-running: color-mix(in srgb, #047857 52%, transparent);
+      --gs-board-progress-attention: #d97706;
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --gs-bg: #181818;
+      --gs-sidebar: #212121;
+      --gs-surface: #242424;
+      --gs-surface-subtle: #2d2d2d;
+      --gs-surface-hover: #363636;
+      --gs-surface-elevated: #2a2a2a;
+      --gs-composer: #252525;
+      --gs-border-subtle: rgba(255, 255, 255, 0.055);
+      --gs-hairline: rgba(255, 255, 255, 0.08);
+      --gs-border: rgba(255, 255, 255, 0.11);
+      --gs-border-strong: rgba(255, 255, 255, 0.18);
+      --gs-text: #e8e8e8;
+      --gs-text-secondary: #b4b4b4;
+      --gs-text-muted: #8e8e8e;
+      --gs-accent: #ececec;
+      --gs-accent-fg: #181818;
+      --gs-accent-soft: rgba(255, 255, 255, 0.075);
+      --gs-user-bubble: #2a2a2a;
+      --gs-user-bubble-text: #f0f0f0;
+      --gs-code-bg: rgba(147, 180, 208, 0.08);
+      --gs-code-border: rgba(147, 180, 208, 0.14);
+      --gs-code-text: #93b4d0;
+      --gs-ring: rgba(255, 255, 255, 0.24);
+      --gs-card-accent-rail: var(--gs-border-strong);
+      --gs-topbar-bg: var(--gs-sidebar);
+      --gs-tabbar-bg: var(--gs-surface);
+      --gs-dock-shadow: -1px 0 0 var(--gs-border);
+      --gs-sidebar-shadow: inset -1px 0 0 var(--gs-hairline);
+      --gs-scrim: rgba(0, 0, 0, 0.58);
+      --gs-shadow-floating: 0 12px 30px -6px rgba(0, 0, 0, 0.52);
+      --gs-shadow-popover: 0 10px 26px -6px rgba(0, 0, 0, 0.54);
+
+      --gs-success: #34d399;
+      --gs-success-soft: rgba(52, 211, 153, 0.11);
+      --gs-success-border: rgba(52, 211, 153, 0.27);
+      --gs-warning: #fbbf24;
+      --gs-warning-soft: rgba(251, 191, 36, 0.11);
+      --gs-warning-border: rgba(251, 191, 36, 0.29);
+      --gs-danger: #fb7185;
+      --gs-danger-soft: rgba(251, 113, 133, 0.11);
+      --gs-danger-border: rgba(251, 113, 133, 0.29);
+      --gs-board-progress-track: rgba(255, 255, 255, 0.09);
+      --gs-board-progress-done: #34d399;
+      --gs-board-progress-running: color-mix(in srgb, #34d399 50%, transparent);
+      --gs-board-progress-attention: #fbbf24;
+    }
+
+    /* Palette 2: warm */
+    html[data-palette="warm"][data-theme="light"] {
+      --gs-bg: #f7f5f0;
+      --gs-sidebar: #eeebe4;
+      --gs-surface: #fffefb;
+      --gs-surface-subtle: #ece8df;
+      --gs-surface-hover: #e2dcd1;
+      --gs-surface-elevated: #fffefb;
+      --gs-composer: #fffefb;
+      --gs-border-subtle: rgba(41, 37, 36, 0.055);
+      --gs-hairline: rgba(41, 37, 36, 0.07);
+      --gs-border: rgba(41, 37, 36, 0.095);
+      --gs-border-strong: rgba(41, 37, 36, 0.17);
+      --gs-text: #1c1917;
+      --gs-text-secondary: #44403c;
+      --gs-text-muted: #6c655e;
+      --gs-accent: #292524;
+      --gs-accent-fg: #fffefb;
+      --gs-accent-soft: rgba(41, 37, 36, 0.065);
+      --gs-ring: rgba(41, 37, 36, 0.22);
+      --gs-user-bubble: #eae4db;
+      --gs-user-bubble-text: #1c1917;
+    }
+    html[data-palette="warm"][data-theme="dark"] {
+      --gs-bg: #161412;
+      --gs-sidebar: #100f0d;
+      --gs-surface: #1f1c19;
+      --gs-surface-subtle: #272320;
+      --gs-surface-hover: #312c28;
+      --gs-surface-elevated: #25211e;
+      --gs-composer: #221f1c;
+      --gs-border-subtle: rgba(255, 248, 240, 0.055);
+      --gs-hairline: rgba(255, 248, 240, 0.07);
+      --gs-border: rgba(255, 248, 240, 0.095);
+      --gs-border-strong: rgba(255, 248, 240, 0.17);
+      --gs-text: #f0ebe4;
+      --gs-text-secondary: #c4bbb2;
+      --gs-text-muted: #92887f;
+      --gs-accent: #ede7df;
+      --gs-accent-fg: #161412;
+      --gs-accent-soft: rgba(255, 248, 240, 0.085);
+      --gs-ring: rgba(237, 231, 223, 0.24);
+      --gs-user-bubble: #312c28;
+      --gs-user-bubble-text: #f5f0ea;
+    }
+
+    /* Palette 3: obsidian */
+    html[data-palette="obsidian"][data-theme="light"] {
+      --gs-bg: #ffffff;
+      --gs-sidebar: #f5f5f7;
+      --gs-surface: #ffffff;
+      --gs-surface-subtle: #f1f1f3;
+      --gs-surface-hover: #e6e6ea;
+      --gs-surface-elevated: #ffffff;
+      --gs-composer: #ffffff;
+      --gs-border-subtle: rgba(9, 9, 11, 0.06);
+      --gs-hairline: rgba(9, 9, 11, 0.075);
+      --gs-border: rgba(9, 9, 11, 0.1);
+      --gs-border-strong: rgba(9, 9, 11, 0.19);
+      --gs-text: #09090b;
+      --gs-text-secondary: #323238;
+      --gs-text-muted: #5d5d66;
+      --gs-accent: #09090b;
+      --gs-accent-fg: #ffffff;
+      --gs-accent-soft: rgba(9, 9, 11, 0.06);
+      --gs-ring: rgba(9, 9, 11, 0.24);
+      --gs-user-bubble: #ededf0;
+      --gs-user-bubble-text: #09090b;
+    }
+    html[data-palette="obsidian"][data-theme="dark"] {
+      --gs-bg: #09090b;
+      --gs-sidebar: #040405;
+      --gs-surface: #121215;
+      --gs-surface-subtle: #1a1a1f;
+      --gs-surface-hover: #24242b;
+      --gs-surface-elevated: #17171b;
+      --gs-composer: #141418;
+      --gs-border-subtle: rgba(255, 255, 255, 0.055);
+      --gs-hairline: rgba(255, 255, 255, 0.075);
+      --gs-border: rgba(255, 255, 255, 0.095);
+      --gs-border-strong: rgba(255, 255, 255, 0.18);
+      --gs-text: #f5f5f7;
+      --gs-text-secondary: #c0c0c8;
+      --gs-text-muted: #8a8a95;
+      --gs-accent: #ffffff;
+      --gs-accent-fg: #09090b;
+      --gs-accent-soft: rgba(255, 255, 255, 0.09);
+      --gs-ring: rgba(255, 255, 255, 0.28);
+      --gs-user-bubble: #222228;
+      --gs-user-bubble-text: #ffffff;
+    }
+
+    /* Palette 4: slate */
+    html[data-palette="slate"][data-theme="light"] {
+      --gs-bg: #f4f6fb;
+      --gs-sidebar: #eaedf5;
+      --gs-surface: #ffffff;
+      --gs-surface-subtle: #e9eef7;
+      --gs-surface-hover: #dde4f2;
+      --gs-surface-elevated: #ffffff;
+      --gs-composer: #ffffff;
+      --gs-border-subtle: rgba(15, 23, 42, 0.055);
+      --gs-hairline: rgba(15, 23, 42, 0.075);
+      --gs-border: rgba(15, 23, 42, 0.095);
+      --gs-border-strong: rgba(15, 23, 42, 0.17);
+      --gs-text: #0f172a;
+      --gs-text-secondary: #334155;
+      --gs-text-muted: #596980;
+      --gs-accent: #2949d6;
+      --gs-accent-fg: #ffffff;
+      --gs-accent-soft: rgba(41, 73, 214, 0.095);
+      --gs-ring: rgba(41, 73, 214, 0.32);
+      --gs-user-bubble: #e5ecf8;
+      --gs-user-bubble-text: #0f172a;
+    }
+    html[data-palette="slate"][data-theme="dark"] {
+      --gs-bg: #10141d;
+      --gs-sidebar: #0b0e15;
+      --gs-surface: #171c28;
+      --gs-surface-subtle: #1f2636;
+      --gs-surface-hover: #273044;
+      --gs-surface-elevated: #1d2332;
+      --gs-composer: #1b2130;
+      --gs-border-subtle: rgba(148, 163, 184, 0.075);
+      --gs-hairline: rgba(148, 163, 184, 0.1);
+      --gs-border: rgba(148, 163, 184, 0.13);
+      --gs-border-strong: rgba(148, 163, 184, 0.23);
+      --gs-text: #eef2fa;
+      --gs-text-secondary: #b8c4d8;
+      --gs-text-muted: #8896b0;
+      --gs-accent: #7da6ff;
+      --gs-accent-fg: #0b1120;
+      --gs-accent-soft: rgba(125, 166, 255, 0.14);
+      --gs-ring: rgba(125, 166, 255, 0.36);
+      --gs-user-bubble: #27334b;
+      --gs-user-bubble-text: #f3f6fc;
+    }
+
+    /* Palette 5: sage */
+    html[data-palette="sage"][data-theme="light"] {
+      --gs-bg: #f3f6f4;
+      --gs-sidebar: #e9efeb;
+      --gs-surface: #ffffff;
+      --gs-surface-subtle: #e5ede8;
+      --gs-surface-hover: #d8e3dc;
+      --gs-surface-elevated: #ffffff;
+      --gs-composer: #ffffff;
+      --gs-border-subtle: rgba(20, 40, 29, 0.055);
+      --gs-hairline: rgba(20, 40, 29, 0.075);
+      --gs-border: rgba(20, 40, 29, 0.095);
+      --gs-border-strong: rgba(20, 40, 29, 0.17);
+      --gs-text: #14241b;
+      --gs-text-secondary: #344e41;
+      --gs-text-muted: #556e60;
+      --gs-accent: #1b684e;
+      --gs-accent-fg: #ffffff;
+      --gs-accent-soft: rgba(27, 104, 78, 0.1);
+      --gs-ring: rgba(27, 104, 78, 0.32);
+      --gs-user-bubble: #e1ece5;
+      --gs-user-bubble-text: #14241b;
+    }
+    html[data-palette="sage"][data-theme="dark"] {
+      --gs-bg: #111614;
+      --gs-sidebar: #0c100e;
+      --gs-surface: #181e1b;
+      --gs-surface-subtle: #202824;
+      --gs-surface-hover: #28332d;
+      --gs-surface-elevated: #1d2521;
+      --gs-composer: #1b231f;
+      --gs-border-subtle: rgba(167, 243, 208, 0.06);
+      --gs-hairline: rgba(167, 243, 208, 0.085);
+      --gs-border: rgba(167, 243, 208, 0.105);
+      --gs-border-strong: rgba(167, 243, 208, 0.19);
+      --gs-text: #e9f2ed;
+      --gs-text-secondary: #b5c8bd;
+      --gs-text-muted: #839c8e;
+      --gs-accent: #6ee7b7;
+      --gs-accent-fg: #0a1a13;
+      --gs-accent-soft: rgba(110, 231, 183, 0.13);
+      --gs-ring: rgba(110, 231, 183, 0.34);
+      --gs-user-bubble: #22362d;
+      --gs-user-bubble-text: #f1f8f4;
+    }
+
+    /* Palette 6: amber */
+    html[data-palette="amber"][data-theme="light"] {
+      --gs-bg: #f9f7f2;
+      --gs-sidebar: #f0ebe1;
+      --gs-surface: #fffefb;
+      --gs-surface-subtle: #ede6da;
+      --gs-surface-hover: #e3dacb;
+      --gs-surface-elevated: #fffefb;
+      --gs-composer: #fffefb;
+      --gs-border-subtle: rgba(68, 44, 18, 0.055);
+      --gs-hairline: rgba(68, 44, 18, 0.075);
+      --gs-border: rgba(68, 44, 18, 0.095);
+      --gs-border-strong: rgba(68, 44, 18, 0.17);
+      --gs-text: #1f1a14;
+      --gs-text-secondary: #4a3f32;
+      --gs-text-muted: #6e6050;
+      --gs-accent: #a84a08;
+      --gs-accent-fg: #ffffff;
+      --gs-accent-soft: rgba(168, 74, 8, 0.1);
+      --gs-ring: rgba(168, 74, 8, 0.32);
+      --gs-user-bubble: #eee5d6;
+      --gs-user-bubble-text: #1f1a14;
+    }
+    html[data-palette="amber"][data-theme="dark"] {
+      --gs-bg: #161411;
+      --gs-sidebar: #100e0c;
+      --gs-surface: #1e1b18;
+      --gs-surface-subtle: #27231f;
+      --gs-surface-hover: #322c26;
+      --gs-surface-elevated: #24201c;
+      --gs-composer: #221e1a;
+      --gs-border-subtle: rgba(251, 191, 36, 0.065);
+      --gs-hairline: rgba(251, 191, 36, 0.09);
+      --gs-border: rgba(251, 191, 36, 0.115);
+      --gs-border-strong: rgba(251, 191, 36, 0.21);
+      --gs-text: #f3ede4;
+      --gs-text-secondary: #ccc1b1;
+      --gs-text-muted: #968877;
+      --gs-accent: #f5b841;
+      --gs-accent-fg: #1b150c;
+      --gs-accent-soft: rgba(245, 184, 65, 0.13);
+      --gs-ring: rgba(245, 184, 65, 0.36);
+      --gs-user-bubble: #352b20;
+      --gs-user-bubble-text: #f7f1e7;
+    }
+
+    :root {
+      --gs-dur-fast: 150ms;
+      --gs-dur-base: 210ms;
+      --gs-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+      --gs-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", Roboto, sans-serif;
+      --gs-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background-color: var(--gs-bg);
+      color: var(--gs-text);
+      font-family: var(--gs-font-sans);
+      -webkit-font-smoothing: antialiased;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    button, input, textarea, select { font-family: inherit; color: inherit; }
+    button { cursor: pointer; background: none; border: none; padding: 0; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+      outline: 2px solid var(--gs-ring);
+      outline-offset: 1px;
+    }
+
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mono { font-family: var(--gs-font-mono); }
+
+    @keyframes gsDotBreathe {
+      0%, 100% { opacity: 0.45; transform: scale(0.9); }
+      50% { opacity: 1; transform: scale(1.08); }
+    }
+    .gs-dot { display: inline-block; width: 7px; height: 7px; border-radius: 9999px; flex-shrink: 0; }
+    .gs-dot-sm { width: 6px; height: 6px; }
+    .gs-dot-success { background-color: var(--gs-success); }
+    .gs-dot-warning { background-color: var(--gs-warning); }
+    .gs-dot-danger { background-color: var(--gs-danger); }
+    .gs-dot-neutral { background-color: var(--gs-text-muted); }
+    .gs-dot-breathe { animation: gsDotBreathe 2.4s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .gs-dot-breathe { animation: none !important; opacity: 1 !important; transform: none !important; }
+    }
+
+    /* Badges & Cards (Strictly neutral by default; zero info-blue badges) */
+    .gs-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: 9999px;
+      border: 1px solid var(--gs-border);
+      padding: 1px 7px;
+      font-size: 10.5px;
+      font-weight: 500;
+      line-height: 1.35;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .gs-badge-neutral { background-color: var(--gs-surface-subtle); border-color: var(--gs-border); color: var(--gs-text-secondary); }
+    .gs-badge-success { background-color: var(--gs-success-soft); border-color: var(--gs-success-border); color: var(--gs-success); }
+    .gs-badge-warning { background-color: var(--gs-warning-soft); border-color: var(--gs-warning-border); color: var(--gs-warning); }
+    .gs-badge-danger { background-color: var(--gs-danger-soft); border-color: var(--gs-danger-border); color: var(--gs-danger); }
+
+    .gs-card {
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      border-radius: 14px;
+    }
+    .gs-editorial-card {
+      position: relative;
+      overflow: hidden;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      border-radius: 14px;
+    }
+    .gs-editorial-card::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 3px;
+      background-color: var(--gs-card-accent-rail);
+      pointer-events: none;
+    }
+    .gs-editorial-card-success {
+      --gs-card-accent-rail: var(--gs-success);
+      background-color: color-mix(in srgb, var(--gs-success-soft) 36%, var(--gs-surface));
+      border-color: color-mix(in srgb, var(--gs-success-border) 68%, var(--gs-border));
+    }
+    .gs-editorial-card-warning {
+      --gs-card-accent-rail: var(--gs-warning);
+      background-color: color-mix(in srgb, var(--gs-warning-soft) 34%, var(--gs-surface));
+      border-color: color-mix(in srgb, var(--gs-warning-border) 72%, var(--gs-border));
+    }
+    .gs-editorial-card-danger {
+      --gs-card-accent-rail: var(--gs-danger);
+      background-color: color-mix(in srgb, var(--gs-danger-soft) 38%, var(--gs-surface));
+      border-color: color-mix(in srgb, var(--gs-danger-border) 72%, var(--gs-border));
+    }
+
+    .gs-btn-primary {
+      background-color: var(--gs-accent);
+      color: var(--gs-accent-fg);
+      border: 1px solid transparent;
+      border-radius: 9px;
+      font-weight: 600;
+      padding: 5px 11px;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: opacity var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-btn-primary:hover { opacity: 0.9; }
+    .gs-btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .gs-btn-ghost {
+      background-color: var(--gs-surface-subtle);
+      color: var(--gs-text-secondary);
+      border: 1px solid var(--gs-border);
+      border-radius: 9px;
+      font-weight: 500;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard), color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-btn-ghost:hover { background-color: var(--gs-surface-hover); color: var(--gs-text); }
+
+    .gs-btn-outline {
+      background-color: transparent;
+      color: var(--gs-text-secondary);
+      border: 1px solid var(--gs-border);
+      border-radius: 9px;
+      font-weight: 500;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .gs-btn-outline:hover { background-color: var(--gs-surface-subtle); color: var(--gs-text); }
+
+    .gs-input {
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-border);
+      color: var(--gs-text);
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 12px;
+      width: 100%;
+    }
+    .gs-input:focus { outline: none; background-color: var(--gs-surface); border-color: var(--gs-border-strong); }
+
+    /* ========================================================================
+     * Review Chrome (Toolbar + Scenario Strip)
+     * ======================================================================== */
+    .draft-shell {
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background-color: color-mix(in srgb, var(--gs-sidebar) 55%, var(--gs-bg));
+    }
+
+    .review-toolbar {
+      min-height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 14px;
+      background-color: var(--gs-sidebar);
+      border-bottom: 1px solid var(--gs-border);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .review-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .review-brand-mark {
+      width: 24px; height: 24px;
+      border-radius: 7px;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .review-controls {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 9px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-border);
+      gap: 2px;
+    }
+    .seg-btn {
+      padding: 3px 9px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--gs-text-secondary);
+      white-space: nowrap;
+    }
+    .seg-btn:hover { color: var(--gs-text); }
+    .seg-btn[data-active="true"] {
+      background-color: var(--gs-surface);
+      color: var(--gs-text);
+      font-weight: 600;
+    }
+
+    .palette-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 9px;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      font-size: 11.5px;
+    }
+    .palette-pill select {
+      border: none;
+      background: transparent;
+      font-size: 11.5px;
+      outline: none;
+    }
+
+    .scenario-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      background-color: var(--gs-surface);
+      border-bottom: 1px solid var(--gs-border);
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+    .scenario-pill {
+      padding: 4px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--gs-border);
+      background-color: var(--gs-surface-subtle);
+      color: var(--gs-text-secondary);
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .scenario-pill:hover { background-color: var(--gs-surface-hover); color: var(--gs-text); }
+    .scenario-pill[data-active="true"] {
+      background-color: var(--gs-accent);
+      color: var(--gs-accent-fg);
+      border-color: var(--gs-accent);
+      font-weight: 600;
+    }
+
+    .stage-wrap {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      gap: 16px;
+    }
+
+    /* ========================================================================
+     * Desktop App Frame (1360x860 target proportion, pure 3-column flex dock)
+     * ======================================================================== */
+    .desktop-frame {
+      width: 100%;
+      max-width: 1360px;
+      height: 100%;
+      min-height: 620px;
+      max-height: 860px;
+      background-color: var(--gs-bg);
+      border: 1px solid var(--gs-border-strong);
+      border-radius: 16px;
+      overflow: hidden;
+      display: flex;
+      box-shadow: var(--gs-shadow-floating);
+      position: relative;
+    }
+
+    .gs-left-sidebar {
+      width: 252px;
+      flex-shrink: 0;
+      background-color: var(--gs-sidebar);
+      box-shadow: var(--gs-sidebar-shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .sidebar-brand-bar {
+      height: 44px;
+      padding: 0 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .sidebar-nav {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 8px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .gs-section-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: var(--gs-text-muted);
+    }
+    .gs-sidebar-divider {
+      height: 1px;
+      background-color: var(--gs-hairline);
+      margin: 2px 6px;
+    }
+    .gs-sidebar-leaf {
+      position: relative;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 9px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      color: var(--gs-text-secondary);
+      text-align: left;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard), color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-sidebar-leaf:hover { background-color: var(--gs-surface-hover); color: var(--gs-text); }
+    .gs-sidebar-leaf[data-active="true"] {
+      background-color: var(--gs-surface-subtle);
+      color: var(--gs-text);
+      font-weight: 600;
+    }
+    .gs-sidebar-leaf[data-active="true"]::before {
+      content: "";
+      position: absolute;
+      left: 2px; top: 6px; bottom: 6px;
+      width: 2.5px;
+      border-radius: 2px;
+      background-color: var(--gs-accent);
+    }
+    .sidebar-tree-children {
+      margin-left: 14px;
+      padding-left: 8px;
+      border-left: 1px solid var(--gs-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      margin-top: 2px;
+    }
+
+    /* Codex Minimal Footer (ONLY account-menu-trigger + silent CD quota ring) */
+    .sidebar-footer {
+      border-top: 1px solid var(--gs-hairline);
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .account-trigger {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+      padding: 4px 6px;
+      border-radius: 9px;
+      text-align: left;
+    }
+    .account-trigger:hover { background-color: var(--gs-surface-hover); }
+    .avatar-circle {
+      width: 26px; height: 26px;
+      border-radius: 9999px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .quota-ring-btn {
+      width: 28px; height: 28px;
+      border-radius: 9999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--gs-text-muted);
+      flex-shrink: 0;
+    }
+    .quota-ring-btn:hover { background-color: var(--gs-surface-hover); color: var(--gs-text); }
+
+    /* Center Canvas */
+    .gs-main-column {
+      flex: 1;
+      min-width: 340px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background-color: var(--gs-bg);
+    }
+    .gs-topbar {
+      height: 44px;
+      flex-shrink: 0;
+      padding: 0 14px;
+      background-color: var(--gs-topbar-bg);
+      border-bottom: 1px solid var(--gs-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .gs-scroll-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 18px 20px;
+    }
+    .chat-container {
+      max-width: 760px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .user-bubble-row { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .user-bubble {
+      max-width: 82%;
+      border-radius: 16px;
+      border: 1px solid var(--gs-border);
+      background-color: var(--gs-user-bubble);
+      color: var(--gs-user-bubble-text);
+      padding: 10px 14px;
+      font-size: 13px;
+      line-height: 1.55;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dispatcher-msg {
+      border-radius: 16px;
+      border: 1px solid var(--gs-border);
+      background-color: var(--gs-surface);
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .capsule-job-row {
+      border-radius: 11px;
+      border: 1px solid var(--gs-border);
+      background-color: var(--gs-surface-subtle);
+      padding: 8px 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .capsule-job-row:hover { border-color: var(--gs-border-strong); }
+
+    /* Unified Floating Composer (.gs-composer) */
+    .composer-dock {
+      padding: 8px 20px 16px;
+      background-color: var(--gs-bg);
+      flex-shrink: 0;
+    }
+    .composer-wrap {
+      max-width: 760px;
+      margin: 0 auto;
+      position: relative;
+    }
+    .gs-composer {
+      background-color: var(--gs-composer);
+      border: 1px solid var(--gs-border);
+      border-radius: 20px;
+      padding: 10px 14px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-composer:focus-within { border-color: var(--gs-border-strong); }
+    .gs-composer textarea {
+      width: 100%;
+      border: none;
+      background: transparent;
+      resize: none;
+      outline: none;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--gs-text);
+      min-height: 40px;
+    }
+    .gs-composer textarea::placeholder { color: var(--gs-text-muted); }
+
+    .mention-popover {
+      position: absolute;
+      left: 0;
+      bottom: calc(100% + 8px);
+      width: 340px;
+      max-width: 100%;
+      background-color: var(--gs-surface-elevated);
+      border: 1px solid var(--gs-border-strong);
+      border-radius: 14px;
+      box-shadow: var(--gs-shadow-popover);
+      padding: 8px;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .mention-group-label {
+      padding: 4px 8px 2px;
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--gs-text-muted);
+    }
+    .mention-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      font-size: 12px;
+      text-align: left;
+      color: var(--gs-text-secondary);
+    }
+    .mention-item:hover { background-color: var(--gs-surface-hover); color: var(--gs-text); }
+    .mention-item[data-selected="true"] { background-color: var(--gs-accent-soft); color: var(--gs-text); font-weight: 600; }
+
+    /* Right Non-Overlay Docked Inspector (420px flow dock, NO overlay!) */
+    .gs-right-dock {
+      width: 420px;
+      flex-shrink: 0;
+      background-color: var(--gs-sidebar);
+      box-shadow: var(--gs-dock-shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .dock-header {
+      height: 44px;
+      padding: 0 12px;
+      border-bottom: 1px solid var(--gs-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .dock-tabs {
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--gs-hairline);
+      display: flex;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .dock-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Project Pulse Grid & Board */
+    .pulse-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .desktop-frame.dock-open .pulse-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .pulse-rail {
+      height: 3px;
+      border-radius: 9999px;
+      background-color: var(--gs-board-progress-track);
+      overflow: hidden;
+      display: flex;
+    }
+    .board-columns-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .desktop-frame.dock-open .board-columns-4 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* ========================================================================
+     * Mobile Frame (390x844 native App Shell + 5-Tab Bottom Bar)
+     * ======================================================================== */
+    .phone-bezel {
+      width: 390px;
+      height: 844px;
+      max-height: calc(100vh - 130px);
+      flex-shrink: 0;
+      border-radius: 34px;
+      border: 1px solid var(--gs-border-strong);
+      background-color: var(--gs-bg);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      box-shadow: var(--gs-shadow-floating);
+    }
+    .mobile-header {
+      height: 54px;
+      flex-shrink: 0;
+      padding: 0 12px;
+      background-color: var(--gs-topbar-bg);
+      border-bottom: 1px solid var(--gs-hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .mobile-scroll-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .mobile-composer-dock {
+      padding: 6px 10px 8px;
+      background-color: var(--gs-bg);
+      flex-shrink: 0;
+      position: relative;
+    }
+    .mobile-tabbar {
+      height: 56px;
+      flex-shrink: 0;
+      background-color: var(--gs-tabbar-bg);
+      border-top: 1px solid var(--gs-border);
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      padding: 4px 4px 6px;
+    }
+    .mobile-tab-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 10px;
+      color: var(--gs-text-muted);
+      border-radius: 8px;
+    }
+    .mobile-tab-btn[data-active="true"] {
+      color: var(--gs-text);
+      font-weight: 600;
+    }
+
+    /* Mobile Sheets & Popovers */
+    .sheet-scrim {
+      position: absolute;
+      inset: 0;
+      background-color: var(--gs-scrim);
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+    }
+    .sheet-panel {
+      background-color: var(--gs-surface-elevated);
+      border-top: 1px solid var(--gs-border-strong);
+      border-radius: 20px 20px 0 0;
+      max-height: 82%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* Modal (Promote / Review Spec Drawer outside frame) */
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background-color: var(--gs-scrim);
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 460px;
+      background-color: var(--gs-surface-elevated);
+      border: 1px solid var(--gs-border-strong);
+      border-radius: 16px;
+      box-shadow: var(--gs-shadow-floating);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: 88%;
+      overflow-y: auto;
+    }
+
+    .popover-floating {
+      position: absolute;
+      background-color: var(--gs-surface-elevated);
+      border: 1px solid var(--gs-border-strong);
+      border-radius: 12px;
+      box-shadow: var(--gs-shadow-popover);
+      padding: 10px;
+      z-index: 45;
+    }
+
+    /* External Review Reference Rail (only shown when toggled in review toolbar) */
+    .spec-rail {
+      width: 340px;
+      height: 100%;
+      max-height: 860px;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      border-radius: 16px;
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .s1-compare-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .phone-bezel .s1-compare-grid {
+      grid-template-columns: 1fr;
+    }
+    @media (max-width: 960px) {
+      .s1-compare-grid { grid-template-columns: 1fr; }
+    }
+
+    .toast-banner {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background-color: var(--gs-surface-elevated);
+      border: 1px solid var(--gs-border-strong);
+      box-shadow: var(--gs-shadow-floating);
+      color: var(--gs-text);
+      padding: 7px 14px;
+      border-radius: 9999px;
+      font-size: 12px;
+      font-weight: 500;
+      z-index: 99;
+    }
+  </style>
+</head>
+<body>
+  <div class="draft-shell" id="app-root">
+    <!-- Review Toolbar -->
+    <header class="review-toolbar">
+      <div class="review-title-wrap">
+        <span class="review-brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+        </span>
+        <div style="min-width:0">
+          <div style="font-size:12.5px;font-weight:600" class="truncate">GameStudio · 通用调度无项目修复 & 通用工作区设计稿</div>
+          <div style="font-size:10.5px;color:var(--gs-text-muted)" class="truncate">tkt-ea86efb3 · v2.0 交互原型（严守三栏防遮挡 / 极简页脚 / --gs-* 令牌）</div>
+        </div>
+      </div>
+
+      <div class="review-controls">
+        <div class="seg-group" role="group" aria-label="端形态切换">
+          <button type="button" class="seg-btn" id="btn-device-desktop" data-active="true">桌面三栏 1360×860</button>
+          <button type="button" class="seg-btn" id="btn-device-mobile" data-active="false">移动端 390×844</button>
+        </div>
+        <div class="seg-group" role="group" aria-label="主题明暗">
+          <button type="button" class="seg-btn" id="btn-theme-dark" data-active="true">Dark</button>
+          <button type="button" class="seg-btn" id="btn-theme-light" data-active="false">Light</button>
+        </div>
+        <label class="palette-pill">
+          <span style="color:var(--gs-text-muted)">调色板</span>
+          <select id="select-palette" aria-label="选择调色板">
+            <option value="neutral">中性灰 neutral</option>
+            <option value="warm">暖岩灰 warm</option>
+            <option value="obsidian">极夜黑 obsidian</option>
+            <option value="slate">静谧蓝灰 slate</option>
+            <option value="sage">苔原绿灰 sage</option>
+            <option value="amber">琥珀砂灰 amber</option>
+          </select>
+        </label>
+        <button type="button" class="gs-btn-ghost" id="btn-toggle-dock">右检查栏 ⌘.</button>
+        <button type="button" class="gs-btn-ghost" id="btn-toggle-spec">方案与竞品速览</button>
+        <button type="button" class="gs-btn-outline" id="btn-reset-demo">重置演示</button>
+      </div>
+    </header>
+
+    <!-- 7 Interactive Scenarios -->
+    <nav class="scenario-bar" id="scenario-bar" aria-label="核心交互场景"></nav>
+
+    <!-- Main Interactive Stage -->
+    <main class="stage-wrap" id="stage-wrap"></main>
+  </div>
+
+  <div id="toast-container"></div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* --------------------------------------------------------------------
+       * Inline Monochrome SVG Icons (zero external assets)
+       * -------------------------------------------------------------------- */
+      function svgIcon(name, size) {
+        const s = size || 14;
+        const p = {
+          layers: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+          sparkles: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path d="M19 3v3M20.5 4.5h-3"/>',
+          workspace: '<polygon points="12 2 22 12 12 22 2 12 12 2"/><circle cx="12" cy="12" r="2.5"/>',
+          message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+          kanban: '<rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/>',
+          zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+          blocks: '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/><path d="M13 5h6v6M5 13v6h6"/>',
+          plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+          chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+          chevronDown: '<polyline points="6 9 12 15 18 9"/>',
+          arrowUpRight: '<line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/>',
+          panelRight: '<rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/>',
+          check: '<polyline points="20 6 9 17 4 12"/>',
+          checkCircle: '<circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/>',
+          alertCircle: '<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
+          send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+          paperclip: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+          fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+          settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+          book: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
+          close: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+          folderUp: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><polyline points="12 11 12 17"/><polyline points="9 14 12 11 15 14"/>',
+          refresh: '<polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+        };
+        return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0">' + (p[name] || '') + '</svg>';
+      }
+
+      /* Silent Monochrome CD Cooldown Ring (locked exception for footer/mobile header) */
+      function quotaCooldownSvg(usedRatio) {
+        var r = 7;
+        var circ = 2 * Math.PI * r;
+        var offset = circ * (1 - Math.max(0.08, Math.min(0.95, usedRatio || 0.34)));
+        return '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">' +
+          '<circle cx="10" cy="10" r="' + r + '" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-width="2.2"/>' +
+          '<circle cx="10" cy="10" r="' + r + '" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="' + circ.toFixed(1) + '" stroke-dashoffset="' + offset.toFixed(1) + '" transform="rotate(-90 10 10)"/>' +
+          '</svg>';
+      }
+
+      /* --------------------------------------------------------------------
+       * Scenarios & Initial State Factory
+       * -------------------------------------------------------------------- */
+      var SCENARIOS = [
+        { id: "S1", label: "S1 · 报错根因对比" },
+        { id: "S2", label: "S2 · 通用调度 · 无项目直派" },
+        { id: "S3", label: "S3 · 通用调度 · 对话建项目" },
+        { id: "S4", label: "S4 · 通用调度 · 歧义消歧兜底" },
+        { id: "S5", label: "S5 · 通用工作区 · 多会话与产物" },
+        { id: "S6", label: "S6 · 通用工作区 · 升格为项目" },
+        { id: "S7", label: "S7 · 项目总览 · 通用任务融合" }
+      ];
+
+      function createInitialState() {
+        return {
+          device: "desktop",
+          theme: "dark",
+          palette: "neutral",
+          scenario: "S2",
+          specRailOpen: false,
+
+          // App navigation
+          activeView: "global_chat", // global_chat | global_board | gw_session | gw_board | project_chat | triage | capabilities | settings
+          activeGeneralSessionId: "gws-roguelike",
+          activeProjectId: "proj-match3",
+          gwExpanded: true,
+          expandedProjectIds: { "proj-match3": true },
+          boardMode: "by_project", // by_project | kanban
+
+          // Docked Inspector (non-overlay)
+          inspectorOpen: true,
+          inspectorTab: "report", // report | trace | workers
+          inspectedTaskId: "tkt-gw-101",
+
+          // Popovers / Modals
+          mentionOpen: false,
+          composerMentionTarget: null, // null | "general_workspace" | projectId
+          composerText: "",
+          gwReferenceProjectIds: ["proj-match3"],
+          accountMenuOpen: false,
+          quotaPopoverOpen: false,
+          mobileProjectSheetOpen: false,
+          promoteModalOpen: false,
+          promoteTargetSessionId: "gws-roguelike",
+
+          // Projects (strictly real projects, never fake __studio_global__)
+          projects: [
+            {
+              id: "proj-match3",
+              name: "Match3",
+              slug: "match3",
+              engineType: "web",
+              status: "needs_you",
+              activeGoal: "战斗连击打击感与音效反馈调优",
+              running: 1,
+              attention: 1,
+              done: 5,
+              total: 7
+            },
+            {
+              id: "proj-td",
+              name: "TowerDefense",
+              slug: "tower-defense",
+              engineType: "unity",
+              status: "idle",
+              activeGoal: "第 3 关波次经济曲线与寻路白盒校验",
+              running: 0,
+              attention: 0,
+              done: 4,
+              total: 4
+            },
+            {
+              id: "proj-gs",
+              name: "GameStudio",
+              slug: "gamestudio",
+              engineType: "web",
+              status: "working",
+              activeGoal: "多端调度工作台自举演进",
+              running: 1,
+              attention: 0,
+              done: 8,
+              total: 10
+            }
+          ],
+
+          // General Workspace Sessions (independent from projects table)
+          generalSessions: [
+            {
+              id: "gws-roguelike",
+              title: "2026 肉鸽赛道调研",
+              status: "new_outcome",
+              promotedProjectId: null,
+              updatedLabel: "刚刚",
+              deliverables: [
+                { id: "del-1", name: "research-roguelike-2026.md", kind: "Markdown 报告", summary: "含 6 款热门独立肉鸽卡牌留存与构筑节奏证据账本" },
+                { id: "del-2", name: "decision-room-roguelike.html", kind: "HTML 决策室", summary: "5 维方向评估雷达与最小原型验证队列（可右栏直接预览）" }
+              ]
+            },
+            {
+              id: "gws-audio",
+              title: "跨项目音频管线规范",
+              status: "working",
+              promotedProjectId: null,
+              updatedLabel: "3 分钟前",
+              deliverables: [
+                { id: "del-3", name: "web-audio-lufs-spec.md", kind: "规范草案", summary: "-14 LUFS 响度基线与 Web Audio / Unity 双端导出对比" }
+              ]
+            },
+            {
+              id: "gws-sandbox",
+              title: "独立原型创意孵化",
+              status: "idle",
+              promotedProjectId: null,
+              updatedLabel: "昨天",
+              deliverables: []
+            }
+          ],
+
+          // Tasks across General Workspace & Projects
+          tasks: [
+            {
+              id: "tkt-gw-101",
+              workspaceScope: "general",
+              projectId: null,
+              generalSessionId: "gws-roguelike",
+              title: "2026 Steam 独立肉鸽卡牌趋势调研",
+              roleLabel: "产品调研",
+              status: "done",
+              agent: "antigravity",
+              model: "Gemini 2.5 Pro",
+              summary: "已完成 6 款对标作品拆解，生成证据账本与交互式 HTML 决策室，未绑定任何具体项目仓库。",
+              deliverable: "research-roguelike-2026.md · decision-room-roguelike.html"
+            },
+            {
+              id: "tkt-gw-102",
+              workspaceScope: "general",
+              projectId: null,
+              generalSessionId: "gws-audio",
+              title: "整理 Web Audio + Unity -14 LUFS 音效基线",
+              roleLabel: "音频规范",
+              status: "running",
+              agent: "codex",
+              model: "gpt-5.3-codex",
+              liveTool: "执行工具: 汇总双端响度规范表",
+              summary: "正在综合 @Match3 与 @TowerDefense 现有音频配置输出跨项目通用规范。",
+              deliverable: "web-audio-lufs-spec.md"
+            },
+            {
+              id: "tkt-m3-01",
+              workspaceScope: "project",
+              projectId: "proj-match3",
+              generalSessionId: null,
+              title: "新增连击音效与受击振屏反馈",
+              roleLabel: "音频",
+              status: "needs_input",
+              agent: "claude",
+              model: "claude-sonnet-4",
+              summary: "已合成 3 档连击音效，等待确认默认音量曲线。",
+              deliverable: "audio/combo-sfx/"
+            },
+            {
+              id: "tkt-gs-09",
+              workspaceScope: "project",
+              projectId: "proj-gs",
+              generalSessionId: null,
+              title: "全仓 Playwright 视觉回归巡检",
+              roleLabel: "QA",
+              status: "running",
+              agent: "opencode2",
+              model: "claude-sonnet-4",
+              liveTool: "执行工具: npm run verify:ui-real",
+              summary: "正在校验 1360x860 与 390x844 Light/Dark 布局。",
+              deliverable: "artifacts/ui-verify.json"
+            }
+          ],
+
+          // Messages in Studio Universal Dispatcher
+          globalMessages: [
+            {
+              id: "gm-1",
+              role: "user",
+              kind: "text",
+              targetLabel: null,
+              text: "帮我调研 2026 年 Steam 独立肉鸽卡牌趋势并输出对比简报（这个不属于已有项目，直接执行就行）。",
+              time: "21:14"
+            },
+            {
+              id: "gm-2",
+              role: "dispatcher",
+              kind: "capsule",
+              text: "已判定为无项目独立调研任务，直接派入「通用工作区」执行（免仓库隔离沙箱，未绑定任何具体项目）：",
+              capsuleTitle: "通用工作区调度胶囊",
+              jobs: [
+                { taskId: "tkt-gw-101", scopeLabel: "通用工作区", sessionId: "gws-roguelike", title: "2026 Steam 独立肉鸽卡牌趋势调研", roleLabel: "产品调研", status: "done" }
+              ],
+              time: "21:14"
+            }
+          ],
+
+          // Scenario-specific interactive decision states
+          createProjectCardState: "pending", // pending | created
+          disambigCardState: "pending", // pending | resolved_general | resolved_project | resolved_new
+          disambigChoiceLabel: "",
+
+          // General Workspace Chat messages keyed by sessionId
+          gwMessages: {
+            "gws-roguelike": [
+              { id: "gwm-1", role: "user", refs: [], text: "请重点对比《Balatro》《Slay the Spire 2》与近半年高口碑新品的核心爽点，输出可直接用于立项评审的报告。", time: "21:15" },
+              {
+                id: "gwm-2",
+                role: "dispatcher",
+                kind: "outcome",
+                text: "通用沙箱 Worker 已交付 2 份结构化产物（支持右侧停靠栏直接预览，也可一键升格为正式游戏项目）：",
+                taskId: "tkt-gw-101",
+                files: ["research-roguelike-2026.md", "decision-room-roguelike.html"],
+                time: "21:18"
+              }
+            ],
+            "gws-audio": [
+              { id: "gwm-3", role: "user", refs: ["Match3", "TowerDefense"], text: "参考 @Match3 和 @TowerDefense 的只读配置，整理一套工作室通用音频规范（不改动两个项目任何代码）。", time: "21:22" },
+              { id: "gwm-4", role: "dispatcher", kind: "capsule", text: "已在通用工作区启动只读对照调研（对 Match3 / TowerDefense 仅只读账本）：", taskId: "tkt-gw-102", time: "21:22" }
+            ],
+            "gws-sandbox": [
+              { id: "gwm-5", role: "dispatcher", kind: "text", text: "这里是独立通用沙箱会话：可直接头脑风暴、跑调研脚本或生成单文件原型，随时可点击右上角「升格为项目」。", time: "昨天" }
+            ]
+          }
+        };
+      }
+
+      var state = createInitialState();
+
+      function showToast(msg) {
+        var box = document.getElementById("toast-container");
+        box.innerHTML = '<div class="toast-banner">' + escapeHtml(msg) + '</div>';
+        setTimeout(function () {
+          if (box.firstChild) box.innerHTML = "";
+        }, 2400);
+      }
+
+      function escapeHtml(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function findTask(id) {
+        return state.tasks.find(function (t) { return t.id === id; }) || state.tasks[0];
+      }
+
+      function findProject(id) {
+        return state.projects.find(function (p) { return p.id === id; }) || null;
+      }
+
+      function findGeneralSession(id) {
+        return state.generalSessions.find(function (s) { return s.id === id; }) || state.generalSessions[0];
+      }
+
+      function statusBadgeHtml(status) {
+        if (status === "running") {
+          return '<span class="gs-badge gs-badge-success"><span class="gs-dot gs-dot-sm gs-dot-success gs-dot-breathe"></span>执行中</span>';
+        }
+        if (status === "needs_input" || status === "needs_you") {
+          return '<span class="gs-badge gs-badge-warning"><span class="gs-dot gs-dot-sm gs-dot-warning"></span>待拍板</span>';
+        }
+        if (status === "failed" || status === "error") {
+          return '<span class="gs-badge gs-badge-danger"><span class="gs-dot gs-dot-sm gs-dot-danger"></span>失败</span>';
+        }
+        if (status === "done") {
+          return '<span class="gs-badge gs-badge-neutral">已完成</span>';
+        }
+        return '<span class="gs-badge gs-badge-neutral">空闲</span>';
+      }
+
+      /* --------------------------------------------------------------------
+       * Scenario Switching Logic (Syncs relevant view & inspector state)
+       * -------------------------------------------------------------------- */
+      function applyScenario(id) {
+        state.scenario = id;
+        state.mentionOpen = false;
+        state.accountMenuOpen = false;
+        state.quotaPopoverOpen = false;
+        state.mobileProjectSheetOpen = false;
+        state.promoteModalOpen = false;
+
+        if (id === "S1") {
+          state.activeView = "global_chat";
+          state.inspectorOpen = false;
+        } else if (id === "S2") {
+          state.activeView = "global_chat";
+          state.inspectorOpen = true;
+          state.inspectorTab = "report";
+          state.inspectedTaskId = "tkt-gw-101";
+        } else if (id === "S3") {
+          state.activeView = "global_chat";
+          state.inspectorOpen = false;
+        } else if (id === "S4") {
+          state.activeView = "global_chat";
+          state.inspectorOpen = false;
+        } else if (id === "S5") {
+          state.activeView = "gw_session";
+          state.gwExpanded = true;
+          state.activeGeneralSessionId = "gws-roguelike";
+          state.inspectorOpen = true;
+          state.inspectorTab = "report";
+          state.inspectedTaskId = "tkt-gw-101";
+        } else if (id === "S6") {
+          state.activeView = "gw_session";
+          state.gwExpanded = true;
+          state.activeGeneralSessionId = "gws-roguelike";
+          state.inspectorOpen = false;
+          state.promoteTargetSessionId = "gws-roguelike";
+          state.promoteModalOpen = true;
+        } else if (id === "S7") {
+          state.activeView = "global_board";
+          state.inspectorOpen = true;
+          state.inspectorTab = "workers";
+          state.inspectedTaskId = "tkt-gw-102";
+        }
+        render();
+      }
+
+      /* --------------------------------------------------------------------
+       * Render: Scenario Bar & Toolbar
+       * -------------------------------------------------------------------- */
+      function renderChrome() {
+        document.documentElement.setAttribute("data-theme", state.theme);
+        document.documentElement.setAttribute("data-palette", state.palette);
+        document.getElementById("btn-device-desktop").setAttribute("data-active", state.device === "desktop" ? "true" : "false");
+        document.getElementById("btn-device-mobile").setAttribute("data-active", state.device === "mobile" ? "true" : "false");
+        document.getElementById("btn-theme-dark").setAttribute("data-active", state.theme === "dark" ? "true" : "false");
+        document.getElementById("btn-theme-light").setAttribute("data-active", state.theme === "light" ? "true" : "false");
+        document.getElementById("select-palette").value = state.palette;
+        document.getElementById("btn-toggle-dock").textContent = state.inspectorOpen ? "关闭右检查栏 ⌘." : "打开右检查栏 ⌘.";
+
+        var bar = document.getElementById("scenario-bar");
+        bar.innerHTML = SCENARIOS.map(function (sc) {
+          return '<button type="button" class="scenario-pill" data-scenario="' + sc.id + '" data-active="' + (state.scenario === sc.id ? "true" : "false") + '">' +
+            escapeHtml(sc.label) + '</button>';
+        }).join("");
+      }
+
+      /* --------------------------------------------------------------------
+       * Render: Left Sidebar (Desktop 252px)
+       * -------------------------------------------------------------------- */
+      function renderDesktopSidebar() {
+        var inGW = state.activeView === "gw_session" || state.activeView === "gw_board";
+        var activeGwCount = state.tasks.filter(function (t) { return t.workspaceScope === "general" && t.status === "running"; }).length;
+        var pendingTriageCount = state.tasks.filter(function (t) { return t.status === "needs_input"; }).length + (state.createProjectCardState === "pending" ? 1 : 0);
+
+        var gwHtml = '<div style="display:flex;flex-direction:column;gap:2px">' +
+          '<div style="display:flex;align-items:center;gap:2px">' +
+            '<button type="button" class="gs-sidebar-leaf" data-action="toggle-gw-expand" data-active="' + (!state.gwExpanded && inGW ? "true" : "false") + '" style="flex:1">' +
+              '<span style="display:inline-flex;align-items:center;gap:7px;min-width:0">' +
+                svgIcon(state.gwExpanded ? "chevronDown" : "chevronRight", 12) +
+                svgIcon("workspace", 14) +
+                '<span class="truncate">通用工作区</span>' +
+              '</span>' +
+              (activeGwCount > 0 ? '<span class="gs-dot gs-dot-sm gs-dot-success gs-dot-breathe" title="通用工作区有任务运行中"></span>' : '') +
+            '</button>' +
+            '<button type="button" data-action="new-gw-session" title="新建通用会话" aria-label="新建通用会话" style="padding:5px;border-radius:7px;color:var(--gs-text-muted)" class="hover-icon">' +
+              svgIcon("plus", 13) +
+            '</button>' +
+          '</div>';
+
+        if (state.gwExpanded) {
+          gwHtml += '<div class="sidebar-tree-children">' +
+            state.generalSessions.map(function (sess) {
+              var active = state.activeView === "gw_session" && state.activeGeneralSessionId === sess.id;
+              var hasRun = state.tasks.some(function (t) { return t.generalSessionId === sess.id && t.status === "running"; });
+              return '<button type="button" class="gs-sidebar-leaf" data-action="open-gw-session" data-session-id="' + sess.id + '" data-active="' + (active ? "true" : "false") + '" style="padding:5px 8px;font-size:12px">' +
+                '<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1">' +
+                  svgIcon("message", 12) +
+                  '<span class="truncate">' + escapeHtml(sess.title) + '</span>' +
+                '</span>' +
+                (sess.promotedProjectId ? '<span class="gs-badge gs-badge-neutral" style="padding:0 5px;font-size:9.5px">已升格</span>' : (hasRun ? '<span class="gs-dot gs-dot-sm gs-dot-success gs-dot-breathe"></span>' : '')) +
+              '</button>';
+            }).join("") +
+            '<button type="button" class="gs-sidebar-leaf" data-action="open-gw-board" data-active="' + (state.activeView === "gw_board" ? "true" : "false") + '" style="padding:5px 8px;font-size:12px">' +
+              '<span style="display:inline-flex;align-items:center;gap:6px;min-width:0">' +
+                svgIcon("kanban", 12) +
+                '<span class="truncate">任务与产物</span>' +
+              '</span>' +
+            '</button>' +
+          '</div>';
+        }
+        gwHtml += '</div>';
+
+        var projectsHtml = state.projects.map(function (p) {
+          var isExp = Boolean(state.expandedProjectIds[p.id]);
+          var isProjChat = state.activeView === "project_chat" && state.activeProjectId === p.id;
+          var dot = p.status === "working"
+            ? '<span class="gs-dot gs-dot-sm gs-dot-success gs-dot-breathe"></span>'
+            : (p.status === "needs_you" ? '<span class="gs-dot gs-dot-sm gs-dot-warning"></span>' : '');
+          return '<div style="display:flex;flex-direction:column;gap:2px">' +
+            '<button type="button" class="gs-sidebar-leaf" data-action="open-project" data-project-id="' + p.id + '" data-active="' + (isProjChat && !isExp ? "true" : "false") + '">' +
+              '<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;flex:1">' +
+                svgIcon(isExp ? "chevronDown" : "chevronRight", 12) +
+                '<span class="truncate">' + escapeHtml(p.name) + '</span>' +
+              '</span>' +
+              '<span style="display:inline-flex;align-items:center;gap:5px">' +
+                (p.running > 0 ? '<span class="gs-badge gs-badge-neutral" style="padding:0 5px;font-size:10px">' + p.running + ' 进行</span>' : '') +
+                dot +
+              '</span>' +
+            '</button>' +
+            (isExp ? (
+              '<div class="sidebar-tree-children">' +
+                '<button type="button" class="gs-sidebar-leaf" data-action="open-project" data-project-id="' + p.id + '" data-active="' + (isProjChat ? "true" : "false") + '" style="padding:4px 8px;font-size:12px"><span style="display:inline-flex;align-items:center;gap:6px">' + svgIcon("message", 12) + '<span>总控对话</span></span></button>' +
+                '<button type="button" class="gs-sidebar-leaf" data-action="toast-info" data-msg="已切换至「' + escapeHtml(p.name) + '」单项目任务看板" style="padding:4px 8px;font-size:12px"><span style="display:inline-flex;align-items:center;gap:6px">' + svgIcon("kanban", 12) + '<span>任务看板</span></span></button>' +
+                '<button type="button" class="gs-sidebar-leaf" data-action="toast-info" data-msg="已切换至「' + escapeHtml(p.name) + '」项目 Wiki" style="padding:4px 8px;font-size:12px"><span style="display:inline-flex;align-items:center;gap:6px">' + svgIcon("book", 12) + '<span>Wiki</span></span></button>' +
+              '</div>'
+            ) : '') +
+          '</div>';
+        }).join("");
+
+        return '<aside class="gs-left-sidebar">' +
+          '<div class="sidebar-brand-bar">' +
+            '<div style="display:flex;align-items:center;gap:8px;min-width:0">' +
+              '<span class="review-brand-mark" style="width:22px;height:22px">' + svgIcon("sparkles", 12) + '</span>' +
+              '<span style="font-weight:600;font-size:13px">GameStudio</span>' +
+            '</div>' +
+            '<span class="gs-badge gs-badge-neutral" style="font-size:10px;padding:1px 6px">ACP 就绪</span>' +
+          '</div>' +
+
+          '<nav class="sidebar-nav">' +
+            '<div style="display:flex;flex-direction:column;gap:3px">' +
+              '<div style="padding:0 8px 2px"><span class="gs-section-label">工作室通用</span></div>' +
+              '<button type="button" class="gs-sidebar-leaf" data-action="nav" data-view="global_board" data-active="' + (state.activeView === "global_board" ? "true" : "false") + '">' +
+                '<span style="display:inline-flex;align-items:center;gap:7px">' + svgIcon("layers", 14) + '<span>项目总览</span></span>' +
+              '</button>' +
+              '<button type="button" class="gs-sidebar-leaf" data-action="nav" data-view="global_chat" data-active="' + (state.activeView === "global_chat" ? "true" : "false") + '">' +
+                '<span style="display:inline-flex;align-items:center;gap:7px">' + svgIcon("sparkles", 14) + '<span>通用调度</span></span>' +
+                '<span class="gs-dot gs-dot-sm gs-dot-success gs-dot-breathe"></span>' +
+              '</button>' +
+              gwHtml +
+              '<button type="button" class="gs-sidebar-leaf" data-action="nav" data-view="triage" data-active="' + (state.activeView === "triage" ? "true" : "false") + '">' +
+                '<span style="display:inline-flex;align-items:center;gap:7px">' + svgIcon("zap", 14) + '<span>待我拍板</span></span>' +
+                (pendingTriageCount > 0 ? '<span class="gs-badge gs-badge-warning" style="padding:0 6px;font-size:10px">' + pendingTriageCount + '</span>' : '') +
+              '</button>' +
+              '<button type="button" class="gs-sidebar-leaf" data-action="nav" data-view="capabilities" data-active="' + (state.activeView === "capabilities" ? "true" : "false") + '">' +
+                '<span style="display:inline-flex;align-items:center;gap:7px">' + svgIcon("blocks", 14) + '<span>通用能力库</span></span>' +
+              '</button>' +
+            '</div>' +
+
+            '<div class="gs-sidebar-divider"></div>' +
+
+            '<div style="display:flex;flex-direction:column;gap:3px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;padding:0 8px 2px">' +
+                '<span class="gs-section-label">我的游戏 (' + state.projects.length + ')</span>' +
+                '<button type="button" data-action="quick-add-project-modal" title="新建游戏项目" style="color:var(--gs-text-muted);padding:2px">' + svgIcon("plus", 13) + '</button>' +
+              '</div>' +
+              projectsHtml +
+            '</div>' +
+          '</nav>' +
+
+          /* Minimal Footer (STRICTLY avatar trigger + monochrome CD cooldown quota trigger) */
+          '<div class="sidebar-footer">' +
+            '<button type="button" class="account-trigger" data-action="toggle-account-menu" data-testid="account-menu-trigger">' +
+              '<span class="avatar-circle">制</span>' +
+              '<div style="min-width:0;flex:1">' +
+                '<div style="font-size:12px;font-weight:600;line-height:1.2" class="truncate">制作人</div>' +
+                '<div style="font-size:10.5px;color:var(--gs-text-muted);line-height:1.2" class="truncate">@admin</div>' +
+              '</div>' +
+            '</button>' +
+            '<button type="button" class="quota-ring-btn" data-action="toggle-quota-popover" data-testid="subscription-quota-trigger" title="查看订阅额度范围">' +
+              quotaCooldownSvg(0.36) +
+            '</button>' +
+
+            (state.accountMenuOpen ? (
+              '<div class="popover-floating" style="left:10px;bottom:52px;width:210px">' +
+                '<div style="padding:4px 8px 6px;border-bottom:1px solid var(--gs-hairline);margin-bottom:4px;font-size:11px;color:var(--gs-text-muted)">工作室管理账户</div>' +
+                '<button type="button" class="mention-item" data-action="nav" data-view="settings">' + svgIcon("settings", 13) + '<span style="flex:1">设置中心（5 分类）</span></button>' +
+                '<button type="button" class="mention-item" data-action="toast-info" data-msg="已刷新本地 ACP 运行时">' + svgIcon("refresh", 13) + '<span style="flex:1">刷新 ACP 运行时</span></button>' +
+              '</div>'
+            ) : '') +
+
+            (state.quotaPopoverOpen ? (
+              '<div class="popover-floating" style="left:10px;right:10px;bottom:52px">' +
+                '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
+                  '<span style="font-size:11.5px;font-weight:600">订阅额度概览</span>' +
+                  '<span class="gs-badge gs-badge-neutral" style="font-size:10px">正常余量</span>' +
+                '</div>' +
+                '<div style="display:flex;flex-direction:column;gap:6px;font-size:11px;color:var(--gs-text-secondary)">' +
+                  '<div>OpenCode / Claude 池：已用 ~36%</div>' +
+                  '<div class="pulse-rail"><span style="width:36%;background:var(--gs-accent)"></span></div>' +
+                  '<div>Codex 池：已用 ~22%</div>' +
+                  '<div class="pulse-rail"><span style="width:22%;background:var(--gs-accent)"></span></div>' +
+                '</div>' +
+              '</div>'
+            ) : '') +
+          '</div>' +
+        '</aside>';
+      }
+
+      /* --------------------------------------------------------------------
+       * Render: Main Canvas Content per Active View / Scenario
+       * -------------------------------------------------------------------- */
+      function renderMainTopbar() {
+        var breadcrumb = "工作室通用 > 通用调度";
+        var rightAction = "";
+
+        if (state.scenario === "S1") {
+          breadcrumb = "方案对照 > S1 · 无项目报错复现与修复前后对比";
+        } else if (state.activeView === "global_board") {
+          breadcrumb = "工作室通用 > 项目总览";
+        } else if (state.activeView === "gw_session") {
+          var s = findGeneralSession(state.activeGeneralSessionId);
+          breadcrumb = "工作室通用 > 通用工作区 > " + (s ? s.title : "");
+          if (s && !s.promotedProjectId) {
+            rightAction = '<button type="button" class="gs-btn-ghost" data-action="open-promote-modal" data-session-id="' + s.id + '">' +
+              svgIcon("folderUp", 13) + '<span>升格为项目</span></button>';
+          } else if (s && s.promotedProjectId) {
+            rightAction = '<button type="button" class="gs-btn-primary" data-action="open-project" data-project-id="' + s.promotedProjectId + '">' +
+              '<span>进入正式项目</span>' + svgIcon("arrowUpRight", 13) + '</button>';
+          }
+        } else if (state.activeView === "gw_board") {
+          breadcrumb = "工作室通用 > 通用工作区 > 任务与产物";
+          rightAction = '<button type="button" class="gs-btn-ghost" data-action="new-gw-session">' + svgIcon("plus", 13) + '<span>新建通用会话</span></button>';
+        } else if (state.activeView === "project_chat") {
+          var p = findProject(state.activeProjectId);
+          breadcrumb = (p ? p.name : "项目") + " > 总控对话";
+        } else if (state.activeView === "triage") {
+          breadcrumb = "工作室通用 > 待我拍板";
+        } else if (state.activeView === "capabilities") {
+          breadcrumb = "工作室通用 > 通用能力库";
+        } else if (state.activeView === "settings") {
+          breadcrumb = "设置中心（5 分类）";
+        }
+
+        return '<header class="gs-topbar">' +
+          '<div style="display:flex;align-items:center;gap:8px;min-width:0">' +
+            '<span style="font-size:12.5px;font-weight:600" class="truncate">' + escapeHtml(breadcrumb) + '</span>' +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' +
+            rightAction +
+            '<button type="button" class="gs-btn-outline" data-action="toggle-dock" title="切换右侧检查栏 ⌘.">' +
+              svgIcon("panelRight", 13) + '<span>' + (state.inspectorOpen ? "收起检查栏" : "检查栏") + '</span>' +
+            '</button>' +
+          '</div>' +
+        '</header>';
+      }
+
+      function renderS1Comparison() {
+        return '<div class="gs-scroll-body"><div style="max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:14px">' +
+          '<div class="gs-card" style="padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">' +
+            '<div>' +
+              '<div style="font-size:14px;font-weight:600">S1 · 通用调度「未指定项目报错」全链路复现与修复设计</div>' +
+              '<div style="font-size:12px;color:var(--gs-text-muted);margin-top:2px">对应验收要求 1：复现触发条件（T1–T4）、根因源码定位（F1–F4）与修复后无项目直派闭环。</div>' +
+            '</div>' +
+            '<button type="button" class="gs-btn-primary" data-action="switch-scenario" data-scenario="S2">在交互画布中体验修复后流程 →</button>' +
+          '</div>' +
+
+          '<div class="s1-compare-grid">' +
+            /* BEFORE */
+            '<div class="gs-editorial-card gs-editorial-card-danger" style="padding:16px 16px 16px 19px;display:flex;flex-direction:column;gap:12px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between">' +
+                '<span style="font-weight:600;font-size:13.5px">修复前 · 现行报错与假回复幻觉</span>' +
+                '<span class="gs-badge gs-badge-danger">F1–F4 阻断</span>' +
+              '</div>' +
+              '<div class="user-bubble-row"><div class="user-bubble" style="max-width:94%">帮我调研 2026 年 Steam 独立肉鸽卡牌趋势（不属于任何现有项目）</div></div>' +
+              '<div class="gs-card" style="padding:11px;display:flex;flex-direction:column;gap:7px;font-size:12px">' +
+                '<div style="font-weight:600;color:var(--gs-danger)">链路报错断点实证：</div>' +
+                '<div><strong>F1 网关拒单：</strong><span class="mono" style="color:var(--gs-code-text)">scheduling-mcp-gateway.ts:1382</span> 校验 <span class="mono">onGlobalCoordProjectExists(targetProjectId)</span> 返回 false → <span class="gs-badge gs-badge-danger">Project \'general\' not found</span></div>' +
+                '<div><strong>F2 协议必填失败：</strong><span class="mono" style="color:var(--gs-code-text)">studio-global-dispatch.ts:225</span> 强制 <span class="mono">projectId: z.string().min(1)</span>，省略或传 null 抛 <span class="mono">ZodError</span>。</div>' +
+                '<div><strong>F3 空派单假回复幻觉：</strong><span class="mono" style="color:var(--gs-code-text)">scheduling-mcp-gateway.ts:1442</span> 判断 <span class="mono">acceptedDecisions.length &gt; 0 || trimmedReply</span>，即使 0 条接受仍向用户发送「已派发」假消息！</div>' +
+                '<div><strong>F4 数据库与执行器锁死：</strong>6 张核心运行表设 <span class="mono">project_id NOT NULL REFERENCES projects(id)</span>；<span class="mono">scheduling-orchestrator.ts:4167</span> 强调用 <span class="mono">requireProjectById()</span>。</div>' +
+              '</div>' +
+            '</div>' +
+
+            /* AFTER */
+            '<div class="gs-editorial-card gs-editorial-card-success" style="padding:16px 16px 16px 19px;display:flex;flex-direction:column;gap:12px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between">' +
+                '<span style="font-weight:600;font-size:13.5px">修复后 · 四分流路由 + 通用工作区直派</span>' +
+                '<span class="gs-badge gs-badge-success">v2.0 闭环</span>' +
+              '</div>' +
+              '<div class="user-bubble-row"><div class="user-bubble" style="max-width:94%">帮我调研 2026 年 Steam 独立肉鸽卡牌趋势（不属于任何现有项目）</div></div>' +
+              '<div class="gs-card" style="padding:11px;display:flex;flex-direction:column;gap:8px;font-size:12px">' +
+                '<div style="display:flex;align-items:center;justify-content:space-between"><span style="font-weight:600">✦ 通用调度 · 通用工作区调度胶囊</span><span class="gs-badge gs-badge-neutral">通用工作区</span></div>' +
+                '<div style="color:var(--gs-text-secondary)">1. <span class="mono">global_coord_route</span> 扩展 <span class="mono">targetScope: "general_workspace"</span>，无需绑定 <span class="mono">projects</span> 表；<br>2. 修复假回复：若 <span class="mono">acceptedDecisions.length === 0</span> 禁止发射 <span class="mono">replyText</span>；<br>3. 迁移 <span class="mono">024</span> 放宽运行表 <span class="mono">project_id</span> 可空，Worker 运行于 <span class="mono">general_sandbox</span> 免 Git 沙箱；<br>4. 歧义确认卡始终附带「放入通用工作区」与「＋ 新建项目」双兜底出口。</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div></div>';
+      }
+
+      function renderGlobalChatBody() {
+        var extraBlocks = "";
+
+        if (state.scenario === "S3") {
+          extraBlocks += '<div class="user-bubble-row"><div class="user-bubble">新建一个名为《星尘塔防》的 Web 塔防项目并启动立项调研</div></div>';
+          if (state.createProjectCardState === "pending") {
+            extraBlocks += '<div class="gs-editorial-card gs-editorial-card-warning" style="padding:14px 16px 14px 19px;display:flex;flex-direction:column;gap:10px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+                '<div style="display:flex;align-items:center;gap:7px"><span class="gs-badge gs-badge-neutral">新建项目确认</span><span style="font-weight:600;font-size:13px">确认创建新游戏项目《星尘塔防》</span></div>' +
+                '<span style="font-size:11px;color:var(--gs-text-muted)">刚刚</span>' +
+              '</div>' +
+              '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:10px;border-radius:10px;background:var(--gs-surface-subtle);font-size:11.5px">' +
+                '<div><span style="color:var(--gs-text-muted)">项目名称：</span>星尘塔防</div>' +
+                '<div><span style="color:var(--gs-text-muted)">引擎类型：</span>Web / 小游戏</div>' +
+                '<div><span style="color:var(--gs-text-muted)">品类模板：</span>策略塔防 (tower_defense)</div>' +
+                '<div><span style="color:var(--gs-text-muted)">工作目录：</span><span class="mono">games/stardust-td</span></div>' +
+              '</div>' +
+              '<div style="display:flex;flex-wrap:wrap;gap:6px">' +
+                '<button type="button" class="gs-btn-primary" data-action="confirm-create-project">确认创建并启动</button>' +
+                '<button type="button" class="gs-btn-ghost" data-action="switch-scenario" data-scenario="S5">先放入通用工作区调研</button>' +
+              '</div>' +
+            '</div>';
+          } else {
+            extraBlocks += '<div class="gs-editorial-card gs-editorial-card-success" style="padding:14px 16px 14px 19px;display:flex;flex-direction:column;gap:9px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between">' +
+                '<span style="font-weight:600;font-size:13px">已创建项目《星尘塔防》并启动立项调研</span>' +
+                '<span class="gs-badge gs-badge-neutral">Web / 小游戏</span>' +
+              '</div>' +
+              '<div style="font-size:12px;color:var(--gs-text-secondary)">已初始化工作区目录 <span class="mono">games/stardust-td</span> 与三账本（CONSTRAINTS / REPO_MAP / STATE_DIGEST），并在左侧「我的游戏」就绪。</div>' +
+              '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+                '<button type="button" class="gs-btn-primary" data-action="open-project" data-project-id="proj-stardust">进入项目' + svgIcon("arrowUpRight", 12) + '</button>' +
+                '<button type="button" class="gs-btn-ghost" data-action="mention-project-now" data-project-id="proj-stardust">在通用调度向其派单</button>' +
+              '</div>' +
+            '</div>';
+          }
+        }
+
+        if (state.scenario === "S4") {
+          extraBlocks += '<div class="user-bubble-row"><div class="user-bubble">把登录页的超时提示修一下</div></div>';
+          if (state.disambigCardState === "pending") {
+            extraBlocks += '<div class="gs-editorial-card gs-editorial-card-warning" style="padding:14px 16px 14px 19px;display:flex;flex-direction:column;gap:10px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between">' +
+                '<div style="display:flex;align-items:center;gap:7px">' + svgIcon("zap", 14) + '<span style="font-weight:600;font-size:13px">请确认目标项目或工作区</span></div>' +
+                '<span class="gs-badge gs-badge-warning">待拍板</span>' +
+              '</div>' +
+              '<p style="margin:0;font-size:12.5px;color:var(--gs-text-secondary)">您未指定具体项目。若此任务属于独立调研或暂不想绑定正式仓库，可直接放入通用工作区：</p>' +
+              '<div style="display:flex;flex-direction:column;gap:6px">' +
+                '<button type="button" class="mention-item" style="border:1px solid var(--gs-border);background:var(--gs-surface-subtle)" data-action="resolve-disambig" data-choice="proj-gs"><span>GameStudio · Web 多端协同工作台</span><span class="gs-badge gs-badge-neutral">推进中</span></button>' +
+                '<button type="button" class="mention-item" style="border:1px solid var(--gs-border);background:var(--gs-surface-subtle)" data-action="resolve-disambig" data-choice="proj-match3"><span>Match3 · 休闲三消</span><span class="gs-badge gs-badge-neutral">待拍板</span></button>' +
+                '<button type="button" class="mention-item" style="border:1px solid var(--gs-border-strong);background:var(--gs-accent-soft)" data-action="resolve-disambig" data-choice="general"><span style="display:inline-flex;align-items:center;gap:6px;font-weight:600">' + svgIcon("workspace", 13) + '放入通用工作区（不绑定具体项目）</span><span class="gs-badge gs-badge-neutral">免仓库兜底</span></button>' +
+                '<button type="button" class="mention-item" style="border:1px solid var(--gs-border)" data-action="resolve-disambig" data-choice="new_project"><span style="display:inline-flex;align-items:center;gap:6px">' + svgIcon("plus", 13) + '新建项目来承接此需求</span><span class="gs-badge gs-badge-neutral">引导建项</span></button>' +
+              '</div>' +
+            '</div>';
+          } else {
+            extraBlocks += '<div class="gs-editorial-card gs-editorial-card-success" style="padding:14px 16px 14px 19px;display:flex;flex-direction:column;gap:8px">' +
+              '<div style="font-weight:600;font-size:13px">已确认并路由：' + escapeHtml(state.disambigChoiceLabel) + '</div>' +
+              '<div style="font-size:12px;color:var(--gs-text-secondary)">制作人选择兜底路径后立即解除阻塞，绝不出现无法选择的死胡同。</div>' +
+            '</div>';
+          }
+        }
+
+        var msgsHtml = state.globalMessages.map(function (m) {
+          if (m.role === "user") {
+            return '<div class="user-bubble-row"><div class="user-bubble">' +
+              (m.targetLabel ? '<div><span class="gs-badge gs-badge-neutral">' + escapeHtml(m.targetLabel) + '</span></div>' : '') +
+              '<div>' + escapeHtml(m.text) + '</div>' +
+              '<div style="font-size:10px;color:var(--gs-text-muted);text-align:right" class="tabular-nums">' + escapeHtml(m.time) + '</div>' +
+            '</div></div>';
+          }
+          var jobsHtml = (m.jobs || []).map(function (job) {
+            var isGw = job.scopeLabel === "通用工作区";
+            return '<div class="capsule-job-row">' +
+              '<button type="button" data-action="inspect-task" data-task-id="' + job.taskId + '" style="display:flex;align-items:center;gap:7px;min-width:0;flex:1;text-align:left">' +
+                '<span class="gs-badge gs-badge-neutral">' + escapeHtml(job.scopeLabel) + '</span>' +
+                '<span style="font-weight:500;font-size:12px" class="truncate">' + escapeHtml(job.title) + '</span>' +
+                '<span style="font-size:11px;color:var(--gs-text-muted);flex-shrink:0">' + escapeHtml(job.roleLabel) + '</span>' +
+              '</button>' +
+              '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' +
+                statusBadgeHtml(job.status) +
+                (isGw
+                  ? '<button type="button" class="gs-btn-ghost" data-action="open-gw-session" data-session-id="' + job.sessionId + '">打开会话</button>'
+                  : '<button type="button" class="gs-btn-ghost" data-action="open-project" data-project-id="' + job.projectId + '">进项目' + svgIcon("arrowUpRight", 11) + '</button>') +
+              '</div>' +
+            '</div>';
+          }).join("");
+
+          return '<div class="dispatcher-msg">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+              '<span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600">' + svgIcon("sparkles", 13) + '<span>' + escapeHtml(m.capsuleTitle || "工作室通用调度") + '</span></span>' +
+              '<span style="font-size:10.5px;color:var(--gs-text-muted)" class="tabular-nums">' + escapeHtml(m.time) + '</span>' +
+            '</div>' +
+            '<div style="font-size:12.5px;color:var(--gs-text-secondary)">' + escapeHtml(m.text) + '</div>' +
+            jobsHtml +
+          '</div>';
+        }).join("");
+
+        return '<div class="gs-scroll-body"><div class="chat-container">' + msgsHtml + extraBlocks + '</div></div>';
+      }
+
+      function renderGlobalComposer() {
+        var chipHtml = "";
+        if (state.composerMentionTarget === "general_workspace") {
+          chipHtml = '<div style="display:flex;gap:6px;flex-wrap:wrap"><span class="gs-badge gs-badge-neutral" style="padding:2px 8px">' + svgIcon("workspace", 11) + '<span>@通用工作区</span><button type="button" data-action="clear-mention" aria-label="清除目标" style="margin-left:2px">' + svgIcon("close", 10) + '</button></span></div>';
+        } else if (state.composerMentionTarget) {
+          var p = findProject(state.composerMentionTarget);
+          chipHtml = '<div style="display:flex;gap:6px;flex-wrap:wrap"><span class="gs-badge gs-badge-neutral" style="padding:2px 8px"><span>@' + escapeHtml(p ? p.name : state.composerMentionTarget) + '</span><button type="button" data-action="clear-mention" aria-label="清除目标" style="margin-left:2px">' + svgIcon("close", 10) + '</button></span></div>';
+        }
+
+        var mentionHtml = state.mentionOpen ? (
+          '<div class="mention-popover">' +
+            '<div class="mention-group-label">无项目 / 工作室全局动作</div>' +
+            '<button type="button" class="mention-item" data-action="pick-mention" data-target="general_workspace" data-selected="' + (state.composerMentionTarget === "general_workspace" ? "true" : "false") + '">' +
+              '<span style="display:inline-flex;align-items:center;gap:7px">' + svgIcon("workspace", 13) + '<span>@通用工作区（不绑定具体项目）</span></span>' +
+              '<span class="gs-badge gs-badge-neutral">沙箱</span>' +
+            '</button>' +
+            '<button type="button" class="mention-item" data-action="quick-create-prompt">' +
+              '<span style="display:inline-flex;align-items:center;gap:7px">' + svgIcon("plus", 13) + '<span>＋ 创建新游戏项目…</span></span>' +
+              '<span class="gs-badge gs-badge-neutral">建项</span>' +
+            '</button>' +
+            '<div style="height:1px;background:var(--gs-hairline);margin:3px 4px"></div>' +
+            '<div class="mention-group-label">我的游戏项目</div>' +
+            state.projects.map(function (p) {
+              return '<button type="button" class="mention-item" data-action="pick-mention" data-target="' + p.id + '" data-selected="' + (state.composerMentionTarget === p.id ? "true" : "false") + '">' +
+                '<span class="truncate">@ ' + escapeHtml(p.name) + '</span>' +
+                '<span style="font-size:10px;color:var(--gs-text-muted);text-transform:uppercase">' + escapeHtml(p.engineType) + '</span>' +
+              '</button>';
+            }).join("") +
+          '</div>'
+        ) : "";
+
+        return '<div class="' + (state.device === "mobile" ? "mobile-composer-dock" : "composer-dock") + '">' +
+          '<div class="composer-wrap">' +
+            mentionHtml +
+            '<div class="gs-composer">' +
+              chipHtml +
+              '<textarea id="composer-input" rows="2" placeholder="输入调度指令（支持直接发无项目调研、建新项目，或点 @ 指定目标）…">' + escapeHtml(state.composerText) + '</textarea>' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+                '<div style="display:flex;align-items:center;gap:6px">' +
+                  '<button type="button" class="gs-btn-ghost" data-action="toggle-mention" style="height:28px">' +
+                    '<span class="mono" style="font-weight:600">@</span><span>' + (state.composerMentionTarget === "general_workspace" ? "通用工作区" : (state.composerMentionTarget ? (findProject(state.composerMentionTarget)?.name || "项目") : "范围 / 项目")) + '</span>' +
+                  '</button>' +
+                  '<button type="button" class="gs-btn-ghost" data-action="toast-info" data-msg="支持上传参考截图作为通用调度输入" style="height:28px;width:28px;padding:0;justify-content:center" aria-label="上传图片">' + svgIcon("paperclip", 13) + '</button>' +
+                '</div>' +
+                '<button type="button" class="gs-btn-primary" data-action="send-global">' + svgIcon("send", 12) + '<span>发送</span></button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }
+
+      function renderGeneralSessionView() {
+        var sess = findGeneralSession(state.activeGeneralSessionId);
+        var msgs = (state.gwMessages[sess.id] || []);
+        var promotedBanner = sess.promotedProjectId ? (
+          '<div class="gs-editorial-card gs-editorial-card-success" style="padding:11px 14px 11px 17px;display:flex;align-items:center;justify-content:space-between;gap:10px">' +
+            '<div style="font-size:12px">本通用会话已升格为正式项目，当前保留为只读历史溯源。</div>' +
+            '<button type="button" class="gs-btn-primary" data-action="open-project" data-project-id="' + sess.promotedProjectId + '">前往项目' + svgIcon("arrowUpRight", 12) + '</button>' +
+          '</div>'
+        ) : "";
+
+        var listHtml = msgs.map(function (m) {
+          if (m.role === "user") {
+            return '<div class="user-bubble-row"><div class="user-bubble">' +
+              (m.refs && m.refs.length ? '<div style="display:flex;gap:4px;flex-wrap:wrap">' + m.refs.map(function (r) { return '<span class="gs-badge gs-badge-neutral">@' + escapeHtml(r) + ' 只读</span>'; }).join("") + '</div>' : '') +
+              '<div>' + escapeHtml(m.text) + '</div>' +
+              '<div style="font-size:10px;color:var(--gs-text-muted);text-align:right">' + escapeHtml(m.time) + '</div>' +
+            '</div></div>';
+          }
+          var t = m.taskId ? findTask(m.taskId) : null;
+          return '<div class="gs-editorial-card ' + (m.kind === "outcome" ? "gs-editorial-card-success" : "") + '" style="padding:13px 15px 13px 18px;display:flex;flex-direction:column;gap:9px">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between">' +
+              '<span style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600">' + svgIcon("workspace", 13) + '<span>通用工作区执行总控</span></span>' +
+              '<span style="font-size:10.5px;color:var(--gs-text-muted)">' + escapeHtml(m.time) + '</span>' +
+            '</div>' +
+            '<div style="font-size:12.5px;color:var(--gs-text-secondary)">' + escapeHtml(m.text) + '</div>' +
+            (t ? (
+              '<div class="capsule-job-row">' +
+                '<button type="button" data-action="inspect-task" data-task-id="' + t.id + '" style="display:flex;align-items:center;gap:7px;min-width:0;flex:1;text-align:left">' +
+                  '<span class="gs-badge gs-badge-neutral">通用沙箱</span>' +
+                  '<span class="truncate" style="font-weight:500;font-size:12px">' + escapeHtml(t.title) + '</span>' +
+                '</button>' +
+                statusBadgeHtml(t.status) +
+              '</div>'
+            ) : '') +
+            (m.files && m.files.length ? (
+              '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+                m.files.map(function (f) {
+                  return '<button type="button" class="gs-btn-ghost" data-action="inspect-task" data-task-id="' + (m.taskId || "tkt-gw-101") + '">' + svgIcon("fileText", 12) + '<span>' + escapeHtml(f) + '</span></button>';
+                }).join("") +
+              '</div>'
+            ) : '') +
+          '</div>';
+        }).join("");
+
+        return '<div class="gs-scroll-body"><div class="chat-container">' + promotedBanner + listHtml + '</div></div>' +
+          '<div class="' + (state.device === "mobile" ? "mobile-composer-dock" : "composer-dock") + '">' +
+            '<div class="composer-wrap"><div class="gs-composer">' +
+              '<div style="display:flex;gap:5px;flex-wrap:wrap">' +
+                '<span class="gs-badge gs-badge-neutral">沙箱目录: general-workspace/' + escapeHtml(sess.id) + '</span>' +
+                (sess.id === "gws-audio" ? '<span class="gs-badge gs-badge-neutral">@Match3 只读参考</span><span class="gs-badge gs-badge-neutral">@TowerDefense 只读参考</span>' : '') +
+              '</div>' +
+              '<textarea id="gw-composer-input" rows="2" ' + (sess.promotedProjectId ? 'disabled ' : '') + 'placeholder="' + (sess.promotedProjectId ? '该会话已升格为正式项目，请前往新项目继续对话' : '在当前通用会话继续调研、头脑风暴或产出设计稿（支持 @只读引用项目）…') + '"></textarea>' +
+              '<div style="display:flex;align-items:center;justify-content:space-between">' +
+                '<div style="display:flex;gap:6px">' +
+                  '<button type="button" class="gs-btn-ghost" data-action="toast-info" data-msg="支持 @只读引用 已有项目账本与 Wiki，禁止写其源码" style="height:28px"><span class="mono" style="font-weight:600">@</span><span>只读引用项目</span></button>' +
+                '</div>' +
+                '<button type="button" class="gs-btn-primary" ' + (sess.promotedProjectId ? 'disabled ' : '') + 'data-action="send-gw">' + svgIcon("send", 12) + '<span>发送</span></button>' +
+              '</div>' +
+            '</div></div>' +
+          '</div>';
+      }
+
+      function renderGeneralBoardView() {
+        var gwTasks = state.tasks.filter(function (t) { return t.workspaceScope === "general"; });
+        var deliverables = state.generalSessions.reduce(function (acc, s) {
+          s.deliverables.forEach(function (d) { acc.push({ session: s, d: d }); });
+          return acc;
+        }, []);
+
+        return '<div class="gs-scroll-body"><div style="max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:16px">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">' +
+            '<div><span style="font-size:15px;font-weight:600">通用任务与产物</span> <span style="font-size:12px;color:var(--gs-text-muted);margin-left:8px">' + gwTasks.length + ' 项无项目任务 · ' + deliverables.length + ' 份沙箱产物</span></div>' +
+            '<button type="button" class="gs-btn-primary" data-action="new-gw-session">' + svgIcon("plus", 12) + '<span>新建通用会话</span></button>' +
+          '</div>' +
+
+          '<div class="gs-card" style="padding:12px;display:flex;flex-direction:column;gap:8px">' +
+            '<div class="gs-section-label">通用工作区任务（免 Git 沙箱执行）</div>' +
+            gwTasks.map(function (t) {
+              var sess = findGeneralSession(t.generalSessionId);
+              return '<div class="capsule-job-row">' +
+                '<button type="button" data-action="inspect-task" data-task-id="' + t.id + '" style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;text-align:left">' +
+                  '<span class="gs-badge gs-badge-neutral">' + escapeHtml(sess ? sess.title : "通用工作区") + '</span>' +
+                  '<span class="truncate" style="font-weight:500">' + escapeHtml(t.title) + '</span>' +
+                '</button>' +
+                '<div style="display:flex;align-items:center;gap:6px">' +
+                  statusBadgeHtml(t.status) +
+                  '<button type="button" class="gs-btn-ghost" data-action="open-gw-session" data-session-id="' + t.generalSessionId + '">进会话</button>' +
+                '</div>' +
+              '</div>';
+            }).join("") +
+          '</div>' +
+
+          '<div class="gs-card" style="padding:12px;display:flex;flex-direction:column;gap:8px">' +
+            '<div class="gs-section-label">产物交付物架（点击在右侧停靠栏预览，支持一键升格为项目）</div>' +
+            deliverables.map(function (item) {
+              return '<div class="capsule-job-row">' +
+                '<button type="button" data-action="inspect-task" data-task-id="tkt-gw-101" style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;text-align:left">' +
+                  svgIcon("fileText", 14) +
+                  '<div style="min-width:0"><div class="truncate" style="font-weight:600;font-size:12px">' + escapeHtml(item.d.name) + '</div><div class="truncate" style="font-size:11px;color:var(--gs-text-muted)">' + escapeHtml(item.d.summary) + '</div></div>' +
+                '</button>' +
+                '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0">' +
+                  '<span class="gs-badge gs-badge-neutral">' + escapeHtml(item.d.kind) + '</span>' +
+                  '<button type="button" class="gs-btn-ghost" data-action="open-promote-modal" data-session-id="' + item.session.id + '">升格项目</button>' +
+                '</div>' +
+              '</div>';
+            }).join("") +
+          '</div>' +
+        '</div></div>';
+      }
+
+      function renderGlobalBoardView() {
+        var pulseHtml = state.projects.map(function (p) {
+          var badge = p.status === "needs_you"
+            ? '<span class="gs-badge gs-badge-warning">待拍板</span>'
+            : (p.status === "working" ? '<span class="gs-badge gs-badge-success">推进中</span>' : '');
+          var doneW = Math.round((p.done / Math.max(1, p.total)) * 100);
+          var runW = Math.round((p.running / Math.max(1, p.total)) * 100);
+          return '<div class="gs-editorial-card ' + (p.status === "needs_you" ? "gs-editorial-card-warning" : (p.status === "working" ? "gs-editorial-card-success" : "")) + '" style="padding:11px 12px 11px 15px;display:flex;flex-direction:column;gap:8px">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px">' +
+              '<div style="display:flex;align-items:center;gap:6px;min-width:0"><span style="font-weight:600" class="truncate">' + escapeHtml(p.name) + '</span><span class="gs-badge gs-badge-neutral" style="font-size:9.5px;text-transform:uppercase">' + escapeHtml(p.engineType) + '</span></div>' +
+              badge +
+            '</div>' +
+            '<div class="truncate" style="font-size:11.5px;color:var(--gs-text-muted)">' + escapeHtml(p.activeGoal) + '</div>' +
+            '<div class="pulse-rail"><span style="width:' + doneW + '%;background:var(--gs-board-progress-done)"></span><span style="width:' + runW + '%;background:var(--gs-board-progress-running)"></span></div>' +
+            '<div style="display:flex;justify-content:flex-end"><button type="button" class="gs-btn-ghost" data-action="open-project" data-project-id="' + p.id + '" style="font-size:11px;padding:2px 8px">进入项目' + svgIcon("arrowUpRight", 11) + '</button></div>' +
+          '</div>';
+        }).join("");
+
+        var gwTasks = state.tasks.filter(function (t) { return t.workspaceScope === "general"; });
+        var projTasks = state.tasks.filter(function (t) { return t.workspaceScope === "project"; });
+
+        var lanesHtml = state.boardMode === "by_project" ? (
+          '<div style="display:flex;flex-direction:column;gap:10px">' +
+            '<div class="gs-card" style="padding:12px;display:flex;flex-direction:column;gap:8px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+                '<span style="display:inline-flex;align-items:center;gap:6px;font-weight:600">' + svgIcon("workspace", 14) + '<span>通用工作区（不绑定具体项目）</span><span class="gs-badge gs-badge-neutral">' + gwTasks.length + ' 项</span></span>' +
+                '<button type="button" class="gs-btn-ghost" data-action="open-gw-board">任务与产物' + svgIcon("arrowUpRight", 11) + '</button>' +
+              '</div>' +
+              gwTasks.map(function (t) {
+                return '<div class="capsule-job-row"><button type="button" data-action="inspect-task" data-task-id="' + t.id + '" style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;text-align:left"><span class="gs-badge gs-badge-neutral">' + escapeHtml(t.roleLabel) + '</span><span class="truncate" style="font-weight:500">' + escapeHtml(t.title) + '</span></button>' + statusBadgeHtml(t.status) + '</div>';
+              }).join("") +
+            '</div>' +
+            '<div class="gs-card" style="padding:12px;display:flex;flex-direction:column;gap:8px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between"><span style="font-weight:600">正式游戏项目任务泳道</span></div>' +
+              projTasks.map(function (t) {
+                var p = findProject(t.projectId);
+                return '<div class="capsule-job-row"><button type="button" data-action="inspect-task" data-task-id="' + t.id + '" style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;text-align:left"><span class="gs-badge gs-badge-neutral">' + escapeHtml(p ? p.name : "") + '</span><span class="truncate" style="font-weight:500">' + escapeHtml(t.title) + '</span></button>' + statusBadgeHtml(t.status) + '</div>';
+              }).join("") +
+            '</div>' +
+          '</div>'
+        ) : (
+          '<div class="board-columns-4">' +
+            [
+              { title: "待确认 / 受阻", filter: function (t) { return t.status === "needs_input"; } },
+              { title: "执行中", filter: function (t) { return t.status === "running"; } },
+              { title: "排队中", filter: function (t) { return t.status === "queued"; } },
+              { title: "今日完成", filter: function (t) { return t.status === "done"; } }
+            ].map(function (col) {
+              var items = state.tasks.filter(col.filter);
+              return '<div class="gs-card" style="padding:10px;display:flex;flex-direction:column;gap:8px">' +
+                '<div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:600"><span>' + col.title + '</span><span class="gs-badge gs-badge-neutral">' + items.length + '</span></div>' +
+                items.map(function (t) {
+                  var tag = t.workspaceScope === "general" ? "通用工作区" : (findProject(t.projectId)?.name || "项目");
+                  return '<button type="button" data-action="inspect-task" data-task-id="' + t.id + '" class="capsule-job-row" style="flex-direction:column;align-items:flex-start;gap:4px">' +
+                    '<span class="gs-badge gs-badge-neutral">' + escapeHtml(tag) + '</span>' +
+                    '<span style="font-size:12px;font-weight:500;text-align:left">' + escapeHtml(t.title) + '</span>' +
+                  '</button>';
+                }).join("") +
+              '</div>';
+            }).join("") +
+          '</div>'
+        );
+
+        return '<div class="gs-scroll-body"><div style="max-width:1020px;margin:0 auto;display:flex;flex-direction:column;gap:14px">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">' +
+            '<div><span style="font-size:15px;font-weight:600">项目总览</span> <span style="font-size:12px;color:var(--gs-text-muted);margin-left:8px">1 个项目待拍板 · 1 个通用工作区任务推进中</span></div>' +
+            '<div class="seg-group">' +
+              '<button type="button" class="seg-btn" data-action="set-board-mode" data-mode="by_project" data-active="' + (state.boardMode === "by_project" ? "true" : "false") + '">按项目</button>' +
+              '<button type="button" class="seg-btn" data-action="set-board-mode" data-mode="kanban" data-active="' + (state.boardMode === "kanban" ? "true" : "false") + '">跨项目看板</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="pulse-grid">' + pulseHtml + '</div>' +
+          lanesHtml +
+        '</div></div>';
+      }
+
+      function renderSimpleOtherViews() {
+        if (state.activeView === "project_chat") {
+          var p = findProject(state.activeProjectId);
+          return '<div class="gs-scroll-body"><div class="chat-container">' +
+            '<div class="gs-editorial-card gs-editorial-card-success" style="padding:14px 16px 14px 19px">' +
+              '<div style="font-weight:600;font-size:13.5px">已进入正式项目工作区：《' + escapeHtml(p ? p.name : "") + '》</div>' +
+              '<div style="font-size:12px;color:var(--gs-text-secondary);margin-top:4px">当前主线：' + escapeHtml(p ? p.activeGoal : "") + ' · 拥有独立的项目总控对话、任务看板、五维报告与 Wiki。</div>' +
+            '</div>' +
+          '</div></div>';
+        }
+        if (state.activeView === "triage") {
+          return '<div class="gs-scroll-body"><div class="chat-container">' +
+            '<div style="font-size:15px;font-weight:600">待我拍板（跨工作域聚合）</div>' +
+            '<div class="gs-editorial-card gs-editorial-card-warning" style="padding:13px 15px 13px 18px;display:flex;flex-direction:column;gap:8px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between"><span style="font-weight:600">Match3 · 连击音效音量曲线确认</span><span class="gs-badge gs-badge-warning">项目工单</span></div>' +
+              '<div style="font-size:12px;color:var(--gs-text-secondary)">已合成 3 档连击音效，请确认默认音量基准。</div>' +
+              '<div><button type="button" class="gs-btn-primary" data-action="toast-info" data-msg="已确认 Match3 音效音量方案">确认执行</button></div>' +
+            '</div>' +
+            (state.createProjectCardState === "pending" ? (
+              '<div class="gs-editorial-card gs-editorial-card-warning" style="padding:13px 15px 13px 18px;display:flex;flex-direction:column;gap:8px">' +
+                '<div style="display:flex;align-items:center;justify-content:space-between"><span style="font-weight:600">通用调度 · 新建项目《星尘塔防》确认</span><span class="gs-badge gs-badge-neutral">新建项目确认</span></div>' +
+                '<div style="font-size:12px;color:var(--gs-text-secondary)">来源：通用调度对话建项请求。</div>' +
+                '<div><button type="button" class="gs-btn-primary" data-action="confirm-create-project">确认创建并启动</button></div>' +
+              '</div>'
+            ) : '') +
+          '</div></div>';
+        }
+        if (state.activeView === "capabilities") {
+          return '<div class="gs-scroll-body"><div class="chat-container">' +
+            '<div style="font-size:15px;font-weight:600">通用能力库（scope=studio）</div>' +
+            '<div class="gs-card" style="padding:13px;display:flex;flex-direction:column;gap:8px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between"><span style="font-weight:600">产品竞品调研与参考转设计合约</span><span class="gs-badge gs-badge-neutral">通用能力</span></div>' +
+              '<div style="font-size:12px;color:var(--gs-text-secondary)">证据账本驱动调研 + 参考转 DESIGN.md，可在通用工作区无需项目直接调用。</div>' +
+            '</div>' +
+            '<div class="gs-card" style="padding:13px;display:flex;flex-direction:column;gap:8px">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between"><span style="font-weight:600">商业级强类型配表工程（Luban 双端导出）</span><span class="gs-badge gs-badge-neutral">通用能力</span></div>' +
+              '<div style="font-size:12px;color:var(--gs-text-secondary)">校验主键唯一性并同步生成 Unity C# 与 Web TS DTO。</div>' +
+            '</div>' +
+          '</div></div>';
+        }
+        if (state.activeView === "settings") {
+          return '<div class="gs-scroll-body"><div class="chat-container">' +
+            '<div style="font-size:15px;font-weight:600">设置中心（5 分类收口）</div>' +
+            '<div class="gs-card" style="padding:13px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;font-size:12px">' +
+              '<div class="capsule-job-row">1. 常规与外观</div>' +
+              '<div class="capsule-job-row">2. 总控与 Agent</div>' +
+              '<div class="capsule-job-row">3. 效能与自进化</div>' +
+              '<div class="capsule-job-row">4. 多端与远程</div>' +
+              '<div class="capsule-job-row">5. 账户与安全</div>' +
+            '</div>' +
+          '</div></div>';
+        }
+        return '<div class="gs-scroll-body"><div class="chat-container"><div class="gs-card" style="padding:18px;font-size:12.5px;color:var(--gs-text-secondary)">当前视图沿用 GameStudio 现行规范。</div></div></div>';
+      }
+
+      function renderInspectorBody() {
+        var t = findTask(state.inspectedTaskId);
+        var isGw = t.workspaceScope === "general";
+        var sess = isGw ? findGeneralSession(t.generalSessionId) : null;
+        var proj = !isGw ? findProject(t.projectId) : null;
+
+        var tabContent = "";
+        if (state.inspectorTab === "report") {
+          tabContent = '<div class="gs-card" style="padding:12px;display:flex;flex-direction:column;gap:8px">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between"><span style="font-weight:600;font-size:12.5px">任务交付与结构化报告</span><span class="gs-badge gs-badge-neutral">' + escapeHtml(t.model) + '</span></div>' +
+            '<div style="font-size:12px;color:var(--gs-text-secondary)">' + escapeHtml(t.summary) + '</div>' +
+            '<div style="padding:9px;border-radius:9px;background:var(--gs-surface-subtle);font-size:11.5px">' +
+              '<div style="font-weight:600;margin-bottom:4px">沙箱产物文件：</div>' +
+              '<div class="mono" style="color:var(--gs-code-text)">' + escapeHtml(t.deliverable) + '</div>' +
+            '</div>' +
+            (isGw ? '<div style="font-size:11px;color:var(--gs-text-muted)">执行模式：<span class="mono">general_sandbox</span>（免 Git Worktree · 免 MergeQueue · 零项目仓写操作）</div>' : '') +
+          '</div>';
+        } else if (state.inspectorTab === "trace") {
+          tabContent = '<div class="gs-card" style="padding:12px;display:flex;flex-direction:column;gap:8px;font-size:12px">' +
+            '<div style="font-weight:600">协作链路与状态跃迁</div>' +
+            '<div>1. 通用调度 → 判定 <span class="mono">' + (isGw ? "targetScope=general_workspace" : "targetScope=project") + '</span></div>' +
+            '<div>2. 调度引擎 → 写入工单 <span class="mono">' + escapeHtml(t.id) + '</span></div>' +
+            '<div>3. Worker (' + escapeHtml(t.agent) + ') → ' + (isGw ? '在通用会话沙箱直跑完成交付' : '在项目隔离 Worktree 执行') + '</div>' +
+          '</div>';
+        } else {
+          tabContent = '<div class="gs-card" style="padding:12px;display:flex;flex-direction:column;gap:8px;font-size:12px">' +
+            '<div style="font-weight:600">Worker 实时对话流</div>' +
+            '<div style="color:var(--gs-text-secondary)">▸ ' + escapeHtml(t.liveTool || "已完成结构化结论汇报") + '</div>' +
+          '</div>';
+        }
+
+        return '<div class="dock-header">' +
+            '<div style="display:flex;align-items:center;gap:6px;min-width:0">' +
+              svgIcon(isGw ? "workspace" : "layers", 13) +
+              '<span class="truncate" style="font-weight:600;font-size:12px">' + escapeHtml(isGw ? ("通用工作区 · " + (sess ? sess.title : "")) : (proj ? proj.name : "项目检查栏")) + '</span>' +
+            '</div>' +
+            (isGw && sess && !sess.promotedProjectId
+              ? '<button type="button" class="gs-btn-ghost" data-action="open-promote-modal" data-session-id="' + sess.id + '" style="font-size:11px">升格为项目</button>'
+              : (proj ? '<button type="button" class="gs-btn-ghost" data-action="open-project" data-project-id="' + proj.id + '" style="font-size:11px">进项目' + svgIcon("arrowUpRight", 11) + '</button>' : '')) +
+          '</div>' +
+          '<div class="dock-tabs">' +
+            '<div class="seg-group" style="width:100%;display:grid;grid-template-columns:repeat(3,1fr)">' +
+              '<button type="button" class="seg-btn" data-action="set-inspector-tab" data-tab="report" data-active="' + (state.inspectorTab === "report" ? "true" : "false") + '">报告</button>' +
+              '<button type="button" class="seg-btn" data-action="set-inspector-tab" data-tab="trace" data-active="' + (state.inspectorTab === "trace" ? "true" : "false") + '">协作</button>' +
+              '<button type="button" class="seg-btn" data-action="set-inspector-tab" data-tab="workers" data-active="' + (state.inspectorTab === "workers" ? "true" : "false") + '">执行</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="dock-body">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+              '<span style="font-weight:600;font-size:12.5px" class="truncate">' + escapeHtml(t.title) + '</span>' +
+              statusBadgeHtml(t.status) +
+            '</div>' +
+            tabContent +
+          '</div>';
+      }
+
+      /* --------------------------------------------------------------------
+       * Render: Promote to Project Modal
+       * -------------------------------------------------------------------- */
+      function renderPromoteModal() {
+        if (!state.promoteModalOpen) return "";
+        var sess = findGeneralSession(state.promoteTargetSessionId);
+        return '<div class="modal-backdrop">' +
+          '<div class="modal-card" role="dialog" aria-modal="true" aria-label="升格为正式项目">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between">' +
+              '<span style="font-size:14px;font-weight:600">将通用工作区会话升格为正式项目</span>' +
+              '<button type="button" data-action="close-promote-modal" aria-label="关闭">' + svgIcon("close", 15) + '</button>' +
+            '</div>' +
+            '<div style="font-size:12px;color:var(--gs-text-secondary)">参照 ChatGPT / Cursor / Linear 升格流：保留调研推演历史，无缝初始化正式游戏工程并迁入所选产物。</div>' +
+            '<div style="display:flex;flex-direction:column;gap:8px">' +
+              '<label style="font-size:11.5px;font-weight:500">新项目名称<input id="promote-name-input" class="gs-input" style="margin-top:4px" value="肉鸽卡牌新作" /></label>' +
+              '<label style="font-size:11.5px;font-weight:500">引擎类型<select id="promote-engine-select" class="gs-input" style="margin-top:4px"><option value="web">Web / 小游戏</option><option value="unity">Unity</option><option value="godot">Godot</option></select></label>' +
+              '<div class="gs-card" style="padding:10px;display:flex;flex-direction:column;gap:6px;font-size:11.5px">' +
+                '<div style="font-weight:600">迁入新项目 docs/design/ 的产物：</div>' +
+                (sess.deliverables.length ? sess.deliverables.map(function (d) {
+                  return '<label style="display:flex;align-items:center;gap:7px"><input type="checkbox" checked /> <span class="mono">' + escapeHtml(d.name) + '</span></label>';
+                }).join("") : '<div style="color:var(--gs-text-muted)">仅迁移当前会话核心摘要至新项目总控对话</div>') +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex;justify-content:flex-end;gap:8px">' +
+              '<button type="button" class="gs-btn-ghost" data-action="close-promote-modal">取消</button>' +
+              '<button type="button" class="gs-btn-primary" data-action="confirm-promote">确认升格并初始化项目</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+      }
+
+      /* --------------------------------------------------------------------
+       * Render: Mobile 390x844 App Frame (5-Tab Gold Standard)
+       * -------------------------------------------------------------------- */
+      function renderMobileFrame() {
+        var title = "工作室通用";
+        var sub = "通用调度 · 实时在线";
+        if (state.activeView === "gw_session" || state.activeView === "gw_board") {
+          title = "通用工作区";
+          sub = state.activeView === "gw_board" ? "任务与产物" : findGeneralSession(state.activeGeneralSessionId).title;
+        } else if (state.activeView === "project_chat") {
+          title = findProject(state.activeProjectId)?.name || "GameStudio";
+          sub = "项目总控对话";
+        } else if (state.activeView === "global_board") {
+          title = "工作室通用";
+          sub = "项目总览与通用看板";
+        }
+
+        var mainBody = "";
+        if (state.scenario === "S1") {
+          mainBody = renderS1Comparison();
+        } else if (state.activeView === "global_chat") {
+          mainBody = renderGlobalChatBody() + renderGlobalComposer();
+        } else if (state.activeView === "gw_session") {
+          mainBody = renderGeneralSessionView();
+        } else if (state.activeView === "gw_board") {
+          mainBody = renderGeneralBoardView();
+        } else if (state.activeView === "global_board") {
+          mainBody = renderGlobalBoardView();
+        } else {
+          mainBody = renderSimpleOtherViews();
+        }
+
+        var activeTabSlot = "chat";
+        if (state.activeView === "global_board" || state.activeView === "gw_board") activeTabSlot = "board";
+        else if (state.activeView === "capabilities") activeTabSlot = "knowledge";
+        else if (state.activeView === "triage") activeTabSlot = "triage";
+        else if (state.activeView === "settings") activeTabSlot = "settings";
+
+        var sheetHtml = state.mobileProjectSheetOpen ? (
+          '<div class="sheet-scrim" data-action="close-mobile-sheet">' +
+            '<div class="sheet-panel" onclick="event.stopPropagation()">' +
+              '<div style="padding:12px 14px;border-bottom:1px solid var(--gs-hairline);display:flex;align-items:center;justify-content:space-between">' +
+                '<span style="font-weight:600;font-size:14px">切换工作域与项目</span>' +
+                '<button type="button" data-action="close-mobile-sheet">' + svgIcon("close", 16) + '</button>' +
+              '</div>' +
+              '<div style="padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:10px">' +
+                '<div class="gs-section-label">工作室通用（3 入口）</div>' +
+                '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">' +
+                  '<button type="button" class="gs-btn-ghost" data-action="nav" data-view="global_board" style="justify-content:flex-start;padding:9px 10px">' + svgIcon("layers", 14) + '<span>项目总览</span></button>' +
+                  '<button type="button" class="gs-btn-ghost" data-action="nav" data-view="global_chat" style="justify-content:flex-start;padding:9px 10px">' + svgIcon("sparkles", 14) + '<span>通用调度</span></button>' +
+                  '<button type="button" class="gs-btn-ghost" data-action="open-gw-session" data-session-id="' + state.activeGeneralSessionId + '" style="justify-content:flex-start;padding:9px 10px">' + svgIcon("workspace", 14) + '<span>通用工作区</span></button>' +
+                  '<button type="button" class="gs-btn-ghost" data-action="new-gw-session" style="justify-content:flex-start;padding:9px 10px">' + svgIcon("plus", 14) + '<span>新建通用会话</span></button>' +
+                '</div>' +
+                '<div class="gs-section-label" style="margin-top:4px">我的游戏项目</div>' +
+                state.projects.map(function (p) {
+                  return '<button type="button" class="capsule-job-row" data-action="open-project" data-project-id="' + p.id + '">' +
+                    '<span style="font-weight:600">' + escapeHtml(p.name) + '</span>' +
+                    '<span class="gs-badge gs-badge-neutral">' + escapeHtml(p.engineType) + '</span>' +
+                  '</button>';
+                }).join("") +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        ) : "";
+
+        var mobileInspectorHtml = state.inspectorOpen && state.device === "mobile" ? (
+          '<div class="sheet-scrim" data-action="toggle-dock">' +
+            '<div class="sheet-panel" style="height:76%" onclick="event.stopPropagation()">' +
+              renderInspectorBody() +
+            '</div>' +
+          '</div>'
+        ) : "";
+
+        var mobileQuotaHtml = state.quotaPopoverOpen ? (
+          '<div class="popover-floating" style="right:12px;top:58px;width:240px">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">' +
+              '<span style="font-size:11.5px;font-weight:600">订阅额度概览</span>' +
+              '<button type="button" data-action="toggle-quota-popover">' + svgIcon("close", 12) + '</button>' +
+            '</div>' +
+            '<div style="display:flex;flex-direction:column;gap:6px;font-size:11px;color:var(--gs-text-secondary)">' +
+              '<div>OpenCode / Claude 池：已用 ~36%</div>' +
+              '<div class="pulse-rail"><span style="width:36%;background:var(--gs-accent)"></span></div>' +
+              '<div>Codex 池：已用 ~22%</div>' +
+              '<div class="pulse-rail"><span style="width:22%;background:var(--gs-accent)"></span></div>' +
+            '</div>' +
+          '</div>'
+        ) : "";
+
+        return '<div class="phone-bezel">' +
+          '<header class="mobile-header">' +
+            '<button type="button" data-action="open-mobile-sheet" style="display:flex;flex-direction:column;align-items:flex-start;min-width:0;flex:1;text-align:left">' +
+              '<div style="display:flex;align-items:center;gap:4px;font-size:14px;font-weight:600"><span class="truncate">' + escapeHtml(title) + '</span>' + svgIcon("chevronDown", 13) + '</div>' +
+              '<div style="font-size:10.5px;color:var(--gs-text-muted)" class="truncate">' + escapeHtml(sub) + '</div>' +
+            '</button>' +
+            '<div style="display:flex;align-items:center;gap:4px">' +
+              '<button type="button" class="quota-ring-btn" data-action="toggle-quota-popover" title="订阅额度">' + quotaCooldownSvg(0.36) + '</button>' +
+              '<button type="button" class="quota-ring-btn" data-action="toggle-dock" title="检查栏">' + svgIcon("panelRight", 15) + '</button>' +
+              '<button type="button" class="avatar-circle" data-action="nav" data-view="settings">制</button>' +
+            '</div>' +
+          '</header>' +
+          '<div style="flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden">' + mainBody + '</div>' +
+          '<nav class="mobile-tabbar" aria-label="移动端五栏导航">' +
+            [
+              { id: "chat", label: "对话", icon: "message", action: "mobile-tab-chat" },
+              { id: "board", label: "看板", icon: "kanban", action: "mobile-tab-board" },
+              { id: "knowledge", label: "Wiki", icon: "book", action: "mobile-tab-wiki" },
+              { id: "triage", label: "拍板", icon: "zap", action: "mobile-tab-triage" },
+              { id: "settings", label: "设置", icon: "settings", action: "mobile-tab-settings" }
+            ].map(function (t) {
+              return '<button type="button" class="mobile-tab-btn" data-action="' + t.action + '" data-active="' + (activeTabSlot === t.id ? "true" : "false") + '">' +
+                svgIcon(t.icon, 16) + '<span>' + t.label + '</span></button>';
+            }).join("") +
+          '</nav>' +
+          sheetHtml +
+          mobileQuotaHtml +
+          mobileInspectorHtml +
+          renderPromoteModal() +
+        '</div>';
+      }
+
+      function renderSpecRail() {
+        if (!state.specRailOpen) return "";
+        return '<aside class="spec-rail">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between">' +
+            '<span style="font-weight:600;font-size:13px">设计依据与同类产品取舍速览</span>' +
+            '<button type="button" data-action="toggle-spec">' + svgIcon("close", 14) + '</button>' +
+          '</div>' +
+          '<div class="gs-card" style="padding:10px;font-size:11.5px;display:flex;flex-direction:column;gap:5px">' +
+            '<div style="font-weight:600">为什么不向 projects 表写假项目？</div>' +
+            '<div style="color:var(--gs-text-secondary)">遵循 <span class="mono">STUDIO_GLOBAL_SCOPE_ID</span> 铁律，避免污染项目列表、RBAC 与 Git Worktree 探测。</div>' +
+          '</div>' +
+          '<div class="gs-card" style="padding:10px;font-size:11.5px;display:flex;flex-direction:column;gap:6px">' +
+            '<div style="font-weight:600">同类产品对标（E1–E5）</div>' +
+            '<div>• <strong>OpenAI Codex</strong>：Projects + Worktree + 临时无项目线程（改良：用结构化通用工作区替代易迷失的日期目录）</div>' +
+            '<div>• <strong>ChatGPT / Claude</strong>：Move/Add to project（适配为单向可控「升格为项目」，不破坏 Git 溯源）</div>' +
+            '<div>• <strong>Claude Cowork</strong>：免 Git 仓库本地文件夹跑任务（采纳：<span class="mono">general_sandbox</span> 模式）</div>' +
+            '<div>• <strong>Cursor / Linear</strong>：Start from scratch / 散单升格 Project（采纳：先孵化后建项）</div>' +
+          '</div>' +
+          '<div class="gs-card" style="padding:10px;font-size:11.5px;display:flex;flex-direction:column;gap:4px">' +
+            '<div style="font-weight:600">待拍板关键决策（GW-D1..D6）</div>' +
+            '<div>• D1：通用工作区在左侧采用可折叠入口</div>' +
+            '<div>• D2：对话建项目始终弹 1 张确认卡防误建</div>' +
+            '<div>• D3：无项目派单按主题独立建通用会话</div>' +
+            '<div>• D4：升格后原通用会话保留只读历史溯源</div>' +
+          '</div>' +
+        '</aside>';
+      }
+
+      /* --------------------------------------------------------------------
+       * Root Render
+       * -------------------------------------------------------------------- */
+      function render() {
+        renderChrome();
+        var stage = document.getElementById("stage-wrap");
+
+        if (state.device === "mobile") {
+          stage.innerHTML = renderMobileFrame() + renderSpecRail();
+          bindComposerInputs();
+          return;
+        }
+
+        var mainHtml = "";
+        if (state.scenario === "S1") {
+          mainHtml = renderS1Comparison();
+        } else if (state.activeView === "global_chat") {
+          mainHtml = renderGlobalChatBody() + renderGlobalComposer();
+        } else if (state.activeView === "gw_session") {
+          mainHtml = renderGeneralSessionView();
+        } else if (state.activeView === "gw_board") {
+          mainHtml = renderGeneralBoardView();
+        } else if (state.activeView === "global_board") {
+          mainHtml = renderGlobalBoardView();
+        } else {
+          mainHtml = renderSimpleOtherViews();
+        }
+
+        var dockHtml = (state.inspectorOpen && state.scenario !== "S1")
+          ? '<aside class="gs-right-dock">' + renderInspectorBody() + '</aside>'
+          : "";
+
+        stage.innerHTML =
+          '<div class="desktop-frame ' + (dockHtml ? "dock-open" : "") + '">' +
+            renderDesktopSidebar() +
+            '<section class="gs-main-column">' +
+              renderMainTopbar() +
+              mainHtml +
+            '</section>' +
+            dockHtml +
+            renderPromoteModal() +
+          '</div>' +
+          renderSpecRail();
+
+        bindComposerInputs();
+      }
+
+      function bindComposerInputs() {
+        var c = document.getElementById("composer-input");
+        if (c) {
+          c.addEventListener("input", function (e) { state.composerText = e.target.value; });
+          c.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              handleSendGlobal();
+            }
+          });
+        }
+      }
+
+      function handleSendGlobal() {
+        var text = (state.composerText || "").trim();
+        if (!text) return;
+        var targetLabel = state.composerMentionTarget === "general_workspace"
+          ? "@通用工作区"
+          : (state.composerMentionTarget ? ("@" + (findProject(state.composerMentionTarget)?.name || "")) : null);
+
+        state.globalMessages.push({
+          id: "gm-" + Date.now(),
+          role: "user",
+          kind: "text",
+          targetLabel: targetLabel,
+          text: text,
+          time: "刚刚"
+        });
+
+        var isProj = state.composerMentionTarget && state.composerMentionTarget !== "general_workspace";
+        var newTaskId = "tkt-demo-" + Date.now().toString().slice(-4);
+        if (isProj) {
+          var p = findProject(state.composerMentionTarget);
+          state.tasks.unshift({
+            id: newTaskId,
+            workspaceScope: "project",
+            projectId: p.id,
+            generalSessionId: null,
+            title: text.slice(0, 32),
+            roleLabel: "开发",
+            status: "running",
+            agent: "codex",
+            model: "gpt-5.3-codex",
+            liveTool: "正在目标项目 Worktree 中启动",
+            summary: "已在项目《" + p.name + "》下创建标准隔离工单。",
+            deliverable: "Worktree 分支开发中"
+          });
+          state.globalMessages.push({
+            id: "gm-resp-" + Date.now(),
+            role: "dispatcher",
+            kind: "capsule",
+            capsuleTitle: "跨项目调度胶囊",
+            text: "已向项目《" + p.name + "》派发工单：",
+            jobs: [{ taskId: newTaskId, scopeLabel: p.name, projectId: p.id, title: text.slice(0, 32), roleLabel: "开发", status: "running" }],
+            time: "刚刚"
+          });
+        } else {
+          var newSessId = "gws-auto-" + Date.now().toString().slice(-4);
+          var newSessTitle = text.slice(0, 14);
+          state.generalSessions.unshift({
+            id: newSessId,
+            title: newSessTitle,
+            status: "working",
+            promotedProjectId: null,
+            updatedLabel: "刚刚",
+            deliverables: []
+          });
+          state.gwMessages[newSessId] = [
+            { id: "gwm-" + Date.now(), role: "user", refs: [], text: text, time: "刚刚" },
+            { id: "gwm-r-" + Date.now(), role: "dispatcher", kind: "capsule", text: "已在通用工作区沙箱启动任务（不绑定任何具体项目）：", taskId: newTaskId, time: "刚刚" }
+          ];
+          state.tasks.unshift({
+            id: newTaskId,
+            workspaceScope: "general",
+            projectId: null,
+            generalSessionId: newSessId,
+            title: text.slice(0, 32),
+            roleLabel: "通用任务",
+            status: "running",
+            agent: "antigravity",
+            model: "Gemini 2.5 Pro",
+            liveTool: "执行工具: 通用沙箱初始化",
+            summary: "任务已直派至通用工作区（general_sandbox），零 Project not found 报错。",
+            deliverable: "general-workspace/" + newSessId + "/outputs/"
+          });
+          state.globalMessages.push({
+            id: "gm-resp-" + Date.now(),
+            role: "dispatcher",
+            kind: "capsule",
+            capsuleTitle: "通用工作区调度胶囊",
+            text: "未指定具体项目，已自动识别并派入「通用工作区」（免仓库沙箱）：",
+            jobs: [{ taskId: newTaskId, scopeLabel: "通用工作区", sessionId: newSessId, title: text.slice(0, 32), roleLabel: "通用任务", status: "running" }],
+            time: "刚刚"
+          });
+        }
+
+        state.composerText = "";
+        state.mentionOpen = false;
+        state.inspectedTaskId = newTaskId;
+        state.inspectorOpen = true;
+        state.inspectorTab = "workers";
+        render();
+        showToast("指令已发送并生成调度胶囊");
+      }
+
+      /* --------------------------------------------------------------------
+       * Event Delegation
+       * -------------------------------------------------------------------- */
+      document.getElementById("btn-device-desktop").addEventListener("click", function () { state.device = "desktop"; render(); });
+      document.getElementById("btn-device-mobile").addEventListener("click", function () { state.device = "mobile"; state.inspectorOpen = false; render(); });
+      document.getElementById("btn-theme-dark").addEventListener("click", function () { state.theme = "dark"; render(); });
+      document.getElementById("btn-theme-light").addEventListener("click", function () { state.theme = "light"; render(); });
+      document.getElementById("select-palette").addEventListener("change", function (e) { state.palette = e.target.value; render(); });
+      document.getElementById("btn-toggle-dock").addEventListener("click", function () { state.inspectorOpen = !state.inspectorOpen; render(); });
+      document.getElementById("btn-toggle-spec").addEventListener("click", function () { state.specRailOpen = !state.specRailOpen; render(); });
+      document.getElementById("btn-reset-demo").addEventListener("click", function () {
+        var keep = { device: state.device, theme: state.theme, palette: state.palette, scenario: state.scenario };
+        state = createInitialState();
+        state.device = keep.device; state.theme = keep.theme; state.palette = keep.palette;
+        applyScenario(keep.scenario);
+        showToast("已重置演示状态");
+      });
+
+      document.getElementById("scenario-bar").addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-scenario]");
+        if (btn) applyScenario(btn.dataset.scenario);
+      });
+
+      document.getElementById("stage-wrap").addEventListener("click", function (e) {
+        var el = e.target.closest("[data-action]");
+        if (!el) return;
+        var action = el.dataset.action;
+
+        if (action === "switch-scenario") {
+          applyScenario(el.dataset.scenario);
+        } else if (action === "nav") {
+          state.activeView = el.dataset.view;
+          state.mobileProjectSheetOpen = false;
+          state.accountMenuOpen = false;
+          if (state.activeView === "global_chat" && state.scenario === "S1") state.scenario = "S2";
+          if (state.activeView === "global_board") state.scenario = "S7";
+          render();
+        } else if (action === "toggle-gw-expand") {
+          state.gwExpanded = !state.gwExpanded;
+          render();
+        } else if (action === "open-gw-session") {
+          state.activeView = "gw_session";
+          state.gwExpanded = true;
+          state.activeGeneralSessionId = el.dataset.sessionId;
+          state.mobileProjectSheetOpen = false;
+          if (state.scenario === "S1" || state.scenario === "S3" || state.scenario === "S4") state.scenario = "S5";
+          render();
+        } else if (action === "open-gw-board") {
+          state.activeView = "gw_board";
+          state.gwExpanded = true;
+          state.mobileProjectSheetOpen = false;
+          render();
+        } else if (action === "new-gw-session") {
+          var nid = "gws-new-" + Date.now().toString().slice(-4);
+          state.generalSessions.unshift({
+            id: nid,
+            title: "新通用会话 · " + (state.generalSessions.length + 1),
+            status: "idle",
+            promotedProjectId: null,
+            updatedLabel: "刚刚",
+            deliverables: []
+          });
+          state.gwMessages[nid] = [
+            { id: "gwm-init-" + Date.now(), role: "dispatcher", kind: "text", text: "已新建独立通用会话（免仓库沙箱），可直接描述调研、设计或跨项目分析目标。", time: "刚刚" }
+          ];
+          state.gwExpanded = true;
+          state.activeView = "gw_session";
+          state.activeGeneralSessionId = nid;
+          state.mobileProjectSheetOpen = false;
+          render();
+          showToast("已新建独立通用会话");
+        } else if (action === "open-project") {
+          var pid = el.dataset.projectId;
+          if (findProject(pid)) {
+            state.activeProjectId = pid;
+            state.expandedProjectIds[pid] = true;
+            state.activeView = "project_chat";
+            state.mobileProjectSheetOpen = false;
+            render();
+          }
+        } else if (action === "toggle-dock") {
+          state.inspectorOpen = !state.inspectorOpen;
+          render();
+        } else if (action === "set-inspector-tab") {
+          state.inspectorTab = el.dataset.tab;
+          render();
+        } else if (action === "inspect-task") {
+          state.inspectedTaskId = el.dataset.taskId;
+          state.inspectorOpen = true;
+          render();
+        } else if (action === "toggle-mention") {
+          state.mentionOpen = !state.mentionOpen;
+          render();
+        } else if (action === "pick-mention") {
+          state.composerMentionTarget = el.dataset.target;
+          state.mentionOpen = false;
+          render();
+        } else if (action === "clear-mention") {
+          state.composerMentionTarget = null;
+          render();
+        } else if (action === "quick-create-prompt") {
+          state.composerMentionTarget = null;
+          state.composerText = "新建一个名为《星尘塔防》的 Web 塔防项目并启动立项调研";
+          state.mentionOpen = false;
+          state.scenario = "S3";
+          render();
+        } else if (action === "send-global") {
+          handleSendGlobal();
+        } else if (action === "send-gw") {
+          var inp = document.getElementById("gw-composer-input");
+          var txt = inp ? inp.value.trim() : "";
+          if (!txt) { showToast("请输入内容后再发送"); return; }
+          var sid = state.activeGeneralSessionId;
+          state.gwMessages[sid] = state.gwMessages[sid] || [];
+          state.gwMessages[sid].push({ id: "gwu-" + Date.now(), role: "user", refs: [], text: txt, time: "刚刚" });
+          state.gwMessages[sid].push({ id: "gwd-" + Date.now(), role: "dispatcher", kind: "text", text: "通用工作区已接收需求，正在独立沙箱中继续推进（零影响任何已有项目仓库）。", time: "刚刚" });
+          render();
+        } else if (action === "confirm-create-project") {
+          state.createProjectCardState = "created";
+          if (!findProject("proj-stardust")) {
+            state.projects.unshift({
+              id: "proj-stardust",
+              name: "星尘塔防",
+              slug: "stardust-td",
+              engineType: "web",
+              status: "working",
+              activeGoal: "新立项塔防原型调研与概念搭建",
+              running: 1,
+              attention: 0,
+              done: 0,
+              total: 1
+            });
+          }
+          render();
+          showToast("已在「我的游戏」创建项目《星尘塔防》");
+        } else if (action === "mention-project-now") {
+          state.composerMentionTarget = el.dataset.projectId;
+          render();
+        } else if (action === "resolve-disambig") {
+          var ch = el.dataset.choice;
+          if (ch === "general") {
+            state.disambigCardState = "resolved_general";
+            state.disambigChoiceLabel = "放入通用工作区（不绑定具体项目）";
+          } else if (ch === "new_project") {
+            state.disambigCardState = "resolved_new";
+            state.disambigChoiceLabel = "新建项目承接（将弹出建项确认）";
+          } else {
+            var pr = findProject(ch);
+            state.disambigCardState = "resolved_project";
+            state.disambigChoiceLabel = "已绑定项目《" + (pr ? pr.name : ch) + "》并派单";
+          }
+          render();
+          showToast("已处理歧义确认卡");
+        } else if (action === "open-promote-modal") {
+          state.promoteTargetSessionId = el.dataset.sessionId || state.activeGeneralSessionId;
+          state.promoteModalOpen = true;
+          render();
+        } else if (action === "close-promote-modal") {
+          state.promoteModalOpen = false;
+          render();
+        } else if (action === "confirm-promote") {
+          var nameInp = document.getElementById("promote-name-input");
+          var engSel = document.getElementById("promote-engine-select");
+          var pName = (nameInp && nameInp.value.trim()) || "肉鸽卡牌新作";
+          var pEng = (engSel && engSel.value) || "web";
+          var newPid = "proj-promoted-" + Date.now().toString().slice(-4);
+          state.projects.unshift({
+            id: newPid,
+            name: pName,
+            slug: "promoted-game",
+            engineType: pEng,
+            status: "idle",
+            activeGoal: "继承通用工作区调研产物，启动正式立项研发",
+            running: 0,
+            attention: 0,
+            done: 0,
+            total: 1
+          });
+          var sess = findGeneralSession(state.promoteTargetSessionId);
+          if (sess) sess.promotedProjectId = newPid;
+          state.promoteModalOpen = false;
+          state.expandedProjectIds[newPid] = true;
+          render();
+          showToast("已升格为正式项目《" + pName + "》并迁入产物");
+        } else if (action === "set-board-mode") {
+          state.boardMode = el.dataset.mode;
+          render();
+        } else if (action === "toggle-account-menu") {
+          state.quotaPopoverOpen = false;
+          state.accountMenuOpen = !state.accountMenuOpen;
+          render();
+        } else if (action === "toggle-quota-popover") {
+          state.accountMenuOpen = false;
+          state.quotaPopoverOpen = !state.quotaPopoverOpen;
+          render();
+        } else if (action === "open-mobile-sheet") {
+          state.mobileProjectSheetOpen = true;
+          render();
+        } else if (action === "close-mobile-sheet") {
+          state.mobileProjectSheetOpen = false;
+          render();
+        } else if (action === "mobile-tab-chat") {
+          if (state.activeView === "global_board") state.activeView = "global_chat";
+          else if (state.activeView === "gw_board") state.activeView = "gw_session";
+          else if (state.activeView === "triage" || state.activeView === "capabilities" || state.activeView === "settings") state.activeView = "global_chat";
+          render();
+        } else if (action === "mobile-tab-board") {
+          state.activeView = (state.activeView === "gw_session" || state.activeView === "gw_board") ? "gw_board" : "global_board";
+          render();
+        } else if (action === "mobile-tab-wiki") {
+          state.activeView = "capabilities";
+          render();
+        } else if (action === "mobile-tab-triage") {
+          state.activeView = "triage";
+          render();
+        } else if (action === "mobile-tab-settings") {
+          state.activeView = "settings";
+          render();
+        } else if (action === "toggle-spec") {
+          state.specRailOpen = !state.specRailOpen;
+          render();
+        } else if (action === "quick-add-project-modal") {
+          applyScenario("S3");
+        } else if (action === "toast-info") {
+          showToast(el.dataset.msg || "已完成");
+        }
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

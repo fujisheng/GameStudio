@@ -1,0 +1,14 @@
+{
+  "name": "@gamestudio/desktop",
+  "version": "0.4.11",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tauri dev",
+    "build:mac": "tauri build --bundles app",
+    "icons": "tauri icon icon-1024.png"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.4.0"
+  }
+}

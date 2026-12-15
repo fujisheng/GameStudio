@@ -2,6 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { TERMINAL_RUN_STATUSES } from "../../services/task-service.js";
 import {
+  assertUserPermission,
+  filterVisibleByProject,
   requireUserSession,
   validateInput,
   type AppContext,
@@ -38,16 +40,33 @@ export async function registerInboxRoutes(
 
   app.get("/api/inbox", { preHandler: userGuard }, async (req) => {
     const projectId = extractProjectId(req.query);
+    assertUserPermission(ctx, req.authUser!, "view", projectId);
     return {
-      blockers: ctx.blockerService.listGlobalOpenBlockers(projectId),
-      gates: ctx.gateService.listGlobalPendingGates(projectId),
+      blockers: filterVisibleByProject(
+        ctx,
+        req.authUser!,
+        ctx.blockerService.listGlobalOpenBlockers(projectId),
+        (b) => b.projectId,
+      ),
+      gates: filterVisibleByProject(
+        ctx,
+        req.authUser!,
+        ctx.gateService.listGlobalPendingGates(projectId),
+        (g) => g.projectId,
+      ),
     };
   });
 
   app.get("/api/blockers", { preHandler: userGuard }, async (req) => {
     const projectId = extractProjectId(req.query);
+    assertUserPermission(ctx, req.authUser!, "view", projectId);
     return {
-      blockers: ctx.blockerService.listGlobalOpenBlockers(projectId),
+      blockers: filterVisibleByProject(
+        ctx,
+        req.authUser!,
+        ctx.blockerService.listGlobalOpenBlockers(projectId),
+        (b) => b.projectId,
+      ),
     };
   });
 
@@ -63,6 +82,12 @@ export async function registerInboxRoutes(
       );
       const ts = Date.now();
       const preBlocker = ctx.blockerService.getBlockerById(id);
+      assertUserPermission(
+        ctx,
+        req.authUser!,
+        "review_approve",
+        preBlocker?.projectId,
+      );
       const preRunId =
         preBlocker?.runId ??
         (preBlocker ? ctx.taskService.getTaskById(preBlocker.taskId)?.activeRunId ?? null : null);
@@ -127,16 +152,22 @@ export async function registerInboxRoutes(
 
   app.get("/api/gates", { preHandler: userGuard }, async (req) => {
     const projectId = extractProjectId(req.query);
+    assertUserPermission(ctx, req.authUser!, "view", projectId);
     return {
-      gates: ctx.gateService.listGlobalPendingGates(projectId),
+      gates: filterVisibleByProject(
+        ctx,
+        req.authUser!,
+        ctx.gateService.listGlobalPendingGates(projectId),
+        (g) => g.projectId,
+      ),
     };
   });
 
   app.get("/api/gates/:id", { preHandler: userGuard }, async (req) => {
     const { id } = req.params as { id: string };
-    return {
-      gate: ctx.gateService.requireGateById(id),
-    };
+    const gate = ctx.gateService.requireGateById(id);
+    assertUserPermission(ctx, req.authUser!, "view", gate.projectId);
+    return { gate };
   });
 
   app.post("/api/gates/:id/decide", { preHandler: userGuard }, async (req) => {
@@ -148,6 +179,12 @@ export async function registerInboxRoutes(
     );
     const ts = Date.now();
     const preGate = ctx.gateService.getGateById(id);
+    assertUserPermission(
+      ctx,
+      req.authUser!,
+      "review_approve",
+      preGate?.projectId,
+    );
     const preRunId =
       preGate?.runId ??
       (preGate ? ctx.taskService.getTaskById(preGate.taskId)?.activeRunId ?? null : null);
@@ -275,6 +312,15 @@ export async function registerInboxRoutes(
         req.body,
         "INVALID_REPLY_INPUT",
       );
+      const convRow = ctx.db
+        .prepare(
+          `SELECT c.project_id
+           FROM messages m
+           INNER JOIN conversations c ON c.id = m.conversation_id
+           WHERE m.id = ? LIMIT 1`,
+        )
+        .get(id) as { project_id: string } | undefined;
+      assertUserPermission(ctx, req.authUser!, "discuss", convRow?.project_id);
       const result = ctx.conversationService.replyMessage(
         { memberId: body.memberId ?? ctx.producerMemberId },
         {

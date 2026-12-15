@@ -1,0 +1,2120 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import { StudioIcon } from "./icons";
+import {
+  api,
+  type KnowledgeCategory,
+  type KnowledgeDocStatus,
+  type KnowledgeDocType,
+  type KnowledgeExclusionReason,
+  type KnowledgeFileKind,
+  type KnowledgeSortBy,
+  type KnowledgeSourceGroup,
+  type ProjectKnowledgeItem,
+  type ProjectKnowledgeListing,
+  type ProjectStructureAudit,
+} from "../lib/api";
+import { resolveMediaUrl } from "../lib/runtime";
+import { StudioSelect } from "./ui/StudioSelect";
+import { useStudio } from "../lib/store";
+import { computeKnowledgeDocsSignature } from "../lib/sidebar-unread";
+import {
+  areWikiFiltersEqual,
+  buildActiveWikiFilterChips,
+  countActiveWikiFilters,
+  countAdvancedWikiFilters,
+  DEFAULT_WIKI_FILTERS,
+  estimateReadingMinutes,
+  filterAndSortWikiItems,
+  hasActiveWikiFilters,
+  isHistoricalWikiDoc,
+  partitionWikiItems,
+  pickPreferredWikiDoc,
+  readPersistedWikiActivePath,
+  readPersistedWikiFilters,
+  resolveWikiDocStatus,
+  resolveWikiSourceGroup,
+  stripMarkdownFrontmatter,
+  writePersistedWikiActivePath,
+  writePersistedWikiFilters,
+  type WikiFilterState,
+  type WikiKindFilter,
+  type WikiSourceFilter,
+  type WikiStatusFilter,
+} from "../lib/wiki-filters";
+import {
+  AudioMediaCard,
+  VideoMediaCard,
+} from "../lib/markdown-plugins";
+import type { MediaLightboxItem } from "../lib/media-viewer";
+import { InlineMediaThumbnail, MediaLightbox } from "./media";
+import { MarkdownContent } from "./MarkdownContent";
+import { ProjectStructureStandardizationPanel } from "./ProjectStructureStandardizationPanel";
+
+interface ProjectKnowledgeBaseViewProps {
+  projectId: string;
+  projectName: string;
+}
+
+const CATEGORY_TABS: ReadonlyArray<{
+  key: KnowledgeCategory | "all";
+  label: string;
+}> = [
+  { key: "all", label: "全部" },
+  { key: "design", label: "策划" },
+  { key: "tech", label: "技术" },
+  { key: "art", label: "美术" },
+  { key: "qa", label: "验收" },
+  { key: "general", label: "规范" },
+];
+
+const CATEGORY_LABEL_MAP: Readonly<Record<KnowledgeCategory, string>> = {
+  design: "策划案",
+  tech: "架构规范",
+  art: "美术规范",
+  qa: "验证基线",
+  general: "核心决策与规范",
+};
+
+const DOC_TYPE_OPTIONS: ReadonlyArray<{
+  key: KnowledgeDocType;
+  label: string;
+}> = [
+  { key: "gdd", label: "策划案（GDD / 玩法数值）" },
+  { key: "decision", label: "核心决策 / ADR" },
+  { key: "architecture", label: "整体架构与技术规范" },
+  { key: "design_system", label: "UI / 美术设计系统" },
+  { key: "baseline", label: "长期基线与操作指南" },
+  { key: "reference", label: "核心参考资料" },
+];
+
+const DOC_TYPE_LABEL_MAP: Readonly<Record<KnowledgeDocType, string>> = {
+  gdd: "策划案",
+  decision: "核心决策",
+  architecture: "架构规范",
+  design_system: "设计系统",
+  baseline: "长期基线",
+  reference: "核心参考",
+  task_report: "任务报告",
+  process_artifact: "过程产物",
+};
+
+const EXCLUSION_REASON_LABEL_MAP: Readonly<
+  Record<KnowledgeExclusionReason, string>
+> = {
+  excluded_directory: "过程目录",
+  task_report_pattern: "任务报告",
+  process_artifact_pattern: "过程产物",
+  explicit_frontmatter: "显式排除",
+  non_core_asset: "过程截图",
+  legacy_unstandardized: "老旧未规范",
+};
+
+const CATEGORY_SHORT_MAP: Readonly<Record<KnowledgeCategory, string>> = {
+  design: "策划",
+  tech: "技术",
+  art: "美术",
+  qa: "验收",
+  general: "规范",
+};
+
+const DOC_STATUS_META: Readonly<
+  Record<
+    KnowledgeDocStatus,
+    { label: string; shortLabel: string; badgeClass: string }
+  >
+> = {
+  canonical: {
+    label: "现行基线",
+    shortLabel: "现行",
+    badgeClass: "gs-badge gs-badge-neutral",
+  },
+  draft: {
+    label: "草案",
+    shortLabel: "草案",
+    badgeClass: "gs-badge gs-badge-neutral",
+  },
+  superseded: {
+    label: "已替代",
+    shortLabel: "已替代",
+    badgeClass: "gs-badge gs-badge-warning",
+  },
+  archived: {
+    label: "已归档",
+    shortLabel: "已归档",
+    badgeClass: "gs-badge gs-badge-neutral",
+  },
+};
+
+const STATUS_FILTER_OPTIONS: ReadonlyArray<{
+  key: WikiStatusFilter;
+  label: string;
+}> = [
+  { key: "all", label: "全部" },
+  { key: "canonical", label: "仅现行" },
+  { key: "draft", label: "草案" },
+  { key: "superseded", label: "已替代" },
+  { key: "archived", label: "已归档" },
+  { key: "historical", label: "全部历史" },
+];
+
+const SOURCE_FILTER_OPTIONS: ReadonlyArray<{
+  key: WikiSourceFilter;
+  label: string;
+}> = [
+  { key: "all", label: "全部来源" },
+  { key: "ledger", label: "核心账本" },
+  { key: "docs", label: "项目文档" },
+  { key: "superpowers", label: "历史规划" },
+  { key: "root", label: "根目录" },
+];
+
+const SOURCE_LABEL_MAP: Readonly<Record<KnowledgeSourceGroup, string>> = {
+  ledger: "核心账本",
+  docs: "项目文档",
+  superpowers: "历史规划",
+  root: "根目录",
+};
+
+const KIND_FILTER_OPTIONS: ReadonlyArray<{
+  key: WikiKindFilter;
+  label: string;
+}> = [
+  { key: "all", label: "全部类型" },
+  { key: "markdown", label: "Markdown" },
+  { key: "json", label: "JSON" },
+  { key: "text", label: "纯文本" },
+  { key: "image", label: "图片资产" },
+  { key: "video", label: "视频资产" },
+  { key: "audio", label: "音频资产" },
+];
+
+const KIND_LABEL_MAP: Readonly<Record<KnowledgeFileKind, string>> = {
+  markdown: "Markdown",
+  json: "JSON",
+  text: "纯文本",
+  image: "图片资产",
+  video: "视频资产",
+  audio: "音频资产",
+};
+
+const SORT_OPTIONS: ReadonlyArray<{ key: KnowledgeSortBy; label: string }> = [
+  { key: "recommended", label: "推荐（现行优先）" },
+  { key: "updated_desc", label: "最近更新" },
+  { key: "updated_asc", label: "最早更新" },
+  { key: "title_asc", label: "标题 A-Z" },
+  { key: "path_asc", label: "路径 A-Z" },
+];
+
+const CORE_LEDGERS: ReadonlyArray<{
+  label: string;
+  docPath: string;
+  icon: "constraints" | "map" | "digest";
+}> = [
+  {
+    label: "硬约束",
+    docPath: "docs/_ledger/CONSTRAINTS.md",
+    icon: "constraints",
+  },
+  { label: "活地图", docPath: "docs/_ledger/REPO_MAP.md", icon: "map" },
+  {
+    label: "状态摘要",
+    docPath: "docs/_ledger/STATE_DIGEST.md",
+    icon: "digest",
+  },
+];
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDateTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleString("zh-CN", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return "";
+  }
+}
+
+function renderKindIcon(
+  kind: ProjectKnowledgeItem["kind"],
+  size: "xs" | "sm" | "md" = "sm",
+) {
+  if (kind === "image") {
+    return <StudioIcon name="image" size={size} tone="muted" />;
+  }
+  if (kind === "video") {
+    return <StudioIcon name="video" size={size} tone="muted" />;
+  }
+  if (kind === "audio") {
+    return <StudioIcon name="audio" size={size} tone="muted" />;
+  }
+  if (kind === "json") {
+    return <StudioIcon name="file-code" size={size} tone="muted" />;
+  }
+  return <StudioIcon name="file-text" size={size} tone="muted" />;
+}
+
+function renderLedgerIcon(icon: "constraints" | "map" | "digest") {
+  if (icon === "constraints") {
+    return <StudioIcon name="shield-check" size="xs" />;
+  }
+  if (icon === "map") return <StudioIcon name="map" size="xs" />;
+  return <StudioIcon name="activity" size="xs" />;
+}
+
+export function ProjectKnowledgeBaseView({
+  projectId,
+  projectName,
+}: ProjectKnowledgeBaseViewProps) {
+  const {
+    selectedKnowledgePath,
+    setSelectedKnowledgePath,
+    setProjectKnowledgeCount,
+    reportProjectSubviewSignals,
+    openExecutionDrawer,
+    openProjectView,
+    openTaskReport,
+    dispatchVersionByProject,
+  } = useStudio();
+
+  const dispatchVersion = dispatchVersionByProject[projectId] ?? 0;
+
+  const [listing, setListing] = useState<ProjectKnowledgeListing | null>(null);
+  const [listingProjectId, setListingProjectId] = useState<string | null>(null);
+  const activeProjectIdRef = useRef(projectId);
+  activeProjectIdRef.current = projectId;
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [loadingList, setLoadingList] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+
+  const [filters, setFilters] = useState<WikiFilterState>(() =>
+    readPersistedWikiFilters(projectId),
+  );
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [governanceMenuOpen, setGovernanceMenuOpen] = useState(false);
+  const [governanceOpen, setGovernanceOpen] = useState(false);
+  const governanceMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!governanceMenuOpen) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (
+        governanceMenuRef.current &&
+        !governanceMenuRef.current.contains(ev.target as Node)
+      ) {
+        setGovernanceMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setGovernanceMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [governanceMenuOpen]);
+  const [updatingAdmissionPath, setUpdatingAdmissionPath] = useState<
+    string | null
+  >(null);
+  const [refreshingLedgers, setRefreshingLedgers] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [activePath, setActivePath] = useState<string | null>(
+    () => selectedKnowledgePath ?? readPersistedWikiActivePath(projectId),
+  );
+
+  // 仅当用户主动修改筛选条件时触发自动对齐预览，绝不在点选文档/刷新/外链跳转时重置筛选或回退选中项
+  const pendingFilterAutoPickRef = useRef(false);
+  const lastHandledStorePathRef = useRef<string | null>(selectedKnowledgePath);
+  const prevProjectIdRef = useRef(projectId);
+
+  const [fileContent, setFileContent] = useState<string | null>(null);
+  const [loadingFile, setLoadingFile] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [copiedPath, setCopiedPath] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [structurePanelOpen, setStructurePanelOpen] = useState(false);
+  const [structureAudit, setStructureAudit] =
+    useState<ProjectStructureAudit | null>(null);
+  const [loadingStructure, setLoadingStructure] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"list" | "reader">("list");
+  const [newCategory, setNewCategory] = useState<KnowledgeCategory>("design");
+  const [newDocType, setNewDocType] = useState<KnowledgeDocType>("gdd");
+  const [newFileName, setNewFileName] = useState("");
+  const [newContent, setNewContent] = useState("");
+  const [savingDoc, setSavingDoc] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [wikiLightboxIdx, setWikiLightboxIdx] = useState<number | null>(null);
+
+  const applyFilterUpdate = useCallback(
+    (updater: (prev: WikiFilterState) => WikiFilterState) => {
+      pendingFilterAutoPickRef.current = true;
+      setFilters((prev) => {
+        const next = updater(prev);
+        if (!areWikiFiltersEqual(prev, next)) {
+          writePersistedWikiFilters(projectId, next);
+        }
+        return next;
+      });
+    },
+    [projectId],
+  );
+
+  const updateFilter = useCallback(
+    <K extends keyof WikiFilterState>(key: K, value: WikiFilterState[K]) => {
+      applyFilterUpdate((prev) => ({ ...prev, [key]: value }));
+    },
+    [applyFilterUpdate],
+  );
+
+  const patchFilters = useCallback(
+    (patch: Partial<WikiFilterState>) => {
+      applyFilterUpdate((prev) => ({ ...prev, ...patch }));
+    },
+    [applyFilterUpdate],
+  );
+
+  const resetFilters = useCallback(() => {
+    applyFilterUpdate(() => ({ ...DEFAULT_WIKI_FILTERS }));
+  }, [applyFilterUpdate]);
+
+  const loadStructureAudit = useCallback(async () => {
+    const targetProjectId = projectId;
+    setLoadingStructure(true);
+    try {
+      const res = await api.getProjectStandardization(targetProjectId);
+      if (activeProjectIdRef.current === targetProjectId) {
+        setStructureAudit(res.audit);
+      }
+    } catch {
+      // 忽略暂不可用的结构审计（不影响既有 Wiki 阅读体验）
+    } finally {
+      if (activeProjectIdRef.current === targetProjectId) {
+        setLoadingStructure(false);
+      }
+    }
+  }, [projectId]);
+
+  const loadKnowledge = useCallback(async () => {
+    const targetProjectId = projectId;
+    setLoadingList(true);
+    setListError(null);
+    try {
+      const next = await api.getProjectKnowledge(targetProjectId);
+      if (activeProjectIdRef.current !== targetProjectId) {
+        return;
+      }
+      setListing(next);
+      setListingProjectId(targetProjectId);
+      setProjectKnowledgeCount(targetProjectId, next.counts.all);
+      reportProjectSubviewSignals?.(targetProjectId, {
+        knowledge: { docs: computeKnowledgeDocsSignature(next.items) },
+      });
+    } catch (err) {
+      if (activeProjectIdRef.current === targetProjectId) {
+        setListError(
+          err instanceof Error ? err.message : "加载 Wiki 目录失败",
+        );
+      }
+    } finally {
+      if (activeProjectIdRef.current === targetProjectId) {
+        setLoadingList(false);
+      }
+    }
+  }, [projectId, reportProjectSubviewSignals, setProjectKnowledgeCount]);
+
+  useEffect(() => {
+    setStructurePanelOpen(false);
+    setStructureAudit(null);
+    void loadStructureAudit();
+  }, [loadStructureAudit]);
+
+  // 切换项目时：隔离恢复该项目的持久化筛选与上次阅读文档，绝不跨项目串联
+  useEffect(() => {
+    const switchedProject = prevProjectIdRef.current !== projectId;
+    prevProjectIdRef.current = projectId;
+    const restoredFilters = readPersistedWikiFilters(projectId);
+    setFilters((prev) =>
+      areWikiFiltersEqual(prev, restoredFilters) ? prev : restoredFilters,
+    );
+
+    if (switchedProject) {
+      pendingFilterAutoPickRef.current = false;
+      setListingProjectId(null);
+      setListing(null);
+      setFileContent(null);
+      setFileError(null);
+      setCreateOpen(false);
+      const restoredPath = readPersistedWikiActivePath(projectId);
+      setActivePath(restoredPath);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    void loadKnowledge();
+  }, [loadKnowledge, dispatchVersion]);
+
+  // 外部导航（如看板或右侧检查栏调用 openKnowledgeDoc）同步目标文档，但严禁清空或覆盖筛选条件
+  useEffect(() => {
+    if (!selectedKnowledgePath) {
+      return;
+    }
+    if (selectedKnowledgePath === lastHandledStorePathRef.current) {
+      return;
+    }
+    lastHandledStorePathRef.current = selectedKnowledgePath;
+    pendingFilterAutoPickRef.current = false;
+    setActivePath(selectedKnowledgePath);
+    writePersistedWikiActivePath(projectId, selectedKnowledgePath);
+    setCreateOpen(false);
+  }, [selectedKnowledgePath, projectId]);
+
+  // Raycast 风格快捷聚焦搜索框：按 "/" 时自动聚焦 Wiki 搜索框
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (searchInputRef.current) {
+        event.preventDefault();
+        searchInputRef.current.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const items = useMemo(
+    () => (listingProjectId === projectId ? (listing?.items ?? []) : []),
+    [listingProjectId, projectId, listing],
+  );
+
+  const filteredItems = useMemo(
+    () => filterAndSortWikiItems(items, filters),
+    [items, filters],
+  );
+
+  const { active: activeDocs, historical: historicalDocs } = useMemo(
+    () => partitionWikiItems(filteredItems),
+    [filteredItems],
+  );
+
+  const canonicalCount = useMemo(
+    () =>
+      items.filter((item) => resolveWikiDocStatus(item) === "canonical").length,
+    [items],
+  );
+
+  const statusOptionCounts = useMemo(() => {
+    const lifecycle = listing?.lifecycleCounts;
+    if (lifecycle) {
+      return {
+        all: items.length,
+        active: lifecycle.canonical + lifecycle.draft,
+        canonical: lifecycle.canonical,
+        draft: lifecycle.draft,
+        superseded: lifecycle.superseded,
+        archived: lifecycle.archived,
+        historical: lifecycle.superseded + lifecycle.archived,
+      } satisfies Record<WikiStatusFilter, number>;
+    }
+    return null;
+  }, [listing?.lifecycleCounts, items.length]);
+
+  const canonicalOnly =
+    filters.status === "active" || filters.status === "canonical";
+  const activeFilterCount = countActiveWikiFilters(filters);
+  const advancedFilterCount = countAdvancedWikiFilters(filters);
+  const filtersActive = hasActiveWikiFilters(filters);
+  const activeFilterChips = useMemo(
+    () => buildActiveWikiFilterChips(filters),
+    [filters],
+  );
+
+  const handleToggleCanonicalOnly = () => {
+    applyFilterUpdate((prev) => ({
+      ...prev,
+      status:
+        prev.status === "active" || prev.status === "canonical"
+          ? "all"
+          : "active",
+    }));
+  };
+
+  const handleRefreshLedgers = async () => {
+    setRefreshingLedgers(true);
+    try {
+      await api.refreshProjectLedgers(projectId);
+      await loadKnowledge();
+    } finally {
+      setRefreshingLedgers(false);
+    }
+  };
+
+  const handleToggleDocLifecycle = async (
+    item: ProjectKnowledgeItem,
+    nextStatus: KnowledgeDocStatus,
+  ) => {
+    setUpdatingStatus(true);
+    try {
+      const updated = await api.updateKnowledgeDocStatus(
+        projectId,
+        item.path,
+        nextStatus,
+      );
+      setFileContent(updated.content);
+      await loadKnowledge();
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
+  const handleUpdateDocAdmission = async (
+    docPath: string,
+    admitted: boolean,
+  ) => {
+    setUpdatingAdmissionPath(docPath);
+    try {
+      await api.updateKnowledgeDocAdmission(projectId, docPath, admitted);
+      await loadKnowledge();
+      if (admitted) {
+        handleSelectDoc(docPath);
+      }
+    } finally {
+      setUpdatingAdmissionPath(null);
+    }
+  };
+
+  const handleSelectDoc = useCallback(
+    (docPath: string) => {
+      pendingFilterAutoPickRef.current = false;
+      lastHandledStorePathRef.current = docPath;
+      setActivePath(docPath);
+      writePersistedWikiActivePath(projectId, docPath);
+      setSelectedKnowledgePath(docPath);
+      setCreateOpen(false);
+      setStructurePanelOpen(false);
+      setMobilePane("reader");
+    },
+    [projectId, setSelectedKnowledgePath],
+  );
+
+  // 文档自动选择协调：
+  // 1) 用户显式改变筛选且当前阅读文档不在结果内 -> 预览筛选结果中的首选文档（保持筛选不重置）
+  // 2) 首次加载或当前文档不存在于项目列表 -> 自动回退到首选现行文档
+  // 3) 点选文档项 / 核心三账本快捷打开 / 跳转替代文档 -> 保持该文档打开且绝不重置筛选
+  useEffect(() => {
+    if (listingProjectId !== projectId) {
+      return;
+    }
+    const activeExistsInProject =
+      activePath !== null && items.some((item) => item.path === activePath);
+
+    if (pendingFilterAutoPickRef.current) {
+      pendingFilterAutoPickRef.current = false;
+      if (
+        filteredItems.length > 0 &&
+        (!activePath || !filteredItems.some((item) => item.path === activePath))
+      ) {
+        const preferred = pickPreferredWikiDoc(filteredItems);
+        if (preferred) {
+          setActivePath(preferred.path);
+          writePersistedWikiActivePath(projectId, preferred.path);
+        }
+      }
+      return;
+    }
+
+    if (!activeExistsInProject) {
+      const preferred = pickPreferredWikiDoc(
+        filteredItems.length > 0 ? filteredItems : items,
+      );
+      if (preferred) {
+        setActivePath(preferred.path);
+        writePersistedWikiActivePath(projectId, preferred.path);
+      } else if (activePath !== null) {
+        setActivePath(null);
+      }
+    }
+  }, [listingProjectId, projectId, items, filteredItems, activePath]);
+
+  const activeItem =
+    items.find((item) => item.path === activePath) ??
+    pickPreferredWikiDoc(filteredItems) ??
+    null;
+
+  const activeItemOutsideFilter = Boolean(
+    filtersActive &&
+      activeItem &&
+      !filteredItems.some((item) => item.path === activeItem.path),
+  );
+
+  const activeItemStatus = activeItem ? resolveWikiDocStatus(activeItem) : null;
+  const activeItemSource = activeItem
+    ? resolveWikiSourceGroup(activeItem)
+    : null;
+  const activeIsHistorical = activeItem
+    ? isHistoricalWikiDoc(activeItem)
+    : false;
+
+  useEffect(() => {
+    if (
+      listingProjectId !== projectId ||
+      !activeItem ||
+      activeItem.kind === "image" ||
+      activeItem.kind === "video" ||
+      activeItem.kind === "audio"
+    ) {
+      setFileContent(null);
+      setFileError(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingFile(true);
+    setFileError(null);
+    void api
+      .getProjectKnowledgeFile(projectId, activeItem.path)
+      .then((res) => {
+        if (!cancelled) {
+          setFileContent(res.content);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setFileError(
+            err instanceof Error ? err.message : "读取文档内容失败",
+          );
+          setFileContent(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingFile(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [listingProjectId, projectId, activeItem?.path, activeItem?.kind]);
+
+  const siblingImages = useMemo(
+    () =>
+      items.filter(
+        (i) =>
+          i.kind === "image" &&
+          (filters.category === "all" || i.category === filters.category),
+      ),
+    [items, filters.category],
+  );
+
+  const wikiGalleryItems = useMemo<MediaLightboxItem[]>(() => {
+    if (!activeItem || activeItem.kind !== "image") return [];
+    const sourceList = siblingImages.some((i) => i.path === activeItem.path)
+      ? siblingImages
+      : [activeItem, ...siblingImages];
+    return sourceList
+      .filter((img) => Boolean(img.rawUrl))
+      .map((img) => ({
+        id: `wiki-img:${img.path}`,
+        src: resolveMediaUrl(img.rawUrl!),
+        alt: img.title || img.name,
+        title: img.name,
+        sourcePath: img.path,
+        sourceLabel: CATEGORY_LABEL_MAP[img.category],
+        sizeBytes: img.sizeBytes,
+        wikiPath: img.path,
+      }));
+  }, [activeItem, siblingImages]);
+
+  useEffect(() => {
+    setWikiLightboxIdx(null);
+  }, [projectId, activeItem?.path]);
+
+  const displayMarkdown = useMemo(() => {
+    if (!fileContent) return "";
+    return stripMarkdownFrontmatter(fileContent);
+  }, [fileContent]);
+
+  const readingMinutes = useMemo(() => {
+    if (!fileContent || activeItem?.kind !== "markdown") return null;
+    return estimateReadingMinutes(fileContent);
+  }, [fileContent, activeItem?.kind]);
+
+  const supersededTargetItem = useMemo(() => {
+    if (!activeItem?.supersededBy) return null;
+    const target = activeItem.supersededBy.trim().replace(/^\/+/, "");
+    return (
+      items.find((i) => i.path === target) ??
+      items.find((i) => i.path.toLowerCase() === target.toLowerCase()) ??
+      null
+    );
+  }, [activeItem?.supersededBy, items]);
+
+  const handleCopyPath = (docPath: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(docPath).then(() => {
+        setCopiedPath(true);
+        setTimeout(() => setCopiedPath(false), 1500);
+      });
+    }
+  };
+
+  const handleCopyRawContent = (raw: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(raw).then(() => {
+        setCopiedCode(true);
+        setTimeout(() => setCopiedCode(false), 1500);
+      });
+    }
+  };
+
+  const handleCreateDoc = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newFileName.trim() || savingDoc) {
+      return;
+    }
+    setSavingDoc(true);
+    setSaveError(null);
+    try {
+      const saved = await api.saveProjectKnowledgeFile(projectId, {
+        category: newCategory,
+        fileName: newFileName.trim(),
+        content: newContent,
+        docType: newDocType,
+      });
+      setCreateOpen(false);
+      setNewFileName("");
+      setNewContent("");
+      await loadKnowledge();
+      handleSelectDoc(saved.item.path);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "保存 Wiki 文档失败");
+    } finally {
+      setSavingDoc(false);
+    }
+  };
+
+  const counts = listing?.counts ?? {
+    all: 0,
+    design: 0,
+    tech: 0,
+    art: 0,
+    qa: 0,
+    general: 0,
+  };
+
+  const previewTargetDir =
+    newCategory === "general" ? "docs" : `docs/${newCategory}`;
+  const previewFileName = newFileName.trim()
+    ? /\.(md|json|txt)$/i.test(newFileName.trim())
+      ? newFileName.trim()
+      : `${newFileName.trim()}.md`
+    : "new-doc.md";
+
+  const renderDocRow = (
+    item: ProjectKnowledgeItem,
+    isMutedHistorical: boolean,
+  ) => {
+    const selected = activeItem?.path === item.path && !createOpen;
+    const status = resolveWikiDocStatus(item);
+    const statusMeta = DOC_STATUS_META[status];
+    return (
+      <button
+        key={item.path}
+        type="button"
+        data-testid="kb-doc-item"
+        data-path={item.path}
+        data-selected={selected ? "true" : "false"}
+        aria-current={selected ? "page" : undefined}
+        onClick={() => handleSelectDoc(item.path)}
+        className={`gs-wiki-doc-row gs-no-press w-full min-w-0 max-w-full rounded-lg pl-3 pr-2.5 py-2.5 sm:py-2 text-left flex flex-col items-stretch overflow-hidden gap-1 ${
+          isMutedHistorical && !selected ? "opacity-75 hover:opacity-100" : ""
+        }`}
+      >
+        <div className="flex w-full items-center justify-between gap-2 min-w-0">
+          <span className="inline-flex flex-1 items-center gap-2 min-w-0 overflow-hidden text-[13px] leading-[1.35]">
+            {renderKindIcon(item.kind)}
+            <span
+              title={item.title}
+              className={`min-w-0 flex-1 truncate ${
+                selected ? "font-semibold" : "font-medium"
+              }`}
+            >
+              {item.title}
+            </span>
+          </span>
+          {status !== "canonical" && (
+            <span
+              className={`${statusMeta.badgeClass} gs-badge-clamp shrink-0 max-w-[84px] px-1.5 py-0 text-[10px]`}
+            >
+              {statusMeta.shortLabel}
+            </span>
+          )}
+        </div>
+        <div className="flex w-full items-center justify-between gap-2 text-[11px] gs-text-muted pl-[22px] min-w-0">
+          <span
+            title={item.path}
+            className="min-w-0 flex-1 truncate font-mono text-[10.5px] opacity-85"
+          >
+            {item.path}
+          </span>
+          <span className="inline-flex items-center gap-1.5 shrink-0 max-w-[48%] min-w-0 overflow-hidden tabular-nums text-[10.5px]">
+            <span className="shrink-0">{CATEGORY_SHORT_MAP[item.category]}</span>
+            <span aria-hidden="true" className="opacity-45 shrink-0">
+              ·
+            </span>
+            <span
+              title={
+                item.producedByRole
+                  ? `${item.producedByRole}产出`
+                  : formatDateTime(item.updatedAt)
+              }
+              className="min-w-0 truncate"
+            >
+              {item.producedByRole
+                ? `${item.producedByRole}产出`
+                : formatDateTime(item.updatedAt)}
+            </span>
+          </span>
+        </div>
+      </button>
+    );
+  };
+
+  return (
+    <div
+      data-testid="project-knowledge-base-view"
+      data-mobile-pane={mobilePane}
+      className="gs-split-view gs-split-pane flex flex-1 min-h-0 flex-col lg:flex-row w-full overflow-hidden bg-[var(--gs-bg)]"
+    >
+      <div className="gs-split-layout gs-split-pane flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row w-full overflow-hidden">
+      {/* 左侧 Wiki 目录与多维筛选栏（Notion / Linear / Raycast 对标层次） */}
+      <aside
+        className={`gs-wiki-sidebar gs-split-aside w-full lg:w-[320px] xl:w-[344px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r ${
+          mobilePane === "reader" ? "hidden lg:flex" : "flex flex-1 lg:flex-none"
+        }`}
+      >
+        <div className="gs-wiki-header px-4 pt-4 pb-3 border-b flex flex-col gap-3 min-w-0">
+          {/* 1. 顶部标题与操作行 */}
+          <div ref={governanceMenuRef} className="relative flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-border)]">
+                <StudioIcon name="book-open" size="sm" tone="primary" />
+              </span>
+              <div className="min-w-0 flex items-baseline gap-2">
+                <h1 className="shrink-0 text-[14px] font-semibold tracking-tight text-[var(--gs-text)]">
+                  Wiki
+                </h1>
+                <span className="min-w-0 text-[11px] gs-text-muted tabular-nums truncate">
+                  {canonicalCount === counts.all
+                    ? `共 ${counts.all} 篇`
+                    : `现行 ${canonicalCount} / 共 ${counts.all}`}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div>
+                <button
+                  type="button"
+                  data-testid="wiki-governance-menu-trigger"
+                  aria-haspopup="menu"
+                  aria-expanded={governanceMenuOpen}
+                  title="Wiki 治理、结构合规体检与账本刷新"
+                  onClick={() => setGovernanceMenuOpen((v) => !v)}
+                  className={`gs-icon-btn gs-btn-ghost relative inline-flex h-7 w-7 items-center justify-center rounded-lg border transition ${
+                    governanceMenuOpen || structurePanelOpen || governanceOpen
+                      ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                      : ""
+                  }`}
+                >
+                  <StudioIcon name="shield-check" size="sm" />
+                  {((listing?.governance?.excludedCount ?? 0) > 0 ||
+                    (structureAudit && structureAudit.complianceScore < 80)) && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full gs-dot gs-dot-warning ring-2 ring-[var(--gs-sidebar)]"
+                    />
+                  )}
+                </button>
+                {governanceMenuOpen && (
+                  <div
+                    data-testid="wiki-governance-menu-popover"
+                    role="menu"
+                    className="gs-surface-elevated gs-popover absolute right-0 top-9 z-40 w-60 max-w-full rounded-xl border p-1.5 text-xs space-y-0.5"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="wiki-structure-health-trigger"
+                      data-active={structurePanelOpen ? "true" : "false"}
+                      onClick={() => {
+                        setGovernanceMenuOpen(false);
+                        setCreateOpen(false);
+                        setStructurePanelOpen((v) => {
+                          const next = !v;
+                          if (next) setMobilePane("reader");
+                          return next;
+                        });
+                      }}
+                      className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <StudioIcon name="shield-check" size="xs" tone="accent" />
+                        <span>结构合规体检</span>
+                      </span>
+                      {structureAudit && (
+                        <span className="font-mono text-[10.5px] gs-text-muted tabular-nums">
+                          {structureAudit.complianceScore} 分
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="kb-refresh-ledgers-button"
+                      disabled={refreshingLedgers}
+                      onClick={() => {
+                        setGovernanceMenuOpen(false);
+                        void handleRefreshLedgers();
+                      }}
+                      className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition disabled:opacity-50"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <StudioIcon name="refresh" size="xs" spin={refreshingLedgers} />
+                        <span>{refreshingLedgers ? "刷新账本中…" : "0-Token 刷新三账本"}</span>
+                      </span>
+                    </button>
+
+                    {listing?.governance && listing.governance.excludedCount > 0 && (
+                      <>
+                        <div className="my-1 border-t border-[var(--gs-hairline)]" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="wiki-governance-toggle"
+                          aria-expanded={governanceOpen}
+                          onClick={() => {
+                            setGovernanceMenuOpen(false);
+                            setGovernanceOpen((v) => !v);
+                          }}
+                          className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <StudioIcon name="archive" size="xs" tone="muted" />
+                            <span>{governanceOpen ? "收起治理审计" : "治理审计（已隔离）"}</span>
+                          </span>
+                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
+                            {listing.governance.excludedCount}
+                          </span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                aria-label="刷新 Wiki"
+                title="刷新 Wiki 目录"
+                onClick={() => void loadKnowledge()}
+                className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border"
+              >
+                <StudioIcon name="refresh" size="sm" spin={loadingList} />
+              </button>
+              <button
+                type="button"
+                data-testid="kb-new-doc-button"
+                onClick={() => {
+                  setStructurePanelOpen(false);
+                  setCreateOpen((v) => {
+                    const next = !v;
+                    if (next) {
+                      setMobilePane("reader");
+                    }
+                    return next;
+                  });
+                }}
+                className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11.5px] font-medium"
+              >
+                <StudioIcon name="plus" size="sm" />
+                <span>新建</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 2. Raycast 风格命令搜索栏 */}
+          <div className="gs-wiki-search-shell relative flex items-center rounded-lg">
+            <StudioIcon name="search" size="sm" tone="muted" className="pointer-events-none absolute left-2.5" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              data-testid="kb-search-input"
+              value={filters.query}
+              onChange={(e) => updateFilter("query", e.target.value)}
+              placeholder="搜索标题、路径或正文摘要…"
+              className="w-full bg-transparent pl-8 pr-8 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
+            />
+            {filters.query ? (
+              <button
+                type="button"
+                aria-label="清空搜索词"
+                onClick={() => updateFilter("query", "")}
+                className="gs-icon-btn absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded gs-text-muted hover:text-[var(--gs-text)]"
+              >
+                <StudioIcon name="close" size="xs" />
+              </button>
+            ) : (
+              <kbd
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2 hidden sm:inline-flex h-4 min-w-4 items-center justify-center rounded border border-[var(--gs-border)] px-1 font-mono text-[10px] gs-text-muted"
+              >
+                /
+              </kbd>
+            )}
+          </div>
+
+          {/* 3. 核心三账本单行快捷条（治理维护动作已统一收口至右上角治理菜单） */}
+          <div
+            data-testid="kb-ledgers-strip"
+            className="gs-wiki-ledger-bar flex items-center gap-1 rounded-lg px-2 py-1"
+          >
+            {CORE_LEDGERS.map((ledger) => {
+              const isSelected =
+                activeItem?.path === ledger.docPath && !createOpen;
+              return (
+                <button
+                  key={ledger.docPath}
+                  type="button"
+                  data-active={isSelected ? "true" : "false"}
+                  onClick={() => handleSelectDoc(ledger.docPath)}
+                  className="gs-wiki-pill inline-flex flex-1 min-w-0 overflow-hidden items-center justify-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium"
+                >
+                  {renderLedgerIcon(ledger.icon)}
+                  <span className="truncate">{ledger.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 按需展开的 Wiki 准入边界治理审计面板（默认收起，不占常规目录高度） */}
+          {governanceOpen && listing?.governance && listing.governance.excludedCount > 0 && (
+            <div
+              data-testid="wiki-governance-panel"
+              className="max-h-56 overflow-y-auto overflow-x-hidden gs-scroll-pane rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2 flex flex-col gap-1.5 min-w-0"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-1 border-b border-[var(--gs-wiki-hairline)] min-w-0">
+                <span className="min-w-0 text-[10.5px] gs-text-muted break-words">
+                  已隔离 {listing.governance.excludedCount} 份过程产物（可提权纳入 Wiki）
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="wiki-goto-task-reports"
+                    onClick={() => openProjectView?.(projectId, "reports")}
+                    className="gs-wiki-pill rounded-md px-1.5 py-0.5 text-[10px] font-medium"
+                  >
+                    任务报告 ↗
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="收起治理审计"
+                    onClick={() => setGovernanceOpen(false)}
+                    className="gs-icon-btn rounded p-0.5 gs-text-muted hover:text-[var(--gs-text)]"
+                  >
+                    <StudioIcon name="close" size="xs" />
+                  </button>
+                </div>
+              </div>
+              {listing.governance.excludedItems.map((ex) => (
+                <div
+                  key={ex.path}
+                  className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1.5 hover:bg-[var(--gs-surface-subtle)]"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span title={ex.title} className="truncate text-[11.5px] font-medium text-[var(--gs-text)]">
+                        {ex.title}
+                      </span>
+                      <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[9.5px]">
+                        {EXCLUSION_REASON_LABEL_MAP[ex.exclusionReason]}
+                      </span>
+                    </div>
+                    <div title={ex.path} className="truncate font-mono text-[10px] gs-text-muted">
+                      {ex.path}
+                    </div>
+                  </div>
+                  {ex.kind === "markdown" && (
+                    <button
+                      type="button"
+                      data-testid="wiki-promote-doc-btn"
+                      disabled={updatingAdmissionPath === ex.path}
+                      onClick={() =>
+                        void handleUpdateDocAdmission(ex.path, true)
+                      }
+                      className="gs-btn-ghost shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-medium disabled:opacity-50"
+                    >
+                      {updatingAdmissionPath === ex.path
+                        ? "处理中…"
+                        : "纳入 Wiki"}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* 4. Notion 风格领域分段筛选轨道 */}
+          <div
+            role="tablist"
+            aria-label="Wiki 领域分类筛选"
+            className="gs-wiki-category-tray grid grid-cols-3 gap-1 rounded-xl"
+          >
+            {CATEGORY_TABS.map((tab) => {
+              const active = filters.category === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-testid={`kb-filter-${tab.key}`}
+                  data-active={active ? "true" : "false"}
+                  onClick={() => updateFilter("category", tab.key)}
+                  className="gs-wiki-category-tab inline-flex min-w-0 overflow-hidden items-center justify-between gap-1 rounded-lg px-1.5 py-1 text-[11.5px] font-medium"
+                >
+                  <span className="min-w-0 truncate">{tab.label}</span>
+                  <span className="gs-wiki-count-badge shrink-0">{counts[tab.key]}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* 5. 现行切换 + 高阶筛选 + 排序工具行 */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={canonicalOnly}
+              data-testid="kb-canonical-only-toggle"
+              data-active={canonicalOnly ? "true" : "false"}
+              onClick={handleToggleCanonicalOnly}
+              className={`gs-wiki-pill shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium ${
+                canonicalOnly ? "gs-wiki-pill-accent" : ""
+              }`}
+            >
+              <StudioIcon
+                name="check-circle"
+                size="xs"
+                tone={canonicalOnly ? "on-accent" : "muted"}
+              />
+              <span>仅看现行</span>
+            </button>
+
+            <div className="flex items-center gap-1.5 min-w-0 max-w-full">
+              <button
+                type="button"
+                data-testid="wiki-filters-toggle"
+                aria-expanded={filtersOpen}
+                data-active={
+                  filtersOpen || advancedFilterCount > 0 ? "true" : "false"
+                }
+                onClick={() => setFiltersOpen((v) => !v)}
+                className="gs-wiki-pill inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium shrink-0 whitespace-nowrap"
+              >
+                <StudioIcon name="sliders" size="xs" />
+                <span>筛选</span>
+                {advancedFilterCount > 0 && (
+                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--gs-accent)] px-1 text-[9.5px] font-semibold text-[var(--gs-accent-fg)] tabular-nums">
+                    {advancedFilterCount}
+                  </span>
+                )}
+              </button>
+
+              <StudioSelect
+                ariaLabel="Wiki 文档排序"
+                testId="wiki-sort-select"
+                size="sm"
+                leadingIcon="arrow-up-down"
+                value={filters.sortBy}
+                onChange={(next) =>
+                  updateFilter("sortBy", next as KnowledgeSortBy)
+                }
+                className="min-w-0 max-w-[168px] flex-1"
+                options={SORT_OPTIONS.map((opt) => ({
+                  value: opt.key,
+                  label: opt.label,
+                }))}
+              />
+            </div>
+          </div>
+
+          {/* 6. 折叠高阶筛选面板（状态细分 / 目录来源 / 文件类型，附计数） */}
+          <div
+            className="gs-collapse"
+            data-open={filtersOpen ? "true" : "false"}
+          >
+            <div className="gs-collapse-inner">
+              <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <div className="gs-section-label">生命周期状态</div>
+                  <div className="flex flex-wrap gap-1">
+                    {STATUS_FILTER_OPTIONS.map((opt) => {
+                      const active = filters.status === opt.key;
+                      const count = statusOptionCounts?.[opt.key];
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          data-testid={`wiki-status-${opt.key}`}
+                          data-active={active ? "true" : "false"}
+                          onClick={() => updateFilter("status", opt.key)}
+                          className="gs-wiki-pill inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
+                        >
+                          <span>{opt.label}</span>
+                          {typeof count === "number" && opt.key !== "all" && (
+                            <span className="tabular-nums opacity-65 text-[9.5px]">
+                              {count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <div className="gs-section-label">目录来源</div>
+                  <div className="flex flex-wrap gap-1">
+                    {SOURCE_FILTER_OPTIONS.map((opt) => {
+                      const active = filters.source === opt.key;
+                      const count =
+                        opt.key === "all"
+                          ? undefined
+                          : listing?.sourceCounts?.[opt.key];
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          data-testid={`wiki-source-${opt.key}`}
+                          data-active={active ? "true" : "false"}
+                          onClick={() => updateFilter("source", opt.key)}
+                          className="gs-wiki-pill inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
+                        >
+                          <span>{opt.label}</span>
+                          {typeof count === "number" && (
+                            <span className="tabular-nums opacity-65 text-[9.5px]">
+                              {count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <div className="gs-section-label">文件类型</div>
+                  <div className="flex flex-wrap gap-1">
+                    {KIND_FILTER_OPTIONS.map((opt) => {
+                      const active = filters.kind === opt.key;
+                      const count =
+                        opt.key === "all"
+                          ? undefined
+                          : listing?.kindCounts?.[opt.key];
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          data-testid={`wiki-kind-${opt.key}`}
+                          data-active={active ? "true" : "false"}
+                          onClick={() => updateFilter("kind", opt.key)}
+                          className="gs-wiki-pill inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
+                        >
+                          <span>{opt.label}</span>
+                          {typeof count === "number" && (
+                            <span className="tabular-nums opacity-65 text-[9.5px]">
+                              {count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 7. 已激活筛选 Chip 摘要条（一目了然的持久化反馈 + 单项移除 / 一键清空） */}
+          {filtersActive && (
+            <div
+              data-testid="wiki-active-filters-bar"
+              className="rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2.5 py-2 flex flex-col gap-1.5"
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] min-w-0">
+                <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-1.5 gs-text-secondary tabular-nums">
+                  <StudioIcon name="filter" size="xs" tone="muted" className="shrink-0" />
+                  <span className="truncate">
+                    命中{" "}
+                    <strong className="text-[var(--gs-text)]">
+                      {filteredItems.length}
+                    </strong>{" "}
+                    / {items.length}
+                    {activeFilterCount > 0 ? ` · ${activeFilterCount} 项筛选` : ""}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  data-testid="wiki-clear-filters"
+                  onClick={resetFilters}
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] shrink-0"
+                >
+                  <StudioIcon name="retry" size="xs" />
+                  <span>清空筛选</span>
+                </button>
+              </div>
+              {activeFilterChips.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {activeFilterChips.map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      data-testid={`wiki-active-chip-${chip.id}`}
+                      onClick={() => patchFilters(chip.resetPatch)}
+                      title={`移除「${chip.label}: ${chip.valueLabel}」筛选`}
+                      className="gs-wiki-active-chip max-w-full min-w-0 overflow-hidden"
+                    >
+                      <span className="gs-text-muted shrink-0">{chip.label}</span>
+                      <span className="font-medium min-w-0 max-w-[110px] truncate">
+                        {chip.valueLabel}
+                      </span>
+                      <StudioIcon name="close" size="xs" tone="muted" className="shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 文档分区列表 */}
+        <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-2.5 py-3 flex flex-col gap-4">
+          {listError && (
+            <div className="gs-callout gs-callout-danger rounded-xl p-3 text-xs">
+              {listError}
+            </div>
+          )}
+
+          {loadingList && items.length === 0 ? (
+            <div
+              data-testid="wiki-loading-skeleton"
+              className="flex flex-col gap-2 px-1 py-1"
+              aria-label="正在扫描项目 Wiki"
+            >
+              {[0, 1, 2, 3, 4].map((idx) => (
+                <div
+                  key={idx}
+                  className="rounded-lg border border-[var(--gs-border-subtle)] px-3 py-2.5 flex flex-col gap-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <div className="gs-wiki-skeleton h-3.5 w-3.5 shrink-0" />
+                    <div
+                      className="gs-wiki-skeleton h-3.5"
+                      style={{ width: `${56 + ((idx * 13) % 30)}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between pl-5">
+                    <div
+                      className="gs-wiki-skeleton h-2.5"
+                      style={{ width: `${42 + ((idx * 11) % 28)}%` }}
+                    />
+                    <div className="gs-wiki-skeleton h-2.5 w-12" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : filteredItems.length === 0 ? (
+            <div className="px-4 py-12 text-center flex flex-col items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--gs-surface)] border border-[var(--gs-border)]">
+                <StudioIcon name="folder-open" size="md" tone="muted" />
+              </div>
+              <div className="flex flex-col gap-1">
+                <div className="text-[13px] font-semibold text-[var(--gs-text)]">
+                  {items.length === 0
+                    ? "项目 Wiki 暂无文档"
+                    : "没有匹配当前条件的文档"}
+                </div>
+                <p className="text-[11.5px] gs-text-muted leading-relaxed max-w-[240px]">
+                  {items.length === 0
+                    ? "点击右上角「新建」沉淀规范，或等待各岗位 Agent 自动写入 docs/。"
+                    : "当前筛选条件已锁定保留，可移除单项标签或一键清空全部筛选。"}
+                </p>
+              </div>
+              {filtersActive && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11.5px] font-medium"
+                >
+                  <StudioIcon name="retry" size="xs" />
+                  <span>清空全部筛选</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              {activeDocs.length > 0 && (
+                <section
+                  data-testid="wiki-section-active"
+                  className="flex flex-col gap-1 min-w-0"
+                >
+                  <div className="gs-wiki-section-header min-w-0">
+                    <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-1.5 gs-section-label">
+                      <span className="truncate">现行基线与草案</span>
+                    </span>
+                    <span className="gs-wiki-count-badge">
+                      {activeDocs.length}
+                    </span>
+                  </div>
+                  <div className="gs-wiki-doc-list">
+                    {activeDocs.map((item) => renderDocRow(item, false))}
+                  </div>
+                </section>
+              )}
+
+              {historicalDocs.length > 0 && (
+                <section
+                  data-testid="wiki-section-historical"
+                  className={`flex flex-col gap-1 min-w-0 ${
+                    activeDocs.length > 0
+                      ? "pt-3 border-t border-[var(--gs-wiki-hairline)]"
+                      : ""
+                  }`}
+                >
+                  <div className="gs-wiki-section-header min-w-0">
+                    <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-1.5 gs-section-label">
+                      <span className="truncate">历史参考 · 已替代 / 归档</span>
+                    </span>
+                    <span className="gs-wiki-count-badge">
+                      {historicalDocs.length}
+                    </span>
+                  </div>
+                  <div className="gs-wiki-doc-list">
+                    {historicalDocs.map((item) => renderDocRow(item, true))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      </aside>
+
+      {/* 右侧 Stripe Docs 风格正文阅读 / 新建文档画布 */}
+      <main
+        className={`gs-split-main flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-4 py-4 sm:px-9 sm:py-7 ${
+          mobilePane === "list" ? "hidden lg:flex" : "flex"
+        }`}
+      >
+        <div className="mb-3 flex items-center justify-between gap-2 lg:hidden">
+          <button
+            type="button"
+            data-testid="wiki-mobile-back-to-list"
+            onClick={() => {
+              setCreateOpen(false);
+              setMobilePane("list");
+            }}
+            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium lg:hidden"
+          >
+            <StudioIcon name="arrow-left" size="sm" />
+            <span>返回目录</span>
+          </button>
+          {activeItem && !createOpen && (
+            <span className="truncate text-xs font-medium gs-text-muted">
+              {activeItem.title}
+            </span>
+          )}
+        </div>
+        <div
+          key={
+            structurePanelOpen
+              ? "structure"
+              : createOpen
+                ? "create"
+                : (activeItem?.path ?? "empty")
+          }
+          className="gs-view-enter flex-1 min-w-0 flex flex-col"
+        >
+          {structurePanelOpen ? (
+            <ProjectStructureStandardizationPanel
+              projectId={projectId}
+              projectName={projectName}
+              audit={structureAudit}
+              loading={loadingStructure}
+              onRefresh={loadStructureAudit}
+              onApplied={async (nextAudit) => {
+                setStructureAudit(nextAudit);
+                await loadKnowledge();
+              }}
+              onClose={() => setStructurePanelOpen(false)}
+            />
+          ) : createOpen ? (
+            <form
+              data-testid="kb-create-form"
+              onSubmit={handleCreateDoc}
+              className="mx-auto w-full max-w-[780px] gs-wiki-paper rounded-2xl p-6 flex flex-col gap-5"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-[var(--gs-wiki-hairline)] pb-4">
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-[var(--gs-text)]">
+                    <StudioIcon name="sparkles" size="md" tone="muted" />
+                    <span>新建 Wiki 文档</span>
+                  </div>
+                  <p className="text-xs gs-text-muted">
+                    Wiki 仅沉淀最终固化的核心知识资产（策划案、核心决策、架构设计、设计系统与长期基线）；单次任务过程报告请写入「任务报告」体系。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="关闭新建表单"
+                  onClick={() => setCreateOpen(false)}
+                  className="gs-icon-btn rounded-lg p-1.5 gs-text-muted"
+                >
+                  <StudioIcon name="close" size="md" />
+                </button>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3 text-xs">
+                <div className="flex flex-col gap-1.5">
+                  <label className="block font-medium text-[var(--gs-text-secondary)]">
+                    归档分类
+                  </label>
+                  <StudioSelect
+                    ariaLabel="归档分类"
+                    value={newCategory}
+                    onChange={(next) =>
+                      setNewCategory(next as KnowledgeCategory)
+                    }
+                    className="w-full"
+                    options={[
+                      { value: "design", label: "策划案 (docs/design/)" },
+                      { value: "tech", label: "架构规范 (docs/tech/)" },
+                      { value: "art", label: "美术规范 (docs/art/)" },
+                      { value: "qa", label: "验证基线 (docs/qa/)" },
+                      { value: "general", label: "核心决策与规范 (docs/)" },
+                    ]}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="block font-medium text-[var(--gs-text-secondary)]">
+                    核心知识类型
+                  </label>
+                  <StudioSelect
+                    ariaLabel="核心知识类型"
+                    value={newDocType}
+                    onChange={(next) =>
+                      setNewDocType(next as KnowledgeDocType)
+                    }
+                    className="w-full"
+                    options={DOC_TYPE_OPTIONS.map((opt) => ({
+                      value: opt.key,
+                      label: opt.label,
+                    }))}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="block font-medium text-[var(--gs-text-secondary)]">
+                    文件名 (.md / .json / .txt)
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="kb-create-filename"
+                    value={newFileName}
+                    onChange={(e) => setNewFileName(e.target.value)}
+                    placeholder="例如：combat-spec.md"
+                    className="gs-input w-full rounded-xl border px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-3 py-2 text-[11px] gs-text-muted min-w-0">
+                <StudioIcon name="folder-open" size="sm" className="shrink-0" />
+                <span className="shrink-0">落盘路径预览：</span>
+                <code className="min-w-0 break-all font-mono text-[var(--gs-text)]">
+                  {previewTargetDir}/{previewFileName}
+                </code>
+              </div>
+
+              <div className="flex flex-col gap-1.5 text-xs">
+                <label className="block font-medium text-[var(--gs-text-secondary)]">
+                  文档内容
+                </label>
+                <textarea
+                  rows={13}
+                  data-testid="kb-create-content"
+                  value={newContent}
+                  onChange={(e) => setNewContent(e.target.value)}
+                  placeholder="# 文档标题&#10;&#10;写下需要让全部 Agent 共享遵循的设计依据、技术方案或美术规范…"
+                  className="gs-input w-full rounded-xl border p-3.5 font-mono text-xs leading-relaxed"
+                />
+              </div>
+
+              {saveError && (
+                <div className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2.5 text-xs">
+                  {saveError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCreateOpen(false)}
+                  className="gs-btn-ghost rounded-xl border px-4 py-2 text-xs font-medium"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  data-testid="kb-create-submit"
+                  disabled={savingDoc || !newFileName.trim()}
+                  className="gs-btn-primary rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
+                >
+                  {savingDoc ? "保存中…" : "写入 Wiki"}
+                </button>
+              </div>
+            </form>
+          ) : !activeItem ? (
+            <div className="mx-auto my-auto max-w-md py-16 text-center flex flex-col items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl gs-wiki-paper">
+                <StudioIcon name="book-open" size="lg" tone="muted" />
+              </div>
+              <div className="text-[15px] font-semibold tracking-tight text-[var(--gs-text)]">
+                选择左侧 Wiki 文档开始阅读
+              </div>
+              <p className="text-xs gs-text-muted leading-relaxed">
+                每次策划、技术、美术、QA Agent 交付的现行方案、实现报告与验收文档都会汇聚在项目 Wiki 中，并与历史规划清晰隔离。
+              </p>
+            </div>
+          ) : (
+            <article className="mx-auto w-full max-w-[820px] min-w-0 flex flex-col gap-6 pb-10">
+              {/* Stripe Docs 风格文档头部元信息区 */}
+              <header className="flex flex-col gap-3 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0 flex-1 max-w-full text-[11.5px] font-mono gs-text-muted">
+                    <span title={activeItem.path} className="min-w-0 truncate">
+                      {activeItem.path}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="wiki-copy-path-button"
+                      onClick={() => handleCopyPath(activeItem.path)}
+                      className="gs-icon-btn inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-sans shrink-0 hover:bg-[var(--gs-surface-hover)]"
+                    >
+                      {copiedPath ? (
+                        <>
+                          <StudioIcon name="check" size="xs" tone="success" />
+                          <span className="gs-status-text-success">已复制</span>
+                        </>
+                      ) : (
+                        <>
+                          <StudioIcon name="copy" size="xs" />
+                          <span>复制路径</span>
+                        </>
+                      )}
+                    </button>
+                    {activeItemOutsideFilter && (
+                      <span
+                        data-testid="wiki-outside-filter-badge"
+                        className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px] font-sans"
+                      >
+                        当前筛选外文档
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {activeItem.kind === "markdown" && !activeItem.isLedger && (
+                      <>
+                        <button
+                          type="button"
+                          data-testid="kb-toggle-status-button"
+                          disabled={updatingStatus}
+                          onClick={() =>
+                            void handleToggleDocLifecycle(
+                              activeItem,
+                              activeIsHistorical ? "canonical" : "superseded",
+                            )
+                          }
+                          className="gs-btn-ghost rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                        >
+                          {activeIsHistorical ? "恢复为现行基线" : "标记为已替代"}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="kb-exclude-from-wiki-button"
+                          disabled={updatingAdmissionPath === activeItem.path}
+                          title="将此文档移出核心 Wiki，归类为任务/过程产物"
+                          onClick={() =>
+                            void handleUpdateDocAdmission(activeItem.path, false)
+                          }
+                          className="gs-btn-ghost rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                        >
+                          {updatingAdmissionPath === activeItem.path
+                            ? "处理中…"
+                            : "移出 Wiki"}
+                        </button>
+                      </>
+                    )}
+                    {activeItem.producedByJobId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (openTaskReport) {
+                            openTaskReport(activeItem.producedByJobId!, projectId);
+                          } else {
+                            openExecutionDrawer(
+                              "report",
+                              activeItem.producedByJobId,
+                            );
+                          }
+                        }}
+                        className="gs-btn-ghost inline-flex max-w-full min-w-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                      >
+                        <span
+                          title={`由 ${activeItem.producedByRole} 产出 · 查看任务报告`}
+                          className="truncate"
+                        >
+                          由 {activeItem.producedByRole} 产出 · 查看任务报告
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                  <h2 className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[22px] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
+                    {activeItem.title}
+                  </h2>
+                  {activeItemStatus && (
+                    <span
+                      className={`${DOC_STATUS_META[activeItemStatus].badgeClass} px-2 py-0.5 text-[11px]`}
+                    >
+                      <span>{DOC_STATUS_META[activeItemStatus].label}</span>
+                    </span>
+                  )}
+                  <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
+                    {CATEGORY_LABEL_MAP[activeItem.category]}
+                  </span>
+                  {activeItem.docType &&
+                    DOC_TYPE_LABEL_MAP[activeItem.docType] !==
+                      CATEGORY_LABEL_MAP[activeItem.category] && (
+                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                        {DOC_TYPE_LABEL_MAP[activeItem.docType]}
+                      </span>
+                    )}
+                  {activeItem.docVersion && (
+                    <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px] font-mono">
+                      v{activeItem.docVersion}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px] gs-text-muted">
+                  {activeItemSource && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <StudioIcon name="layers" size="xs" />
+                      <span>{SOURCE_LABEL_MAP[activeItemSource]}</span>
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1.5">
+                    {renderKindIcon(activeItem.kind, "xs")}
+                    <span>{KIND_LABEL_MAP[activeItem.kind]}</span>
+                  </span>
+                  <span className="tabular-nums">
+                    {formatFileSize(activeItem.sizeBytes)}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 tabular-nums">
+                    <StudioIcon name="clock" size="xs" />
+                    <span>更新于 {formatDateTime(activeItem.updatedAt)}</span>
+                  </span>
+                  {readingMinutes !== null && (
+                    <span className="tabular-nums">
+                      约 {readingMinutes} 分钟阅读
+                    </span>
+                  )}
+                </div>
+              </header>
+
+              {/* 历史文档隔离警示横幅 */}
+              {activeIsHistorical && activeItemStatus && (
+                <div
+                  data-testid="wiki-historical-warning"
+                  className="gs-callout gs-callout-warning rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <StudioIcon name="alert-triangle" size="md" tone="warning" className="mt-0.5" />
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <div className="font-semibold text-[var(--gs-text)]">
+                        历史参考文档（{DOC_STATUS_META[activeItemStatus].label}{" "}
+                        · 非现行约束）
+                      </div>
+                      <p className="text-[11.5px] gs-text-secondary break-words [overflow-wrap:anywhere]">
+                        此文档仅用于阶段溯源，严禁覆盖现行 canonical 文档规则。
+                        {activeItem.supersededBy && (
+                          <span className="ml-1 font-mono break-all">
+                            替代文档：{activeItem.supersededBy}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  {activeItem.supersededBy && (
+                    <button
+                      type="button"
+                      data-testid="wiki-jump-superseded-by"
+                      onClick={() =>
+                        handleSelectDoc(
+                          supersededTargetItem?.path ??
+                            activeItem.supersededBy!,
+                        )
+                      }
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium shrink-0"
+                    >
+                      <span>查看现行文档</span>
+                      <StudioIcon name="arrow-right" size="xs" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* 正文阅读体 */}
+              {activeItem.kind === "video" ? (
+                <div
+                  data-testid="kb-doc-viewer"
+                  className="gs-wiki-paper rounded-2xl p-4 sm:p-6"
+                >
+                  {activeItem.rawUrl ? (
+                    <VideoMediaCard
+                      src={resolveMediaUrl(activeItem.rawUrl)}
+                      title={activeItem.name}
+                    />
+                  ) : (
+                    <div className="gs-callout gs-callout-warning rounded-xl p-3 text-xs">
+                      缺少视频流地址：{activeItem.path}
+                    </div>
+                  )}
+                </div>
+              ) : activeItem.kind === "audio" ? (
+                <div
+                  data-testid="kb-doc-viewer"
+                  className="gs-wiki-paper rounded-2xl p-4 sm:p-6"
+                >
+                  {activeItem.rawUrl ? (
+                    <AudioMediaCard
+                      src={resolveMediaUrl(activeItem.rawUrl)}
+                      title={activeItem.name}
+                    />
+                  ) : (
+                    <div className="gs-callout gs-callout-warning rounded-xl p-3 text-xs">
+                      缺少音频流地址：{activeItem.path}
+                    </div>
+                  )}
+                </div>
+              ) : activeItem.kind === "image" ? (
+                <div className="flex flex-col gap-4">
+                  {activeItem.rawUrl ? (
+                    <InlineMediaThumbnail
+                      testId="wiki-image-stage-thumb"
+                      item={{
+                        id: `wiki-stage:${activeItem.path}`,
+                        src: resolveMediaUrl(activeItem.rawUrl),
+                        alt: activeItem.title || activeItem.name,
+                        title: activeItem.name,
+                        sourcePath: activeItem.path,
+                        sourceLabel: CATEGORY_LABEL_MAP[activeItem.category],
+                        sizeBytes: activeItem.sizeBytes,
+                      }}
+                      variant="stage"
+                      onOpen={() => {
+                        const idx = wikiGalleryItems.findIndex(
+                          (g) => g.sourcePath === activeItem.path,
+                        );
+                        setWikiLightboxIdx(idx >= 0 ? idx : 0);
+                      }}
+                    />
+                  ) : (
+                    <div className="gs-callout gs-callout-warning rounded-xl p-3 text-xs">
+                      缺少图片访问地址：{activeItem.path}
+                    </div>
+                  )}
+                  {siblingImages.length > 1 && (
+                    <div className="gs-wiki-paper rounded-2xl p-4 flex flex-col gap-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-[var(--gs-text)]">
+                          同类别图片资产 ({siblingImages.length})
+                        </span>
+                        {wikiGalleryItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const idx = wikiGalleryItems.findIndex(
+                                (g) => g.sourcePath === activeItem.path,
+                              );
+                              setWikiLightboxIdx(idx >= 0 ? idx : 0);
+                            }}
+                            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium"
+                          >
+                            <StudioIcon name="zoom-in" size="xs" />
+                            <span>幻灯片缩放查看</span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
+                        {siblingImages.map((img) => {
+                          const selected = img.path === activeItem.path;
+                          return (
+                            <button
+                              key={img.path}
+                              type="button"
+                              onClick={() => handleSelectDoc(img.path)}
+                              className={`overflow-hidden rounded-xl border text-left transition ${
+                                selected
+                                  ? "border-[var(--gs-accent)]"
+                                  : "border-[var(--gs-border)] hover:border-[var(--gs-border-strong)]"
+                              }`}
+                            >
+                              {img.rawUrl && (
+                                <img
+                                  src={resolveMediaUrl(img.rawUrl)}
+                                  alt={img.name}
+                                  loading="lazy"
+                                  className="h-16 w-full object-contain bg-[var(--gs-surface-subtle)] p-1"
+                                />
+                              )}
+                              <div className="truncate px-2 py-1 text-[10px] gs-text-muted">
+                                {img.name}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : loadingFile ? (
+                <div className="gs-wiki-paper rounded-2xl px-6 py-7 sm:px-9 sm:py-8 flex flex-col gap-4">
+                  <div className="flex items-center gap-2 text-xs gs-text-muted">
+                    <StudioIcon name="loader" size="sm" spin />
+                    <span>正在加载文档正文…</span>
+                  </div>
+                  <div className="flex flex-col gap-2.5">
+                    <div className="gs-wiki-skeleton h-5 w-2/5" />
+                    <div className="gs-wiki-skeleton h-3.5 w-full" />
+                    <div className="gs-wiki-skeleton h-3.5 w-11/12" />
+                    <div className="gs-wiki-skeleton h-3.5 w-4/5" />
+                    <div className="gs-wiki-skeleton h-3.5 w-3/4 mt-2" />
+                    <div className="gs-wiki-skeleton h-3.5 w-5/6" />
+                  </div>
+                </div>
+              ) : fileError ? (
+                <div className="gs-callout gs-callout-danger rounded-2xl p-4 text-xs">
+                  {fileError}
+                </div>
+              ) : activeItem.kind === "markdown" ? (
+                <div
+                  data-testid="kb-doc-viewer"
+                  className="gs-wiki-paper rounded-2xl px-6 py-6 sm:px-9 sm:py-8"
+                >
+                  <MarkdownContent
+                    content={displayMarkdown}
+                    className="gs-wiki-prose"
+                    context={{
+                      surface: "wiki",
+                      projectId,
+                      docPath: activeItem.path,
+                      onOpenKnowledgeDoc: handleSelectDoc,
+                    }}
+                  />
+                </div>
+              ) : (
+                <div className="gs-keep-dark gs-terminal rounded-2xl border overflow-hidden">
+                  <div className="gs-terminal-header flex items-center justify-between border-b px-4 py-2 text-[11px]">
+                    <span className="font-mono truncate">
+                      {activeItem.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyRawContent(fileContent ?? "")}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[var(--gs-terminal-muted)] hover:text-[var(--gs-terminal-text)] transition"
+                    >
+                      {copiedCode ? (
+                        <>
+                          <StudioIcon name="check" size="xs" />
+                          <span>已复制</span>
+                        </>
+                      ) : (
+                        <>
+                          <StudioIcon name="copy" size="xs" />
+                          <span>复制全文</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre
+                    data-testid="kb-doc-viewer"
+                    className="gs-selectable overflow-x-auto p-4 font-mono text-xs leading-relaxed text-[var(--gs-terminal-text)]"
+                  >
+                    {fileContent ?? ""}
+                  </pre>
+                </div>
+              )}
+            </article>
+          )}
+        </div>
+      </main>
+      </div>
+
+      <MediaLightbox
+        open={wikiLightboxIdx !== null && wikiGalleryItems.length > 0}
+        items={wikiGalleryItems}
+        index={wikiLightboxIdx ?? 0}
+        onIndexChange={(next) => setWikiLightboxIdx(next)}
+        onClose={() => setWikiLightboxIdx(null)}
+      />
+    </div>
+  );
+}
+
+/** 语义化导出别名：项目 Wiki 视图 */
+export const ProjectWikiView = ProjectKnowledgeBaseView;

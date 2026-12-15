@@ -150,6 +150,112 @@ export type McpToolName = z.infer<typeof McpToolNameSchema>;
 export const UserRoleSchema = z.enum(["admin", "producer", "member"]);
 export type UserRole = z.infer<typeof UserRoleSchema>;
 
+/** 细粒度系统操作权限枚举（8 项核心能力范围） */
+export const UserPermissionSchema = z.enum([
+  "view",
+  "discuss",
+  "task_manage",
+  "review_approve",
+  "capability_manage",
+  "project_manage",
+  "governance_manage",
+  "user_manage",
+]);
+export type UserPermission = z.infer<typeof UserPermissionSchema>;
+
+/** 预设账号权限模板（供新建/编辑账号一键填充并允许微调） */
+export const USER_PERMISSION_PRESETS = {
+  super_admin: {
+    label: "超级管理员",
+    description: "全部项目可见，拥有账号与系统全量管理权限",
+    role: "admin" as const,
+    allProjects: true,
+    permissions: [
+      "view",
+      "discuss",
+      "task_manage",
+      "review_approve",
+      "capability_manage",
+      "project_manage",
+      "governance_manage",
+      "user_manage",
+    ] as UserPermission[],
+  },
+  producer: {
+    label: "制作人 / 主管",
+    description: "可跨项目统筹研发、审批闸门与配置工作流，不含账号管理",
+    role: "producer" as const,
+    allProjects: true,
+    permissions: [
+      "view",
+      "discuss",
+      "task_manage",
+      "review_approve",
+      "capability_manage",
+      "project_manage",
+      "governance_manage",
+    ] as UserPermission[],
+  },
+  collaborator: {
+    label: "研发协作",
+    description: "在授权项目内发起讨论、组合能力包与创建派发任务",
+    role: "member" as const,
+    allProjects: false,
+    permissions: [
+      "view",
+      "discuss",
+      "task_manage",
+      "capability_manage",
+    ] as UserPermission[],
+  },
+  viewer: {
+    label: "只读访客",
+    description: "仅查看授权项目的进度、产物、工作流和讨论记录",
+    role: "member" as const,
+    allProjects: false,
+    permissions: ["view"] as UserPermission[],
+  },
+} as const;
+
+export type UserPermissionPresetKey = keyof typeof USER_PERMISSION_PRESETS;
+
+/** 能力包分类枚举 */
+export const CapabilityCategorySchema = z.enum([
+  "design",
+  "art",
+  "engineering",
+  "qa",
+  "config",
+  "workflow",
+  "general",
+]);
+export type CapabilityCategory = z.infer<typeof CapabilityCategorySchema>;
+
+/** 能力包来源类型枚举 */
+export const CapabilitySourceKindSchema = z.enum([
+  "manual",
+  "builtin",
+  "local_sync",
+]);
+export type CapabilitySourceKind = z.infer<typeof CapabilitySourceKindSchema>;
+
+/** 方案讨论室写入模式枚举 */
+export const DiscussionModeSchema = z.enum(["readonly_plan", "editable"]);
+export type DiscussionMode = z.infer<typeof DiscussionModeSchema>;
+
+/** 方案讨论室状态枚举 */
+export const DiscussionStatusSchema = z.enum(["open", "decided", "archived"]);
+export type DiscussionStatus = z.infer<typeof DiscussionStatusSchema>;
+
+/** 工作流流水线实例状态枚举 */
+export const WorkflowRunStatusSchema = z.enum([
+  "active",
+  "completed",
+  "cancelled",
+  "failed",
+]);
+export type WorkflowRunStatus = z.infer<typeof WorkflowRunStatusSchema>;
+
 /** 项目引擎类型枚举 */
 export const ProjectEngineTypeSchema = z.enum([
   "unity",
@@ -207,7 +313,7 @@ export type TaskDependencyCondition = z.infer<
 >;
 
 /** Run 类型枚举 */
-export const RunKindSchema = z.enum(["execution", "consultation"]);
+export const RunKindSchema = z.enum(["execution", "consultation", "discussion"]);
 export type RunKind = z.infer<typeof RunKindSchema>;
 
 /** 会话类型枚举 */

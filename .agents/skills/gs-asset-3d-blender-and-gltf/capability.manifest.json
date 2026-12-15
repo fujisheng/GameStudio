@@ -1,0 +1,152 @@
+{
+  "slug": "gs-asset-3d-blender-and-gltf",
+  "name": "3D 建模、Blender 5.2 无头减面与 Unity↔Web GLB 管线",
+  "category": "art",
+  "ownerRole": "art_vfx",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web"
+  ],
+  "taskTypes": [
+    "art_audio",
+    "coding"
+  ],
+  "license": "MIT / Apache-2.0",
+  "upstream": "Blender 5.2 LTS, ashfox, glTF-Transform, meshoptimizer, Unity glTFast",
+  "description": "直连本机 Blender 5.2 无头 Python 减面/LOD/脚底归零导出，内置 GLB 面数预算红绿灯体检，打通 Three.js 与 Unity glTFast 无损互通。",
+  "tags": [
+    "builtin",
+    "v2",
+    "art",
+    "3d",
+    "blender",
+    "glb",
+    "gltf",
+    "lod",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "模型三角面数是否严守预算（主角 <=8k / 敌兵 <=2.5k / 道具 <=1k）？",
+    "模型原点是否归零于脚底中心 (Z=0/Y=0) 且缩放应用为 (1,1,1)？",
+    "GLB 资产是否在 Unity 安装 com.unity.cloud.gltfast 验证无损导入？"
+  ],
+  "expectedOutputs": [
+    "glb-inspection.json",
+    "process_asset.py",
+    "ASSET_MANIFEST.md"
+  ],
+  "cliSpec": {
+    "namespace": "asset-3d",
+    "actions": [
+      {
+        "id": "inspect-glb",
+        "label": "GLB 面数预算体检 + 生成 Blender 5.2 无头脚本",
+        "description": "解析 GLB 二进制头统计网格/面数/骨骼/材质预算，并输出 Blender --background 减面脚本",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-asset-3d-blender-and-gltf:inspect-glb --assetRole hero --json",
+        "params": [
+          {
+            "name": "input",
+            "label": "GLB 文件路径（可选）",
+            "type": "path",
+            "required": false,
+            "defaultValue": ""
+          },
+          {
+            "name": "assetRole",
+            "label": "资产面数档位",
+            "type": "enum",
+            "required": false,
+            "defaultValue": "hero",
+            "options": [
+              "hero",
+              "enemy",
+              "prop"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "glb-inspection.json"
+          },
+          {
+            "kind": "file",
+            "pathHint": "process_asset.py"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/asset-3d",
+    "aliases": [
+      "/glb",
+      "/blender"
+    ],
+    "intakeCard": {
+      "title": "3D GLB 面数体检与 Blender 无头管线",
+      "maxQuestions": 2,
+      "fields": [
+        {
+          "name": "assetRole",
+          "label": "资产角色预算档位",
+          "type": "enum",
+          "required": true,
+          "defaultValue": "hero",
+          "options": [
+            "hero",
+            "enemy",
+            "prop"
+          ]
+        },
+        {
+          "name": "input",
+          "label": "GLB 文件路径（可选）",
+          "type": "path",
+          "required": false,
+          "defaultValue": ""
+        }
+      ]
+    },
+    "approvalCards": [
+      "cost_estimate"
+    ]
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "glb_turntable",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "Blender 5.2 无头减面烘焙、GLB 面数预算体检与 Unity glTFast 互通",
+    "l1ContractPath": "SKILL.md",
+    "l2References": []
+  },
+  "externalTools": [
+    {
+      "id": "blender",
+      "name": "Blender 5.2 LTS（无头建模/减面/烘焙）",
+      "kind": "dcc",
+      "optional": true,
+      "binary": "blender",
+      "envVars": [],
+      "setupHint": "本机安装 Blender 并加入 PATH，通过 --background --python 执行确定性批处理。",
+      "fallbackHint": "无 Blender 时走 Three.js 程序化几何 + CC0 GLB 管线。"
+    },
+    {
+      "id": "gltf-transform",
+      "name": "glTF-Transform CLI（可选）",
+      "kind": "cli",
+      "optional": true,
+      "binary": "gltf-transform",
+      "envVars": [],
+      "setupHint": "安装 @gltf-transform/cli 可做 Draco/Meshopt 压缩与贴图缩放。",
+      "fallbackHint": "使用内置 GLB 头解析器与 Blender 导出压缩。"
+    }
+  ]
+}

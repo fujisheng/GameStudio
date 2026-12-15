@@ -1,5 +1,8 @@
 import type {
   BlockerCategory,
+  CapabilityCategory,
+  DiscussionMode,
+  DiscussionStatus,
   GateStatus,
   GateType,
   ProjectEngineType,
@@ -9,7 +12,10 @@ import type {
   TaskPriority,
   TaskStatus,
   TaskType,
+  UserPermission,
+  WorkflowRunStatus,
 } from "@gamestudio/protocol";
+import { getStatusBadgeClass } from "./theme-tokens";
 
 export const TASK_STATUS_LABELS: Readonly<Record<TaskStatus, string>> = {
   backlog: "待整理",
@@ -100,36 +106,33 @@ export const RUNNER_STATUS_LABELS: Readonly<Record<RunnerStatus, string>> = {
 
 export function taskStatusBadgeClass(status: TaskStatus): string {
   switch (status) {
-    case "done":
-      return "bg-emerald-500/15 text-emerald-300 border-emerald-500/30";
     case "in_progress":
-    case "queued":
-      return "bg-cyan-500/15 text-cyan-300 border-cyan-500/30";
+      return getStatusBadgeClass("success");
     case "in_review":
-      return "bg-amber-500/15 text-amber-300 border-amber-500/30";
+      return getStatusBadgeClass("warning");
     case "blocked":
     case "changes_requested":
-      return "bg-rose-500/15 text-rose-300 border-rose-500/30";
+      return getStatusBadgeClass("danger");
+    case "done":
+    case "queued":
     case "ready":
-      return "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
     case "cancelled":
     case "backlog":
     default:
-      return "bg-slate-700/40 text-slate-300 border-slate-600/40";
+      return getStatusBadgeClass("neutral");
   }
 }
 
 export function priorityBadgeClass(priority: TaskPriority): string {
   switch (priority) {
     case "p0":
-      return "bg-rose-500/20 text-rose-300 border-rose-500/40";
+      return getStatusBadgeClass("danger");
     case "p1":
-      return "bg-amber-500/20 text-amber-300 border-amber-500/40";
+      return getStatusBadgeClass("warning");
     case "p2":
-      return "bg-sky-500/15 text-sky-300 border-sky-500/30";
     case "p3":
     default:
-      return "bg-slate-700/40 text-slate-300 border-slate-600/40";
+      return getStatusBadgeClass("neutral");
   }
 }
 
@@ -162,3 +165,62 @@ export function formatBytes(bytes: number): string {
   }
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+export const CAPABILITY_CATEGORY_LABELS: Readonly<
+  Record<CapabilityCategory, string>
+> = {
+  design: "游戏设计",
+  config: "配表/数值",
+  engineering: "工程代码",
+  art: "UI / 美术",
+  qa: "测试 / 模拟",
+  workflow: "流程编排",
+  general: "通用能力",
+};
+
+export const DISCUSSION_MODE_LABELS: Readonly<Record<DiscussionMode, string>> = {
+  readonly_plan: "只读方案模式",
+  editable: "允许直接修改",
+};
+
+export const DISCUSSION_STATUS_LABELS: Readonly<
+  Record<DiscussionStatus, string>
+> = {
+  open: "讨论中",
+  decided: "已定稿转化",
+  archived: "已归档",
+};
+
+export const WORKFLOW_RUN_STATUS_LABELS: Readonly<
+  Record<WorkflowRunStatus, string>
+> = {
+  active: "推进中",
+  completed: "已完成",
+  cancelled: "已取消",
+  failed: "有阻塞",
+};
+
+export const PERMISSION_LABELS: Readonly<
+  Record<UserPermission, { label: string; desc: string }>
+> = {
+  view: { label: "查看工作区", desc: "查看授权项目、看板、产物与历史对话" },
+  discuss: { label: "发起方案讨论", desc: "在讨论室及任务中与 AI 实时对话" },
+  task_manage: { label: "任务与工作流", desc: "创建/派发/取消任务及启动工作流" },
+  review_approve: { label: "审批拍板", desc: "审批验收闸门(Gate)及解决卡点" },
+  capability_manage: {
+    label: "管理能力包/工作流",
+    desc: "编辑能力包、同步本地 Skill 与工作流模板",
+  },
+  project_manage: {
+    label: "项目管理",
+    desc: "新建/编辑/暂停项目及绑定执行机路径",
+  },
+  governance_manage: {
+    label: "节点与系统治理",
+    desc: "管理 Runner 令牌、强制释锁与全局配置",
+  },
+  user_manage: {
+    label: "账号与权限中心",
+    desc: "增删改系统账号、重置密码与分配项目范围",
+  },
+};

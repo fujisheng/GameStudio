@@ -608,6 +608,15 @@ describe("Spec §10.2 Full-Stack Acceptance Suite (Phase 1 E2E)", () => {
     expect(encodedTravBody).not.toContain("GameStudio");
 
     // 5. Zero-Docker `gamestudio up` (`startLocalStudioUp`) + restart persistence
+    const prevStudioWebDistDir = process.env.STUDIO_WEB_DIST_DIR;
+    delete process.env.STUDIO_WEB_DIST_DIR;
+    cleanups.push(async () => {
+      if (prevStudioWebDistDir === undefined) {
+        delete process.env.STUDIO_WEB_DIST_DIR;
+      } else {
+        process.env.STUDIO_WEB_DIST_DIR = prevStudioWebDistDir;
+      }
+    });
     const upDataDir = makeTempDir("gs-acc-up-data-");
     const upProjDir = makeTempDir("gs-acc-up-proj-");
 

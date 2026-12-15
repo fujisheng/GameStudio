@@ -1,0 +1,469 @@
+import type Database from "better-sqlite3";
+import {
+  SchedulingTaskTypeSchema,
+  TaskReportSourceSchema,
+  computeTaskReportCompleteness,
+  evaluateWorkerJobStaleness,
+  parseTaskReportPayloadLenient,
+  type StudioGlobalBoardProjectPulse,
+  type StudioGlobalBoardQuery,
+  type StudioGlobalBoardResponse,
+  type StudioGlobalBoardTaskItem,
+  type StudioGlobalBoardTaskStatus,
+  type StudioGlobalTaskReportBrief,
+  type StudioGlobalTicketStatus,
+} from "@gamestudio/protocol";
+import { reconcileStaleDecisionCards } from "../scheduling/decision-card-lifecycle.js";
+import type { SchedulingOrchestrator } from "../scheduling/scheduling-orchestrator.js";
+import { resolveWorkerRuntime } from "./execution-trace-service.js";
+import { parseJson } from "./json-helpers.js";
+import type { ProjectService } from "./project-service.js";
+
+interface ThreadSummaryRow {
+  project_id: string;
+  status: StudioGlobalBoardProjectPulse["status"];
+  active_goal: string;
+  latest_digest: string;
+  orca_repo_path: string | null;
+  updated_at: number;
+}
+
+interface GlobalJobRow {
+  id: string;
+  project_id: string;
+  task_title: string;
+  role_label: string;
+  task_type: string | null;
+  agent_id: string;
+  model_id: string | null;
+  model_tier: string | null;
+  model_source: string | null;
+  runtime_detected_model: string | null;
+  status: StudioGlobalBoardTaskStatus;
+  last_error: string | null;
+  result_summary: string | null;
+  blocked_reason: string | null;
+  depends_on_job_ids_json: string;
+  created_at: number;
+  updated_at: number;
+  finished_at: number | null;
+  ticket_status: StudioGlobalTicketStatus | null;
+  origin_scope: string | null;
+  origin_global_message_id: string | null;
+  report_summary: string | null;
+  report_updated_at: number | null;
+}
+
+interface GlobalTaskReportRow {
+  task_id: string;
+  project_id: string;
+  title: string;
+  role_label: string;
+  source: string;
+  executive_summary: string;
+  decisions_json: string;
+  technical_choices_json: string;
+  architecture_json: string;
+  implementation_json: string;
+  outcome_json: string;
+  created_at: number;
+  updated_at: number;
+  job_status: string | null;
+  job_finished_at: number | null;
+  job_archived_at: number | null;
+}
+
+const ACTIVE_OR_QUEUED_JOB_STATUSES = new Set<StudioGlobalBoardTaskStatus>([
+  "queued",
+  "starting",
+  "running",
+]);
+const RUNNING_JOB_STATUSES = new Set<StudioGlobalBoardTaskStatus>([
+  "starting",
+  "running",
+]);
+const ATTENTION_JOB_STATUSES = new Set<StudioGlobalBoardTaskStatus>([
+  "needs_input",
+  "failed",
+]);
+
+function isSameLocalDay(ts: number | null | undefined, nowMs: number): boolean {
+  if (!ts || !Number.isFinite(ts)) return false;
+  const a = new Date(ts);
+  const b = new Date(nowMs);
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+/**
+ * 工作室全局项目总览与通用任务看板单次聚合服务（防 N+1，严格遵守用户 RBAC 项目隔离）。
+ */
+export class GlobalBoardService {
+  constructor(
+    private readonly db: Database.Database,
+    private readonly projectService: ProjectService,
+    private readonly schedulingOrchestrator: SchedulingOrchestrator,
+    private readonly getMaxConcurrentWorkers: () => number,
+  ) {}
+
+  getGlobalBoard(
+    allowedProjectIds: Set<string> | null,
+    query: Partial<StudioGlobalBoardQuery> = {},
+  ): StudioGlobalBoardResponse {
+    reconcileStaleDecisionCards(this.db);
+    const now = Date.now();
+
+    const allProjects = this.projectService
+      .listProjects()
+      .filter((p) => !allowedProjectIds || allowedProjectIds.has(p.id));
+    const projectById = new Map(allProjects.map((p) => [p.id, p]));
+
+    const threadRows = this.db
+      .prepare(
+        `SELECT project_id, status, active_goal, latest_digest, orca_repo_path, updated_at
+         FROM project_dispatch_threads`,
+      )
+      .all() as ThreadSummaryRow[];
+    const threadByProject = new Map(threadRows.map((r) => [r.project_id, r]));
+
+    const pendingCountsRows = this.db
+      .prepare(
+        `SELECT project_id, COUNT(*) AS cnt
+         FROM dispatch_messages
+         WHERE kind = 'decision_card' AND status = 'pending_decision'
+         GROUP BY project_id`,
+      )
+      .all() as Array<{ project_id: string; cnt: number }>;
+    const pendingDecisionByProject = new Map(
+      pendingCountsRows.map((r) => [r.project_id, r.cnt]),
+    );
+
+    const allJobRows = this.db
+      .prepare(
+        `SELECT
+           j.id, j.project_id, j.task_title, j.role_label, j.task_type,
+           j.agent_id, j.model_id, j.model_tier, j.model_source, j.runtime_detected_model,
+           j.status, j.last_error, j.result_summary, j.blocked_reason,
+           j.depends_on_job_ids_json, j.created_at, j.updated_at, j.finished_at,
+           t.status AS ticket_status, t.origin_scope, t.origin_global_message_id,
+           tr.executive_summary AS report_summary, tr.updated_at AS report_updated_at
+         FROM orca_worker_jobs j
+         LEFT JOIN scheduling_tickets t ON t.id = j.id
+         LEFT JOIN task_reports tr ON tr.task_id = j.id
+         WHERE j.archived_at IS NULL
+         ORDER BY j.updated_at DESC, j.created_at DESC`,
+      )
+      .all() as GlobalJobRow[];
+
+    // Global capacity reflects studio-wide worker slot pressure
+    const capacityUsed = allJobRows.filter((j) =>
+      RUNNING_JOB_STATUSES.has(j.status),
+    ).length;
+    const capacityQueued = allJobRows.filter((j) => j.status === "queued").length;
+
+    const visibleJobRows = allJobRows.filter((j) => projectById.has(j.project_id));
+    const jobsByProject = new Map<string, GlobalJobRow[]>();
+    const jobStatusMapsByProject = new Map<
+      string,
+      Map<string, StudioGlobalBoardTaskStatus>
+    >();
+
+    for (const row of visibleJobRows) {
+      const list = jobsByProject.get(row.project_id) ?? [];
+      list.push(row);
+      jobsByProject.set(row.project_id, list);
+
+      const statusMap =
+        jobStatusMapsByProject.get(row.project_id) ??
+        new Map<string, StudioGlobalBoardTaskStatus>();
+      statusMap.set(row.id, row.status);
+      jobStatusMapsByProject.set(row.project_id, statusMap);
+    }
+
+    const reportRows = this.db
+      .prepare(
+        `SELECT
+           tr.task_id, tr.project_id, tr.title, tr.role_label, tr.source,
+           tr.executive_summary, tr.decisions_json, tr.technical_choices_json,
+           tr.architecture_json, tr.implementation_json, tr.outcome_json,
+           tr.created_at, tr.updated_at,
+           j.status AS job_status, j.finished_at AS job_finished_at, j.archived_at AS job_archived_at
+         FROM task_reports tr
+         LEFT JOIN orca_worker_jobs j ON j.id = tr.task_id
+         ORDER BY tr.updated_at DESC`,
+      )
+      .all() as GlobalTaskReportRow[];
+
+    const visibleReports = reportRows.filter(
+      (r) => projectById.has(r.project_id) && r.job_archived_at == null,
+    );
+    const reportCountByProject = new Map<string, number>();
+    for (const r of visibleReports) {
+      reportCountByProject.set(
+        r.project_id,
+        (reportCountByProject.get(r.project_id) ?? 0) + 1,
+      );
+    }
+
+    const projectPulses: StudioGlobalBoardProjectPulse[] = allProjects.map(
+      (project) => {
+        const thread = threadByProject.get(project.id);
+        const jobs = jobsByProject.get(project.id) ?? [];
+        const runningCount = jobs.filter((j) =>
+          RUNNING_JOB_STATUSES.has(j.status),
+        ).length;
+        const queuedCount = jobs.filter((j) => j.status === "queued").length;
+        const jobAttentionCount = jobs.filter((j) =>
+          ATTENTION_JOB_STATUSES.has(j.status),
+        ).length;
+        const pendingDecisions = pendingDecisionByProject.get(project.id) ?? 0;
+        const attentionCount = Math.max(pendingDecisions, jobAttentionCount);
+        const doneCount = jobs.filter((j) => j.status === "done").length;
+        const doneTodayCount = jobs.filter(
+          (j) =>
+            j.status === "done" &&
+            isSameLocalDay(j.finished_at ?? j.updated_at, now),
+        ).length;
+
+        let computedStatus: StudioGlobalBoardProjectPulse["status"] =
+          thread?.status ?? "idle";
+        if (pendingDecisions > 0 || jobs.some((j) => j.status === "needs_input")) {
+          computedStatus = "needs_you";
+        } else if (jobs.some((j) => j.status === "failed")) {
+          computedStatus = "error";
+        } else if (runningCount > 0 || queuedCount > 0) {
+          computedStatus =
+            computedStatus === "planning" ? "planning" : "working";
+        }
+
+        return {
+          projectId: project.id,
+          projectName: project.name,
+          slug: project.slug,
+          engineType: project.engineType,
+          status: computedStatus,
+          activeGoal: thread?.active_goal ?? "",
+          latestDigest: thread?.latest_digest ?? "",
+          repoPath: thread?.orca_repo_path ?? null,
+          runningCount,
+          queuedCount,
+          attentionCount,
+          doneTodayCount,
+          doneCount,
+          totalCount: jobs.length,
+          reportCount: reportCountByProject.get(project.id) ?? 0,
+          updatedAt: thread?.updated_at ?? project.updatedAt,
+        };
+      },
+    );
+
+    const statusUrgencyRank = (
+      s: StudioGlobalBoardProjectPulse["status"],
+    ): number => {
+      if (s === "needs_you" || s === "error") return 0;
+      if (s === "working" || s === "planning") return 1;
+      if (s === "new_outcome") return 2;
+      return 3;
+    };
+    projectPulses.sort((a, b) => {
+      const diff = statusUrgencyRank(a.status) - statusUrgencyRank(b.status);
+      return diff !== 0 ? diff : b.updatedAt - a.updatedAt;
+    });
+
+    const filterProjectId = query.projectId?.trim() || null;
+    const filterStatus = query.status ?? "all";
+    const searchLower = query.q?.trim().toLowerCase() ?? "";
+    const includeRecentDone = query.includeRecentDone ?? true;
+    const recentDoneLimit = query.recentDoneLimit ?? 3;
+    const limit = query.limit ?? 100;
+
+    const allMappedTasks: StudioGlobalBoardTaskItem[] = visibleJobRows.map(
+      (row) => {
+        const project = projectById.get(row.project_id)!;
+        const runtime = resolveWorkerRuntime({
+          agentId: row.agent_id,
+          modelId: row.model_id,
+          runtimeDetectedModel: row.runtime_detected_model,
+          modelSource: row.model_source,
+        });
+        const liveActivity = this.schedulingOrchestrator.getWorkerLiveActivity(
+          row.id,
+        );
+        const parsedTaskType = row.task_type
+          ? SchedulingTaskTypeSchema.safeParse(row.task_type)
+          : null;
+        const staleness = evaluateWorkerJobStaleness(
+          {
+            id: row.id,
+            status: row.status,
+            blockedReason: row.blocked_reason,
+            lastError: row.last_error,
+            dependsOnJobIds: parseJson<string[]>(
+              row.depends_on_job_ids_json,
+              [],
+            ),
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+            finishedAt: row.finished_at,
+          },
+          {
+            nowMs: now,
+            jobStatusById: jobStatusMapsByProject.get(row.project_id),
+          },
+        );
+        const hasReport = row.report_updated_at != null;
+        const modelTier =
+          row.model_tier === "t1" ||
+          row.model_tier === "t2" ||
+          row.model_tier === "t3"
+            ? row.model_tier
+            : "t2";
+
+        return {
+          id: row.id,
+          projectId: row.project_id,
+          projectName: project.name,
+          projectSlug: project.slug,
+          title: row.task_title,
+          roleLabel: row.role_label,
+          taskType: parsedTaskType?.success ? parsedTaskType.data : "coding",
+          status: row.status,
+          ticketStatus: row.ticket_status ?? null,
+          originScope:
+            row.origin_scope === "studio_global" ? "studio_global" : "project",
+          originGlobalMessageId: row.origin_global_message_id ?? null,
+          agentId: runtime.agentId,
+          modelId: row.model_id,
+          effectiveModelLabel: runtime.effectiveModelLabel,
+          modelTier,
+          livePhase: liveActivity?.phase ?? null,
+          liveToolTitle: liveActivity?.currentToolTitle ?? null,
+          blockedReason: row.blocked_reason,
+          lastError: row.last_error,
+          resultSummary: row.result_summary,
+          hasReport,
+          reportSummary: row.report_summary?.trim() || null,
+          isStale: staleness.isStale,
+          staleReason: staleness.reason,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          finishedAt: row.finished_at,
+        };
+      },
+    );
+
+    const matchesTaskFilter = (t: StudioGlobalBoardTaskItem): boolean => {
+      if (filterProjectId && t.projectId !== filterProjectId) return false;
+      if (filterStatus === "active") {
+        if (!ACTIVE_OR_QUEUED_JOB_STATUSES.has(t.status)) return false;
+      } else if (filterStatus === "attention") {
+        if (!ATTENTION_JOB_STATUSES.has(t.status)) return false;
+      } else if (filterStatus === "done") {
+        if (t.status !== "done") return false;
+      }
+      if (searchLower) {
+        const hay = `${t.projectName} ${t.title} ${t.roleLabel} ${t.resultSummary ?? ""} ${t.reportSummary ?? ""}`.toLowerCase();
+        if (!hay.includes(searchLower)) return false;
+      }
+      return true;
+    };
+
+    const filteredTasksRaw = allMappedTasks.filter(matchesTaskFilter);
+    let finalTasks: StudioGlobalBoardTaskItem[];
+    if (filterStatus === "all") {
+      const doneCountPerProject = new Map<string, number>();
+      finalTasks = [];
+      for (const task of filteredTasksRaw) {
+        if (task.status === "done" || task.status === "stopped") {
+          if (!includeRecentDone) continue;
+          const cnt = doneCountPerProject.get(task.projectId) ?? 0;
+          if (cnt >= recentDoneLimit) continue;
+          doneCountPerProject.set(task.projectId, cnt + 1);
+        }
+        finalTasks.push(task);
+        if (finalTasks.length >= limit) break;
+      }
+    } else {
+      finalTasks = filteredTasksRaw.slice(0, limit);
+    }
+
+    const mappedReports: StudioGlobalTaskReportBrief[] = visibleReports
+      .filter((r) => {
+        if (filterProjectId && r.project_id !== filterProjectId) return false;
+        if (searchLower) {
+          const project = projectById.get(r.project_id)!;
+          const hay = `${project.name} ${r.title} ${r.role_label} ${r.executive_summary}`.toLowerCase();
+          if (!hay.includes(searchLower)) return false;
+        }
+        return true;
+      })
+      .slice(0, limit)
+      .map((r) => {
+        const project = projectById.get(r.project_id)!;
+        const parsed = parseTaskReportPayloadLenient({
+          executiveSummary: r.executive_summary,
+          decisions: parseJson(r.decisions_json, []),
+          technicalChoices: parseJson(r.technical_choices_json, []),
+          architecture: parseJson(r.architecture_json, {}),
+          implementation: parseJson(r.implementation_json, {}),
+          outcome: parseJson(r.outcome_json, {}),
+        });
+        const completeness = computeTaskReportCompleteness(parsed);
+        const parsedSource = TaskReportSourceSchema.safeParse(r.source);
+        return {
+          taskId: r.task_id,
+          projectId: r.project_id,
+          projectName: project.name,
+          projectSlug: project.slug,
+          title: r.title,
+          roleLabel: r.role_label,
+          status: r.job_status ?? "done",
+          source: parsedSource.success ? parsedSource.data : "structured",
+          executiveSummary: parsed.executiveSummary,
+          decisionsCount: parsed.decisions.length,
+          technicalChoicesCount: parsed.technicalChoices.length,
+          completenessScore: completeness.score,
+          completenessTotal: completeness.total,
+          updatedAt: r.updated_at,
+          finishedAt: r.job_finished_at ?? r.updated_at,
+        };
+      });
+
+    const totals = {
+      projectCount: projectPulses.length,
+      activeProjectCount: projectPulses.filter(
+        (p) =>
+          p.status === "working" ||
+          p.status === "planning" ||
+          p.status === "needs_you",
+      ).length,
+      runningCount: projectPulses.reduce((acc, p) => acc + p.runningCount, 0),
+      queuedCount: projectPulses.reduce((acc, p) => acc + p.queuedCount, 0),
+      attentionCount: projectPulses.reduce(
+        (acc, p) => acc + p.attentionCount,
+        0,
+      ),
+      doneTodayCount: projectPulses.reduce(
+        (acc, p) => acc + p.doneTodayCount,
+        0,
+      ),
+      reportCount: visibleReports.length,
+    };
+
+    return {
+      generatedAt: now,
+      capacity: {
+        used: capacityUsed,
+        max: Math.max(1, this.getMaxConcurrentWorkers()),
+        queued: capacityQueued,
+      },
+      projects: projectPulses,
+      tasks: finalTasks,
+      recentReports: mappedReports,
+      totals,
+    };
+  }
+}

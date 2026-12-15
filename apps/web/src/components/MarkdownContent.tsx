@@ -1,0 +1,708 @@
+import {
+  createContext,
+  isValidElement,
+  memo,
+  useCallback,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
+import Markdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import {
+  defaultMarkdownPluginRegistry,
+  isSafeUrl,
+  PluginErrorBoundary,
+  PluginSlot,
+  resolveMarkdownResourceUrl,
+  useMarkdownPlugins,
+  type MarkdownPluginRegistry,
+  type MarkdownPluginSnapshot,
+  type MarkdownRenderContext,
+} from "../lib/markdown-plugins";
+import { StudioIcon } from "./icons";
+import { MediaGalleryScope } from "./media";
+
+export interface MarkdownContentProps {
+  content: string;
+  className?: string;
+  context?: Partial<MarkdownRenderContext>;
+  registry?: MarkdownPluginRegistry;
+}
+
+interface MarkdownInternalContextValue {
+  registry: MarkdownPluginRegistry;
+  context: MarkdownRenderContext;
+  pluginSnapshot: readonly MarkdownPluginSnapshot[];
+}
+
+const DEFAULT_RENDER_CONTEXT: MarkdownRenderContext = {
+  surface: "generic",
+  projectId: null,
+  docPath: null,
+  depth: 0,
+};
+
+const MarkdownInternalContext = createContext<MarkdownInternalContextValue>({
+  registry: defaultMarkdownPluginRegistry,
+  context: DEFAULT_RENDER_CONTEXT,
+  pluginSnapshot: [],
+});
+
+function PlainCodeFallback({
+  language,
+  code,
+}: {
+  language: string;
+  code: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(code).then(() => {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      });
+    }
+  };
+
+  return (
+    <div
+      data-testid="markdown-code-block"
+      className="gs-keep-dark gs-terminal my-3 overflow-hidden rounded-xl border"
+    >
+      <div className="gs-terminal-header flex items-center justify-between border-b px-3 py-1.5 text-[10px]">
+        <span className="font-mono uppercase tracking-wider">{language || "text"}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--gs-terminal-muted)] hover:bg-[var(--gs-terminal-border)] hover:text-[var(--gs-terminal-text)] transition"
+        >
+          {copied ? (
+            <>
+              <StudioIcon name="check" size="xs" tone="success" />
+              <span className="gs-status-text-success">已复制</span>
+            </>
+          ) : (
+            <>
+              <StudioIcon name="copy" size="xs" />
+              <span>复制</span>
+            </>
+          )}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3.5 text-[var(--gs-terminal-text)] gs-code-block-pre font-mono">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+function extractReactPlainText(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === "boolean") {
+    return "";
+  }
+  if (typeof node === "string" || typeof node === "number") {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractReactPlainText).join("");
+  }
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractReactPlainText(node.props?.children);
+  }
+  return "";
+}
+
+interface HastElementLike {
+  type?: string;
+  tagName?: string;
+  properties?: Record<string, unknown>;
+  data?: Record<string, unknown>;
+  children?: HastElementLike[];
+  value?: string;
+}
+
+function extractHastText(node: HastElementLike | undefined): string {
+  if (!node) return "";
+  if (typeof node.value === "string") return node.value;
+  if (Array.isArray(node.children)) {
+    return node.children.map(extractHastText).join("");
+  }
+  return "";
+}
+
+function paragraphContainsBlockPlugin(
+  node: HastElementLike | undefined,
+  registry: MarkdownPluginRegistry,
+  context: MarkdownRenderContext,
+): boolean {
+  const children = node?.children;
+  if (!Array.isArray(children) || children.length === 0) {
+    return false;
+  }
+  for (const child of children) {
+    if (child.type !== "element") continue;
+    if (child.tagName === "img") {
+      return true;
+    }
+    if (child.tagName === "a") {
+      const rawHref =
+        typeof child.properties?.href === "string" ? child.properties.href : "";
+      if (isSafeUrl(rawHref)) {
+        const resolvedHref = resolveMarkdownResourceUrl(rawHref, context);
+        const text = extractHastText(child);
+        const match = registry.resolveLink(resolvedHref, rawHref, text, context);
+        if (match?.isBlockLevel) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+interface MdastNodeLike {
+  type?: string;
+  value?: string;
+  children?: MdastNodeLike[];
+  data?: { hProperties?: Record<string, unknown> };
+}
+
+function extractMdastText(node: MdastNodeLike): string {
+  if (typeof node.value === "string") return node.value;
+  if (Array.isArray(node.children)) {
+    return node.children.map(extractMdastText).join("");
+  }
+  return "";
+}
+
+function slugifyHeadingText(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return cleaned || "section";
+}
+
+function remarkHeadingAnchors() {
+  return (tree: MdastNodeLike) => {
+    const seen = new Map<string, number>();
+    const walk = (node: MdastNodeLike) => {
+      if (node.type === "heading") {
+        const base = slugifyHeadingText(extractMdastText(node));
+        const count = seen.get(base) ?? 0;
+        seen.set(base, count + 1);
+        const id = count === 0 ? base : `${base}-${count}`;
+        node.data ??= {};
+        node.data.hProperties ??= {};
+        node.data.hProperties.id = id;
+      }
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) {
+          walk(child);
+        }
+      }
+    };
+    walk(tree);
+  };
+}
+
+const REMARK_PLUGINS = [remarkGfm, remarkHeadingAnchors];
+
+function MarkdownParagraph({
+  node,
+  children,
+}: ComponentPropsWithoutRef<"p"> & { node?: unknown }) {
+  const { registry, context } = useContext(MarkdownInternalContext);
+  if (
+    paragraphContainsBlockPlugin(
+      node as unknown as HastElementLike,
+      registry,
+      context,
+    )
+  ) {
+    return (
+      <div className="my-2.5 text-[var(--gs-text)]">
+        {children}
+      </div>
+    );
+  }
+  return (
+    <p className="my-2 whitespace-pre-wrap text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+      {children}
+    </p>
+  );
+}
+
+function MarkdownBlockquote({
+  children,
+}: ComponentPropsWithoutRef<"blockquote">) {
+  const { registry, context } = useContext(MarkdownInternalContext);
+  const rawText = extractReactPlainText(children);
+  const matched = registry.resolveBlockquote(rawText, context);
+  if (matched) {
+    return (
+      <PluginErrorBoundary
+        pluginId={matched.plugin.id}
+        pluginName={matched.plugin.name}
+        rawSource={rawText}
+      >
+        <PluginSlot
+          render={matched.render}
+          renderProps={{ rawText, children, context }}
+        />
+      </PluginErrorBoundary>
+    );
+  }
+  return (
+    <blockquote className="my-2.5 border-l-2 border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)]/70 px-3.5 py-2 rounded-r-xl text-[var(--gs-text-secondary)]">
+      {children}
+    </blockquote>
+  );
+}
+
+function MarkdownImg({
+  src,
+  alt,
+  title,
+}: ComponentPropsWithoutRef<"img">) {
+  const { registry, context } = useContext(MarkdownInternalContext);
+  const rawSrc = typeof src === "string" ? src : "";
+  if (!isSafeUrl(rawSrc)) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-2 py-0.5 text-[11px] gs-text-muted">
+        [已拦截不安全媒体链接: {alt || rawSrc}]
+      </span>
+    );
+  }
+  const resolvedSrc = resolveMarkdownResourceUrl(rawSrc, context);
+  const matched = registry.resolveEmbed(resolvedSrc, rawSrc, alt ?? "", context);
+  if (matched) {
+    return (
+      <PluginErrorBoundary
+        pluginId={matched.plugin.id}
+        pluginName={matched.plugin.name}
+        rawSource={rawSrc}
+      >
+        <PluginSlot
+          render={matched.render}
+          renderProps={{
+            src: rawSrc,
+            resolvedSrc,
+            alt: alt ?? "",
+            title,
+            context,
+          }}
+        />
+      </PluginErrorBoundary>
+    );
+  }
+  return (
+    <img
+      src={resolvedSrc}
+      alt={alt ?? ""}
+      title={title}
+      loading="lazy"
+      className="my-2 max-w-full rounded-xl border border-[var(--gs-border)]"
+    />
+  );
+}
+
+function MarkdownAnchor({
+  href,
+  title,
+  children,
+}: ComponentPropsWithoutRef<"a">) {
+  const { registry, context } = useContext(MarkdownInternalContext);
+  const rawHref = typeof href === "string" ? href : "";
+  if (!isSafeUrl(rawHref)) {
+    return (
+      <span
+        title="已拦截不安全链接协议"
+        className="underline decoration-dotted gs-text-muted"
+      >
+        {children}
+      </span>
+    );
+  }
+  const resolvedHref = resolveMarkdownResourceUrl(rawHref, context);
+  const text = extractReactPlainText(children);
+  const matched = registry.resolveLink(resolvedHref, rawHref, text, context);
+  if (matched) {
+    return (
+      <PluginErrorBoundary
+        pluginId={matched.plugin.id}
+        pluginName={matched.plugin.name}
+        rawSource={rawHref}
+        inline={!matched.isBlockLevel}
+      >
+        <PluginSlot
+          render={matched.render}
+          renderProps={{
+            href: rawHref,
+            resolvedHref,
+            children,
+            text,
+            title,
+            context,
+          }}
+        />
+      </PluginErrorBoundary>
+    );
+  }
+  if (rawHref.startsWith("#")) {
+    return (
+      <a
+        href={rawHref}
+        title={title}
+        className="text-[var(--gs-accent)] underline underline-offset-2 decoration-[var(--gs-border-strong)] hover:opacity-80 transition break-all"
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <a
+      href={resolvedHref || rawHref}
+      title={title}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-[var(--gs-accent)] underline underline-offset-2 decoration-[var(--gs-border-strong)] hover:opacity-80 transition break-all"
+    >
+      {children}
+    </a>
+  );
+}
+
+function MarkdownCode({
+  node,
+  className: codeClass,
+  children,
+}: ComponentPropsWithoutRef<"code"> & { node?: unknown }) {
+  const { registry, context } = useContext(MarkdownInternalContext);
+  const hastNode = node as unknown as HastElementLike | undefined;
+  const pos = (
+    node as { position?: { start?: { line?: number }; end?: { line?: number } } } | undefined
+  )?.position;
+  const isBlock =
+    (typeof codeClass === "string" && codeClass.startsWith("language-")) ||
+    String(children ?? "").includes("\n") ||
+    Boolean(pos && (pos.end?.line ?? 0) > (pos.start?.line ?? 0));
+
+  if (isBlock) {
+    const match = /language-([^\s]+)/.exec(codeClass || "");
+    const rawLangToken = match?.[1] || "text";
+    const colonIdx = rawLangToken.indexOf(":");
+    const language = colonIdx > 0 ? rawLangToken.slice(0, colonIdx) : rawLangToken;
+    const colonTitle = colonIdx > 0 ? rawLangToken.slice(colonIdx + 1) : "";
+    const rawCode = String(children ?? "").replace(/\n$/, "");
+    const rawMetaAttr =
+      typeof hastNode?.data?.meta === "string"
+        ? hastNode.data.meta
+        : typeof hastNode?.properties?.dataMeta === "string"
+          ? hastNode.properties.dataMeta
+          : undefined;
+    const rawMeta = colonTitle
+      ? `title="${colonTitle}" ${rawMetaAttr ?? ""}`.trim()
+      : rawMetaAttr;
+
+    const matched = registry.resolveCodeBlock(
+      language,
+      rawCode,
+      rawMeta,
+      context,
+    );
+    if (matched) {
+      return (
+        <PluginErrorBoundary
+          pluginId={matched.plugin.id}
+          pluginName={matched.plugin.name}
+          rawSource={rawCode}
+        >
+          <PluginSlot
+            render={matched.render}
+            renderProps={{
+              language,
+              code: rawCode,
+              meta: rawMeta,
+              context,
+            }}
+          />
+        </PluginErrorBoundary>
+      );
+    }
+    return <PlainCodeFallback language={language} code={rawCode} />;
+  }
+
+  const inlineRaw = extractReactPlainText(children);
+  const inlineMatch = registry.resolveInlineCode(inlineRaw, context);
+  if (inlineMatch) {
+    return (
+      <PluginErrorBoundary
+        pluginId={inlineMatch.plugin.id}
+        pluginName={inlineMatch.plugin.name}
+        rawSource={inlineRaw}
+        inline
+      >
+        <PluginSlot
+          render={inlineMatch.render}
+          renderProps={{ code: inlineRaw, context }}
+        />
+      </PluginErrorBoundary>
+    );
+  }
+
+  const inlineBreakClass =
+    inlineRaw.length <= 32 && !/\s/.test(inlineRaw)
+      ? "whitespace-nowrap"
+      : "break-words [overflow-wrap:anywhere]";
+
+  return (
+    <code
+      className={`${inlineBreakClass} rounded-[5px] bg-[var(--gs-code-bg,var(--gs-surface-subtle))] px-1.5 py-[1px] font-mono text-[0.89em] text-[var(--gs-code-text,var(--gs-text))] border border-[var(--gs-code-border,transparent)]`}
+    >
+      {children}
+    </code>
+  );
+}
+
+const STATIC_MARKDOWN_COMPONENTS: Components = {
+  h1: ({ id, children }) => (
+    <h1
+      id={id}
+      className="mt-4 mb-2 text-[1.18em] font-semibold tracking-[-0.015em] leading-[1.38] text-[var(--gs-text)] border-b border-[var(--gs-hairline)] pb-1.5 break-words [overflow-wrap:anywhere]"
+    >
+      {children}
+    </h1>
+  ),
+  h2: ({ id, children }) => (
+    <h2
+      id={id}
+      className="mt-3.5 mb-1.5 text-[1.07em] font-semibold tracking-[-0.01em] leading-[1.42] text-[var(--gs-text)] break-words [overflow-wrap:anywhere]"
+    >
+      {children}
+    </h2>
+  ),
+  h3: ({ id, children }) => (
+    <h3
+      id={id}
+      className="mt-3 mb-1 text-[1em] font-semibold leading-[1.45] text-[var(--gs-text-secondary)] break-words [overflow-wrap:anywhere]"
+    >
+      {children}
+    </h3>
+  ),
+  h4: ({ id, children }) => (
+    <h4
+      id={id}
+      className="mt-2.5 mb-1 text-[0.95em] font-semibold leading-[1.45] text-[var(--gs-text-secondary)]"
+    >
+      {children}
+    </h4>
+  ),
+  h5: ({ id, children }) => (
+    <h5
+      id={id}
+      className="mt-2 mb-1 text-[0.9em] font-semibold leading-[1.45] text-[var(--gs-text-muted)]"
+    >
+      {children}
+    </h5>
+  ),
+  h6: ({ id, children }) => (
+    <h6
+      id={id}
+      className="mt-2 mb-1 text-[0.86em] font-medium leading-[1.45] text-[var(--gs-text-muted)]"
+    >
+      {children}
+    </h6>
+  ),
+  p: MarkdownParagraph,
+  ul: ({ className, children }) => (
+    <ul
+      className={
+        className?.includes("contains-task-list")
+          ? "my-2 list-none pl-0.5 space-y-1.5 text-[var(--gs-text)]"
+          : "my-2 list-disc pl-5 space-y-1 text-[var(--gs-text)]"
+      }
+    >
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="my-2 list-decimal pl-5 space-y-1 text-[var(--gs-text)]">
+      {children}
+    </ol>
+  ),
+  li: ({ className, children }) => (
+    <li
+      className={
+        className?.includes("task-list-item")
+          ? "list-none flex items-start gap-2"
+          : undefined
+      }
+    >
+      {children}
+    </li>
+  ),
+  input: ({ type, checked }) =>
+    type === "checkbox" ? (
+      <input
+        type="checkbox"
+        checked={Boolean(checked)}
+        readOnly
+        className="mt-1 h-3.5 w-3.5 shrink-0 accent-[var(--gs-accent)] cursor-default"
+      />
+    ) : (
+      <input type={type} />
+    ),
+  blockquote: MarkdownBlockquote,
+  table: ({ children }) => (
+    <div className="my-3 overflow-x-auto rounded-xl border border-[var(--gs-border)]">
+      <table className="min-w-full border-collapse text-left text-xs">
+        {children}
+      </table>
+    </div>
+  ),
+  thead: ({ children }) => (
+    <thead className="bg-[var(--gs-surface-subtle)]/80 text-[var(--gs-text-secondary)] font-semibold">
+      {children}
+    </thead>
+  ),
+  th: ({ children, style }) => (
+    <th style={style} className="border-b border-[var(--gs-hairline)] px-3 py-2">
+      {children}
+    </th>
+  ),
+  td: ({ children, style }) => (
+    <td style={style} className="border-b border-[var(--gs-hairline)] px-3 py-2 text-[var(--gs-text)]">
+      {children}
+    </td>
+  ),
+  img: MarkdownImg,
+  a: MarkdownAnchor,
+  code: MarkdownCode,
+  pre: ({ children }) => <>{children}</>,
+  del: ({ children }) => (
+    <del className="gs-text-muted line-through">{children}</del>
+  ),
+  section: ({ node: _node, className: secClass, children, ...rest }) => (
+    <section
+      {...rest}
+      className={
+        secClass?.includes("footnotes")
+          ? "gs-md-footnotes mt-5 border-t border-[var(--gs-hairline)] pt-3 text-xs gs-text-secondary"
+          : secClass
+      }
+    >
+      {children}
+    </section>
+  ),
+  hr: () => <hr className="my-3.5 border-[var(--gs-border)]" />,
+};
+
+function areMarkdownPropsEqual(
+  prev: MarkdownContentProps,
+  next: MarkdownContentProps,
+): boolean {
+  return (
+    prev.content === next.content &&
+    (prev.className ?? "") === (next.className ?? "") &&
+    prev.registry === next.registry &&
+    (prev.context?.surface ?? "generic") === (next.context?.surface ?? "generic") &&
+    (prev.context?.projectId ?? null) === (next.context?.projectId ?? null) &&
+    (prev.context?.docPath ?? null) === (next.context?.docPath ?? null) &&
+    Boolean(prev.context?.onOpenKnowledgeDoc) ===
+      Boolean(next.context?.onOpenKnowledgeDoc) &&
+    (prev.context?.depth ?? 0) === (next.context?.depth ?? 0)
+  );
+}
+
+function safeMarkdownUrlTransform(url: string, key: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  const compact = trimmed.replace(/[\u0000-\u0020]+/g, "").toLowerCase();
+  if (key === "href" && compact.startsWith("data:")) {
+    return "";
+  }
+  return isSafeUrl(trimmed) ? trimmed : "";
+}
+
+/** 插件化安全 Markdown 富文本渲染器（支持 GFM、架构图、脚本高亮、多媒体内联播放、公式、提示框与插件隔离） */
+export const MarkdownContent = memo(function MarkdownContent({
+  content,
+  className = "",
+  context,
+  registry = defaultMarkdownPluginRegistry,
+}: MarkdownContentProps) {
+  const pluginSnapshot = useMarkdownPlugins(registry);
+  const onOpenKnowledgeDocRef = useRef(context?.onOpenKnowledgeDoc);
+  onOpenKnowledgeDocRef.current = context?.onOpenKnowledgeDoc;
+
+  const hasOpenDocHandler = Boolean(context?.onOpenKnowledgeDoc);
+  const stableOpenDoc = useCallback((docPath: string) => {
+    onOpenKnowledgeDocRef.current?.(docPath);
+  }, []);
+
+  const effectiveContext = useMemo<MarkdownRenderContext>(
+    () => ({
+      surface: context?.surface ?? "generic",
+      projectId: context?.projectId ?? null,
+      docPath: context?.docPath ?? null,
+      onOpenKnowledgeDoc: hasOpenDocHandler ? stableOpenDoc : undefined,
+      depth: context?.depth ?? 0,
+    }),
+    [
+      context?.surface,
+      context?.projectId,
+      context?.docPath,
+      hasOpenDocHandler,
+      stableOpenDoc,
+      context?.depth,
+    ],
+  );
+
+  const preprocessedContent = useMemo(
+    () => registry.preprocess(content, effectiveContext),
+    [content, registry, effectiveContext, pluginSnapshot],
+  );
+
+  const internalContextValue = useMemo<MarkdownInternalContextValue>(
+    () => ({
+      registry,
+      context: effectiveContext,
+      pluginSnapshot,
+    }),
+    [registry, effectiveContext, pluginSnapshot],
+  );
+
+  const surfaceClass =
+    effectiveContext.surface === "chat"
+      ? "gs-chat-prose"
+      : "text-[14px] leading-[1.72]";
+
+  return (
+    <MarkdownInternalContext.Provider value={internalContextValue}>
+      <MediaGalleryScope>
+        <div
+          data-markdown-surface={effectiveContext.surface}
+          className={`studio-markdown gs-selectable ${surfaceClass} text-[var(--gs-text)] break-words ${className}`}
+        >
+          <Markdown
+            remarkPlugins={REMARK_PLUGINS}
+            urlTransform={safeMarkdownUrlTransform}
+            components={STATIC_MARKDOWN_COMPONENTS}
+          >
+            {preprocessedContent}
+          </Markdown>
+        </div>
+      </MediaGalleryScope>
+    </MarkdownInternalContext.Provider>
+  );
+}, areMarkdownPropsEqual);

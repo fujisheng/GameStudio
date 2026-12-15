@@ -1,0 +1,175 @@
+{
+  "slug": "gs-vfx-shader-and-textures",
+  "name": "特效贴图、溶解遮罩与跨引擎 Shader 工具链",
+  "category": "art",
+  "ownerRole": "art_vfx",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web"
+  ],
+  "taskTypes": [
+    "art_audio",
+    "coding"
+  ],
+  "license": "MIT / Apache-2.0",
+  "upstream": "MRRengi/rng-vfx, shader-slang/slang, Material Maker, kekenik-vfx",
+  "description": "内置纯程序化无缝噪声/溶解遮罩/FlowMap/径向光晕/Ramp LUT 贴图生成器，同步输出 Unity URP HLSL Shader 与可选 slangc 静态编译校验。",
+  "tags": [
+    "builtin",
+    "v2",
+    "art",
+    "vfx",
+    "shader",
+    "hlsl",
+    "texture",
+    "noise",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "噪声/溶解/FlowMap 贴图是否无缝平铺（Tileable）且分辨率符合 2 的幂预算？",
+    "Unity URP Shader 是否包含正确的 RenderPipeline=UniversalPipeline 与透明混合设定？",
+    "是否避免廉价纯白大圆片与过高 HDR 过曝值？"
+  ],
+  "expectedOutputs": [
+    "<kind>_<size>.png",
+    "GsUrpVfxDissolve.shader"
+  ],
+  "cliSpec": {
+    "namespace": "shader",
+    "actions": [
+      {
+        "id": "generate-texture",
+        "label": "生成无缝 VFX 程序化贴图 + URP HLSL Shader",
+        "description": "零依赖生成噪声/溶解/FlowMap/径向光斑/渐变 Ramp PNG 与 Unity URP 溶解着色器",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-vfx-shader-and-textures:generate-texture --kind dissolve_mask --size 128 --json",
+        "params": [
+          {
+            "name": "kind",
+            "label": "贴图类型",
+            "type": "enum",
+            "required": true,
+            "defaultValue": "dissolve_mask",
+            "options": [
+              "dissolve_mask",
+              "perlin_noise",
+              "radial_glow",
+              "flow_map",
+              "gradient_ramp"
+            ]
+          },
+          {
+            "name": "size",
+            "label": "分辨率 (px)",
+            "type": "enum",
+            "required": false,
+            "defaultValue": "128",
+            "options": [
+              "64",
+              "128",
+              "256",
+              "512"
+            ]
+          },
+          {
+            "name": "seed",
+            "label": "随机种子",
+            "type": "number",
+            "required": false,
+            "defaultValue": 7
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "image",
+            "pathHint": "dissolve_mask_128.png"
+          },
+          {
+            "kind": "file",
+            "pathHint": "GsUrpVfxDissolve.shader"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/shader",
+    "aliases": [
+      "/vfx-tex"
+    ],
+    "intakeCard": {
+      "title": "VFX 程序化贴图与 URP Shader 生成",
+      "maxQuestions": 3,
+      "fields": [
+        {
+          "name": "kind",
+          "label": "贴图类型",
+          "type": "enum",
+          "required": true,
+          "defaultValue": "dissolve_mask",
+          "options": [
+            "dissolve_mask",
+            "perlin_noise",
+            "radial_glow",
+            "flow_map",
+            "gradient_ramp"
+          ]
+        },
+        {
+          "name": "size",
+          "label": "尺寸",
+          "type": "enum",
+          "required": false,
+          "defaultValue": "128",
+          "options": [
+            "64",
+            "128",
+            "256",
+            "512"
+          ]
+        }
+      ]
+    },
+    "approvalCards": [
+      "vfx_filmstrip"
+    ]
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "vfx_filmstrip",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "无缝噪声/溶解/FlowMap 贴图生成与 Unity URP / Three.js Shader 规范",
+    "l1ContractPath": "SKILL.md",
+    "l2References": [
+      "references/urp-vfx-recipes.md"
+    ]
+  },
+  "externalTools": [
+    {
+      "id": "slangc",
+      "name": "Slang 跨平台 Shader 编译器（可选）",
+      "kind": "cli",
+      "optional": true,
+      "binary": "slangc",
+      "envVars": [],
+      "setupHint": "安装 shader-slang/slang 可在打开 Unity 前静态编译验证 HLSL/GLSL/WGSL。",
+      "fallbackHint": "未安装时使用内置 URP Shader 模板与 Unity CLI 编译校验。"
+    },
+    {
+      "id": "material-maker",
+      "name": "Material Maker CLI（可选）",
+      "kind": "cli",
+      "optional": true,
+      "binary": "material-maker",
+      "envVars": [],
+      "setupHint": "brew install material-maker 可命令行批量导出复杂 PBR 节点贴图。",
+      "fallbackHint": "使用内置零依赖程序化噪声/溶解/FlowMap 生成器。"
+    }
+  ]
+}

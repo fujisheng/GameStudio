@@ -1,6 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { collectLanUrls } from "../../services/lan-discovery-service.js";
 import {
+  assertUserPermission,
+  extractUserSessionToken,
+  requirePermission,
   requireUserSession,
   validateInput,
   type AppContext,
@@ -9,6 +13,17 @@ import {
 const LoginBodySchema = z.object({
   username: z.string().min(1).optional(),
   password: z.string().min(1),
+  clientMode: z.enum(["web", "app"]).optional(),
+});
+
+const UpdateMeBodySchema = z.object({
+  username: z.string().min(1).optional(),
+  displayName: z.string().min(1).optional(),
+});
+
+const ChangePasswordBodySchema = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: z.string().min(6),
 });
 
 const CreateRunnerTokenBodySchema = z.object({
@@ -49,20 +64,41 @@ export async function registerAuthRoutes(
       secure: ctx.config.cookieSecure,
     });
 
+    const isAppClient =
+      body.clientMode === "app" ||
+      req.headers["x-gamestudio-client"] === "app";
+
     return reply.status(200).send({
       user,
       producerMemberId: ctx.producerMemberId,
+      ...(isAppClient ? { sessionToken } : {}),
     });
   });
 
   app.post("/api/auth/logout", async (req, reply) => {
-    const rawToken = req.cookies?.[ctx.config.cookieName] ?? "";
+    const rawToken = extractUserSessionToken(ctx, req);
     if (rawToken) {
       ctx.authService.logout(rawToken);
     }
     reply.clearCookie(ctx.config.cookieName, { path: "/" });
     return reply.status(200).send({ ok: true });
   });
+
+  app.get(
+    "/api/client/connect-info",
+    { preHandler: userGuard },
+    async () => {
+      const uniqueLanUrls = collectLanUrls(ctx.config.port);
+      const localUrl = `http://127.0.0.1:${ctx.config.port}`;
+      return {
+        port: ctx.config.port,
+        localUrl,
+        lanUrls: uniqueLanUrls,
+        recommendedMobileUrl: uniqueLanUrls[0] ?? localUrl,
+        relay: ctx.relayService.getConnectSummary(),
+      };
+    },
+  );
 
   app.get("/api/auth/me", { preHandler: userGuard }, async (req) => {
     return {
@@ -71,7 +107,40 @@ export async function registerAuthRoutes(
     };
   });
 
-  app.get("/api/runner-tokens", { preHandler: userGuard }, async () => {
+  app.patch("/api/auth/me", { preHandler: userGuard }, async (req) => {
+    const body = validateInput(
+      UpdateMeBodySchema,
+      req.body ?? {},
+      "INVALID_PROFILE_INPUT",
+    );
+    const updated = ctx.authService.updateOwnProfile(req.authUser!.id, body);
+    return {
+      user: updated,
+      producerMemberId: ctx.producerMemberId,
+    };
+  });
+
+  app.post("/api/auth/change-password", { preHandler: userGuard }, async (req) => {
+    const body = validateInput(
+      ChangePasswordBodySchema,
+      req.body ?? {},
+      "INVALID_PASSWORD_INPUT",
+    );
+    const rawToken = extractUserSessionToken(ctx, req);
+    const updated = ctx.authService.changeOwnPassword(
+      req.authUser!.id,
+      body.currentPassword,
+      body.newPassword,
+      rawToken || undefined,
+    );
+    return {
+      ok: true,
+      user: updated,
+    };
+  });
+
+  app.get("/api/runner-tokens", { preHandler: userGuard }, async (req) => {
+    assertUserPermission(ctx, req.authUser!, "governance_manage");
     const rows = ctx.db
       .prepare(
         `SELECT id, name, runner_id, revoked_at, created_at
@@ -91,23 +160,27 @@ export async function registerAuthRoutes(
     };
   });
 
-  app.post("/api/runner-tokens", { preHandler: userGuard }, async (req, reply) => {
-    const body = validateInput(
-      CreateRunnerTokenBodySchema,
-      req.body,
-      "INVALID_RUNNER_TOKEN_INPUT",
-    );
-    const created = ctx.authService.createRunnerToken(body.name);
-    return reply.status(201).send({
-      id: created.id,
-      name: body.name,
-      plainToken: created.plainToken,
-    });
-  });
+  app.post(
+    "/api/runner-tokens",
+    { preHandler: requirePermission(ctx, "governance_manage") },
+    async (req, reply) => {
+      const body = validateInput(
+        CreateRunnerTokenBodySchema,
+        req.body,
+        "INVALID_RUNNER_TOKEN_INPUT",
+      );
+      const created = ctx.authService.createRunnerToken(body.name);
+      return reply.status(201).send({
+        id: created.id,
+        name: body.name,
+        plainToken: created.plainToken,
+      });
+    },
+  );
 
   app.delete(
     "/api/runner-tokens/:id",
-    { preHandler: userGuard },
+    { preHandler: requirePermission(ctx, "governance_manage") },
     async (req) => {
       const { id } = req.params as { id: string };
       ctx.authService.revokeRunnerToken(id);

@@ -7,7 +7,7 @@ function StudioRoot() {
 
   if (authStatus === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-950 text-xs text-slate-400">
+      <div className="gs-page h-dvh w-full overflow-hidden flex items-center justify-center text-xs gs-text-muted">
         正在验证会话并连接控制面...
       </div>
     );

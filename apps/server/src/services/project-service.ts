@@ -15,6 +15,7 @@ import {
   type RunnerProjectBinding,
 } from "@gamestudio/protocol";
 import {
+  ServiceError,
   assertFound,
   buildUpdateSet,
   ensureRowExists,
@@ -61,6 +62,30 @@ export interface UpsertRunnerBindingInput {
   projectLocks?: string[];
   isPrimary?: boolean;
   enabled?: boolean;
+}
+
+export interface ActiveWorkCounts {
+  schedulingTickets: number;
+  orcaWorkerJobs: number;
+  taskRuns: number;
+  workflowRuns: number;
+}
+
+export interface ProjectDeletionBackupSnapshot {
+  capturedAt: string;
+  project: Project;
+  projectRow: Record<string, unknown>;
+  dispatchThread: Record<string, unknown> | null;
+  bindings: Array<Record<string, unknown>>;
+  members: Array<Record<string, unknown>>;
+  userAccess: Array<Record<string, unknown>>;
+  childRowCounts: Record<string, number>;
+}
+
+export interface DeleteProjectResult {
+  project: Project;
+  snapshot: ProjectDeletionBackupSnapshot;
+  deletedAt: number;
 }
 
 interface ProjectRow {
@@ -341,12 +366,131 @@ export class ProjectService {
     return rows.map(mapBindingRow);
   }
 
-  private requireProjectById(id: string): Project {
+  requireProjectById(id: string): Project {
     const row = this.db
       .prepare("SELECT * FROM projects WHERE id = ? LIMIT 1")
       .get(id) as ProjectRow | undefined;
     return mapProjectRow(
       assertFound(row, `Project '${id}' not found`, "PROJECT_NOT_FOUND"),
     );
+  }
+
+  getActiveWorkCounts(projectId: string): ActiveWorkCounts {
+    const countQuery = (sql: string): number =>
+      (this.db.prepare(sql).get(projectId) as { n: number }).n;
+    return {
+      schedulingTickets: countQuery(
+        `SELECT COUNT(*) as n FROM scheduling_tickets
+         WHERE project_id = ? AND archived_at IS NULL
+           AND status NOT IN ('merged', 'done', 'stopped', 'failed', 'dropped')`,
+      ),
+      orcaWorkerJobs: countQuery(
+        `SELECT COUNT(*) as n FROM orca_worker_jobs
+         WHERE project_id = ? AND archived_at IS NULL
+           AND status IN ('queued', 'starting', 'running', 'needs_input')`,
+      ),
+      taskRuns: countQuery(
+        `SELECT COUNT(*) as n FROM task_runs
+         WHERE project_id = ?
+           AND status NOT IN ('succeeded', 'failed', 'cancelled', 'lost')`,
+      ),
+      workflowRuns: countQuery(
+        `SELECT COUNT(*) as n FROM workflow_runs
+         WHERE project_id = ? AND status = 'active'`,
+      ),
+    };
+  }
+
+  assertCanDeleteProject(id: string): {
+    project: Project;
+    activeCounts: ActiveWorkCounts;
+  } {
+    const project = this.requireProjectById(id);
+    const activeCounts = this.getActiveWorkCounts(id);
+    const totalActive =
+      activeCounts.schedulingTickets +
+      activeCounts.orcaWorkerJobs +
+      activeCounts.taskRuns +
+      activeCounts.workflowRuns;
+    if (totalActive > 0) {
+      throw new ServiceError(
+        `Project '${project.name}' cannot be deleted while active tickets/jobs/runs exist (tickets=${activeCounts.schedulingTickets}, jobs=${activeCounts.orcaWorkerJobs}, taskRuns=${activeCounts.taskRuns}, workflowRuns=${activeCounts.workflowRuns})`,
+        409,
+        "PROJECT_HAS_ACTIVE_WORK",
+      );
+    }
+    return { project, activeCounts };
+  }
+
+  captureDeletionSnapshot(id: string): ProjectDeletionBackupSnapshot {
+    const project = this.requireProjectById(id);
+    const projectRow = assertFound(
+      this.db
+        .prepare("SELECT * FROM projects WHERE id = ? LIMIT 1")
+        .get(id) as Record<string, unknown> | undefined,
+      `Project '${id}' not found`,
+      "PROJECT_NOT_FOUND",
+    );
+    const dispatchThread =
+      (this.db
+        .prepare("SELECT * FROM project_dispatch_threads WHERE project_id = ? LIMIT 1")
+        .get(id) as Record<string, unknown> | undefined) ?? null;
+    const bindings = this.db
+      .prepare("SELECT * FROM runner_project_bindings WHERE project_id = ?")
+      .all(id) as Array<Record<string, unknown>>;
+    const members = this.db
+      .prepare("SELECT * FROM project_members WHERE project_id = ?")
+      .all(id) as Array<Record<string, unknown>>;
+    const userAccess = this.db
+      .prepare("SELECT * FROM user_project_access WHERE project_id = ?")
+      .all(id) as Array<Record<string, unknown>>;
+
+    const childTables = [
+      "dispatch_messages",
+      "scheduling_tickets",
+      "orca_worker_jobs",
+      "discussions",
+      "project_blueprints",
+      "tasks",
+      "task_runs",
+      "workflow_runs",
+      "artifacts",
+      "skills",
+      "task_reports",
+    ] as const;
+    const childRowCounts: Record<string, number> = {};
+    for (const table of childTables) {
+      childRowCounts[table] = (
+        this.db
+          .prepare(`SELECT COUNT(*) as n FROM "${table}" WHERE project_id = ?`)
+          .get(id) as { n: number }
+      ).n;
+    }
+
+    return {
+      capturedAt: new Date().toISOString(),
+      project,
+      projectRow,
+      dispatchThread,
+      bindings,
+      members,
+      userAccess,
+      childRowCounts,
+    };
+  }
+
+  /** 安全删除空闲项目记录（仅移除控制台登记，不删除本地磁盘文件） */
+  deleteProject(id: string): DeleteProjectResult {
+    const tx = this.db.transaction(() => {
+      const { project } = this.assertCanDeleteProject(id);
+      const snapshot = this.captureDeletionSnapshot(id);
+      this.db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+      return {
+        project,
+        snapshot,
+        deletedAt: Date.now(),
+      };
+    });
+    return tx();
   }
 }

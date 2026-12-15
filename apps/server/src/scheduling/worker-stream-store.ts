@@ -1,0 +1,1139 @@
+import crypto from "node:crypto";
+import type Database from "better-sqlite3";
+import type {
+  WorkerStreamDeliveryStatus,
+  WorkerStreamEntry,
+  WorkerStreamEntryKind,
+  WorkerStreamRole,
+  WorkerToolCallStatus,
+} from "@gamestudio/protocol";
+import type { DriverUpdateEvent } from "./runtime-driver.js";
+import type { SchedulingInput, WorkerLiveActivity } from "./types.js";
+
+const MAX_ASSISTANT_BODY_CHARS = 24_000;
+const MAX_THINKING_BODY_CHARS = 12_000;
+const MAX_TOOL_OUTPUT_PREVIEW_CHARS = 2_400;
+const CHUNK_EMIT_THROTTLE_MS = 80;
+const TRAILING_FLUSH_MS = 120;
+
+interface StreamRow {
+  id: string;
+  project_id: string;
+  ticket_id: string;
+  assignment_id: string | null;
+  seq: number;
+  role: WorkerStreamRole;
+  kind: WorkerStreamEntryKind;
+  subject: string;
+  body: string;
+  tool_call_id: string | null;
+  tool_title: string | null;
+  tool_kind: string | null;
+  tool_status: WorkerToolCallStatus | null;
+  tool_input_summary: string | null;
+  tool_duration_ms: number | null;
+  tool_output_preview: string | null;
+  delivery_status: WorkerStreamDeliveryStatus | null;
+  trigger_id: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+interface ActiveStreamBuffer {
+  entry: WorkerStreamEntry;
+  projectId: string;
+  lastEmittedAt: number;
+  lastLiveActivity: WorkerLiveActivity | null;
+  dirty: boolean;
+}
+
+export interface WorkerStreamStoreOptions {
+  onEntryUpdated?: (
+    projectId: string,
+    entry: WorkerStreamEntry,
+    liveActivity: WorkerLiveActivity | null,
+  ) => void;
+}
+
+function newEntryId(): string {
+  return `wse-${crypto.randomUUID().slice(0, 12)}`;
+}
+
+function mapStreamRow(row: StreamRow): WorkerStreamEntry {
+  return {
+    id: row.id,
+    ticketId: row.ticket_id,
+    assignmentId: row.assignment_id,
+    seq: row.seq,
+    role: row.role,
+    kind: row.kind,
+    subject: row.subject,
+    body: row.body,
+    toolCallId: row.tool_call_id,
+    toolTitle: row.tool_title,
+    toolKind: row.tool_kind,
+    toolStatus: row.tool_status,
+    toolInputSummary: row.tool_input_summary ?? null,
+    toolDurationMs: row.tool_duration_ms ?? null,
+    toolOutputPreview: row.tool_output_preview,
+    deliveryStatus: row.delivery_status,
+    triggerId: row.trigger_id,
+    streaming: false,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function stripWorktreePrefix(rawPath: string): string {
+  const clean = rawPath.trim().replace(/\\/g, "/");
+  const wtMatch = /^.*?\/\.gamestudio\/worktrees\/[^/]+\/(.+)$/.exec(clean);
+  if (wtMatch?.[1]) return wtMatch[1];
+  return clean;
+}
+
+function stripAnsiCodes(text: string): string {
+  return text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "");
+}
+
+function extractRawUpdate(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object") return {};
+  const obj = raw as Record<string, unknown>;
+  if (obj.update && typeof obj.update === "object") {
+    return obj.update as Record<string, unknown>;
+  }
+  return obj;
+}
+
+function extractToolInputSummary(rawUpdate: Record<string, unknown>): string | null {
+  const rawInput = rawUpdate.rawInput;
+  if (rawInput && typeof rawInput === "object") {
+    const inp = rawInput as Record<string, unknown>;
+    const pathKeys = ["Path", "path", "filePath", "file_path", "targetPath", "TargetFile", "uri", "Directory", "dir", "SearchDirectory"];
+    for (const key of pathKeys) {
+      const val = inp[key];
+      if (typeof val === "string" && val.trim()) {
+        return stripWorktreePrefix(val).slice(0, 240);
+      }
+    }
+    const cmdKeys = ["CommandLine", "commandLine", "command", "cmd", "script"];
+    for (const key of cmdKeys) {
+      const val = inp[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim().replace(/\s+/g, " ").slice(0, 240);
+      }
+    }
+    const searchKeys = ["pattern", "Pattern", "query", "Query"];
+    for (const key of searchKeys) {
+      const val = inp[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim().slice(0, 180);
+      }
+    }
+    if (Array.isArray(inp.queries) && inp.queries.length > 0) {
+      const firstQ = inp.queries[0] as { pattern?: unknown } | string;
+      const qText =
+        typeof firstQ === "string"
+          ? firstQ
+          : firstQ && typeof firstQ === "object" && typeof firstQ.pattern === "string"
+            ? firstQ.pattern
+            : "";
+      if (qText) {
+        return (inp.queries.length > 1 ? `${qText} 等 ${inp.queries.length} 项` : qText).slice(0, 180);
+      }
+    }
+    if (Array.isArray(inp.edits) && inp.edits.length > 0) {
+      const firstPath = (inp.edits[0] as { path?: unknown } | undefined)?.path;
+      if (typeof firstPath === "string" && firstPath.trim()) {
+        const cleanFirst = stripWorktreePrefix(firstPath);
+        return inp.edits.length > 1
+          ? `${cleanFirst} 等 ${inp.edits.length} 个文件`
+          : cleanFirst;
+      }
+    }
+    const summaryKeys = ["summary", "title", "question", "state", "reason"];
+    for (const key of summaryKeys) {
+      const val = inp[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim().slice(0, 180);
+      }
+    }
+  }
+  if (Array.isArray(rawUpdate.locations) && rawUpdate.locations.length > 0) {
+    const first = rawUpdate.locations[0] as { path?: unknown; line?: unknown } | undefined;
+    if (first && typeof first.path === "string" && first.path.trim()) {
+      const rel = stripWorktreePrefix(first.path);
+      return typeof first.line === "number" ? `${rel}:${first.line}` : rel;
+    }
+  }
+  return null;
+}
+
+function unwrapContentBlocks(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") {
+    const clean = stripAnsiCodes(value).trim();
+    return clean || null;
+  }
+  if (Array.isArray(value)) {
+    const parts: string[] = [];
+    for (const item of value) {
+      if (item && typeof item === "object") {
+        const block = item as Record<string, unknown>;
+        if (block.type === "diff" && typeof block.path === "string") {
+          const pathLabel = stripWorktreePrefix(block.path);
+          const snippet =
+            typeof block.newText === "string"
+              ? block.newText.trim().slice(0, 400)
+              : "";
+          parts.push(snippet ? `修改 ${pathLabel}\n${snippet}` : `修改 ${pathLabel}`);
+          continue;
+        }
+        if (block.type === "content" && block.content) {
+          const inner = unwrapContentBlocks(block.content);
+          if (inner) parts.push(inner);
+          continue;
+        }
+      }
+      const part = unwrapContentBlocks(item);
+      if (part) parts.push(part);
+    }
+    return parts.length > 0 ? parts.join("\n") : null;
+  }
+  if (typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    if (Array.isArray(obj.content)) {
+      const nested = unwrapContentBlocks(obj.content);
+      if (nested) return nested;
+    }
+    if (obj.content && typeof obj.content === "object") {
+      const nested = unwrapContentBlocks(obj.content);
+      if (nested) return nested;
+    }
+    if (typeof obj.text === "string" && obj.text.trim()) {
+      return stripAnsiCodes(obj.text).trim();
+    }
+    if (typeof obj.stdout === "string" || typeof obj.stderr === "string") {
+      const stdout = typeof obj.stdout === "string" ? stripAnsiCodes(obj.stdout).trim() : "";
+      const stderr = typeof obj.stderr === "string" ? stripAnsiCodes(obj.stderr).trim() : "";
+      const combined = [stdout, stderr ? `[stderr] ${stderr}` : ""].filter(Boolean).join("\n");
+      if (combined) return combined;
+    }
+    if (typeof obj.output === "string" && obj.output.trim()) {
+      return stripAnsiCodes(obj.output).trim();
+    }
+    if (typeof obj.message === "string" && obj.message.trim()) {
+      return stripAnsiCodes(obj.message).trim();
+    }
+    try {
+      const serialized = JSON.stringify(value);
+      return serialized && serialized !== "{}" && serialized !== "[]"
+        ? serialized
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return String(value);
+}
+
+function extractTextPreview(value: unknown, maxLen: number): string | null {
+  const unwrapped = unwrapContentBlocks(value);
+  if (!unwrapped) return null;
+  const trimmed = unwrapped.trim();
+  return trimmed ? trimmed.slice(0, maxLen) : null;
+}
+
+function normalizeToolStatus(raw: unknown): WorkerToolCallStatus {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (s === "completed" || s === "done" || s === "succeeded" || s === "success") {
+    return "completed";
+  }
+  if (s === "failed" || s === "error" || s === "cancelled" || s === "denied") {
+    return "failed";
+  }
+  return "running";
+}
+
+/**
+ * Durable + real-time streaming conversation ledger for ACP Workers.
+ * Coalesces streaming message/thought chunks into coherent Markdown turns,
+ * upserts tool calls in place by toolCallId, tracks producer message delivery status,
+ * and notifies WebSocket subscribers with minimal latency.
+ */
+export class WorkerStreamStore {
+  private readonly activeAssistantBuf = new Map<string, ActiveStreamBuffer>();
+  private readonly activeThinkingBuf = new Map<string, ActiveStreamBuffer>();
+  private readonly trailingFlushTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly seqCounters = new Map<string, number>();
+  private readonly emittedAssistantInTurn = new Set<string>();
+
+  constructor(
+    private readonly db: Database.Database,
+    private readonly options: WorkerStreamStoreOptions = {},
+  ) {}
+
+  private clearTrailingTimer(ticketId: string): void {
+    const timer = this.trailingFlushTimers.get(ticketId);
+    if (timer) {
+      clearTimeout(timer);
+      this.trailingFlushTimers.delete(ticketId);
+    }
+  }
+
+  private scheduleTrailingFlush(ticketId: string): void {
+    if (this.trailingFlushTimers.has(ticketId)) return;
+    const timer = setTimeout(() => {
+      this.trailingFlushTimers.delete(ticketId);
+      const now = Date.now();
+      for (const buf of [
+        this.activeThinkingBuf.get(ticketId),
+        this.activeAssistantBuf.get(ticketId),
+      ]) {
+        if (!buf || !buf.dirty || !buf.entry.body.trim()) continue;
+        buf.dirty = false;
+        buf.lastEmittedAt = now;
+        this.persistEntry(buf.projectId, buf.entry);
+        this.emit(buf.projectId, buf.entry, buf.lastLiveActivity);
+      }
+    }, TRAILING_FLUSH_MS);
+    timer.unref?.();
+    this.trailingFlushTimers.set(ticketId, timer);
+  }
+
+  private nextSeq(ticketId: string): number {
+    let current = this.seqCounters.get(ticketId);
+    if (current === undefined) {
+      const row = this.db
+        .prepare(
+          "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM worker_stream_entries WHERE ticket_id = ?",
+        )
+        .get(ticketId) as { max_seq: number } | undefined;
+      current = row?.max_seq ?? 0;
+    }
+    const next = current + 1;
+    this.seqCounters.set(ticketId, next);
+    return next;
+  }
+
+  private persistEntry(projectId: string, entry: WorkerStreamEntry): void {
+    this.db
+      .prepare(
+        `INSERT INTO worker_stream_entries (
+           id, project_id, ticket_id, assignment_id, seq, role, kind, subject, body,
+           tool_call_id, tool_title, tool_kind, tool_status, tool_input_summary,
+           tool_duration_ms, tool_output_preview, delivery_status, trigger_id, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           body = excluded.body,
+           tool_title = COALESCE(excluded.tool_title, worker_stream_entries.tool_title),
+           tool_kind = COALESCE(excluded.tool_kind, worker_stream_entries.tool_kind),
+           tool_status = COALESCE(excluded.tool_status, worker_stream_entries.tool_status),
+           tool_input_summary = COALESCE(excluded.tool_input_summary, worker_stream_entries.tool_input_summary),
+           tool_duration_ms = COALESCE(excluded.tool_duration_ms, worker_stream_entries.tool_duration_ms),
+           tool_output_preview = COALESCE(excluded.tool_output_preview, worker_stream_entries.tool_output_preview),
+           delivery_status = COALESCE(excluded.delivery_status, worker_stream_entries.delivery_status),
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        entry.id,
+        projectId,
+        entry.ticketId,
+        entry.assignmentId,
+        entry.seq,
+        entry.role,
+        entry.kind,
+        entry.subject,
+        entry.body,
+        entry.toolCallId ?? null,
+        entry.toolTitle ?? null,
+        entry.toolKind ?? null,
+        entry.toolStatus ?? null,
+        entry.toolInputSummary ?? null,
+        entry.toolDurationMs ?? null,
+        entry.toolOutputPreview ?? null,
+        entry.deliveryStatus ?? null,
+        entry.triggerId ?? null,
+        entry.createdAt,
+        entry.updatedAt,
+      );
+  }
+
+  private emit(
+    projectId: string,
+    entry: WorkerStreamEntry,
+    liveActivity: WorkerLiveActivity | null = null,
+  ): void {
+    this.options.onEntryUpdated?.(projectId, { ...entry }, liveActivity);
+  }
+
+  private flushBuffer(
+    map: Map<string, ActiveStreamBuffer>,
+    ticketId: string,
+    liveActivity: WorkerLiveActivity | null = null,
+  ): void {
+    const buf = map.get(ticketId);
+    if (!buf) return;
+    map.delete(ticketId);
+    if (
+      !this.activeThinkingBuf.has(ticketId) &&
+      !this.activeAssistantBuf.has(ticketId)
+    ) {
+      this.clearTrailingTimer(ticketId);
+    }
+    const trimmed = buf.entry.body.trim();
+    if (!trimmed) return;
+    buf.entry.body = trimmed;
+    buf.entry.streaming = false;
+    buf.entry.updatedAt = Date.now();
+    this.persistEntry(buf.projectId, buf.entry);
+    this.emit(buf.projectId, buf.entry, liveActivity);
+  }
+
+  /** Marks the start of a new prompt turn so fallback reply detection is scoped accurately. */
+  beginTurn(ticketId: string): void {
+    this.emittedAssistantInTurn.delete(ticketId);
+  }
+
+  recordUserMessage(params: {
+    projectId: string;
+    ticketId: string;
+    assignmentId?: string | null;
+    subject: string;
+    body: string;
+    triggerId?: string | null;
+    deliveryStatus?: WorkerStreamDeliveryStatus;
+    createdAt?: number;
+  }): WorkerStreamEntry {
+    this.flushBuffer(this.activeThinkingBuf, params.ticketId);
+    this.flushBuffer(this.activeAssistantBuf, params.ticketId);
+    const now = params.createdAt ?? Date.now();
+    const entry: WorkerStreamEntry = {
+      id: newEntryId(),
+      ticketId: params.ticketId,
+      assignmentId: params.assignmentId ?? null,
+      seq: this.nextSeq(params.ticketId),
+      role: "user",
+      kind: "user_prompt",
+      subject: params.subject,
+      body: params.body.trim(),
+      deliveryStatus: params.deliveryStatus ?? "queued",
+      triggerId: params.triggerId ?? null,
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.persistEntry(params.projectId, entry);
+    this.emit(params.projectId, entry, null);
+    return entry;
+  }
+
+  updateDeliveryStatusByTriggers(
+    projectId: string,
+    ticketId: string,
+    triggerIds: string[],
+    status: WorkerStreamDeliveryStatus,
+  ): void {
+    if (triggerIds.length === 0) return;
+    const now = Date.now();
+    const selectStmt = this.db.prepare(
+      `SELECT * FROM worker_stream_entries
+       WHERE ticket_id = ? AND trigger_id = ? AND kind = 'user_prompt'`,
+    );
+    const updateStmt = this.db.prepare(
+      `UPDATE worker_stream_entries
+       SET delivery_status = ?, updated_at = ?
+       WHERE id = ?`,
+    );
+    for (const trig of triggerIds) {
+      const rows = selectStmt.all(ticketId, trig) as StreamRow[];
+      for (const row of rows) {
+        if (row.delivery_status === status) continue;
+        updateStmt.run(status, now, row.id);
+        const updated = mapStreamRow({
+          ...row,
+          delivery_status: status,
+          updated_at: now,
+        });
+        this.emit(projectId, updated, null);
+      }
+    }
+  }
+
+  recordProgressReport(params: {
+    projectId: string;
+    ticketId: string;
+    assignmentId?: string | null;
+    subject: string;
+    body: string;
+    createdAt?: number;
+    liveActivity?: WorkerLiveActivity | null;
+  }): WorkerStreamEntry | null {
+    const clean = params.body.trim();
+    if (!clean) return null;
+    this.flushBuffer(this.activeThinkingBuf, params.ticketId, params.liveActivity ?? null);
+    this.flushBuffer(this.activeAssistantBuf, params.ticketId, params.liveActivity ?? null);
+    const now = params.createdAt ?? Date.now();
+    const entry: WorkerStreamEntry = {
+      id: newEntryId(),
+      ticketId: params.ticketId,
+      assignmentId: params.assignmentId ?? null,
+      seq: this.nextSeq(params.ticketId),
+      role: "assistant",
+      kind: "progress_report",
+      subject: params.subject,
+      body: clean.slice(0, MAX_ASSISTANT_BODY_CHARS),
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.persistEntry(params.projectId, entry);
+    this.emit(params.projectId, entry, params.liveActivity ?? null);
+    return entry;
+  }
+
+  recordSystemEvent(params: {
+    projectId: string;
+    ticketId: string;
+    assignmentId?: string | null;
+    subject: string;
+    body: string;
+    liveActivity?: WorkerLiveActivity | null;
+    createdAt?: number;
+  }): WorkerStreamEntry | null {
+    const clean = params.body.trim();
+    if (!clean) return null;
+    this.flushBuffer(this.activeThinkingBuf, params.ticketId);
+    this.flushBuffer(this.activeAssistantBuf, params.ticketId);
+    const now = params.createdAt ?? Date.now();
+    const entry: WorkerStreamEntry = {
+      id: newEntryId(),
+      ticketId: params.ticketId,
+      assignmentId: params.assignmentId ?? null,
+      seq: this.nextSeq(params.ticketId),
+      role: "system",
+      kind: "system_event",
+      subject: params.subject,
+      body: clean.slice(0, 4000),
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.persistEntry(params.projectId, entry);
+    this.emit(params.projectId, entry, params.liveActivity ?? null);
+    return entry;
+  }
+
+  onAcpEvent(
+    projectId: string,
+    ticketId: string,
+    assignmentId: string | null,
+    ev: DriverUpdateEvent,
+    liveActivity: WorkerLiveActivity | null = null,
+  ): void {
+    const now = Date.now();
+
+    if (ev.type === "agent_thought_chunk" && ev.text) {
+      this.flushBuffer(this.activeAssistantBuf, ticketId, liveActivity);
+      let buf = this.activeThinkingBuf.get(ticketId);
+      if (!buf || buf.entry.assignmentId !== assignmentId) {
+        if (buf) this.flushBuffer(this.activeThinkingBuf, ticketId, liveActivity);
+        const entry: WorkerStreamEntry = {
+          id: newEntryId(),
+          ticketId,
+          assignmentId,
+          seq: this.nextSeq(ticketId),
+          role: "assistant",
+          kind: "thinking",
+          subject: "thought",
+          body: "",
+          streaming: true,
+          createdAt: now,
+          updatedAt: now,
+        };
+        buf = {
+          entry,
+          projectId,
+          lastEmittedAt: 0,
+          lastLiveActivity: liveActivity,
+          dirty: true,
+        };
+        this.activeThinkingBuf.set(ticketId, buf);
+      }
+      buf.lastLiveActivity = liveActivity;
+      if (buf.entry.body.length < MAX_THINKING_BODY_CHARS) {
+        buf.entry.body = (buf.entry.body + ev.text).slice(0, MAX_THINKING_BODY_CHARS);
+        buf.entry.updatedAt = now;
+        buf.dirty = true;
+      }
+      if (now - buf.lastEmittedAt >= CHUNK_EMIT_THROTTLE_MS) {
+        buf.lastEmittedAt = now;
+        buf.dirty = false;
+        this.persistEntry(projectId, buf.entry);
+        this.emit(projectId, buf.entry, liveActivity);
+      } else {
+        this.scheduleTrailingFlush(ticketId);
+      }
+      return;
+    }
+
+    if (ev.type === "agent_message_chunk" && ev.text) {
+      this.flushBuffer(this.activeThinkingBuf, ticketId, liveActivity);
+      this.emittedAssistantInTurn.add(ticketId);
+      let buf = this.activeAssistantBuf.get(ticketId);
+      if (!buf || buf.entry.assignmentId !== assignmentId) {
+        if (buf) this.flushBuffer(this.activeAssistantBuf, ticketId, liveActivity);
+        const entry: WorkerStreamEntry = {
+          id: newEntryId(),
+          ticketId,
+          assignmentId,
+          seq: this.nextSeq(ticketId),
+          role: "assistant",
+          kind: "assistant_message",
+          subject: "message",
+          body: "",
+          streaming: true,
+          createdAt: now,
+          updatedAt: now,
+        };
+        buf = {
+          entry,
+          projectId,
+          lastEmittedAt: 0,
+          lastLiveActivity: liveActivity,
+          dirty: true,
+        };
+        this.activeAssistantBuf.set(ticketId, buf);
+      }
+      buf.lastLiveActivity = liveActivity;
+      if (buf.entry.body.length < MAX_ASSISTANT_BODY_CHARS) {
+        buf.entry.body = (buf.entry.body + ev.text).slice(0, MAX_ASSISTANT_BODY_CHARS);
+        buf.entry.updatedAt = now;
+        buf.dirty = true;
+      }
+      if (now - buf.lastEmittedAt >= CHUNK_EMIT_THROTTLE_MS) {
+        buf.lastEmittedAt = now;
+        buf.dirty = false;
+        this.persistEntry(projectId, buf.entry);
+        this.emit(projectId, buf.entry, liveActivity);
+      } else {
+        this.scheduleTrailingFlush(ticketId);
+      }
+      return;
+    }
+
+    if (ev.type === "plan") {
+      const rawUpdate = extractRawUpdate(ev.raw);
+      const rawEntries = Array.isArray(rawUpdate.entries)
+        ? (rawUpdate.entries as Array<{
+            content?: unknown;
+            status?: unknown;
+          }>)
+        : [];
+      const lines = rawEntries
+        .map((item) => {
+          const content =
+            typeof item?.content === "string" ? item.content.trim() : "";
+          if (!content) return null;
+          const st = typeof item?.status === "string" ? item.status.toLowerCase() : "";
+          if (st === "completed" || st === "done") return `- [x] ${content}`;
+          if (st === "in_progress" || st === "running") {
+            return `- [ ] ▸ **进行中**：${content}`;
+          }
+          return `- [ ] ${content}`;
+        })
+        .filter((x): x is string => Boolean(x));
+      if (lines.length === 0) return;
+
+      this.flushBuffer(this.activeThinkingBuf, ticketId, liveActivity);
+      this.flushBuffer(this.activeAssistantBuf, ticketId, liveActivity);
+      const body = lines.join("\n").slice(0, MAX_ASSISTANT_BODY_CHARS);
+      const existingPlan = this.db
+        .prepare(
+          `SELECT * FROM worker_stream_entries
+           WHERE ticket_id = ? AND kind = 'progress_report' AND subject = 'plan'
+             AND COALESCE(assignment_id, '') = COALESCE(?, '')
+           ORDER BY seq DESC LIMIT 1`,
+        )
+        .get(ticketId, assignmentId) as StreamRow | undefined;
+      if (existingPlan) {
+        const updated: WorkerStreamEntry = {
+          ...mapStreamRow(existingPlan),
+          body,
+          streaming: false,
+          updatedAt: now,
+        };
+        this.persistEntry(projectId, updated);
+        this.emit(projectId, updated, liveActivity);
+        return;
+      }
+      const planEntry: WorkerStreamEntry = {
+        id: newEntryId(),
+        ticketId,
+        assignmentId,
+        seq: this.nextSeq(ticketId),
+        role: "assistant",
+        kind: "progress_report",
+        subject: "plan",
+        body,
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.persistEntry(projectId, planEntry);
+      this.emit(projectId, planEntry, liveActivity);
+      return;
+    }
+
+    if (ev.type === "tool_call" || ev.type === "tool_call_update") {
+      this.flushBuffer(this.activeThinkingBuf, ticketId, liveActivity);
+      this.flushBuffer(this.activeAssistantBuf, ticketId, liveActivity);
+      const rawUpdate = extractRawUpdate(ev.raw);
+      const toolCallId =
+        typeof rawUpdate.toolCallId === "string" && rawUpdate.toolCallId.trim()
+          ? rawUpdate.toolCallId.trim()
+          : typeof rawUpdate.id === "string" && rawUpdate.id.trim()
+            ? rawUpdate.id.trim()
+            : null;
+      const explicitTitle =
+        typeof rawUpdate.title === "string" && rawUpdate.title.trim()
+          ? rawUpdate.title.trim()
+          : typeof rawUpdate.name === "string" && rawUpdate.name.trim()
+            ? rawUpdate.name.trim()
+            : typeof rawUpdate.kind === "string" && rawUpdate.kind.trim()
+              ? rawUpdate.kind.trim()
+              : (ev.text ?? "").trim() || null;
+      const toolKind =
+        typeof rawUpdate.kind === "string" && rawUpdate.kind.trim()
+          ? rawUpdate.kind.trim()
+          : null;
+      const toolInputSummary = extractToolInputSummary(rawUpdate);
+      const toolStatus = normalizeToolStatus(rawUpdate.status);
+      const outputPreview =
+        extractTextPreview(rawUpdate.rawOutput, MAX_TOOL_OUTPUT_PREVIEW_CHARS) ??
+        extractTextPreview(rawUpdate.error, MAX_TOOL_OUTPUT_PREVIEW_CHARS) ??
+        extractTextPreview(rawUpdate.content, MAX_TOOL_OUTPUT_PREVIEW_CHARS);
+
+      if (toolCallId) {
+        const existingRow = this.db
+          .prepare(
+            `SELECT * FROM worker_stream_entries
+             WHERE ticket_id = ? AND tool_call_id = ?
+             ORDER BY seq DESC LIMIT 1`,
+          )
+          .get(ticketId, toolCallId) as StreamRow | undefined;
+        if (existingRow) {
+          const nextTitle =
+            explicitTitle && explicitTitle !== "tool"
+              ? explicitTitle
+              : existingRow.tool_title || explicitTitle || "tool";
+          const nextInput = toolInputSummary ?? existingRow.tool_input_summary ?? null;
+          const nextDuration =
+            toolStatus === "completed" || toolStatus === "failed"
+              ? Math.max(0, now - existingRow.created_at)
+              : existingRow.tool_duration_ms ?? null;
+          const formattedBody = nextInput
+            ? `[${ev.type}:${toolStatus}] ${nextTitle} ${nextInput}`.trim()
+            : `[${ev.type}:${toolStatus}] ${nextTitle}`.trim();
+          const updated: WorkerStreamEntry = {
+            ...mapStreamRow(existingRow),
+            body: formattedBody,
+            toolTitle: nextTitle,
+            toolKind: toolKind ?? existingRow.tool_kind,
+            toolStatus,
+            toolInputSummary: nextInput,
+            toolDurationMs: nextDuration,
+            toolOutputPreview: outputPreview ?? existingRow.tool_output_preview,
+            updatedAt: now,
+            streaming: toolStatus === "running",
+          };
+          this.persistEntry(projectId, updated);
+          this.emit(projectId, updated, liveActivity);
+          return;
+        }
+      }
+
+      const finalTitle = explicitTitle || "tool";
+      const formattedBody = toolInputSummary
+        ? `[${ev.type}:${toolStatus}] ${finalTitle} ${toolInputSummary}`.trim()
+        : `[${ev.type}:${toolStatus}] ${finalTitle}`.trim();
+      const entry: WorkerStreamEntry = {
+        id: newEntryId(),
+        ticketId,
+        assignmentId,
+        seq: this.nextSeq(ticketId),
+        role: "assistant",
+        kind: "tool_call",
+        subject: ev.type,
+        body: formattedBody,
+        toolCallId,
+        toolTitle: finalTitle,
+        toolKind,
+        toolStatus,
+        toolInputSummary,
+        toolDurationMs: toolStatus === "completed" || toolStatus === "failed" ? 0 : null,
+        toolOutputPreview: outputPreview,
+        streaming: toolStatus === "running",
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.persistEntry(projectId, entry);
+      this.emit(projectId, entry, liveActivity);
+    }
+  }
+
+  flushActiveTurn(
+    projectId: string,
+    ticketId: string,
+    assignmentId: string | null,
+    fallbackReplyText?: string | null,
+    liveActivity: WorkerLiveActivity | null = null,
+  ): void {
+    this.flushBuffer(this.activeThinkingBuf, ticketId, liveActivity);
+    this.flushBuffer(this.activeAssistantBuf, ticketId, liveActivity);
+
+    const trimmedFallback = fallbackReplyText?.trim() ?? "";
+    const ignoredGenericReply =
+      trimmedFallback === "Worker session finished" ||
+      trimmedFallback === "Prompt delivered";
+    if (
+      trimmedFallback &&
+      !ignoredGenericReply &&
+      !this.emittedAssistantInTurn.has(ticketId)
+    ) {
+      const now = Date.now();
+      const entry: WorkerStreamEntry = {
+        id: newEntryId(),
+        ticketId,
+        assignmentId,
+        seq: this.nextSeq(ticketId),
+        role: "assistant",
+        kind: "assistant_message",
+        subject: "message",
+        body: trimmedFallback.slice(0, MAX_ASSISTANT_BODY_CHARS),
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.persistEntry(projectId, entry);
+      this.emit(projectId, entry, liveActivity);
+    }
+    this.emittedAssistantInTurn.delete(ticketId);
+  }
+
+  listEntries(
+    ticketId: string,
+    options?: {
+      limit?: number;
+      assignmentId?: string;
+      fallbackInputs?: SchedulingInput[];
+      fallbackResultSummary?: string | null;
+      fallbackUpdatedAt?: number;
+    },
+  ): WorkerStreamEntry[] {
+    const limit = Math.min(Math.max(options?.limit ?? 120, 10), 400);
+    const rows = options?.assignmentId
+      ? (this.db
+          .prepare(
+            `SELECT * FROM worker_stream_entries
+             WHERE ticket_id = ? AND (assignment_id = ? OR assignment_id IS NULL)
+             ORDER BY seq ASC`,
+          )
+          .all(ticketId, options.assignmentId) as StreamRow[])
+      : (this.db
+          .prepare(
+            `SELECT * FROM worker_stream_entries
+             WHERE ticket_id = ?
+             ORDER BY seq ASC`,
+          )
+          .all(ticketId) as StreamRow[]);
+
+    const byId = new Map<string, WorkerStreamEntry>();
+    for (const row of rows) {
+      byId.set(row.id, mapStreamRow(row));
+    }
+
+    // Overlay in-memory active streaming buffers so zero un-flushed tokens are missed
+    for (const buf of [
+      this.activeThinkingBuf.get(ticketId),
+      this.activeAssistantBuf.get(ticketId),
+    ]) {
+      if (!buf || !buf.entry.body.trim()) continue;
+      if (
+        options?.assignmentId &&
+        buf.entry.assignmentId &&
+        buf.entry.assignmentId !== options.assignmentId
+      ) {
+        continue;
+      }
+      byId.set(buf.entry.id, { ...buf.entry, streaming: true });
+    }
+
+    let entries = Array.from(byId.values()).sort((a, b) => a.seq - b.seq);
+
+    // Graceful fallback for historical tickets created before migration 018
+    if (entries.length === 0) {
+      let seq = 1;
+      for (const inp of options?.fallbackInputs ?? []) {
+        entries.push({
+          id: `legacy-inp-${inp.id}`,
+          ticketId,
+          assignmentId: null,
+          seq: seq++,
+          role: inp.fromHuman ? "user" : "system",
+          kind: inp.fromHuman ? "user_prompt" : "system_event",
+          subject: inp.kind,
+          body: inp.text,
+          deliveryStatus: inp.readAt
+            ? "read"
+            : inp.deliveredAt
+              ? "delivered"
+              : "queued",
+          triggerId: inp.triggerId,
+          streaming: false,
+          createdAt: inp.createdAt,
+          updatedAt: inp.deliveredAt ?? inp.createdAt,
+        });
+      }
+      if (options?.fallbackResultSummary?.trim()) {
+        const ts = options.fallbackUpdatedAt ?? Date.now();
+        entries.push({
+          id: `legacy-report-${ticketId}`,
+          ticketId,
+          assignmentId: null,
+          seq: seq++,
+          role: "assistant",
+          kind: "progress_report",
+          subject: "report",
+          body: options.fallbackResultSummary.trim(),
+          streaming: false,
+          createdAt: ts,
+          updatedAt: ts,
+        });
+      }
+    }
+
+    return entries.slice(-limit);
+  }
+
+  toLegacyLogMessages(entries: readonly WorkerStreamEntry[]): Array<{
+    id: string;
+    role: string;
+    subject: string;
+    body: string;
+    createdAt: number;
+  }> {
+    return entries.map((e) => ({
+      id: e.id,
+      role: e.kind === "thinking" ? "reasoning" : e.role,
+      subject: e.subject,
+      body: e.body,
+      createdAt: e.createdAt,
+    }));
+  }
+
+  /**
+   * Cursor-paginated session stream reader (used by MCP `worker_read_session` & handoff inspect).
+   * Scope defaults to "conversation" to avoid flooding context with noisy file/shell stdout.
+   */
+  readSessionWindow(
+    ticketId: string,
+    options?: {
+      afterSeq?: number;
+      limit?: number;
+      scope?: "conversation" | "tools" | "all";
+      assignmentId?: string;
+      maxBodyChars?: number;
+    },
+  ): {
+    entries: WorkerStreamEntry[];
+    hasMore: boolean;
+    nextAfterSeq: number;
+    totalCount: number;
+  } {
+    const afterSeq = Math.max(0, options?.afterSeq ?? 0);
+    const limit = Math.min(Math.max(options?.limit ?? 20, 1), 60);
+    const scope = options?.scope ?? "conversation";
+    const maxBodyChars = Math.min(Math.max(options?.maxBodyChars ?? 2_000, 200), 4_000);
+
+    const kindClause =
+      scope === "conversation"
+        ? `kind IN ('user_prompt', 'assistant_message', 'progress_report', 'system_event')`
+        : scope === "tools"
+          ? `kind = 'tool_call'`
+          : `kind != 'thinking'`;
+
+    const whereParts = [`ticket_id = ?`, `seq > ?`, kindClause];
+    const params: unknown[] = [ticketId, afterSeq];
+    if (options?.assignmentId) {
+      whereParts.push(`assignment_id = ?`);
+      params.push(options.assignmentId);
+    }
+    const whereSql = whereParts.join(" AND ");
+
+    const totalRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM worker_stream_entries WHERE ${whereSql}`)
+      .get(...params) as { cnt: number };
+
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM worker_stream_entries
+         WHERE ${whereSql}
+         ORDER BY seq ASC
+         LIMIT ?`,
+      )
+      .all(...params, limit + 1) as StreamRow[];
+
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    const entries = sliced.map((r) => {
+      const mapped = mapStreamRow(r);
+      return {
+        ...mapped,
+        body:
+          mapped.body.length > maxBodyChars
+            ? `${mapped.body.slice(0, maxBodyChars)}…`
+            : mapped.body,
+      };
+    });
+    const nextAfterSeq =
+      entries.length > 0 ? entries[entries.length - 1]!.seq : afterSeq;
+
+    return {
+      entries,
+      hasMore,
+      nextAfterSeq,
+      totalCount: totalRow?.cnt ?? entries.length,
+    };
+  }
+
+  /**
+   * Keyword search over persisted ticket stream entries (used by MCP `worker_search_session`).
+   */
+  searchSessionEntries(
+    ticketId: string,
+    options: {
+      query: string;
+      scope?: "conversation" | "tools" | "all";
+      limit?: number;
+    },
+  ): Array<{
+    seq: number;
+    kind: WorkerStreamEntryKind;
+    role: WorkerStreamRole;
+    assignmentId: string | null;
+    subject: string;
+    toolTitle: string | null;
+    snippet: string;
+    createdAt: number;
+  }> {
+    const query = options.query.trim();
+    if (!query) return [];
+    const scope = options.scope ?? "all";
+    const limit = Math.min(Math.max(options.limit ?? 15, 1), 40);
+    const escaped = query.replace(/[\\%_]/g, "\\$&");
+    const pattern = `%${escaped}%`;
+
+    const kindClause =
+      scope === "conversation"
+        ? `kind IN ('user_prompt', 'assistant_message', 'progress_report', 'system_event')`
+        : scope === "tools"
+          ? `kind = 'tool_call'`
+          : `kind != 'thinking'`;
+
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM worker_stream_entries
+         WHERE ticket_id = ?
+           AND ${kindClause}
+           AND (
+             LOWER(body) LIKE LOWER(?) ESCAPE '\\'
+             OR LOWER(COALESCE(tool_title, '')) LIKE LOWER(?) ESCAPE '\\'
+             OR LOWER(COALESCE(tool_output_preview, '')) LIKE LOWER(?) ESCAPE '\\'
+             OR LOWER(subject) LIKE LOWER(?) ESCAPE '\\'
+           )
+         ORDER BY seq DESC
+         LIMIT ?`,
+      )
+      .all(ticketId, pattern, pattern, pattern, pattern, limit) as StreamRow[];
+
+    return rows.map((row) => {
+      const hay = [
+        row.tool_title,
+        row.body,
+        row.tool_output_preview,
+      ]
+        .filter(Boolean)
+        .join(" | ");
+      const idx = hay.toLowerCase().indexOf(query.toLowerCase());
+      let snippet = hay.slice(0, 360);
+      if (idx > 80) {
+        const start = Math.max(0, idx - 80);
+        snippet = `${start > 0 ? "…" : ""}${hay.slice(start, start + 360)}`;
+      }
+      if (snippet.length >= 360) {
+        snippet = `${snippet}…`;
+      }
+      return {
+        seq: row.seq,
+        kind: row.kind,
+        role: row.role,
+        assignmentId: row.assignment_id,
+        subject: row.subject,
+        toolTitle: row.tool_title,
+        snippet,
+        createdAt: row.created_at,
+      };
+    });
+  }
+
+  /**
+   * TTL retention cleanup: clears bulky `thinking` text and `tool_output_preview`
+   * on finished tickets (`merged` / `stopped`) older than `retentionDays`, keeping
+   * conversation prompts, assistant summaries, and tool titles intact forever.
+   */
+  pruneExpiredStreamPayloads(
+    retentionDays: number,
+    now: number = Date.now(),
+  ): { prunedRows: number } {
+    const safeDays = Math.max(1, retentionDays);
+    const cutoff = now - safeDays * 86_400_000;
+    const prunedThinking = this.db
+      .prepare(
+        `UPDATE worker_stream_entries
+         SET body = ''
+         WHERE kind = 'thinking'
+           AND length(body) > 0
+           AND ticket_id IN (
+             SELECT id FROM scheduling_tickets
+             WHERE status IN ('merged', 'stopped')
+               AND ended_at IS NOT NULL
+               AND ended_at < ?
+           )`,
+      )
+      .run(cutoff);
+    const prunedToolOut = this.db
+      .prepare(
+        `UPDATE worker_stream_entries
+         SET tool_output_preview = NULL
+         WHERE kind = 'tool_call'
+           AND tool_output_preview IS NOT NULL
+           AND ticket_id IN (
+             SELECT id FROM scheduling_tickets
+             WHERE status IN ('merged', 'stopped')
+               AND ended_at IS NOT NULL
+               AND ended_at < ?
+           )`,
+      )
+      .run(cutoff);
+    return {
+      prunedRows: prunedThinking.changes + prunedToolOut.changes,
+    };
+  }
+
+  clearInMemory(ticketId: string): void {
+    this.clearTrailingTimer(ticketId);
+    this.activeAssistantBuf.delete(ticketId);
+    this.activeThinkingBuf.delete(ticketId);
+    this.emittedAssistantInTurn.delete(ticketId);
+  }
+}

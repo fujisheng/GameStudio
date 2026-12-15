@@ -1,0 +1,771 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import type { PromptImageInput, SandboxPolicy } from "./runtime-driver.js";
+
+const STRIPPED_HOST_ENV_KEYS = [
+  "ORCA_AGENT_SESSION_ID",
+  "ORCA_AGENT_SESSION_SPAWN_TOKEN",
+  "ORCA_STRUCTURED_SESSION",
+  "ORCA_PROVIDER_TREE",
+  "ORCA_CHAT_SCRATCH_DIR",
+  "ANTIGRAVITY_SOURCE_METADATA",
+  "ANTIGRAVITY_APP_DATA_DIR",
+] as const;
+
+export function buildSanitizedAcpEnv(
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+  extraEnv?: Record<string, string | undefined>,
+): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = { ...sourceEnv };
+  for (const key of STRIPPED_HOST_ENV_KEYS) {
+    delete clean[key];
+  }
+  if (extraEnv) {
+    for (const [k, v] of Object.entries(extraEnv)) {
+      if (STRIPPED_HOST_ENV_KEYS.includes(k as (typeof STRIPPED_HOST_ENV_KEYS)[number])) {
+        continue;
+      }
+      if (v === undefined) {
+        delete clean[k];
+      } else {
+        clean[k] = v;
+      }
+    }
+  }
+  return clean;
+}
+
+export interface AcpPermissionOption {
+  optionId?: string;
+  id?: string;
+  kind?: string;
+  name?: string;
+}
+
+export interface AcpPermissionDecision {
+  allowed: boolean;
+  optionId: string | null;
+  reason: string;
+}
+
+const READ_KINDS = new Set(["read", "glob", "grep", "ls", "list_dir", "search"]);
+const WRITE_KINDS = new Set(["write", "edit", "patch", "apply_patch", "delete", "remove"]);
+const SHELL_KINDS = new Set(["execute", "bash", "shell", "terminal", "command", "run_command"]);
+const WEB_KINDS = new Set(["web", "webfetch", "web_search", "browser", "fetch"]);
+const SUBAGENT_KINDS = new Set(["subagent", "task", "delegate"]);
+
+function pickOptionId(
+  options: AcpPermissionOption[],
+  wantAllow: boolean,
+): string | null {
+  const desired = wantAllow
+    ? ["allow_once", "allow_always", "allow"]
+    : ["reject_once", "reject_always", "reject", "deny"];
+  for (const kind of desired) {
+    const match = options.find((o) => o.kind?.toLowerCase() === kind);
+    if (match) {
+      return match.optionId ?? match.id ?? kind;
+    }
+  }
+  return null;
+}
+
+function collectCandidatePaths(rawInput: unknown): string[] {
+  if (!rawInput || typeof rawInput !== "object") return [];
+  const obj = rawInput as Record<string, unknown>;
+  const keys = [
+    "path",
+    "filePath",
+    "file_path",
+    "target_file",
+    "targetFile",
+    "cwd",
+    "directory",
+    "dir",
+  ];
+  const out: string[] = [];
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === "string" && val.trim()) {
+      out.push(val.trim());
+    }
+  }
+  return out;
+}
+
+function resolveNearestReal(targetAbs: string): string {
+  if (fs.existsSync(targetAbs)) {
+    return fs.realpathSync(targetAbs);
+  }
+  const relSegments: string[] = [];
+  let cursor = targetAbs;
+  while (!fs.existsSync(cursor)) {
+    const parent = path.dirname(cursor);
+    if (parent === cursor) {
+      return targetAbs;
+    }
+    relSegments.unshift(path.basename(cursor));
+    cursor = parent;
+  }
+  return path.join(fs.realpathSync(cursor), ...relSegments);
+}
+
+function resolveContained(rootReal: string, rawPath: string): boolean {
+  const candidateAbs = path.isAbsolute(rawPath)
+    ? path.resolve(rawPath)
+    : path.resolve(rootReal, rawPath);
+  const resolved = resolveNearestReal(candidateAbs);
+  return resolved === rootReal || resolved.startsWith(rootReal + path.sep);
+}
+
+/**
+ * Protocol-level tool sandbox enforced inside ACP `session/request_permission`.
+ * Guarantees coordinator sessions cannot invoke code/shell tools regardless of prompts,
+ * and workers cannot escape their assigned worktree root.
+ */
+export function evaluatePermissionRequest(
+  policy: SandboxPolicy,
+  params: Record<string, unknown>,
+): AcpPermissionDecision {
+  const toolCall = (params.toolCall ?? {}) as Record<string, unknown>;
+  const options = Array.isArray(params.options)
+    ? (params.options as AcpPermissionOption[])
+    : [];
+
+  const kind = String(toolCall.kind ?? "").toLowerCase().trim();
+  const name = String(toolCall.name ?? "").toLowerCase().trim();
+  const title = String(toolCall.title ?? "").toLowerCase().trim();
+
+  const matchesMcpWhitelist = policy.allowedMcpPrefixes.some((prefix) => {
+    const p = prefix.toLowerCase();
+    return (
+      name.startsWith(p) ||
+      title.startsWith(p) ||
+      title.includes(`:${p}`) ||
+      name.includes(p)
+    );
+  });
+
+  if (policy.role === "coordinator" || policy.role === "global_coordinator") {
+    const isCodeModeWrapper = kind === "other" && name === "execute";
+    if (
+      (matchesMcpWhitelist || isCodeModeWrapper) &&
+      !READ_KINDS.has(kind) &&
+      !SHELL_KINDS.has(kind) &&
+      !WRITE_KINDS.has(kind) &&
+      !WEB_KINDS.has(kind) &&
+      !SUBAGENT_KINDS.has(kind)
+    ) {
+      return {
+        allowed: true,
+        optionId: pickOptionId(options, true),
+        reason: isCodeModeWrapper
+          ? "Allowed coordinator MCP Code-Mode wrapper"
+          : "Allowed coordinator scheduling MCP tool",
+      };
+    }
+    return {
+      allowed: false,
+      optionId: pickOptionId(options, false),
+      reason: `Coordinator sandbox denies tool '${kind || name || title || "unknown"}'`,
+    };
+  }
+
+  if (SUBAGENT_KINDS.has(kind) && policy.role !== "worker") {
+    return {
+      allowed: false,
+      optionId: pickOptionId(options, false),
+      reason: `Role '${policy.role}' disallows '${kind}'`,
+    };
+  }
+  if (!policy.allowFileReads && READ_KINDS.has(kind)) {
+    return {
+      allowed: false,
+      optionId: pickOptionId(options, false),
+      reason: "File reads denied by sandbox policy",
+    };
+  }
+  if (!policy.allowFileWrites && WRITE_KINDS.has(kind)) {
+    return {
+      allowed: false,
+      optionId: pickOptionId(options, false),
+      reason: "File writes denied by sandbox policy",
+    };
+  }
+  if (!policy.allowShell && SHELL_KINDS.has(kind)) {
+    return {
+      allowed: false,
+      optionId: pickOptionId(options, false),
+      reason: "Shell execution denied by sandbox policy",
+    };
+  }
+  if (!policy.allowWeb && WEB_KINDS.has(kind)) {
+    return {
+      allowed: false,
+      optionId: pickOptionId(options, false),
+      reason: "Web access denied by sandbox policy",
+    };
+  }
+
+  if (policy.allowedWorkspaceRoot) {
+    const rootReal = fs.existsSync(policy.allowedWorkspaceRoot)
+      ? fs.realpathSync(policy.allowedWorkspaceRoot)
+      : path.resolve(policy.allowedWorkspaceRoot);
+    const allowedReadOnlyRealPaths =
+      READ_KINDS.has(kind) && policy.allowFileReads && policy.allowedReadOnlyPaths?.length
+        ? new Set(
+            policy.allowedReadOnlyPaths.map((p) =>
+              resolveNearestReal(path.resolve(p)),
+            ),
+          )
+        : null;
+    const paths = collectCandidatePaths(toolCall.rawInput);
+    for (const candidate of paths) {
+      if (!resolveContained(rootReal, candidate)) {
+        const candidateAbs = path.isAbsolute(candidate)
+          ? path.resolve(candidate)
+          : path.resolve(rootReal, candidate);
+        const candidateReal = resolveNearestReal(candidateAbs);
+        if (allowedReadOnlyRealPaths?.has(candidateReal)) {
+          continue;
+        }
+        return {
+          allowed: false,
+          optionId: pickOptionId(options, false),
+          reason: `Path '${candidate}' escapes assigned workspace '${rootReal}'`,
+        };
+      }
+    }
+  }
+
+  return {
+    allowed: true,
+    optionId: pickOptionId(options, true),
+    reason: "Allowed within sandbox policy",
+  };
+}
+
+export interface AcpInitializeResult {
+  protocolVersion: number;
+  supportsHttpMcp: boolean;
+  supportsLoadSession: boolean;
+  supportsImagePrompt: boolean;
+  agentInfo?: { name?: string; version?: string };
+  modes?: string[];
+  raw: Record<string, unknown>;
+}
+
+export interface AcpConfigOptionEntry {
+  value?: string;
+  name?: string;
+  group?: string;
+  options?: Array<{ value?: string; name?: string }>;
+}
+
+export interface AcpNewSessionResult {
+  sessionId: string;
+  configOptions: Array<{
+    id: string;
+    category?: string;
+    currentValue?: string;
+    options?: AcpConfigOptionEntry[];
+  }>;
+  models?: {
+    currentModelId?: string;
+    availableModels?: Array<{ id?: string; modelId?: string; name?: string }>;
+  };
+  raw: Record<string, unknown>;
+}
+
+export interface AcpPromptOptions {
+  timeoutMs?: number;
+  idleTimeoutMs?: number;
+}
+
+export interface AcpClientOptions {
+  command: string;
+  args: string[];
+  cwd: string;
+  sandboxPolicy: SandboxPolicy;
+  extraEnv?: Record<string, string | undefined>;
+  defaultRequestTimeoutMs?: number;
+}
+
+interface PendingRpc {
+  resolve: (value: unknown) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout> | null;
+  cleanup?: () => void;
+}
+
+/**
+ * Lightweight NDJSON JSON-RPC 2.0 ACP (Agent Client Protocol v1) client.
+ * Manages subprocess stdio, strict host env sanitization, permission sandboxing, and streaming updates.
+ */
+export class AcpClient {
+  private readonly child: ChildProcessWithoutNullStreams;
+  private readonly pending = new Map<string | number, PendingRpc>();
+  private readonly updateListeners = new Set<(event: Record<string, unknown>) => void>();
+  private readonly closeListeners = new Set<(code: number | null) => void>();
+  private readonly activityListeners = new Set<() => void>();
+  private readonly defaultTimeoutMs: number;
+  private stdoutBuf = "";
+  private stderrTail = "";
+  private nextId = 1;
+  private exited = false;
+  private supportsImagePrompt = false;
+
+  constructor(private readonly options: AcpClientOptions) {
+    this.defaultTimeoutMs = options.defaultRequestTimeoutMs ?? 30_000;
+    const env = buildSanitizedAcpEnv(
+      { ...process.env, ...options.extraEnv },
+      options.extraEnv,
+    );
+    this.child = spawn(options.command, options.args, {
+      cwd: options.cwd,
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+
+    this.child.stdout.on("data", (chunk: Buffer) => {
+      this.handleStdoutChunk(chunk.toString("utf8"));
+    });
+    this.child.stderr.on("data", (chunk: Buffer) => {
+      this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-2000);
+    });
+    this.child.stdin.on("error", () => {
+      // Ignore EPIPE when child exits concurrently with a write
+    });
+    this.child.on("error", (err) => {
+      this.exited = true;
+      this.rejectAllPending(
+        new Error(
+          `ACP subprocess error: ${err instanceof Error ? err.message : String(err)}`.trim(),
+        ),
+      );
+      for (const listener of this.closeListeners) {
+        listener(null);
+      }
+    });
+    this.child.on("close", (code) => {
+      this.exited = true;
+      this.rejectAllPending(
+        new Error(
+          `ACP subprocess exited (code ${code ?? "null"}) while awaiting response. ${this.stderrTail}`.trim(),
+        ),
+      );
+      for (const listener of this.closeListeners) {
+        listener(code);
+      }
+    });
+  }
+
+  private rejectAllPending(err: Error): void {
+    for (const [, p] of this.pending.entries()) {
+      p.cleanup?.();
+      if (p.timer) clearTimeout(p.timer);
+      p.reject(err);
+    }
+    this.pending.clear();
+  }
+
+  isAlive(): boolean {
+    return !this.exited && !this.child.killed;
+  }
+
+  onUpdate(listener: (event: Record<string, unknown>) => void): () => void {
+    this.updateListeners.add(listener);
+    return () => this.updateListeners.delete(listener);
+  }
+
+  onClose(listener: (code: number | null) => void): () => void {
+    this.closeListeners.add(listener);
+    return () => this.closeListeners.delete(listener);
+  }
+
+  async initialize(): Promise<AcpInitializeResult> {
+    const raw = (await this.request(
+      "initialize",
+      {
+        protocolVersion: 1,
+        clientCapabilities: {
+          fs: {
+            readTextFile: this.options.sandboxPolicy.allowFileReads,
+            writeTextFile: this.options.sandboxPolicy.allowFileWrites,
+          },
+          terminal: this.options.sandboxPolicy.allowShell,
+        },
+        clientInfo: { name: "gamestudio-acp", version: "3.0.0" },
+      },
+      12_000,
+    )) as Record<string, unknown>;
+
+    const caps = (raw.agentCapabilities ?? {}) as Record<string, unknown>;
+    const mcpCaps = (caps.mcpCapabilities ?? {}) as Record<string, unknown>;
+    const promptCaps = (caps.promptCapabilities ?? {}) as Record<string, unknown>;
+    this.supportsImagePrompt = promptCaps.image === true;
+    return {
+      protocolVersion: Number(raw.protocolVersion ?? 1),
+      supportsHttpMcp: mcpCaps.http === true,
+      supportsLoadSession: caps.loadSession === true,
+      supportsImagePrompt: this.supportsImagePrompt,
+      agentInfo: raw.agentInfo as { name?: string; version?: string } | undefined,
+      raw,
+    };
+  }
+
+  async newSession(params: {
+    cwd: string;
+    mcpServers: Array<Record<string, unknown>>;
+  }): Promise<AcpNewSessionResult> {
+    const raw = (await this.request(
+      "session/new",
+      {
+        cwd: params.cwd,
+        mcpServers: params.mcpServers,
+      },
+      20_000,
+    )) as Record<string, unknown>;
+    return {
+      sessionId: String(raw.sessionId ?? ""),
+      configOptions: Array.isArray(raw.configOptions)
+        ? (raw.configOptions as AcpNewSessionResult["configOptions"])
+        : [],
+      models: raw.models as AcpNewSessionResult["models"],
+      raw,
+    };
+  }
+
+  async loadSession(params: {
+    sessionId: string;
+    cwd: string;
+    mcpServers: Array<Record<string, unknown>>;
+  }): Promise<AcpNewSessionResult> {
+    const raw = (await this.request(
+      "session/load",
+      {
+        sessionId: params.sessionId,
+        cwd: params.cwd,
+        mcpServers: params.mcpServers,
+      },
+      20_000,
+    )) as Record<string, unknown>;
+    return {
+      sessionId: String(raw.sessionId ?? params.sessionId),
+      configOptions: Array.isArray(raw.configOptions)
+        ? (raw.configOptions as AcpNewSessionResult["configOptions"])
+        : [],
+      models: raw.models as AcpNewSessionResult["models"],
+      raw,
+    };
+  }
+
+  async setConfigOption(
+    sessionId: string,
+    configId: string,
+    value: string,
+  ): Promise<void> {
+    await this.request(
+      "session/set_config_option",
+      { sessionId, configId, value },
+      10_000,
+    );
+  }
+
+  async setModel(sessionId: string, modelId: string): Promise<void> {
+    await this.request(
+      "session/set_model",
+      { sessionId, modelId },
+      10_000,
+    );
+  }
+
+  async prompt(
+    sessionId: string,
+    text: string,
+    timeoutOrOptions: number | AcpPromptOptions = 0,
+    images?: PromptImageInput[],
+  ): Promise<{ text: string; stopReason?: string; raw: Record<string, unknown> }> {
+    const promptOpts: AcpPromptOptions =
+      typeof timeoutOrOptions === "number"
+        ? { timeoutMs: timeoutOrOptions, idleTimeoutMs: 0 }
+        : {
+            timeoutMs: timeoutOrOptions.timeoutMs ?? 0,
+            idleTimeoutMs: timeoutOrOptions.idleTimeoutMs ?? 0,
+          };
+    const promptBlocks: Array<Record<string, unknown>> = [{ type: "text", text }];
+    if (this.supportsImagePrompt && images && images.length > 0) {
+      for (const img of images) {
+        if (img.dataBase64 && img.mimeType) {
+          promptBlocks.push({
+            type: "image",
+            data: img.dataBase64,
+            mimeType: img.mimeType,
+          });
+        }
+      }
+    }
+    const chunks: string[] = [];
+    const unsubscribe = this.onUpdate((event) => {
+      if (event.sessionId && event.sessionId !== sessionId) return;
+      const update = (event.update ?? {}) as Record<string, unknown>;
+      const sessionUpdate = String(update.sessionUpdate ?? "");
+      if (
+        (sessionUpdate === "agent_message_chunk" ||
+          sessionUpdate === "agent_thought_chunk") &&
+        update.content &&
+        typeof update.content === "object"
+      ) {
+        const content = update.content as { type?: string; text?: string };
+        if (
+          sessionUpdate === "agent_message_chunk" &&
+          typeof content.text === "string"
+        ) {
+          chunks.push(content.text);
+        }
+      }
+    });
+
+    try {
+      const raw = (await this.request(
+        "session/prompt",
+        {
+          sessionId,
+          prompt: promptBlocks,
+        },
+        promptOpts,
+      )) as Record<string, unknown>;
+      return {
+        text: chunks.join(""),
+        stopReason:
+          typeof raw.stopReason === "string" ? raw.stopReason : undefined,
+        raw,
+      };
+    } finally {
+      unsubscribe();
+    }
+  }
+
+  notify(method: string, params: Record<string, unknown>): void {
+    if (!this.isAlive() || this.child.stdin.destroyed) return;
+    const payload = JSON.stringify({ jsonrpc: "2.0", method, params });
+    this.child.stdin.write(`${payload}\n`);
+  }
+
+  async cancel(sessionId: string): Promise<void> {
+    if (!this.isAlive()) return;
+    // ACP defines session/cancel as a JSON-RPC notification (no id/response expected)
+    this.notify("session/cancel", { sessionId });
+  }
+
+  async close(): Promise<void> {
+    if (!this.exited) {
+      try {
+        this.child.stdin.end();
+      } catch {}
+      this.child.kill("SIGTERM");
+      await new Promise<void>((resolve) => {
+        if (this.exited) return resolve();
+        const t = setTimeout(() => {
+          if (!this.exited) {
+            this.child.kill("SIGKILL");
+          }
+          resolve();
+        }, 1200);
+        t.unref?.();
+        this.child.once("close", () => {
+          clearTimeout(t);
+          resolve();
+        });
+      });
+    }
+  }
+
+  request(
+    method: string,
+    params: Record<string, unknown>,
+    timeoutOrOptions: number | AcpPromptOptions = this.defaultTimeoutMs,
+  ): Promise<unknown> {
+    if (!this.isAlive()) {
+      return Promise.reject(new Error(`ACP process is not running (${method})`));
+    }
+    const timeoutMs =
+      typeof timeoutOrOptions === "number"
+        ? timeoutOrOptions
+        : (timeoutOrOptions.timeoutMs ?? this.defaultTimeoutMs);
+    const idleTimeoutMs =
+      typeof timeoutOrOptions === "number"
+        ? 0
+        : (timeoutOrOptions.idleTimeoutMs ?? 0);
+
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      let idleTimer: ReturnType<typeof setTimeout> | null = null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const onActivity = () => {
+        if (idleTimeoutMs <= 0) return;
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          const cur = this.pending.get(id);
+          if (!cur) return;
+          this.pending.delete(id);
+          cur.cleanup?.();
+          if (cur.timer) clearTimeout(cur.timer);
+          cur.reject(
+            new Error(
+              `ACP request '${method}' idle for ${idleTimeoutMs}ms without any activity`,
+            ),
+          );
+        }, idleTimeoutMs);
+        idleTimer.unref?.();
+      };
+
+      const cleanup = () => {
+        this.activityListeners.delete(onActivity);
+        if (idleTimer) {
+          clearTimeout(idleTimer);
+          idleTimer = null;
+        }
+      };
+
+      timer =
+        timeoutMs > 0
+          ? setTimeout(() => {
+              const cur = this.pending.get(id);
+              if (!cur) return;
+              this.pending.delete(id);
+              cur.cleanup?.();
+              cur.reject(new Error(`ACP request '${method}' timed out after ${timeoutMs}ms`));
+            }, timeoutMs)
+          : null;
+      timer?.unref?.();
+
+      if (idleTimeoutMs > 0) {
+        this.activityListeners.add(onActivity);
+        onActivity();
+      }
+
+      this.pending.set(id, { resolve, reject, timer, cleanup });
+      if (!this.isAlive() || this.child.stdin.destroyed) {
+        this.pending.delete(id);
+        cleanup();
+        if (timer) clearTimeout(timer);
+        reject(new Error(`ACP stdin unavailable (${method})`));
+        return;
+      }
+      const payload = JSON.stringify({ jsonrpc: "2.0", id, method, params });
+      this.child.stdin.write(`${payload}\n`, (writeErr) => {
+        if (writeErr) {
+          const cur = this.pending.get(id);
+          if (cur) {
+            this.pending.delete(id);
+            cur.cleanup?.();
+            if (cur.timer) clearTimeout(cur.timer);
+            cur.reject(writeErr);
+          }
+        }
+      });
+    });
+  }
+
+  private emitActivity(): void {
+    for (const listener of this.activityListeners) {
+      listener();
+    }
+  }
+
+  private handleStdoutChunk(chunk: string): void {
+    this.stdoutBuf += chunk;
+    for (;;) {
+      const idx = this.stdoutBuf.indexOf("\n");
+      if (idx === -1) break;
+      const line = this.stdoutBuf.slice(0, idx).trim();
+      this.stdoutBuf = this.stdoutBuf.slice(idx + 1);
+      if (!line) continue;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      this.dispatchIncomingMessage(msg);
+    }
+  }
+
+  private dispatchIncomingMessage(msg: Record<string, unknown>): void {
+    // Inbound request from Agent to Client (has both method and id)
+    if (typeof msg.method === "string" && msg.id !== undefined) {
+      this.emitActivity();
+      this.handleAgentRequest(msg.id as string | number, msg.method, (msg.params ?? {}) as Record<string, unknown>);
+      return;
+    }
+
+    // Notification from Agent
+    if (typeof msg.method === "string") {
+      if (msg.method === "session/update") {
+        this.emitActivity();
+        const params = (msg.params ?? {}) as Record<string, unknown>;
+        for (const listener of this.updateListeners) {
+          listener(params);
+        }
+      }
+      return;
+    }
+
+    // Response to our outbound request
+    if (msg.id !== undefined) {
+      const idKey = msg.id as string | number;
+      const pending = this.pending.get(idKey);
+      if (!pending) return;
+      this.pending.delete(idKey);
+      pending.cleanup?.();
+      if (pending.timer) clearTimeout(pending.timer);
+
+      if (msg.error && typeof msg.error === "object") {
+        const errObj = msg.error as { code?: number; message?: string };
+        pending.reject(
+          new Error(
+            `ACP error (${errObj.code ?? "unknown"}): ${errObj.message ?? JSON.stringify(msg.error)}`,
+          ),
+        );
+      } else {
+        pending.resolve(msg.result);
+      }
+    }
+  }
+
+  private handleAgentRequest(
+    id: string | number,
+    method: string,
+    params: Record<string, unknown>,
+  ): void {
+    if (method === "session/request_permission") {
+      const decision = evaluatePermissionRequest(this.options.sandboxPolicy, params);
+      const result =
+        decision.allowed && decision.optionId
+          ? { outcome: { outcome: "selected", optionId: decision.optionId } }
+          : decision.optionId
+            ? { outcome: { outcome: "selected", optionId: decision.optionId } }
+            : { outcome: { outcome: "cancelled" } };
+      if (this.isAlive() && !this.child.stdin.destroyed) {
+        this.child.stdin.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`,
+        );
+      }
+      return;
+    }
+
+    // Fallback for client capability methods not enabled by sandbox
+    if (this.isAlive() && !this.child.stdin.destroyed) {
+      this.child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32601, message: `Method '${method}' disabled by sandbox` },
+        })}\n`,
+      );
+    }
+  }
+}

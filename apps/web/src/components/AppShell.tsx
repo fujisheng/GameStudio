@@ -1,41 +1,505 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { StudioIcon } from "./icons";
+import { PanelResizeHandle } from "./ui/PanelResizeHandle";
+import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import {
-  BookOpen,
-  Cpu,
-  FolderKanban,
-  Inbox,
-  Kanban,
-  LogOut,
-  MessageSquare,
-  RefreshCw,
-  ShieldCheck,
-  Users,
-} from "lucide-react";
-import { useStudio, type StudioTab } from "../lib/store";
+  resolveConnectionRuntimeSignal,
+  resolveProjectDispatchSignal,
+} from "../lib/status-signals";
+import { api, type HealthzStatus } from "../lib/api";
+import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
+import {
+  formatMobileConnectionLabel,
+  resolveMobileBackAction,
+} from "../lib/mobile-navigation";
+import {
+  isNativeAppRuntime,
+  isTauriRuntime,
+  subscribeCapacitorBackButton,
+  subscribeMobileKeyboard,
+} from "../lib/runtime";
+import {
+  DEFAULT_LEFT_SIDEBAR_WIDTH,
+  MIN_LEFT_SIDEBAR_WIDTH,
+  useStudio,
+  type ProjectViewMode,
+  type StudioTab,
+} from "../lib/store";
+import {
+  evaluateFrontendFreshness,
+  getClientWebBuildId,
+  purgeCachesAndReloadLatestWeb,
+} from "../lib/web-build";
+import { AccountSecurityModal } from "./AccountSecurityModal";
 import { BoardView } from "./BoardView";
+import { CapabilitiesView } from "./CapabilitiesView";
 import { ChatsView } from "./ChatsView";
+import { CreateProjectModal } from "./CreateProjectModal";
+import { DashboardView } from "./DashboardView";
+import { DiscussionsView } from "./DiscussionsView";
+import { ExecutionInspectorDrawer } from "./ExecutionInspectorDrawer";
+import { GameCreatorStudioView } from "./GameCreatorStudioView";
 import { InboxView } from "./InboxView";
+import { LanPairingApprovalToast } from "./LanPairingApprovalToast";
+import { MobileAppHeader } from "./MobileAppHeader";
+import { MobileGlobalHomeView } from "./MobileGlobalHomeView";
+import { MobileNavDrawer } from "./MobileNavDrawer";
+import { NativeUpdateToast } from "./NativeUpdateToast";
 import { NodesAndGovernanceView } from "./NodesAndGovernanceView";
+import { ProjectDispatcherChatView } from "./ProjectDispatcherChatView";
+import { QuickTriageView } from "./QuickTriageView";
+import { StudioGlobalBoardView } from "./StudioGlobalBoardView";
+import { StudioGlobalDispatcherChatView } from "./StudioGlobalDispatcherChatView";
+import { StudioSettingsView } from "./StudioSettingsView";
+import { SubscriptionQuotaEntry } from "./SubscriptionQuotaEntry";
 import { TaskInspectorDrawer } from "./TaskInspectorDrawer";
+import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
+import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
+import { UsersRbacView } from "./UsersRbacView";
+import { LaunchWorkflowModal, WorkflowsView } from "./WorkflowsView";
+
+const TAB_TITLES: Readonly<Record<StudioTab, string>> = {
+  chat: "项目总控对话",
+  global_home: "全局中心",
+  global_board: "项目总览",
+  global_chat: "通用调度",
+  triage: "待我拍板",
+  settings: "设置",
+  dashboard: "游戏大厅",
+  studio: "创作工作台",
+  inbox: "待我拍板",
+  discussions: "方案讨论室",
+  board: "研发看板 & DAG",
+  chats: "AI 执行会话",
+  capabilities: "通用能力库",
+  workflows: "工作流编排",
+  users: "账号与权限中心",
+  nodes: "本机算力与治理",
+};
+
+const PROJECT_SUBVIEW_LABELS: Readonly<Record<ProjectViewMode, string>> = {
+  chat: "总控对话",
+  board: "任务看板",
+  reports: "任务报告",
+  knowledge: "Wiki",
+  skills: "项目能力",
+  preview: "预览",
+};
 
 export function AppShell() {
   const {
     user,
+    can,
     wsStatus,
+    connectionChannel,
+    proMode,
     activeTab,
     setActiveTab,
+    settingsSection,
     governanceSection,
     navigateGovernance,
     selectedProjectId,
     setSelectedProjectId,
     projects,
+    dagByProject,
+    runners,
     inbox,
     chats,
+    discussions,
+    skills,
+    runtimeStatus,
+    subscriptionUsage,
+    subscriptionUsageLoading,
+    subscriptionUsageError,
+    refreshSubscriptionUsage,
+    openSettings,
+    navigationBackTarget,
+    goBackNavigation,
+    dispatchOverview,
+    globalBoardVersion,
+    bumpGlobalDispatchVersion,
+    markDecisionResolved,
+    projectViewMode,
+    setProjectViewMode,
+    focusedWorkerSessionJobId,
+    workerSessionReturnView,
+    activeWorkerSessionHeader,
+    openWorkerLiveSession,
+    closeWorkerLiveSession,
+    knowledgeCountByProject,
+    bumpProjectDispatchVersion,
+    isProjectSubviewUnread,
+    markProjectSubviewSeen,
+    isProjectOutcomeUnread,
+    isGlobalOutcomeUnread,
+    markProjectOutcomeSeen,
+    executionDrawerOpen,
+    openExecutionDrawer,
+    toggleExecutionDrawer,
+    closeExecutionDrawer,
+    activeInspectorTaskId,
+    setActiveInspectorTaskId,
+    createProjectModalOpen,
+    setCreateProjectModalOpen,
+    accountModalOpen,
+    setAccountModalOpen,
     loadingData,
+    syncStatus,
+    syncError,
+    retrySyncNow,
     refreshAll,
+    refreshRuntimeAndDispatch,
+    openCreateProjectModal,
+    openProjectChat,
+    openProjectView,
+    openGameStudio,
     logout,
+    leftSidebarCollapsed,
+    setLeftSidebarCollapsed,
+    effectiveLeftSidebarWidth,
+    leftSidebarMaxAllowed,
+    setLeftSidebarWidth,
+    resetLeftSidebarWidth,
   } = useStudio();
 
+  const [workshopOpen, setWorkshopOpen] = useState(false);
+  const [refreshingRuntime, setRefreshingRuntime] = useState(false);
+  const [isLeftResizing, setIsLeftResizing] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [quotaPopoverOpen, setQuotaPopoverOpen] = useState(false);
+  const [mobileQuotaPopoverOpen, setMobileQuotaPopoverOpen] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [mobileDrawerAccountMenuOpen, setMobileDrawerAccountMenuOpen] = useState(false);
+  const [mobileDrawerQuotaPopoverOpen, setMobileDrawerQuotaPopoverOpen] = useState(false);
+  const [mobileTopAccountMenuOpen, setMobileTopAccountMenuOpen] = useState(false);
+  const mobileEdgeTouchRef = useRef<{ x: number; y: number } | null>(null);
+  const [healthz, setHealthz] = useState<HealthzStatus | null>(null);
+  const [dismissedUpdateBuildId, setDismissedUpdateBuildId] = useState<string | null>(null);
+  const [dismissedDefaultPwdNotice, setDismissedDefaultPwdNotice] = useState(false);
+  const [reloadingLatestWeb, setReloadingLatestWeb] = useState(false);
+  const [projectSearchQuery, setProjectSearchQuery] = useState("");
+  const [showArchivedProjects, setShowArchivedProjects] = useState(false);
+  const [pinnedProjectIds, setPinnedProjectIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem("gamestudio_pinned_projects");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const [archivedProjectIds, setArchivedProjectIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem("gamestudio_archived_projects");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const [expandedProjects, setExpandedProjects] = useState<
+    Record<string, boolean>
+  >({});
+
+  const togglePinProject = (pid: string) => {
+    setPinnedProjectIds((prev) => {
+      const next = prev.includes(pid)
+        ? prev.filter((id) => id !== pid)
+        : [pid, ...prev];
+      try {
+        window.localStorage.setItem("gamestudio_pinned_projects", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const toggleArchiveProject = (pid: string) => {
+    setArchivedProjectIds((prev) => {
+      const next = prev.includes(pid)
+        ? prev.filter((id) => id !== pid)
+        : [...prev, pid];
+      try {
+        window.localStorage.setItem("gamestudio_archived_projects", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
+  const hasEverConnectedWsRef = useRef(false);
+  if (wsStatus === "connected") {
+    hasEverConnectedWsRef.current = true;
+  }
+  const showConnectionSyncBanner =
+    syncStatus === "error" ||
+    (hasEverConnectedWsRef.current && wsStatus !== "connected");
+  const isDesktop = isTauriRuntime();
+  const isNativeApp = isNativeAppRuntime();
+  const frontendFreshness = evaluateFrontendFreshness({
+    clientBuildId: getClientWebBuildId(),
+    healthz,
+  });
+  const hasRuntimeDrift = frontendFreshness.hasAnyDrift;
+  // 仅浏览器 / PWA 走页面刷新提示；桌面端与手机端由 NativeUpdateToast 走真自更新闭环，杜绝原生壳空转刷新
+  const showFrontendUpdateToast = Boolean(
+    !isNativeApp &&
+      frontendFreshness.clientBundleStale &&
+      frontendFreshness.latestWebBuildId &&
+      dismissedUpdateBuildId !== frontendFreshness.latestWebBuildId,
+  );
+  const handleReloadLatestWeb = () => {
+    setReloadingLatestWeb(true);
+    void purgeCachesAndReloadLatestWeb().finally(() => {
+      setReloadingLatestWeb(false);
+    });
+  };
+  const accountMenuPresence = useAnimatedPresence(
+    accountMenuOpen && !leftSidebarCollapsed,
+    MOTION_DURATIONS.fast,
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    let lastCheckedAt = 0;
+    const refreshHealthz = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastCheckedAt < 5_000) {
+        return;
+      }
+      lastCheckedAt = now;
+      void api
+        .getHealthz()
+        .then((res) => {
+          if (!cancelled) {
+            setHealthz(res);
+          }
+        })
+        .catch(() => undefined);
+    };
+    refreshHealthz(true);
+    const timer = window.setInterval(() => refreshHealthz(true), 60_000);
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        refreshHealthz(false);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    window.addEventListener("focus", onVisibilityOrFocus);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!accountMenuOpen) {
+      return;
+    }
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        accountMenuRef.current &&
+        !accountMenuRef.current.contains(event.target as Node)
+      ) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setAccountMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [accountMenuOpen]);
+
+  const effectiveProject =
+    selectedProjectId !== "all"
+      ? projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null
+      : projects[0] ?? null;
+  const effectiveProjectId = effectiveProject?.id ?? null;
+
+  const prevAccordionProjectIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!effectiveProjectId) {
+      return;
+    }
+    const switched =
+      prevAccordionProjectIdRef.current !== null &&
+      prevAccordionProjectIdRef.current !== effectiveProjectId;
+    prevAccordionProjectIdRef.current = effectiveProjectId;
+    setExpandedProjects((prev) => {
+      if (switched) {
+        return { [effectiveProjectId]: true };
+      }
+      return prev[effectiveProjectId] ? prev : { ...prev, [effectiveProjectId]: true };
+    });
+  }, [effectiveProjectId]);
+
+  useEffect(() => {
+    return subscribeMobileKeyboard(() => undefined);
+  }, []);
+
+  const backStateRef = useRef({
+    mobileQuotaPopoverOpen,
+    mobileTopAccountMenuOpen,
+    mobileDrawerAccountMenuOpen,
+    mobileDrawerOpen,
+    quotaPopoverOpen,
+    accountMenuOpen,
+    executionDrawerOpen,
+    activeInspectorTaskId,
+    createProjectModalOpen,
+    accountModalOpen,
+    activeTab,
+    projectViewMode,
+  });
+  backStateRef.current = {
+    mobileQuotaPopoverOpen,
+    mobileTopAccountMenuOpen,
+    mobileDrawerAccountMenuOpen,
+    mobileDrawerOpen,
+    quotaPopoverOpen,
+    accountMenuOpen,
+    executionDrawerOpen,
+    activeInspectorTaskId,
+    createProjectModalOpen,
+    accountModalOpen,
+    activeTab,
+    projectViewMode,
+  };
+
+  useEffect(() => {
+    return subscribeCapacitorBackButton(() => {
+      const action = resolveMobileBackAction(backStateRef.current);
+      switch (action) {
+        case "close_mobile_quota_popover":
+          setMobileQuotaPopoverOpen(false);
+          break;
+        case "close_mobile_top_account_menu":
+          setMobileTopAccountMenuOpen(false);
+          break;
+        case "close_mobile_drawer_account_menu":
+          setMobileDrawerAccountMenuOpen(false);
+          break;
+        case "close_mobile_drawer":
+          setMobileDrawerAccountMenuOpen(false);
+          setMobileDrawerOpen(false);
+          break;
+        case "close_quota_popover":
+          setQuotaPopoverOpen(false);
+          break;
+        case "close_account_menu":
+          setAccountMenuOpen(false);
+          break;
+        case "close_execution_drawer":
+          closeExecutionDrawer();
+          break;
+        case "close_task_inspector":
+          setActiveInspectorTaskId(null);
+          break;
+        case "close_create_project_modal":
+          setCreateProjectModalOpen(false);
+          break;
+        case "close_account_modal":
+          setAccountModalOpen(false);
+          break;
+        case "return_chat_view":
+          setProjectViewMode("chat");
+          break;
+        case "return_global_home":
+          setActiveTab("global_home");
+          break;
+        case "none":
+          break;
+      }
+    });
+  }, [
+    closeExecutionDrawer,
+    setAccountModalOpen,
+    setActiveInspectorTaskId,
+    setActiveTab,
+    setCreateProjectModalOpen,
+    setProjectViewMode,
+  ]);
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key === "."
+      ) {
+        const cur = backStateRef.current;
+        const inGlobalNav =
+          cur.activeTab === "global_board" || cur.activeTab === "global_chat";
+        if (
+          inGlobalNav ||
+          (effectiveProjectId &&
+            (cur.activeTab === "chat" || cur.executionDrawerOpen))
+        ) {
+          event.preventDefault();
+          toggleExecutionDrawer(
+            undefined,
+            inGlobalNav ? "global_queue" : "project",
+          );
+        }
+      } else if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        event.key.toLowerCase() === "b"
+      ) {
+        event.preventDefault();
+        setLeftSidebarCollapsed((prev) => {
+          const next = !prev;
+          if (next) {
+            setAccountMenuOpen(false);
+            setQuotaPopoverOpen(false);
+          }
+          return next;
+        });
+      } else if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing
+      ) {
+        const cur = backStateRef.current;
+        if (
+          cur.executionDrawerOpen &&
+          !cur.mobileDrawerOpen &&
+          !cur.mobileTopAccountMenuOpen &&
+          !cur.mobileDrawerAccountMenuOpen &&
+          !cur.accountMenuOpen &&
+          !cur.quotaPopoverOpen &&
+          !cur.mobileQuotaPopoverOpen &&
+          !cur.createProjectModalOpen &&
+          !cur.accountModalOpen
+        ) {
+          event.preventDefault();
+          closeExecutionDrawer();
+        }
+      }
+    };
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, [closeExecutionDrawer, effectiveProjectId, toggleExecutionDrawer]);
+
   const inboxCount = inbox.blockers.length + inbox.gates.length;
+  const triageCount =
+    dispatchOverview.pendingDecisions.length +
+    (dispatchOverview.pendingEvolutionCount ?? 0) +
+    inboxCount;
+  const openDiscCount = discussions.filter((d) => d.status === "open").length;
   const activeChatsCount = chats.filter(
     (c) =>
       c.latestRun &&
@@ -46,345 +510,1987 @@ export function AppShell() {
   ).length;
   const chatBadgeCount =
     activeChatsCount > 0 ? activeChatsCount : chats.length;
+  const onlineRunnersCount = runners.filter(
+    (r) => r.status === "online",
+  ).length;
+  const studioSkillsCount = skills.filter((sk) => sk.scope === "studio").length;
 
-  const wsBadge =
-    wsStatus === "connected"
-      ? { label: "实时已连接", dotClass: "bg-emerald-400" }
-      : wsStatus === "connecting"
-        ? { label: "连接中", dotClass: "bg-amber-400 animate-pulse" }
-        : { label: "离线重连", dotClass: "bg-rose-400" };
+  const runtimeStatusSignal = runtimeStatus?.reachable
+    ? resolveConnectionRuntimeSignal({
+        kind: "acp",
+        state: "ready",
+        label: "ACP 已就绪",
+      })
+    : wsStatus === "connecting"
+      ? resolveConnectionRuntimeSignal({
+          kind: "ws",
+          state: "connecting",
+          label: "连接中…",
+        })
+      : runtimeStatus?.error
+        ? resolveConnectionRuntimeSignal({
+            kind: "acp",
+            state: "degraded",
+            label: "ACP 异常",
+          })
+        : onlineRunnersCount > 0
+          ? resolveConnectionRuntimeSignal({
+              kind: "acp",
+              state: "ready",
+              label: "本机已就绪",
+            })
+            : resolveConnectionRuntimeSignal({
+                kind: "acp",
+                state: "checking",
+                label: "ACP 检测中",
+              });
+
+  const overviewByProjectId = new Map(
+    dispatchOverview.projects.map((item) => [item.projectId, item]),
+  );
+
+  const duplicateProjectNames = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of projects) {
+      const key = p.name.trim().toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const dups = new Set<string>();
+    for (const [key, count] of counts.entries()) {
+      if (count > 1) dups.add(key);
+    }
+    return dups;
+  }, [projects]);
+
+  const { visibleSidebarProjects, archivedSidebarProjects } = useMemo(() => {
+    const q = projectSearchQuery.trim().toLowerCase();
+    const pinnedSet = new Set(pinnedProjectIds);
+    const archivedSet = new Set(archivedProjectIds);
+    const matchesQuery = (p: (typeof projects)[number]) => {
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.slug.toLowerCase().includes(q) ||
+        p.engineType.toLowerCase().includes(q)
+      );
+    };
+    const activeList = projects
+      .filter((p) => !archivedSet.has(p.id) || p.id === effectiveProjectId)
+      .filter(matchesQuery)
+      .sort((a, b) => {
+        const aPin = pinnedSet.has(a.id) ? 1 : 0;
+        const bPin = pinnedSet.has(b.id) ? 1 : 0;
+        if (bPin !== aPin) return bPin - aPin;
+        return 0;
+      });
+    const archivedList = projects
+      .filter((p) => archivedSet.has(p.id) && p.id !== effectiveProjectId)
+      .filter(matchesQuery);
+    return {
+      visibleSidebarProjects: activeList,
+      archivedSidebarProjects: archivedList,
+    };
+  }, [
+    projects,
+    projectSearchQuery,
+    pinnedProjectIds,
+    archivedProjectIds,
+    effectiveProjectId,
+  ]);
+
+  const activeOverview = effectiveProject
+    ? overviewByProjectId.get(effectiveProject.id)
+    : undefined;
+  const activeProjectDags = effectiveProject
+    ? dagByProject[effectiveProject.id]?.tasks ?? []
+    : [];
+  const topbarTotalTasks =
+    (activeOverview?.totalJobsCount ?? 0) + activeProjectDags.length;
+  const topbarDoneTasks =
+    (activeOverview?.doneJobsCount ?? 0) +
+    activeProjectDags.filter(
+      (t) => t.status === "done" || t.status === "cancelled",
+    ).length;
+  const topbarActiveCount =
+    (activeOverview?.activeWorkersCount ?? 0) +
+    activeProjectDags.filter(
+      (t) => t.status === "in_progress" || t.status === "queued",
+    ).length;
+  const topbarRunningCount =
+    (activeOverview?.runningCount ?? activeOverview?.activeWorkersCount ?? 0) +
+    activeProjectDags.filter((t) => t.status === "in_progress").length;
+  const topbarActiveSignal = effectiveProject
+    ? resolveProjectDispatchSignal({
+        threadStatus: activeOverview?.status,
+        projectStatus: effectiveProject.status,
+        pendingDecisionCount: activeOverview?.pendingDecisionCount,
+      })
+    : null;
+  const showTopbarActiveStatus = Boolean(
+    topbarActiveSignal &&
+      (topbarActiveSignal.kind === "in_progress" ||
+        topbarActiveSignal.kind === "attention" ||
+        topbarActiveSignal.kind === "blocked_error"),
+  );
+  const inWorkerLiveSession = Boolean(
+    activeTab === "chat" && effectiveProject && focusedWorkerSessionJobId,
+  );
+
+  const handleRefreshRuntime = async () => {
+    if (refreshingRuntime) {
+      return;
+    }
+    setRefreshingRuntime(true);
+    try {
+      await refreshRuntimeAndDispatch();
+      await refreshAll();
+      if (effectiveProject?.id) {
+        bumpProjectDispatchVersion(effectiveProject.id);
+      }
+    } catch {
+      // 报错可在设置页或弹窗查看
+    } finally {
+      setRefreshingRuntime(false);
+    }
+  };
 
   const renderMainView = () => {
     switch (activeTab) {
+      case "chat":
+        return <ProjectDispatcherChatView />;
+      case "global_home":
+        return (
+          <MobileGlobalHomeView
+            projects={projects}
+            dispatchOverview={dispatchOverview}
+            inbox={inbox}
+            studioSkillsCount={studioSkillsCount}
+            globalBoardVersion={globalBoardVersion}
+            globalThreadBusy={globalThreadBusy}
+            onOpenDrawer={() => {
+              setMobileQuotaPopoverOpen(false);
+              setMobileTopAccountMenuOpen(false);
+              setMobileDrawerOpen(true);
+            }}
+            onSetActiveTab={setActiveTab}
+            onOpenSettings={openSettings}
+            onOpenProjectView={openProjectView}
+            onInspectTask={(task) => {
+              markProjectOutcomeSeen?.(task.projectId);
+              openExecutionDrawer(
+                task.hasReport && task.status === "done" ? "report" : "workers",
+                task.id,
+                null,
+                task.projectId,
+                "project",
+              );
+            }}
+            onBumpGlobalDispatchVersion={bumpGlobalDispatchVersion}
+            onMarkDecisionResolved={markDecisionResolved}
+            onRefreshRuntimeAndDispatch={refreshRuntimeAndDispatch}
+          />
+        );
+      case "global_board":
+        return <StudioGlobalBoardView />;
+      case "global_chat":
+        return <StudioGlobalDispatcherChatView />;
+      case "triage":
+        return <QuickTriageView />;
+      case "settings":
+        return <StudioSettingsView />;
+      case "dashboard":
+        return <DashboardView />;
+      case "studio":
+        return <GameCreatorStudioView />;
       case "inbox":
         return <InboxView />;
+      case "discussions":
+        return <DiscussionsView />;
       case "board":
         return <BoardView />;
       case "chats":
         return <ChatsView />;
+      case "capabilities":
+        return <CapabilitiesView />;
+      case "workflows":
+        return <WorkflowsView />;
+      case "users":
+        return can("user_manage") ? (
+          <UsersRbacView />
+        ) : (
+          <ProjectDispatcherChatView />
+        );
       case "nodes":
         return <NodesAndGovernanceView />;
     }
   };
 
-  const tabItems: ReadonlyArray<{
-    id: StudioTab;
-    label: string;
-    badge?: number;
-    icon: typeof Inbox;
-  }> = [
-    { id: "inbox", label: "收件箱", badge: inboxCount, icon: Inbox },
-    { id: "board", label: "看板", icon: Kanban },
-    { id: "chats", label: "对话", badge: chatBadgeCount, icon: MessageSquare },
-    { id: "nodes", label: "节点", icon: Cpu },
-  ];
+  const showAdvancedMenu = proMode || workshopOpen;
+  const inGlobalView =
+    activeTab === "global_board" || activeTab === "global_chat";
+  const inStudioGlobalScope = inGlobalView || activeTab === "capabilities";
+  const globalActiveAndAttentionCount = useMemo(
+    () =>
+      dispatchOverview.projects.reduce(
+        (acc, p) => acc + p.activeWorkersCount + p.pendingDecisionCount,
+        0,
+      ),
+    [dispatchOverview.projects],
+  );
+  const globalChatSignal = resolveProjectDispatchSignal({
+    threadStatus: dispatchOverview.globalThread?.status,
+    pendingDecisionCount: dispatchOverview.globalThread?.pendingDecisionCount,
+    hasUnreadCompletion: isGlobalOutcomeUnread,
+  });
+  const globalThreadBusy =
+    globalChatSignal.kind === "in_progress" ||
+    globalChatSignal.kind === "attention" ||
+    globalChatSignal.kind === "blocked_error";
+  const mobileConnectionLabel = formatMobileConnectionLabel(
+    connectionChannel,
+    wsStatus,
+  );
+  const mobileGlobalRunningCount = useMemo(
+    () =>
+      dispatchOverview.projects.reduce(
+        (acc, p) => acc + (p.runningCount ?? p.activeWorkersCount ?? 0),
+        0,
+      ),
+    [dispatchOverview.projects],
+  );
+  const displayInitial = (user?.displayName || user?.username || "创")
+    .slice(0, 1)
+    .toUpperCase();
+  const roleLabel =
+    user?.role === "admin"
+      ? "管理员"
+      : user?.role === "producer"
+        ? "制作人"
+        : "协作者";
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col lg:flex-row">
-      {/* Desktop 240px Left Sidebar */}
+    <div
+      data-testid="app-shell-root"
+      onTouchStart={(e) => {
+        if (typeof window !== "undefined" && window.innerWidth >= 1024) return;
+        const t = e.touches[0];
+        if (t) {
+          mobileEdgeTouchRef.current = { x: t.clientX, y: t.clientY };
+        }
+      }}
+      onTouchEnd={(e) => {
+        const start = mobileEdgeTouchRef.current;
+        mobileEdgeTouchRef.current = null;
+        if (
+          !start ||
+          (typeof window !== "undefined" && window.innerWidth >= 1024)
+        ) {
+          return;
+        }
+        const t = e.changedTouches[0];
+        if (!t) return;
+        const dx = t.clientX - start.x;
+        const dy = Math.abs(t.clientY - start.y);
+        if (!mobileDrawerOpen && start.x <= 36 && dx > 52 && dy < 48) {
+          setMobileQuotaPopoverOpen(false);
+          setMobileTopAccountMenuOpen(false);
+          setMobileDrawerOpen(true);
+        }
+      }}
+      className="gs-page h-dvh w-full overflow-hidden flex flex-col lg:flex-row"
+    >
+      {/* 左侧栏：按项目组织的可折叠导航树（总控对话 / 任务看板 / 项目知识库） */}
       <aside
+        data-testid="desktop-sidebar"
+        data-collapsed={leftSidebarCollapsed ? "true" : "false"}
+        data-resizing={isLeftResizing ? "true" : "false"}
         aria-label="桌面端侧边栏"
-        className="hidden lg:flex lg:w-[240px] lg:shrink-0 lg:flex-col lg:border-r lg:border-slate-800 lg:bg-slate-900/90"
+        style={
+          {
+            "--gs-left-sidebar-w": `${effectiveLeftSidebarWidth}px`,
+          } as CSSProperties
+        }
+        className={`gs-sidebar gs-chrome gs-desktop-sidebar relative lg:z-10 hidden lg:flex lg:shrink-0 lg:flex-col ${
+          leftSidebarCollapsed
+            ? "lg:w-0 border-r-0 overflow-hidden"
+            : "lg:w-[var(--gs-left-sidebar-w)] border-r"
+        }`}
       >
-        <div className="flex items-center gap-2.5 border-b border-slate-800 px-4 py-3.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300">
-            <ShieldCheck className="h-4 w-4" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-sm font-bold tracking-tight text-slate-100">
+        <div className="flex h-full w-full flex-col overflow-hidden">
+          <div
+            className="gs-desktop-sidebar-inner gs-sidebar-shell flex h-full w-[var(--gs-left-sidebar-w)] min-w-0 shrink-0 flex-col overflow-hidden"
+            aria-hidden={leftSidebarCollapsed}
+          >
+        <div
+          data-tauri-drag-region
+          className={`flex h-11 shrink-0 items-center justify-between gap-2 min-w-0 overflow-hidden ${
+            isDesktop ? "pl-[78px]" : "pl-3.5"
+          } pr-3`}
+        >
+          <div data-tauri-drag-region className="flex items-center gap-2 min-w-0 shrink-0">
+            <span
+              data-tauri-drag-region
+              className="gs-brand-mark h-6 w-6 shrink-0"
+              aria-hidden="true"
+            >
+              <StudioIcon name="brand-mark" size="md" weight="fill" />
+            </span>
+            <span
+              data-tauri-drag-region
+              className="text-[13.5px] font-semibold tracking-[-0.02em] whitespace-nowrap shrink-0 text-[var(--gs-text)]"
+            >
               GameStudio
-            </div>
-            <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-              <span className={`h-1.5 w-1.5 rounded-full ${wsBadge.dotClass}`} />
-              <span>{wsBadge.label}</span>
-            </div>
+            </span>
           </div>
-        </div>
-
-        <nav className="flex-1 overflow-y-auto p-3 space-y-5 text-xs">
-          <div className="space-y-1">
-            <button
-              type="button"
-              onClick={() => setActiveTab("inbox")}
-              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 font-medium transition ${
-                activeTab === "inbox"
-                  ? "bg-cyan-500/15 text-cyan-200 border border-cyan-500/30"
-                  : "text-slate-300 hover:bg-slate-800/70"
-              }`}
-            >
-              <span className="inline-flex items-center gap-2">
-                <Inbox className="h-4 w-4" />
-                <span>全局收件箱</span>
-              </span>
-              {inboxCount > 0 && (
-                <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300 tabular-nums">
-                  {inboxCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedProjectId("all");
-                setActiveTab("board");
-              }}
-              className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 font-medium transition ${
-                activeTab === "board" && selectedProjectId === "all"
-                  ? "bg-cyan-500/15 text-cyan-200 border border-cyan-500/30"
-                  : "text-slate-300 hover:bg-slate-800/70"
-              }`}
-            >
-              <FolderKanban className="h-4 w-4" />
-              <span>所有项目概览</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab("chats")}
-              className={`flex w-full items-center justify-between rounded-xl px-3 py-2 font-medium transition ${
-                activeTab === "chats"
-                  ? "bg-cyan-500/15 text-cyan-200 border border-cyan-500/30"
-                  : "text-slate-300 hover:bg-slate-800/70"
-              }`}
-            >
-              <span className="inline-flex items-center gap-2">
-                <MessageSquare className="h-4 w-4" />
-                <span>实时对话</span>
-              </span>
-              {chatBadgeCount > 0 && (
-                <span className="rounded-full bg-cyan-500/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-300 tabular-nums">
-                  {chatBadgeCount}
-                </span>
-              )}
-            </button>
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-              项目列表
-            </div>
-            <button
-              type="button"
-              onClick={() => setSelectedProjectId("all")}
-              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 transition ${
-                selectedProjectId === "all"
-                  ? "bg-slate-800 text-slate-100 font-medium"
-                  : "text-slate-400 hover:bg-slate-800/50 hover:text-slate-200"
-              }`}
-            >
-              <span>全部项目</span>
-              <span className="text-[10px] text-slate-500 tabular-nums">
-                {projects.length}
-              </span>
-            </button>
-
-            {projects.map((p) => {
-              const selected = selectedProjectId === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  data-testid={`sidebar-project-${p.slug}`}
-                  onClick={() => {
-                    setSelectedProjectId(p.id);
-                    setActiveTab("board");
-                  }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition ${
-                    selected
-                      ? "bg-slate-800 text-cyan-200 font-medium"
-                      : "text-slate-300 hover:bg-slate-800/50"
-                  }`}
-                >
-                  <span className="flex items-center gap-1.5 truncate">
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                        p.status === "paused"
-                          ? "bg-slate-500"
-                          : "bg-emerald-400"
-                      }`}
-                    />
-                    <span className="truncate">{p.name}</span>
-                  </span>
-                  <span className="flex items-center gap-1 shrink-0 text-[10px] tabular-nums">
-                    <span className="rounded bg-slate-950 px-1 py-0.5 text-slate-400">
-                      [P{p.priority}]
-                    </span>
-                    {p.status === "paused" && (
-                      <span className="rounded bg-amber-500/20 px-1 py-0.5 text-amber-300">
-                        [暂停]
-                      </span>
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="space-y-1">
-            <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-              全局治理
-            </div>
-            <button
-              type="button"
-              onClick={() => navigateGovernance("skills")}
-              className={`flex w-full items-center gap-2 rounded-xl px-3 py-1.5 transition ${
-                activeTab === "nodes" && governanceSection === "skills"
-                  ? "bg-cyan-500/15 text-cyan-200"
-                  : "text-slate-300 hover:bg-slate-800/60"
-              }`}
-            >
-              <BookOpen className="h-3.5 w-3.5" />
-              <span>Skill 共享仓库</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateGovernance("roles")}
-              className={`flex w-full items-center gap-2 rounded-xl px-3 py-1.5 transition ${
-                activeTab === "nodes" && governanceSection === "roles"
-                  ? "bg-cyan-500/15 text-cyan-200"
-                  : "text-slate-300 hover:bg-slate-800/60"
-              }`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              <span>角色与成员编制</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateGovernance("runners")}
-              className={`flex w-full items-center gap-2 rounded-xl px-3 py-1.5 transition ${
-                activeTab === "nodes" && governanceSection === "runners"
-                  ? "bg-cyan-500/15 text-cyan-200"
-                  : "text-slate-300 hover:bg-slate-800/60"
-              }`}
-            >
-              <Cpu className="h-3.5 w-3.5" />
-              <span>Runner 与锁监控</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateGovernance("projects")}
-              className={`flex w-full items-center gap-2 rounded-xl px-3 py-1.5 transition ${
-                activeTab === "nodes" && governanceSection === "projects"
-                  ? "bg-cyan-500/15 text-cyan-200"
-                  : "text-slate-300 hover:bg-slate-800/60"
-              }`}
-            >
-              <FolderKanban className="h-3.5 w-3.5" />
-              <span>项目与绑定管理</span>
-            </button>
-          </div>
-        </nav>
-
-        <div className="border-t border-slate-800 p-3 flex items-center justify-between text-xs">
-          <span className="truncate text-slate-400">
-            {user?.displayName ?? "制作人"}
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              aria-label="刷新数据"
-              onClick={() => void refreshAll()}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${loadingData ? "animate-spin" : ""}`}
-              />
-            </button>
-            <button
-              type="button"
-              aria-label="退出登录"
-              onClick={() => void logout()}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      {/* Mobile Sticky Top Header */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-2.5 backdrop-blur lg:hidden">
-        <div className="flex items-center gap-2 min-w-0">
-          <ShieldCheck className="h-5 w-5 text-cyan-400 shrink-0" />
-          <span className="text-sm font-bold text-slate-100 truncate">
-            GameStudio
-          </span>
-          <span
-            title={wsBadge.label}
-            className={`h-2 w-2 rounded-full shrink-0 ${wsBadge.dotClass}`}
-          />
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <select
-            aria-label="全局项目筛选"
-            value={selectedProjectId}
-            onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="max-w-[140px] rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-100 focus:border-cyan-500 focus:outline-none"
+          <div
+            data-tauri-drag-region
+            title={runtimeStatusSignal.label}
+            className="gs-sidebar-runtime-pill flex items-center gap-1.5 rounded-full bg-[var(--gs-surface-subtle)]/80 px-2 py-0.5 text-[10.5px] gs-text-muted shrink min-w-0 max-w-[104px]"
           >
-            <option value="all">全部项目 ▾</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            aria-label="移动端刷新"
-            onClick={() => void refreshAll()}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800"
-          >
-            <RefreshCw
-              className={`h-4 w-4 ${loadingData ? "animate-spin" : ""}`}
-            />
-          </button>
-        </div>
-      </header>
-
-      {/* Main Workspace */}
-      <main className="flex-1 min-w-0 p-3 sm:p-5 pb-24 lg:pb-6 overflow-y-auto">
-        {renderMainView()}
-      </main>
-
-      {/* Task Inspector Right Drawer (Desktop) / Modal (Mobile) */}
-      <TaskInspectorDrawer />
-
-      {/* Mobile 4-Tab Fixed Bottom Navigation */}
-      <nav
-        aria-label="移动端底部导航"
-        className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-4 border-t border-slate-800 bg-slate-900/95 pb-safe backdrop-blur lg:hidden"
-      >
-        {tabItems.map(({ id, label, badge, icon: Icon }) => {
-          const active = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              data-testid={`mobile-tab-${id}`}
-              onClick={() => setActiveTab(id)}
-              className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium transition ${
-                active ? "text-cyan-300" : "text-slate-400 hover:text-slate-200"
-              }`}
+            <StatusSignalIndicator signal={runtimeStatusSignal} />
+            <span
+              data-testid="sidebar-runtime-status"
+              data-tauri-drag-region
+              className="truncate"
             >
-              <div className="relative">
-                <Icon className="h-4 w-4" />
-                {badge !== undefined && badge > 0 && (
-                  <span className="absolute -top-1.5 -right-3 rounded-full bg-amber-500 px-1.5 py-0 text-[9px] font-bold text-slate-950 tabular-nums">
-                    {badge}
+              {runtimeStatusSignal.label}
+            </span>
+          </div>
+        </div>
+
+        <nav className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-2.5 pb-3 pt-2.5 space-y-3.5 text-[13px]">
+          {/* 全局通用区：跨项目共享的决策入口与通用能力库（独立于具体游戏项目） */}
+          <div data-testid="sidebar-global-section" className="space-y-1">
+            <div className="flex items-center justify-between px-2 pb-0.5">
+              <span className="gs-section-label">工作室通用</span>
+            </div>
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                data-testid="nav-global-board"
+                data-active={activeTab === "global_board" ? "true" : "false"}
+                onClick={() => setActiveTab("global_board")}
+                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                  <StudioIcon
+                    name="layers"
+                    size="md"
+                    weight={activeTab === "global_board" ? "duotone" : "regular"}
+                    tone={activeTab === "global_board" ? "primary" : "muted"}
+                  />
+                  <span className="truncate">项目总览</span>
+                </span>
+                {globalActiveAndAttentionCount > 0 && (
+                  <span className="text-[10.5px] gs-text-muted tabular-nums shrink-0">
+                    {globalActiveAndAttentionCount}
                   </span>
                 )}
-              </div>
-              <span>
-                {label}
-                {badge !== undefined && badge > 0 ? `(${badge})` : ""}
+              </button>
+
+              <button
+                type="button"
+                data-testid="nav-global-chat"
+                data-active={activeTab === "global_chat" ? "true" : "false"}
+                onClick={() => setActiveTab("global_chat")}
+                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                  <StudioIcon
+                    name="sparkles"
+                    size="md"
+                    weight={activeTab === "global_chat" ? "duotone" : "regular"}
+                    tone={activeTab === "global_chat" ? "accent" : "muted"}
+                  />
+                  <span className="truncate">通用调度</span>
+                </span>
+                <StatusSignalIndicator
+                  signal={globalChatSignal}
+                  testId="sidebar-global-chat-signal"
+                />
+              </button>
+
+              <button
+                type="button"
+                data-testid="nav-triage"
+                data-active={activeTab === "triage" || activeTab === "inbox" ? "true" : "false"}
+                onClick={() => setActiveTab("triage")}
+                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                  <StudioIcon
+                    name="zap"
+                    size="md"
+                    weight={activeTab === "triage" || activeTab === "inbox" ? "duotone" : "regular"}
+                    tone="warning"
+                  />
+                  <span className="truncate">待我拍板</span>
+                </span>
+                {triageCount > 0 && (
+                  <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[10px] font-semibold shrink-0">
+                    {triageCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="nav-global-capabilities"
+                data-active={activeTab === "capabilities" ? "true" : "false"}
+                onClick={() => setActiveTab("capabilities")}
+                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                  <StudioIcon
+                    name="blocks"
+                    size="md"
+                    weight={activeTab === "capabilities" ? "duotone" : "regular"}
+                    tone={activeTab === "capabilities" ? "primary" : "muted"}
+                  />
+                  <span className="truncate">通用能力库</span>
+                </span>
+                {studioSkillsCount > 0 && (
+                  <span className="text-[10.5px] gs-text-muted tabular-nums shrink-0">
+                    {studioSkillsCount}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="gs-sidebar-divider" aria-hidden="true" />
+
+          {/* 我的游戏：可折叠项目树（仅收纳项目级上下文与项目专属能力） */}
+          <div data-testid="sidebar-projects-section" className="space-y-1.5">
+            <div className="flex items-center justify-between gap-1 px-2">
+              <span className="gs-section-label">
+                我的游戏 ({projects.length})
               </span>
+              {can("project_manage") && (
+                <div className="flex items-center gap-0.5">
+                  <button
+                    type="button"
+                    data-testid="sidebar-refresh-runtime-button"
+                    title="刷新 ACP 运行时与项目状态"
+                    aria-label="刷新运行时"
+                    disabled={refreshingRuntime}
+                    onClick={() => void handleRefreshRuntime()}
+                    className="gs-icon-btn gs-nav-item inline-flex h-6 w-6 items-center justify-center rounded-md gs-text-muted transition disabled:opacity-50"
+                  >
+                    <StudioIcon name="refresh" size="md" spin={refreshingRuntime} />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="sidebar-new-project-button"
+                    title="开启新游戏或导入工程"
+                    aria-label="新建游戏"
+                    onClick={() => openCreateProjectModal("idea")}
+                    className="gs-icon-btn gs-nav-item inline-flex h-6 w-6 items-center justify-center rounded-md gs-text-muted transition"
+                  >
+                    <StudioIcon name="plus" size="md" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {proMode && (
+              <button
+                type="button"
+                onClick={() => setSelectedProjectId("all")}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition ${
+                  selectedProjectId === "all"
+                    ? "gs-nav-item-active"
+                    : "gs-nav-item"
+                }`}
+              >
+                <span>全部项目视图</span>
+                <span className="tabular-nums gs-text-muted">
+                  {projects.length}
+                </span>
+              </button>
+            )}
+
+            {projects.length >= 6 && (
+              <div className="px-1">
+                <div className="gs-wiki-search-shell relative flex items-center rounded-lg px-2">
+                  <StudioIcon name="search" size="xs" tone="muted" className="shrink-0" />
+                  <input
+                    type="text"
+                    data-testid="sidebar-project-search"
+                    value={projectSearchQuery}
+                    onChange={(e) => setProjectSearchQuery(e.target.value)}
+                    placeholder="筛选游戏项目…"
+                    className="w-full bg-transparent px-1.5 py-1 text-[11.5px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
+                  />
+                  {projectSearchQuery && (
+                    <button
+                      type="button"
+                      aria-label="清空项目筛选"
+                      onClick={() => setProjectSearchQuery("")}
+                      className="gs-text-muted hover:text-[var(--gs-text)]"
+                    >
+                      <StudioIcon name="close" size="xs" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              {visibleSidebarProjects.map((p) => {
+                const isCurrentProject = !inGlobalView && effectiveProjectId === p.id;
+                const isExpanded =
+                  expandedProjects[p.id] ?? isCurrentProject;
+                const overview = overviewByProjectId.get(p.id);
+                const isDuplicateName = duplicateProjectNames.has(
+                  p.name.trim().toLowerCase(),
+                );
+                const disambigLabel = isDuplicateName
+                  ? (() => {
+                      const repoTail = overview?.repoPath
+                        ? overview.repoPath.split(/[\\/]/).filter(Boolean).pop()
+                        : null;
+                      if (repoTail && repoTail.toLowerCase() !== p.name.trim().toLowerCase()) {
+                        return repoTail;
+                      }
+                      if (p.slug.toLowerCase() !== p.name.trim().toLowerCase()) {
+                        return p.slug;
+                      }
+                      return p.id.slice(0, 8);
+                    })()
+                  : null;
+                const isPinned = pinnedProjectIds.includes(p.id);
+                const projectDags = dagByProject[p.id]?.tasks ?? [];
+                const activeCount =
+                  (overview?.activeWorkersCount ?? 0) +
+                  projectDags.filter(
+                    (t) => t.status === "in_progress" || t.status === "queued",
+                  ).length;
+                const parentActive = proMode
+                  ? selectedProjectId === p.id
+                  : isCurrentProject && activeTab === "chat" && !isExpanded;
+
+                const isChatActive =
+                  activeTab === "chat" && isCurrentProject && projectViewMode === "chat";
+                const isBoardActive =
+                  activeTab === "chat" && isCurrentProject && projectViewMode === "board";
+                const isReportsActive =
+                  activeTab === "chat" && isCurrentProject && projectViewMode === "reports";
+                const isKnowledgeActive =
+                  activeTab === "chat" && isCurrentProject && projectViewMode === "knowledge";
+                const isSkillsActive =
+                  activeTab === "chat" && isCurrentProject && projectViewMode === "skills";
+                const isPreviewActive =
+                  activeTab === "chat" && isCurrentProject && projectViewMode === "preview";
+
+                const isChatUnread = isProjectSubviewUnread(p.id, "chat");
+                const isBoardUnread = isProjectSubviewUnread(p.id, "board");
+                const isReportsUnread = isProjectSubviewUnread(p.id, "reports");
+                const isKnowledgeUnread = isProjectSubviewUnread(p.id, "knowledge");
+                const isSkillsUnread = isProjectSubviewUnread(p.id, "skills");
+                const isPreviewUnread = isProjectSubviewUnread(p.id, "preview");
+
+                const projectSignal = resolveProjectDispatchSignal({
+                  threadStatus: overview?.status,
+                  projectStatus: p.status,
+                  pendingDecisionCount: overview?.pendingDecisionCount,
+                  hasUnreadCompletion: isProjectOutcomeUnread?.(p.id) ?? false,
+                });
+
+                const openSubviewAndMarkSeen = (mode: ProjectViewMode) => {
+                  markProjectSubviewSeen(p.id, mode);
+                  openProjectView(p.id, mode);
+                };
+
+                return (
+                  <div key={p.id} className="space-y-0.5">
+                    <div
+                      className={`group flex min-w-0 overflow-hidden items-center gap-1 rounded-lg px-1.5 py-1 text-[12.5px] transition ${
+                        parentActive
+                          ? "gs-nav-item-active"
+                          : isCurrentProject && activeTab === "chat"
+                            ? "font-semibold text-[var(--gs-text)] hover:bg-[var(--gs-accent-soft)]"
+                            : "gs-nav-item"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        data-testid={`sidebar-project-toggle-${p.slug}`}
+                        aria-label={
+                          isExpanded ? `折叠 ${p.name}` : `展开 ${p.name}`
+                        }
+                        aria-expanded={isExpanded}
+                        onClick={() =>
+                          setExpandedProjects((prev) => ({
+                            ...prev,
+                            [p.id]: !(prev[p.id] ?? isCurrentProject),
+                          }))
+                        }
+                        className="gs-icon-btn rounded p-0.5 gs-text-muted hover:text-[var(--gs-text)] transition shrink-0"
+                      >
+                        <StudioIcon name="chevron-right" size="xs" className="gs-chevron" data-open={isExpanded ? "true" : "false"} />
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid={`sidebar-project-${p.slug}`}
+                        title={p.name}
+                        onClick={() => {
+                          setExpandedProjects({ [p.id]: true });
+                          markProjectOutcomeSeen?.(p.id);
+                          if (proMode) {
+                            setSelectedProjectId(p.id);
+                            if (activeTab === "nodes" || activeTab === "users") {
+                              setActiveTab("board");
+                            }
+                          } else if (activeTab === "chat" && projectViewMode !== "chat") {
+                            openProjectView(p.id, projectViewMode);
+                          } else {
+                            openProjectChat(p.id);
+                          }
+                        }}
+                        className="flex flex-1 min-w-0 overflow-hidden items-center justify-between gap-1.5 py-0.5 pr-1 text-left"
+                      >
+                        <span className="flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
+                          <span className="min-w-0 flex-1 flex flex-col overflow-hidden">
+                            <span title={p.name} className="block truncate leading-tight">
+                              {isPinned ? "★ " : ""}
+                              {p.name}
+                            </span>
+                            {disambigLabel && (
+                              <span
+                                data-testid={`sidebar-project-disambig-${p.slug}`}
+                                title={disambigLabel}
+                                className="block truncate font-mono text-[9.5px] font-normal gs-text-muted leading-tight mt-0.5"
+                              >
+                                {disambigLabel}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+
+                        <span className="flex items-center gap-1.5 shrink-0 text-[10px] tabular-nums">
+                          {activeCount > 0 && (
+                            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                              {activeCount} 进行
+                            </span>
+                          )}
+                          <StatusSignalIndicator
+                            signal={projectSignal}
+                            testId={`sidebar-project-signal-${p.slug}`}
+                          />
+                          {proMode && (
+                            <span className="gs-badge gs-badge-neutral px-1 py-0 text-[10px]">
+                              [P{p.priority}]
+                            </span>
+                          )}
+                          {p.status === "paused" && (
+                            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                              [暂停]
+                            </span>
+                          )}
+                        </span>
+                      </button>
+
+                      {projects.length >= 6 && (
+                        <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            data-testid={`sidebar-project-pin-${p.slug}`}
+                            title={isPinned ? "取消置顶" : "置顶项目"}
+                            aria-label={isPinned ? `取消置顶 ${p.name}` : `置顶 ${p.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              togglePinProject(p.id);
+                            }}
+                            className="gs-icon-btn rounded p-0.5 text-[10px] gs-text-muted hover:text-[var(--gs-text)]"
+                          >
+                            <StudioIcon name="sparkles" size="xs" tone={isPinned ? "accent" : "muted"} />
+                          </button>
+                          {!isCurrentProject && (
+                            <button
+                              type="button"
+                              data-testid={`sidebar-project-archive-${p.slug}`}
+                              title="折叠归档此项目"
+                              aria-label={`归档 ${p.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleArchiveProject(p.id);
+                              }}
+                              className="gs-icon-btn rounded p-0.5 text-[10px] gs-text-muted hover:text-[var(--gs-text)]"
+                            >
+                              <StudioIcon name="archive" size="xs" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div
+                      className="gs-collapse"
+                      data-open={isExpanded ? "true" : "false"}
+                    >
+                      <div className="gs-collapse-inner">
+                        <div
+                          data-testid={
+                            isExpanded
+                              ? `sidebar-project-tree-${p.slug}`
+                              : undefined
+                          }
+                          aria-hidden={!isExpanded}
+                          className="ml-3 border-l border-[var(--gs-hairline)] pl-2.5 py-1 space-y-0.5"
+                        >
+                          {/* 项目研发主链路 */}
+                          <button
+                            type="button"
+                            tabIndex={isExpanded ? 0 : -1}
+                            data-testid={
+                              isExpanded
+                                ? isCurrentProject
+                                  ? "project-view-tab-chat"
+                                  : `project-tree-${p.slug}-chat`
+                                : undefined
+                            }
+                            data-active={isChatActive ? "true" : "false"}
+                            data-unread={isChatUnread ? "true" : "false"}
+                            onClick={() => openSubviewAndMarkSeen("chat")}
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                              <StudioIcon
+                                name="message"
+                                size="md"
+                                weight={isChatActive ? "duotone" : "regular"}
+                                tone={isChatActive ? "primary" : "muted"}
+                              />
+                              <span className="truncate">总控对话</span>
+                            </span>
+                            {isChatUnread && (
+                              <span
+                                data-testid={
+                                  isCurrentProject
+                                    ? "project-view-unread-chat"
+                                    : `project-tree-${p.slug}-unread-chat`
+                                }
+                                aria-label="有新动态"
+                                title="有新动态"
+                                className="gs-sidebar-unread-dot shrink-0"
+                              />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            tabIndex={isExpanded ? 0 : -1}
+                            data-testid={
+                              isExpanded
+                                ? isCurrentProject
+                                  ? "project-view-tab-board"
+                                  : `project-tree-${p.slug}-board`
+                                : undefined
+                            }
+                            data-active={isBoardActive ? "true" : "false"}
+                            data-unread={isBoardUnread ? "true" : "false"}
+                            onClick={() => openSubviewAndMarkSeen("board")}
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                              <StudioIcon
+                                name="kanban"
+                                size="md"
+                                weight={isBoardActive ? "duotone" : "regular"}
+                                tone={isBoardActive ? "primary" : "muted"}
+                              />
+                              <span className="truncate">任务看板</span>
+                            </span>
+                            {isBoardUnread && (
+                              <span
+                                data-testid={
+                                  isCurrentProject
+                                    ? "project-view-unread-board"
+                                    : `project-tree-${p.slug}-unread-board`
+                                }
+                                aria-label="有新动态"
+                                title="有新动态"
+                                className="gs-sidebar-unread-dot shrink-0"
+                              />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            tabIndex={isExpanded ? 0 : -1}
+                            data-testid={
+                              isExpanded
+                                ? isCurrentProject
+                                  ? "project-view-tab-reports"
+                                  : `project-tree-${p.slug}-reports`
+                                : undefined
+                            }
+                            data-active={isReportsActive ? "true" : "false"}
+                            data-unread={isReportsUnread ? "true" : "false"}
+                            onClick={() => openSubviewAndMarkSeen("reports")}
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                              <StudioIcon
+                                name="file-text"
+                                size="md"
+                                weight={isReportsActive ? "duotone" : "regular"}
+                                tone={isReportsActive ? "primary" : "muted"}
+                              />
+                              <span className="truncate">任务报告</span>
+                            </span>
+                            {isReportsUnread && (
+                              <span
+                                data-testid={
+                                  isCurrentProject
+                                    ? "project-view-unread-reports"
+                                    : `project-tree-${p.slug}-unread-reports`
+                                }
+                                aria-label="有新动态"
+                                title="有新动态"
+                                className="gs-sidebar-unread-dot shrink-0"
+                              />
+                            )}
+                          </button>
+
+                          {/* 项目资产与扩展 */}
+                          <div className="my-1 border-t border-[var(--gs-hairline)] opacity-70" aria-hidden="true" />
+
+                          <button
+                            type="button"
+                            tabIndex={isExpanded ? 0 : -1}
+                            data-testid={
+                              isExpanded
+                                ? isCurrentProject
+                                  ? "project-view-tab-kb"
+                                  : `project-tree-${p.slug}-kb`
+                                : undefined
+                            }
+                            data-active={isKnowledgeActive ? "true" : "false"}
+                            data-unread={isKnowledgeUnread ? "true" : "false"}
+                            onClick={() => openSubviewAndMarkSeen("knowledge")}
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                              <StudioIcon
+                                name="book-open"
+                                size="md"
+                                weight={isKnowledgeActive ? "duotone" : "regular"}
+                                tone={isKnowledgeActive ? "primary" : "muted"}
+                              />
+                              <span className="truncate">Wiki</span>
+                            </span>
+                            {isKnowledgeUnread && (
+                              <span
+                                data-testid={
+                                  isCurrentProject
+                                    ? "project-view-unread-knowledge"
+                                    : `project-tree-${p.slug}-unread-knowledge`
+                                }
+                                aria-label="有新动态"
+                                title="有新动态"
+                                className="gs-sidebar-unread-dot shrink-0"
+                              />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            tabIndex={isExpanded ? 0 : -1}
+                            data-testid={
+                              isExpanded
+                                ? isCurrentProject
+                                  ? "project-view-tab-skills"
+                                  : `project-tree-${p.slug}-skills`
+                                : undefined
+                            }
+                            data-active={isSkillsActive ? "true" : "false"}
+                            data-unread={isSkillsUnread ? "true" : "false"}
+                            onClick={() => openSubviewAndMarkSeen("skills")}
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                              <StudioIcon
+                                name="sliders"
+                                size="md"
+                                weight={isSkillsActive ? "duotone" : "regular"}
+                                tone={isSkillsActive ? "primary" : "muted"}
+                              />
+                              <span className="truncate">项目能力</span>
+                            </span>
+                            {isSkillsUnread && (
+                              <span
+                                data-testid={
+                                  isCurrentProject
+                                    ? "project-view-unread-skills"
+                                    : `project-tree-${p.slug}-unread-skills`
+                                }
+                                aria-label="有新动态"
+                                title="有新动态"
+                                className="gs-sidebar-unread-dot shrink-0"
+                              />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            tabIndex={isExpanded ? 0 : -1}
+                            data-testid={
+                              isExpanded
+                                ? isCurrentProject
+                                  ? "project-view-tab-preview"
+                                  : `project-tree-${p.slug}-preview`
+                                : undefined
+                            }
+                            data-active={isPreviewActive ? "true" : "false"}
+                            data-unread={isPreviewUnread ? "true" : "false"}
+                            onClick={() => openSubviewAndMarkSeen("preview")}
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                              <StudioIcon
+                                name="gamepad"
+                                size="md"
+                                weight={isPreviewActive ? "duotone" : "regular"}
+                                tone={isPreviewActive ? "primary" : "muted"}
+                              />
+                              <span className="truncate">预览</span>
+                            </span>
+                            {isPreviewUnread && (
+                              <span
+                                data-testid={
+                                  isCurrentProject
+                                    ? "project-view-unread-preview"
+                                    : `project-tree-${p.slug}-unread-preview`
+                                }
+                                aria-label="有新动态"
+                                title="有新动态"
+                                className="gs-sidebar-unread-dot shrink-0"
+                              />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {archivedSidebarProjects.length > 0 && (
+                <div className="pt-1.5">
+                  <button
+                    type="button"
+                    data-testid="sidebar-archived-projects-toggle"
+                    onClick={() => setShowArchivedProjects((v) => !v)}
+                    className="flex w-full items-center justify-between rounded-md px-2 py-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)] transition"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <StudioIcon name="archive" size="xs" />
+                      <span>已折叠归档 ({archivedSidebarProjects.length})</span>
+                    </span>
+                    <StudioIcon
+                      name="chevron-right"
+                      size="xs"
+                      className="gs-chevron"
+                      data-open={showArchivedProjects ? "true" : "false"}
+                    />
+                  </button>
+                  {showArchivedProjects && (
+                    <div className="mt-1 space-y-0.5 pl-2">
+                      {archivedSidebarProjects.map((p) => (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between gap-1 rounded-md px-2 py-1 text-[11.5px] gs-text-muted hover:bg-[var(--gs-surface-hover)]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              toggleArchiveProject(p.id);
+                              openProjectChat(p.id);
+                            }}
+                            className="truncate text-left flex-1 hover:text-[var(--gs-text)]"
+                          >
+                            {p.name}
+                          </button>
+                          <button
+                            type="button"
+                            title="恢复到列表"
+                            onClick={() => toggleArchiveProject(p.id)}
+                            className="shrink-0 text-[10px] hover:text-[var(--gs-text)]"
+                          >
+                            恢复
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 专业模式工程视图 */}
+          {(proMode || workshopOpen) && (
+            <div className="space-y-1 pt-2 border-t border-[var(--gs-border)]">
+              <button
+                type="button"
+                aria-expanded={showAdvancedMenu}
+                onClick={() => setWorkshopOpen((v) => !v)}
+                className="flex w-full items-center justify-between px-2 py-1.5 text-[11px] font-medium tracking-wider gs-text-muted hover:text-[var(--gs-text)] transition"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <StudioIcon name="wrench" size="xs" />
+                  <span>专业工程视图</span>
+                </span>
+                <StudioIcon name="chevron-right" size="sm" className="gs-chevron" data-open={showAdvancedMenu ? "true" : "false"} />
+              </button>
+
+              <div
+                className="gs-collapse"
+                data-open={showAdvancedMenu ? "true" : "false"}
+              >
+                <div className="gs-collapse-inner">
+                  <div className="space-y-0.5 pt-1 text-xs">
+                  <button
+                    type="button"
+                    data-testid="nav-dashboard"
+                    onClick={() => setActiveTab("dashboard")}
+                    className={`flex w-full min-w-0 overflow-hidden items-center gap-2 rounded-lg px-2.5 py-1.5 transition ${
+                      activeTab === "dashboard"
+                        ? "gs-nav-item-active"
+                        : "gs-nav-item"
+                    }`}
+                  >
+                    <StudioIcon name="home" size="md" className="shrink-0" />
+                    <span className="truncate">游戏大厅</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="nav-studio"
+                    onClick={() => {
+                      if (selectedProjectId === "all" && projects[0]) {
+                        openGameStudio(projects[0].id);
+                      } else {
+                        setActiveTab("studio");
+                      }
+                    }}
+                    className={`flex w-full min-w-0 overflow-hidden items-center gap-2 rounded-lg px-2.5 py-1.5 transition ${
+                      activeTab === "studio"
+                        ? "gs-nav-item-active"
+                        : "gs-nav-item"
+                    }`}
+                  >
+                    <StudioIcon name="sparkles" size="md" className="shrink-0" />
+                    <span className="truncate">创作工作台</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("capabilities")}
+                    className={`flex w-full min-w-0 overflow-hidden items-center gap-2 rounded-lg px-2.5 py-1.5 transition ${
+                      activeTab === "capabilities"
+                        ? "gs-nav-item-active"
+                        : "gs-nav-item"
+                    }`}
+                  >
+                    <StudioIcon name="blocks" size="md" className="shrink-0" />
+                    <span className="truncate">能力包工坊</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("workflows")}
+                    className={`flex w-full min-w-0 overflow-hidden items-center gap-2 rounded-lg px-2.5 py-1.5 transition ${
+                      activeTab === "workflows"
+                        ? "gs-nav-item-active"
+                        : "gs-nav-item"
+                    }`}
+                  >
+                    <StudioIcon name="layers" size="md" className="shrink-0" />
+                    <span className="truncate">工作流编排</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="nav-discussions"
+                    onClick={() => setActiveTab("discussions")}
+                    className={`flex w-full min-w-0 overflow-hidden items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition ${
+                      activeTab === "discussions"
+                        ? "gs-nav-item-active"
+                        : "gs-nav-item"
+                    }`}
+                  >
+                    <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-2">
+                      <StudioIcon name="lightbulb" size="md" className="shrink-0" />
+                      <span className="truncate">方案讨论室</span>
+                    </span>
+                    {openDiscCount > 0 && (
+                      <span className="shrink-0 rounded-full bg-[var(--gs-surface-subtle)] gs-text-muted px-1.5 py-0 text-[10px] tabular-nums">
+                        {openDiscCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="nav-board"
+                    onClick={() => setActiveTab("board")}
+                    className={`flex w-full min-w-0 overflow-hidden items-center gap-2 rounded-lg px-2.5 py-1.5 transition ${
+                      activeTab === "board"
+                        ? "gs-nav-item-active"
+                        : "gs-nav-item"
+                    }`}
+                  >
+                    <StudioIcon name="folder-kanban" size="md" className="shrink-0" />
+                    <span className="truncate">研发看板 & DAG</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="nav-chats"
+                    onClick={() => setActiveTab("chats")}
+                    className={`flex w-full min-w-0 overflow-hidden items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 transition ${
+                      activeTab === "chats"
+                        ? "gs-nav-item-active"
+                        : "gs-nav-item"
+                    }`}
+                  >
+                    <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-2">
+                      <StudioIcon name="message" size="md" className="shrink-0" />
+                      <span className="truncate">AI 执行会话</span>
+                    </span>
+                    {chatBadgeCount > 0 && (
+                      <span className="shrink-0 rounded-full bg-[var(--gs-surface-subtle)] gs-text-muted px-1.5 py-0 text-[10px] tabular-nums">
+                        {chatBadgeCount}
+                      </span>
+                    )}
+                  </button>
+                  {can("user_manage") && (
+                    <button
+                      type="button"
+                      data-testid="sidebar-users-rbac"
+                      onClick={() => setActiveTab("users")}
+                      className={`flex w-full min-w-0 overflow-hidden items-center gap-2 rounded-lg px-2.5 py-1.5 transition ${
+                        activeTab === "users"
+                          ? "gs-nav-item-active"
+                          : "gs-nav-item"
+                      }`}
+                    >
+                      <StudioIcon name="users" size="md" className="shrink-0" />
+                      <span className="truncate">账号与权限管理</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="nav-nodes"
+                    onClick={() => navigateGovernance("runners")}
+                    className={`flex w-full min-w-0 overflow-hidden items-center gap-2 rounded-lg px-2.5 py-1.5 transition ${
+                      activeTab === "nodes" && governanceSection === "runners"
+                        ? "gs-nav-item-active"
+                        : "gs-nav-item"
+                    }`}
+                  >
+                    <StudioIcon name="cpu" size="md" className="shrink-0" />
+                    <span className="truncate">Runner 与锁监控</span>
+                  </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </nav>
+
+        {/* 侧栏左下角：Codex 风格极简头像行与同排安静订阅额度 CD 圆盘图标 */}
+        <div
+          ref={accountMenuRef}
+          className="relative border-t border-[var(--gs-hairline)] p-2 text-xs"
+        >
+          {accountMenuPresence.mounted && (
+            <div
+              data-testid="account-menu-popover"
+              data-motion-state={accountMenuPresence.phase}
+              role="menu"
+              aria-label="账户与设置菜单"
+              className="gs-surface-elevated gs-popover absolute bottom-14 left-2 right-2 z-50 rounded-xl border p-1.5 text-xs space-y-0.5"
+            >
+              <div className="flex items-center justify-between gap-2 px-2.5 py-2 border-b border-[var(--gs-border)] mb-1">
+                <div className="min-w-0">
+                  <div className="truncate font-semibold text-[var(--gs-text)]">
+                    {user?.displayName ?? "创作者"}
+                  </div>
+                  <div className="truncate text-[11px] gs-text-muted font-mono">
+                    @{user?.username ?? "admin"}
+                  </div>
+                </div>
+                <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] gs-text-muted shrink-0">
+                  {roleLabel}
+                </span>
+              </div>
+
+              {user?.mustChangePassword && !dismissedDefaultPwdNotice && (
+                <div
+                  data-testid="default-password-banner"
+                  className="gs-callout gs-callout-warning mx-0.5 mb-1 rounded-lg px-2 py-1.5 flex items-center justify-between gap-1.5 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    data-testid="banner-change-password-button"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setAccountModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 min-w-0 text-left text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                  >
+                    <StudioIcon name="key" size="xs" tone="warning" className="shrink-0" />
+                    <span className="truncate font-medium">修改默认管理员密码</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="暂不提醒修改默认密码"
+                    onClick={() => setDismissedDefaultPwdNotice(true)}
+                    className="gs-icon-btn shrink-0 rounded p-0.5 gs-text-muted hover:text-[var(--gs-text)]"
+                  >
+                    <StudioIcon name="close" size="xs" />
+                  </button>
+                </div>
+              )}
+
+              {hasRuntimeDrift && (
+                <div
+                  data-testid="server-stale-warning"
+                  className="gs-callout gs-callout-warning mx-0.5 mb-1 rounded-lg p-2 space-y-1.5"
+                >
+                  <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[var(--gs-text-secondary)]">
+                    <StudioIcon name="shield-alert" size="sm" tone="warning" className="mt-0.5" />
+                    <span>
+                      {frontendFreshness.serverRestartRecommended
+                        ? `服务版本与前端/迁移存在滞后，建议重启服务端使新版本生效${
+                            healthz?.pendingMigrationsCount
+                              ? `（待执行迁移 ${healthz.pendingMigrationsCount} 项）`
+                              : ""
+                          }`
+                        : "检测到网页端已有新版本构建，刷新页面即可加载最新界面与图标"}
+                    </span>
+                  </div>
+                  {(frontendFreshness.clientBundleStale ||
+                    frontendFreshness.serverWebBuildMismatch) && (
+                    <button
+                      type="button"
+                      data-testid="reload-latest-web-button"
+                      disabled={reloadingLatestWeb}
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        handleReloadLatestWeb();
+                      }}
+                      className="gs-btn-ghost inline-flex w-full items-center justify-center gap-1 rounded-md border border-[var(--gs-border-strong)] px-2 py-1 text-[11px] font-medium transition disabled:opacity-60"
+                    >
+                      <StudioIcon name="refresh" size="xs" spin={reloadingLatestWeb} />
+                      <span>{reloadingLatestWeb ? "正在清理缓存并刷新..." : "立即刷新加载新版页面"}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="nav-settings"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setActiveTab("settings");
+                }}
+                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
+                  activeTab === "settings" ? "gs-nav-item-active" : "gs-nav-item"
+                }`}
+              >
+                <StudioIcon name="settings" size="md" tone="muted" />
+                <span>设置</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="open-account-modal-button"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  setAccountModalOpen(true);
+                }}
+                className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
+              >
+                <StudioIcon name="user-cog" size="md" tone="muted" />
+                <span>账户与安全</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-refresh-all-button"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  void refreshAll();
+                }}
+                className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
+              >
+                <StudioIcon name="refresh" size="md" tone="muted" spin={loadingData} />
+                <span>刷新全部数据</span>
+              </button>
+
+              <div className="my-1 border-t border-[var(--gs-border)]" />
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-logout-button"
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  void logout();
+                }}
+                className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:text-[var(--gs-danger)] transition"
+              >
+                <StudioIcon name="logout" size="md" />
+                <span>退出登录</span>
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1 min-w-0">
+            <button
+              type="button"
+              data-testid="account-menu-trigger"
+              aria-haspopup="menu"
+              aria-expanded={accountMenuOpen}
+              onClick={() => {
+                setQuotaPopoverOpen(false);
+                setAccountMenuOpen((v) => !v);
+              }}
+              className={`flex flex-1 min-w-0 overflow-hidden items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition ${
+                accountMenuOpen ? "gs-nav-item-active" : "gs-nav-item"
+              }`}
+            >
+              <span className="flex flex-1 items-center gap-2.5 min-w-0 overflow-hidden">
+                <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-hover)] text-[11px] font-semibold text-[var(--gs-text)]">
+                  {displayInitial}
+                  {(user?.mustChangePassword || hasRuntimeDrift) && (
+                    <span
+                      data-testid="avatar-security-dot"
+                      title={
+                        user?.mustChangePassword
+                          ? "建议修改默认密码"
+                          : "服务端需要重启以同步最新构建或迁移"
+                      }
+                      className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full gs-dot-warning ring-2 ring-[var(--gs-sidebar)]"
+                    />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1 overflow-hidden">
+                  <span
+                    title={user?.displayName ?? "创作者"}
+                    className="block truncate text-xs font-medium leading-tight"
+                  >
+                    {user?.displayName ?? "创作者"}
+                  </span>
+                  <span
+                    title={`@${user?.username ?? "admin"}`}
+                    className="block truncate text-[10px] gs-text-muted font-mono leading-tight mt-0.5"
+                  >
+                    @{user?.username ?? "admin"}
+                  </span>
+                </span>
+              </span>
+              <StudioIcon name="chevrons-up-down" size="sm" tone="muted" className="shrink-0" />
             </button>
-          );
-        })}
-      </nav>
+
+            <SubscriptionQuotaEntry
+              usage={subscriptionUsage}
+              loading={subscriptionUsageLoading}
+              error={subscriptionUsageError}
+              open={quotaPopoverOpen && !leftSidebarCollapsed}
+              suppressHover={accountMenuOpen}
+              onOpenChange={(nextOpen) => {
+                if (nextOpen) {
+                  setAccountMenuOpen(false);
+                  if (!subscriptionUsage && !subscriptionUsageLoading) {
+                    void refreshSubscriptionUsage(false);
+                  }
+                }
+                setQuotaPopoverOpen(nextOpen);
+              }}
+              onRefresh={refreshSubscriptionUsage}
+              onClearCooldown={async (poolKey) => {
+                await api.clearQuotaCooldown(poolKey);
+                await refreshSubscriptionUsage(true);
+              }}
+              onOpenQuotaSettings={() =>
+                openSettings("efficiency", "subscription-quota-config")
+              }
+            />
+          </div>
+        </div>
+        </div>
+        </div>
+        {!leftSidebarCollapsed && (
+          <PanelResizeHandle
+            side="left"
+            testId="left-sidebar-resize-handle"
+            ariaLabel="调整左侧栏宽度"
+            width={effectiveLeftSidebarWidth}
+            minWidth={MIN_LEFT_SIDEBAR_WIDTH}
+            maxWidth={leftSidebarMaxAllowed}
+            defaultWidth={DEFAULT_LEFT_SIDEBAR_WIDTH}
+            onWidthChange={setLeftSidebarWidth}
+            onReset={resetLeftSidebarWidth}
+            onResizeStart={() => {
+              setAccountMenuOpen(false);
+              setQuotaPopoverOpen(false);
+              setIsLeftResizing(true);
+            }}
+            onResizeEnd={() => setIsLeftResizing(false)}
+          />
+        )}
+      </aside>
+
+      {/* 中间主体区：超薄单顶栏 + 纯净会话 / 看板 / 知识库 */}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+        <header
+          data-tauri-drag-region
+          className={`gs-topbar gs-chrome hidden lg:flex h-11 shrink-0 items-center justify-between gap-3 border-b overflow-hidden ${
+            isDesktop && leftSidebarCollapsed ? "pl-[78px]" : "pl-3.5"
+          } pr-5 text-xs transition-[padding-left] duration-[var(--gs-dur-panel)]`}
+        >
+          <div data-tauri-drag-region className="flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
+            <button
+              type="button"
+              data-tauri-drag-region="false"
+              data-testid="toggle-left-sidebar-button"
+              aria-label={
+                leftSidebarCollapsed ? "展开左侧栏" : "收起左侧栏"
+              }
+              aria-expanded={!leftSidebarCollapsed}
+              title={
+                leftSidebarCollapsed
+                  ? "展开左侧项目导航 (⌘B)"
+                  : "收起左侧项目导航 (⌘B)"
+              }
+              onClick={() => {
+                setLeftSidebarCollapsed((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setAccountMenuOpen(false);
+                    setQuotaPopoverOpen(false);
+                  }
+                  return next;
+                });
+              }}
+              className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
+            >
+              {leftSidebarCollapsed ? (
+                <StudioIcon name="panel-left-open" size="md" weight="duotone" />
+              ) : (
+                <StudioIcon name="panel-left-close" size="md" weight="duotone" />
+              )}
+            </button>
+            {!inWorkerLiveSession && navigationBackTarget && (
+              <button
+                type="button"
+                data-tauri-drag-region="false"
+                data-testid="topbar-back-button"
+                title={`返回 ${navigationBackTarget.label}`}
+                onClick={goBackNavigation}
+                className="gs-btn-ghost inline-flex h-7 max-w-[160px] min-w-0 shrink items-center gap-1 rounded-lg border px-2 text-[11.5px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+              >
+                <StudioIcon name="arrow-left" size="xs" />
+                <span className="truncate">返回 {navigationBackTarget.label}</span>
+              </button>
+            )}
+            {inWorkerLiveSession && effectiveProject && focusedWorkerSessionJobId ? (
+              <WorkerSessionBreadcrumb
+                projectId={effectiveProject.id}
+                projectName={
+                  activeWorkerSessionHeader?.projectName ?? effectiveProject.name
+                }
+                jobId={focusedWorkerSessionJobId}
+                taskTitle={
+                  activeWorkerSessionHeader?.taskTitle ?? focusedWorkerSessionJobId
+                }
+                roleLabel={activeWorkerSessionHeader?.roleLabel ?? "Worker"}
+                status={activeWorkerSessionHeader?.status ?? "running"}
+                returnView={workerSessionReturnView ?? null}
+                siblingJobs={activeWorkerSessionHeader?.siblingJobs ?? []}
+                workers={activeWorkerSessionHeader?.workers ?? []}
+                selectedAssignmentId={
+                  activeWorkerSessionHeader?.selectedAssignmentId ?? null
+                }
+                onNavigateProject={() =>
+                  openProjectView(
+                    effectiveProject.id,
+                    resolveWorkerBreadcrumbTarget(
+                      "project",
+                      workerSessionReturnView ?? null,
+                    ),
+                  )
+                }
+                onNavigateTask={() =>
+                  openProjectView(
+                    effectiveProject.id,
+                    resolveWorkerBreadcrumbTarget(
+                      "task",
+                      workerSessionReturnView ?? null,
+                    ),
+                  )
+                }
+                onSwitchSiblingJob={(nextJobId) =>
+                  openWorkerLiveSession?.(nextJobId, {
+                    projectId: effectiveProject.id,
+                    returnView: workerSessionReturnView ?? "board",
+                  })
+                }
+                onSelectAssignment={(assignmentId) =>
+                  activeWorkerSessionHeader?.actionsRef.current.onSelectAssignment(
+                    assignmentId,
+                  )
+                }
+              />
+            ) : activeTab === "chat" && effectiveProject ? (
+              <>
+                <span
+                  data-tauri-drag-region
+                  title={effectiveProject.name}
+                  className="text-[13px] font-semibold tracking-[-0.015em] min-w-0 truncate max-w-[220px]"
+                >
+                  {effectiveProject.name}
+                </span>
+                <StudioIcon
+                  name="chevron-right"
+                  size="xs"
+                  tone="muted"
+                  className="opacity-55 shrink-0"
+                />
+                <span data-tauri-drag-region className="gs-text-muted font-medium shrink-0 whitespace-nowrap">
+                  {focusedWorkerSessionJobId
+                    ? "Worker 实时会话"
+                    : PROJECT_SUBVIEW_LABELS[projectViewMode]}
+                </span>
+                {showTopbarActiveStatus && topbarActiveSignal && (
+                  <span
+                    data-tauri-drag-region
+                    className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium gs-text-secondary"
+                  >
+                    <StatusSignalIndicator signal={topbarActiveSignal} />
+                    <span>{topbarActiveSignal.label}</span>
+                  </span>
+                )}
+              </>
+            ) : inGlobalView ? (
+              <>
+                <span
+                  data-tauri-drag-region
+                  className="text-[13px] font-semibold tracking-[-0.015em]"
+                >
+                  工作室通用
+                </span>
+                <StudioIcon
+                  name="chevron-right"
+                  size="xs"
+                  tone="muted"
+                  className="opacity-55 shrink-0"
+                />
+                <span data-tauri-drag-region className="gs-text-muted font-medium">
+                  {TAB_TITLES[activeTab]}
+                </span>
+                {activeTab === "global_chat" && globalThreadBusy && (
+                  <span
+                    data-tauri-drag-region
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[10.5px] font-medium gs-text-secondary"
+                  >
+                    <StatusSignalIndicator signal={globalChatSignal} />
+                    <span>
+                      {globalChatSignal.kind === "attention"
+                        ? "待确认"
+                        : globalChatSignal.kind === "blocked_error"
+                          ? "需留意"
+                          : "调度推进中"}
+                    </span>
+                  </span>
+                )}
+              </>
+            ) : (
+              <>
+                <span
+                  data-tauri-drag-region
+                  className="text-[13px] font-semibold tracking-[-0.015em]"
+                >
+                  {TAB_TITLES[activeTab]}
+                </span>
+                {activeTab !== "dashboard" &&
+                  activeTab !== "settings" &&
+                  activeTab !== "triage" &&
+                  activeTab !== "capabilities" &&
+                  effectiveProject && (
+                    <>
+                      <StudioIcon
+                        name="chevron-right"
+                        size="xs"
+                        tone="muted"
+                        className="opacity-55 shrink-0"
+                      />
+                      <span
+                        data-tauri-drag-region
+                        className="gs-text-muted truncate max-w-[220px]"
+                      >
+                        {selectedProjectId === "all"
+                          ? "全部游戏项目"
+                          : effectiveProject.name}
+                      </span>
+                    </>
+                  )}
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {inWorkerLiveSession && effectiveProject ? (
+              <>
+                {activeWorkerSessionHeader?.canStop && (
+                  <button
+                    type="button"
+                    data-tauri-drag-region="false"
+                    data-testid="worker-topbar-stop"
+                    disabled={activeWorkerSessionHeader.busyAction}
+                    onClick={() =>
+                      void activeWorkerSessionHeader.actionsRef.current.onStop?.()
+                    }
+                    className="gs-btn-danger inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium disabled:opacity-50"
+                  >
+                    <StudioIcon name="stop" size="xs" />
+                    <span>停止</span>
+                  </button>
+                )}
+
+                {!activeWorkerSessionHeader?.canStop &&
+                  activeWorkerSessionHeader?.canRetry && (
+                    <button
+                      type="button"
+                      data-tauri-drag-region="false"
+                      data-testid="worker-topbar-retry"
+                      disabled={activeWorkerSessionHeader.busyAction}
+                      onClick={() =>
+                        void activeWorkerSessionHeader.actionsRef.current.onRetry?.()
+                      }
+                      className="gs-btn-primary inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
+                    >
+                      <StudioIcon name="retry" size="xs" />
+                      <span>增量续跑</span>
+                    </button>
+                  )}
+
+                <button
+                  type="button"
+                  data-tauri-drag-region="false"
+                  data-testid="worker-canvas-dock-right"
+                  aria-label="停靠右侧栏"
+                  onClick={() => {
+                    if (
+                      activeWorkerSessionHeader?.actionsRef.current.onDockRight
+                    ) {
+                      activeWorkerSessionHeader.actionsRef.current.onDockRight();
+                    } else {
+                      closeWorkerLiveSession?.();
+                      openExecutionDrawer(
+                        "workers",
+                        focusedWorkerSessionJobId,
+                        null,
+                      );
+                    }
+                  }}
+                  title="将实时会话停靠至右侧栏，与总控对话或看板并排对照"
+                  className={`gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border text-[11px] font-medium ${
+                    executionDrawerOpen
+                      ? "w-7 justify-center px-0"
+                      : "px-2"
+                  }`}
+                >
+                  <StudioIcon name="panel-right-open" size="xs" />
+                  {!executionDrawerOpen && <span>停靠右侧栏</span>}
+                </button>
+              </>
+            ) : (
+              activeTab === "chat" &&
+              effectiveProject &&
+              (topbarActiveCount > 0 ||
+                ((projectViewMode === "chat" || projectViewMode === "board") &&
+                  topbarTotalTasks > 0)) && (
+                <button
+                  type="button"
+                  data-tauri-drag-region="false"
+                  data-testid="topbar-progress-pill"
+                  onClick={() => openExecutionDrawer("workers", null, null)}
+                  title="打开右侧栏查看进度与后台 Worker"
+                  className="gs-btn-ghost inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium tabular-nums transition"
+                >
+                  {topbarRunningCount > 0 ? (
+                    <span className="h-1.5 w-1.5 rounded-full shrink-0 gs-dot gs-dot-success gs-dot-breathe" />
+                  ) : topbarActiveCount > 0 ? (
+                    <StudioIcon name="clock" size="xs" tone="muted" />
+                  ) : (
+                    <StudioIcon name="check-circle" size="xs" tone="muted" />
+                  )}
+                  <span>
+                    {topbarRunningCount > 0
+                      ? `${topbarRunningCount} 进行中`
+                      : topbarActiveCount > 0
+                        ? `${topbarActiveCount} 待推进`
+                        : `${topbarDoneTasks}/${topbarTotalTasks}`}
+                  </span>
+                </button>
+              )
+            )}
+
+            {(inGlobalView ||
+              executionDrawerOpen ||
+              (effectiveProject && activeTab === "chat")) && (
+              <button
+                type="button"
+                data-tauri-drag-region="false"
+                data-testid="open-execution-drawer-button"
+                aria-label={
+                  executionDrawerOpen ? "收起右侧详情栏" : "展开右侧详情栏"
+                }
+                aria-expanded={executionDrawerOpen}
+                aria-controls="execution-inspector-drawer"
+                title={
+                  executionDrawerOpen
+                    ? "收起右侧详情栏 (⌘. / Esc)"
+                    : inGlobalView
+                      ? "展开全工作室执行队列 (⌘.)"
+                      : "展开右侧检查栏（报告 / 协作 / 执行 · ⌘.）"
+                }
+                onClick={() =>
+                  toggleExecutionDrawer(
+                    undefined,
+                    inGlobalView ? "global_queue" : "project",
+                  )
+                }
+                  className={`gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg border transition ${
+                    executionDrawerOpen
+                      ? "bg-[var(--gs-surface-hover)] border-[var(--gs-border-strong)] text-[var(--gs-text)]"
+                      : "gs-btn-ghost"
+                  }`}
+                >
+                  {executionDrawerOpen ? (
+                    <StudioIcon name="panel-right-close" size="md" weight="duotone" />
+                  ) : (
+                    <StudioIcon name="panel-right-open" size="md" weight="duotone" />
+                  )}
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* 移动端原生 App 单行顶部栏（左上抽屉触发 + 纯文本路径 + 紧凑额度/详情或头像） */}
+        <MobileAppHeader
+          activeTab={activeTab}
+          projectViewMode={projectViewMode}
+          settingsSection={settingsSection}
+          projectName={effectiveProject?.name ?? null}
+          connectionChannel={connectionChannel}
+          wsStatus={wsStatus}
+          triageCount={triageCount}
+          activeWorkersCount={
+            inStudioGlobalScope ? mobileGlobalRunningCount : topbarRunningCount
+          }
+          mobileDrawerOpen={mobileDrawerOpen}
+          onOpenDrawer={() => {
+            if (executionDrawerOpen) {
+              closeExecutionDrawer();
+            }
+            setMobileDrawerOpen(true);
+          }}
+          executionDrawerOpen={executionDrawerOpen}
+          onToggleExecutionDrawer={() =>
+            toggleExecutionDrawer(
+              undefined,
+              inStudioGlobalScope ? "global_queue" : "project",
+            )
+          }
+          subscriptionUsage={subscriptionUsage}
+          subscriptionUsageLoading={subscriptionUsageLoading}
+          subscriptionUsageError={subscriptionUsageError}
+          mobileQuotaPopoverOpen={mobileQuotaPopoverOpen}
+          onMobileQuotaOpenChange={(nextOpen) => {
+            if (nextOpen && !subscriptionUsage && !subscriptionUsageLoading) {
+              void refreshSubscriptionUsage(false);
+            }
+            setMobileQuotaPopoverOpen(nextOpen);
+          }}
+          onRefreshSubscriptionUsage={refreshSubscriptionUsage}
+          onClearQuotaCooldown={async (poolKey) => {
+            await api.clearQuotaCooldown(poolKey);
+            await refreshSubscriptionUsage(true);
+          }}
+          onOpenSettings={openSettings}
+          displayName={user?.displayName || user?.username || "制作人"}
+          displayInitial={displayInitial}
+          username={user?.username || "producer"}
+          roleLabel={roleLabel}
+          mustChangePassword={Boolean(user?.mustChangePassword)}
+          loadingData={loadingData}
+          topAccountMenuOpen={mobileTopAccountMenuOpen}
+          onTopAccountMenuOpenChange={setMobileTopAccountMenuOpen}
+          onOpenAccountModal={() => setAccountModalOpen(true)}
+          onRefreshAll={() => void refreshAll()}
+          onLogout={() => void logout()}
+          onReturnGlobalHome={() => setActiveTab("global_home")}
+        />
+
+        {/* 断线重连 / 同步异常轻提示条（正常在线时零渲染，不增加顶栏负担） */}
+        {showConnectionSyncBanner && (
+          <div
+            data-testid="connection-sync-banner"
+            role="status"
+            aria-live="polite"
+            className="shrink-0 border-b border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-3.5 py-1.5 text-[11.5px] text-[var(--gs-text)] flex items-center justify-between gap-2"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {wsStatus === "connecting" || syncStatus === "syncing" ? (
+                <StudioIcon name="loader" size="xs" tone="warning" spin />
+              ) : (
+                <StudioIcon name="alert-triangle" size="xs" tone="warning" />
+              )}
+              <span className="truncate">
+                {syncError
+                  ? syncError
+                  : wsStatus === "connecting"
+                    ? "连接恢复中，正在重新同步工作台数据…"
+                    : "与控制面连接已断开，已保留当前内容，等待自动重连…"}
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="connection-sync-retry-button"
+              disabled={syncStatus === "syncing"}
+              onClick={() => void retrySyncNow()}
+              className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-md border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-50"
+            >
+              <StudioIcon name="refresh" size="xs" spin={syncStatus === "syncing"} />
+              <span>立即重连</span>
+            </button>
+          </div>
+        )}
+
+        {/* Main Workspace */}
+        <main
+          className={
+            activeTab === "global_home" ||
+            activeTab === "chat" ||
+            activeTab === "global_chat" ||
+            activeTab === "capabilities"
+              ? "gs-main-canvas flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden p-0"
+              : "gs-main-canvas flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane p-3 sm:p-6 pb-[max(2rem,env(safe-area-inset-bottom,0px))]"
+          }
+        >
+          <div
+            key={activeTab}
+            data-testid="main-view-stage"
+            data-view-key={activeTab}
+            className={
+              activeTab === "global_home" ||
+              activeTab === "chat" ||
+              activeTab === "global_chat" ||
+              activeTab === "capabilities"
+                ? "gs-view-enter flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden"
+                : "gs-view-enter min-w-0"
+            }
+          >
+            {renderMainView()}
+          </div>
+        </main>
+      </div>
+
+      {/* 并排推开式右侧栏（按需展开）+ 专业模式任务检查器 + 弹窗 + 移动端底部 Sheet */}
+      <ExecutionInspectorDrawer />
+      <TaskInspectorDrawer />
+      <CreateProjectModal />
+      <AccountSecurityModal />
+      <LaunchWorkflowModal />
+      <LanPairingApprovalToast />
+      <NativeUpdateToast serverVersion={healthz?.serverVersion ?? null} />
+      {showFrontendUpdateToast && (
+        <div
+          data-testid="frontend-update-toast"
+          role="status"
+          aria-live="polite"
+          className="gs-surface-elevated gs-floating fixed bottom-4 right-4 z-40 flex items-center gap-2.5 rounded-xl border border-[var(--gs-border-strong)] px-3 py-2 text-xs"
+        >
+          <StudioIcon name="sparkles" size="sm" tone="accent" />
+          <span className="text-[var(--gs-text)]">检测到新版界面与图标资源，刷新即可生效</span>
+          <button
+            type="button"
+            data-testid="frontend-update-reload-btn"
+            disabled={reloadingLatestWeb}
+            onClick={handleReloadLatestWeb}
+            className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-60"
+          >
+            <StudioIcon name="refresh" size="xs" spin={reloadingLatestWeb} />
+            <span>立即刷新</span>
+          </button>
+          <button
+            type="button"
+            aria-label="稍后提醒"
+            onClick={() => setDismissedUpdateBuildId(frontendFreshness.latestWebBuildId)}
+            className="gs-icon-btn rounded-md p-1 text-[var(--gs-text-muted)]"
+          >
+            <StudioIcon name="close" size="xs" />
+          </button>
+        </div>
+      )}
+      <MobileNavDrawer
+        open={mobileDrawerOpen}
+        onClose={() => {
+          setMobileDrawerAccountMenuOpen(false);
+          setMobileDrawerQuotaPopoverOpen(false);
+          setMobileDrawerOpen(false);
+        }}
+        activeTab={activeTab}
+        projectViewMode={projectViewMode}
+        effectiveProjectId={effectiveProjectId}
+        projects={projects}
+        overviewByProjectId={overviewByProjectId}
+        dagByProject={dagByProject}
+        knowledgeCountByProject={knowledgeCountByProject}
+        triageCount={triageCount}
+        globalRunningCount={mobileGlobalRunningCount}
+        connectionLabel={mobileConnectionLabel}
+        canManageProjects={can("project_manage")}
+        refreshingRuntime={refreshingRuntime}
+        isProjectOutcomeUnread={isProjectOutcomeUnread}
+        isProjectSubviewUnread={isProjectSubviewUnread}
+        markProjectOutcomeSeen={markProjectOutcomeSeen}
+        markProjectSubviewSeen={markProjectSubviewSeen}
+        onOpenGlobalHome={() => setActiveTab("global_home")}
+        onSelectProjectChat={openProjectChat}
+        onOpenProjectView={openProjectView}
+        onRefreshRuntime={() => void handleRefreshRuntime()}
+        onCreateProject={() => openCreateProjectModal("idea")}
+        displayName={user?.displayName || user?.username || "制作人"}
+        displayInitial={displayInitial}
+        username={user?.username || "producer"}
+        roleLabel={roleLabel}
+        mustChangePassword={Boolean(user?.mustChangePassword)}
+        loadingData={loadingData}
+        accountMenuOpen={mobileDrawerAccountMenuOpen}
+        onAccountMenuOpenChange={setMobileDrawerAccountMenuOpen}
+        quotaPopoverOpen={mobileDrawerQuotaPopoverOpen}
+        onQuotaPopoverOpenChange={setMobileDrawerQuotaPopoverOpen}
+        subscriptionUsage={subscriptionUsage}
+        subscriptionUsageLoading={subscriptionUsageLoading}
+        subscriptionUsageError={subscriptionUsageError}
+        onRefreshSubscriptionUsage={refreshSubscriptionUsage}
+        onClearQuotaCooldown={async (poolKey) => {
+          await api.clearQuotaCooldown(poolKey);
+          await refreshSubscriptionUsage(true);
+        }}
+        onOpenSettings={openSettings}
+        onOpenAccountModal={() => setAccountModalOpen(true)}
+        onRefreshAll={() => void refreshAll()}
+        onLogout={() => void logout()}
+      />
     </div>
   );
 }

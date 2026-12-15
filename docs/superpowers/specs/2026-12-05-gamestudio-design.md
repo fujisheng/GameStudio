@@ -1,3 +1,9 @@
+---
+status: superseded
+version: 1.0
+superseded_by: docs/design/gamestudio-product-plan.md
+---
+
 # GameStudio 架构与产品设计文档
 
 > **文档状态**：定稿（已完成实现视角评审与关键取舍确认，待制作人最终审批）  

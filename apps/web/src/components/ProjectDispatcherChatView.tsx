@@ -1,0 +1,3677 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+} from "react";
+import {
+  DISPATCH_IMAGE_ALLOWED_MIME_TYPES,
+  DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+  validateDispatchImageMeta,
+} from "@gamestudio/protocol";
+import { StudioIcon } from "./icons";
+import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { resolveWorkerJobSignal } from "../lib/status-signals";
+import {
+  ApiError,
+  api,
+  dispatchAttachmentUrl,
+  type DispatchAttachment,
+  type DispatchMessage,
+  type DispatchMessagePagination,
+  type ProjectDispatchState,
+} from "../lib/api";
+import {
+  appendNewerMessages,
+  buildClientPaginationMeta,
+  buildClientSliceAroundMessage,
+  buildOutlineFromMessages,
+  DISPATCH_CHAT_PAGE_SIZE,
+  isNearScrollBottom,
+  mergeTailDispatchMessages,
+  prependOlderMessages,
+} from "../lib/chat-pagination";
+import {
+  classifyChatMessageSpacing,
+  classifyTrailingBlockSpacing,
+} from "../lib/chat-spacing";
+import {
+  DEFAULT_PLANNING_TIMEOUT_MS,
+  DEFAULT_SEND_REQUEST_TIMEOUT_MS,
+  deriveTurnExecutionStatus,
+  getWorkerJobStatusMeta,
+  hasMatchingPersistedUserMessage,
+  isTimeoutErrorMessage,
+  type PendingTurnRecord,
+} from "../lib/dispatch-turn-status";
+import { resolveOutcomeTargetJobId } from "../lib/inspector-focus";
+import { getPrefersReducedMotion } from "../lib/motion";
+import { triggerHapticFeedback } from "../lib/runtime";
+import { useStudio } from "../lib/store";
+import { extractDispatchStateSubviewSignals } from "../lib/sidebar-unread";
+import {
+  readCachedProjectDispatch,
+  writeCachedProjectDispatch,
+} from "../lib/workspace-snapshot";
+import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
+import { ChatOutlineNav } from "./ChatOutlineNav";
+import {
+  DecisionCardReplyControls,
+  type DecisionReplySubmission,
+} from "./DecisionCardReplyControls";
+import type { MediaLightboxItem } from "../lib/media-viewer";
+import { InlineMediaThumbnail, MediaLightbox } from "./media";
+import { MarkdownContent } from "./MarkdownContent";
+import {
+  MergeConflictCardBody,
+  isMergeConflictPayload,
+} from "./MergeConflictCardBody";
+import { ProjectCapabilitiesView } from "./ProjectCapabilitiesView";
+import { ProjectKnowledgeBaseView } from "./ProjectKnowledgeBaseView";
+import { formatLiveActivityHeadline } from "../lib/worker-stream-presenter";
+import { ProjectTaskReportsView } from "./ProjectTaskReportsView";
+import { ProjectPreviewView } from "./ProjectPreviewView";
+import { ProjectWorkerLiveSessionView } from "./ProjectWorkerLiveSessionView";
+import {
+  ProjectTaskKanbanBoard,
+  type BoardBatchCleanupPayload,
+  type BoardDeleteOptions,
+  type BoardRestorePayload,
+} from "./ProjectTaskKanbanBoard";
+import {
+  MessageReceiptBadge,
+  TurnExecutionStatusCard,
+} from "./TurnExecutionStatusCard";
+
+export interface ProjectDispatcherChatViewProps {
+  sendRequestTimeoutMs?: number;
+  planningTimeoutMs?: number;
+}
+
+const STARTER_PROMPTS = [
+  "梳理一版完整玩法策划案并列明关键数值",
+  "检查当前开发进度并给出下一步推进计划",
+  "生成可试玩原型并安排自动化 QA 验收",
+] as const;
+
+const DISPATCH_IMAGE_ACCEPT = DISPATCH_IMAGE_ALLOWED_MIME_TYPES.join(",");
+
+interface PendingImageAttachment {
+  localId: string;
+  file: File | null;
+  previewUrl: string;
+  name: string;
+  sizeBytes: number;
+  status: "uploading" | "uploaded" | "error";
+  attachment?: DispatchAttachment;
+  errorMessage?: string;
+}
+
+interface LightboxGalleryState {
+  items: MediaLightboxItem[];
+  index: number;
+}
+
+function extractMessageAttachments(msg: DispatchMessage): DispatchAttachment[] {
+  const raw = msg.payload?.attachments;
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: DispatchAttachment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Partial<DispatchAttachment>;
+    if (typeof obj.id !== "string" || !obj.id.trim()) continue;
+    out.push({
+      id: obj.id,
+      projectId: typeof obj.projectId === "string" ? obj.projectId : msg.projectId,
+      messageId: typeof obj.messageId === "string" ? obj.messageId : msg.id,
+      name: typeof obj.name === "string" && obj.name.trim() ? obj.name : "image.png",
+      mimeType: typeof obj.mimeType === "string" ? obj.mimeType : "image/png",
+      sizeBytes: typeof obj.sizeBytes === "number" ? obj.sizeBytes : 0,
+      isImage: obj.isImage !== false,
+      url:
+        typeof obj.url === "string" && obj.url.trim()
+          ? obj.url
+          : `/api/projects/${encodeURIComponent(msg.projectId)}/dispatch/attachments/${encodeURIComponent(obj.id)}`,
+      createdAt: typeof obj.createdAt === "number" ? obj.createdAt : msg.createdAt,
+    });
+  }
+  return out;
+}
+
+function formatAttachmentBytes(sizeBytes: number): string {
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return "";
+  if (sizeBytes < 1024) return `${sizeBytes} B`;
+  if (sizeBytes < 1024 * 1024) return `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
+  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function detectDesktopViewport(): boolean {
+  return typeof window !== "undefined" ? window.innerWidth >= 1024 : true;
+}
+
+function escapeCssAttributeValue(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(value);
+  }
+  return value.replace(/["\\]/g, "\\$&");
+}
+
+export function ProjectDispatcherChatView({
+  sendRequestTimeoutMs = DEFAULT_SEND_REQUEST_TIMEOUT_MS,
+  planningTimeoutMs = DEFAULT_PLANNING_TIMEOUT_MS,
+}: ProjectDispatcherChatViewProps = {}) {
+  const {
+    selectedProjectId,
+    projects,
+    skills,
+    studioSettings,
+    sendShortcut,
+    dispatchVersionByProject,
+    dagByProject,
+    projectViewMode,
+    setProjectViewMode,
+    executionDrawerOpen,
+    openExecutionDrawer,
+    closeExecutionDrawer,
+    focusedWorkerSessionJobId,
+    openWorkerLiveSession,
+    liveWorkerActivityByTicketId,
+    setActiveCapabilityRun,
+    openKnowledgeDoc,
+    openProjectView,
+    openTaskInspector,
+    setProjectKnowledgeCount,
+    reportProjectSubviewSignals,
+    isProjectOutcomeUnread,
+    reportCompletedJobsSnapshot,
+    isCompletedJobUnread,
+    markCompletedJobSeen,
+    refreshAll,
+    refreshProjectDag,
+    refreshRuntimeAndDispatch,
+    markDecisionResolved,
+    openProjectChat,
+    loadingData,
+    syncStatus,
+    syncError,
+    retrySyncNow,
+  } = useStudio();
+
+  const activeProject =
+    selectedProjectId !== "all"
+      ? projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null
+      : projects[0] ?? null;
+
+  const [state, setState] = useState<ProjectDispatchState | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [draftByProject, setDraftByProject] = useState<Record<string, string>>(
+    {},
+  );
+  const activeDraftKey = activeProject?.id ?? "__none__";
+  const draftText = draftByProject[activeDraftKey] ?? "";
+  const setDraftText = useCallback(
+    (next: string | ((prev: string) => string)) => {
+      const key = activeProjectIdRef.current ?? "__none__";
+      setDraftByProject((prev) => {
+        const cur = prev[key] ?? "";
+        const resolved = typeof next === "function" ? next(cur) : next;
+        if (resolved === cur) return prev;
+        return { ...prev, [key]: resolved };
+      });
+    },
+    [],
+  );
+  const [cuiPaletteOpen, setCuiPaletteOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [pendingAttachments, setPendingAttachments] = useState<
+    PendingImageAttachment[]
+  >([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [isDraggingImages, setIsDraggingImages] = useState(false);
+  const [lightboxState, setLightboxState] = useState<LightboxGalleryState | null>(
+    null,
+  );
+  const [resolvingIds, setResolvingIds] = useState<Record<string, boolean>>({});
+  const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>(
+    {},
+  );
+  const [decisionErrors, setDecisionErrors] = useState<Record<string, string>>(
+    {},
+  );
+  const [decisionLastFailed, setDecisionLastFailed] = useState<
+    Record<string, DecisionReplySubmission>
+  >({});
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
+
+  // 空项目引导创建表单状态
+  const [newGameName, setNewGameName] = useState("");
+  const [newGameIdea, setNewGameIdea] = useState("");
+  const [creatingGame, setCreatingGame] = useState(false);
+  const [recoveringTurn, setRecoveringTurn] = useState(false);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
+  const [pendingTurnByProject, setPendingTurnByProject] = useState<
+    Record<string, PendingTurnRecord>
+  >({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [justSentPulse, setJustSentPulse] = useState(false);
+
+  const [pagination, setPagination] =
+    useState<DispatchMessagePagination | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [loadingNewer, setLoadingNewer] = useState(false);
+  const [jumpingMessageId, setJumpingMessageId] = useState<string | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<
+    string | null
+  >(null);
+  const [activeOutlineMessageId, setActiveOutlineMessageId] = useState<
+    string | null
+  >(null);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(
+    detectDesktopViewport,
+  );
+  const [userToggledDesktopOutline, setUserToggledDesktopOutline] = useState<
+    boolean | null
+  >(null);
+  const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const messagesInnerRef = useRef<HTMLDivElement | null>(null);
+  const loadedProjectIdRef = useRef<string | null>(null);
+  const sendControllerRef = useRef<AbortController | null>(null);
+  const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingAttachmentsRef = useRef<PendingImageAttachment[]>([]);
+  pendingAttachmentsRef.current = pendingAttachments;
+  const activeProjectIdRef = useRef<string | null>(null);
+  activeProjectIdRef.current = activeProject?.id ?? null;
+  const requestSeqRef = useRef(0);
+  const serverPaginatedRef = useRef(false);
+  const fullClientMessagesRef = useRef<DispatchMessage[]>([]);
+  const paginationRef = useRef<DispatchMessagePagination | null>(null);
+  paginationRef.current = pagination;
+  const pendingBottomPinRef = useRef(true);
+  const hasInitialBottomPinnedRef = useRef(false);
+  const isNearBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const savedScrollByProjectRef = useRef<
+    Record<string, { scrollTop: number; wasNearBottom: boolean }>
+  >({});
+  const pendingRestoreScrollTopRef = useRef<number | null>(null);
+  const prevViewModeRef = useRef(projectViewMode);
+  const prevScrollProjectIdRef = useRef<string | null>(null);
+  const pendingPrependScrollRef = useRef<{
+    prevScrollHeight: number;
+    prevScrollTop: number;
+  } | null>(null);
+  const pendingJumpTargetRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const postSwitchObserverCleanupRef = useRef<(() => void) | null>(null);
+  const scrollSpyRafRef = useRef<number | null>(null);
+  const loadingOlderRef = useRef(false);
+  const loadingNewerRef = useRef(false);
+
+  useEffect(() => {
+    const syncViewport = () => {
+      setIsDesktopViewport(detectDesktopViewport());
+    };
+    syncViewport();
+    window.addEventListener("resize", syncViewport);
+    return () => {
+      window.removeEventListener("resize", syncViewport);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      sendControllerRef.current?.abort();
+      if (sendPulseTimerRef.current) {
+        clearTimeout(sendPulseTimerRef.current);
+      }
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+      if (scrollSpyRafRef.current !== null) {
+        cancelAnimationFrame(scrollSpyRafRef.current);
+      }
+      postSwitchObserverCleanupRef.current?.();
+      for (const item of pendingAttachmentsRef.current) {
+        if (item.previewUrl.startsWith("blob:")) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+    };
+  }, []);
+
+  const projectId = activeProject?.id ?? null;
+  const version = projectId ? dispatchVersionByProject[projectId] ?? 0 : 0;
+
+  useLayoutEffect(() => {
+    hasInitialBottomPinnedRef.current = false;
+    pendingBottomPinRef.current = true;
+    isNearBottomRef.current = true;
+    lastScrollTopRef.current = 0;
+    pendingPrependScrollRef.current = null;
+    pendingJumpTargetRef.current = null;
+    serverPaginatedRef.current = false;
+    fullClientMessagesRef.current = [];
+    setPagination(null);
+    setHighlightedMessageId(null);
+    setActiveOutlineMessageId(null);
+    setShowScrollToBottom(false);
+    setMobileOutlineOpen(false);
+    setUserToggledDesktopOutline(null);
+    loadingOlderRef.current = false;
+    loadingNewerRef.current = false;
+    if (loadedProjectIdRef.current !== projectId) {
+      const cached = projectId ? readCachedProjectDispatch(projectId) : null;
+      if (cached) {
+        // 先用本地缓存即时渲染避免闪烁或离线白屏，但不标记 loadedProjectIdRef，
+        // 确保随后一次权威服务端拉取以 resetWindow=true 完整对齐最新窗口。
+        setState(cached);
+        setPagination(cached.messagePagination ?? null);
+      } else {
+        setState(null);
+      }
+    }
+  }, [projectId]);
+
+  useLayoutEffect(() => {
+    const switchedProject = prevScrollProjectIdRef.current !== projectId;
+    const returnedFromSubview =
+      !switchedProject &&
+      prevViewModeRef.current !== "chat" &&
+      projectViewMode === "chat";
+    prevScrollProjectIdRef.current = projectId;
+    prevViewModeRef.current = projectViewMode;
+
+    if (projectViewMode === "chat") {
+      if (returnedFromSubview && projectId) {
+        const saved = savedScrollByProjectRef.current[projectId];
+        if (saved && !saved.wasNearBottom) {
+          pendingBottomPinRef.current = false;
+          pendingRestoreScrollTopRef.current = saved.scrollTop;
+          isNearBottomRef.current = false;
+          setShowScrollToBottom(true);
+          return;
+        }
+      }
+      pendingRestoreScrollTopRef.current = null;
+      pendingBottomPinRef.current = true;
+      isNearBottomRef.current = true;
+      setShowScrollToBottom(Boolean(paginationRef.current?.hasMoreNewer));
+    }
+  }, [projectId, projectViewMode]);
+
+  const loadDispatch = useCallback(
+    async (opts?: { resetWindow?: boolean }) => {
+      if (!projectId) {
+        loadedProjectIdRef.current = null;
+        setState(null);
+        setPagination(null);
+        return;
+      }
+      const resetWindow =
+        opts?.resetWindow ?? loadedProjectIdRef.current !== projectId;
+      const reqSeq = ++requestSeqRef.current;
+      if (loadedProjectIdRef.current !== projectId) {
+        setLoading(true);
+      }
+      try {
+        const [next] = await Promise.all([
+          api.getProjectDispatch(projectId, {
+            messageLimit: DISPATCH_CHAT_PAGE_SIZE,
+          }),
+          refreshProjectDag(projectId).catch(() => undefined),
+        ]);
+        if (requestSeqRef.current !== reqSeq) {
+          return;
+        }
+        loadedProjectIdRef.current = projectId;
+        const hasServerPagination = Boolean(next.messagePagination);
+        serverPaginatedRef.current = hasServerPagination;
+
+        if (hasServerPagination && next.messagePagination) {
+          const serverPag = next.messagePagination;
+          if (resetWindow) {
+            pendingBottomPinRef.current = true;
+            isNearBottomRef.current = true;
+            setShowScrollToBottom(false);
+            setState(next);
+            setPagination(serverPag);
+          } else {
+            const reconcileOutsideTailDecisions = (
+              list: DispatchMessage[],
+              incoming: DispatchMessage[],
+              authoritativePendingIds?: string[],
+            ): DispatchMessage[] => {
+              const incomingById = new Map(incoming.map((m) => [m.id, m]));
+              const pendingIdSet = Array.isArray(authoritativePendingIds)
+                ? new Set(authoritativePendingIds)
+                : null;
+              let changed = false;
+              const nextList = list.map((m) => {
+                const fresh = incomingById.get(m.id);
+                if (fresh) {
+                  if (fresh !== m) changed = true;
+                  return fresh;
+                }
+                if (
+                  pendingIdSet &&
+                  m.kind === "decision_card" &&
+                  m.status === "pending_decision" &&
+                  !pendingIdSet.has(m.id)
+                ) {
+                  changed = true;
+                  return {
+                    ...m,
+                    status: "superseded" as const,
+                    resolvedAt: m.resolvedAt ?? Date.now(),
+                    payload: {
+                      ...m.payload,
+                      supersededReason:
+                        typeof m.payload.supersededReason === "string"
+                          ? m.payload.supersededReason
+                          : "已处理或结束",
+                    },
+                  };
+                }
+                return m;
+              });
+              return changed ? nextList : list;
+            };
+
+            const currentlyDetached = Boolean(
+              paginationRef.current?.hasMoreNewer,
+            );
+            if (currentlyDetached) {
+              setState((prev) =>
+                prev && prev.thread.projectId === projectId
+                  ? {
+                      ...next,
+                      messages: reconcileOutsideTailDecisions(
+                        prev.messages,
+                        next.messages,
+                        next.pendingDecisionIds,
+                      ),
+                    }
+                  : next,
+              );
+              setPagination((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      totalCount: serverPag.totalCount,
+                    }
+                  : serverPag,
+              );
+            } else {
+              let appendedNewTail = false;
+              let nextMergedPagination: DispatchMessagePagination = serverPag;
+              setState((prev) => {
+                if (!prev || prev.thread.projectId !== projectId) {
+                  appendedNewTail = true;
+                  return next;
+                }
+                const mergedRaw = mergeTailDispatchMessages(
+                  prev.messages,
+                  next.messages,
+                );
+                const merged = reconcileOutsideTailDecisions(
+                  mergedRaw,
+                  next.messages,
+                  next.pendingDecisionIds,
+                );
+                if (merged.length > prev.messages.length) {
+                  appendedNewTail = true;
+                }
+                const prevPag = paginationRef.current;
+                const keptEarlierPrefix =
+                  merged.length > next.messages.length &&
+                  next.messages.length > 0 &&
+                  merged[0]?.id !== next.messages[0]?.id;
+                nextMergedPagination = keptEarlierPrefix
+                  ? {
+                      totalCount: serverPag.totalCount,
+                      hasMoreOlder:
+                        prevPag?.hasMoreOlder ?? serverPag.hasMoreOlder,
+                      hasMoreNewer: false,
+                      oldestCursor:
+                        prevPag?.oldestCursor ?? serverPag.oldestCursor,
+                      newestCursor: serverPag.newestCursor,
+                    }
+                  : serverPag;
+                return {
+                  ...next,
+                  messages: merged,
+                  messagePagination: nextMergedPagination,
+                };
+              });
+              setPagination(nextMergedPagination);
+              if (appendedNewTail && isNearBottomRef.current) {
+                pendingBottomPinRef.current = true;
+              }
+            }
+          }
+        } else {
+          // Client-side pagination fallback for mocks/servers without messagePagination
+          const fullMsgs = next.messages;
+          fullClientMessagesRef.current = fullMsgs;
+          const outline =
+            next.userMessageOutline ?? buildOutlineFromMessages(fullMsgs);
+          if (resetWindow) {
+            const tailSlice = fullMsgs.slice(-DISPATCH_CHAT_PAGE_SIZE);
+            const clientPag = buildClientPaginationMeta(fullMsgs, tailSlice);
+            pendingBottomPinRef.current = true;
+            isNearBottomRef.current = true;
+            setShowScrollToBottom(false);
+            setState({
+              ...next,
+              messages: tailSlice,
+              messagePagination: clientPag,
+              userMessageOutline: outline,
+            });
+            setPagination(clientPag);
+          } else {
+            const currentlyDetached = Boolean(
+              paginationRef.current?.hasMoreNewer,
+            );
+            if (currentlyDetached) {
+              const fullById = new Map(fullMsgs.map((m) => [m.id, m]));
+              setState((prev) =>
+                prev && prev.thread.projectId === projectId
+                  ? {
+                      ...next,
+                      messages: prev.messages.map(
+                        (m) => fullById.get(m.id) ?? m,
+                      ),
+                      userMessageOutline: outline,
+                    }
+                  : {
+                      ...next,
+                      messages: fullMsgs.slice(-DISPATCH_CHAT_PAGE_SIZE),
+                      userMessageOutline: outline,
+                    },
+              );
+              setPagination((prev) =>
+                prev ? { ...prev, totalCount: fullMsgs.length } : prev,
+              );
+            } else {
+              const tailSlice = fullMsgs.slice(-DISPATCH_CHAT_PAGE_SIZE);
+              let appendedNewTail = false;
+              let nextClientPag = buildClientPaginationMeta(
+                fullMsgs,
+                tailSlice,
+              );
+              setState((prev) => {
+                if (!prev || prev.thread.projectId !== projectId) {
+                  appendedNewTail = true;
+                  return {
+                    ...next,
+                    messages: tailSlice,
+                    messagePagination: nextClientPag,
+                    userMessageOutline: outline,
+                  };
+                }
+                const merged = mergeTailDispatchMessages(
+                  prev.messages,
+                  tailSlice,
+                );
+                if (merged.length > prev.messages.length) {
+                  appendedNewTail = true;
+                }
+                nextClientPag = buildClientPaginationMeta(fullMsgs, merged);
+                return {
+                  ...next,
+                  messages: merged,
+                  messagePagination: nextClientPag,
+                  userMessageOutline: outline,
+                };
+              });
+              setPagination(nextClientPag);
+              if (appendedNewTail && isNearBottomRef.current) {
+                pendingBottomPinRef.current = true;
+              }
+            }
+          }
+        }
+
+        if (typeof next.knowledgeCount === "number") {
+          setProjectKnowledgeCount(projectId, next.knowledgeCount);
+        }
+        reportProjectSubviewSignals?.(
+          projectId,
+          extractDispatchStateSubviewSignals(next),
+        );
+        reportCompletedJobsSnapshot?.(projectId, next.jobs ?? []);
+        writeCachedProjectDispatch(projectId, next);
+        setLastUpdatedAt(Date.now());
+        setError(null);
+      } catch (err) {
+        if (requestSeqRef.current !== reqSeq) {
+          return;
+        }
+        setError(err instanceof Error ? err.message : "加载对话状态失败");
+      } finally {
+        if (requestSeqRef.current === reqSeq) {
+          setLoading(false);
+        }
+      }
+    },
+    [
+      projectId,
+      refreshProjectDag,
+      reportCompletedJobsSnapshot,
+      reportProjectSubviewSignals,
+      setProjectKnowledgeCount,
+    ],
+  );
+
+  useEffect(() => {
+    void loadDispatch({
+      resetWindow: loadedProjectIdRef.current !== projectId,
+    });
+  }, [loadDispatch, projectId, version]);
+
+  const hasActiveWork =
+    state?.thread.status === "planning" ||
+    state?.thread.status === "working" ||
+    (state?.jobs ?? []).some((j) =>
+      ["queued", "starting", "running", "needs_input"].includes(j.status),
+    );
+  const refreshIntervalMs = hasActiveWork
+    ? 3000
+    : projectViewMode === "board"
+      ? 5000
+      : 8000;
+
+  useEffect(() => {
+    if (!projectId || !autoRefresh) {
+      return;
+    }
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) {
+        return;
+      }
+      void loadDispatch({ resetWindow: false });
+    }, refreshIntervalMs);
+    return () => clearInterval(timer);
+  }, [projectId, autoRefresh, refreshIntervalMs, loadDispatch]);
+
+  const triggerMessageHighlight = useCallback((messageId: string) => {
+    setHighlightedMessageId(messageId);
+    setActiveOutlineMessageId(messageId);
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedMessageId((prev) => (prev === messageId ? null : prev));
+      highlightTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  const scrollMessageElementIntoView = useCallback(
+    (messageId: string, preferredBehavior?: "auto" | "smooth") => {
+      const container = scrollContainerRef.current;
+      if (!container) {
+        return false;
+      }
+      const selector = `[data-message-id="${escapeCssAttributeValue(messageId)}"]`;
+      const target = container.querySelector(selector);
+      if (!target) {
+        return false;
+      }
+      pendingBottomPinRef.current = false;
+      const behavior =
+        preferredBehavior ?? (getPrefersReducedMotion() ? "auto" : "smooth");
+      if (behavior === "auto" && container.clientHeight > 0) {
+        const cRect = container.getBoundingClientRect();
+        const tRect = target.getBoundingClientRect();
+        if (cRect.height > 0 && tRect.height > 0) {
+          const targetTopInContainer =
+            tRect.top - cRect.top + container.scrollTop;
+          const centeredTop = Math.max(
+            0,
+            targetTopInContainer -
+              Math.max(0, (container.clientHeight - tRect.height) / 2),
+          );
+          container.scrollTop = centeredTop;
+        } else {
+          target.scrollIntoView?.({ behavior: "auto", block: "center" });
+        }
+      } else {
+        target.scrollIntoView?.({ behavior, block: "center" });
+      }
+      lastScrollTopRef.current = container.scrollTop;
+      const nearBottom = isNearScrollBottom(container);
+      isNearBottomRef.current = nearBottom;
+      setShowScrollToBottom(
+        !nearBottom || Boolean(paginationRef.current?.hasMoreNewer),
+      );
+      triggerMessageHighlight(messageId);
+      return true;
+    },
+    [triggerMessageHighlight],
+  );
+
+  const pinScrollContainerToBottom = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    container.scrollTop = container.scrollHeight;
+    bottomRef.current?.scrollIntoView?.({
+      behavior: "auto",
+      block: "end",
+    });
+    hasInitialBottomPinnedRef.current = true;
+    isNearBottomRef.current = true;
+    lastScrollTopRef.current = container.scrollTop;
+    setShowScrollToBottom(false);
+  }, []);
+
+  const schedulePostSwitchBottomGuard = useCallback(() => {
+    postSwitchObserverCleanupRef.current?.();
+    const container = scrollContainerRef.current;
+    const inner = messagesInnerRef.current;
+    if (!container || !inner || typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    let active = true;
+    const cancel = () => {
+      if (!active) return;
+      active = false;
+      observer.disconnect();
+      clearTimeout(timer);
+      container.removeEventListener("wheel", cancel);
+      container.removeEventListener("touchstart", cancel);
+      container.removeEventListener("pointerdown", cancel);
+      if (postSwitchObserverCleanupRef.current === cancel) {
+        postSwitchObserverCleanupRef.current = null;
+      }
+    };
+
+    const observer = new ResizeObserver(() => {
+      if (!active) return;
+      container.scrollTop = container.scrollHeight;
+    });
+    observer.observe(inner);
+    container.addEventListener("wheel", cancel, { passive: true });
+    container.addEventListener("touchstart", cancel, { passive: true });
+    container.addEventListener("pointerdown", cancel, { passive: true });
+    const timer = setTimeout(cancel, 350);
+    postSwitchObserverCleanupRef.current = cancel;
+  }, []);
+
+  useLayoutEffect(() => {
+    if (projectViewMode !== "chat") {
+      return;
+    }
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    if (state && state.thread.projectId !== projectId) {
+      return;
+    }
+
+    if (pendingJumpTargetRef.current) {
+      const targetId = pendingJumpTargetRef.current;
+      if (scrollMessageElementIntoView(targetId, "auto")) {
+        pendingJumpTargetRef.current = null;
+        return;
+      }
+    }
+
+    if (pendingPrependScrollRef.current) {
+      const { prevScrollHeight, prevScrollTop } =
+        pendingPrependScrollRef.current;
+      pendingPrependScrollRef.current = null;
+      const delta = container.scrollHeight - prevScrollHeight;
+      container.scrollTop = prevScrollTop + Math.max(0, delta);
+      lastScrollTopRef.current = container.scrollTop;
+      return;
+    }
+
+    if (pendingRestoreScrollTopRef.current !== null && !loading) {
+      const targetTop = pendingRestoreScrollTopRef.current;
+      pendingRestoreScrollTopRef.current = null;
+      container.scrollTop = targetTop;
+      lastScrollTopRef.current = container.scrollTop;
+      return;
+    }
+
+    if (pendingBottomPinRef.current && !loading) {
+      pendingBottomPinRef.current = false;
+      pinScrollContainerToBottom();
+      schedulePostSwitchBottomGuard();
+    }
+  }, [
+    projectId,
+    projectViewMode,
+    loading,
+    state,
+    pinScrollContainerToBottom,
+    schedulePostSwitchBottomGuard,
+    scrollMessageElementIntoView,
+  ]);
+
+  useEffect(() => {
+    if (
+      projectViewMode !== "chat" ||
+      !projectId ||
+      !isNearBottomRef.current ||
+      paginationRef.current?.hasMoreNewer
+    ) {
+      return;
+    }
+    const pendingTurn = pendingTurnByProject[projectId];
+    if (!pendingTurn) {
+      return;
+    }
+    pinScrollContainerToBottom();
+  }, [
+    projectId,
+    projectViewMode,
+    pendingTurnByProject,
+    pinScrollContainerToBottom,
+  ]);
+
+  const clearPendingAttachments = useCallback(() => {
+    setPendingAttachments((prev) => {
+      for (const item of prev) {
+        if (item.previewUrl.startsWith("blob:")) {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+      return [];
+    });
+    setAttachmentError(null);
+    setIsDraggingImages(false);
+  }, []);
+
+  useEffect(() => {
+    clearPendingAttachments();
+    setLightboxState(null);
+  }, [projectId, clearPendingAttachments]);
+
+  const uploadSinglePendingAttachment = useCallback(
+    async (targetProjectId: string, localId: string, file: File) => {
+      try {
+        const attachment = await api.uploadDispatchAttachment(
+          targetProjectId,
+          file,
+        );
+        if (activeProjectIdRef.current !== targetProjectId) {
+          return;
+        }
+        setPendingAttachments((prev) =>
+          prev.map((item) =>
+            item.localId === localId
+              ? {
+                  ...item,
+                  status: "uploaded",
+                  attachment,
+                  errorMessage: undefined,
+                }
+              : item,
+          ),
+        );
+      } catch (err) {
+        if (activeProjectIdRef.current !== targetProjectId) {
+          return;
+        }
+        const message =
+          err instanceof ApiError
+            ? err.message
+            : err instanceof Error
+              ? err.message
+              : "上传图片失败，请重试";
+        setPendingAttachments((prev) =>
+          prev.map((item) =>
+            item.localId === localId
+              ? { ...item, status: "error", errorMessage: message }
+              : item,
+          ),
+        );
+      }
+    },
+    [],
+  );
+
+  const enqueueImageFiles = useCallback(
+    (rawFiles: File[]) => {
+      if (!projectId || rawFiles.length === 0) {
+        return;
+      }
+      const errors: string[] = [];
+      const existingCount = pendingAttachmentsRef.current.length;
+      const availableSlots = Math.max(
+        0,
+        DISPATCH_MESSAGE_MAX_ATTACHMENTS - existingCount,
+      );
+
+      let candidates = rawFiles;
+      if (availableSlots === 0) {
+        setAttachmentError(
+          `单条消息最多附带 ${DISPATCH_MESSAGE_MAX_ATTACHMENTS} 张图片，请先移除已有图片再添加`,
+        );
+        return;
+      }
+      if (rawFiles.length > availableSlots) {
+        errors.push(
+          `单条消息最多附带 ${DISPATCH_MESSAGE_MAX_ATTACHMENTS} 张图片，已仅保留前 ${availableSlots} 张`,
+        );
+        candidates = rawFiles.slice(0, availableSlots);
+      }
+
+      const accepted: PendingImageAttachment[] = [];
+      for (const file of candidates) {
+        const check = validateDispatchImageMeta(file.type, file.size, file.name);
+        if (!check.ok) {
+          errors.push(`${file.name || "图片"}：${check.message ?? "图片不符合上传要求"}`);
+          continue;
+        }
+        const localId = `pimg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const previewUrl =
+          typeof URL.createObjectURL === "function"
+            ? URL.createObjectURL(file)
+            : "";
+        accepted.push({
+          localId,
+          file,
+          previewUrl,
+          name: file.name || "pasted-image.png",
+          sizeBytes: file.size,
+          status: "uploading",
+        });
+      }
+
+      setAttachmentError(errors.length > 0 ? errors.join("；") : null);
+
+      if (accepted.length === 0) {
+        return;
+      }
+
+      setPendingAttachments((prev) => [...prev, ...accepted]);
+      for (const item of accepted) {
+        if (item.file) {
+          void uploadSinglePendingAttachment(projectId, item.localId, item.file);
+        }
+      }
+    },
+    [projectId, uploadSinglePendingAttachment],
+  );
+
+  const handleRemovePendingAttachment = useCallback((localId: string) => {
+    setPendingAttachments((prev) => {
+      const target = prev.find((item) => item.localId === localId);
+      if (target && target.previewUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(target.previewUrl);
+      }
+      return prev.filter((item) => item.localId !== localId);
+    });
+  }, []);
+
+  const handleRetryPendingAttachment = useCallback(
+    (localId: string) => {
+      if (!projectId) {
+        return;
+      }
+      const target = pendingAttachmentsRef.current.find(
+        (item) => item.localId === localId,
+      );
+      if (!target?.file) {
+        return;
+      }
+      setAttachmentError(null);
+      setPendingAttachments((prev) =>
+        prev.map((item) =>
+          item.localId === localId
+            ? { ...item, status: "uploading", errorMessage: undefined }
+            : item,
+        ),
+      );
+      void uploadSinglePendingAttachment(projectId, localId, target.file);
+    },
+    [projectId, uploadSinglePendingAttachment],
+  );
+
+  const handleComposerPaste = useCallback(
+    (e: ClipboardEvent<HTMLTextAreaElement>) => {
+      const files: File[] = [];
+      const items = Array.from(e.clipboardData?.items ?? []);
+      for (const item of items) {
+        if (item.kind === "file") {
+          const file = item.getAsFile();
+          if (file) {
+            files.push(file);
+          }
+        }
+      }
+      if (files.length === 0 && e.clipboardData?.files?.length) {
+        files.push(...Array.from(e.clipboardData.files));
+      }
+      if (files.length > 0) {
+        e.preventDefault();
+        enqueueImageFiles(files);
+      }
+    },
+    [enqueueImageFiles],
+  );
+
+  const handleComposerDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (
+      e.dataTransfer?.types &&
+      Array.from(e.dataTransfer.types).includes("Files")
+    ) {
+      e.preventDefault();
+      setIsDraggingImages(true);
+    }
+  }, []);
+
+  const handleComposerDragLeave = useCallback((e: DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDraggingImages(false);
+    }
+  }, []);
+
+  const handleComposerDrop = useCallback(
+    (e: DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      setIsDraggingImages(false);
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (files.length > 0) {
+        enqueueImageFiles(files);
+      }
+    },
+    [enqueueImageFiles],
+  );
+
+  const hasUploadingAttachments = pendingAttachments.some(
+    (item) => item.status === "uploading",
+  );
+  const hasFailedAttachments = pendingAttachments.some(
+    (item) => item.status === "error",
+  );
+  const readyAttachments = useMemo(
+    () =>
+      pendingAttachments
+        .filter(
+          (item): item is PendingImageAttachment & { attachment: DispatchAttachment } =>
+            item.status === "uploaded" && Boolean(item.attachment),
+        )
+        .map((item) => item.attachment),
+    [pendingAttachments],
+  );
+
+  const handleSendMessage = async (
+    overrideText?: string,
+    overrideAttachments?: DispatchAttachment[],
+  ) => {
+    const rawInput = overrideText ?? draftText;
+    const text = rawInput.trim();
+    const isFromComposer =
+      overrideText === undefined && overrideAttachments === undefined;
+    const attachmentsToSend = overrideAttachments ?? readyAttachments;
+
+    if (
+      !projectId ||
+      (!text && attachmentsToSend.length === 0) ||
+      sending ||
+      (isFromComposer && hasUploadingAttachments) ||
+      state?.thread.status === "planning"
+    ) {
+      return;
+    }
+
+    if (isFromComposer && hasFailedAttachments) {
+      setAttachmentError("存在上传失败的图片，请先点击重试或移除后再发送");
+      return;
+    }
+
+    const clientId = `turn-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const sentAt = Date.now();
+    const currentMessages = state?.messages ?? [];
+    const baselineLatestMessageId =
+      currentMessages.length > 0
+        ? currentMessages[currentMessages.length - 1]!.id
+        : null;
+
+    if (isFromComposer) {
+      setDraftText("");
+      clearPendingAttachments();
+    }
+    setSending(true);
+    setError(null);
+    setNowMs(sentAt);
+    pendingBottomPinRef.current = true;
+    isNearBottomRef.current = true;
+    setJustSentPulse(true);
+    if (sendPulseTimerRef.current) {
+      clearTimeout(sendPulseTimerRef.current);
+    }
+    sendPulseTimerRef.current = setTimeout(() => {
+      setJustSentPulse(false);
+      sendPulseTimerRef.current = null;
+    }, 320);
+
+    setPendingTurnByProject((prev) => ({
+      ...prev,
+      [projectId]: {
+        clientId,
+        projectId,
+        text,
+        attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
+        sentAt,
+        deliveryState: "sending",
+        confirmedMessageId: null,
+        baselineLatestMessageId,
+        errorMessage: null,
+        completedAt: null,
+      },
+    }));
+    void triggerHapticFeedback("light");
+
+    sendControllerRef.current?.abort();
+    const controller = new AbortController();
+    sendControllerRef.current = controller;
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, sendRequestTimeoutMs);
+
+    try {
+      const sent = await api.sendDispatchMessage(projectId, text, {
+        signal: controller.signal,
+        ...(attachmentsToSend.length > 0
+          ? { attachmentIds: attachmentsToSend.map((a) => a.id) }
+          : {}),
+      });
+      setPendingTurnByProject((prev) => {
+        const cur = prev[projectId];
+        if (!cur || cur.clientId !== clientId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [projectId]: {
+            ...cur,
+            deliveryState: "accepted",
+            confirmedMessageId: sent.userMessage.id,
+          },
+        };
+      });
+      const wasDetached = Boolean(paginationRef.current?.hasMoreNewer);
+      setState((prev) => {
+        if (!prev || prev.thread.projectId !== projectId) {
+          return prev;
+        }
+        if (wasDetached) {
+          return prev;
+        }
+        const exists = prev.messages.some((m) => m.id === sent.userMessage.id);
+        return {
+          ...prev,
+          thread: sent.thread,
+          messages: exists ? prev.messages : [...prev.messages, sent.userMessage],
+        };
+      });
+      await loadDispatch({ resetWindow: wasDetached });
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : "发送消息失败";
+      const isAbortOrTimeout =
+        timedOut ||
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === "AbortError") ||
+        isTimeoutErrorMessage(rawMsg);
+      const errorMessage = isAbortOrTimeout
+        ? "发送请求超时，未在预期时间内收到总控签收"
+        : rawMsg;
+      const failedAt = Date.now();
+      setPendingTurnByProject((prev) => {
+        const cur = prev[projectId];
+        if (!cur || cur.clientId !== clientId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [projectId]: {
+            ...cur,
+            deliveryState: isAbortOrTimeout ? "timeout" : "failed",
+            errorMessage,
+            completedAt: failedAt,
+          },
+        };
+      });
+      void triggerHapticFeedback("warning");
+    } finally {
+      clearTimeout(timeoutId);
+      if (sendControllerRef.current === controller) {
+        sendControllerRef.current = null;
+      }
+      setSending(false);
+    }
+  };
+
+  const handleResolveDecision = async (
+    msg: DispatchMessage,
+    submission: DecisionReplySubmission,
+  ) => {
+    if (!projectId || resolvingIds[msg.id]) {
+      return;
+    }
+    const trimmedChoice = submission.choice?.trim() || undefined;
+    const trimmedFreeText = submission.freeText?.trim() || undefined;
+    if (!trimmedChoice && !trimmedFreeText) {
+      return;
+    }
+    setResolvingIds((prev) => ({ ...prev, [msg.id]: true }));
+    setError(null);
+    setDecisionErrors((prev) => {
+      if (!(msg.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[msg.id];
+      return next;
+    });
+    try {
+      const res = await api.resolveDispatchDecision(projectId, msg.id, {
+        choice: trimmedChoice,
+        freeText: trimmedFreeText,
+      });
+      const updatedMsg: DispatchMessage =
+        res?.message && res.message.id === msg.id
+          ? res.message
+          : {
+              ...msg,
+              status: "resolved",
+              decisionChoice:
+                trimmedChoice && trimmedFreeText
+                  ? `${trimmedChoice}（${trimmedFreeText}）`
+                  : trimmedChoice ?? trimmedFreeText ?? msg.decisionChoice,
+              resolvedAt: Date.now(),
+            };
+      fullClientMessagesRef.current = fullClientMessagesRef.current.map((m) =>
+        m.id === msg.id ? updatedMsg : m,
+      );
+      setState((prev) => {
+        if (!prev || prev.thread.projectId !== projectId) {
+          return prev;
+        }
+        const nextState: ProjectDispatchState = {
+          ...prev,
+          thread: res?.thread ?? prev.thread,
+          messages: prev.messages.map((m) =>
+            m.id === msg.id ? updatedMsg : m,
+          ),
+          ...(Array.isArray(prev.pendingDecisionIds)
+            ? {
+                pendingDecisionIds: prev.pendingDecisionIds.filter(
+                  (id) => id !== msg.id,
+                ),
+              }
+            : {}),
+        };
+        writeCachedProjectDispatch(projectId, nextState);
+        return nextState;
+      });
+      setDecisionNotes((prev) => {
+        if (!(msg.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[msg.id];
+        return next;
+      });
+      setDecisionLastFailed((prev) => {
+        if (!(msg.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[msg.id];
+        return next;
+      });
+      markDecisionResolved(projectId, msg.id, updatedMsg, res?.thread ?? null);
+      void triggerHapticFeedback("success");
+      await Promise.all([loadDispatch(), refreshRuntimeAndDispatch()]);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : "提交确认失败";
+      setDecisionErrors((prev) => ({ ...prev, [msg.id]: errMsg }));
+      setDecisionLastFailed((prev) => ({
+        ...prev,
+        [msg.id]: { choice: trimmedChoice, freeText: trimmedFreeText },
+      }));
+      void triggerHapticFeedback("warning");
+    } finally {
+      setResolvingIds((prev) => {
+        if (!(msg.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[msg.id];
+        return next;
+      });
+    }
+  };
+
+  const handleRetryDecision = async (msg: DispatchMessage) => {
+    const failed = decisionLastFailed[msg.id];
+    const currentText = decisionNotes[msg.id]?.trim() || undefined;
+    await handleResolveDecision(msg, {
+      choice: failed?.choice,
+      freeText: currentText ?? failed?.freeText,
+    });
+  };
+
+  const handleCreateStarterGame = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGameName.trim() || !newGameIdea.trim() || creatingGame) {
+      return;
+    }
+    setCreatingGame(true);
+    setError(null);
+    try {
+      const created = await api.createCraftProject({
+        name: newGameName.trim(),
+        idea: newGameIdea.trim(),
+        engineType: "web",
+        autoStart: true,
+      });
+      setNewGameName("");
+      setNewGameIdea("");
+      await refreshAll();
+      openProjectChat(created.project.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "创建游戏项目失败");
+    } finally {
+      setCreatingGame(false);
+    }
+  };
+
+  const thread = state?.thread;
+  const messages = state?.messages ?? [];
+  const rawJobs = state?.jobs ?? [];
+  const jobs = useMemo(
+    () =>
+      rawJobs.map((job) => {
+        const isLive =
+          job.status === "queued" ||
+          job.status === "starting" ||
+          job.status === "running" ||
+          job.status === "needs_input";
+        if (!isLive) return job;
+        const snap = liveWorkerActivityByTicketId[job.id];
+        if (!snap || snap.projectId !== job.projectId) return job;
+        if (
+          job.liveActivity &&
+          job.liveActivity.lastEventAt > snap.activity.lastEventAt
+        ) {
+          return job;
+        }
+        return {
+          ...job,
+          liveActivity: snap.activity,
+        };
+      }),
+    [rawJobs, liveWorkerActivityByTicketId],
+  );
+  const activeTurnWorkers = useMemo(
+    () =>
+      jobs
+        .filter(
+          (j) =>
+            j.status === "queued" ||
+            j.status === "starting" ||
+            j.status === "running" ||
+            j.status === "needs_input",
+        )
+        .map((j) => ({
+          id: j.id,
+          roleLabel: j.roleLabel,
+          taskTitle: j.taskTitle,
+          status: j.status,
+          livePhaseText: formatLiveActivityHeadline(j.liveActivity),
+        })),
+    [jobs],
+  );
+  const lastPersistedMessage =
+    messages.length > 0 ? messages[messages.length - 1]! : null;
+  const outlineItems = useMemo(
+    () => state?.userMessageOutline ?? buildOutlineFromMessages(messages),
+    [state?.userMessageOutline, messages],
+  );
+  const loadedMessageIds = useMemo(
+    () => new Set(messages.map((m) => m.id)),
+    [messages],
+  );
+  const isDetachedHistory = Boolean(pagination?.hasMoreNewer);
+  const desktopOutlineExpanded =
+    !executionDrawerOpen && (userToggledDesktopOutline ?? false);
+
+  useEffect(() => {
+    if (executionDrawerOpen) {
+      setUserToggledDesktopOutline(false);
+      setMobileOutlineOpen(false);
+    }
+  }, [executionDrawerOpen]);
+  const remainingOlderCount =
+    pagination &&
+    pagination.totalCount > messages.length &&
+    !pagination.hasMoreNewer
+      ? pagination.totalCount - messages.length
+      : null;
+  const dagTasks = projectId ? dagByProject[projectId]?.tasks ?? [] : [];
+  const activeAgent =
+    thread?.effectiveDispatcherAgent ??
+    thread?.dispatcherAgent ??
+    studioSettings?.dispatcherAgent ??
+    "opencode2";
+  const effectiveDispatcherModelLabel =
+    thread?.effectiveDispatcherModelLabel ??
+    (thread?.dispatcherModel?.trim() ||
+      studioSettings?.dispatcherModel?.trim() ||
+      "默认模型");
+
+  const activePendingTurn = projectId
+    ? (pendingTurnByProject[projectId] ?? null)
+    : null;
+  const persistedTrackedUserMsg = hasMatchingPersistedUserMessage(
+    messages,
+    activePendingTurn,
+  );
+  const suppressSeenOutcomeCard = Boolean(
+    activeProject &&
+      !activePendingTurn &&
+      thread?.status === "new_outcome" &&
+      !(isProjectOutcomeUnread?.(activeProject.id) ?? false),
+  );
+  const derivedStatus = activeProject
+    ? deriveTurnExecutionStatus({
+        thread,
+        messages,
+        jobs,
+        pendingTurn: activePendingTurn,
+        nowMs,
+        planningTimeoutMs,
+        activeAgent,
+        effectiveModelLabel: effectiveDispatcherModelLabel,
+        suppressSeenOutcomeCard,
+      })
+    : null;
+
+  const isLiveStage =
+    derivedStatus?.stage === "received" ||
+    derivedStatus?.stage === "planning" ||
+    derivedStatus?.stage === "working";
+
+  useEffect(() => {
+    if (!isLiveStage) {
+      return;
+    }
+    setNowMs(Date.now());
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isLiveStage]);
+
+  useEffect(() => {
+    if (
+      projectId &&
+      activePendingTurn &&
+      activePendingTurn.completedAt === null &&
+      derivedStatus?.stage === "completed"
+    ) {
+      const finishedAt = Date.now();
+      setPendingTurnByProject((prev) => {
+        const cur = prev[projectId];
+        if (
+          !cur ||
+          cur.clientId !== activePendingTurn.clientId ||
+          cur.completedAt !== null
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [projectId]: { ...cur, completedAt: finishedAt },
+        };
+      });
+    }
+  }, [projectId, activePendingTurn, derivedStatus?.stage]);
+
+  const handleLoadOlder = useCallback(async () => {
+    if (
+      !projectId ||
+      loadingOlderRef.current ||
+      loadingOlder ||
+      !paginationRef.current?.hasMoreOlder
+    ) {
+      return;
+    }
+    const scrollEl = scrollContainerRef.current;
+    const snapshot = scrollEl
+      ? {
+          prevScrollHeight: scrollEl.scrollHeight,
+          prevScrollTop: scrollEl.scrollTop,
+        }
+      : null;
+
+    if (!serverPaginatedRef.current) {
+      const all = fullClientMessagesRef.current;
+      const firstId = state?.messages[0]?.id;
+      const firstIdx = firstId ? all.findIndex((m) => m.id === firstId) : -1;
+      if (firstIdx <= 0) {
+        return;
+      }
+      const start = Math.max(0, firstIdx - DISPATCH_CHAT_PAGE_SIZE);
+      const olderSlice = all.slice(start, firstIdx);
+      pendingPrependScrollRef.current = snapshot;
+      let nextClientPag: DispatchMessagePagination | null = null;
+      setState((prev) => {
+        if (!prev || prev.thread.projectId !== projectId) {
+          return prev;
+        }
+        const combined = prependOlderMessages(prev.messages, olderSlice);
+        nextClientPag = buildClientPaginationMeta(all, combined);
+        return {
+          ...prev,
+          messages: combined,
+          messagePagination: nextClientPag,
+        };
+      });
+      if (nextClientPag) {
+        setPagination(nextClientPag);
+      }
+      return;
+    }
+
+    const cursor =
+      paginationRef.current.oldestCursor ?? state?.messages[0]?.id ?? null;
+    if (!cursor) {
+      return;
+    }
+    const reqSeq = requestSeqRef.current;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const page = await api.listDispatchMessages(projectId, {
+        beforeCursor: cursor,
+        limit: DISPATCH_CHAT_PAGE_SIZE,
+      });
+      if (requestSeqRef.current !== reqSeq) {
+        return;
+      }
+      const curScroll = scrollContainerRef.current;
+      pendingPrependScrollRef.current = curScroll
+        ? {
+            prevScrollHeight: curScroll.scrollHeight,
+            prevScrollTop: curScroll.scrollTop,
+          }
+        : snapshot;
+      const prevPag = paginationRef.current;
+      const nextPag: DispatchMessagePagination = {
+        totalCount: page.pagination.totalCount,
+        hasMoreOlder: page.pagination.hasMoreOlder,
+        hasMoreNewer: prevPag?.hasMoreNewer ?? false,
+        oldestCursor: page.pagination.oldestCursor,
+        newestCursor: prevPag?.newestCursor ?? page.pagination.newestCursor,
+      };
+      setState((prev) => {
+        if (!prev || prev.thread.projectId !== projectId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          messages: prependOlderMessages(prev.messages, page.messages),
+          messagePagination: nextPag,
+        };
+      });
+      setPagination(nextPag);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加载更早消息失败");
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [projectId, loadingOlder, state?.messages]);
+
+  const handleLoadNewer = useCallback(async () => {
+    if (
+      !projectId ||
+      loadingNewerRef.current ||
+      loadingNewer ||
+      !paginationRef.current?.hasMoreNewer
+    ) {
+      return;
+    }
+
+    if (!serverPaginatedRef.current) {
+      const all = fullClientMessagesRef.current;
+      const lastId = state?.messages[state.messages.length - 1]?.id;
+      const lastIdx = lastId ? all.findIndex((m) => m.id === lastId) : -1;
+      if (lastIdx < 0 || lastIdx >= all.length - 1) {
+        return;
+      }
+      const newerSlice = all.slice(
+        lastIdx + 1,
+        lastIdx + 1 + DISPATCH_CHAT_PAGE_SIZE,
+      );
+      let nextClientPag: DispatchMessagePagination | null = null;
+      setState((prev) => {
+        if (!prev || prev.thread.projectId !== projectId) {
+          return prev;
+        }
+        const combined = appendNewerMessages(prev.messages, newerSlice);
+        nextClientPag = buildClientPaginationMeta(all, combined);
+        return {
+          ...prev,
+          messages: combined,
+          messagePagination: nextClientPag,
+        };
+      });
+      if (nextClientPag) {
+        setPagination(nextClientPag);
+      }
+      return;
+    }
+
+    const cursor =
+      paginationRef.current.newestCursor ??
+      state?.messages[state.messages.length - 1]?.id ??
+      null;
+    if (!cursor) {
+      return;
+    }
+    const reqSeq = requestSeqRef.current;
+    loadingNewerRef.current = true;
+    setLoadingNewer(true);
+    try {
+      const page = await api.listDispatchMessages(projectId, {
+        afterCursor: cursor,
+        limit: DISPATCH_CHAT_PAGE_SIZE,
+      });
+      if (requestSeqRef.current !== reqSeq) {
+        return;
+      }
+      const prevPag = paginationRef.current;
+      const nextPag: DispatchMessagePagination = {
+        totalCount: page.pagination.totalCount,
+        hasMoreOlder: prevPag?.hasMoreOlder ?? true,
+        hasMoreNewer: page.pagination.hasMoreNewer,
+        oldestCursor: prevPag?.oldestCursor ?? page.pagination.oldestCursor,
+        newestCursor: page.pagination.newestCursor,
+      };
+      setState((prev) => {
+        if (!prev || prev.thread.projectId !== projectId) {
+          return prev;
+        }
+        return {
+          ...prev,
+          messages: appendNewerMessages(prev.messages, page.messages),
+          messagePagination: nextPag,
+        };
+      });
+      setPagination(nextPag);
+      if (!nextPag.hasMoreNewer) {
+        setShowScrollToBottom(false);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加载较新消息失败");
+    } finally {
+      loadingNewerRef.current = false;
+      setLoadingNewer(false);
+    }
+  }, [projectId, loadingNewer, state?.messages]);
+
+  const handleJumpToLatest = useCallback(async () => {
+    if (!projectId) {
+      return;
+    }
+    if (!paginationRef.current?.hasMoreNewer) {
+      pinScrollContainerToBottom();
+      return;
+    }
+    pendingBottomPinRef.current = true;
+    isNearBottomRef.current = true;
+    if (!serverPaginatedRef.current && fullClientMessagesRef.current.length > 0) {
+      const all = fullClientMessagesRef.current;
+      const tailSlice = all.slice(-DISPATCH_CHAT_PAGE_SIZE);
+      const clientPag = buildClientPaginationMeta(all, tailSlice);
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              messages: tailSlice,
+              messagePagination: clientPag,
+            }
+          : prev,
+      );
+      setPagination(clientPag);
+      setShowScrollToBottom(false);
+      return;
+    }
+    await loadDispatch({ resetWindow: true });
+  }, [projectId, loadDispatch, pinScrollContainerToBottom]);
+
+  const handleSelectOutlineMessage = useCallback(
+    async (messageId: string) => {
+      if (!projectId) {
+        return;
+      }
+      if (loadedMessageIds.has(messageId)) {
+        scrollMessageElementIntoView(messageId);
+        if (!isDesktopViewport) {
+          setMobileOutlineOpen(false);
+        }
+        return;
+      }
+
+      setJumpingMessageId(messageId);
+      setError(null);
+      try {
+        if (!serverPaginatedRef.current) {
+          const sliced = buildClientSliceAroundMessage(
+            fullClientMessagesRef.current,
+            messageId,
+            DISPATCH_CHAT_PAGE_SIZE,
+          );
+          if (!sliced.targetFound) {
+            setError("未在会话历史中找到该条消息");
+            return;
+          }
+          pendingJumpTargetRef.current = messageId;
+          pendingBottomPinRef.current = false;
+          isNearBottomRef.current = !sliced.pagination.hasMoreNewer;
+          setShowScrollToBottom(sliced.pagination.hasMoreNewer);
+          setState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  messages: sliced.messages,
+                  messagePagination: sliced.pagination,
+                }
+              : prev,
+          );
+          setPagination(sliced.pagination);
+          if (!isDesktopViewport) {
+            setMobileOutlineOpen(false);
+          }
+          return;
+        }
+
+        const reqSeq = requestSeqRef.current;
+        const page = await api.listDispatchMessages(projectId, {
+          aroundMessageId: messageId,
+          limit: DISPATCH_CHAT_PAGE_SIZE,
+        });
+        if (requestSeqRef.current !== reqSeq) {
+          return;
+        }
+        if (page.targetFound === false || page.messages.length === 0) {
+          setError("未在会话历史中找到该条消息");
+          return;
+        }
+        pendingJumpTargetRef.current = messageId;
+        pendingBottomPinRef.current = false;
+        isNearBottomRef.current = !page.pagination.hasMoreNewer;
+        setShowScrollToBottom(page.pagination.hasMoreNewer);
+        setState((prev) =>
+          prev
+            ? {
+                ...prev,
+                messages: page.messages,
+                messagePagination: page.pagination,
+              }
+            : prev,
+        );
+        setPagination(page.pagination);
+        if (!isDesktopViewport) {
+          setMobileOutlineOpen(false);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "定位历史消息失败");
+      } finally {
+        setJumpingMessageId(null);
+      }
+    },
+    [
+      projectId,
+      loadedMessageIds,
+      isDesktopViewport,
+      scrollMessageElementIntoView,
+    ],
+  );
+
+  const updateScrollSpyActiveUser = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    if (containerRect.height <= 0) {
+      return;
+    }
+    const userNodes = container.querySelectorAll<HTMLElement>(
+      '[data-message-role="user"][data-message-id]',
+    );
+    if (userNodes.length === 0) {
+      return;
+    }
+    const anchorY = containerRect.top + containerRect.height * 0.42;
+    let bestId: string | null = null;
+    for (const node of userNodes) {
+      const rect = node.getBoundingClientRect();
+      if (rect.top <= anchorY) {
+        bestId = node.getAttribute("data-message-id");
+      } else if (!bestId) {
+        bestId = node.getAttribute("data-message-id");
+        break;
+      } else {
+        break;
+      }
+    }
+    if (bestId) {
+      setActiveOutlineMessageId(bestId);
+    }
+  }, []);
+
+  const handleScrollContainerScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) {
+      return;
+    }
+    const nearBottom = isNearScrollBottom(el);
+    isNearBottomRef.current = nearBottom;
+    if (activeProjectIdRef.current) {
+      savedScrollByProjectRef.current[activeProjectIdRef.current] = {
+        scrollTop: el.scrollTop,
+        wasNearBottom: nearBottom,
+      };
+    }
+    setShowScrollToBottom(
+      !nearBottom || Boolean(paginationRef.current?.hasMoreNewer),
+    );
+
+    const isScrollingUp = el.scrollTop < lastScrollTopRef.current;
+    if (
+      hasInitialBottomPinnedRef.current &&
+      !loadingOlderRef.current &&
+      !loadingOlder &&
+      paginationRef.current?.hasMoreOlder &&
+      el.scrollHeight > el.clientHeight + 80 &&
+      el.scrollTop <= 60 &&
+      isScrollingUp
+    ) {
+      void handleLoadOlder();
+    }
+    lastScrollTopRef.current = el.scrollTop;
+
+    if (typeof requestAnimationFrame === "function") {
+      if (scrollSpyRafRef.current !== null) {
+        cancelAnimationFrame(scrollSpyRafRef.current);
+      }
+      scrollSpyRafRef.current = requestAnimationFrame(() => {
+        scrollSpyRafRef.current = null;
+        updateScrollSpyActiveUser();
+      });
+    }
+  }, [loadingOlder, handleLoadOlder, updateScrollSpyActiveUser]);
+
+  if (!activeProject) {
+    if (loadingData && projects.length === 0) {
+      return (
+        <div
+          data-testid="project-dispatcher-chat-view"
+          className="flex flex-1 min-h-0 items-center justify-center p-6 text-xs gs-text-muted gap-2"
+        >
+          <StudioIcon name="loader" size="md" spin />
+          <span>正在恢复项目与会话数据…</span>
+        </div>
+      );
+    }
+    if (syncStatus === "error" && projects.length === 0) {
+      return (
+        <div
+          data-testid="project-dispatcher-chat-view"
+          className="flex flex-1 min-h-0 items-center justify-center p-6"
+        >
+          <div
+            data-testid="projects-sync-error-state"
+            className="gs-surface w-full max-w-md rounded-2xl border p-6 text-center space-y-4"
+          >
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--gs-warning-soft)] border border-[var(--gs-warning-border)] gs-status-text-warning">
+              <StudioIcon name="alert-triangle" size="lg" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-semibold text-[var(--gs-text)]">
+                暂未同步到项目数据
+              </h3>
+              <p className="text-xs gs-text-muted leading-relaxed">
+                {syncError || "与控制面的连接暂时中断，网络恢复后将自动重连并同步。"}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="projects-sync-retry-button"
+              onClick={() => void retrySyncNow()}
+              className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition"
+            >
+              <StudioIcon name="refresh" size="sm" />
+              <span>重新连接并同步</span>
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div
+        data-testid="project-dispatcher-chat-view"
+        className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-6"
+      >
+        <div className="mx-auto max-w-2xl py-6">
+          <div className="gs-surface rounded-2xl border p-8 space-y-6">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]">
+                <StudioIcon name="gamepad" size="xl" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold">一个游戏，一个主总控对话窗</h2>
+                <p className="text-xs gs-text-muted">
+                  说出你想做什么游戏，自研 ACP 总控会自动组合能力包、按依赖分配隔离 Worktree 并调度后台 Worker。
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleCreateStarterGame} className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  游戏名字
+                </label>
+                <input
+                  type="text"
+                  data-testid="empty-create-name-input"
+                  value={newGameName}
+                  onChange={(e) => setNewGameName(e.target.value)}
+                  placeholder="例如：像素背包勇者"
+                  className="gs-input w-full rounded-xl border px-3.5 py-2.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  说说你想做什么玩法、美术风格或核心体验
+                </label>
+                <textarea
+                  rows={4}
+                  data-testid="empty-create-idea-input"
+                  value={newGameIdea}
+                  onChange={(e) => setNewGameIdea(e.target.value)}
+                  placeholder="我想做一个带冰冻减速和合成强化的轻度 Roguelike 塔防..."
+                  className="gs-input w-full rounded-xl border px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              {error && (
+                <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs">
+                  {error}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="submit"
+                  disabled={
+                    creatingGame || !newGameName.trim() || !newGameIdea.trim()
+                  }
+                  className="gs-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50 transition"
+                >
+                  {creatingGame ? (
+                    <StudioIcon name="loader" size="md" spin />
+                  ) : (
+                    <StudioIcon name="sparkles" size="md" />
+                  )}
+                  <span>开始打造</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const handleStopJob = async (jobId: string) => {
+    if (!projectId) {
+      return;
+    }
+    try {
+      await api.stopDispatchWorker(projectId, jobId);
+      await loadDispatch();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "停止任务失败");
+    }
+  };
+
+  const handleRetryJob = async (
+    jobId: string,
+    mode: "incremental" | "escalate_t3" | "rollback_fresh" = "incremental",
+  ) => {
+    if (!projectId) return;
+    try {
+      await api.retryDispatchWorker(projectId, jobId, mode);
+      await loadDispatch();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重派恢复任务失败");
+    }
+  };
+
+  const handleDeleteJob = async (
+    jobId: string,
+    options: BoardDeleteOptions,
+  ) => {
+    if (!projectId) return;
+    try {
+      const res = await api.archiveDispatchWorker(projectId, jobId, options);
+      setState((prev) => {
+        if (!prev || prev.thread.projectId !== projectId) return prev;
+        const existedInActive = prev.jobs.some((j) => j.id === jobId);
+        const nextJobs = prev.jobs.filter((j) => j.id !== jobId);
+        let nextArchived = prev.archivedJobsCount ?? 0;
+        if (options.mode === "archive" && !res.alreadyArchived && existedInActive) {
+          nextArchived += 1;
+        } else if (options.mode === "permanent" && !existedInActive && nextArchived > 0) {
+          nextArchived -= 1;
+        }
+        return {
+          ...prev,
+          jobs: nextJobs,
+          archivedJobsCount: nextArchived,
+        };
+      });
+      await Promise.allSettled([loadDispatch(), refreshAll()]);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setState((prev) =>
+          prev && prev.thread.projectId === projectId
+            ? { ...prev, jobs: prev.jobs.filter((j) => j.id !== jobId) }
+            : prev,
+        );
+        await Promise.allSettled([loadDispatch(), refreshAll()]);
+        throw new Error("该任务已被删除或不存在，已为您刷新看板列表");
+      }
+      throw err;
+    }
+  };
+
+  const handleDeleteDagTask = async (
+    taskId: string,
+    options: BoardDeleteOptions,
+  ) => {
+    if (!projectId) return;
+    try {
+      await api.archiveDagTask(taskId, options);
+      await Promise.allSettled([
+        refreshProjectDag(projectId),
+        loadDispatch(),
+        refreshAll(),
+      ]);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        await Promise.allSettled([
+          refreshProjectDag(projectId),
+          loadDispatch(),
+          refreshAll(),
+        ]);
+        throw new Error("该 DAG 任务已被删除或不存在，已为您刷新看板列表");
+      }
+      throw err;
+    }
+  };
+
+  const handleBatchCleanup = async (payload: BoardBatchCleanupPayload) => {
+    if (!projectId) {
+      return {
+        cleanedJobIds: [],
+        cleanedDagTaskIds: [],
+        skippedJobIds: [],
+        skippedDagTaskIds: [],
+        failedItems: [],
+      };
+    }
+    const res = await api.batchCleanupBoardItems(projectId, payload);
+    if (res.cleanedJobIds.length > 0) {
+      const cleanedSet = new Set(res.cleanedJobIds);
+      setState((prev) => {
+        if (!prev || prev.thread.projectId !== projectId) return prev;
+        return {
+          ...prev,
+          jobs: prev.jobs.filter((j) => !cleanedSet.has(j.id)),
+          archivedJobsCount:
+            payload.mode === "archive"
+              ? (prev.archivedJobsCount ?? 0) + res.cleanedJobIds.length
+              : prev.archivedJobsCount,
+        };
+      });
+    }
+    await Promise.allSettled([
+      loadDispatch(),
+      refreshProjectDag(projectId),
+      refreshAll(),
+    ]);
+    return res;
+  };
+
+  const handleRestoreBoardItems = async (payload: BoardRestorePayload) => {
+    if (!projectId) return;
+    await api.batchRestoreBoardItems(projectId, payload);
+    await Promise.allSettled([
+      loadDispatch(),
+      refreshProjectDag(projectId),
+      refreshAll(),
+    ]);
+  };
+
+  const handleLoadArchivedBoardItems = async () => {
+    if (!projectId) {
+      return { jobs: [], dagTasks: [] };
+    }
+    return api.listArchivedBoardItems(projectId);
+  };
+
+  const handleRecoverInterrupted = async () => {
+    if (!projectId || recoveringTurn) return;
+    setRecoveringTurn(true);
+    try {
+      await api.recoverInterruptedThread(projectId);
+      await loadDispatch();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "恢复调度失败");
+    } finally {
+      setRecoveringTurn(false);
+    }
+  };
+
+  const handleManualRefresh = async () => {
+    setManualRefreshing(true);
+    try {
+      await loadDispatch();
+    } finally {
+      setManualRefreshing(false);
+    }
+  };
+
+  const handleRetryTurn = async () => {
+    if (!projectId || !derivedStatus?.canRetry) {
+      return;
+    }
+    if (derivedStatus.retryKind === "recover") {
+      const startedAt = Date.now();
+      setNowMs(startedAt);
+      setPendingTurnByProject((prev) => ({
+        ...prev,
+        [projectId]: {
+          clientId: `recover-${startedAt}`,
+          projectId,
+          text: derivedStatus.retryText ?? "",
+          sentAt: startedAt,
+          deliveryState: "accepted",
+          confirmedMessageId: null,
+          baselineLatestMessageId:
+            messages.length > 0 ? messages[messages.length - 1]!.id : null,
+          errorMessage: null,
+          completedAt: null,
+        },
+      }));
+      await handleRecoverInterrupted();
+      return;
+    }
+    if (derivedStatus.retryText || activePendingTurn?.attachments?.length) {
+      await handleSendMessage(
+        derivedStatus.retryText ?? activePendingTurn?.text ?? "",
+        activePendingTurn?.attachments,
+      );
+    }
+  };
+
+  const handleRestoreFailedDraft = () => {
+    if (!projectId || !activePendingTurn) {
+      return;
+    }
+    setDraftText(activePendingTurn.text);
+    if (activePendingTurn.attachments && activePendingTurn.attachments.length > 0) {
+      setPendingAttachments(
+        activePendingTurn.attachments.map((att) => ({
+          localId: `restored-${att.id}`,
+          file: null,
+          previewUrl: dispatchAttachmentUrl(projectId, att.id),
+          name: att.name,
+          sizeBytes: att.sizeBytes,
+          status: "uploaded" as const,
+          attachment: att,
+        })),
+      );
+    }
+    setPendingTurnByProject((prev) => {
+      const next = { ...prev };
+      delete next[projectId];
+      return next;
+    });
+  };
+
+  return (
+    <div
+      data-testid="project-dispatcher-chat-view"
+      className="flex flex-1 min-h-0 flex-col w-full"
+    >
+      {focusedWorkerSessionJobId ? (
+        <ProjectWorkerLiveSessionView
+          projectId={activeProject.id}
+          projectName={activeProject.name}
+          jobId={focusedWorkerSessionJobId}
+          jobs={jobs}
+          onRefreshDispatch={() => loadDispatch({ resetWindow: false })}
+          onStopJob={handleStopJob}
+          onRetryJob={handleRetryJob}
+        />
+      ) : projectViewMode === "board" ? (
+        <div
+          key={`${activeProject.id}:board`}
+          className="gs-view-enter flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-4 sm:px-5 py-4"
+        >
+          <ProjectTaskKanbanBoard
+            projectName={activeProject.name}
+            jobs={jobs}
+            dagTasks={dagTasks}
+            archivedJobsCount={
+              (state?.archivedJobsCount ?? 0) +
+              (state?.archivedDagTasksCount ?? 0)
+            }
+            threadStatus={thread?.status ?? "idle"}
+            loading={loading}
+            autoRefresh={autoRefresh}
+            onToggleAutoRefresh={() => setAutoRefresh((v) => !v)}
+            refreshIntervalSec={Math.round(refreshIntervalMs / 1000)}
+            lastUpdatedAt={lastUpdatedAt}
+            onRefreshNow={() => void loadDispatch()}
+            onSelectJob={(jobId) => {
+              const matched = jobs.find((item) => item.id === jobId);
+              if (matched) {
+                markCompletedJobSeen?.(activeProject.id, matched);
+              }
+              openExecutionDrawer(
+                "report",
+                jobId,
+                matched?.dispatchMessageId ?? null,
+              );
+            }}
+            isJobCompletionUnread={(job) =>
+              isCompletedJobUnread?.(activeProject.id, job) ?? false
+            }
+            onMarkJobCompletionSeen={(job) =>
+              markCompletedJobSeen?.(activeProject.id, job)
+            }
+            onOpenWorkerChat={(jobId) => {
+              openWorkerLiveSession(jobId, {
+                projectId: activeProject.id,
+                returnView: "board",
+              });
+            }}
+            onStopJob={(jobId) => void handleStopJob(jobId)}
+            onRetryJob={(jobId, mode) => void handleRetryJob(jobId, mode)}
+            onDeleteJob={handleDeleteJob}
+            onDeleteDagTask={handleDeleteDagTask}
+            onBatchCleanup={handleBatchCleanup}
+            onRestoreItems={handleRestoreBoardItems}
+            onLoadArchivedItems={handleLoadArchivedBoardItems}
+            onSelectDagTask={(taskId) => openTaskInspector(taskId)}
+            onOpenKnowledgePath={(docPath) => openKnowledgeDoc(docPath)}
+            onBackToChat={() => setProjectViewMode("chat")}
+          />
+        </div>
+      ) : projectViewMode === "reports" ? (
+        <div
+          key={`${activeProject.id}:reports`}
+          className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
+        >
+          <ProjectTaskReportsView
+            projectId={activeProject.id}
+            projectName={activeProject.name}
+          />
+        </div>
+      ) : projectViewMode === "knowledge" ? (
+        <div
+          key={`${activeProject.id}:knowledge`}
+          className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
+        >
+          <ProjectKnowledgeBaseView
+            projectId={activeProject.id}
+            projectName={activeProject.name}
+          />
+        </div>
+      ) : projectViewMode === "skills" ? (
+        <div
+          key={`${activeProject.id}:skills`}
+          className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
+        >
+          <ProjectCapabilitiesView
+            projectId={activeProject.id}
+            projectName={activeProject.name}
+            viewMode="project"
+          />
+        </div>
+      ) : projectViewMode === "preview" ? (
+        <div
+          key={`${activeProject.id}:preview`}
+          className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
+        >
+          <ProjectPreviewView
+            project={activeProject}
+            dispatchState={state}
+            loading={loading}
+            onRefresh={() => void loadDispatch({ resetWindow: false })}
+            onOpenReport={(jobId) => {
+              const matched = jobs.find((item) => item.id === jobId);
+              openExecutionDrawer(
+                "report",
+                jobId,
+                matched?.dispatchMessageId ?? null,
+              );
+            }}
+            onBackToChat={() => setProjectViewMode("chat")}
+          />
+        </div>
+      ) : (
+        <div
+          key={`${activeProject.id}:chat`}
+          className="gs-view-enter flex flex-1 min-h-0 flex-row w-full overflow-hidden"
+        >
+          <div className="relative flex flex-1 min-w-0 min-h-0 flex-col">
+            {outlineItems.length > 0 && (
+              <div className="pointer-events-none absolute top-2.5 right-3 sm:right-5 z-10 flex justify-end">
+                <button
+                  type="button"
+                  data-testid="chat-outline-toggle"
+                  aria-expanded={
+                    isDesktopViewport
+                      ? desktopOutlineExpanded
+                      : mobileOutlineOpen
+                  }
+                  aria-label={
+                    (isDesktopViewport ? desktopOutlineExpanded : mobileOutlineOpen)
+                      ? "收起会话大纲"
+                      : `展开会话大纲（${outlineItems.length} 条）`
+                  }
+                  title={`会话大纲（${outlineItems.length} 条发送记录）`}
+                  onClick={() => {
+                    if (isDesktopViewport) {
+                      const nextOpen = !desktopOutlineExpanded;
+                      if (nextOpen && executionDrawerOpen) {
+                        closeExecutionDrawer();
+                      }
+                      setUserToggledDesktopOutline(nextOpen);
+                    } else {
+                      setMobileOutlineOpen((prev) => !prev);
+                    }
+                  }}
+                  className={`pointer-events-auto inline-flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition ${
+                    (
+                      isDesktopViewport
+                        ? desktopOutlineExpanded
+                        : mobileOutlineOpen
+                    )
+                      ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                      : "gs-surface border-[var(--gs-border)] gs-text-muted hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)]"
+                  }`}
+                >
+                  <StudioIcon
+                    name="chat-outline"
+                    size="xs"
+                    weight={
+                      (
+                        isDesktopViewport
+                          ? desktopOutlineExpanded
+                          : mobileOutlineOpen
+                      )
+                        ? "duotone"
+                        : "regular"
+                    }
+                  />
+                  <span className="tabular-nums text-[10.5px]">
+                    {outlineItems.length}
+                  </span>
+                </button>
+              </div>
+            )}
+            {/* 纯净无边框对话流：上方零堆叠 */}
+            <div
+              ref={scrollContainerRef}
+              data-testid="dispatch-chat-scroll-container"
+              onScroll={handleScrollContainerScroll}
+              className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-3.5 sm:px-8 py-4 sm:py-6"
+            >
+              <div
+                ref={messagesInnerRef}
+                data-testid="dispatch-chat-stream"
+                className="gs-chat-stream mx-auto w-full max-w-[760px]"
+              >
+                {pagination?.hasMoreOlder && (
+                  <div className="flex justify-center pt-1 pb-2">
+                    <button
+                      type="button"
+                      data-testid="chat-load-older-button"
+                      disabled={loadingOlder}
+                      onClick={() => void handleLoadOlder()}
+                      className="gs-surface-subtle inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border)] px-3.5 py-1.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] disabled:opacity-50 transition"
+                    >
+                      {loadingOlder ? (
+                        <StudioIcon name="loader" size="xs" spin />
+                      ) : (
+                        <StudioIcon name="arrow-up" size="xs" />
+                      )}
+                      <span>
+                        {loadingOlder
+                          ? "正在加载更早消息…"
+                          : remainingOlderCount
+                            ? `加载更早消息（还有 ${remainingOlderCount} 条）`
+                            : "加载更早消息"}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {loading && messages.length === 0 && !activePendingTurn ? (
+                <div className="flex items-center justify-center py-16 text-xs gs-text-muted gap-2">
+                  <StudioIcon name="loader" size="md" spin />
+                  <span>正在加载该项目的总控会话…</span>
+                </div>
+              ) : error && !state && messages.length === 0 && !activePendingTurn ? (
+                <div
+                  data-testid="dispatch-load-error-state"
+                  className="mx-auto max-w-[440px] py-14 sm:py-20 text-center space-y-4"
+                >
+                  <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--gs-warning-soft)] border border-[var(--gs-warning-border)] gs-status-text-warning">
+                    <StudioIcon name="alert-triangle" size="lg" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h3 className="text-[15px] font-semibold text-[var(--gs-text)]">
+                      对话内容加载受阻
+                    </h3>
+                    <p className="text-xs gs-text-muted leading-relaxed">
+                      {error}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="dispatch-load-retry-button"
+                    onClick={() => void loadDispatch({ resetWindow: true })}
+                    className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition"
+                  >
+                    <StudioIcon name="refresh" size="sm" />
+                    <span>重新加载对话</span>
+                  </button>
+                </div>
+              ) : messages.length === 0 && !activePendingTurn ? (
+                <div className="@container w-full mx-auto max-w-[560px] py-8 sm:py-20 text-center space-y-4 sm:space-y-6">
+                  <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl gs-brand-mark">
+                    <StudioIcon name="brand-mark" size="xl" weight="fill" />
+                  </div>
+                  <div className="space-y-2">
+                    <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
+                      开始和「{activeProject.name}」总控对话
+                    </h3>
+                    <p className="hidden sm:block mx-auto max-w-md text-[12.5px] gs-text-muted leading-relaxed">
+                      用自然语言描述你想做的功能、手感调整或验收要求，总控会自动组合能力包并调派后台
+                      Agent，任务报告与协作轨迹可在右侧按需展开，能力与预览可在左侧项目树随时切换。
+                    </p>
+                  </div>
+                  <div className="grid gap-2.5 @[360px]:grid-cols-2 pt-1 text-left">
+                    {STARTER_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => setDraftText(prompt)}
+                        className="gs-starter-card group flex items-start justify-between gap-2.5 rounded-2xl px-4 py-3 text-[12px] leading-relaxed text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+                      >
+                        <span className="line-clamp-2">{prompt}</span>
+                        <StudioIcon
+                          name="arrow-right"
+                          size="xs"
+                          tone="muted"
+                          className="mt-1 shrink-0 opacity-50 transition-transform group-hover:translate-x-0.5 group-hover:opacity-100"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                messages.map((msg, idx) => {
+                  const prevMsg = idx > 0 ? messages[idx - 1]! : null;
+                  const spacing = classifyChatMessageSpacing(prevMsg, msg);
+                  const isHighlighted = highlightedMessageId === msg.id;
+                  const highlightAttr = isHighlighted ? "true" : "false";
+                  const highlightClass = isHighlighted
+                    ? "gs-message-jump-highlight"
+                    : "";
+
+                  if (msg.role === "user") {
+                    const isTrackedUserMsg =
+                      persistedTrackedUserMsg?.id === msg.id;
+                    const msgAttachments = extractMessageAttachments(msg);
+                    const hasText = Boolean(msg.contentMd.trim());
+                    return (
+                      <div
+                        key={msg.id}
+                        data-message-id={msg.id}
+                        data-message-role={msg.role}
+                        data-highlighted={highlightAttr}
+                        data-spacing-tier={spacing.tier}
+                        className={`gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end transition ${highlightClass}`}
+                      >
+                        <div className="gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[18px] rounded-br-[5px] px-4 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                          {msgAttachments.length > 0 && (() => {
+                            const galleryItems: MediaLightboxItem[] = msgAttachments.map(
+                              (att) => {
+                                const imgSrc = dispatchAttachmentUrl(
+                                  att.projectId || projectId || "",
+                                  att.id,
+                                );
+                                return {
+                                  id: `dispatch-att:${att.id}`,
+                                  src: imgSrc,
+                                  alt: att.name,
+                                  title: att.name,
+                                  sourcePath: att.name,
+                                  sourceLabel: "对话附件",
+                                  mimeType: att.mimeType,
+                                  sizeBytes: att.sizeBytes,
+                                };
+                              },
+                            );
+                            return (
+                              <div
+                                data-testid="dispatch-message-attachments"
+                                className={`flex flex-wrap gap-2 ${hasText ? "mb-2" : ""}`}
+                              >
+                                {galleryItems.map((item, idx) => (
+                                  <InlineMediaThumbnail
+                                    key={item.id}
+                                    item={item}
+                                    variant="compact"
+                                    className={
+                                      galleryItems.length === 1
+                                        ? "max-w-[280px]"
+                                        : "max-w-[168px]"
+                                    }
+                                    onOpen={() =>
+                                      setLightboxState({
+                                        items: galleryItems,
+                                        index: idx,
+                                      })
+                                    }
+                                  />
+                                ))}
+                              </div>
+                            );
+                          })()}
+                          {hasText && <div>{msg.contentMd}</div>}
+                        </div>
+                        {isTrackedUserMsg && activePendingTurn && (
+                          <MessageReceiptBadge
+                            state={activePendingTurn.deliveryState}
+                          />
+                        )}
+                      </div>
+                    );
+                  }
+
+                  if (msg.kind === "progress_capsule") {
+                    const payloadJobs = Array.isArray(msg.payload.jobs)
+                      ? (msg.payload.jobs as Array<{
+                          id?: string;
+                          taskTitle: string;
+                          roleLabel: string;
+                          status: string;
+                          attemptNo?: number;
+                          agentId?: string;
+                          modelId?: string | null;
+                          effectiveModelLabel?: string;
+                          modelTier?: string;
+                          lastError?: string | null;
+                          recoveryState?: "waiting_network" | "auto_retrying" | null;
+                          nextRetryAt?: number | null;
+                        }>)
+                      : [];
+                    const capAgent =
+                      typeof msg.payload.dispatcherAgent === "string" &&
+                      msg.payload.dispatcherAgent.trim()
+                        ? msg.payload.dispatcherAgent.trim()
+                        : activeAgent;
+                    const capModelLabel =
+                      typeof msg.payload.dispatcherModelLabel === "string" &&
+                      msg.payload.dispatcherModelLabel.trim()
+                        ? msg.payload.dispatcherModelLabel.trim()
+                        : typeof msg.payload.dispatcherModel === "string" &&
+                            msg.payload.dispatcherModel.trim()
+                          ? msg.payload.dispatcherModel.trim()
+                          : effectiveDispatcherModelLabel;
+                    return (
+                      <div
+                        key={msg.id}
+                        data-message-id={msg.id}
+                        data-message-role={msg.role}
+                        data-highlighted={highlightAttr}
+                        data-spacing-tier={spacing.tier}
+                        className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
+                      >
+                        <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
+                          <StudioIcon name="layers" size="sm" />
+                        </div>
+                        <div
+                          data-testid={`progress-capsule-${msg.id}`}
+                          onClick={() => openExecutionDrawer("trace", null, msg.id)}
+                          className="gs-card gs-card-interactive gs-stack-tight min-w-0 flex-1 cursor-pointer rounded-2xl border px-4 py-3 text-left transition"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[12.5px] font-medium">
+                            <span className="text-[var(--gs-text)] tracking-[-0.01em]">
+                              {msg.contentMd}
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {payloadJobs.some((j) => {
+                                const liveStatus =
+                                  (j.id
+                                    ? jobs.find((item) => item.id === j.id)
+                                        ?.status
+                                    : undefined) ?? j.status;
+                                return [
+                                  "queued",
+                                  "starting",
+                                  "running",
+                                  "needs_input",
+                                ].includes(liveStatus);
+                              }) && (
+                                <button
+                                  type="button"
+                                  data-testid={`open-capsule-workers-${msg.id}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openExecutionDrawer("workers", null, msg.id);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-full bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition shrink-0"
+                                >
+                                  <StudioIcon name="cpu" size="xs" />
+                                  <span>Worker ({payloadJobs.length})</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                data-testid={`open-execution-trace-${msg.id}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openExecutionDrawer("trace", null, msg.id);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full bg-[var(--gs-surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition shrink-0"
+                              >
+                                <StudioIcon name="network" size="xs" />
+                                <span>协作网与步骤</span>
+                                <StudioIcon
+                                  name="chevron-right"
+                                  size="xs"
+                                  className="opacity-70"
+                                />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] gs-text-muted opacity-70">
+                            <span
+                              data-testid={`capsule-coordinator-badge-${msg.id}`}
+                              className="inline-flex items-center gap-1 font-mono"
+                            >
+                              <span>主代理 {capAgent}</span>
+                              <span>· {capModelLabel}</span>
+                            </span>
+                          </div>
+
+                          {payloadJobs.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-[var(--gs-hairline)]">
+                              {payloadJobs.map((j, i) => {
+                                const liveJob = j.id
+                                  ? jobs.find((item) => item.id === j.id)
+                                  : undefined;
+                                const jobAgent =
+                                  typeof j.agentId === "string" &&
+                                  j.agentId.trim()
+                                    ? j.agentId.trim()
+                                    : (liveJob?.agentId ??
+                                      studioSettings?.workerAgent ??
+                                      "antigravity");
+                                const jobModelLabel =
+                                  typeof j.effectiveModelLabel === "string" &&
+                                  j.effectiveModelLabel.trim()
+                                    ? j.effectiveModelLabel.trim()
+                                    : (liveJob?.effectiveModelLabel ??
+                                      (typeof j.modelId === "string" &&
+                                      j.modelId.trim()
+                                        ? j.modelId.trim()
+                                        : liveJob?.modelId?.trim() ||
+                                          "默认模型"));
+                                const jobTier =
+                                  typeof j.modelTier === "string" &&
+                                  j.modelTier.trim()
+                                    ? j.modelTier.trim()
+                                    : liveJob?.modelTier;
+                                const effectiveStatus = liveJob?.status ?? j.status;
+                                const isChipLive =
+                                  effectiveStatus === "running" ||
+                                  effectiveStatus === "starting" ||
+                                  effectiveStatus === "queued" ||
+                                  effectiveStatus === "needs_input";
+                                const chipPhaseText = isChipLive
+                                  ? formatLiveActivityHeadline(liveJob?.liveActivity)
+                                  : null;
+                                const jobSignal = resolveWorkerJobSignal(effectiveStatus, {
+                                  recoveryState: j.recoveryState,
+                                  unreadCompletion: j.id
+                                    ? (isCompletedJobUnread?.(activeProject.id, {
+                                        id: j.id,
+                                        status: effectiveStatus,
+                                        finishedAt: liveJob?.finishedAt ?? null,
+                                        updatedAt: liveJob?.updatedAt ?? null,
+                                      }) ?? false)
+                                    : false,
+                                });
+                                const jobStatusMeta = getWorkerJobStatusMeta(
+                                  effectiveStatus,
+                                  j.recoveryState,
+                                  {
+                                    unreadCompletion:
+                                      jobSignal.kind === "unread_completion",
+                                  },
+                                );
+                                return (
+                                  <button
+                                    key={j.id ?? i}
+                                    type="button"
+                                    data-testid={
+                                      j.id ? `capsule-job-chip-${j.id}` : undefined
+                                    }
+                                    title={j.lastError ?? liveJob?.lastError ?? undefined}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (j.id) {
+                                        markCompletedJobSeen?.(activeProject.id, {
+                                          id: j.id,
+                                          status: effectiveStatus,
+                                          finishedAt: liveJob?.finishedAt ?? null,
+                                          updatedAt: liveJob?.updatedAt ?? null,
+                                        });
+                                      }
+                                      openExecutionDrawer(
+                                        !j.id || isChipLive ? "workers" : "report",
+                                        j.id ?? null,
+                                        msg.id,
+                                      );
+                                    }}
+                                    className="inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-[var(--gs-surface-subtle)]/85 px-2.5 py-1 text-[11px] gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
+                                  >
+                                    <StatusSignalIndicator
+                                      signal={jobSignal}
+                                      showQuietIcon
+                                    />
+                                    <span className="font-semibold text-[var(--gs-text)]">
+                                      {j.roleLabel}
+                                    </span>
+                                    <span
+                                      title={j.taskTitle}
+                                      className="truncate max-w-[160px] text-[var(--gs-text-secondary)]"
+                                    >
+                                      {j.taskTitle}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-medium ${jobStatusMeta.textClass}`}
+                                    >
+                                      {chipPhaseText ?? jobStatusMeta.label}
+                                    </span>
+                                    <span
+                                      data-testid={
+                                        j.id
+                                          ? `capsule-job-runtime-${j.id}`
+                                          : undefined
+                                      }
+                                      className="font-mono text-[9.5px] gs-text-muted opacity-65"
+                                    >
+                                      · {jobAgent} / {jobModelLabel}
+                                      {jobTier ? ` (${jobTier.toUpperCase()})` : ""}
+                                    </span>
+                                    {j.attemptNo && j.attemptNo > 1 && (
+                                      <span className="gs-status-text-warning font-medium">
+                                        · 自愈#{j.attemptNo}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (msg.kind === "decision_card") {
+                    const title =
+                      typeof msg.payload.title === "string"
+                        ? msg.payload.title
+                        : "需要你的决策";
+                    const question =
+                      typeof msg.payload.question === "string"
+                        ? msg.payload.question
+                        : msg.contentMd;
+                    const options = Array.isArray(msg.payload.options)
+                      ? (msg.payload.options as Array<{
+                          id: string;
+                          label: string;
+                          description?: string;
+                        }>)
+                      : [];
+                    const isPending = msg.status === "pending_decision";
+                    const isResolved = msg.status === "resolved";
+                    const isSuperseded = msg.status === "superseded";
+                    const supersededReason =
+                      typeof msg.payload.supersededReason === "string" &&
+                      msg.payload.supersededReason.trim()
+                        ? msg.payload.supersededReason.trim()
+                        : "已结束";
+
+                    return (
+                      <div
+                        key={msg.id}
+                        data-message-id={msg.id}
+                        data-message-role={msg.role}
+                        data-highlighted={highlightAttr}
+                        data-spacing-tier={spacing.tier}
+                        className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
+                      >
+                        <div
+                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                            isPending
+                              ? "bg-[var(--gs-warning-soft)] border-[var(--gs-warning-border)] gs-status-text-warning"
+                              : "gs-surface-subtle border-[var(--gs-border)] gs-text-muted"
+                          }`}
+                        >
+                          <StudioIcon
+                            name={isPending ? "zap" : "check-circle"}
+                            size="xs"
+                            weight={isPending ? "fill" : "regular"}
+                          />
+                        </div>
+                        <div
+                          data-testid={`decision-card-${msg.id}`}
+                          data-decision-status={msg.status}
+                          className={`gs-stack-list min-w-0 flex-1 rounded-2xl p-4 pl-5 ${
+                            isPending
+                              ? "gs-editorial-card gs-editorial-card-warning"
+                              : "gs-surface-subtle border opacity-85"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <span
+                              className={`text-xs font-semibold ${
+                                isPending
+                                  ? "gs-status-text-warning"
+                                  : "gs-text-muted"
+                              }`}
+                            >
+                              {title}
+                            </span>
+                            {isResolved && (
+                              <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] gs-status-text-success font-medium">
+                                <StudioIcon name="check-circle" size="sm" className="mt-0.5" />
+                                <span className="min-w-0 break-words">
+                                  已回复：{msg.decisionChoice}
+                                </span>
+                              </span>
+                            )}
+                            {isSuperseded && (
+                              <span
+                                data-testid={`decision-superseded-${msg.id}`}
+                                className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] gs-text-muted font-medium"
+                              >
+                                <StudioIcon name="check-circle" size="sm" className="mt-0.5" />
+                                <span className="min-w-0 break-words">
+                                  {supersededReason}
+                                </span>
+                              </span>
+                            )}
+                          </div>
+                          {isMergeConflictPayload(msg.payload) ? (
+                            <MergeConflictCardBody
+                              cardId={msg.id}
+                              title={title}
+                              question={question}
+                              payload={msg.payload}
+                              projectId={projectId}
+                            />
+                          ) : (
+                            <MarkdownContent
+                              content={question}
+                              context={{ surface: "chat", projectId }}
+                            />
+                          )}
+
+                          {isPending && (
+                            <DecisionCardReplyControls
+                              cardId={msg.id}
+                              options={options}
+                              value={decisionNotes[msg.id] ?? ""}
+                              onChange={(nextValue) =>
+                                setDecisionNotes((prev) => ({
+                                  ...prev,
+                                  [msg.id]: nextValue,
+                                }))
+                              }
+                              onSubmit={(submission) =>
+                                handleResolveDecision(msg, submission)
+                              }
+                              submitting={Boolean(resolvingIds[msg.id])}
+                              error={decisionErrors[msg.id] ?? null}
+                              onRetry={
+                                decisionLastFailed[msg.id]
+                                  ? () => handleRetryDecision(msg)
+                                  : undefined
+                              }
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (msg.kind === "outcome_card") {
+                    const previewUrl =
+                      typeof msg.payload.previewUrl === "string"
+                        ? msg.payload.previewUrl
+                        : null;
+                    const anyFailed = Boolean(msg.payload.anyFailed);
+                    const outcomeCapsuleId =
+                      typeof msg.payload.capsuleMessageId === "string"
+                        ? msg.payload.capsuleMessageId
+                        : null;
+                    const targetReportJobId = resolveOutcomeTargetJobId(
+                      msg.payload,
+                      jobs,
+                    );
+                    return (
+                      <div
+                        key={msg.id}
+                        data-message-id={msg.id}
+                        data-message-role={msg.role}
+                        data-highlighted={highlightAttr}
+                        data-spacing-tier={spacing.tier}
+                        className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
+                      >
+                        <div
+                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                            anyFailed
+                              ? "bg-[var(--gs-warning-soft)] border-[var(--gs-warning-border)] gs-status-text-warning"
+                              : "bg-[var(--gs-success-soft)] border-[var(--gs-success-border)] gs-status-text-success"
+                          }`}
+                        >
+                          <StudioIcon name="check-circle" size="sm" />
+                        </div>
+                        <div
+                          data-testid={`outcome-card-${msg.id}`}
+                          className={`gs-stack-list min-w-0 flex-1 rounded-2xl p-4 pl-5 ${
+                            anyFailed
+                              ? "gs-editorial-card gs-editorial-card-warning"
+                              : "gs-editorial-card gs-editorial-card-success"
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span
+                              className={`text-xs font-semibold ${
+                                anyFailed
+                                  ? "gs-status-text-warning"
+                                  : "gs-status-text-success"
+                              }`}
+                            >
+                              {anyFailed ? "阶段汇报（部分受阻）" : "成果验收卡"}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                data-testid={`outcome-open-trace-${msg.id}`}
+                                data-navigation-kind="drawer"
+                                title="在右侧检查栏查看协作轨迹"
+                                onClick={() =>
+                                  openExecutionDrawer(
+                                    "trace",
+                                    targetReportJobId,
+                                    outcomeCapsuleId,
+                                  )
+                                }
+                                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium gs-text-muted hover:text-[var(--gs-text)] transition"
+                              >
+                                <StudioIcon name="network" size="xs" />
+                                <span>协作轨迹</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`outcome-open-report-${msg.id}`}
+                                data-navigation-kind="drawer"
+                                title="在右侧检查栏查看执行结果"
+                                onClick={() =>
+                                  openExecutionDrawer(
+                                    "report",
+                                    targetReportJobId,
+                                    outcomeCapsuleId,
+                                  )
+                                }
+                                className={`${
+                                  previewUrl ? "gs-btn-ghost border" : "gs-btn-primary font-semibold"
+                                } inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition`}
+                              >
+                                <StudioIcon name="file-text" size="xs" />
+                                <span>查看执行结果</span>
+                              </button>
+                              {previewUrl && projectId && (
+                                <button
+                                  type="button"
+                                  data-testid={`outcome-open-preview-${msg.id}`}
+                                  data-navigation-kind="page-jump"
+                                  title="切换至实时预览页试玩"
+                                  onClick={() =>
+                                    openProjectView(projectId, "preview")
+                                  }
+                                  className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition"
+                                >
+                                  <StudioIcon name="play" size="xs" />
+                                  <span>打开试玩预览</span>
+                                  <StudioIcon name="arrow-up-right" size="xs" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <MarkdownContent
+                            content={msg.contentMd}
+                            context={{ surface: "chat", projectId }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  if (msg.kind === "error") {
+                    return (
+                      <div
+                        key={msg.id}
+                        data-message-id={msg.id}
+                        data-message-role={msg.role}
+                        data-highlighted={highlightAttr}
+                        data-spacing-tier={spacing.tier}
+                        className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
+                      >
+                        <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-danger-soft)] border border-[var(--gs-danger-border)] gs-status-text-danger">
+                          <StudioIcon name="alert-triangle" size="sm" />
+                        </div>
+                        <div className="gs-editorial-card gs-editorial-card-danger gs-chat-prose-compact min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 gs-status-text-danger">
+                          {msg.contentMd}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  /* 普通助手回复：去框化高可读排版 */
+                  return (
+                    <div
+                      key={msg.id}
+                      data-message-id={msg.id}
+                      data-message-role={msg.role}
+                      data-highlighted={highlightAttr}
+                      data-spacing-tier={spacing.tier}
+                      className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
+                    >
+                      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
+                        <StudioIcon name="bot" size="sm" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <MarkdownContent
+                          content={msg.contentMd}
+                          context={{ surface: "chat", projectId }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              {isDetachedHistory && (
+                <div
+                  data-spacing-tier="section"
+                  className="gs-chat-row flex flex-wrap items-center justify-center gap-2"
+                >
+                  <button
+                    type="button"
+                    data-testid="chat-load-newer-button"
+                    disabled={loadingNewer}
+                    onClick={() => void handleLoadNewer()}
+                    className="gs-surface-subtle inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border)] px-3.5 py-1.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] disabled:opacity-50 transition"
+                  >
+                    {loadingNewer ? (
+                      <StudioIcon name="loader" size="xs" spin />
+                    ) : (
+                      <StudioIcon name="arrow-down" size="xs" />
+                    )}
+                    <span>{loadingNewer ? "正在加载较新消息…" : "加载较新消息"}</span>
+                  </button>
+                </div>
+              )}
+              {activePendingTurn && !persistedTrackedUserMsg && (
+                <div
+                  data-spacing-tier={classifyTrailingBlockSpacing(
+                    lastPersistedMessage,
+                    "optimistic_user",
+                  )}
+                  className="gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end"
+                >
+                  <div
+                    data-testid="optimistic-user-message"
+                    className="gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[18px] rounded-br-[5px] px-4 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+                  >
+                    {activePendingTurn.attachments &&
+                      activePendingTurn.attachments.length > 0 && (
+                        <div
+                          data-testid="optimistic-message-attachments"
+                          className={`flex flex-wrap gap-2 ${activePendingTurn.text.trim() ? "mb-2" : ""}`}
+                        >
+                          {activePendingTurn.attachments.map((att) => (
+                            <img
+                              key={att.id}
+                              src={dispatchAttachmentUrl(
+                                att.projectId || projectId || "",
+                                att.id,
+                              )}
+                              alt={att.name}
+                              className="h-24 w-24 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] object-cover"
+                            />
+                          ))}
+                        </div>
+                      )}
+                    {activePendingTurn.text.trim() && (
+                      <div>{activePendingTurn.text}</div>
+                    )}
+                  </div>
+                  <MessageReceiptBadge state={activePendingTurn.deliveryState} />
+                </div>
+              )}
+              {derivedStatus && (
+                <TurnExecutionStatusCard
+                  status={derivedStatus}
+                  spacingTier={classifyTrailingBlockSpacing(
+                    activePendingTurn && !persistedTrackedUserMsg
+                      ? {
+                          role: "user",
+                          kind: "text",
+                          createdAt: activePendingTurn.sentAt,
+                        }
+                      : lastPersistedMessage,
+                    "status_card",
+                  )}
+                  activeAgent={activeAgent}
+                  effectiveModelLabel={effectiveDispatcherModelLabel}
+                  activeWorkers={activeTurnWorkers}
+                  retrying={sending || recoveringTurn}
+                  refreshing={manualRefreshing}
+                  onRetry={() => void handleRetryTurn()}
+                  onRestoreDraft={handleRestoreFailedDraft}
+                  onRefresh={() => void handleManualRefresh()}
+                  onOpenWorkers={() => openExecutionDrawer("workers", null, null)}
+                  onOpenWorker={(jobId) =>
+                    openWorkerLiveSession(jobId, {
+                      projectId: activeProject.id,
+                      returnView: "chat",
+                    })
+                  }
+                />
+              )}
+              </div>
+              <div ref={bottomRef} className="h-px shrink-0" aria-hidden="true" />
+            </div>
+
+            {(isDetachedHistory || showScrollToBottom) && (
+              <div className="shrink-0 px-3 sm:px-8 pb-1.5">
+                <div className="mx-auto flex w-full max-w-[760px] items-center justify-end gap-2">
+                  {isDetachedHistory ? (
+                    <button
+                      type="button"
+                      data-testid="chat-jump-latest-button"
+                      onClick={() => void handleJumpToLatest()}
+                      className="gs-surface-subtle inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border-strong)] px-3 py-1 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                    >
+                      <StudioIcon name="arrow-down" size="xs" />
+                      <span>回到最新消息</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="chat-scroll-to-bottom"
+                      onClick={() => pinScrollContainerToBottom()}
+                      className="gs-surface-subtle inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border)] px-3 py-1 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition"
+                    >
+                      <StudioIcon name="arrow-down" size="xs" />
+                      <span>回到底部</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!isDesktopViewport && mobileOutlineOpen && outlineItems.length > 0 && (
+              <ChatOutlineNav
+                items={outlineItems}
+                loadedMessageIds={loadedMessageIds}
+                activeMessageId={activeOutlineMessageId}
+                highlightedMessageId={highlightedMessageId}
+                jumpingMessageId={jumpingMessageId}
+                variant="mobile"
+                onSelectItem={(id) => void handleSelectOutlineMessage(id)}
+                onCollapse={() => setMobileOutlineOpen(false)}
+              />
+            )}
+
+            {error && (
+            <div className="shrink-0 px-5 sm:px-8 pb-2">
+              <div className="gs-callout gs-callout-danger mx-auto flex w-full max-w-[760px] items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs">
+                <span className="min-w-0 truncate">{error}</span>
+                <button
+                  type="button"
+                  data-testid="dispatch-inline-retry-button"
+                  onClick={() => void loadDispatch({ resetWindow: false })}
+                  className="gs-btn-ghost shrink-0 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium transition"
+                >
+                  重试
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 中断恢复提示下移至输入区正上方 */}
+          {thread?.interruptedTurn && thread.status !== "planning" && (
+            <div className="shrink-0 px-5 sm:px-8 pb-2">
+              <div
+                data-testid="interrupted-recovery-banner"
+                className="gs-callout gs-callout-warning mx-auto flex w-full max-w-[760px] flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <StudioIcon name="alert-triangle" size="sm" tone="warning" />
+                  <span className="truncate font-medium">
+                    上次调度中断：「{thread.interruptedTurn.userInput}」
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="recover-interrupted-button"
+                  disabled={recoveringTurn}
+                  onClick={() => void handleRecoverInterrupted()}
+                  className="gs-btn-primary rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
+                >
+                  {recoveringTurn ? "恢复中…" : "一键恢复调度"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 底部悬浮一体化输入条 */}
+          <div className="shrink-0 px-3 sm:px-8 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:pb-5 pt-1.5 sm:pt-2">
+            <div
+              data-testid="dispatch-composer-shell"
+              onDragOver={handleComposerDragOver}
+              onDragLeave={handleComposerDragLeave}
+              onDrop={handleComposerDrop}
+              className={`gs-composer gs-mobile-composer-shell mx-auto w-full max-w-[760px] rounded-[20px] border px-3.5 sm:px-4 pt-2.5 sm:pt-3 pb-2.5 transition ${
+                isDraggingImages
+                  ? "border-[var(--gs-accent)]"
+                  : ""
+              }`}
+            >
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept={DISPATCH_IMAGE_ACCEPT}
+                multiple
+                data-testid="dispatch-image-input"
+                className="hidden"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  enqueueImageFiles(files);
+                }}
+              />
+
+              {attachmentError && (
+                <div
+                  data-testid="dispatch-attachment-error"
+                  className="gs-callout gs-callout-danger mb-2 flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[11.5px]"
+                >
+                  <span className="min-w-0 break-words">{attachmentError}</span>
+                  <button
+                    type="button"
+                    aria-label="关闭图片错误提示"
+                    onClick={() => setAttachmentError(null)}
+                    className="shrink-0 rounded-md p-0.5 opacity-75 hover:opacity-100 transition"
+                  >
+                    <StudioIcon name="close" size="xs" />
+                  </button>
+                </div>
+              )}
+
+              {pendingAttachments.length > 0 && (
+                <div
+                  data-testid="dispatch-pending-attachments"
+                  className="mb-2 flex flex-wrap items-center gap-2"
+                >
+                  {pendingAttachments.map((item) => {
+                    const thumbSrc =
+                      item.previewUrl ||
+                      (item.attachment && projectId
+                        ? dispatchAttachmentUrl(projectId, item.attachment.id)
+                        : "");
+                    return (
+                      <div
+                        key={item.localId}
+                        data-testid={`pending-attachment-${item.localId}`}
+                        data-status={item.status}
+                        className={`group relative flex items-center gap-2 rounded-xl border p-1.5 pr-7 text-[11px] bg-[var(--gs-surface-subtle)] ${
+                          item.status === "error"
+                            ? "border-[var(--gs-danger-border)]"
+                            : "border-[var(--gs-border)]"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          disabled={!thumbSrc}
+                          onClick={() => {
+                            if (!thumbSrc) return;
+                            const readyItems: MediaLightboxItem[] = pendingAttachments
+                              .map((pa) => {
+                                const src =
+                                  pa.previewUrl ||
+                                  (pa.attachment && projectId
+                                    ? dispatchAttachmentUrl(projectId, pa.attachment.id)
+                                    : "");
+                                if (!src) return null;
+                                return {
+                                  id: `pending:${pa.localId}`,
+                                  src,
+                                  alt: pa.name,
+                                  title: pa.name,
+                                  sourcePath: pa.name,
+                                  sourceLabel: "待发送附件",
+                                  sizeBytes: pa.sizeBytes,
+                                };
+                              })
+                              .filter((x): x is NonNullable<typeof x> => x !== null);
+                            const idx = readyItems.findIndex(
+                              (x) => x.id === `pending:${item.localId}`,
+                            );
+                            if (readyItems.length > 0) {
+                              setLightboxState({
+                                items: readyItems,
+                                index: idx >= 0 ? idx : 0,
+                              });
+                            }
+                          }}
+                          title={thumbSrc ? `点击放大预览：${item.name}` : item.name}
+                          className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] disabled:cursor-default"
+                        >
+                          {thumbSrc ? (
+                            <img
+                              src={thumbSrc}
+                              alt={item.name}
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center gs-text-muted">
+                              <StudioIcon name="image" size="sm" />
+                            </div>
+                          )}
+                          {item.status === "uploading" && (
+                            <div className="gs-modal-scrim absolute inset-0 flex items-center justify-center text-[var(--gs-terminal-text)]">
+                              <StudioIcon name="loader" size="xs" spin />
+                            </div>
+                          )}
+                        </button>
+                        <div className="min-w-0 max-w-[140px]">
+                          <div className="truncate font-medium text-[var(--gs-text)]">
+                            {item.name}
+                          </div>
+                          {item.status === "uploading" ? (
+                            <div className="gs-text-muted">上传中…</div>
+                          ) : item.status === "error" ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate gs-status-text-danger">
+                                {item.errorMessage || "上传失败"}
+                              </span>
+                              {item.file && (
+                                <button
+                                  type="button"
+                                  data-testid="retry-pending-attachment"
+                                  onClick={() =>
+                                    handleRetryPendingAttachment(item.localId)
+                                  }
+                                  className="shrink-0 font-semibold text-[var(--gs-accent)] hover:underline"
+                                >
+                                  重试
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="gs-text-muted">
+                              {formatAttachmentBytes(item.sizeBytes) || "已就绪"}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="remove-pending-attachment"
+                          aria-label={`移除图片 ${item.name}`}
+                          onClick={() =>
+                            handleRemovePendingAttachment(item.localId)
+                          }
+                          className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--gs-surface)] border border-[var(--gs-border)] text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                        >
+                          <StudioIcon name="close" size="xs" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {(cuiPaletteOpen || /^\/[a-z0-9-]*$/i.test(draftText.trim())) && (
+                <CapabilityCuiPalette
+                  skills={skills}
+                  query={draftText.trim().startsWith("/") ? draftText.trim() : ""}
+                  projectId={activeProject.id}
+                  projectEngine={activeProject.engineType}
+                  onClose={() => setCuiPaletteOpen(false)}
+                  onInsertPrompt={(text) => {
+                    setDraftText(text);
+                    setCuiPaletteOpen(false);
+                  }}
+                  onRunResult={(result) => {
+                    setActiveCapabilityRun(result);
+                    openExecutionDrawer("report", null, null);
+                    setDraftText("");
+                    setCuiPaletteOpen(false);
+                  }}
+                />
+              )}
+
+              <textarea
+                rows={2}
+                data-testid="dispatch-chat-input"
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                onPaste={handleComposerPaste}
+                onKeyDown={(e) => {
+                  if (sendShortcut === "mod_enter") {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      void handleSendMessage();
+                    }
+                  } else if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSendMessage();
+                  }
+                }}
+                placeholder={`给「${activeProject.name}」发消息，或键入 / 调用能力…`}
+                className="gs-chat-input w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)]"
+              />
+              <div className="mt-1.5 flex items-center justify-between gap-2 pt-1.5">
+                <div className="flex items-center gap-1 min-w-0">
+                  <button
+                    type="button"
+                    data-testid="dispatch-image-upload-btn"
+                    aria-label="上传图片"
+                    disabled={
+                      sending ||
+                      pendingAttachments.length >= DISPATCH_MESSAGE_MAX_ATTACHMENTS
+                    }
+                    onClick={() => imageInputRef.current?.click()}
+                    title="上传参考图或截图（也支持粘贴或拖拽）"
+                    className="gs-icon-btn relative inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] disabled:opacity-40 transition"
+                  >
+                    <StudioIcon name="image" size="sm" />
+                    {readyAttachments.length > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 min-w-[14px] rounded-full bg-[var(--gs-accent)] px-1 text-[9.5px] font-semibold leading-[14px] text-[var(--gs-accent-fg)] tabular-nums">
+                        {readyAttachments.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="cui-slash-trigger-btn"
+                    aria-label="能力指令"
+                    aria-expanded={cuiPaletteOpen}
+                    disabled={sending}
+                    onClick={() => setCuiPaletteOpen((prev) => !prev)}
+                    title="能力包指令与工具（也可直接键入 /）"
+                    className={`gs-icon-btn inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg disabled:opacity-40 transition ${
+                      cuiPaletteOpen
+                        ? "bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                        : "gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                    }`}
+                  >
+                    <StudioIcon name="plus" size="sm" />
+                  </button>
+
+                  {(sending ||
+                    derivedStatus?.stage === "received" ||
+                    derivedStatus?.stage === "planning" ||
+                    derivedStatus?.stage === "working" ||
+                    derivedStatus?.stage === "timeout" ||
+                    derivedStatus?.stage === "failed") && (
+                    <span
+                      data-testid="dispatch-composer-transient-status"
+                      className="ml-1 inline-flex items-center gap-1 text-[11px] min-w-0 overflow-hidden"
+                    >
+                      {sending ? (
+                        <span className="inline-flex items-center gap-1 text-[var(--gs-text)] font-medium">
+                          <StudioIcon name="loader" size="xs" spin />
+                          <span>入队中…</span>
+                        </span>
+                      ) : derivedStatus?.stage === "received" ? (
+                        <span className="inline-flex items-center gap-1 text-[var(--gs-text)] font-medium">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[var(--gs-accent)] gs-dot-breathe" />
+                          <span>队列中…</span>
+                        </span>
+                      ) : derivedStatus?.stage === "planning" ? (
+                        <span className="inline-flex items-center gap-1 text-[var(--gs-text-secondary)] font-medium">
+                          <StudioIcon name="loader" size="xs" spin />
+                          <span>规划中…</span>
+                        </span>
+                      ) : derivedStatus?.stage === "working" ? (
+                        <span className="inline-flex items-center gap-1 gs-status-text-success font-medium">
+                          <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
+                          <span>执行中…</span>
+                        </span>
+                      ) : derivedStatus?.stage === "timeout" ? (
+                        <span className="inline-flex items-center gap-1 gs-status-text-warning font-medium">
+                          <span>等待超时</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 gs-status-text-danger font-medium">
+                          <span>发送失败</span>
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="dispatch-chat-send"
+                    disabled={
+                      sending ||
+                      hasUploadingAttachments ||
+                      thread?.status === "planning" ||
+                      (!draftText.trim() && readyAttachments.length === 0)
+                    }
+                    onClick={() => void handleSendMessage()}
+                    className={`gs-btn-primary inline-flex h-8 sm:h-7 shrink-0 items-center gap-1.5 rounded-xl px-3.5 sm:px-3 text-[12.5px] sm:text-xs font-semibold disabled:opacity-40 transition ${
+                      justSentPulse ? "gs-send-feedback-pulse" : ""
+                    }`}
+                  >
+                    {sending ? (
+                      <StudioIcon name="loader" size="sm" spin />
+                    ) : (
+                      <StudioIcon name="send" size="sm" weight="fill" />
+                    )}
+                    <span>{sending ? "发送中" : "发送"}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          </div>
+
+          {isDesktopViewport && desktopOutlineExpanded && outlineItems.length > 0 && (
+            <ChatOutlineNav
+              items={outlineItems}
+              loadedMessageIds={loadedMessageIds}
+              activeMessageId={activeOutlineMessageId}
+              highlightedMessageId={highlightedMessageId}
+              jumpingMessageId={jumpingMessageId}
+              variant="desktop"
+              onSelectItem={(id) => void handleSelectOutlineMessage(id)}
+              onCollapse={() => setUserToggledDesktopOutline(false)}
+              onExpand={() => {
+                if (executionDrawerOpen) {
+                  closeExecutionDrawer();
+                }
+                setUserToggledDesktopOutline(true);
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      <MediaLightbox
+        testId="dispatch-image-lightbox"
+        open={Boolean(lightboxState)}
+        items={lightboxState?.items ?? []}
+        index={lightboxState?.index ?? 0}
+        onIndexChange={(next) =>
+          setLightboxState((prev) => (prev ? { ...prev, index: next } : null))
+        }
+        onClose={() => setLightboxState(null)}
+      />
+    </div>
+  );
+}

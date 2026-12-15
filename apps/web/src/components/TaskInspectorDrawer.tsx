@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { StudioIcon } from "./icons";
 import { api, type TaskDetailResponse } from "../lib/api";
 import {
   BLOCKER_CATEGORY_LABELS,
@@ -9,9 +9,16 @@ import {
   formatTimeShort,
   taskStatusBadgeClass,
 } from "../lib/format";
-import { useStudio } from "../lib/store";
+import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
+import {
+  clampRightPanelWidth,
+  DEFAULT_RIGHT_PANEL_WIDTH,
+  MIN_RIGHT_PANEL_WIDTH,
+  useStudio,
+} from "../lib/store";
 import { ArtifactPreview } from "./ArtifactPreview";
 import { TaskChatPanel } from "./TaskChatPanel";
+import { PanelResizeHandle } from "./ui/PanelResizeHandle";
 
 type InspectorTab = "artifacts" | "chat" | "gates";
 
@@ -25,14 +32,29 @@ export function TaskInspectorDrawer() {
     members,
     refreshInbox,
     refreshChats,
+    effectiveRightPanelWidth,
+    rightPanelMaxAllowed,
+    setRightPanelWidth,
+    resetRightPanelWidth,
   } = useStudio();
 
   const [tab, setTab] = useState<InspectorTab>("artifacts");
+  const [isResizing, setIsResizing] = useState(false);
   const [detail, setDetail] = useState<TaskDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
+  const displayTaskIdRef = useRef<string | null>(null);
+  if (activeInspectorTaskId) {
+    displayTaskIdRef.current = activeInspectorTaskId;
+  }
+  const presence = useAnimatedPresence(
+    Boolean(activeInspectorTaskId),
+    MOTION_DURATIONS.panel,
+  );
+  const effectiveTaskId =
+    activeInspectorTaskId ?? (presence.mounted ? displayTaskIdRef.current : null);
 
   const loadDetail = useCallback(async (taskId: string) => {
     const reqSeq = ++loadSeqRef.current;
@@ -73,12 +95,12 @@ export function TaskInspectorDrawer() {
     void loadDetail(activeInspectorTaskId);
   }, [activeInspectorTaskId, inspectorTaskVersion, loadDetail]);
 
-  if (!activeInspectorTaskId) {
+  if (!presence.mounted || !effectiveTaskId) {
     return null;
   }
 
   const activeDetail =
-    detail && detail.task.id === activeInspectorTaskId ? detail : null;
+    detail && detail.task.id === effectiveTaskId ? detail : null;
   const task = activeDetail?.task;
   const assignee = task?.assigneeMemberId
     ? members.find((m) => m.id === task.assigneeMemberId)
@@ -94,7 +116,7 @@ export function TaskInspectorDrawer() {
     try {
       await api.decideGate(gateId, { decision });
       await Promise.all([
-        loadDetail(activeInspectorTaskId),
+        loadDetail(effectiveTaskId),
         refreshInbox(),
         refreshChats(),
       ]);
@@ -114,7 +136,7 @@ export function TaskInspectorDrawer() {
         resolvedByMemberId: producerMemberId ?? undefined,
       });
       await Promise.all([
-        loadDetail(activeInspectorTaskId),
+        loadDetail(effectiveTaskId),
         refreshInbox(),
         refreshChats(),
       ]);
@@ -126,31 +148,63 @@ export function TaskInspectorDrawer() {
   };
 
   return (
-    <aside
-      aria-label="任务检查器抽屉"
-      className="fixed inset-0 z-40 flex flex-col bg-slate-950/95 lg:static lg:inset-auto lg:z-auto lg:w-[400px] xl:w-[430px] lg:shrink-0 lg:border-l lg:border-slate-800 lg:bg-slate-900/95"
-    >
-      <div className="flex items-start justify-between gap-2 border-b border-slate-800 p-4">
+    <>
+      <div
+        data-motion-state={presence.phase}
+        onClick={() => setActiveInspectorTaskId(null)}
+        className="gs-sheet-backdrop gs-modal-scrim fixed inset-0 z-30 lg:hidden"
+      />
+      <aside
+        aria-label="任务检查器抽屉"
+        data-motion-state={presence.phase}
+        data-resizing={isResizing ? "true" : "false"}
+        style={{ "--gs-right-panel-w": `${effectiveRightPanelWidth}px` } as CSSProperties}
+        className="gs-execution-drawer gs-surface gs-desktop-dock fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] flex-col rounded-t-[24px] border-t border-[var(--gs-border-strong)] gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:h-full lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-l lg:border-[var(--gs-border)] lg:pb-0"
+      >
+        {Boolean(activeInspectorTaskId) && (
+          <PanelResizeHandle
+            side="right"
+            testId="task-inspector-resize-handle"
+            ariaLabel="调整任务检查栏宽度"
+            width={effectiveRightPanelWidth}
+            minWidth={MIN_RIGHT_PANEL_WIDTH}
+            maxWidth={rightPanelMaxAllowed}
+            defaultWidth={DEFAULT_RIGHT_PANEL_WIDTH}
+            onWidthChange={(nextWidth) =>
+              setRightPanelWidth(clampRightPanelWidth(nextWidth))
+            }
+            onReset={resetRightPanelWidth}
+            onResizeStart={() => setIsResizing(true)}
+            onResizeEnd={() => setIsResizing(false)}
+          />
+        )}
+        <div className="flex shrink-0 justify-center pt-2.5 pb-1 lg:hidden">
+          <div className="h-1 w-10 rounded-full bg-[var(--gs-border-strong)]" />
+        </div>
+      <div className="flex items-start justify-between gap-2 border-b border-[var(--gs-hairline)] p-4">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             {task && (
               <span
-                className={`rounded border px-1.5 py-0.5 ${taskStatusBadgeClass(
+                className={`px-1.5 py-0.5 ${taskStatusBadgeClass(
                   task.status,
                 )}`}
               >
                 {TASK_STATUS_LABELS[task.status]}
               </span>
             )}
-            <span className="text-slate-400">
+            <span className="gs-text-muted">
               {assignee ? assignee.displayName : "未指派"}
             </span>
           </div>
-          <h3 className="text-sm font-semibold text-slate-100 truncate">
-            {task?.title ?? `加载任务 ${activeInspectorTaskId}...`}
+          <h3
+            title={task?.title ?? undefined}
+            className="text-sm font-semibold tracking-[-0.01em] text-[var(--gs-text)] truncate"
+          >
+            {task?.title ?? `加载任务 ${effectiveTaskId}...`}
           </h3>
           {task && (
-            <div className="text-[11px] text-slate-400">
+            <div className="text-[11px] gs-text-muted min-w-0 break-words">
               进度 {task.progressPct}% ·{" "}
               {task.statusSummary || "等待状态更新"}
             </div>
@@ -161,13 +215,13 @@ export function TaskInspectorDrawer() {
           type="button"
           aria-label="关闭任务检查器"
           onClick={() => setActiveInspectorTaskId(null)}
-          className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+          className="gs-icon-btn gs-nav-item rounded-lg p-1 gs-text-muted hover:text-[var(--gs-text)]"
         >
-          <X className="h-4 w-4" />
+          <StudioIcon name="close" size="md" />
         </button>
       </div>
 
-      <div className="grid grid-cols-3 border-b border-slate-800 text-xs">
+      <div className="grid grid-cols-3 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)]/55 text-xs">
         {(
           [
             ["artifacts", "产物预览"],
@@ -181,8 +235,8 @@ export function TaskInspectorDrawer() {
             onClick={() => setTab(key)}
             className={`py-2 font-medium transition border-b-2 ${
               tab === key
-                ? "border-cyan-400 text-cyan-300 bg-slate-900/80"
-                : "border-transparent text-slate-400 hover:text-slate-200"
+                ? "border-[var(--gs-accent)] text-[var(--gs-text)] font-semibold bg-[var(--gs-surface)]"
+                : "border-transparent gs-text-muted hover:text-[var(--gs-text)]"
             }`}
           >
             {label}
@@ -190,44 +244,48 @@ export function TaskInspectorDrawer() {
         ))}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden gs-scroll-pane p-4 space-y-4">
         {actionError && (
           <div
             role="alert"
-            className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+            className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs"
           >
             {actionError}
           </div>
         )}
 
         {loading && !activeDetail ? (
-          <p className="text-xs text-slate-400">正在加载任务详情...</p>
+          <p className="text-xs gs-text-muted">正在加载任务详情...</p>
         ) : null}
 
         {activeDetail && tab === "artifacts" && (
           <div className="space-y-4">
             {activeDetail.task.description && (
-              <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-300 whitespace-pre-wrap">
+              <div className="gs-surface-subtle rounded-xl border p-3 text-xs text-[var(--gs-text-secondary)] whitespace-pre-wrap leading-relaxed">
                 {activeDetail.task.description}
               </div>
             )}
 
             <div className="space-y-2">
-              <h4 className="text-xs font-semibold text-slate-300">
+              <h4 className="gs-section-label">
                 任务产物 ({activeDetail.artifacts.length})
               </h4>
               {activeDetail.artifacts.length === 0 ? (
-                <p className="text-xs text-slate-500">暂无产出物</p>
+                <p className="text-xs gs-text-muted">暂无产出物</p>
               ) : (
                 activeDetail.artifacts.map((art) => (
-                  <ArtifactPreview key={art.id} artifact={art} />
+                  <ArtifactPreview
+                    key={art.id}
+                    artifact={art}
+                    galleryArtifacts={activeDetail.artifacts}
+                  />
                 ))
               )}
             </div>
 
             {activeDetail.subtasks.length > 0 && (
               <div className="space-y-2">
-                <h4 className="text-xs font-semibold text-slate-300">
+                <h4 className="gs-section-label">
                   子任务 ({activeDetail.subtasks.length})
                 </h4>
                 <div className="space-y-1.5">
@@ -236,10 +294,10 @@ export function TaskInspectorDrawer() {
                       key={sub.id}
                       type="button"
                       onClick={() => openTaskInspector(sub.id)}
-                      className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-200 hover:border-cyan-500/40"
+                      className="gs-card gs-card-interactive flex w-full min-w-0 overflow-hidden items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs text-[var(--gs-text)]"
                     >
-                      <span className="truncate">{sub.title}</span>
-                      <span className="text-[11px] text-slate-400 shrink-0 ml-2">
+                      <span className="min-w-0 flex-1 truncate">{sub.title}</span>
+                      <span className="text-[11px] gs-text-muted shrink-0">
                         {TASK_STATUS_LABELS[sub.status]}
                       </span>
                     </button>
@@ -264,22 +322,31 @@ export function TaskInspectorDrawer() {
         {activeDetail && tab === "gates" && (
           <div className="space-y-4 text-xs">
             <div className="space-y-2">
-              <h4 className="font-semibold text-slate-300">
+              <h4 className="gs-section-label">
                 审批闸门 ({activeDetail.gates.length})
               </h4>
               {activeDetail.gates.length === 0 ? (
-                <p className="text-slate-500">暂无闸门记录</p>
+                <p className="gs-text-muted">暂无闸门记录</p>
               ) : (
                 activeDetail.gates.map((g) => (
                   <div
                     key={g.id}
-                    className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2"
+                    className="gs-card rounded-xl border p-3 space-y-2"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-slate-100">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="min-w-0 font-medium text-[var(--gs-text)] break-words">
                         {g.title}
                       </span>
-                      <span className="text-[11px] text-amber-300">
+                      <span
+                        className={`text-[11px] shrink-0 ${
+                          g.status === "pending"
+                            ? "gs-status-text-warning"
+                            : g.status === "rejected" ||
+                                g.status === "changes_requested"
+                              ? "gs-status-text-danger"
+                              : "gs-text-muted"
+                        }`}
+                      >
                         {GATE_TYPE_LABELS[g.gateType]} · {g.status}
                       </span>
                     </div>
@@ -291,7 +358,7 @@ export function TaskInspectorDrawer() {
                           onClick={() =>
                             void quickDecideGate(g.id, "changes_requested")
                           }
-                          className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] text-rose-200 disabled:opacity-50"
+                          className="gs-callout gs-callout-danger rounded-lg px-2.5 py-1 text-[11px] disabled:opacity-50"
                         >
                           打回修改
                         </button>
@@ -299,7 +366,7 @@ export function TaskInspectorDrawer() {
                           type="button"
                           disabled={actionBusyId === g.id}
                           onClick={() => void quickDecideGate(g.id, "approved")}
-                          className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 disabled:opacity-50"
+                          className="gs-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                         >
                           通过
                         </button>
@@ -311,22 +378,28 @@ export function TaskInspectorDrawer() {
             </div>
 
             <div className="space-y-2">
-              <h4 className="font-semibold text-slate-300">
+              <h4 className="gs-section-label">
                 卡点记录 ({activeDetail.blockers.length})
               </h4>
               {activeDetail.blockers.length === 0 ? (
-                <p className="text-slate-500">暂无卡点记录</p>
+                <p className="gs-text-muted">暂无卡点记录</p>
               ) : (
                 activeDetail.blockers.map((b) => (
                   <div
                     key={b.id}
-                    className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2"
+                    className="gs-card rounded-xl border p-3 space-y-2"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-slate-100">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="min-w-0 font-medium text-[var(--gs-text)] break-words">
                         {b.title}
                       </span>
-                      <span className="text-[11px] text-rose-300">
+                      <span
+                        className={`text-[11px] shrink-0 ${
+                          b.status === "open"
+                            ? "gs-status-text-danger"
+                            : "gs-text-muted"
+                        }`}
+                      >
                         {BLOCKER_CATEGORY_LABELS[b.category]} · {b.status}
                       </span>
                     </div>
@@ -336,7 +409,7 @@ export function TaskInspectorDrawer() {
                           type="button"
                           disabled={actionBusyId === b.id}
                           onClick={() => void quickResolveBlocker(b.id)}
-                          className="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 disabled:opacity-50"
+                          className="gs-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                         >
                           标记解决
                         </button>
@@ -348,28 +421,45 @@ export function TaskInspectorDrawer() {
             </div>
 
             <div className="space-y-2">
-              <h4 className="font-semibold text-slate-300">
+              <h4 className="gs-section-label">
                 执行 Run 历史 ({activeDetail.runs.length})
               </h4>
               {activeDetail.runs.length === 0 ? (
-                <p className="text-slate-500">尚未触发过运行</p>
+                <p className="gs-text-muted">尚未触发过运行</p>
               ) : (
                 activeDetail.runs.map((r) => (
                   <div
                     key={r.id}
-                    className="rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 space-y-1 text-[11px]"
+                    className="gs-surface-subtle rounded-xl border p-2.5 space-y-1 text-[11px]"
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-slate-200">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <span className="min-w-0 truncate font-medium text-[var(--gs-text)]">
                         #{r.attemptNo} · {r.agentId} ({r.runKind})
                       </span>
-                      <span className="text-cyan-300">
+                      <span
+                        className={`font-medium shrink-0 ${
+                          r.status === "running" || r.status === "starting"
+                            ? "gs-status-text-success"
+                            : r.status === "failed" || r.status === "lost"
+                              ? "gs-status-text-danger"
+                              : r.status === "waiting_input" ||
+                                  r.status === "waiting_reply" ||
+                                  r.status === "paused_gate"
+                                ? "gs-status-text-warning"
+                                : "gs-text-muted"
+                        }`}
+                      >
                         {RUN_STATUS_LABELS[r.status]}
                       </span>
                     </div>
-                    <div className="text-slate-400 flex items-center justify-between">
-                      <span>{r.branchName ?? "共享工作区"}</span>
-                      <span className="tabular-nums">
+                    <div className="gs-text-muted flex items-center justify-between gap-2 min-w-0">
+                      <span
+                        title={r.branchName ?? "共享工作区"}
+                        className="min-w-0 flex-1 truncate font-mono"
+                      >
+                        {r.branchName ?? "共享工作区"}
+                      </span>
+                      <span className="tabular-nums shrink-0">
                         {formatTimeShort(r.startedAt)}
                       </span>
                     </div>
@@ -381,5 +471,6 @@ export function TaskInspectorDrawer() {
         )}
       </div>
     </aside>
+    </>
   );
 }

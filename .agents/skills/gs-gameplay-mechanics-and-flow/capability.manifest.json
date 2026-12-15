@@ -1,0 +1,138 @@
+{
+  "slug": "gs-gameplay-mechanics-and-flow",
+  "name": "游戏玩法设计方法论与玩家心流工程",
+  "category": "design",
+  "ownerRole": "gameplay",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot",
+    "custom"
+  ],
+  "taskTypes": [
+    "design",
+    "coding"
+  ],
+  "license": "Apache-2.0 / MIT",
+  "upstream": "MDA Framework, Csikszentmihalyi Flow Model, 9 Genre Anchors, AutoTavern",
+  "description": "将玩法与心流工程化：MDA 三层嵌套循环、9 大品类正宗性锚点、3C 手感参数表，以及 Csikszentmihalyi 心流通道 [0.85, 1.25] 与锯齿波浪节奏仿真 CLI。",
+  "tags": [
+    "builtin",
+    "v2",
+    "gameplay",
+    "flow",
+    "mda",
+    "pacing",
+    "dda",
+    "3c",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "genres": [
+    "tower_defense",
+    "roguelike",
+    "card_game",
+    "match3",
+    "adventure",
+    "sandbox",
+    "rpg",
+    "platformer",
+    "survival_crafting"
+  ],
+  "checklist": [
+    "微循环(5-30s)/中循环(3-15m)/宏循环是否形成有意义的抉择而非单一最优解？",
+    "关卡波次是否采用锯齿节奏波浪而非单调线性递增，且心流命中率 >= 75%？",
+    "是否量化定义输入缓冲、土狼时间、顿帧与镜头阻尼等 3C 手感参数？"
+  ],
+  "expectedOutputs": [
+    "flow-sim.json",
+    "docs/design/gameplay-flow.md",
+    "feel-config.json"
+  ],
+  "cliSpec": {
+    "namespace": "flow",
+    "actions": [
+      {
+        "id": "sim-flow",
+        "label": "玩家心流通道 (C/S) 与锯齿节奏仿真",
+        "description": "仿真各波次玩家能力成长 S(t) 与挑战压力 C(t)，检测焦虑区(>1.25)与无聊区(<0.85)",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-gameplay-mechanics-and-flow:sim-flow --waves 12 --seed 42 --json",
+        "params": [
+          {
+            "name": "waves",
+            "label": "关卡/波次数",
+            "type": "number",
+            "required": false,
+            "defaultValue": 12
+          },
+          {
+            "name": "dda",
+            "label": "启用动态难度调节(DDA)",
+            "type": "boolean",
+            "required": false,
+            "defaultValue": true
+          },
+          {
+            "name": "seed",
+            "label": "随机种子",
+            "type": "number",
+            "required": false,
+            "defaultValue": 42
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "flow-sim.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/flow",
+    "aliases": [
+      "/gameplay",
+      "/pacing"
+    ],
+    "intakeCard": {
+      "title": "玩家心流通道与波次节奏仿真",
+      "description": "模拟挑战/技能比值并定位焦虑尖峰与无聊长草段",
+      "maxQuestions": 3,
+      "fields": [
+        {
+          "name": "waves",
+          "label": "模拟波次数",
+          "type": "number",
+          "required": false,
+          "defaultValue": 12
+        },
+        {
+          "name": "dda",
+          "label": "开启 DDA 护栏",
+          "type": "boolean",
+          "required": false,
+          "defaultValue": true
+        }
+      ]
+    },
+    "approvalCards": []
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "economy_charts",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "MDA 三层循环、9 品类锚点、3C 手感与心流通道 [0.85,1.25] 仿真",
+    "l1ContractPath": "SKILL.md",
+    "l2References": [
+      "references/genres-and-flow-engineering.md"
+    ]
+  },
+  "externalTools": []
+}

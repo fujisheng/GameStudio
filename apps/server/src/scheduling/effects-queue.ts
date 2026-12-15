@@ -1,0 +1,529 @@
+import type Database from "better-sqlite3";
+import type { EffectKind } from "./types.js";
+
+/**
+ * Thrown by an effect handler when backpressure (e.g. full WorkerSlots or busy serial queue)
+ * prevents execution right now. Defers the effect without counting toward failure attempts.
+ */
+export class EffectLaterError extends Error {
+  constructor(
+    readonly delayMs: number,
+    message = "Deferred effect due to temporary capacity or gate condition",
+  ) {
+    super(message);
+    this.name = "EffectLaterError";
+  }
+}
+
+/**
+ * Thrown (or observed when `markShuttingDown()` is active) during graceful host shutdown.
+ * Leaves the effect row intact in SQLite so startup recovery resumes cleanly without
+ * deleting the effect or counting a host shutdown against failure/retry attempts.
+ */
+export class EffectShutdownAbortError extends Error {
+  constructor(message = "Aborted effect during graceful host shutdown") {
+    super(message);
+    this.name = "EffectShutdownAbortError";
+  }
+}
+
+export interface EffectRecord<TPayload = Record<string, unknown>> {
+  kind: EffectKind;
+  effectKey: string;
+  seq: number;
+  generation: number;
+  payload: TPayload;
+  dueAt: number;
+  attempts: number;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type EffectHandler<TPayload = Record<string, unknown>> = (
+  item: EffectRecord<TPayload>,
+) => Promise<void>;
+
+export interface EffectHandlerOptions {
+  concurrency?: number | (() => number);
+}
+
+export interface EffectsQueueOptions {
+  sweepIntervalMs?: number;
+  baseBackoffMs?: number;
+  maxBackoffMs?: number;
+}
+
+interface EffectRow {
+  kind: EffectKind;
+  effect_key: string;
+  seq: number;
+  generation: number;
+  payload_json: string;
+  due_at: number;
+  attempts: number;
+  last_error: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+interface RegisteredHandler {
+  run: EffectHandler<Record<string, unknown>>;
+  getConcurrency: () => number;
+}
+
+/**
+ * SQLite-backed transactional outbox. Enqueue calls happen inside domain transactions and
+ * wake via setImmediate/timer so side effects execute strictly after commit without 2.5s polling waits.
+ */
+export class EffectsQueue {
+  private readonly handlers = new Map<EffectKind, RegisteredHandler>();
+  private readonly inFlight = new Set<string>();
+  private readonly inFlightPromises = new Set<Promise<void>>();
+  private readonly activeByKind = new Map<EffectKind, number>();
+  private readonly sweepIntervalMs: number;
+  private readonly baseBackoffMs: number;
+  private readonly maxBackoffMs: number;
+  private nextSeq = 0;
+  private paused = false;
+  private stopped = false;
+  private shuttingDown = false;
+  private wakeScheduled = false;
+  private deferredTimer: ReturnType<typeof setTimeout> | null = null;
+  private deferredTargetAt = Number.POSITIVE_INFINITY;
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  private activeDrainPromise: Promise<void> | null = null;
+
+  constructor(
+    private readonly db: Database.Database,
+    options: EffectsQueueOptions = {},
+  ) {
+    this.sweepIntervalMs = options.sweepIntervalMs ?? 2000;
+    this.baseBackoffMs = options.baseBackoffMs ?? 1500;
+    this.maxBackoffMs = options.maxBackoffMs ?? 60_000;
+
+    const maxSeqRow = this.db
+      .prepare("SELECT COALESCE(MAX(seq), 0) AS max_seq FROM scheduling_effects")
+      .get() as { max_seq: number } | undefined;
+    this.nextSeq = maxSeqRow?.max_seq ?? 0;
+
+    if (this.sweepIntervalMs > 0) {
+      this.sweepTimer = setInterval(() => {
+        if (!this.stopped && !this.paused) {
+          this.scheduleWake();
+        }
+      }, this.sweepIntervalMs);
+      this.sweepTimer.unref?.();
+    }
+  }
+
+  registerHandler<TPayload = Record<string, unknown>>(
+    kind: EffectKind,
+    handler: EffectHandler<TPayload>,
+    options: EffectHandlerOptions = {},
+  ): void {
+    const rawConc = options.concurrency;
+    const getConcurrency =
+      typeof rawConc === "function"
+        ? () => Math.max(1, Math.floor(rawConc()))
+        : () => Math.max(1, Math.floor(rawConc ?? 1));
+    this.handlers.set(kind, {
+      run: handler as EffectHandler<Record<string, unknown>>,
+      getConcurrency,
+    });
+    if (!this.stopped && !this.paused) {
+      this.scheduleWake();
+    }
+  }
+
+  enqueue(
+    kind: EffectKind,
+    effectKey: string,
+    payload: Record<string, unknown>,
+    options: { delayMs?: number } = {},
+  ): void {
+    const now = Date.now();
+    const delay = Math.max(0, options.delayMs ?? 0);
+    const dueAt = now + delay;
+    const seq = ++this.nextSeq;
+    const payloadJson = JSON.stringify(payload);
+
+    this.db
+      .prepare(
+        `INSERT INTO scheduling_effects (
+           kind, effect_key, seq, generation, payload_json, due_at, attempts, last_error, created_at, updated_at
+         ) VALUES (?, ?, ?, 1, ?, ?, 0, NULL, ?, ?)
+         ON CONFLICT(kind, effect_key) DO UPDATE SET
+           generation = scheduling_effects.generation + 1,
+           payload_json = excluded.payload_json,
+           due_at = excluded.due_at,
+           attempts = 0,
+           last_error = NULL,
+           updated_at = excluded.updated_at`,
+      )
+      .run(kind, effectKey, seq, payloadJson, dueAt, now, now);
+
+    if (!this.stopped && !this.paused) {
+      if (delay > 0) {
+        this.scheduleDeferredWake(dueAt);
+      } else {
+        this.scheduleWake();
+      }
+    }
+  }
+
+  pendingCount(kind?: EffectKind): number {
+    if (kind) {
+      const row = this.db
+        .prepare("SELECT COUNT(*) AS c FROM scheduling_effects WHERE kind = ?")
+        .get(kind) as { c: number };
+      return row.c;
+    }
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS c FROM scheduling_effects")
+      .get() as { c: number };
+    return row.c;
+  }
+
+  hasReadyQueuedMatching(kind: EffectKind, keyPrefix?: string): boolean {
+    if (!this.db.open) return false;
+    const now = Date.now();
+    const rows = keyPrefix
+      ? (this.db
+          .prepare(
+            `SELECT effect_key FROM scheduling_effects
+             WHERE kind = ? AND due_at <= ? AND effect_key LIKE ? ESCAPE '\\'
+             LIMIT 16`,
+          )
+          .all(
+            kind,
+            now,
+            `${keyPrefix.replace(/[\\%_]/g, "\\$&")}%`,
+          ) as Array<{ effect_key: string }>)
+      : (this.db
+          .prepare(
+            `SELECT effect_key FROM scheduling_effects
+             WHERE kind = ? AND due_at <= ?
+             LIMIT 16`,
+          )
+          .all(kind, now) as Array<{ effect_key: string }>);
+    return rows.some((r) => !this.inFlight.has(`${kind}::${r.effect_key}`));
+  }
+
+  pause(): void {
+    this.paused = true;
+  }
+
+  /** Marks queue as tearing down so in-flight handlers preserve their outbox rows. */
+  markShuttingDown(): void {
+    this.shuttingDown = true;
+    this.paused = true;
+  }
+
+  resume(): void {
+    this.paused = false;
+    if (!this.stopped) {
+      this.scheduleWake();
+    }
+  }
+
+  async start(): Promise<void> {
+    this.stopped = false;
+    this.paused = false;
+    this.shuttingDown = false;
+    if (!this.sweepTimer && this.sweepIntervalMs > 0) {
+      this.sweepTimer = setInterval(() => {
+        if (!this.stopped && !this.paused) {
+          this.scheduleWake();
+        }
+      }, this.sweepIntervalMs);
+      this.sweepTimer.unref?.();
+    }
+    this.scheduleWake();
+  }
+
+  async stop(): Promise<void> {
+    this.shuttingDown = true;
+    this.stopped = true;
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
+    if (this.deferredTimer) {
+      clearTimeout(this.deferredTimer);
+      this.deferredTimer = null;
+    }
+    this.deferredTargetAt = Number.POSITIVE_INFINITY;
+    if (this.activeDrainPromise) {
+      await this.activeDrainPromise;
+    }
+    if (this.inFlightPromises.size > 0) {
+      await Promise.allSettled([...this.inFlightPromises]);
+    }
+  }
+
+  /** Trigger an immediate check when capacity/slots open up. */
+  kick(): void {
+    if (!this.stopped && !this.paused) {
+      this.scheduleWake();
+    }
+  }
+
+  /** Immediately wakes a single deferred effect without waiting for its backoff timer. */
+  rescheduleDueNow(kind: EffectKind, effectKey: string): boolean {
+    if (!this.db.open) return false;
+    const now = Date.now();
+    const res = this.db
+      .prepare(
+        `UPDATE scheduling_effects
+         SET due_at = MIN(due_at, ?), updated_at = ?
+         WHERE kind = ? AND effect_key = ?`,
+      )
+      .run(now, now, kind, effectKey);
+    if (res.changes > 0) {
+      this.kick();
+      return true;
+    }
+    return false;
+  }
+
+  /** Immediately wakes all deferred effects of a kind whose payload/metadata matches the predicate. */
+  rescheduleMatchingDueNow(
+    kind: EffectKind,
+    predicate: (
+      payload: Record<string, unknown>,
+      meta: { effectKey: string; lastError: string | null },
+    ) => boolean,
+  ): number {
+    if (!this.db.open) return 0;
+    const rows = this.db
+      .prepare(
+        "SELECT effect_key, payload_json, last_error FROM scheduling_effects WHERE kind = ?",
+      )
+      .all(kind) as Array<{
+      effect_key: string;
+      payload_json: string;
+      last_error: string | null;
+    }>;
+    if (rows.length === 0) return 0;
+
+    const now = Date.now();
+    const stmt = this.db.prepare(
+      `UPDATE scheduling_effects
+       SET due_at = MIN(due_at, ?), updated_at = ?
+       WHERE kind = ? AND effect_key = ?`,
+    );
+    let updated = 0;
+    this.db.transaction(() => {
+      for (const row of rows) {
+        let payload: Record<string, unknown> = {};
+        try {
+          payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (
+          predicate(payload, {
+            effectKey: row.effect_key,
+            lastError: row.last_error,
+          })
+        ) {
+          const r = stmt.run(now, now, kind, row.effect_key);
+          if (r.changes > 0) updated += 1;
+        }
+      }
+    })();
+    if (updated > 0) {
+      this.kick();
+    }
+    return updated;
+  }
+
+  private scheduleWake(): void {
+    if (this.wakeScheduled || this.stopped || this.paused) {
+      return;
+    }
+    this.wakeScheduled = true;
+    setImmediate(() => {
+      this.wakeScheduled = false;
+      void this.drain();
+    });
+  }
+
+  private scheduleDeferredWake(dueAt: number): void {
+    if (this.stopped || this.paused) {
+      return;
+    }
+    if (dueAt >= this.deferredTargetAt && this.deferredTimer) {
+      return;
+    }
+    if (this.deferredTimer) {
+      clearTimeout(this.deferredTimer);
+      this.deferredTimer = null;
+    }
+    this.deferredTargetAt = dueAt;
+    const waitMs = Math.max(1, dueAt - Date.now());
+    this.deferredTimer = setTimeout(() => {
+      this.deferredTimer = null;
+      this.deferredTargetAt = Number.POSITIVE_INFINITY;
+      this.scheduleWake();
+    }, waitMs);
+    this.deferredTimer.unref?.();
+  }
+
+  private drain(): Promise<void> {
+    if (this.stopped || this.paused || !this.db.open) {
+      return Promise.resolve();
+    }
+
+    const work = (async () => {
+      const now = Date.now();
+      const rows = this.db
+        .prepare(
+          `SELECT kind, effect_key, seq, generation, payload_json, due_at, attempts, last_error, created_at, updated_at
+           FROM scheduling_effects
+           WHERE due_at <= ?
+           ORDER BY seq ASC
+           LIMIT 64`,
+        )
+        .all(now) as EffectRow[];
+
+      for (const row of rows) {
+        if (this.stopped || this.paused) break;
+        const reg = this.handlers.get(row.kind);
+        if (!reg) continue;
+        const compositeKey = `${row.kind}::${row.effect_key}`;
+        if (this.inFlight.has(compositeKey)) continue;
+        const activeCount = this.activeByKind.get(row.kind) ?? 0;
+        if (activeCount >= reg.getConcurrency()) continue;
+
+        let payload: Record<string, unknown> = {};
+        try {
+          payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+        } catch {
+          payload = {};
+        }
+
+        const item: EffectRecord = {
+          kind: row.kind,
+          effectKey: row.effect_key,
+          seq: row.seq,
+          generation: row.generation,
+          payload,
+          dueAt: row.due_at,
+          attempts: row.attempts,
+          lastError: row.last_error,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        };
+
+        this.inFlight.add(compositeKey);
+        this.activeByKind.set(row.kind, activeCount + 1);
+        const execPromise = this.executeOne(item, reg.run, compositeKey);
+        this.inFlightPromises.add(execPromise);
+        void execPromise.finally(() => {
+          this.inFlightPromises.delete(execPromise);
+          this.scheduleNextWakeFromDb();
+        });
+      }
+
+      this.scheduleNextWakeFromDb();
+    })();
+
+    this.activeDrainPromise = work;
+    return work.finally(() => {
+      if (this.activeDrainPromise === work) {
+        this.activeDrainPromise = null;
+      }
+    });
+  }
+
+  private scheduleNextWakeFromDb(): void {
+    if (this.stopped || this.paused || !this.db.open) {
+      return;
+    }
+    const checkNow = Date.now();
+    const ready = this.db
+      .prepare(
+        "SELECT kind, effect_key FROM scheduling_effects WHERE due_at <= ? ORDER BY seq ASC LIMIT 32",
+      )
+      .all(checkNow) as Array<{ kind: EffectKind; effect_key: string }>;
+
+    const canRunAnother = ready.some((r) => {
+      const reg = this.handlers.get(r.kind);
+      if (!reg) return false;
+      if (this.inFlight.has(`${r.kind}::${r.effect_key}`)) return false;
+      const activeCount = this.activeByKind.get(r.kind) ?? 0;
+      return activeCount < reg.getConcurrency();
+    });
+    if (canRunAnother) {
+      this.scheduleWake();
+      return;
+    }
+
+    const futureRow = this.db
+      .prepare(
+        "SELECT MIN(due_at) AS next_due FROM scheduling_effects WHERE due_at > ?",
+      )
+      .get(checkNow) as { next_due: number | null } | undefined;
+    if (futureRow?.next_due != null) {
+      this.scheduleDeferredWake(futureRow.next_due);
+    }
+  }
+
+  private async executeOne(
+    item: EffectRecord,
+    run: EffectHandler<Record<string, unknown>>,
+    compositeKey: string,
+  ): Promise<void> {
+    try {
+      await run(item);
+      if (!this.db.open || this.shuttingDown) return;
+      this.db
+        .prepare(
+          `DELETE FROM scheduling_effects
+           WHERE kind = ? AND effect_key = ? AND generation = ?`,
+        )
+        .run(item.kind, item.effectKey, item.generation);
+    } catch (err) {
+      if (!this.db.open || this.shuttingDown || err instanceof EffectShutdownAbortError) {
+        return;
+      }
+      const now = Date.now();
+      if (err instanceof EffectLaterError) {
+        const nextDue = now + Math.max(5, err.delayMs);
+        this.db
+          .prepare(
+            `UPDATE scheduling_effects
+             SET due_at = ?, last_error = ?, updated_at = ?
+             WHERE kind = ? AND effect_key = ? AND generation = ?`,
+          )
+          .run(nextDue, err.message, now, item.kind, item.effectKey, item.generation);
+        this.scheduleDeferredWake(nextDue);
+      } else {
+        const message = err instanceof Error ? err.message : String(err);
+        const backoff = Math.min(
+          this.maxBackoffMs,
+          this.baseBackoffMs * Math.pow(2, Math.min(item.attempts, 8)),
+        );
+        const nextDue = now + backoff;
+        this.db
+          .prepare(
+            `UPDATE scheduling_effects
+             SET attempts = attempts + 1, due_at = ?, last_error = ?, updated_at = ?
+             WHERE kind = ? AND effect_key = ? AND generation = ?`,
+          )
+          .run(nextDue, message.slice(0, 500), now, item.kind, item.effectKey, item.generation);
+        this.scheduleDeferredWake(nextDue);
+      }
+    } finally {
+      this.inFlight.delete(compositeKey);
+      const cur = this.activeByKind.get(item.kind) ?? 1;
+      if (cur <= 1) {
+        this.activeByKind.delete(item.kind);
+      } else {
+        this.activeByKind.set(item.kind, cur - 1);
+      }
+    }
+  }
+}

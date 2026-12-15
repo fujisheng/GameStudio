@@ -1,18 +1,55 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
-import type { UserRole } from "@gamestudio/protocol";
+import {
+  USER_PERMISSION_PRESETS,
+  UserPermissionSchema,
+  UserRoleSchema,
+  type User,
+  type UserPermission,
+  type UserProjectAccess,
+  type UserRole,
+} from "@gamestudio/protocol";
+import { ServiceError, parseJson, stringifyJson } from "../services/json-helpers.js";
 import type { ServerConfig } from "../config.js";
 import { hashPassword, verifyPassword } from "./password.js";
 import { AuthError, generateOpaqueToken, hashToken } from "./tokens.js";
 
-/** 已鉴权用户视图 */
-export interface AuthUser {
-  id: string;
+const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{2,64}$/;
+
+/** 已鉴权用户视图（完整包含权限范围与项目访问列表） */
+export interface AuthUser extends User {
+  mustChangePassword: boolean;
+  allProjects: boolean;
+  permissions: UserPermission[];
+  projectAccess: UserProjectAccess[];
+  updatedAt: number;
+}
+
+export interface ProjectAccessInput {
+  projectId: string;
+  permissionsOverride?: UserPermission[] | null;
+}
+
+export interface CreateUserInput {
   username: string;
   displayName: string;
-  role: UserRole;
-  isActive: boolean;
-  createdAt: number;
+  password: string;
+  role?: UserRole;
+  allProjects?: boolean;
+  permissions?: UserPermission[];
+  projectAccess?: ProjectAccessInput[];
+  mustChangePassword?: boolean;
+  isActive?: boolean;
+}
+
+export interface UpdateUserInput {
+  username?: string;
+  displayName?: string;
+  role?: UserRole;
+  allProjects?: boolean;
+  permissions?: UserPermission[];
+  projectAccess?: ProjectAccessInput[];
+  isActive?: boolean;
 }
 
 interface UserRow {
@@ -22,47 +59,213 @@ interface UserRow {
   role: UserRole;
   password_hash: string;
   is_active: number;
+  must_change_password?: number;
+  all_projects?: number;
+  permissions_json?: string;
+  updated_at?: number | null;
   created_at: number;
 }
 
-function mapUserRow(row: UserRow): AuthUser {
-  return {
-    id: row.id,
-    username: row.username,
-    displayName: row.display_name,
-    role: row.role,
-    isActive: row.is_active === 1,
-    createdAt: row.created_at,
-  };
+interface UserProjectAccessRow {
+  id: string;
+  user_id: string;
+  project_id: string;
+  permissions_override_json: string | null;
+  created_at: number;
 }
 
-/** 用户会话与 Runner 长期配对令牌管理服务 */
+function defaultPermissionsForRole(role: UserRole): UserPermission[] {
+  if (role === "admin") {
+    return [...USER_PERMISSION_PRESETS.super_admin.permissions];
+  }
+  if (role === "producer") {
+    return [...USER_PERMISSION_PRESETS.producer.permissions];
+  }
+  return [...USER_PERMISSION_PRESETS.collaborator.permissions];
+}
+
+function normalizePermissions(raw: UserPermission[] | undefined, fallbackRole: UserRole): UserPermission[] {
+  const source = raw ?? defaultPermissionsForRole(fallbackRole);
+  const seen = new Set<UserPermission>();
+  const normalized: UserPermission[] = [];
+  for (const item of source) {
+    const parsed = UserPermissionSchema.safeParse(item);
+    if (parsed.success && !seen.has(parsed.data)) {
+      seen.add(parsed.data);
+      normalized.push(parsed.data);
+    }
+  }
+  // 拥有任何写或审批能力时自动包含 view，避免出现能操作但看不见的死锁权限配置
+  if (normalized.length > 0 && !seen.has("view")) {
+    normalized.unshift("view");
+  }
+  return normalized;
+}
+
+function normalizeUsername(raw: string): string {
+  const trimmed = raw.trim();
+  if (!USERNAME_PATTERN.test(trimmed)) {
+    throw new ServiceError(
+      "Username must be 2-64 chars containing letters, numbers, '.', '_' or '-'",
+      400,
+      "INVALID_USERNAME",
+    );
+  }
+  return trimmed;
+}
+
+function normalizePassword(raw: string): string {
+  if (typeof raw !== "string" || raw.length < 6) {
+    throw new ServiceError(
+      "Password must be at least 6 characters",
+      400,
+      "INVALID_PASSWORD",
+    );
+  }
+  return raw;
+}
+
+/** 用户会话、多账号 RBAC 权限矩阵与 Runner 长期配对令牌管理服务 */
 export class AuthService {
   constructor(
     private readonly db: Database.Database,
     private readonly config: ServerConfig,
   ) {}
 
-  /** 幂等初始化默认管理员账号并返回其 userId */
+  private hasUpgradedRbacColumns(): boolean {
+    const rows = this.db
+      .prepare("PRAGMA table_info(users)")
+      .all() as Array<{ name: string }>;
+    return rows.some((r) => r.name === "permissions_json");
+  }
+
+  private listProjectAccessByUserIds(userIds: string[]): Map<string, UserProjectAccess[]> {
+    const result = new Map<string, UserProjectAccess[]>();
+    if (userIds.length === 0 || !this.hasUpgradedRbacColumns()) {
+      return result;
+    }
+
+    const placeholders = userIds.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(
+        `SELECT id, user_id, project_id, permissions_override_json, created_at
+         FROM user_project_access
+         WHERE user_id IN (${placeholders})
+         ORDER BY created_at ASC`,
+      )
+      .all(...userIds) as UserProjectAccessRow[];
+
+    for (const row of rows) {
+      const list = result.get(row.user_id) ?? [];
+      let permissionsOverride: UserPermission[] | null = null;
+      if (row.permissions_override_json !== null) {
+        const parsed = parseJson<unknown[]>(row.permissions_override_json, []);
+        permissionsOverride = parsed
+          .map((item) => UserPermissionSchema.safeParse(item))
+          .filter((res) => res.success)
+          .map((res) => res.data);
+      }
+      list.push({
+        id: row.id,
+        userId: row.user_id,
+        projectId: row.project_id,
+        permissionsOverride,
+        createdAt: row.created_at,
+      });
+      result.set(row.user_id, list);
+    }
+    return result;
+  }
+
+  private mapUserRow(
+    row: UserRow,
+    accessList: UserProjectAccess[] = [],
+  ): AuthUser {
+    const role = UserRoleSchema.parse(row.role);
+    const allProjects =
+      role === "admin"
+        ? true
+        : row.all_projects !== undefined
+          ? row.all_projects === 1
+          : role === "producer";
+    const parsedPerms =
+      row.permissions_json !== undefined
+        ? parseJson<unknown[]>(row.permissions_json, defaultPermissionsForRole(role))
+            .map((p) => UserPermissionSchema.safeParse(p))
+            .filter((r) => r.success)
+            .map((r) => r.data)
+        : defaultPermissionsForRole(role);
+    const permissions =
+      role === "admin"
+        ? [...USER_PERMISSION_PRESETS.super_admin.permissions]
+        : parsedPerms;
+
+    return {
+      id: row.id,
+      username: row.username,
+      displayName: row.display_name,
+      role,
+      isActive: row.is_active === 1,
+      mustChangePassword: row.must_change_password === 1,
+      allProjects,
+      permissions,
+      projectAccess: accessList,
+      updatedAt: row.updated_at ?? row.created_at,
+      createdAt: row.created_at,
+    };
+  }
+
+  /** 幂等初始化默认管理员账号（仅当系统不存在任何活跃管理员时创建，避免改名后重启重建） */
   ensureDefaultAdmin(): string {
-    const existing = this.db
+    const existingActiveAdmin = this.db
+      .prepare(
+        "SELECT id FROM users WHERE role = 'admin' AND is_active = 1 ORDER BY created_at ASC LIMIT 1",
+      )
+      .get() as { id: string } | undefined;
+
+    if (existingActiveAdmin) {
+      return existingActiveAdmin.id;
+    }
+
+    const existingByName = this.db
       .prepare("SELECT id FROM users WHERE username = ? LIMIT 1")
       .get(this.config.adminUsername) as { id: string } | undefined;
 
-    if (existing) {
-      return existing.id;
+    if (existingByName) {
+      return existingByName.id;
     }
 
     const userId = crypto.randomUUID();
     const passwordHash = hashPassword(this.config.adminPassword);
     const createdAt = Date.now();
+    const adminPermissions = stringifyJson(USER_PERMISSION_PRESETS.super_admin.permissions);
 
-    this.db
-      .prepare(
-        `INSERT INTO users (id, username, display_name, role, password_hash, is_active, created_at)
-         VALUES (?, ?, ?, 'admin', ?, 1, ?)`,
-      )
-      .run(userId, this.config.adminUsername, "制作人", passwordHash, createdAt);
+    if (this.hasUpgradedRbacColumns()) {
+      this.db
+        .prepare(
+          `INSERT INTO users (
+             id, username, display_name, role, password_hash, is_active,
+             must_change_password, all_projects, permissions_json, updated_at, created_at
+           )
+           VALUES (?, ?, ?, 'admin', ?, 1, 1, 1, ?, ?, ?)`,
+        )
+        .run(
+          userId,
+          this.config.adminUsername,
+          "制作人",
+          passwordHash,
+          adminPermissions,
+          createdAt,
+          createdAt,
+        );
+    } else {
+      this.db
+        .prepare(
+          `INSERT INTO users (id, username, display_name, role, password_hash, is_active, created_at)
+           VALUES (?, ?, ?, 'admin', ?, 1, ?)`,
+        )
+        .run(userId, this.config.adminUsername, "制作人", passwordHash, createdAt);
+    }
 
     return userId;
   }
@@ -74,19 +277,30 @@ export class AuthService {
     userAgent?: string,
   ): { sessionToken: string; user: AuthUser } {
     const row = this.db
-      .prepare(
-        `SELECT id, username, display_name, role, password_hash, is_active, created_at
-         FROM users WHERE username = ? LIMIT 1`,
-      )
+      .prepare("SELECT * FROM users WHERE username = ? LIMIT 1")
       .get(username) as UserRow | undefined;
 
     if (!row || row.is_active !== 1 || !verifyPassword(password, row.password_hash)) {
       throw new AuthError("Invalid username or password", 401, "INVALID_CREDENTIALS");
     }
 
+    const now = Date.now();
+    if (
+      this.hasUpgradedRbacColumns() &&
+      row.role === "admin" &&
+      row.username === this.config.adminUsername &&
+      password === this.config.adminPassword &&
+      row.must_change_password !== 1
+    ) {
+      this.db
+        .prepare("UPDATE users SET must_change_password = 1, updated_at = ? WHERE id = ?")
+        .run(now, row.id);
+      row.must_change_password = 1;
+      row.updated_at = now;
+    }
+
     const sessionToken = generateOpaqueToken(32);
     const tokenHash = hashToken(sessionToken);
-    const now = Date.now();
     const expiresAt = now + this.config.sessionTtlSec * 1000;
 
     this.db
@@ -103,23 +317,26 @@ export class AuthService {
         now,
       );
 
+    const accessMap = this.listProjectAccessByUserIds([row.id]);
     return {
       sessionToken,
-      user: mapUserRow(row),
+      user: this.mapUserRow(row, accessMap.get(row.id) ?? []),
     };
   }
 
-  /** 校验 Cookie 中的原始 Session Token 并返回活跃用户 */
-  verifySessionToken(rawToken: string): AuthUser | null {
+  /** 校验原始 Session Token 并在剩余有效期不足一半时自动滑动续期 */
+  verifySessionTokenWithMeta(
+    rawToken: string,
+  ): { user: AuthUser; renewed: boolean } | null {
     if (!rawToken) {
       return null;
     }
 
+    const now = Date.now();
     const tokenHash = hashToken(rawToken);
     const row = this.db
       .prepare(
-        `SELECT u.id, u.username, u.display_name, u.role, u.password_hash, u.is_active, u.created_at,
-                s.expires_at
+        `SELECT u.*, s.expires_at
          FROM sessions s
          INNER JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ?
@@ -131,7 +348,7 @@ export class AuthService {
       return null;
     }
 
-    if (row.expires_at <= Date.now()) {
+    if (row.expires_at <= now) {
       this.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
       return null;
     }
@@ -140,7 +357,26 @@ export class AuthService {
       return null;
     }
 
-    return mapUserRow(row);
+    let renewed = false;
+    const ttlMs = this.config.sessionTtlSec * 1000;
+    if (ttlMs > 0 && row.expires_at - now < Math.floor(ttlMs / 2)) {
+      const nextExpiresAt = now + ttlMs;
+      this.db
+        .prepare("UPDATE sessions SET expires_at = ? WHERE token_hash = ?")
+        .run(nextExpiresAt, tokenHash);
+      renewed = true;
+    }
+
+    const accessMap = this.listProjectAccessByUserIds([row.id]);
+    return {
+      user: this.mapUserRow(row, accessMap.get(row.id) ?? []),
+      renewed,
+    };
+  }
+
+  /** 校验 Cookie 中的原始 Session Token 并返回活跃用户（含最新权限与项目访问配置） */
+  verifySessionToken(rawToken: string): AuthUser | null {
+    return this.verifySessionTokenWithMeta(rawToken)?.user ?? null;
   }
 
   /** 退出登录并清除会话记录 */
@@ -151,6 +387,448 @@ export class AuthService {
     this.db
       .prepare("DELETE FROM sessions WHERE token_hash = ?")
       .run(hashToken(rawToken));
+  }
+
+  /** 为已验证授权的设备签发长期会话令牌并返回原始令牌与哈希（复用标准 sessions 鉴权机制） */
+  createSessionForUser(
+    userId: string,
+    userAgent?: string,
+  ): { sessionToken: string; tokenHash: string; expiresAt: number } {
+    const now = Date.now();
+    const sessionToken = generateOpaqueToken(32);
+    const tokenHash = hashToken(sessionToken);
+    const expiresAt = now + this.config.sessionTtlSec * 1000;
+
+    this.db
+      .prepare(
+        `INSERT INTO sessions (id, user_id, token_hash, expires_at, user_agent, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        crypto.randomUUID(),
+        userId,
+        tokenHash,
+        expiresAt,
+        userAgent ?? null,
+        now,
+      );
+
+    return { sessionToken, tokenHash, expiresAt };
+  }
+
+  /** 按会话哈希立即吊销目标会话（用于撤销已记住移动设备授权） */
+  revokeSessionByHash(tokenHash: string): void {
+    if (!tokenHash) {
+      return;
+    }
+    this.db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash);
+  }
+
+  /** 按用户 ID 读取完整账号实体 */
+  getUserById(userId: string): AuthUser | null {
+    const row = this.db
+      .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
+      .get(userId) as UserRow | undefined;
+    if (!row) {
+      return null;
+    }
+    const accessMap = this.listProjectAccessByUserIds([row.id]);
+    return this.mapUserRow(row, accessMap.get(row.id) ?? []);
+  }
+
+  /** 列出全部账号及各自可见项目权限 */
+  listUsers(): AuthUser[] {
+    const rows = this.db
+      .prepare("SELECT * FROM users ORDER BY created_at ASC, username ASC")
+      .all() as UserRow[];
+    const accessMap = this.listProjectAccessByUserIds(rows.map((r) => r.id));
+    return rows.map((row) => this.mapUserRow(row, accessMap.get(row.id) ?? []));
+  }
+
+  /** 当前登录用户修改自己的用户名或显示名称 */
+  updateOwnProfile(
+    userId: string,
+    patch: { username?: string; displayName?: string },
+  ): AuthUser {
+    const current = this.getUserById(userId);
+    if (!current) {
+      throw new ServiceError("User not found", 404, "USER_NOT_FOUND");
+    }
+
+    const nextUsername =
+      patch.username !== undefined
+        ? normalizeUsername(patch.username)
+        : current.username;
+    const nextDisplayName =
+      patch.displayName !== undefined
+        ? patch.displayName.trim()
+        : current.displayName;
+    if (!nextDisplayName) {
+      throw new ServiceError("displayName cannot be empty", 400, "INVALID_DISPLAY_NAME");
+    }
+
+    if (nextUsername !== current.username) {
+      const conflict = this.db
+        .prepare("SELECT id FROM users WHERE username = ? AND id <> ? LIMIT 1")
+        .get(nextUsername, userId) as { id: string } | undefined;
+      if (conflict) {
+        throw new ServiceError(
+          `Username '${nextUsername}' is already taken`,
+          409,
+          "USERNAME_TAKEN",
+        );
+      }
+    }
+
+    const now = Date.now();
+    this.db
+      .prepare(
+        "UPDATE users SET username = ?, display_name = ?, updated_at = ? WHERE id = ?",
+      )
+      .run(nextUsername, nextDisplayName, now, userId);
+
+    return this.getUserById(userId)!;
+  }
+
+  /** 当前登录用户校验旧口令并修改密码，同时吊销其他设备旧会话 */
+  changeOwnPassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+    keepRawSessionToken?: string,
+  ): AuthUser {
+    const row = this.db
+      .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
+      .get(userId) as UserRow | undefined;
+    if (!row) {
+      throw new ServiceError("User not found", 404, "USER_NOT_FOUND");
+    }
+    if (!verifyPassword(currentPassword, row.password_hash)) {
+      throw new AuthError("当前密码不正确", 401, "INVALID_CURRENT_PASSWORD");
+    }
+
+    const validatedNew = normalizePassword(newPassword);
+    const nextHash = hashPassword(validatedNew);
+    const now = Date.now();
+
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE users
+           SET password_hash = ?, must_change_password = 0, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(nextHash, now, userId);
+
+      if (keepRawSessionToken) {
+        this.db
+          .prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?")
+          .run(userId, hashToken(keepRawSessionToken));
+      } else {
+        this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+      }
+    })();
+
+    return this.getUserById(userId)!;
+  }
+
+  private assertNotLastActiveAdmin(targetUserId: string, nextRole: UserRole, nextActive: boolean): void {
+    if (nextRole === "admin" && nextActive) {
+      return;
+    }
+    const row = this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND is_active = 1 AND id <> ?",
+      )
+      .get(targetUserId) as { count: number };
+    if (row.count === 0) {
+      throw new ServiceError(
+        "系统必须保留至少一个启用状态的超级管理员账号",
+        409,
+        "LAST_ADMIN_PROTECTED",
+      );
+    }
+  }
+
+  private writeProjectAccess(
+    userId: string,
+    entries: ProjectAccessInput[],
+    now: number,
+  ): void {
+    this.db.prepare("DELETE FROM user_project_access WHERE user_id = ?").run(userId);
+    const insertStmt = this.db.prepare(
+      `INSERT INTO user_project_access (id, user_id, project_id, permissions_override_json, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      if (!entry.projectId || seen.has(entry.projectId)) {
+        continue;
+      }
+      const projectExists = this.db
+        .prepare("SELECT id FROM projects WHERE id = ? LIMIT 1")
+        .get(entry.projectId) as { id: string } | undefined;
+      if (!projectExists) {
+        throw new ServiceError(
+          `Project '${entry.projectId}' not found`,
+          404,
+          "PROJECT_NOT_FOUND",
+        );
+      }
+      seen.add(entry.projectId);
+      const overrideJson =
+        entry.permissionsOverride && entry.permissionsOverride.length > 0
+          ? stringifyJson(normalizePermissions(entry.permissionsOverride, "member"))
+          : null;
+      insertStmt.run(crypto.randomUUID(), userId, entry.projectId, overrideJson, now);
+    }
+  }
+
+  /** 管理员创建新账号并配置可见项目与权限 */
+  createUser(input: CreateUserInput): AuthUser {
+    const username = normalizeUsername(input.username);
+    const displayName = input.displayName.trim();
+    if (!displayName) {
+      throw new ServiceError("displayName cannot be empty", 400, "INVALID_DISPLAY_NAME");
+    }
+    const password = normalizePassword(input.password);
+    const role = UserRoleSchema.parse(input.role ?? "member");
+
+    const conflict = this.db
+      .prepare("SELECT id FROM users WHERE username = ? LIMIT 1")
+      .get(username) as { id: string } | undefined;
+    if (conflict) {
+      throw new ServiceError(
+        `Username '${username}' already exists`,
+        409,
+        "USERNAME_TAKEN",
+      );
+    }
+
+    const allProjects = role === "admin" ? true : (input.allProjects ?? role === "producer");
+    const permissions = normalizePermissions(input.permissions, role);
+    const passwordHash = hashPassword(password);
+    const now = Date.now();
+    const id = crypto.randomUUID();
+    const isActive = input.isActive !== false ? 1 : 0;
+    const mustChange = input.mustChangePassword ? 1 : 0;
+
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO users (
+             id, username, display_name, role, password_hash, is_active,
+             must_change_password, all_projects, permissions_json, updated_at, created_at
+           )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          id,
+          username,
+          displayName,
+          role,
+          passwordHash,
+          isActive,
+          mustChange,
+          allProjects ? 1 : 0,
+          stringifyJson(permissions),
+          now,
+          now,
+        );
+
+      if (input.projectAccess && input.projectAccess.length > 0) {
+        this.writeProjectAccess(id, input.projectAccess, now);
+      }
+    })();
+
+    return this.getUserById(id)!;
+  }
+
+  /** 管理员更新账号状态、角色、功能权限或可见项目列表 */
+  updateUser(userId: string, patch: UpdateUserInput): AuthUser {
+    const current = this.getUserById(userId);
+    if (!current) {
+      throw new ServiceError(`User '${userId}' not found`, 404, "USER_NOT_FOUND");
+    }
+
+    const nextUsername =
+      patch.username !== undefined
+        ? normalizeUsername(patch.username)
+        : current.username;
+    const nextDisplayName =
+      patch.displayName !== undefined
+        ? patch.displayName.trim()
+        : current.displayName;
+    if (!nextDisplayName) {
+      throw new ServiceError("displayName cannot be empty", 400, "INVALID_DISPLAY_NAME");
+    }
+
+    const nextRole =
+      patch.role !== undefined ? UserRoleSchema.parse(patch.role) : current.role;
+    const nextActive = patch.isActive ?? current.isActive;
+    if (current.role === "admin" && current.isActive) {
+      this.assertNotLastActiveAdmin(userId, nextRole, nextActive);
+    }
+
+    if (nextUsername !== current.username) {
+      const conflict = this.db
+        .prepare("SELECT id FROM users WHERE username = ? AND id <> ? LIMIT 1")
+        .get(nextUsername, userId) as { id: string } | undefined;
+      if (conflict) {
+        throw new ServiceError(
+          `Username '${nextUsername}' already exists`,
+          409,
+          "USERNAME_TAKEN",
+        );
+      }
+    }
+
+    const nextAllProjects =
+      nextRole === "admin"
+        ? true
+        : (patch.allProjects ?? current.allProjects);
+    const nextPermissions =
+      nextRole === "admin"
+        ? [...USER_PERMISSION_PRESETS.super_admin.permissions]
+        : normalizePermissions(patch.permissions ?? current.permissions, nextRole);
+    const now = Date.now();
+
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE users
+           SET username = ?, display_name = ?, role = ?, is_active = ?,
+               all_projects = ?, permissions_json = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          nextUsername,
+          nextDisplayName,
+          nextRole,
+          nextActive ? 1 : 0,
+          nextAllProjects ? 1 : 0,
+          stringifyJson(nextPermissions),
+          now,
+          userId,
+        );
+
+      if (patch.projectAccess !== undefined) {
+        this.writeProjectAccess(userId, patch.projectAccess, now);
+      }
+
+      if (!nextActive) {
+        this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+      }
+    })();
+
+    return this.getUserById(userId)!;
+  }
+
+  /** 管理员重置指定账号密码并强制其已有会话下线 */
+  resetUserPassword(
+    userId: string,
+    newPassword: string,
+    mustChangePassword = true,
+  ): AuthUser {
+    const current = this.getUserById(userId);
+    if (!current) {
+      throw new ServiceError(`User '${userId}' not found`, 404, "USER_NOT_FOUND");
+    }
+
+    const validated = normalizePassword(newPassword);
+    const nextHash = hashPassword(validated);
+    const now = Date.now();
+
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE users
+           SET password_hash = ?, must_change_password = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(nextHash, mustChangePassword ? 1 : 0, now, userId);
+      this.db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+    })();
+
+    return this.getUserById(userId)!;
+  }
+
+  /** 管理员删除账号（保护最后一个活跃管理员及不可误删唯一管理员） */
+  deleteUser(userId: string): void {
+    const current = this.getUserById(userId);
+    if (!current) {
+      throw new ServiceError(`User '${userId}' not found`, 404, "USER_NOT_FOUND");
+    }
+    if (current.role === "admin" && current.isActive) {
+      this.assertNotLastActiveAdmin(userId, "member", false);
+    }
+    this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+  }
+
+  /** 若受限范围账号创建了新项目，自动为其授予该项目访问权限 */
+  grantProjectAccessIfScoped(userId: string, projectId: string): void {
+    const user = this.getUserById(userId);
+    if (!user || user.allProjects || !this.hasUpgradedRbacColumns()) {
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT OR IGNORE INTO user_project_access (id, user_id, project_id, permissions_override_json, created_at)
+         VALUES (?, ?, ?, NULL, ?)`,
+      )
+      .run(crypto.randomUUID(), userId, projectId, Date.now());
+  }
+
+  /** 获取用户可见项目 ID 集合；返回 null 表示拥有全部项目可见性 */
+  getAccessibleProjectIds(user: AuthUser): Set<string> | null {
+    if (user.role === "admin" || user.allProjects) {
+      return null;
+    }
+    return new Set(user.projectAccess.map((entry) => entry.projectId));
+  }
+
+  /** 判定用户（或用户 ID）是否可访问目标项目 */
+  canUserAccessProject(userOrId: AuthUser | string, projectId: string): boolean {
+    const user =
+      typeof userOrId === "string" ? this.getUserById(userOrId) : userOrId;
+    if (!user || !user.isActive) {
+      return false;
+    }
+    if (user.role === "admin" || user.allProjects) {
+      return true;
+    }
+    return user.projectAccess.some((entry) => entry.projectId === projectId);
+  }
+
+  /** 判定用户是否具备目标权限（传 projectId 时同时校验项目访问范围及单项目权限覆盖） */
+  hasPermission(
+    user: AuthUser,
+    permission: UserPermission,
+    projectId?: string,
+  ): boolean {
+    if (!user.isActive) {
+      return false;
+    }
+    if (user.role === "admin") {
+      return true;
+    }
+    if (projectId !== undefined) {
+      if (!user.allProjects) {
+        const entry = user.projectAccess.find((a) => a.projectId === projectId);
+        if (!entry) {
+          return false;
+        }
+        if (entry.permissionsOverride && entry.permissionsOverride.length > 0) {
+          return entry.permissionsOverride.includes(permission);
+        }
+      } else {
+        const entry = user.projectAccess.find((a) => a.projectId === projectId);
+        if (entry?.permissionsOverride && entry.permissionsOverride.length > 0) {
+          return entry.permissionsOverride.includes(permission);
+        }
+      }
+    }
+    return user.permissions.includes(permission);
   }
 
   /** 生成 Runner 配对令牌，数据库仅持久化 SHA-256 摘要 */

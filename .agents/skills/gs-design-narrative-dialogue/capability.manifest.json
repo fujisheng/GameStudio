@@ -1,0 +1,115 @@
+{
+  "slug": "gs-design-narrative-dialogue",
+  "name": "分支叙事、对话脚本与多语言本地化管线",
+  "category": "design",
+  "ownerRole": "designer",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot"
+  ],
+  "taskTypes": [
+    "design"
+  ],
+  "license": "MIT",
+  "upstream": "inkle/ink, YarnSpinnerTool/YarnSpinner",
+  "description": "支持 .ink / .yarn / JSON 对话图静态分析，自动发现死路节点、孤立剧情与断链跳转，导出标准本地化 CSV 与可视化拓扑图。",
+  "tags": [
+    "builtin",
+    "v2",
+    "designer",
+    "narrative",
+    "ink",
+    "yarn",
+    "dialogue",
+    "localization",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "对话拓扑图是否 0 死路节点、0 孤立节点与 0 断链跳转？",
+    "所有台词是否具备稳定本地化 Line ID 并导出多语言 CSV？",
+    "同一份脚本是否可同时在 Web inkjs 与 Unity Ink/Yarn 运行？"
+  ],
+  "expectedOutputs": [
+    "narrative-graph.json",
+    "localization-export.csv"
+  ],
+  "cliSpec": {
+    "namespace": "narrative",
+    "actions": [
+      {
+        "id": "validate-narrative",
+        "label": "对话分支拓扑校验与本地化 CSV 导出",
+        "description": "解析 .ink 或 JSON 剧本，检测死路/孤立节点/断链并输出 narrative-graph.json 与本地化表",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-design-narrative-dialogue:validate-narrative --json",
+        "params": [
+          {
+            "name": "input",
+            "label": "剧本文件路径(.ink/.json，留空跑示例)",
+            "type": "path",
+            "required": false,
+            "defaultValue": ""
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "narrative-graph.json"
+          },
+          {
+            "kind": "file",
+            "pathHint": "localization-export.csv"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/narrative",
+    "aliases": [
+      "/ink",
+      "/dialogue"
+    ],
+    "intakeCard": {
+      "title": "分支叙事拓扑检查与本地化导出",
+      "maxQuestions": 2,
+      "fields": [
+        {
+          "name": "input",
+          "label": "剧本文件路径（可选）",
+          "type": "path",
+          "required": false,
+          "defaultValue": ""
+        }
+      ]
+    },
+    "approvalCards": []
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "narrative_graph",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "Ink/Yarn 分支剧情死路检测、拓扑图可视化与本地化 CSV 导出",
+    "l1ContractPath": "SKILL.md",
+    "l2References": []
+  },
+  "externalTools": [
+    {
+      "id": "inklecate",
+      "name": "inklecate Ink 编译器（可选）",
+      "kind": "cli",
+      "optional": true,
+      "binary": "inklecate",
+      "envVars": [],
+      "setupHint": "安装 inkle/ink 编译器可直接将 .ink 编译为引擎 JSON。",
+      "fallbackHint": "使用内置零依赖 Ink/JSON 对话图死路分析与 CSV 导出器。"
+    }
+  ]
+}

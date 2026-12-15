@@ -1,11 +1,5 @@
-import { useCallback, useState } from "react";
-import {
-  Download,
-  ExternalLink,
-  FileText,
-  Maximize2,
-  X,
-} from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { StudioIcon } from "./icons";
 import {
   api,
   artifactRawUrl,
@@ -14,9 +8,12 @@ import {
   type ArtifactRecord,
 } from "../lib/api";
 import { formatBytes } from "../lib/format";
+import type { MediaLightboxItem } from "../lib/media-viewer";
+import { InlineMediaThumbnail, MediaLightbox } from "./media";
 
 interface ArtifactPreviewProps {
   artifact: ArtifactRecord;
+  galleryArtifacts?: readonly ArtifactRecord[];
   gateId?: string;
   onOpenFullscreenHtml?: (artifact: ArtifactRecord) => void;
   onRegisterIframe?: (
@@ -29,11 +26,12 @@ interface ArtifactPreviewProps {
 
 export function ArtifactPreview({
   artifact,
+  galleryArtifacts,
   gateId,
   onOpenFullscreenHtml,
   onRegisterIframe,
 }: ArtifactPreviewProps) {
-  const [imageModalOpen, setImageModalOpen] = useState(false);
+  const [imageLightboxIdx, setImageLightboxIdx] = useState<number | null>(null);
   const [htmlModalOpen, setHtmlModalOpen] = useState(false);
   const [rawTextOpen, setRawTextOpen] = useState(false);
   const [rawTextContent, setRawTextContent] = useState<string | null>(null);
@@ -52,6 +50,50 @@ export function ArtifactPreview({
     /^https?:\/\//i.test(artifact.metadata.url)
       ? artifact.metadata.url
       : null;
+
+  const inlineImageItem = useMemo<MediaLightboxItem>(
+    () => ({
+      id: `artifact:${artifact.id}`,
+      src: artifactRawUrl(artifact.id),
+      thumbnailSrc:
+        artifact.thumbnailReady !== false
+          ? artifactThumbnailUrl(artifact.id)
+          : artifactRawUrl(artifact.id),
+      alt: artifact.name,
+      title: artifact.name,
+      sourcePath: artifact.storageRelPath || artifact.name,
+      sourceLabel: "任务产出物",
+      mimeType: artifact.mimeType,
+      sizeBytes: artifact.sizeBytes,
+    }),
+    [artifact],
+  );
+
+  const galleryItems = useMemo<MediaLightboxItem[]>(() => {
+    const sourceImages = (galleryArtifacts ?? [artifact]).filter(
+      (a) => a.kind === "image",
+    );
+    if (!sourceImages.some((a) => a.id === artifact.id)) {
+      return [inlineImageItem];
+    }
+    return sourceImages.map((a) => ({
+      id: `artifact:${a.id}`,
+      src: artifactRawUrl(a.id),
+      thumbnailSrc:
+        a.thumbnailReady !== false ? artifactThumbnailUrl(a.id) : artifactRawUrl(a.id),
+      alt: a.name,
+      title: a.name,
+      sourcePath: a.storageRelPath || a.name,
+      sourceLabel: "任务产出物",
+      mimeType: a.mimeType,
+      sizeBytes: a.sizeBytes,
+    }));
+  }, [galleryArtifacts, artifact, inlineImageItem]);
+
+  const ownLightboxIndex = Math.max(
+    0,
+    galleryItems.findIndex((item) => item.id === inlineImageItem.id),
+  );
 
   const inlineIframeRef = useCallback(
     (el: HTMLIFrameElement | null) => {
@@ -93,50 +135,45 @@ export function ArtifactPreview({
   };
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-2">
+    <div className="gs-card rounded-xl border p-3 space-y-2">
       <div className="flex items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-cyan-300 shrink-0">
+          <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[11px] font-medium shrink-0">
             {artifact.kind}
           </span>
-          <span className="truncate font-medium text-slate-200">
+          <span className="truncate font-medium text-[var(--gs-text)]">
             {artifact.name}
           </span>
-          <span className="text-slate-500 shrink-0 tabular-nums">
+          <span className="gs-text-muted shrink-0 tabular-nums">
             {formatBytes(artifact.sizeBytes)}
           </span>
         </div>
         <a
           href={artifactRawUrl(artifact.id)}
           download={artifact.name}
-          className="inline-flex items-center gap-1 text-slate-400 hover:text-cyan-300 shrink-0"
+          className="inline-flex items-center gap-1 gs-text-muted hover:text-[var(--gs-text)] shrink-0 transition"
         >
-          <Download className="h-3.5 w-3.5" />
+          <StudioIcon name="download" size="sm" />
           <span>下载</span>
         </a>
       </div>
 
       {artifact.kind === "image" && (
         <div className="space-y-2">
-          <div className="overflow-hidden rounded-lg border border-slate-800 bg-slate-900">
-            <img
-              src={
-                artifact.thumbnailReady !== false
-                  ? artifactThumbnailUrl(artifact.id)
-                  : artifactRawUrl(artifact.id)
-              }
-              alt={artifact.name}
-              loading="lazy"
-              className="max-h-56 w-full object-contain bg-slate-950"
-            />
-          </div>
+          <InlineMediaThumbnail
+            item={inlineImageItem}
+            variant="compact"
+            className="max-w-none"
+            showFooter={false}
+            onOpen={() => setImageLightboxIdx(ownLightboxIndex)}
+          />
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => setImageModalOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-cyan-500/50 hover:text-cyan-200"
+              onClick={() => setImageLightboxIdx(ownLightboxIndex)}
+              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <StudioIcon name="maximize" size="sm" />
               <span>放大细看</span>
             </button>
           </div>
@@ -146,7 +183,7 @@ export function ArtifactPreview({
       {(artifact.kind === "markdown" || artifact.kind === "json") && (
         <div className="space-y-2">
           {metaPreview && (
-            <div className="rounded-lg border border-slate-800/80 bg-slate-900/60 p-2.5 text-xs text-slate-300 whitespace-pre-wrap max-h-36 overflow-y-auto">
+            <div className="gs-surface-subtle rounded-lg border p-2.5 text-xs text-[var(--gs-text-secondary)] whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-h-36 overflow-y-auto overflow-x-hidden gs-scroll-pane">
               {metaPreview}
             </div>
           )}
@@ -154,18 +191,18 @@ export function ArtifactPreview({
             <button
               type="button"
               onClick={() => void toggleRawText()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-cyan-500/50 hover:text-cyan-200"
+              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium"
             >
-              <FileText className="h-3.5 w-3.5" />
+              <StudioIcon name="file-text" size="sm" />
               <span>{rawTextOpen ? "收起报告" : "打开报告"}</span>
             </button>
           </div>
           {rawTextOpen && (
-            <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs text-slate-200 max-h-72 overflow-auto">
-              {loadingRaw && <p className="text-slate-400">正在加载原文...</p>}
-              {rawError && <p className="text-rose-400">{rawError}</p>}
+            <div className="gs-keep-dark gs-terminal rounded-lg border p-3 text-xs max-h-72 overflow-auto gs-scroll-pane">
+              {loadingRaw && <p className="text-[var(--gs-terminal-muted)]">正在加载原文...</p>}
+              {rawError && <p className="gs-status-text-danger">{rawError}</p>}
               {!loadingRaw && !rawError && (
-                <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed">
+                <pre className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] gs-code-block-pre font-mono text-[var(--gs-terminal-text)]">
                   {rawTextContent ?? metaPreview ?? "（空内容）"}
                 </pre>
               )}
@@ -182,9 +219,9 @@ export function ArtifactPreview({
             title={`沙箱预览: ${artifact.name}`}
             src={artifactSandboxUrl(artifact.id)}
             sandbox="allow-scripts allow-forms"
-            className="h-60 w-full rounded-lg border border-slate-700 bg-white"
+            className="h-60 w-full rounded-lg border border-[var(--gs-border)] bg-white"
           />
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
+          <div className="flex items-center justify-between text-[11px] gs-text-muted">
             <span>安全沙箱隔离运行（无同源权限）</span>
             <button
               type="button"
@@ -192,9 +229,9 @@ export function ArtifactPreview({
                 setHtmlModalOpen(true);
                 onOpenFullscreenHtml?.(artifact);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-cyan-500/50 hover:text-cyan-200"
+              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <StudioIcon name="maximize" size="sm" />
               <span>全屏预览</span>
             </button>
           </div>
@@ -205,7 +242,7 @@ export function ArtifactPreview({
         <video
           controls
           src={artifactRawUrl(artifact.id)}
-          className="max-h-60 w-full rounded-lg border border-slate-800 bg-black"
+          className="max-h-60 w-full rounded-lg border border-[var(--gs-border)] bg-black"
         />
       )}
 
@@ -214,58 +251,38 @@ export function ArtifactPreview({
           href={externalBuildUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 text-xs text-cyan-300 hover:underline"
+          className="inline-flex items-center gap-1.5 text-xs text-[var(--gs-accent)] hover:underline"
         >
-          <ExternalLink className="h-3.5 w-3.5" />
+          <StudioIcon name="external-link" size="sm" />
           <span>打开构建链接</span>
         </a>
       )}
 
-      {imageModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`原图查看: ${artifact.name}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
-        >
-          <div className="relative flex max-h-[90vh] max-w-5xl flex-col rounded-2xl border border-slate-700 bg-slate-900 p-3 shadow-2xl">
-            <div className="flex items-center justify-between gap-4 pb-2 border-b border-slate-800">
-              <span className="text-sm font-semibold text-slate-100 truncate">
-                {artifact.name}（原图）
-              </span>
-              <button
-                type="button"
-                aria-label="关闭原图弹窗"
-                onClick={() => setImageModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-            <div className="mt-3 overflow-auto flex items-center justify-center">
-              <img
-                src={artifactRawUrl(artifact.id)}
-                alt={artifact.name}
-                className="max-h-[78vh] w-auto object-contain rounded"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      <MediaLightbox
+        open={imageLightboxIdx !== null}
+        items={galleryItems}
+        index={imageLightboxIdx ?? 0}
+        onIndexChange={(next) => setImageLightboxIdx(next)}
+        onClose={() => setImageLightboxIdx(null)}
+        dialogAriaLabel={`原图查看: ${
+          galleryItems[imageLightboxIdx ?? ownLightboxIndex]?.alt ?? artifact.name
+        }`}
+        closeAriaLabel="关闭原图弹窗"
+      />
 
       {htmlModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={`全屏沙箱: ${artifact.name}`}
-          className="fixed inset-0 z-50 flex flex-col bg-slate-950/95 p-3 sm:p-5"
+          className="gs-page fixed inset-0 z-50 flex flex-col p-3 sm:p-5"
         >
-          <div className="flex items-center justify-between gap-4 pb-3 border-b border-slate-800">
+          <div className="flex items-center justify-between gap-4 pb-3 border-b border-[var(--gs-border)]">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-slate-100">
+              <span className="text-sm font-semibold text-[var(--gs-text)]">
                 {artifact.name}
               </span>
-              <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
+              <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-mono">
                 sandbox=&quot;allow-scripts allow-forms&quot;
               </span>
             </div>
@@ -273,7 +290,7 @@ export function ArtifactPreview({
               type="button"
               aria-label="关闭全屏沙箱"
               onClick={() => setHtmlModalOpen(false)}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-200 hover:bg-slate-800"
+              className="gs-btn-ghost rounded-lg border px-3 py-1 text-xs font-medium"
             >
               关闭
             </button>
@@ -284,7 +301,7 @@ export function ArtifactPreview({
               title={`全屏沙箱: ${artifact.name}`}
               src={artifactSandboxUrl(artifact.id)}
               sandbox="allow-scripts allow-forms"
-              className="h-full w-full rounded-xl border border-slate-700 bg-white"
+              className="h-full w-full rounded-xl border border-[var(--gs-border)] bg-white"
             />
           </div>
         </div>

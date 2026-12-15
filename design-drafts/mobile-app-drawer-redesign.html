@@ -1,0 +1,3713 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-palette="neutral">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>GameStudio Mobile · 全局主屏与左侧项目抽屉设计稿</title>
+  <style>
+    /* ========================================================================
+     * GameStudio Canonical Design Tokens (--gs-* from apps/web/src/index.css)
+     * 6 Palettes (neutral / warm / obsidian / slate / sage / amber) x Light/Dark
+     * ======================================================================== */
+    :root,
+    html[data-theme="light"] {
+      color-scheme: light;
+      --gs-bg: #fafafa;
+      --gs-sidebar: #f2f2f2;
+      --gs-surface: #ffffff;
+      --gs-surface-subtle: #ebebeb;
+      --gs-surface-hover: #e3e3e3;
+      --gs-surface-elevated: #ffffff;
+      --gs-composer: #ffffff;
+      --gs-border-subtle: rgba(0, 0, 0, 0.05);
+      --gs-hairline: rgba(0, 0, 0, 0.075);
+      --gs-border: rgba(0, 0, 0, 0.105);
+      --gs-border-strong: rgba(0, 0, 0, 0.18);
+      --gs-text: #181818;
+      --gs-text-secondary: #454545;
+      --gs-text-muted: #6b6b6b;
+      --gs-accent: #181818;
+      --gs-accent-fg: #ffffff;
+      --gs-accent-soft: rgba(0, 0, 0, 0.055);
+      --gs-user-bubble: #ededed;
+      --gs-user-bubble-text: #181818;
+      --gs-code-bg: rgba(44, 88, 124, 0.075);
+      --gs-code-border: rgba(44, 88, 124, 0.14);
+      --gs-code-text: #27547a;
+      --gs-ring: rgba(24, 24, 24, 0.22);
+      --gs-scrim: rgba(0, 0, 0, 0.42);
+      --gs-shadow-floating: 0 8px 24px -6px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.05);
+      --gs-shadow-popover: 0 6px 18px -4px rgba(0, 0, 0, 0.09), 0 1px 2px rgba(0, 0, 0, 0.05);
+
+      --gs-success: #047857;
+      --gs-success-soft: rgba(5, 150, 105, 0.085);
+      --gs-success-border: rgba(5, 150, 105, 0.25);
+      --gs-warning: #b45309;
+      --gs-warning-soft: rgba(217, 119, 6, 0.085);
+      --gs-warning-border: rgba(217, 119, 6, 0.27);
+      --gs-danger: #be123c;
+      --gs-danger-soft: rgba(225, 29, 72, 0.08);
+      --gs-danger-border: rgba(225, 29, 72, 0.26);
+
+      --gs-quota-popover-bg: var(--gs-surface-elevated);
+      --gs-quota-header-bg: color-mix(in srgb, var(--gs-surface-subtle) 48%, var(--gs-surface-elevated));
+      --gs-quota-footer-bg: color-mix(in srgb, var(--gs-surface-subtle) 58%, var(--gs-surface-elevated));
+      --gs-quota-metric-bg: color-mix(in srgb, var(--gs-surface-subtle) 72%, var(--gs-surface));
+      --gs-quota-card-bg: var(--gs-surface);
+      --gs-quota-track-bg: color-mix(in srgb, var(--gs-text) 9%, var(--gs-surface-subtle));
+    }
+
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      --gs-bg: #181818;
+      --gs-sidebar: #212121;
+      --gs-surface: #242424;
+      --gs-surface-subtle: #2d2d2d;
+      --gs-surface-hover: #363636;
+      --gs-surface-elevated: #2a2a2a;
+      --gs-composer: #252525;
+      --gs-border-subtle: rgba(255, 255, 255, 0.055);
+      --gs-hairline: rgba(255, 255, 255, 0.08);
+      --gs-border: rgba(255, 255, 255, 0.11);
+      --gs-border-strong: rgba(255, 255, 255, 0.18);
+      --gs-text: #e8e8e8;
+      --gs-text-secondary: #b4b4b4;
+      --gs-text-muted: #8e8e8e;
+      --gs-accent: #ececec;
+      --gs-accent-fg: #181818;
+      --gs-accent-soft: rgba(255, 255, 255, 0.075);
+      --gs-user-bubble: #2a2a2a;
+      --gs-user-bubble-text: #f0f0f0;
+      --gs-code-bg: rgba(147, 180, 208, 0.08);
+      --gs-code-border: rgba(147, 180, 208, 0.14);
+      --gs-code-text: #93b4d0;
+      --gs-ring: rgba(255, 255, 255, 0.24);
+      --gs-scrim: rgba(0, 0, 0, 0.58);
+      --gs-shadow-floating: 0 12px 30px -6px rgba(0, 0, 0, 0.52);
+      --gs-shadow-popover: 0 10px 26px -6px rgba(0, 0, 0, 0.54);
+
+      --gs-success: #34d399;
+      --gs-success-soft: rgba(52, 211, 153, 0.11);
+      --gs-success-border: rgba(52, 211, 153, 0.27);
+      --gs-warning: #fbbf24;
+      --gs-warning-soft: rgba(251, 191, 36, 0.11);
+      --gs-warning-border: rgba(251, 191, 36, 0.29);
+      --gs-danger: #fb7185;
+      --gs-danger-soft: rgba(251, 113, 133, 0.11);
+      --gs-danger-border: rgba(251, 113, 133, 0.29);
+
+      --gs-quota-popover-bg: var(--gs-surface-elevated);
+      --gs-quota-header-bg: color-mix(in srgb, var(--gs-surface) 64%, var(--gs-surface-elevated));
+      --gs-quota-footer-bg: color-mix(in srgb, var(--gs-surface) 72%, var(--gs-sidebar));
+      --gs-quota-metric-bg: color-mix(in srgb, var(--gs-surface-subtle) 74%, var(--gs-surface));
+      --gs-quota-card-bg: color-mix(in srgb, var(--gs-surface) 92%, var(--gs-surface-elevated));
+      --gs-quota-track-bg: color-mix(in srgb, var(--gs-text) 12%, var(--gs-surface));
+    }
+
+    /* Palette 2: warm */
+    html[data-palette="warm"][data-theme="light"] {
+      --gs-bg: #f7f5f0;
+      --gs-sidebar: #eeebe4;
+      --gs-surface: #fffefb;
+      --gs-surface-subtle: #ece8df;
+      --gs-surface-hover: #e2dcd1;
+      --gs-surface-elevated: #fffefb;
+      --gs-composer: #fffefb;
+      --gs-border-subtle: rgba(41, 37, 36, 0.055);
+      --gs-hairline: rgba(41, 37, 36, 0.07);
+      --gs-border: rgba(41, 37, 36, 0.095);
+      --gs-border-strong: rgba(41, 37, 36, 0.17);
+      --gs-text: #1c1917;
+      --gs-text-secondary: #44403c;
+      --gs-text-muted: #6c655e;
+      --gs-accent: #292524;
+      --gs-accent-fg: #fffefb;
+      --gs-accent-soft: rgba(41, 37, 36, 0.065);
+      --gs-user-bubble: #eae4db;
+      --gs-user-bubble-text: #1c1917;
+    }
+    html[data-palette="warm"][data-theme="dark"] {
+      --gs-bg: #161412;
+      --gs-sidebar: #100f0d;
+      --gs-surface: #1f1c19;
+      --gs-surface-subtle: #272320;
+      --gs-surface-hover: #312c28;
+      --gs-surface-elevated: #25211e;
+      --gs-composer: #221f1c;
+      --gs-border-subtle: rgba(255, 248, 240, 0.055);
+      --gs-hairline: rgba(255, 248, 240, 0.07);
+      --gs-border: rgba(255, 248, 240, 0.095);
+      --gs-border-strong: rgba(255, 248, 240, 0.17);
+      --gs-text: #f0ebe4;
+      --gs-text-secondary: #c4bbb2;
+      --gs-text-muted: #92887f;
+      --gs-accent: #ede7df;
+      --gs-accent-fg: #161412;
+      --gs-accent-soft: rgba(255, 248, 240, 0.085);
+      --gs-user-bubble: #312c28;
+      --gs-user-bubble-text: #f5f0ea;
+    }
+
+    /* Palette 3: obsidian */
+    html[data-palette="obsidian"][data-theme="light"] {
+      --gs-bg: #ffffff;
+      --gs-sidebar: #f5f5f7;
+      --gs-surface: #ffffff;
+      --gs-surface-subtle: #f1f1f3;
+      --gs-surface-hover: #e6e6ea;
+      --gs-surface-elevated: #ffffff;
+      --gs-composer: #ffffff;
+      --gs-border-subtle: rgba(9, 9, 11, 0.06);
+      --gs-hairline: rgba(9, 9, 11, 0.075);
+      --gs-border: rgba(9, 9, 11, 0.1);
+      --gs-border-strong: rgba(9, 9, 11, 0.19);
+      --gs-text: #09090b;
+      --gs-text-secondary: #323238;
+      --gs-text-muted: #5d5d66;
+      --gs-accent: #09090b;
+      --gs-accent-fg: #ffffff;
+      --gs-accent-soft: rgba(9, 9, 11, 0.06);
+      --gs-user-bubble: #ededf0;
+      --gs-user-bubble-text: #09090b;
+    }
+    html[data-palette="obsidian"][data-theme="dark"] {
+      --gs-bg: #09090b;
+      --gs-sidebar: #040405;
+      --gs-surface: #121215;
+      --gs-surface-subtle: #1a1a1f;
+      --gs-surface-hover: #24242b;
+      --gs-surface-elevated: #17171b;
+      --gs-composer: #141418;
+      --gs-border-subtle: rgba(255, 255, 255, 0.055);
+      --gs-hairline: rgba(255, 255, 255, 0.075);
+      --gs-border: rgba(255, 255, 255, 0.095);
+      --gs-border-strong: rgba(255, 255, 255, 0.18);
+      --gs-text: #f5f5f7;
+      --gs-text-secondary: #c0c0c8;
+      --gs-text-muted: #8a8a95;
+      --gs-accent: #ffffff;
+      --gs-accent-fg: #09090b;
+      --gs-accent-soft: rgba(255, 255, 255, 0.09);
+      --gs-user-bubble: #222228;
+      --gs-user-bubble-text: #ffffff;
+    }
+
+    /* Palette 4: slate */
+    html[data-palette="slate"][data-theme="light"] {
+      --gs-bg: #f4f6fb;
+      --gs-sidebar: #eaedf5;
+      --gs-surface: #ffffff;
+      --gs-surface-subtle: #e9eef7;
+      --gs-surface-hover: #dde4f2;
+      --gs-surface-elevated: #ffffff;
+      --gs-composer: #ffffff;
+      --gs-border-subtle: rgba(15, 23, 42, 0.055);
+      --gs-hairline: rgba(15, 23, 42, 0.075);
+      --gs-border: rgba(15, 23, 42, 0.095);
+      --gs-border-strong: rgba(15, 23, 42, 0.17);
+      --gs-text: #0f172a;
+      --gs-text-secondary: #334155;
+      --gs-text-muted: #596980;
+      --gs-accent: #2949d6;
+      --gs-accent-fg: #ffffff;
+      --gs-accent-soft: rgba(41, 73, 214, 0.095);
+      --gs-user-bubble: #e5ecf8;
+      --gs-user-bubble-text: #0f172a;
+    }
+    html[data-palette="slate"][data-theme="dark"] {
+      --gs-bg: #10141d;
+      --gs-sidebar: #0b0e15;
+      --gs-surface: #171c28;
+      --gs-surface-subtle: #1f2636;
+      --gs-surface-hover: #273044;
+      --gs-surface-elevated: #1d2332;
+      --gs-composer: #1b2130;
+      --gs-border-subtle: rgba(148, 163, 184, 0.075);
+      --gs-hairline: rgba(148, 163, 184, 0.1);
+      --gs-border: rgba(148, 163, 184, 0.13);
+      --gs-border-strong: rgba(148, 163, 184, 0.23);
+      --gs-text: #eef2fa;
+      --gs-text-secondary: #b8c4d8;
+      --gs-text-muted: #8896b0;
+      --gs-accent: #7da6ff;
+      --gs-accent-fg: #0b1120;
+      --gs-accent-soft: rgba(125, 166, 255, 0.14);
+      --gs-user-bubble: #27334b;
+      --gs-user-bubble-text: #f3f6fc;
+    }
+
+    /* Palette 5: sage */
+    html[data-palette="sage"][data-theme="light"] {
+      --gs-bg: #f3f6f4;
+      --gs-sidebar: #e9efeb;
+      --gs-surface: #ffffff;
+      --gs-surface-subtle: #e5ede8;
+      --gs-surface-hover: #d8e3dc;
+      --gs-surface-elevated: #ffffff;
+      --gs-composer: #ffffff;
+      --gs-border-subtle: rgba(20, 40, 29, 0.055);
+      --gs-hairline: rgba(20, 40, 29, 0.075);
+      --gs-border: rgba(20, 40, 29, 0.095);
+      --gs-border-strong: rgba(20, 40, 29, 0.17);
+      --gs-text: #14241b;
+      --gs-text-secondary: #344e41;
+      --gs-text-muted: #556e60;
+      --gs-accent: #1b684e;
+      --gs-accent-fg: #ffffff;
+      --gs-accent-soft: rgba(27, 104, 78, 0.1);
+      --gs-user-bubble: #e1ece5;
+      --gs-user-bubble-text: #14241b;
+    }
+    html[data-palette="sage"][data-theme="dark"] {
+      --gs-bg: #111614;
+      --gs-sidebar: #0c100e;
+      --gs-surface: #181e1b;
+      --gs-surface-subtle: #202824;
+      --gs-surface-hover: #28332d;
+      --gs-surface-elevated: #1d2521;
+      --gs-composer: #1b231f;
+      --gs-border-subtle: rgba(167, 243, 208, 0.06);
+      --gs-hairline: rgba(167, 243, 208, 0.085);
+      --gs-border: rgba(167, 243, 208, 0.105);
+      --gs-border-strong: rgba(167, 243, 208, 0.19);
+      --gs-text: #e9f2ed;
+      --gs-text-secondary: #b5c8bd;
+      --gs-text-muted: #839c8e;
+      --gs-accent: #6ee7b7;
+      --gs-accent-fg: #0a1a13;
+      --gs-accent-soft: rgba(110, 231, 183, 0.13);
+      --gs-user-bubble: #22362d;
+      --gs-user-bubble-text: #f1f8f4;
+    }
+
+    /* Palette 6: amber */
+    html[data-palette="amber"][data-theme="light"] {
+      --gs-bg: #f9f7f2;
+      --gs-sidebar: #f0ebe1;
+      --gs-surface: #fffefb;
+      --gs-surface-subtle: #ede6da;
+      --gs-surface-hover: #e3dacb;
+      --gs-surface-elevated: #fffefb;
+      --gs-composer: #fffefb;
+      --gs-border-subtle: rgba(68, 44, 18, 0.055);
+      --gs-hairline: rgba(68, 44, 18, 0.075);
+      --gs-border: rgba(68, 44, 18, 0.095);
+      --gs-border-strong: rgba(68, 44, 18, 0.17);
+      --gs-text: #1f1a14;
+      --gs-text-secondary: #4a3f32;
+      --gs-text-muted: #6e6050;
+      --gs-accent: #a84a08;
+      --gs-accent-fg: #ffffff;
+      --gs-accent-soft: rgba(168, 74, 8, 0.1);
+      --gs-user-bubble: #eee5d6;
+      --gs-user-bubble-text: #1f1a14;
+    }
+    html[data-palette="amber"][data-theme="dark"] {
+      --gs-bg: #161411;
+      --gs-sidebar: #100e0c;
+      --gs-surface: #1e1b18;
+      --gs-surface-subtle: #27231f;
+      --gs-surface-hover: #322c26;
+      --gs-surface-elevated: #24201c;
+      --gs-composer: #221e1a;
+      --gs-border-subtle: rgba(251, 191, 36, 0.065);
+      --gs-hairline: rgba(251, 191, 36, 0.09);
+      --gs-border: rgba(251, 191, 36, 0.115);
+      --gs-border-strong: rgba(251, 191, 36, 0.21);
+      --gs-text: #f3ede4;
+      --gs-text-secondary: #ccc1b1;
+      --gs-text-muted: #968877;
+      --gs-accent: #f5b841;
+      --gs-accent-fg: #1b150c;
+      --gs-accent-soft: rgba(245, 184, 65, 0.13);
+      --gs-user-bubble: #352b20;
+      --gs-user-bubble-text: #f7f1e7;
+    }
+
+    :root {
+      --gs-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+      --gs-dur-fast: 150ms;
+      --gs-dur-panel: 240ms;
+      --gs-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --gs-font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --gs-nav-unread-dot: var(--gs-success);
+      --gs-nav-unread-halo: var(--gs-success-soft);
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      font-family: var(--gs-font-sans);
+      background-color: var(--gs-bg);
+      color: var(--gs-text);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button,
+    input,
+    textarea {
+      font-family: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      padding: 0;
+    }
+
+    @keyframes gsDotBreathe {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.62; transform: scale(0.92); }
+    }
+    .gs-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      flex-shrink: 0;
+    }
+    .gs-dot-success { background-color: var(--gs-success); }
+    .gs-dot-warning { background-color: var(--gs-warning); }
+    .gs-dot-danger { background-color: var(--gs-danger); }
+    .gs-dot-breathe { animation: gsDotBreathe 2.4s var(--gs-ease-standard) infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .gs-dot-breathe { animation: none !important; }
+      * { transition-duration: 0.01ms !important; }
+    }
+
+    .gs-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: 9999px;
+      padding: 1px 7px;
+      font-size: 10.5px;
+      font-weight: 500;
+      line-height: 1.5;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .gs-badge-neutral {
+      background-color: var(--gs-surface-subtle);
+      border-color: var(--gs-border);
+      color: var(--gs-text-secondary);
+    }
+    .gs-badge-success {
+      background-color: var(--gs-success-soft);
+      border-color: var(--gs-success-border);
+      color: var(--gs-success);
+    }
+    .gs-badge-warning {
+      background-color: var(--gs-warning-soft);
+      border-color: var(--gs-warning-border);
+      color: var(--gs-warning);
+    }
+
+    .gs-btn-primary {
+      background-color: var(--gs-accent);
+      color: var(--gs-accent-fg);
+      border: 1px solid transparent;
+      border-radius: 10px;
+      font-weight: 600;
+      transition: opacity var(--gs-dur-fast) var(--gs-ease-standard), transform var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-btn-primary:hover { opacity: 0.9; }
+    .gs-btn-primary:active { transform: scale(0.98); }
+
+    .gs-btn-ghost {
+      background-color: var(--gs-surface-subtle);
+      color: var(--gs-text-secondary);
+      border: 1px solid var(--gs-border);
+      border-radius: 10px;
+      font-weight: 500;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard), color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-btn-ghost:hover {
+      background-color: var(--gs-surface-hover);
+      color: var(--gs-text);
+    }
+
+    /* ========================================================================
+     * Desktop Review Stage & Storyboard Layout
+     * ======================================================================== */
+    .review-toolbar {
+      height: 52px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 18px;
+      background-color: var(--gs-sidebar);
+      border-bottom: 1px solid var(--gs-border);
+      flex-shrink: 0;
+    }
+
+    .review-brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .review-brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--gs-text);
+      flex-shrink: 0;
+    }
+
+    .review-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 10px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-border);
+      gap: 2px;
+    }
+
+    .seg-btn {
+      padding: 4px 10px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--gs-text-secondary);
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard), color var(--gs-dur-fast) var(--gs-ease-standard);
+      white-space: nowrap;
+    }
+    .seg-btn:hover { color: var(--gs-text); }
+    .seg-btn[data-active="true"] {
+      background-color: var(--gs-surface);
+      color: var(--gs-text);
+      font-weight: 600;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .palette-select-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 9px;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      font-size: 11.5px;
+      color: var(--gs-text);
+    }
+
+    .palette-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 9999px;
+      border: 1px solid var(--gs-border-strong);
+      flex-shrink: 0;
+    }
+
+    .desktop-stage {
+      height: calc(100vh - 52px);
+      overflow-y: auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 24px;
+      background-color: color-mix(in srgb, var(--gs-sidebar) 55%, var(--gs-bg));
+    }
+
+    .single-stage-grid {
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 28px;
+      max-width: 1140px;
+      width: 100%;
+    }
+
+    .phone-bezel {
+      width: 390px;
+      height: 844px;
+      flex-shrink: 0;
+      border-radius: 36px;
+      border: 1px solid var(--gs-border-strong);
+      background-color: var(--gs-bg);
+      overflow: hidden;
+      position: relative;
+      box-shadow: var(--gs-shadow-floating);
+    }
+
+    .review-rail {
+      width: 344px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .review-card {
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      border-radius: 16px;
+      padding: 13px 14px;
+    }
+
+    .review-card-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--gs-text);
+      margin: 0 0 8px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .scenario-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    .scenario-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-border);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--gs-text-secondary);
+      text-align: left;
+      transition: all var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .scenario-btn:hover {
+      border-color: var(--gs-border-strong);
+      color: var(--gs-text);
+    }
+    .scenario-btn[data-active="true"] {
+      background-color: var(--gs-accent);
+      border-color: var(--gs-accent);
+      color: var(--gs-accent-fg);
+      font-weight: 600;
+    }
+
+    .compare-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--gs-text-secondary);
+      line-height: 1.45;
+    }
+
+    .compare-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      padding: 6px 8px;
+      border-radius: 9px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-hairline);
+    }
+
+    /* Storyboard (4-screen at a glance) */
+    .storyboard-stage {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .storyboard-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 312px);
+      gap: 18px;
+      align-items: start;
+      justify-content: center;
+    }
+
+    .story-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .story-caption {
+      width: 312px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--gs-text);
+      font-weight: 600;
+      padding: 0 4px;
+    }
+
+    .story-sub {
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--gs-text-muted);
+    }
+
+    .story-frame-wrap {
+      width: 312px;
+      height: 675px;
+      border-radius: 28px;
+      border: 1px solid var(--gs-border-strong);
+      overflow: hidden;
+      background-color: var(--gs-bg);
+      box-shadow: var(--gs-shadow-floating);
+      position: relative;
+      cursor: pointer;
+      transition: border-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .story-frame-wrap:hover {
+      border-color: var(--gs-accent);
+    }
+
+    .story-scale {
+      width: 390px;
+      height: 844px;
+      transform: scale(0.8);
+      transform-origin: top left;
+      pointer-events: none;
+    }
+
+    body[data-presentation="phone"] .review-toolbar,
+    body[data-presentation="phone"] .review-rail,
+    body[data-presentation="phone"] .storyboard-stage {
+      display: none !important;
+    }
+    body[data-presentation="phone"] .desktop-stage {
+      height: 100dvh;
+      padding: 0;
+      background-color: var(--gs-bg);
+      display: block;
+    }
+    body[data-presentation="phone"] .single-stage-grid {
+      display: block;
+      height: 100%;
+      max-width: none;
+    }
+    body[data-presentation="phone"] .phone-bezel {
+      width: 100vw;
+      height: 100dvh;
+      border-radius: 0;
+      border: none;
+      box-shadow: none;
+    }
+
+    @media (max-width: 767px) {
+      .review-toolbar,
+      .review-rail,
+      .storyboard-stage {
+        display: none !important;
+      }
+      .desktop-stage {
+        height: 100dvh;
+        padding: 0;
+        background-color: var(--gs-bg);
+        display: block;
+      }
+      .single-stage-grid {
+        display: block;
+        height: 100%;
+      }
+      .phone-bezel {
+        width: 100vw;
+        height: 100dvh;
+        border-radius: 0;
+        border: none;
+        box-shadow: none;
+      }
+    }
+
+    @media (max-width: 1360px) and (min-width: 768px) {
+      .storyboard-grid {
+        grid-template-columns: repeat(2, 312px);
+      }
+      .desktop-stage {
+        align-items: flex-start;
+      }
+    }
+
+    /* ========================================================================
+     * Mobile App Shell Inside 390x844 Viewport
+     * ======================================================================== */
+    .gs-app-viewport {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      overflow: hidden;
+      background-color: var(--gs-bg);
+      color: var(--gs-text);
+      padding-top: env(safe-area-inset-top, 0px);
+    }
+
+    .gs-mobile-topbar {
+      height: 52px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 10px 0 8px;
+      background-color: var(--gs-bg);
+      border-bottom: 1px solid var(--gs-hairline);
+      z-index: 10;
+    }
+
+    .gs-topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .gs-icon-trigger {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--gs-text-secondary);
+      flex-shrink: 0;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard), color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-icon-trigger:hover,
+    .gs-icon-trigger[data-active="true"] {
+      background-color: var(--gs-surface-hover);
+      color: var(--gs-text);
+    }
+    .gs-icon-trigger:active {
+      transform: scale(0.95);
+    }
+
+    .gs-trigger-dot {
+      position: absolute;
+      top: 7px;
+      right: 7px;
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      box-shadow: 0 0 0 2px var(--gs-bg);
+    }
+
+    .gs-topbar-title-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .gs-topbar-project {
+      font-size: 14.5px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--gs-text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .gs-topbar-sep {
+      font-size: 12px;
+      color: var(--gs-border-strong);
+      flex-shrink: 0;
+    }
+
+    .gs-topbar-view {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--gs-text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .gs-topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .gs-top-avatar-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 9999px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--gs-text);
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard), border-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-top-avatar-btn:hover,
+    .gs-top-avatar-btn[data-open="true"] {
+      background-color: var(--gs-surface-hover);
+      border-color: var(--gs-border-strong);
+    }
+
+    /* Main Content Canvas */
+    .gs-main-canvas {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background-color: var(--gs-bg);
+      position: relative;
+    }
+
+    .gs-scroll-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+      scrollbar-color: var(--gs-border) transparent;
+    }
+
+    /* ========================================================================
+     * Global Home Layer (Codex / Claude Code Mobile Inspired Studio Hub)
+     * ======================================================================== */
+    .gs-hub-pad {
+      padding: 14px 14px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .gs-pulse-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .gs-pulse-tile {
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      border-radius: 13px;
+      padding: 10px 11px;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color var(--gs-dur-fast) var(--gs-ease-standard), background-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-pulse-tile:hover {
+      border-color: var(--gs-border-strong);
+    }
+    .gs-pulse-label {
+      font-size: 11px;
+      color: var(--gs-text-muted);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .gs-pulse-value {
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      color: var(--gs-text);
+    }
+
+    .gs-hub-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 2px;
+      margin-bottom: 6px;
+    }
+    .gs-hub-section-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--gs-text-muted);
+      letter-spacing: 0.02em;
+    }
+    .gs-hub-link {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--gs-text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .gs-hub-link:hover { color: var(--gs-text); }
+
+    .gs-task-row-btn {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--gs-hairline);
+      text-align: left;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-task-row-btn:last-child { border-bottom: none; }
+    .gs-task-row-btn:hover { background-color: var(--gs-accent-soft); }
+
+    .gs-entry-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .gs-entry-tile {
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      border-radius: 13px;
+      padding: 11px 12px;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      transition: border-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-entry-tile:hover { border-color: var(--gs-border-strong); }
+
+    .gs-entry-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-hairline);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--gs-text-secondary);
+      flex-shrink: 0;
+    }
+
+    /* Chat View & Unified Floating Composer (NO bottom tab bar!) */
+    .gs-chat-stream {
+      padding: 16px 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .gs-user-msg-row {
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    .gs-user-bubble {
+      max-width: 86%;
+      border-radius: 18px 18px 4px 18px;
+      padding: 10px 14px;
+      background-color: var(--gs-user-bubble);
+      color: var(--gs-user-bubble-text);
+      font-size: 13.5px;
+      line-height: 1.55;
+      border: 1px solid var(--gs-hairline);
+    }
+
+    .gs-agent-msg-block {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .gs-agent-prose {
+      font-size: 13.5px;
+      line-height: 1.62;
+      color: var(--gs-text);
+    }
+    .gs-agent-prose p { margin: 0 0 8px 0; }
+    .gs-agent-prose p:last-child { margin-bottom: 0; }
+
+    .gs-inline-code {
+      font-family: var(--gs-font-mono);
+      font-size: 12px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background-color: var(--gs-code-bg);
+      border: 1px solid var(--gs-code-border);
+      color: var(--gs-code-text);
+    }
+
+    .gs-worker-disclosure {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 11px;
+      border-radius: 12px;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      font-size: 12px;
+      color: var(--gs-text-secondary);
+      width: 100%;
+      text-align: left;
+    }
+    .gs-worker-disclosure:hover {
+      border-color: var(--gs-border-strong);
+      color: var(--gs-text);
+    }
+
+    .gs-outcome-card {
+      border-radius: 14px;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .gs-outcome-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--gs-text);
+    }
+
+    .gs-composer-wrap {
+      flex-shrink: 0;
+      padding: 6px 12px calc(14px + env(safe-area-inset-bottom, 0px));
+      background-color: var(--gs-bg);
+    }
+
+    .gs-composer {
+      background-color: var(--gs-composer);
+      border: 1px solid var(--gs-border);
+      border-radius: 20px;
+      padding: 10px 12px 9px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-composer:focus-within {
+      border-color: var(--gs-border-strong);
+    }
+
+    .gs-composer textarea {
+      width: 100%;
+      border: none;
+      outline: none;
+      resize: none;
+      background: transparent;
+      font-size: 14px;
+      line-height: 1.45;
+      color: var(--gs-text);
+      min-height: 24px;
+      max-height: 92px;
+      padding: 0;
+    }
+    .gs-composer textarea::placeholder { color: var(--gs-text-muted); }
+
+    .gs-composer-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .gs-composer-meta {
+      font-size: 11px;
+      color: var(--gs-text-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .gs-send-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 9999px;
+      background-color: var(--gs-accent);
+      color: var(--gs-accent-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: transform var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-send-btn:active { transform: scale(0.93); }
+
+    /* ========================================================================
+     * Left Slide-Out Navigation Drawer (Project Dimension Tree)
+     * ======================================================================== */
+    .gs-drawer-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 40;
+      pointer-events: none;
+    }
+    .gs-drawer-layer[data-open="true"] { pointer-events: auto; }
+
+    .gs-drawer-scrim {
+      position: absolute;
+      inset: 0;
+      background-color: var(--gs-scrim);
+      opacity: 0;
+      transition: opacity var(--gs-dur-panel) var(--gs-ease-standard);
+    }
+    .gs-drawer-layer[data-open="true"] .gs-drawer-scrim { opacity: 1; }
+
+    .gs-drawer-panel {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 304px;
+      max-width: 84%;
+      background-color: var(--gs-sidebar);
+      border-right: 1px solid var(--gs-border);
+      display: flex;
+      flex-direction: column;
+      transform: translateX(-104%);
+      transition: transform var(--gs-dur-panel) var(--gs-ease-standard);
+      overflow: hidden;
+    }
+    .gs-drawer-layer[data-open="true"] .gs-drawer-panel {
+      transform: translateX(0);
+    }
+
+    .gs-drawer-head {
+      height: 52px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 10px 0 14px;
+      border-bottom: 1px solid var(--gs-hairline);
+    }
+
+    .gs-drawer-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .gs-brand-box {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--gs-text);
+      flex-shrink: 0;
+    }
+
+    .gs-drawer-status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-hairline);
+      font-size: 10.5px;
+      color: var(--gs-text-muted);
+      white-space: nowrap;
+    }
+
+    .gs-drawer-nav {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 10px 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .gs-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 8px 4px;
+    }
+
+    .gs-section-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: var(--gs-text-muted);
+    }
+
+    .gs-sidebar-divider {
+      height: 1px;
+      background-color: var(--gs-hairline);
+      margin: 0 6px;
+    }
+
+    .gs-nav-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .gs-sidebar-leaf {
+      position: relative;
+      display: flex;
+      width: 100%;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 13px;
+      color: var(--gs-text-secondary);
+      text-align: left;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard), color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-sidebar-leaf:hover {
+      background-color: var(--gs-accent-soft);
+      color: var(--gs-text);
+    }
+    .gs-sidebar-leaf[data-active="true"] {
+      background-color: var(--gs-surface);
+      color: var(--gs-text);
+      font-weight: 600;
+    }
+    html[data-theme="dark"] .gs-sidebar-leaf[data-active="true"] {
+      background-color: var(--gs-surface-subtle);
+      box-shadow: inset 0 0 0 1px var(--gs-border);
+    }
+    .gs-sidebar-leaf[data-active="true"]::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 6px;
+      bottom: 6px;
+      width: 2.5px;
+      border-radius: 9999px;
+      background-color: var(--gs-accent);
+    }
+
+    .gs-leaf-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .gs-leaf-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .gs-leaf-count {
+      font-size: 10.5px;
+      color: var(--gs-text-muted);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    .gs-unread-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background-color: var(--gs-nav-unread-dot);
+      box-shadow: 0 0 0 2.5px var(--gs-nav-unread-halo);
+      flex-shrink: 0;
+    }
+
+    /* Project Tree Accordion */
+    .gs-project-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: 9px;
+      padding: 5px 6px;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-project-row:hover { background-color: var(--gs-accent-soft); }
+    .gs-project-row[data-current="true"] .gs-project-name {
+      color: var(--gs-text);
+      font-weight: 600;
+    }
+
+    .gs-project-chevron-btn {
+      width: 22px;
+      height: 24px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--gs-text-muted);
+      flex-shrink: 0;
+    }
+    .gs-project-chevron-btn:hover {
+      background-color: var(--gs-surface-hover);
+      color: var(--gs-text);
+    }
+    .gs-chevron-svg { transition: transform var(--gs-dur-fast) var(--gs-ease-standard); }
+    .gs-chevron-svg[data-open="true"] { transform: rotate(90deg); }
+
+    .gs-project-title-btn {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 2px 4px;
+      text-align: left;
+    }
+
+    .gs-project-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--gs-text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .gs-project-children {
+      margin-left: 14px;
+      border-left: 1px solid var(--gs-hairline);
+      padding: 3px 0 3px 9px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .gs-project-child-leaf {
+      padding: 6px 9px;
+      font-size: 12.5px;
+    }
+
+    /* Codex Minimalist Drawer Footer */
+    .gs-drawer-footer {
+      flex-shrink: 0;
+      border-top: 1px solid var(--gs-hairline);
+      padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+      position: relative;
+      z-index: 44;
+      background-color: var(--gs-sidebar);
+    }
+
+    .gs-footer-bar {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .gs-account-trigger {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 8px;
+      border-radius: 10px;
+      text-align: left;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-account-trigger:hover,
+    .gs-account-trigger[data-open="true"] {
+      background-color: var(--gs-surface-hover);
+    }
+
+    .gs-avatar-circle {
+      width: 28px;
+      height: 28px;
+      border-radius: 9999px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--gs-text);
+      flex-shrink: 0;
+    }
+
+    .gs-account-meta { min-width: 0; flex: 1; }
+
+    .gs-account-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--gs-text);
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .gs-account-handle {
+      font-size: 10.5px;
+      font-family: var(--gs-font-mono);
+      color: var(--gs-text-muted);
+      line-height: 1.2;
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .gs-quota-trigger-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--gs-text-muted);
+      border: 1px solid transparent;
+      flex-shrink: 0;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard), color var(--gs-dur-fast) var(--gs-ease-standard), border-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-quota-trigger-btn:hover,
+    .gs-quota-trigger-btn[data-open="true"] {
+      background-color: var(--gs-surface-hover);
+      border-color: var(--gs-border);
+      color: var(--gs-text);
+    }
+
+    /* Account Menu Popover (Drawer Footer & Top-right Global Bar) */
+    .gs-drawer-inner-scrim {
+      position: absolute;
+      inset: 0;
+      z-index: 41;
+      background-color: color-mix(in srgb, var(--gs-scrim) 84%, transparent);
+    }
+
+    .gs-account-popover {
+      position: absolute;
+      bottom: calc(100% + 6px);
+      left: 10px;
+      right: 10px;
+      z-index: 45;
+      background-color: var(--gs-surface-elevated);
+      border: 1px solid var(--gs-border-strong);
+      border-radius: 13px;
+      padding: 6px;
+      box-shadow: var(--gs-shadow-popover);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .gs-top-account-popover {
+      position: absolute;
+      top: 56px;
+      right: 10px;
+      width: 248px;
+      z-index: 50;
+      background-color: var(--gs-surface-elevated);
+      border: 1px solid var(--gs-border-strong);
+      border-radius: 13px;
+      padding: 6px;
+      box-shadow: var(--gs-shadow-floating);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .gs-popover-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px 9px;
+      border-bottom: 1px solid var(--gs-hairline);
+      margin-bottom: 3px;
+    }
+
+    .gs-menu-item {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 9px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      color: var(--gs-text-secondary);
+      text-align: left;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard), color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-menu-item:hover {
+      background-color: var(--gs-surface-hover);
+      color: var(--gs-text);
+    }
+    .gs-menu-item.danger:hover { color: var(--gs-danger); }
+
+    /* ========================================================================
+     * Floating Popover (Subscription Quota) & Temporary Inspector Sheet
+     * ======================================================================== */
+    .gs-quota-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 48;
+      background-color: color-mix(in srgb, var(--gs-scrim) 72%, transparent);
+    }
+
+    .gs-quota-popover {
+      position: absolute;
+      top: 56px;
+      right: 10px;
+      width: min(350px, calc(100% - 20px));
+      z-index: 50;
+      background-color: var(--gs-quota-popover-bg);
+      border: 1px solid var(--gs-border-strong);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: var(--gs-shadow-floating);
+      font-size: 12px;
+    }
+    .gs-quota-popover[data-anchor="drawer"] {
+      top: auto;
+      right: auto;
+      left: 10px;
+      bottom: 62px;
+      width: min(320px, calc(100% - 20px));
+    }
+
+    .gs-quota-pop-head {
+      background-color: var(--gs-quota-header-bg);
+      border-bottom: 1px solid var(--gs-hairline);
+      padding: 11px 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .gs-quota-pop-body {
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .gs-quota-metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .gs-quota-tile {
+      background-color: var(--gs-quota-metric-bg);
+      border: 1px solid var(--gs-hairline);
+      border-radius: 11px;
+      padding: 7px 10px;
+    }
+
+    .gs-quota-card {
+      background-color: var(--gs-quota-card-bg);
+      border: 1px solid var(--gs-border);
+      border-radius: 12px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .gs-quota-bar {
+      height: 6px;
+      width: 100%;
+      border-radius: 9999px;
+      background-color: var(--gs-quota-track-bg);
+      overflow: hidden;
+    }
+    .gs-quota-bar-fill {
+      height: 100%;
+      border-radius: 9999px;
+      background-color: color-mix(in srgb, var(--gs-text) 64%, var(--gs-surface));
+    }
+    .gs-quota-bar-fill[data-tier="elevated"] { background-color: var(--gs-warning); }
+
+    .gs-quota-pop-foot {
+      background-color: var(--gs-quota-footer-bg);
+      border-top: 1px solid var(--gs-hairline);
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--gs-text-muted);
+    }
+
+    .gs-inspector-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 42;
+      pointer-events: none;
+    }
+    .gs-inspector-layer[data-open="true"] { pointer-events: auto; }
+    .gs-inspector-layer .gs-drawer-scrim { opacity: 0; }
+    .gs-inspector-layer[data-open="true"] .gs-drawer-scrim { opacity: 1; }
+
+    .gs-inspector-sheet {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      right: 0;
+      width: 332px;
+      max-width: 90%;
+      background-color: var(--gs-sidebar);
+      border-left: 1px solid var(--gs-border);
+      display: flex;
+      flex-direction: column;
+      transform: translateX(104%);
+      transition: transform var(--gs-dur-panel) var(--gs-ease-standard);
+    }
+    .gs-inspector-layer[data-open="true"] .gs-inspector-sheet { transform: translateX(0); }
+
+    /* ========================================================================
+     * Secondary Views (Kanban, Reports, Wiki, Triage, Settings)
+     * ======================================================================== */
+    .gs-view-pad {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .gs-pill-rail {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 2px;
+    }
+    .gs-pill-rail::-webkit-scrollbar { display: none; }
+
+    .gs-settings-cat-rail {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .gs-settings-cat-rail .gs-filter-pill {
+      padding: 5px 10px;
+      font-size: 11.5px;
+    }
+
+    .gs-filter-pill {
+      padding: 6px 12px;
+      border-radius: 9999px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-border);
+      color: var(--gs-text-secondary);
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: all var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-filter-pill[data-active="true"] {
+      background-color: var(--gs-accent);
+      border-color: var(--gs-accent);
+      color: var(--gs-accent-fg);
+      font-weight: 600;
+    }
+
+    .gs-flat-card {
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      border-radius: 14px;
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .gs-search-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 11px;
+      border-radius: 12px;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+    }
+    .gs-search-box input {
+      width: 100%;
+      border: none;
+      outline: none;
+      background: transparent;
+      font-size: 13px;
+    }
+    .gs-search-box input::placeholder { color: var(--gs-text-muted); }
+
+    .gs-grouped-list {
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .gs-grouped-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 13px;
+      border-bottom: 1px solid var(--gs-hairline);
+    }
+    .gs-grouped-row:last-child { border-bottom: none; }
+
+    .gs-switch-track {
+      width: 38px;
+      height: 22px;
+      border-radius: 9999px;
+      background-color: var(--gs-surface-subtle);
+      border: 1px solid var(--gs-border-strong);
+      position: relative;
+      transition: background-color var(--gs-dur-fast) var(--gs-ease-standard);
+      flex-shrink: 0;
+    }
+    .gs-switch-track[data-checked="true"] {
+      background-color: var(--gs-accent);
+      border-color: var(--gs-accent);
+    }
+    .gs-switch-thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border-strong);
+      transition: transform var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    html[data-theme="dark"] .gs-switch-thumb {
+      background-color: var(--gs-text-secondary);
+      border-color: transparent;
+    }
+    .gs-switch-track[data-checked="true"] .gs-switch-thumb {
+      transform: translateX(16px);
+      background-color: var(--gs-accent-fg);
+      border-color: transparent;
+    }
+
+    .gs-palette-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .gs-palette-card {
+      padding: 10px;
+      border-radius: 12px;
+      background-color: var(--gs-surface);
+      border: 1px solid var(--gs-border);
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color var(--gs-dur-fast) var(--gs-ease-standard);
+    }
+    .gs-palette-card[data-active="true"] {
+      border-color: var(--gs-accent);
+      background-color: var(--gs-accent-soft);
+    }
+    .gs-swatch-strip { display: flex; align-items: center; gap: 4px; }
+    .gs-swatch-chip {
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      border: 1px solid rgba(128, 128, 128, 0.28);
+    }
+
+    .gs-toast {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      padding: 7px 14px;
+      border-radius: 9999px;
+      background-color: var(--gs-accent);
+      color: var(--gs-accent-fg);
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body data-presentation="single">
+
+  <!-- Desktop Review Toolbar -->
+  <header class="review-toolbar">
+    <div class="review-brand">
+      <span class="review-brand-mark" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 256 256" fill="none">
+          <path d="M188 84.5A74 74 0 1 0 188 171.5" stroke="currentColor" stroke-width="22" stroke-linecap="round"/>
+          <path d="M117.5 100.3L159.2 123.7Q166.5 128 159.2 132.3L117.5 155.7Q110 160 110 152V104Q110 96 117.5 100.3Z" fill="currentColor"/>
+        </svg>
+      </span>
+      <span style="font-size: 13.5px; font-weight: 600; letter-spacing: -0.02em;">GameStudio Mobile · 全局主屏与项目抽屉设计稿</span>
+      <span class="gs-badge gs-badge-neutral">HTML 交互设计稿</span>
+    </div>
+
+    <div class="review-controls">
+      <div class="seg-group" role="group" aria-label="评审视图模式">
+        <button type="button" class="seg-btn" id="btn-mode-single" data-active="true">单机交互预览 (390×844)</button>
+        <button type="button" class="seg-btn" id="btn-mode-storyboard" data-active="false">四屏评审总览</button>
+      </div>
+
+      <div class="seg-group" role="group" aria-label="主题切换">
+        <button type="button" class="seg-btn" id="btn-theme-dark" data-active="true">深色</button>
+        <button type="button" class="seg-btn" id="btn-theme-light" data-active="false">浅色</button>
+      </div>
+
+      <label class="palette-select-pill" title="切换 6 套官方调色板">
+        <span class="palette-dot" id="toolbar-palette-dot" style="background: #181818;"></span>
+        <select id="select-palette" style="background: transparent; border: none; outline: none; font-size: 11.5px; cursor: pointer;">
+          <option value="neutral">中性灰 (neutral)</option>
+          <option value="warm">暖岩灰 (warm)</option>
+          <option value="obsidian">极夜黑 (obsidian)</option>
+          <option value="slate">静谧蓝灰 (slate)</option>
+          <option value="sage">苔原绿灰 (sage)</option>
+          <option value="amber">琥珀砂灰 (amber)</option>
+        </select>
+      </label>
+
+      <div class="seg-group" role="group" aria-label="顶栏额度图标方案对比">
+        <button type="button" class="seg-btn" id="btn-quota-top-on" data-active="true">顶栏额度：主屏常驻</button>
+        <button type="button" class="seg-btn" id="btn-quota-top-off" data-active="false">仅抽屉页脚</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="desktop-stage">
+    <div class="single-stage-grid" id="single-stage">
+      <div class="phone-bezel" id="phone-bezel">
+        <div id="phone-app-mount" style="width: 100%; height: 100%;"></div>
+      </div>
+
+      <aside class="review-rail" aria-label="设计稿评审面板">
+        <div class="review-card">
+          <h2 class="review-card-title">
+            <span>关键界面快速切换</span>
+            <span class="gs-badge gs-badge-neutral">点击即预览</span>
+          </h2>
+          <div class="scenario-grid" id="scenario-buttons">
+            <button type="button" class="scenario-btn" data-scenario="global_home">1. 全局中心（主屏）</button>
+            <button type="button" class="scenario-btn" data-scenario="drawer">2. 左滑项目抽屉</button>
+            <button type="button" class="scenario-btn" data-scenario="account">3. 页脚头像菜单</button>
+            <button type="button" class="scenario-btn" data-scenario="quota">4. 订阅额度弹框</button>
+            <button type="button" class="scenario-btn" data-scenario="chat">5. 项目总控对话</button>
+            <button type="button" class="scenario-btn" data-scenario="board">6. 项目任务看板</button>
+            <button type="button" class="scenario-btn" data-scenario="wiki">7. 项目 Wiki</button>
+            <button type="button" class="scenario-btn" data-scenario="triage">8. 待我拍板</button>
+            <button type="button" class="scenario-btn" data-scenario="settings">9. 5 分类设置中心</button>
+            <button type="button" class="scenario-btn" data-scenario="inspector">10. 执行详情层</button>
+          </div>
+        </div>
+
+        <div class="review-card">
+          <h2 class="review-card-title">
+            <span>架构定调（对标 Codex / Claude Mobile）</span>
+            <span class="gs-badge gs-badge-success">双层清晰</span>
+          </h2>
+          <div class="compare-row">
+            <div class="compare-item">
+              <span class="gs-dot gs-dot-success" style="margin-top: 5px;"></span>
+              <div><strong>默认进「全局中心」</strong>：承载全局调度输入框、跨项目任务脉搏、待我拍板与全局能力/设置入口，彻底去掉底部导航栏。</div>
+            </div>
+            <div class="compare-item">
+              <span class="gs-dot gs-dot-success" style="margin-top: 5px;"></span>
+              <div><strong>左上角抽屉专攻「项目维度」</strong>：1:1 沿用桌面左侧项目折叠树，点选任意项目子视图即切入对应项目上下文并自动收起。</div>
+            </div>
+            <div class="compare-item">
+              <span class="gs-dot gs-dot-success" style="margin-top: 5px;"></span>
+              <div><strong>去掉下拉框</strong>：顶栏仅保留抽屉图标 + 纯文本路径（<span class="gs-inline-code">GameStudio / 全局中心</span> 或 <span class="gs-inline-code">FrostTD / 任务看板</span>）。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="review-card">
+          <h2 class="review-card-title">
+            <span>硬约束取舍（待制作人拍板）</span>
+            <span class="gs-badge gs-badge-warning">需确认</span>
+          </h2>
+          <div style="font-size: 11.5px; color: var(--gs-text-secondary); line-height: 1.55;">
+            <p style="margin: 0 0 6px;">
+              <strong>1. 订阅额度 CD 圆盘位置</strong>：方案 A（默认）在全局与项目顶栏右侧保留单色 CD 圆盘，严格满足「不进二级菜单」硬约束；方案 B 将圆盘完全收进左侧抽屉左下角，顶栏极致精简至 2 枚元素。
+            </p>
+            <p style="margin: 0;">
+              <strong>2. 全局主屏设置入口</strong>：全局中心保留直达「工作台设置」卡片，抽屉左下角页脚仍严格遵守仅留头像菜单 + CD 圆盘的 Codex 极简边界（不平铺主题/退出）。
+            </p>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 4-Screen Storyboard Overview -->
+    <div class="storyboard-stage" id="storyboard-stage" hidden>
+      <div class="storyboard-grid" id="storyboard-grid"></div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      const PALETTES = [
+        { id: "neutral", name: "中性灰", desc: "石墨深炭与纯粹中性层次", dark: ["#181818", "#212121", "#242424", "#ececec"], light: ["#fafafa", "#f2f2f2", "#ffffff", "#181818"] },
+        { id: "warm", name: "暖岩灰", desc: "温润馆藏砂岩纸感", dark: ["#161412", "#100f0d", "#1f1c19", "#ede7df"], light: ["#f7f5f0", "#eeebe4", "#fffefb", "#292524"] },
+        { id: "obsidian", name: "极夜黑", desc: "高定纯净对比沉浸聚焦", dark: ["#09090b", "#040405", "#121215", "#ffffff"], light: ["#ffffff", "#f5f5f7", "#ededf0", "#09090b"] },
+        { id: "slate", name: "静谧蓝灰", desc: "北欧克制沉稳靛蓝", dark: ["#10141d", "#0b0e15", "#171c28", "#7da6ff"], light: ["#f4f6fb", "#eaedf5", "#ffffff", "#2949d6"] },
+        { id: "sage", name: "苔原绿灰", desc: "低饱和松针雅致绿灰", dark: ["#111614", "#0c100e", "#181e1b", "#6ee7b7"], light: ["#f3f6f4", "#e9efeb", "#ffffff", "#1b684e"] },
+        { id: "amber", name: "琥珀砂灰", desc: "深炭胡桃配暖琥珀点缀", dark: ["#161411", "#100e0c", "#1e1b18", "#f5b841"], light: ["#f9f7f2", "#f0ebe1", "#fffefb", "#a84a08"] },
+      ];
+
+      const PROJECTS = [
+        {
+          id: "gamestudio",
+          slug: "gamestudio",
+          name: "GameStudio",
+          activeWorkers: 1,
+          signal: "in_progress",
+          boardCount: "5/8",
+          wikiCount: 12,
+          unreadReports: true,
+        },
+        {
+          id: "frosttd",
+          slug: "frosttd",
+          name: "FrostTD",
+          activeWorkers: 1,
+          signal: "in_progress",
+          boardCount: "4/6",
+          wikiCount: 9,
+          unreadReports: false,
+        },
+        {
+          id: "puzzledemo",
+          slug: "puzzledemo",
+          name: "PuzzleDemo",
+          activeWorkers: 0,
+          signal: "quiet",
+          boardCount: "5/5",
+          wikiCount: 27,
+          unreadReports: false,
+        },
+      ];
+
+      const PROJECT_SUBVIEWS = [
+        { id: "chat", label: "总控对话", icon: "message", dividerAfter: false },
+        { id: "board", label: "任务看板", icon: "kanban", dividerAfter: false },
+        { id: "reports", label: "任务报告", icon: "file-text", dividerAfter: true },
+        { id: "wiki", label: "Wiki", icon: "book-open", dividerAfter: false },
+        { id: "skills", label: "项目能力", icon: "sliders", dividerAfter: false },
+        { id: "preview", label: "预览", icon: "gamepad", dividerAfter: false },
+      ];
+
+      const SETTINGS_CATEGORIES = [
+        { id: "general", label: "常规与外观" },
+        { id: "dispatch", label: "总控与 Agent" },
+        { id: "efficiency", label: "效能与自进化" },
+        { id: "network", label: "多端与远程" },
+        { id: "account", label: "账户与安全" },
+      ];
+
+      const GLOBAL_LIVE_TASKS = [
+        { projectId: "frosttd", projectName: "FrostTD", id: "TD-41", title: "冰冻减速叠加曲线仿真调优", status: "in_progress", statusLabel: "进行中" },
+        { projectId: "gamestudio", projectName: "GameStudio", id: "T-204", title: "手机端全局层与项目抽屉设计稿", status: "in_progress", statusLabel: "进行中" },
+        { projectId: "puzzledemo", projectName: "PuzzleDemo", id: "M3-13", title: "Web Audio 四类合成音效与闭环盲审", status: "quiet", statusLabel: "已完成" },
+      ];
+
+      const CHAT_DATA = {
+        global: [
+          {
+            role: "user",
+            text: "把手机端默认主页定成全局层，集中放全局调度、任务状态和设置入口；左上角抽屉里再像桌面端那样按各项目挂子视图。",
+          },
+          {
+            role: "assistant",
+            paragraphs: [
+              "已按全局层 + 项目抽屉双层结构更新移动端原型：启动直接落入「全局中心」，兼顾 Codex / Claude Code Mobile 的命令优先与任务脉搏体验。",
+              "你可以直接在此处向跨项目总控下达指令，也可以从左上角滑出抽屉进入任意游戏项目的独立工作区。",
+            ],
+            disclosure: "Superintend 全局调度 · 已同步 3 个项目状态",
+          },
+        ],
+        gamestudio: [
+          {
+            role: "user",
+            text: "整理一下当前手机端设计稿的关键页面，确保没有底部导航，项目全在左侧抽屉里。",
+          },
+          {
+            role: "assistant",
+            paragraphs: [
+              "已完成项目对话、任务看板、Wiki、任务报告与 5 分类设置中心的无底栏适配，左侧抽屉已 1:1 映射桌面端项目树结构。",
+            ],
+            disclosure: "Mobile UX · 已完成设计稿与双主题自检",
+            outcome: {
+              title: "设计稿已就绪 · 待评审",
+              summary: "包含全局主屏、左滑项目抽屉、项目内容分组与 5 分类设置中心。",
+              ctaView: "board",
+              ctaLabel: "查看关联任务看板",
+            },
+          },
+        ],
+        frosttd: [
+          {
+            role: "user",
+            text: "帮我检查塔防波次配置里的冰冻减速塔叠加逻辑，并在白盒关卡里跑一轮通关率。",
+          },
+          {
+            role: "assistant",
+            paragraphs: [
+              "正在并行推进中：已派发 Gameplay Balance Engineer 检查 `TowerSlowSystem` 的减速乘法叠加上限，并启动无头波次仿真。",
+            ],
+            disclosure: "Gameplay Balance Engineer · 正在执行波次仿真",
+          },
+        ],
+        puzzledemo: [
+          {
+            role: "user",
+            text: "确认下特殊宝石 4 连和 5 连的音效和步数扣减是否已通过盲审。",
+          },
+          {
+            role: "assistant",
+            paragraphs: [
+              "已完成全部 5 项开发与 QA 盲审，均已合入主干并归档至项目 Wiki 与任务报告。",
+            ],
+            disclosure: "QA Playtest Reviewer · 5/5 检查点全绿通过",
+          },
+        ],
+      };
+
+      const TASKS_DATA = {
+        gamestudio: [
+          { id: "T-204", title: "手机端全局层与项目抽屉设计稿", role: "Mobile UX", status: "in_progress", statusLabel: "进行中", lane: "doing" },
+          { id: "T-203", title: "外网中转重连断线自愈协议核查", role: "Relay Backend", status: "attention", statusLabel: "待拍板", lane: "review" },
+          { id: "T-201", title: "订阅额度单色 CD 圆盘极简修订", role: "UI Design", status: "quiet", statusLabel: "已完成", lane: "done" },
+        ],
+        frosttd: [
+          { id: "TD-41", title: "冰冻减速叠加曲线仿真调优", role: "Gameplay", status: "in_progress", statusLabel: "进行中", lane: "doing" },
+          { id: "TD-39", title: "第 6 波精英怪路径连通性检查", role: "Level QA", status: "attention", statusLabel: "待拍板", lane: "review" },
+          { id: "TD-35", title: "防御塔升级面板图标适配", role: "Art / UI", status: "quiet", statusLabel: "已完成", lane: "done" },
+        ],
+        puzzledemo: [
+          { id: "M3-12", title: "特殊宝石连消与提示洗牌功能", role: "Tech", status: "quiet", statusLabel: "已完成", lane: "done" },
+          { id: "M3-13", title: "Web Audio 四类合成音效与闭环盲审", role: "QA", status: "quiet", statusLabel: "已完成", lane: "done" },
+        ],
+      };
+
+      const WIKI_DOCS = [
+        { title: "UI 设计规范与基准参考 (v2.5)", path: "docs/art/ui-design-system.md", cat: "美术", updated: "今天 00:35" },
+        { title: "移动端布局重设计参考基准", path: "docs/tech/mobile-app-redesign-v2.md", cat: "技术", updated: "昨天 21:10" },
+        { title: "GameStudio 产品与自举规划 (v2)", path: "docs/design/gamestudio-product-plan.md", cat: "策划", updated: "12/12" },
+        { title: "质量验证与双端验收基线", path: "docs/qa/verification-baseline.md", cat: "QA", updated: "12/11" },
+      ];
+
+      const REPORTS_DATA = [
+        { id: "RPT-88", title: "手机 APP 全局主屏与左滑抽屉设计方案", agent: "Mobile UX Design Engineer", result: "已交付可交互 HTML 设计稿", time: "刚刚" },
+        { id: "RPT-86", title: "订阅额度圆盘与浮动概览弹框修订", agent: "Usage Experience Engineer", result: "双主题 12 套配色验证通过", time: "昨天" },
+        { id: "RPT-84", title: "Wiki 二次返工与筛选状态保持修复", agent: "Knowledge Engineer", result: "全仓库套件回归全绿", time: "12/12" },
+      ];
+
+      const TRIAGE_ITEMS = [
+        {
+          id: "TR-1",
+          project: "GameStudio",
+          title: "确认移动端顶栏「订阅额度 CD 圆盘」放置方案",
+          desc: "方案 A：顶栏右侧保留单色 CD 圆盘（严格遵循不进二级菜单约束）；方案 B：顶栏仅留抽屉与详情/头像，CD 圆盘仅放抽屉页脚。",
+          options: ["采用方案 A（主屏常驻）", "采用方案 B（仅抽屉页脚）"],
+        },
+        {
+          id: "TR-2",
+          project: "FrostTD",
+          title: "第 6 波精英怪抗性提升至 35% 是否锁定？",
+          desc: "千局无头仿真显示 35% 抗性使通关率稳定在心流区间 [0.85, 1.25]，建议锁定进 Luban 配表。",
+          options: ["批准锁定", "退回微调"],
+        },
+      ];
+
+      const state = {
+        presentation: "single", // single | storyboard | phone
+        theme: "dark",
+        palette: "neutral",
+        showTopQuota: true,
+        scope: "global", // global | project | settings
+        globalView: "home", // home | global_board | global_chat | triage | capabilities
+        activeProjectId: "gamestudio",
+        projectView: "chat", // chat | board | reports | wiki | skills | preview
+        drawerOpen: false,
+        accountMenuOpen: false,
+        topAccountMenuOpen: false,
+        quotaPopoverOpen: false,
+        quotaAnchor: "topbar", // topbar | drawer
+        inspectorOpen: false,
+        expandedProjects: {
+          gamestudio: true,
+          frosttd: false,
+          puzzledemo: false,
+        },
+        unreadReportsByProject: {
+          gamestudio: true,
+          frosttd: false,
+          puzzledemo: false,
+        },
+        kanbanFilter: "all",
+        wikiFilter: "全部",
+        wikiQuery: "",
+        settingsCategory: "general",
+        hapticEnabled: true,
+        autoReviewEnabled: true,
+        triageResolved: {},
+        toastText: "",
+        composerDraft: "",
+        sentMessages: {},
+      };
+
+      function svgIcon(name, size = 16, extraClass = "") {
+        const s = size;
+        const cls = extraClass ? ` class="${extraClass}"` : "";
+        switch (name) {
+          case "brand":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 256 256" fill="none"${cls} aria-hidden="true">
+              <path d="M188 84.5A74 74 0 1 0 188 171.5" stroke="currentColor" stroke-width="22" stroke-linecap="round"/>
+              <path d="M117.5 100.3L159.2 123.7Q166.5 128 159.2 132.3L117.5 155.7Q110 160 110 152V104Q110 96 117.5 100.3Z" fill="currentColor"/>
+            </svg>`;
+          case "panel-left-open":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 256 256" fill="none"${cls} aria-hidden="true">
+              <rect x="32" y="48" width="192" height="160" rx="16" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+              <line x1="96" y1="48" x2="96" y2="208" stroke="currentColor" stroke-width="18" stroke-linecap="round"/>
+              <polyline points="144 100 172 128 144 156" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>`;
+          case "panel-right-open":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 256 256" fill="none"${cls} aria-hidden="true">
+              <rect x="32" y="48" width="192" height="160" rx="16" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+              <line x1="160" y1="48" x2="160" y2="208" stroke="currentColor" stroke-width="18" stroke-linecap="round"/>
+              <polyline points="112 100 84 128 112 156" stroke="currentColor" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>`;
+          case "home":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 22V12h6v10"/></svg>`;
+          case "close":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"${cls}><path d="M18 6 6 18M6 6l12 12"/></svg>`;
+          case "chevron-right":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="m9 6 6 6-6 6"/></svg>`;
+          case "chevrons-up-down":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>`;
+          case "layers":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>`;
+          case "sparkles":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="m12 3 1.9 5.2L19 10l-5.1 1.8L12 17l-1.9-5.2L5 10l5.1-1.8L12 3Z"/></svg>`;
+          case "zap":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>`;
+          case "blocks":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg>`;
+          case "message":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+          case "kanban":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></svg>`;
+          case "file-text":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>`;
+          case "book-open":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="M2 4h7a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H2z"/><path d="M22 4h-7a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h8z"/></svg>`;
+          case "sliders":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>`;
+          case "gamepad":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M17 13h.01"/></svg>`;
+          case "settings":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>`;
+          case "user-cog":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>`;
+          case "refresh":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M8 16H3v5"/></svg>`;
+          case "plus":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"${cls}><path d="M12 5v14M5 12h14"/></svg>`;
+          case "logout":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`;
+          case "send":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>`;
+          case "search":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"${cls}><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`;
+          case "check":
+            return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"${cls}><path d="M20 6 9 17l-5-5"/></svg>`;
+          default:
+            return "";
+        }
+      }
+
+      function quotaCooldownDial(remainingRatio = 0.68) {
+        const r = 7.5;
+        const c = (2 * Math.PI * r).toFixed(2);
+        const offset = (2 * Math.PI * r * (1 - remainingRatio)).toFixed(2);
+        const angle = remainingRatio * 2 * Math.PI;
+        const endAngle = -Math.PI / 2 + angle;
+        const endX = (10 + 5.6 * Math.cos(endAngle)).toFixed(2);
+        const endY = (10 + 5.6 * Math.sin(endAngle)).toFixed(2);
+        const largeArc = remainingRatio > 0.5 ? 1 : 0;
+        return `<svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true" style="display:block;flex-shrink:0;">
+          <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.4" opacity="0.22"></circle>
+          <path d="M 10 10 L 10 4.4 A 5.6 5.6 0 ${largeArc} 1 ${endX} ${endY} Z" fill="currentColor" opacity="0.24"></path>
+          <circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-dasharray="${c} ${c}" stroke-dashoffset="${offset}" transform="rotate(-90 10 10)" opacity="0.88"></circle>
+        </svg>`;
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function getTopbarTitle(s) {
+        if (s.scope === "settings") {
+          const cat = SETTINGS_CATEGORIES.find((c) => c.id === s.settingsCategory);
+          return { primary: "设置中心", secondary: cat ? cat.label : "" };
+        }
+        if (s.scope === "global") {
+          const map = {
+            home: "全局中心",
+            global_board: "全局任务总览",
+            global_chat: "全局调度对话",
+            triage: "待我拍板",
+            capabilities: "通用能力库",
+          };
+          return { primary: "GameStudio", secondary: map[s.globalView] || "全局中心" };
+        }
+        const proj = PROJECTS.find((p) => p.id === s.activeProjectId) || PROJECTS[0];
+        const sub = PROJECT_SUBVIEWS.find((v) => v.id === s.projectView) || PROJECT_SUBVIEWS[0];
+        return { primary: proj.name, secondary: sub.label };
+      }
+
+      function renderGlobalHome(s, isInteractive) {
+        const unresolved = TRIAGE_ITEMS.filter((t) => !s.triageResolved[t.id]);
+        const runningTasksCount = GLOBAL_LIVE_TASKS.filter((t) => t.status === "in_progress").length;
+        const topTriage = unresolved[0];
+
+        const triageBlock = topTriage
+          ? `<div>
+              <div class="gs-hub-section-head">
+                <span class="gs-hub-section-title">待我拍板 (${unresolved.length})</span>
+                <button type="button" class="gs-hub-link" ${isInteractive ? 'data-action="select-global-view" data-view="triage"' : ""}>全部 ${unresolved.length} 项 ${svgIcon("chevron-right", 12)}</button>
+              </div>
+              <div class="gs-flat-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span class="gs-badge gs-badge-neutral">${escapeHtml(topTriage.project)}</span>
+                  <span class="gs-badge gs-badge-warning">待拍板</span>
+                </div>
+                <div style="font-size:13.5px;font-weight:600;line-height:1.4;">${escapeHtml(topTriage.title)}</div>
+                <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:2px;">
+                  ${topTriage.options
+                    .map(
+                      (opt, idx) => `<button type="button" class="${idx === 0 ? "gs-btn-primary" : "gs-btn-ghost"}" style="padding:5px 10px;font-size:11.5px;" ${isInteractive ? `data-action="resolve-triage" data-triage-id="${topTriage.id}" data-choice="${escapeHtml(opt)}"` : ""}>${escapeHtml(opt)}</button>`,
+                    )
+                    .join("")}
+                </div>
+              </div>
+            </div>`
+          : `<div class="gs-flat-card" style="flex-direction:row;align-items:center;justify-content:space-between;">
+              <span style="font-size:12.5px;color:var(--gs-text-secondary);">待我拍板事项已全部处理</span>
+              <span class="gs-badge gs-badge-success">0 待处理</span>
+            </div>`;
+
+        const tasksRows = GLOBAL_LIVE_TASKS.map((t) => {
+          const isRunning = t.status === "in_progress";
+          return `<button type="button" class="gs-task-row-btn" ${isInteractive ? `data-action="select-project-subview" data-project="${t.projectId}" data-view="board"` : ""}>
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:13px;font-weight:500;color:var(--gs-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(t.title)}</div>
+              <div style="font-size:11px;color:var(--gs-text-muted);margin-top:2px;font-family:var(--gs-font-mono);">${escapeHtml(t.projectName)} · ${escapeHtml(t.id)}</div>
+            </div>
+            <span class="gs-badge ${isRunning ? "gs-badge-success" : "gs-badge-neutral"}">
+              ${isRunning ? '<span class="gs-dot gs-dot-success gs-dot-breathe"></span>' : ""}
+              <span>${escapeHtml(t.statusLabel)}</span>
+            </span>
+          </button>`;
+        }).join("");
+
+        return `<div class="gs-scroll-body" data-testid="mobile-global-home">
+            <div class="gs-hub-pad">
+              <!-- Pulse Summary Row -->
+              <div class="gs-pulse-grid">
+                <button type="button" class="gs-pulse-tile" data-testid="global-pulse-running" ${isInteractive ? 'data-action="select-global-view" data-view="global_board"' : ""}>
+                  <span class="gs-pulse-label"><span class="gs-dot gs-dot-success gs-dot-breathe"></span><span>进行中</span></span>
+                  <span class="gs-pulse-value">${runningTasksCount}</span>
+                </button>
+                <button type="button" class="gs-pulse-tile" data-testid="global-pulse-triage" ${isInteractive ? 'data-action="select-global-view" data-view="triage"' : ""}>
+                  <span class="gs-pulse-label"><span class="gs-dot gs-dot-warning"></span><span>待拍板</span></span>
+                  <span class="gs-pulse-value">${unresolved.length}</span>
+                </button>
+                <button type="button" class="gs-pulse-tile" data-testid="global-pulse-projects" ${isInteractive ? 'data-action="open-drawer"' : ""}>
+                  <span class="gs-pulse-label">${svgIcon("layers", 11)}<span>我的项目</span></span>
+                  <span class="gs-pulse-value">${PROJECTS.length}</span>
+                </button>
+              </div>
+
+              <!-- Pending Decision Card -->
+              ${triageBlock}
+
+              <!-- Cross-Project Global Task Status -->
+              <div>
+                <div class="gs-hub-section-head">
+                  <span class="gs-hub-section-title">全局任务状态</span>
+                  <button type="button" class="gs-hub-link" ${isInteractive ? 'data-action="select-global-view" data-view="global_board"' : ""}>全部总览 ${svgIcon("chevron-right", 12)}</button>
+                </div>
+                <div class="gs-grouped-list" data-testid="global-live-tasks-list">
+                  ${tasksRows}
+                </div>
+              </div>
+
+              <!-- Global Capabilities & Settings Entry -->
+              <div>
+                <div class="gs-hub-section-head">
+                  <span class="gs-hub-section-title">全局入口</span>
+                </div>
+                <div class="gs-entry-grid">
+                  <button type="button" class="gs-entry-tile" data-testid="global-home-capabilities" ${isInteractive ? 'data-action="select-global-view" data-view="capabilities"' : ""}>
+                    <span class="gs-entry-icon">${svgIcon("blocks", 15)}</span>
+                    <div style="min-width:0;">
+                      <div style="font-size:13px;font-weight:600;color:var(--gs-text);">通用能力库</div>
+                      <div style="font-size:11px;color:var(--gs-text-muted);margin-top:1px;">18 项可用</div>
+                    </div>
+                  </button>
+                  <button type="button" class="gs-entry-tile" data-testid="global-home-settings" ${isInteractive ? 'data-action="open-settings" data-cat="general"' : ""}>
+                    <span class="gs-entry-icon">${svgIcon("settings", 15)}</span>
+                    <div style="min-width:0;">
+                      <div style="font-size:13px;font-weight:600;color:var(--gs-text);">工作台设置</div>
+                      <div style="font-size:11px;color:var(--gs-text-muted);margin-top:1px;">5 分类设置中心</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Global Dispatch Floating Composer (No bottom nav bar) -->
+          <div class="gs-composer-wrap" data-testid="mobile-global-composer">
+            <div class="gs-composer">
+              <textarea rows="1" ${isInteractive ? 'id="mobile-composer-input"' : ""} placeholder="向全局调度中心发指令，或指定项目执行…">${isInteractive ? escapeHtml(s.composerDraft) : ""}</textarea>
+              <div class="gs-composer-actions">
+                <span class="gs-composer-meta">
+                  <span>全局调度 · 自动路由</span>
+                  <button type="button" style="color:var(--gs-text-secondary);font-weight:500;" ${isInteractive ? 'data-action="select-global-view" data-view="global_chat"' : ""}>对话流 ›</button>
+                </span>
+                <button type="button" class="gs-send-btn" aria-label="发送全局指令" ${isInteractive ? 'data-action="send-chat"' : ""}>
+                  ${svgIcon("send", 15)}
+                </button>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      function renderMainCanvas(s, isInteractive) {
+        if (s.scope === "settings") {
+          return renderSettingsView(s, isInteractive);
+        }
+        if (s.scope === "global") {
+          if (s.globalView === "home") {
+            return renderGlobalHome(s, isInteractive);
+          }
+          return renderGlobalSubView(s, isInteractive);
+        }
+        switch (s.projectView) {
+          case "board":
+            return renderBoardView(s, isInteractive);
+          case "reports":
+            return renderReportsView(s);
+          case "wiki":
+            return renderWikiView(s, isInteractive);
+          case "skills":
+            return renderSkillsView(s);
+          case "preview":
+            return renderPreviewView(s);
+          case "chat":
+          default:
+            return renderChatView(s, isInteractive, false);
+        }
+      }
+
+      function renderChatView(s, isInteractive, isGlobalChat) {
+        const key = isGlobalChat ? "global" : s.activeProjectId;
+        const proj = PROJECTS.find((p) => p.id === s.activeProjectId) || PROJECTS[0];
+        const baseMsgs = CHAT_DATA[key] || CHAT_DATA.gamestudio;
+        const extraMsgs = s.sentMessages[key] || [];
+        const allMsgs = [...baseMsgs, ...extraMsgs];
+
+        const msgsHtml = allMsgs
+          .map((m) => {
+            if (m.role === "user") {
+              return `<div class="gs-user-msg-row">
+                <div class="gs-user-bubble">${escapeHtml(m.text)}</div>
+              </div>`;
+            }
+            const ps = (m.paragraphs || [])
+              .map((p) => `<p>${escapeHtml(p).replace(/`([^`]+)`/g, '<span class="gs-inline-code">$1</span>')}</p>`)
+              .join("");
+            const disclosureHtml = m.disclosure
+              ? `<button type="button" class="gs-worker-disclosure" ${isInteractive ? 'data-action="open-inspector"' : ""}>
+                  <span style="display:inline-flex;align-items:center;gap:7px;min-width:0;">
+                    <span class="gs-dot ${!isGlobalChat && proj.activeWorkers > 0 ? "gs-dot-success gs-dot-breathe" : ""}" style="${!isGlobalChat && proj.activeWorkers > 0 ? "" : "background:var(--gs-text-muted);"}"></span>
+                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(m.disclosure)}</span>
+                  </span>
+                  ${svgIcon("chevron-right", 14)}
+                </button>`
+              : "";
+            const outcomeHtml = m.outcome
+              ? `<div class="gs-outcome-card">
+                  <div class="gs-outcome-head">
+                    <span style="display:inline-flex;align-items:center;gap:6px;">
+                      <span class="gs-dot gs-dot-success"></span>
+                      <span>${escapeHtml(m.outcome.title)}</span>
+                    </span>
+                    <span class="gs-badge gs-badge-neutral">设计稿</span>
+                  </div>
+                  <div style="font-size:12.5px;color:var(--gs-text-secondary);line-height:1.5;">${escapeHtml(m.outcome.summary)}</div>
+                  <div style="display:flex;gap:8px;padding-top:2px;">
+                    <button type="button" class="gs-btn-ghost" style="padding:5px 10px;font-size:11.5px;" ${isInteractive ? `data-action="jump-project-view" data-view="${m.outcome.ctaView}"` : ""}>${escapeHtml(m.outcome.ctaLabel)}</button>
+                    <button type="button" class="gs-btn-ghost" style="padding:5px 10px;font-size:11.5px;" ${isInteractive ? 'data-action="open-drawer"' : ""}>切换项目视图</button>
+                  </div>
+                </div>`
+              : "";
+            return `<div class="gs-agent-msg-block">
+              <div class="gs-agent-prose">${ps}</div>
+              ${disclosureHtml}
+              ${outcomeHtml}
+            </div>`;
+          })
+          .join("");
+
+        const ph = isGlobalChat
+          ? "向全局调度中心发指令，或指定项目执行…"
+          : `给「${proj.name}」发消息，或键入 / 调用能力…`;
+
+        return `<div class="gs-scroll-body" data-testid="mobile-chat-scroll">
+            <div class="gs-chat-stream">${msgsHtml}</div>
+          </div>
+          <div class="gs-composer-wrap" data-testid="mobile-chat-composer">
+            <div class="gs-composer">
+              <textarea rows="1" ${isInteractive ? 'id="mobile-composer-input"' : ""} placeholder="${escapeHtml(ph)}">${isInteractive ? escapeHtml(s.composerDraft) : ""}</textarea>
+              <div class="gs-composer-actions">
+                <span class="gs-composer-meta">
+                  <span>${isGlobalChat ? "全局调度 · 自动路由" : "总控 · Claude Sonnet 4.6"}</span>
+                </span>
+                <button type="button" class="gs-send-btn" aria-label="发送消息" ${isInteractive ? 'data-action="send-chat"' : ""}>
+                  ${svgIcon("send", 15)}
+                </button>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      function renderBoardView(s, isInteractive) {
+        const proj = PROJECTS.find((p) => p.id === s.activeProjectId) || PROJECTS[0];
+        const tasks = TASKS_DATA[proj.id] || TASKS_DATA.gamestudio;
+        const doingCount = tasks.filter((t) => t.lane === "doing").length;
+        const reviewCount = tasks.filter((t) => t.lane === "review").length;
+        const doneCount = tasks.filter((t) => t.lane === "done").length;
+        const filters = [
+          { id: "all", label: `全部 (${tasks.length})` },
+          { id: "doing", label: `执行中 (${doingCount})` },
+          { id: "review", label: `待拍板 (${reviewCount})` },
+          { id: "done", label: `已完成 (${doneCount})` },
+        ];
+        const filtered = s.kanbanFilter === "all" ? tasks : tasks.filter((t) => t.lane === s.kanbanFilter);
+
+        const pillsHtml = filters
+          .map(
+            (f) => `<button type="button" class="gs-filter-pill" data-active="${s.kanbanFilter === f.id}" ${isInteractive ? `data-action="kanban-filter" data-filter="${f.id}"` : ""}>${escapeHtml(f.label)}</button>`,
+          )
+          .join("");
+
+        const cardsHtml = filtered
+          .map((t) => {
+            const badgeClass =
+              t.status === "in_progress"
+                ? "gs-badge-success"
+                : t.status === "attention"
+                  ? "gs-badge-warning"
+                  : "gs-badge-neutral";
+            return `<div class="gs-flat-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="font-family:var(--gs-font-mono);font-size:11px;color:var(--gs-text-muted);">${escapeHtml(t.id)}</span>
+                <span class="gs-badge ${badgeClass}">
+                  ${t.status === "in_progress" ? '<span class="gs-dot gs-dot-success gs-dot-breathe"></span>' : ""}
+                  <span>${escapeHtml(t.statusLabel)}</span>
+                </span>
+              </div>
+              <div style="font-size:13.5px;font-weight:600;line-height:1.4;color:var(--gs-text);">${escapeHtml(t.title)}</div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:2px;">
+                <span class="gs-badge gs-badge-neutral">${escapeHtml(t.role)}</span>
+                <button type="button" style="font-size:11.5px;color:var(--gs-text-muted);" ${isInteractive ? 'data-action="open-inspector"' : ""}>查看过程 ›</button>
+              </div>
+            </div>`;
+          })
+          .join("");
+
+        return `<div class="gs-scroll-body" data-testid="mobile-board-view">
+          <div class="gs-view-pad">
+            <div class="gs-pill-rail">${pillsHtml}</div>
+            ${cardsHtml}
+          </div>
+        </div>`;
+      }
+
+      function renderReportsView(s) {
+        const proj = PROJECTS.find((p) => p.id === s.activeProjectId) || PROJECTS[0];
+        const cards = REPORTS_DATA.map(
+          (r) => `<div class="gs-flat-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span class="gs-badge gs-badge-neutral">${escapeHtml(r.id)} · ${escapeHtml(proj.name)}</span>
+              <span style="font-size:11px;color:var(--gs-text-muted);">${escapeHtml(r.time)}</span>
+            </div>
+            <div style="font-size:13.5px;font-weight:600;color:var(--gs-text);">${escapeHtml(r.title)}</div>
+            <div style="font-size:12px;color:var(--gs-text-secondary);">${escapeHtml(r.agent)} · ${escapeHtml(r.result)}</div>
+          </div>`,
+        ).join("");
+        return `<div class="gs-scroll-body" data-testid="mobile-reports-view"><div class="gs-view-pad">${cards}</div></div>`;
+      }
+
+      function renderWikiView(s, isInteractive) {
+        const cats = ["全部", "策划", "技术", "美术", "QA"];
+        const q = s.wikiQuery.trim().toLowerCase();
+        const docs = WIKI_DOCS.filter(
+          (d) =>
+            (s.wikiFilter === "全部" || d.cat === s.wikiFilter) &&
+            (!q || d.title.toLowerCase().includes(q) || d.path.toLowerCase().includes(q)),
+        );
+        const pills = cats
+          .map(
+            (c) => `<button type="button" class="gs-filter-pill" data-active="${s.wikiFilter === c}" ${isInteractive ? `data-action="wiki-filter" data-cat="${c}"` : ""}>${escapeHtml(c)}</button>`,
+          )
+          .join("");
+        const cards = docs
+          .map(
+            (d) => `<div class="gs-flat-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span class="gs-badge gs-badge-neutral">${escapeHtml(d.cat)}</span>
+                <span style="font-size:11px;color:var(--gs-text-muted);">${escapeHtml(d.updated)}</span>
+              </div>
+              <div style="font-size:13.5px;font-weight:600;color:var(--gs-text);">${escapeHtml(d.title)}</div>
+              <div style="font-family:var(--gs-font-mono);font-size:11px;color:var(--gs-text-muted);">${escapeHtml(d.path)}</div>
+            </div>`,
+          )
+          .join("");
+        return `<div class="gs-scroll-body" data-testid="mobile-wiki-view">
+          <div class="gs-view-pad">
+            <div class="gs-search-box">
+              ${svgIcon("search", 15)}
+              <input type="text" placeholder="搜索项目 Wiki 文档…" value="${escapeHtml(s.wikiQuery)}" ${isInteractive ? 'id="mobile-wiki-search"' : ""}/>
+            </div>
+            <div class="gs-pill-rail">${pills}</div>
+            ${cards || '<div class="gs-flat-card" style="text-align:center;color:var(--gs-text-muted);font-size:12.5px;">无匹配文档</div>'}
+          </div>
+        </div>`;
+      }
+
+      function renderSkillsView(s, isGlobal = false) {
+        const proj = PROJECTS.find((p) => p.id === s.activeProjectId) || PROJECTS[0];
+        const items = [
+          { name: "gamestudio-ui-design", desc: "Codex 极简布局与 --gs-* 双主题设计系统" },
+          { name: "gamestudio-dev-verify", desc: "全仓构建、Typecheck、Vitest 与实机验收" },
+          { name: "gs-web-game-ui-and-anti-slop", desc: "Anti-AI-Slop 视觉守卫与移动端安全区校准" },
+        ];
+        return `<div class="gs-scroll-body" data-testid="mobile-skills-view">
+          <div class="gs-view-pad">
+            <div class="gs-flat-card">
+              <div style="font-size:12.5px;font-weight:600;">${isGlobal ? "工作室通用能力库" : `${escapeHtml(proj.name)} 已挂载能力`}</div>
+              <div style="font-size:12px;color:var(--gs-text-muted);">直接对话键入 <span class="gs-inline-code">/指令</span> 即可调用。</div>
+            </div>
+            ${items
+              .map(
+                (i) => `<div class="gs-flat-card">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <span style="font-family:var(--gs-font-mono);font-size:12.5px;font-weight:600;">${escapeHtml(i.name)}</span>
+                    <span class="gs-badge gs-badge-neutral">已启用</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--gs-text-secondary);">${escapeHtml(i.desc)}</div>
+                </div>`,
+              )
+              .join("")}
+          </div>
+        </div>`;
+      }
+
+      function renderPreviewView(s) {
+        const proj = PROJECTS.find((p) => p.id === s.activeProjectId) || PROJECTS[0];
+        return `<div class="gs-scroll-body" data-testid="mobile-preview-view">
+          <div class="gs-view-pad">
+            <div class="gs-flat-card" style="min-height:240px;justify-content:center;align-items:center;text-align:center;">
+              <div class="gs-brand-box" style="width:44px;height:44px;border-radius:12px;">${svgIcon("gamepad", 22)}</div>
+              <div style="font-size:14px;font-weight:600;">${escapeHtml(proj.name)} · 实机预览沙箱</div>
+              <div style="font-size:12px;color:var(--gs-text-muted);max-width:250px;line-height:1.5;">
+                通过左侧抽屉直接切换至「预览」，主画布保留纯净全屏空间。
+              </div>
+            </div>
+          </div>
+        </div>`;
+      }
+
+      function renderGlobalSubView(s, isInteractive) {
+        if (s.globalView === "triage") {
+          return `<div class="gs-scroll-body" data-testid="mobile-triage-view">
+            <div class="gs-view-pad">
+              ${TRIAGE_ITEMS.map((item) => {
+                const chosen = s.triageResolved[item.id];
+                return `<div class="gs-flat-card">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <span class="gs-badge gs-badge-neutral">${escapeHtml(item.project)}</span>
+                    <span class="gs-badge ${chosen ? "gs-badge-success" : "gs-badge-warning"}">${chosen ? "已拍板" : "待拍板"}</span>
+                  </div>
+                  <div style="font-size:13.5px;font-weight:600;line-height:1.4;">${escapeHtml(item.title)}</div>
+                  <div style="font-size:12px;color:var(--gs-text-secondary);line-height:1.5;">${escapeHtml(item.desc)}</div>
+                  ${
+                    chosen
+                      ? `<div style="font-size:11.5px;color:var(--gs-success);font-weight:500;">已选择：${escapeHtml(chosen)}</div>`
+                      : `<div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:2px;">
+                          ${item.options
+                            .map(
+                              (opt, idx) => `<button type="button" class="${idx === 0 ? "gs-btn-primary" : "gs-btn-ghost"}" style="padding:6px 10px;font-size:11.5px;" ${isInteractive ? `data-action="resolve-triage" data-triage-id="${item.id}" data-choice="${escapeHtml(opt)}"` : ""}>${escapeHtml(opt)}</button>`,
+                            )
+                            .join("")}
+                        </div>`
+                  }
+                </div>`;
+              }).join("")}
+            </div>
+          </div>`;
+        }
+        if (s.globalView === "global_chat") {
+          return renderChatView(s, isInteractive, true);
+        }
+        if (s.globalView === "capabilities") {
+          return renderSkillsView(s, true);
+        }
+        return `<div class="gs-scroll-body" data-testid="mobile-global-board-view">
+          <div class="gs-view-pad">
+            ${PROJECTS.map(
+              (p) => `<div class="gs-flat-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <span style="display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:600;">
+                    <span class="gs-dot ${p.activeWorkers > 0 ? "gs-dot-success gs-dot-breathe" : ""}" style="${p.activeWorkers > 0 ? "" : "background:var(--gs-text-muted);"}"></span>
+                    <span>${escapeHtml(p.name)}</span>
+                  </span>
+                  <span class="gs-badge gs-badge-neutral">任务 ${escapeHtml(p.boardCount)}</span>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--gs-text-muted);">
+                  <span>Wiki ${p.wikiCount} 篇 · ${p.activeWorkers > 0 ? `${p.activeWorkers} 个 Worker 运行中` : "当前空闲"}</span>
+                  <button type="button" style="color:var(--gs-text);font-weight:500;" ${isInteractive ? `data-action="select-project-subview" data-project="${p.id}" data-view="chat"` : ""}>进入对话 ›</button>
+                </div>
+              </div>`,
+            ).join("")}
+          </div>
+        </div>`;
+      }
+
+      function renderSettingsView(s, isInteractive) {
+        const catPills = SETTINGS_CATEGORIES.map(
+          (c) => `<button type="button" class="gs-filter-pill" data-testid="settings-cat-${c.id}" data-active="${s.settingsCategory === c.id}" ${isInteractive ? `data-action="settings-cat" data-cat="${c.id}"` : ""}>${escapeHtml(c.label)}</button>`,
+        ).join("");
+
+        let bodyHtml = "";
+        if (s.settingsCategory === "general") {
+          const paletteCards = PALETTES.map((p) => {
+            const sw = s.theme === "dark" ? p.dark : p.light;
+            return `<button type="button" class="gs-palette-card" data-testid="settings-palette-${p.id}" data-active="${s.palette === p.id}" ${isInteractive ? `data-action="set-palette" data-palette="${p.id}"` : ""}>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+                <span style="font-size:12.5px;font-weight:600;color:var(--gs-text);">${escapeHtml(p.name)}</span>
+                ${s.palette === p.id ? svgIcon("check", 13) : ""}
+              </div>
+              <div class="gs-swatch-strip">
+                <span class="gs-swatch-chip" style="background:${sw[0]};"></span>
+                <span class="gs-swatch-chip" style="background:${sw[1]};"></span>
+                <span class="gs-swatch-chip" style="background:${sw[2]};"></span>
+                <span class="gs-swatch-chip" style="background:${sw[3]};"></span>
+              </div>
+              <div style="font-size:10.5px;color:var(--gs-text-muted);">${escapeHtml(p.desc)}</div>
+            </button>`;
+          }).join("");
+
+          bodyHtml = `<div class="gs-grouped-list">
+              <div class="gs-grouped-row">
+                <div>
+                  <div style="font-size:13px;font-weight:500;">深色外观</div>
+                  <div style="font-size:11px;color:var(--gs-text-muted);">同步切换 Light / Dark 双主题</div>
+                </div>
+                <button type="button" role="switch" aria-checked="${s.theme === "dark"}" class="gs-switch-track" data-checked="${s.theme === "dark"}" ${isInteractive ? 'data-action="toggle-theme"' : ""}>
+                  <span class="gs-switch-thumb"></span>
+                </button>
+              </div>
+              <div class="gs-grouped-row">
+                <div>
+                  <div style="font-size:13px;font-weight:500;">移动端触感反馈</div>
+                  <div style="font-size:11px;color:var(--gs-text-muted);">抽屉拉出与选项切换轻震动</div>
+                </div>
+                <button type="button" role="switch" aria-checked="${s.hapticEnabled}" class="gs-switch-track" data-checked="${s.hapticEnabled}" ${isInteractive ? 'data-action="toggle-haptic"' : ""}>
+                  <span class="gs-switch-thumb"></span>
+                </button>
+              </div>
+            </div>
+            <div>
+              <div style="font-size:11.5px;font-weight:600;color:var(--gs-text-muted);margin:2px 2px 8px;">6 套官方调色板</div>
+              <div class="gs-palette-grid">${paletteCards}</div>
+            </div>`;
+        } else if (s.settingsCategory === "dispatch") {
+          bodyHtml = `<div class="gs-grouped-list">
+            <div class="gs-grouped-row">
+              <div><div style="font-size:13px;font-weight:500;">总控调度器</div><div style="font-size:11px;color:var(--gs-text-muted);">Claude Code / Sonnet 4.6</div></div>
+              <span class="gs-badge gs-badge-neutral">默认</span>
+            </div>
+            <div class="gs-grouped-row">
+              <div><div style="font-size:13px;font-weight:500;">信任级别 (trustLevel)</div><div style="font-size:11px;color:var(--gs-text-muted);">Worktree 隔离自动合入策略</div></div>
+              <span class="gs-badge gs-badge-neutral">Balanced</span>
+            </div>
+          </div>`;
+        } else if (s.settingsCategory === "efficiency") {
+          bodyHtml = `<div class="gs-grouped-list">
+            <div class="gs-grouped-row">
+              <div><div style="font-size:13px;font-weight:500;">合入前异构盲审</div><div style="font-size:11px;color:var(--gs-text-muted);">自动触发异构模型只读复核</div></div>
+              <button type="button" role="switch" aria-checked="${s.autoReviewEnabled}" class="gs-switch-track" data-checked="${s.autoReviewEnabled}" ${isInteractive ? 'data-action="toggle-autoreview"' : ""}>
+                <span class="gs-switch-thumb"></span>
+              </button>
+            </div>
+            <div class="gs-grouped-row">
+              <div><div style="font-size:13px;font-weight:500;">订阅额度配置</div><div style="font-size:11px;color:var(--gs-text-muted);">Claude Code / Codex CLI / Antigravity</div></div>
+              <button type="button" class="gs-btn-ghost" style="padding:5px 10px;font-size:11.5px;" ${isInteractive ? 'data-action="open-quota-from-topbar"' : ""}>查看额度</button>
+            </div>
+          </div>`;
+        } else if (s.settingsCategory === "network") {
+          bodyHtml = `<div class="gs-grouped-list">
+            <div class="gs-grouped-row">
+              <div><div style="font-size:13px;font-weight:500;">当前连接通道</div><div style="font-size:11px;color:var(--gs-text-muted);">http://192.168.1.24:3900</div></div>
+              <span class="gs-badge gs-badge-neutral">内网直连</span>
+            </div>
+            <div class="gs-grouped-row">
+              <div><div style="font-size:13px;font-weight:500;">自建外网中转</div><div style="font-size:11px;color:var(--gs-text-muted);">断网自动降级与恢复</div></div>
+              <span class="gs-badge gs-badge-neutral">已配对</span>
+            </div>
+          </div>`;
+        } else {
+          bodyHtml = `<div class="gs-grouped-list">
+            <div class="gs-grouped-row">
+              <div><div style="font-size:13px;font-weight:500;">制作人 (@admin)</div><div style="font-size:11px;color:var(--gs-text-muted);">工作台所有者 · 管理员权限</div></div>
+              <span class="gs-badge gs-badge-neutral">管理员</span>
+            </div>
+            <div class="gs-grouped-row">
+              <div><div style="font-size:13px;font-weight:500;">登录口令安全</div><div style="font-size:11px;color:var(--gs-text-muted);">定期更新本地会话密钥</div></div>
+              <button type="button" class="gs-btn-ghost" style="padding:5px 10px;font-size:11.5px;" ${isInteractive ? 'data-action="toast" data-msg="已检查口令状态"' : ""}>修改密码</button>
+            </div>
+          </div>`;
+        }
+
+        return `<div class="gs-scroll-body" data-testid="studio-settings-view">
+          <div class="gs-view-pad">
+            <div class="gs-settings-cat-rail" data-testid="settings-category-rail">${catPills}</div>
+            ${bodyHtml}
+          </div>
+        </div>`;
+      }
+
+      function renderAccountMenuItems(isInteractive) {
+        return `<div class="gs-popover-head">
+            <div style="min-width:0;">
+              <div style="font-size:12.5px;font-weight:600;color:var(--gs-text);">制作人</div>
+              <div style="font-size:10.5px;font-family:var(--gs-font-mono);color:var(--gs-text-muted);">@admin · 内网直连</div>
+            </div>
+            <span class="gs-badge gs-badge-neutral">管理员</span>
+          </div>
+          <button type="button" role="menuitem" class="gs-menu-item" data-testid="nav-settings" ${isInteractive ? 'data-action="open-settings" data-cat="general"' : ""}>
+            ${svgIcon("settings", 14)}<span>设置</span>
+          </button>
+          <button type="button" role="menuitem" class="gs-menu-item" data-testid="open-account-modal-button" ${isInteractive ? 'data-action="open-settings" data-cat="account"' : ""}>
+            ${svgIcon("user-cog", 14)}<span>账户与安全</span>
+          </button>
+          <button type="button" role="menuitem" class="gs-menu-item" data-testid="menu-refresh-all-button" ${isInteractive ? 'data-action="refresh-all"' : ""}>
+            ${svgIcon("refresh", 14)}<span>刷新全部数据</span>
+          </button>
+          <div class="gs-sidebar-divider" style="margin:3px 4px;"></div>
+          <button type="button" role="menuitem" class="gs-menu-item danger" data-testid="menu-logout-button" ${isInteractive ? 'data-action="toast" data-msg="已收口至头像菜单，演示模式不退出"' : ""}>
+            ${svgIcon("logout", 14)}<span>退出登录</span>
+          </button>`;
+      }
+
+      function renderDrawer(s, isInteractive) {
+        const unresolvedCount = TRIAGE_ITEMS.filter((t) => !s.triageResolved[t.id]).length;
+        const projectsHtml = PROJECTS.map((p) => {
+          const isCurrent = s.scope === "project" && s.activeProjectId === p.id;
+          const isExpanded = Boolean(s.expandedProjects[p.id]);
+          const subItemsHtml = PROJECT_SUBVIEWS.map((sub) => {
+            const leafActive = isCurrent && s.projectView === sub.id;
+            const hasUnread = sub.id === "reports" && Boolean(s.unreadReportsByProject[p.id]);
+            const rightEl =
+              sub.id === "board"
+                ? `<span class="gs-leaf-count">${escapeHtml(p.boardCount)}</span>`
+                : sub.id === "wiki"
+                  ? `<span class="gs-leaf-count">${p.wikiCount}</span>`
+                  : hasUnread
+                    ? `<span class="gs-unread-dot" title="有新动态"></span>`
+                    : "";
+            return `<button type="button" class="gs-sidebar-leaf gs-project-child-leaf" data-testid="drawer-project-${p.slug}-${sub.id}" data-active="${leafActive}" ${isInteractive ? `data-action="select-project-subview" data-project="${p.id}" data-view="${sub.id}"` : ""}>
+                <span class="gs-leaf-left">${svgIcon(sub.icon, 14)}<span class="gs-leaf-text">${escapeHtml(sub.label)}</span></span>
+                ${rightEl}
+              </button>
+              ${sub.dividerAfter ? '<div class="gs-sidebar-divider" style="margin:3px 2px;"></div>' : ""}`;
+          }).join("");
+
+          return `<div style="display:flex;flex-direction:column;gap:2px;" data-testid="drawer-project-group-${p.slug}">
+            <div class="gs-project-row" data-current="${isCurrent}">
+              <button type="button" class="gs-project-chevron-btn" aria-label="展开或折叠 ${escapeHtml(p.name)}" aria-expanded="${isExpanded}" ${isInteractive ? `data-action="toggle-project-expand" data-project="${p.id}"` : ""}>
+                ${svgIcon("chevron-right", 13, `gs-chevron-svg" data-open="${isExpanded}`)}
+              </button>
+              <button type="button" class="gs-project-title-btn" ${isInteractive ? `data-action="select-project-subview" data-project="${p.id}" data-view="chat"` : ""}>
+                <span class="gs-project-name">${escapeHtml(p.name)}</span>
+                <span style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;">
+                  ${p.activeWorkers > 0 ? `<span class="gs-badge gs-badge-neutral" style="padding:0 5px;font-size:10px;">${p.activeWorkers} 进行</span><span class="gs-dot gs-dot-success gs-dot-breathe"></span>` : ""}
+                </span>
+              </button>
+            </div>
+            <div class="gs-project-children" ${isExpanded ? "" : "hidden"}>
+              ${subItemsHtml}
+            </div>
+          </div>`;
+        }).join("");
+
+        const accountPopoverHtml = `<div class="gs-account-popover" data-testid="account-menu-popover" role="menu" ${s.accountMenuOpen ? "" : "hidden"}>
+          ${renderAccountMenuItems(isInteractive)}
+        </div>`;
+
+        return `<div class="gs-drawer-layer" data-open="${s.drawerOpen}">
+          <div class="gs-drawer-scrim" data-testid="mobile-drawer-scrim" ${isInteractive ? 'data-action="close-drawer"' : ""}></div>
+          <aside class="gs-drawer-panel" data-testid="mobile-nav-drawer" role="dialog" aria-modal="${s.drawerOpen}" aria-label="项目维度导航抽屉">
+            <div class="gs-drawer-inner-scrim" ${s.accountMenuOpen ? "" : "hidden"} ${isInteractive ? 'data-action="close-account-menu"' : ""}></div>
+            <div class="gs-drawer-head">
+              <div class="gs-drawer-brand">
+                <span class="gs-brand-box">${svgIcon("brand", 14)}</span>
+                <span style="font-size:13.5px;font-weight:600;letter-spacing:-0.02em;">GameStudio</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <span class="gs-drawer-status-pill">内网 · 在线</span>
+                <button type="button" class="gs-icon-trigger" style="width:30px;height:30px;" data-testid="mobile-drawer-close" aria-label="收起导航抽屉" ${isInteractive ? 'data-action="close-drawer"' : ""}>
+                  ${svgIcon("close", 15)}
+                </button>
+              </div>
+            </div>
+
+            <nav class="gs-drawer-nav" aria-label="项目与全局导航树">
+              <div data-testid="drawer-global-section">
+                <div class="gs-nav-group">
+                  <button type="button" class="gs-sidebar-leaf" data-testid="drawer-global-home" data-active="${s.scope === "global" && s.globalView === "home"}" ${isInteractive ? 'data-action="select-global-view" data-view="home"' : ""}>
+                    <span class="gs-leaf-left">${svgIcon("home", 15)}<span class="gs-leaf-text">全局中心</span></span>
+                    ${unresolvedCount > 0 ? `<span class="gs-badge gs-badge-warning" style="padding:0 6px;font-size:10px;">${unresolvedCount}</span>` : ""}
+                  </button>
+                </div>
+              </div>
+
+              <div class="gs-sidebar-divider"></div>
+
+              <div data-testid="drawer-projects-section">
+                <div class="gs-section-head">
+                  <span class="gs-section-label">我的游戏 (${PROJECTS.length})</span>
+                  <div style="display:flex;align-items:center;gap:2px;">
+                    <button type="button" class="gs-icon-trigger" style="width:24px;height:24px;border-radius:6px;" aria-label="刷新项目状态" ${isInteractive ? 'data-action="refresh-all"' : ""}>${svgIcon("refresh", 13)}</button>
+                    <button type="button" class="gs-icon-trigger" style="width:24px;height:24px;border-radius:6px;" aria-label="新建游戏" ${isInteractive ? 'data-action="toast" data-msg="新建游戏弹窗（原型占位）"' : ""}>${svgIcon("plus", 13)}</button>
+                  </div>
+                </div>
+                <div style="display:flex;flex-direction:column;gap:4px;">
+                  ${projectsHtml}
+                </div>
+              </div>
+            </nav>
+
+            <!-- Codex Minimalist Footer -->
+            <div class="gs-drawer-footer" data-testid="mobile-drawer-footer">
+              ${accountPopoverHtml}
+              <div class="gs-footer-bar">
+                <button type="button" class="gs-account-trigger" data-testid="account-menu-trigger" aria-haspopup="menu" aria-expanded="${s.accountMenuOpen}" data-open="${s.accountMenuOpen}" ${isInteractive ? 'data-action="toggle-account-menu"' : ""}>
+                  <span style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                    <span class="gs-avatar-circle">制</span>
+                    <span class="gs-account-meta">
+                      <span class="gs-account-name" style="display:block;">制作人</span>
+                      <span class="gs-account-handle" style="display:block;">@admin</span>
+                    </span>
+                  </span>
+                  ${svgIcon("chevrons-up-down", 14)}
+                </button>
+                <button type="button" class="gs-quota-trigger-btn" data-testid="subscription-quota-trigger" aria-label="订阅额度与使用量" aria-expanded="${s.quotaPopoverOpen && s.quotaAnchor === "drawer"}" data-open="${s.quotaPopoverOpen && s.quotaAnchor === "drawer"}" ${isInteractive ? 'data-action="open-quota-from-drawer"' : ""}>
+                  ${quotaCooldownDial(0.68)}
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>`;
+      }
+
+      function renderQuotaPopover(s, isInteractive) {
+        return `<div class="gs-quota-backdrop" ${s.quotaPopoverOpen ? "" : "hidden"} ${isInteractive ? 'data-action="close-quota"' : ""}></div>
+        <div class="gs-quota-popover" data-testid="subscription-quota-popover" data-anchor="${s.quotaAnchor}" role="dialog" aria-label="订阅额度与使用量概览" ${s.quotaPopoverOpen ? "" : "hidden"}>
+          <div class="gs-quota-pop-head">
+            <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+              <span style="width:28px;height:28px;border-radius:8px;background:var(--gs-surface-subtle);border:1px solid var(--gs-border);display:inline-flex;align-items:center;justify-content:center;color:var(--gs-text-secondary);">
+                ${quotaCooldownDial(0.68)}
+              </span>
+              <div style="min-width:0;">
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <span style="font-size:13px;font-weight:600;">订阅额度</span>
+                  <span class="gs-badge gs-badge-warning" style="font-size:10px;padding:0 5px;">部分偏紧</span>
+                </div>
+                <div style="font-size:10.5px;color:var(--gs-text-muted);margin-top:1px;">共 3 项已启用订阅</div>
+              </div>
+            </div>
+            <button type="button" class="gs-icon-trigger" style="width:28px;height:28px;" aria-label="关闭额度概览" ${isInteractive ? 'data-action="close-quota"' : ""}>
+              ${svgIcon("close", 14)}
+            </button>
+          </div>
+
+          <div class="gs-quota-pop-body">
+            <div class="gs-quota-metrics">
+              <div class="gs-quota-tile">
+                <div style="font-size:10px;color:var(--gs-text-muted);">今日调用</div>
+                <div style="font-size:13px;font-weight:600;margin-top:2px;display:flex;align-items:center;gap:5px;">
+                  <span>42 次</span>
+                  <span class="gs-dot gs-dot-success gs-dot-breathe"></span>
+                </div>
+              </div>
+              <div class="gs-quota-tile">
+                <div style="font-size:10px;color:var(--gs-text-muted);">最紧剩余</div>
+                <div style="font-size:13px;font-weight:600;margin-top:2px;">34%</div>
+              </div>
+            </div>
+
+            <div class="gs-quota-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <span style="font-weight:600;">Claude Code (Max)</span>
+                <span style="font-variant-numeric:tabular-nums;font-weight:600;">剩 68%</span>
+              </div>
+              <div class="gs-quota-bar"><div class="gs-quota-bar-fill" style="width:68%;"></div></div>
+              <div style="font-size:10.5px;color:var(--gs-text-muted);display:flex;justify-content:space-between;">
+                <span>5h 窗口 · 2h 18m 后重置</span>
+                <span>今日 19 次</span>
+              </div>
+            </div>
+
+            <div class="gs-quota-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <span style="font-weight:600;">Codex CLI (Pro)</span>
+                <span style="font-variant-numeric:tabular-nums;font-weight:600;color:var(--gs-warning);">剩 34%</span>
+              </div>
+              <div class="gs-quota-bar"><div class="gs-quota-bar-fill" data-tier="elevated" style="width:34%;"></div></div>
+              <div style="font-size:10.5px;color:var(--gs-text-muted);display:flex;justify-content:space-between;">
+                <span>周窗口 · 周一 08:00 重置</span>
+                <span>今日 15 次</span>
+              </div>
+            </div>
+
+            <div class="gs-quota-card">
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <span style="font-weight:600;">Antigravity ACP</span>
+                <span style="font-variant-numeric:tabular-nums;font-weight:600;">剩 82%</span>
+              </div>
+              <div class="gs-quota-bar"><div class="gs-quota-bar-fill" style="width:82%;"></div></div>
+              <div style="font-size:10.5px;color:var(--gs-text-muted);display:flex;justify-content:space-between;">
+                <span>日窗口 · 明日 00:00 重置</span>
+                <span>今日 8 次</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="gs-quota-pop-foot">
+            <span>刚刚更新</span>
+            <button type="button" style="color:var(--gs-text);font-weight:500;" ${isInteractive ? 'data-action="open-settings" data-cat="efficiency"' : ""}>额度配置 ›</button>
+          </div>
+        </div>`;
+      }
+
+      function renderTopAccountPopover(s, isInteractive) {
+        return `<div class="gs-quota-backdrop" ${s.topAccountMenuOpen ? "" : "hidden"} ${isInteractive ? 'data-action="close-top-account"' : ""}></div>
+        <div class="gs-top-account-popover" data-testid="top-account-menu-popover" role="menu" ${s.topAccountMenuOpen ? "" : "hidden"}>
+          ${renderAccountMenuItems(isInteractive)}
+        </div>`;
+      }
+
+      function renderInspectorSheet(s, isInteractive) {
+        const proj = PROJECTS.find((p) => p.id === s.activeProjectId) || PROJECTS[0];
+        const label = s.scope === "global" ? "全局调度" : proj.name;
+        const active = s.scope === "global" ? true : proj.activeWorkers > 0;
+        return `<div class="gs-inspector-layer" data-open="${s.inspectorOpen}">
+          <div class="gs-drawer-scrim" ${isInteractive ? 'data-action="close-inspector"' : ""}></div>
+          <aside class="gs-inspector-sheet" data-testid="mobile-inspector-sheet" role="dialog" aria-label="后台执行详情">
+            <div class="gs-drawer-head">
+              <span style="font-size:13.5px;font-weight:600;">执行详情 · ${escapeHtml(label)}</span>
+              <button type="button" class="gs-icon-trigger" style="width:30px;height:30px;" aria-label="关闭执行详情" ${isInteractive ? 'data-action="close-inspector"' : ""}>
+                ${svgIcon("close", 15)}
+              </button>
+            </div>
+            <div class="gs-scroll-body">
+              <div class="gs-view-pad">
+                <div class="gs-flat-card">
+                  <div style="display:flex;align-items:center;justify-content:space-between;">
+                    <span style="font-size:12.5px;font-weight:600;">当前调度与执行轨</span>
+                    <span class="gs-badge ${active ? "gs-badge-success" : "gs-badge-neutral"}">
+                      ${active ? '<span class="gs-dot gs-dot-success gs-dot-breathe"></span>运行中' : "已就绪"}
+                    </span>
+                  </div>
+                  <div style="font-size:12px;color:var(--gs-text-secondary);line-height:1.5;">
+                    临时层仅在按需查看时呼出，默认收起保证主画布零遮挡。
+                  </div>
+                </div>
+                <div class="gs-flat-card">
+                  <div style="font-size:12px;font-weight:600;">活跃执行器与模型</div>
+                  <div style="font-size:12px;color:var(--gs-text-secondary);">Superintend: Claude Code (Sonnet 4.6)</div>
+                  <div style="font-size:12px;color:var(--gs-text-secondary);">Worker: Antigravity ACP · Worktree 隔离</div>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>`;
+      }
+
+      function renderPhoneAppHTML(s, isInteractive = true) {
+        const titleInfo = getTopbarTitle(s);
+        const proj = PROJECTS.find((p) => p.id === s.activeProjectId) || PROJECTS[0];
+        const unresolvedCount = TRIAGE_ITEMS.filter((t) => !s.triageResolved[t.id]).length;
+        const hasAttentionDot = unresolvedCount > 0;
+        const isGlobalHome = s.scope === "global" && s.globalView === "home";
+
+        const rightActionsHtml = isGlobalHome
+          ? `${
+              s.showTopQuota
+                ? `<button type="button" class="gs-quota-trigger-btn" data-testid="mobile-subscription-quota-trigger" aria-label="查看订阅额度" aria-expanded="${s.quotaPopoverOpen && s.quotaAnchor === "topbar"}" data-open="${s.quotaPopoverOpen && s.quotaAnchor === "topbar"}" ${isInteractive ? 'data-action="open-quota-from-topbar"' : ""}>
+                    ${quotaCooldownDial(0.68)}
+                  </button>`
+                : ""
+            }
+            <button type="button" class="gs-top-avatar-btn" data-testid="mobile-top-account-trigger" aria-label="账户与设置菜单" aria-expanded="${s.topAccountMenuOpen}" data-open="${s.topAccountMenuOpen}" ${isInteractive ? 'data-action="toggle-top-account"' : ""}>制</button>`
+          : `${
+              s.showTopQuota
+                ? `<button type="button" class="gs-quota-trigger-btn" data-testid="mobile-subscription-quota-trigger" aria-label="查看订阅额度" aria-expanded="${s.quotaPopoverOpen && s.quotaAnchor === "topbar"}" data-open="${s.quotaPopoverOpen && s.quotaAnchor === "topbar"}" ${isInteractive ? 'data-action="open-quota-from-topbar"' : ""}>
+                    ${quotaCooldownDial(0.68)}
+                  </button>`
+                : ""
+            }
+            <button type="button" class="gs-icon-trigger" data-testid="mobile-open-inspector-button" aria-label="查看执行详情" aria-expanded="${s.inspectorOpen}" data-active="${s.inspectorOpen}" ${isInteractive ? 'data-action="open-inspector"' : ""}>
+              ${svgIcon("panel-right-open", 19)}
+              ${s.scope === "project" && proj.activeWorkers > 0 ? '<span class="gs-trigger-dot gs-dot-success gs-dot-breathe" aria-label="后台 Worker 运行中"></span>' : ""}
+            </button>`;
+
+        return `<div class="gs-app-viewport" data-testid="mobile-app-viewport">
+          <header class="gs-mobile-topbar" data-testid="mobile-app-header">
+            <div class="gs-topbar-left">
+              <button type="button" class="gs-icon-trigger" data-testid="mobile-drawer-trigger" aria-label="打开项目导航抽屉" aria-expanded="${s.drawerOpen}" data-active="${s.drawerOpen}" ${isInteractive ? 'data-action="open-drawer"' : ""}>
+                ${svgIcon("panel-left-open", 19)}
+                ${hasAttentionDot ? '<span class="gs-trigger-dot gs-dot-warning" aria-label="有待拍板事项"></span>' : ""}
+              </button>
+              <div class="gs-topbar-title-wrap" data-testid="mobile-header-context">
+                <span class="gs-topbar-project">${escapeHtml(titleInfo.primary)}</span>
+                ${titleInfo.secondary ? `<span class="gs-topbar-sep">/</span><span class="gs-topbar-view">${escapeHtml(titleInfo.secondary)}</span>` : ""}
+              </div>
+            </div>
+
+            <div class="gs-topbar-right">${rightActionsHtml}</div>
+          </header>
+
+          <main class="gs-main-canvas" data-testid="mobile-main-canvas">
+            ${renderMainCanvas(s, isInteractive)}
+          </main>
+
+          ${renderDrawer(s, isInteractive)}
+          ${renderQuotaPopover(s, isInteractive)}
+          ${renderTopAccountPopover(s, isInteractive)}
+          ${renderInspectorSheet(s, isInteractive)}
+          ${s.toastText && isInteractive ? `<div class="gs-toast" role="status">${escapeHtml(s.toastText)}</div>` : ""}
+        </div>`;
+      }
+
+      function applyQueryParams() {
+        const params = new URLSearchParams(window.location.search);
+        const mode = params.get("mode");
+        if (mode === "phone" || mode === "storyboard" || mode === "single") {
+          state.presentation = mode;
+        }
+        const theme = params.get("theme");
+        if (theme === "light" || theme === "dark") {
+          state.theme = theme;
+        }
+        const palette = params.get("palette");
+        if (palette && PALETTES.some((p) => p.id === palette)) {
+          state.palette = palette;
+        }
+        const topQuota = params.get("topQuota");
+        if (topQuota === "0") state.showTopQuota = false;
+        if (topQuota === "1") state.showTopQuota = true;
+
+        const targetState = params.get("state");
+        if (targetState) {
+          applyScenario(targetState, false);
+        }
+      }
+
+      function applyScenario(scenario, shouldRender = true) {
+        state.drawerOpen = false;
+        state.accountMenuOpen = false;
+        state.topAccountMenuOpen = false;
+        state.quotaPopoverOpen = false;
+        state.inspectorOpen = false;
+        switch (scenario) {
+          case "global_home":
+            state.scope = "global";
+            state.globalView = "home";
+            break;
+          case "drawer":
+            state.scope = "global";
+            state.globalView = "home";
+            state.drawerOpen = true;
+            break;
+          case "account":
+            state.scope = "global";
+            state.globalView = "home";
+            state.drawerOpen = true;
+            state.accountMenuOpen = true;
+            break;
+          case "quota":
+            state.scope = "global";
+            state.globalView = "home";
+            state.quotaPopoverOpen = true;
+            state.quotaAnchor = state.showTopQuota ? "topbar" : "drawer";
+            if (!state.showTopQuota) state.drawerOpen = true;
+            break;
+          case "chat":
+            state.scope = "project";
+            state.projectView = "chat";
+            break;
+          case "board":
+            state.scope = "project";
+            state.projectView = "board";
+            break;
+          case "reports":
+            state.scope = "project";
+            state.projectView = "reports";
+            state.unreadReportsByProject[state.activeProjectId] = false;
+            break;
+          case "wiki":
+            state.scope = "project";
+            state.projectView = "wiki";
+            break;
+          case "skills":
+            state.scope = "project";
+            state.projectView = "skills";
+            break;
+          case "preview":
+            state.scope = "project";
+            state.projectView = "preview";
+            break;
+          case "triage":
+            state.scope = "global";
+            state.globalView = "triage";
+            break;
+          case "global_board":
+            state.scope = "global";
+            state.globalView = "global_board";
+            break;
+          case "global_chat":
+            state.scope = "global";
+            state.globalView = "global_chat";
+            break;
+          case "capabilities":
+            state.scope = "global";
+            state.globalView = "capabilities";
+            break;
+          case "settings":
+            state.scope = "settings";
+            break;
+          case "inspector":
+            state.scope = "project";
+            state.projectView = "chat";
+            state.inspectorOpen = true;
+            break;
+        }
+        if (shouldRender) render();
+      }
+
+      function currentScenarioKey() {
+        if (state.accountMenuOpen && state.drawerOpen) return "account";
+        if (state.drawerOpen) return "drawer";
+        if (state.quotaPopoverOpen) return "quota";
+        if (state.inspectorOpen) return "inspector";
+        if (state.scope === "settings") return "settings";
+        if (state.scope === "global") return state.globalView === "home" ? "global_home" : state.globalView;
+        return state.projectView;
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        state.toastText = msg;
+        render();
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          state.toastText = "";
+          render();
+        }, 2000);
+      }
+
+      function renderToolbarAndStage() {
+        document.documentElement.setAttribute("data-theme", state.theme);
+        document.documentElement.setAttribute("data-palette", state.palette);
+        document.body.setAttribute("data-presentation", state.presentation);
+
+        document.getElementById("btn-mode-single").dataset.active = String(state.presentation === "single");
+        document.getElementById("btn-mode-storyboard").dataset.active = String(state.presentation === "storyboard");
+        document.getElementById("btn-theme-dark").dataset.active = String(state.theme === "dark");
+        document.getElementById("btn-theme-light").dataset.active = String(state.theme === "light");
+        document.getElementById("btn-quota-top-on").dataset.active = String(state.showTopQuota);
+        document.getElementById("btn-quota-top-off").dataset.active = String(!state.showTopQuota);
+
+        const palSelect = document.getElementById("select-palette");
+        palSelect.value = state.palette;
+        const palObj = PALETTES.find((p) => p.id === state.palette) || PALETTES[0];
+        document.getElementById("toolbar-palette-dot").style.background = (state.theme === "dark" ? palObj.dark : palObj.light)[0];
+
+        const activeKey = currentScenarioKey();
+        document.querySelectorAll("#scenario-buttons .scenario-btn").forEach((btn) => {
+          btn.dataset.active = String(btn.dataset.scenario === activeKey);
+        });
+
+        const singleStage = document.getElementById("single-stage");
+        const storyStage = document.getElementById("storyboard-stage");
+        if (state.presentation === "storyboard") {
+          singleStage.hidden = true;
+          storyStage.hidden = false;
+          renderStoryboard();
+        } else {
+          singleStage.hidden = false;
+          storyStage.hidden = true;
+        }
+      }
+
+      function renderStoryboard() {
+        const frames = [
+          {
+            title: "① 全局中心 · 默认主屏",
+            sub: "全局调度 + 任务状态 + 设置入口",
+            scenario: "global_home",
+            snap: { ...state, scope: "global", globalView: "home", drawerOpen: false, accountMenuOpen: false, topAccountMenuOpen: false, quotaPopoverOpen: false, inspectorOpen: false },
+          },
+          {
+            title: "② 左滑抽屉 · 项目树",
+            sub: "各项目下挂独立子视图",
+            scenario: "drawer",
+            snap: { ...state, scope: "global", globalView: "home", drawerOpen: true, accountMenuOpen: false, topAccountMenuOpen: false, quotaPopoverOpen: false, inspectorOpen: false },
+          },
+          {
+            title: "③ 项目视图 · 总控对话",
+            sub: "无底栏洁净对话画布",
+            scenario: "chat",
+            snap: { ...state, scope: "project", activeProjectId: "gamestudio", projectView: "chat", drawerOpen: false, accountMenuOpen: false, topAccountMenuOpen: false, quotaPopoverOpen: false, inspectorOpen: false },
+          },
+          {
+            title: "④ 5 分类设置中心",
+            sub: "统一设置与 6 套调色板",
+            scenario: "settings",
+            snap: { ...state, scope: "settings", settingsCategory: "general", drawerOpen: false, accountMenuOpen: false, topAccountMenuOpen: false, quotaPopoverOpen: false, inspectorOpen: false },
+          },
+        ];
+
+        const grid = document.getElementById("storyboard-grid");
+        grid.innerHTML = frames
+          .map(
+            (f) => `<div class="story-slot">
+              <div class="story-caption">
+                <span>${escapeHtml(f.title)}</span>
+                <span class="story-sub">${escapeHtml(f.sub)}</span>
+              </div>
+              <div class="story-frame-wrap" data-story-scenario="${f.scenario}" title="点击切入单机交互预览">
+                <div class="story-scale">${renderPhoneAppHTML(f.snap, false)}</div>
+              </div>
+            </div>`,
+          )
+          .join("");
+      }
+
+      function render() {
+        renderToolbarAndStage();
+        const mount = document.getElementById("phone-app-mount");
+        mount.innerHTML = renderPhoneAppHTML(state, true);
+        bindPhoneInputs();
+      }
+
+      function bindPhoneInputs() {
+        const composer = document.getElementById("mobile-composer-input");
+        if (composer) {
+          composer.addEventListener("input", (e) => {
+            state.composerDraft = e.target.value;
+          });
+          composer.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              sendComposerMessage();
+            }
+          });
+        }
+        const wikiSearch = document.getElementById("mobile-wiki-search");
+        if (wikiSearch) {
+          wikiSearch.addEventListener("input", (e) => {
+            state.wikiQuery = e.target.value;
+            render();
+            const el = document.getElementById("mobile-wiki-search");
+            if (el) {
+              el.focus();
+              el.setSelectionRange(el.value.length, el.value.length);
+            }
+          });
+        }
+      }
+
+      function sendComposerMessage() {
+        const text = state.composerDraft.trim();
+        if (!text) return;
+        const isGlobal = state.scope === "global";
+        const key = isGlobal ? "global" : state.activeProjectId;
+        state.sentMessages[key] = state.sentMessages[key] || [];
+        state.sentMessages[key].push({ role: "user", text });
+        state.sentMessages[key].push({
+          role: "assistant",
+          paragraphs: [
+            isGlobal
+              ? `已收到全局指令：「${text}」。全局调度器正在分析并关联目标项目，可在左上角滑出抽屉随时切入项目细节。`
+              : `已收到指令：「${text}」。当前为移动端布局设计稿交互预览，你可以在左上角滑出抽屉返回全局中心或切换项目。`,
+          ],
+        });
+        state.composerDraft = "";
+        if (isGlobal && state.globalView === "home") {
+          state.globalView = "global_chat";
+        }
+        render();
+        const scroll = document.querySelector('[data-testid="mobile-chat-scroll"]');
+        if (scroll) scroll.scrollTop = scroll.scrollHeight;
+      }
+
+      document.getElementById("phone-app-mount").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-action]");
+        if (!btn) return;
+        const action = btn.dataset.action;
+
+        switch (action) {
+          case "open-drawer":
+            state.quotaPopoverOpen = false;
+            state.topAccountMenuOpen = false;
+            state.inspectorOpen = false;
+            state.drawerOpen = true;
+            render();
+            break;
+          case "close-drawer":
+            state.drawerOpen = false;
+            state.accountMenuOpen = false;
+            render();
+            break;
+          case "toggle-project-expand": {
+            const pid = btn.dataset.project;
+            state.expandedProjects[pid] = !state.expandedProjects[pid];
+            render();
+            break;
+          }
+          case "select-project-subview": {
+            const pid = btn.dataset.project;
+            const view = btn.dataset.view || "chat";
+            state.scope = "project";
+            state.activeProjectId = pid;
+            state.projectView = view;
+            state.expandedProjects[pid] = true;
+            if (view === "reports") {
+              state.unreadReportsByProject[pid] = false;
+            }
+            state.drawerOpen = false;
+            state.accountMenuOpen = false;
+            state.topAccountMenuOpen = false;
+            state.quotaPopoverOpen = false;
+            render();
+            break;
+          }
+          case "jump-project-view": {
+            state.scope = "project";
+            state.projectView = btn.dataset.view || "board";
+            render();
+            break;
+          }
+          case "select-global-view": {
+            state.scope = "global";
+            state.globalView = btn.dataset.view || "home";
+            state.drawerOpen = false;
+            state.accountMenuOpen = false;
+            state.topAccountMenuOpen = false;
+            state.quotaPopoverOpen = false;
+            render();
+            break;
+          }
+          case "toggle-account-menu":
+            state.quotaPopoverOpen = false;
+            state.accountMenuOpen = !state.accountMenuOpen;
+            render();
+            break;
+          case "close-account-menu":
+            state.accountMenuOpen = false;
+            render();
+            break;
+          case "toggle-top-account":
+            state.quotaPopoverOpen = false;
+            state.topAccountMenuOpen = !state.topAccountMenuOpen;
+            render();
+            break;
+          case "close-top-account":
+            state.topAccountMenuOpen = false;
+            render();
+            break;
+          case "open-settings":
+            state.scope = "settings";
+            state.settingsCategory = btn.dataset.cat || "general";
+            state.drawerOpen = false;
+            state.accountMenuOpen = false;
+            state.topAccountMenuOpen = false;
+            state.quotaPopoverOpen = false;
+            render();
+            break;
+          case "settings-cat":
+            state.settingsCategory = btn.dataset.cat || "general";
+            render();
+            break;
+          case "toggle-theme":
+            state.theme = state.theme === "dark" ? "light" : "dark";
+            render();
+            break;
+          case "set-palette":
+            state.palette = btn.dataset.palette || "neutral";
+            render();
+            break;
+          case "toggle-haptic":
+            state.hapticEnabled = !state.hapticEnabled;
+            render();
+            break;
+          case "toggle-autoreview":
+            state.autoReviewEnabled = !state.autoReviewEnabled;
+            render();
+            break;
+          case "open-quota-from-topbar":
+            if (state.quotaPopoverOpen && state.quotaAnchor === "topbar") {
+              state.quotaPopoverOpen = false;
+            } else {
+              state.accountMenuOpen = false;
+              state.topAccountMenuOpen = false;
+              state.inspectorOpen = false;
+              state.quotaAnchor = "topbar";
+              state.quotaPopoverOpen = true;
+            }
+            render();
+            break;
+          case "open-quota-from-drawer":
+            if (state.quotaPopoverOpen && state.quotaAnchor === "drawer") {
+              state.quotaPopoverOpen = false;
+            } else {
+              state.accountMenuOpen = false;
+              state.quotaAnchor = "drawer";
+              state.quotaPopoverOpen = true;
+            }
+            render();
+            break;
+          case "close-quota":
+            state.quotaPopoverOpen = false;
+            render();
+            break;
+          case "open-inspector":
+            state.drawerOpen = false;
+            state.quotaPopoverOpen = false;
+            state.topAccountMenuOpen = false;
+            state.inspectorOpen = true;
+            render();
+            break;
+          case "close-inspector":
+            state.inspectorOpen = false;
+            render();
+            break;
+          case "kanban-filter":
+            state.kanbanFilter = btn.dataset.filter || "all";
+            render();
+            break;
+          case "wiki-filter":
+            state.wikiFilter = btn.dataset.cat || "全部";
+            render();
+            break;
+          case "resolve-triage":
+            state.triageResolved[btn.dataset.triageId] = btn.dataset.choice;
+            showToast("已记录拍板决定");
+            break;
+          case "refresh-all":
+            state.accountMenuOpen = false;
+            state.topAccountMenuOpen = false;
+            showToast("工作台状态已同步");
+            break;
+          case "send-chat":
+            sendComposerMessage();
+            break;
+          case "toast":
+            state.accountMenuOpen = false;
+            state.topAccountMenuOpen = false;
+            showToast(btn.dataset.msg || "已完成");
+            break;
+        }
+      });
+
+      /* Touch Swipe Gestures for Left Drawer */
+      let touchStartX = null;
+      let touchStartY = null;
+      const bezel = document.getElementById("phone-bezel");
+      bezel.addEventListener("touchstart", (e) => {
+        const t = e.touches[0];
+        if (!t) return;
+        const rect = bezel.getBoundingClientRect();
+        touchStartX = t.clientX - rect.left;
+        touchStartY = t.clientY - rect.top;
+      }, { passive: true });
+
+      bezel.addEventListener("touchend", (e) => {
+        if (touchStartX === null || touchStartY === null) return;
+        const t = e.changedTouches[0];
+        if (!t) return;
+        const rect = bezel.getBoundingClientRect();
+        const endX = t.clientX - rect.left;
+        const endY = t.clientY - rect.top;
+        const dx = endX - touchStartX;
+        const dy = Math.abs(endY - touchStartY);
+        if (dy < 48) {
+          if (!state.drawerOpen && touchStartX <= 36 && dx > 52) {
+            state.drawerOpen = true;
+            state.quotaPopoverOpen = false;
+            state.topAccountMenuOpen = false;
+            render();
+          } else if (state.drawerOpen && dx < -52) {
+            state.drawerOpen = false;
+            state.accountMenuOpen = false;
+            render();
+          }
+        }
+        touchStartX = null;
+        touchStartY = null;
+      }, { passive: true });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.key !== "Escape") return;
+        if (state.quotaPopoverOpen) {
+          state.quotaPopoverOpen = false;
+          render();
+        } else if (state.topAccountMenuOpen) {
+          state.topAccountMenuOpen = false;
+          render();
+        } else if (state.accountMenuOpen) {
+          state.accountMenuOpen = false;
+          render();
+        } else if (state.drawerOpen) {
+          state.drawerOpen = false;
+          render();
+        } else if (state.inspectorOpen) {
+          state.inspectorOpen = false;
+          render();
+        }
+      });
+
+      document.getElementById("btn-mode-single").addEventListener("click", () => {
+        state.presentation = "single";
+        render();
+      });
+      document.getElementById("btn-mode-storyboard").addEventListener("click", () => {
+        state.presentation = "storyboard";
+        render();
+      });
+      document.getElementById("btn-theme-dark").addEventListener("click", () => {
+        state.theme = "dark";
+        render();
+      });
+      document.getElementById("btn-theme-light").addEventListener("click", () => {
+        state.theme = "light";
+        render();
+      });
+      document.getElementById("select-palette").addEventListener("change", (e) => {
+        state.palette = e.target.value;
+        render();
+      });
+      document.getElementById("btn-quota-top-on").addEventListener("click", () => {
+        state.showTopQuota = true;
+        render();
+      });
+      document.getElementById("btn-quota-top-off").addEventListener("click", () => {
+        state.showTopQuota = false;
+        if (state.quotaPopoverOpen && state.quotaAnchor === "topbar") {
+          state.quotaPopoverOpen = false;
+        }
+        render();
+      });
+      document.getElementById("scenario-buttons").addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-scenario]");
+        if (!btn) return;
+        applyScenario(btn.dataset.scenario, true);
+      });
+      document.getElementById("storyboard-grid").addEventListener("click", (e) => {
+        const card = e.target.closest("[data-story-scenario]");
+        if (!card) return;
+        state.presentation = "single";
+        applyScenario(card.dataset.storyScenario, true);
+      });
+
+      applyQueryParams();
+      render();
+    })();
+  </script>
+</body>
+</html>

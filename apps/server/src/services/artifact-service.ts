@@ -608,4 +608,14 @@ export class ArtifactService {
       .all(taskId) as ArtifactRow[];
     return rows.map(mapArtifactRow);
   }
+
+  listArtifactsByProject(projectId: string, limit = 60): ArtifactRecord[] {
+    const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
+    const rows = this.db
+      .prepare(
+        "SELECT * FROM artifacts WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
+      )
+      .all(projectId, safeLimit) as ArtifactRow[];
+    return rows.map(mapArtifactRow);
+  }
 }

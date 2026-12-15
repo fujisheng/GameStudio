@@ -4,35 +4,228 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import type {
-  Member,
-  Project,
-  RoleProfile,
-  Runner,
-  ServerToWebEvent,
-  Skill,
-  Task,
-  TaskDependency,
-  TranscriptEventKind,
-  User,
+import {
+  USER_PERMISSION_PRESETS,
+  type CapabilityRunResult,
+  type Discussion,
+  type Member,
+  type Project,
+  type RoleProfile,
+  type Runner,
+  type ServerToWebEvent,
+  type Skill,
+  type StudioPluginRecord,
+  type Task,
+  type TaskDependency,
+  type TranscriptEventKind,
+  type User,
+  type UserPermission,
+  type WorkerLiveActivityProtocol,
+  type WorkerSessionSummary,
+  type WorkerStreamEntry,
+  type WorkflowRun,
+  type WorkflowTemplate,
 } from "@gamestudio/protocol";
 import {
   api,
+  ApiError,
+  subscribeUnauthorizedApi,
   type BlockerInboxItem,
+  type DispatchMessage,
+  type DispatchOverview,
   type GateInboxItem,
   type GlobalChatItem,
+  type LanDiscoveryStatusResponse,
+  type LanPairingRequestPublic,
   type LockSnapshot,
+  type ProjectDispatchThread,
   type RunnerTokenInfo,
+  type RuntimeStatus,
+  type StudioSettings,
+  type SubscriptionUsageSummary,
 } from "./api";
+import {
+  DEFAULT_STUDIO_PALETTE,
+  getStudioPalette,
+  type StudioPaletteId,
+} from "./palettes";
+import {
+  applyStudioThemeAttributes,
+  DEFAULT_STUDIO_THEME,
+  readInitialStudioPalette,
+  readInitialStudioTheme,
+  STUDIO_THEME_VERSION,
+  STUDIO_THEME_VERSION_KEY,
+} from "./theme-tokens";
+import {
+  applyStudioTypographyAttributes,
+  DEFAULT_STUDIO_TYPOGRAPHY,
+  normalizeStudioTypography,
+  persistStudioTypography,
+  readInitialStudioTypography,
+  type StudioTypographySettings,
+} from "./typography";
+import {
+  subscribePrefersReducedMotion,
+  syncReducedMotionAttribute,
+} from "./motion";
+import {
+  bootstrapDesktopRuntime,
+  ensureDesktopLocalServer,
+  getAppSessionToken,
+  getRelayAccessToken,
+  isCapacitorRuntime,
+  isLocalLoopbackServerUrl,
+  isTauriRuntime,
+  sendNativeNotification,
+  setAppSessionToken,
+  subscribeAppLifecycle,
+  subscribeDesktopServerRecovered,
+  syncDocumentThemeMeta,
+  syncNativeBadge,
+  syncWindowAppearance,
+} from "./runtime";
+import {
+  clearWorkspaceSnapshots,
+  patchCachedProjectDispatchDecision,
+  readPersistedSelectedProjectId,
+  readWorkspaceSnapshot,
+  writePersistedSelectedProjectId,
+  writeWorkspaceSnapshot,
+} from "./workspace-snapshot";
+import {
+  activateRelayChannel,
+  getActiveConnectionChannel,
+  getSavedLanProfile,
+  getSavedRelayBackup,
+  resolvePreferredConnection,
+  type ConnectionChannel,
+  type ConnectionResolution,
+} from "./lan-discovery";
+import {
+  executionDrawerReducer,
+  INITIAL_EXECUTION_DRAWER_STATE,
+  type ExecutionDrawerScope,
+  type ExecutionDrawerTab,
+} from "./execution-drawer-state";
+import {
+  formatNavigationLocationLabel,
+  isSameNavigationLocation,
+  pushNavigationHistory,
+  type NavigationLocation,
+} from "./navigation-history";
+import {
+  buildProjectSubviewSignals,
+  getSidebarSeenStorageKey,
+  isProjectSubviewUnread as checkProjectSubviewUnread,
+  markProjectSubviewSeen as computeMarkedProjectSubviewSeen,
+  readSidebarSeenState,
+  reconcileSidebarSeenState,
+  writeSidebarSeenState,
+  type ActiveProjectSubviewTarget,
+  type ProjectSubviewSignalsMap,
+  type SidebarSeenState,
+  type SubviewChannelSignals,
+} from "./sidebar-unread";
 import { StudioWsClient, type WsConnectionStatus } from "./ws";
+import { createDefaultBuiltinPluginRecords } from "./plugins";
+import {
+  buildGlobalOutcomeFingerprint,
+  buildProjectOutcomeFingerprint,
+  createEmptyCompletionSeenState,
+  getCompletionSeenStorageKey,
+  GLOBAL_OUTCOME_KEY,
+  isCompletedJobUnread as checkCompletedJobUnread,
+  isProjectOutcomeUnread as checkProjectOutcomeUnread,
+  markCompletedJobSeen as computeMarkedCompletedJobSeen,
+  markProjectOutcomeSeen as computeMarkedProjectOutcomeSeen,
+  readCompletionSeenState,
+  reconcileCompletedJobsSeenState,
+  reconcileCompletionSeenState,
+  writeCompletionSeenState,
+  type ActiveCompletionViewTarget,
+  type CompletedJobRef,
+  type CompletionSeenState,
+  type ProjectOutcomeSignalsMap,
+} from "./status-signals";
+import {
+  clampLeftSidebarWidth,
+  clampRightPanelWidth,
+  DEFAULT_LEFT_SIDEBAR_WIDTH,
+  DEFAULT_RIGHT_PANEL_WIDTH,
+  LEFT_SIDEBAR_WIDTH_STORAGE_KEY,
+  MAX_LEFT_SIDEBAR_WIDTH,
+  MAX_RIGHT_PANEL_WIDTH,
+  MIN_LEFT_SIDEBAR_WIDTH,
+  MIN_MAIN_CANVAS_WIDTH,
+  MIN_RIGHT_PANEL_WIDTH,
+  readPersistedLeftSidebarWidth,
+  readPersistedRightPanelWidth,
+  resolveEffectivePanelWidths,
+  RIGHT_PANEL_WIDTH_STORAGE_KEY,
+} from "./panel-layout";
+import {
+  isMobileLandingContext,
+  MOBILE_HOME_MIGRATION_KEY,
+  resolveInitialStudioTab,
+} from "./mobile-navigation";
 
-export type StudioTab = "inbox" | "board" | "chats" | "nodes";
+export {
+  clampLeftSidebarWidth,
+  clampRightPanelWidth,
+  DEFAULT_LEFT_SIDEBAR_WIDTH,
+  DEFAULT_RIGHT_PANEL_WIDTH,
+  LEFT_SIDEBAR_WIDTH_STORAGE_KEY,
+  MAX_LEFT_SIDEBAR_WIDTH,
+  MAX_RIGHT_PANEL_WIDTH,
+  MIN_LEFT_SIDEBAR_WIDTH,
+  MIN_MAIN_CANVAS_WIDTH,
+  MIN_RIGHT_PANEL_WIDTH,
+  resolveEffectivePanelWidths,
+  RIGHT_PANEL_WIDTH_STORAGE_KEY,
+};
+
+export type StudioTab =
+  | "chat"
+  | "global_home"
+  | "global_board"
+  | "global_chat"
+  | "triage"
+  | "settings"
+  | "dashboard"
+  | "studio"
+  | "discussions"
+  | "inbox"
+  | "board"
+  | "chats"
+  | "capabilities"
+  | "workflows"
+  | "users"
+  | "nodes";
+export type { ExecutionDrawerTab };
+export type ProjectViewMode =
+  | "chat"
+  | "board"
+  | "reports"
+  | "knowledge"
+  | "skills"
+  | "preview";
+export type StudioTheme = "light" | "dark";
+export type SendShortcutMode = "enter" | "mod_enter";
 export type GovernanceSection = "runners" | "projects" | "skills" | "roles";
+export type SettingsSection =
+  | "general"
+  | "dispatch"
+  | "efficiency"
+  | "network"
+  | "account";
 export type AuthStatus = "loading" | "unauthenticated" | "authenticated";
+export type SyncStatus = "idle" | "syncing" | "error";
 
 export interface TranscriptDeltaEntry {
   runId: string;
@@ -46,16 +239,125 @@ export interface TranscriptDeltaEntry {
   ts: number;
 }
 
+export interface DiscussionDeltaEntry {
+  discussionId: string;
+  runId: string;
+  seq: number;
+  eventKind: TranscriptEventKind;
+  text?: string;
+  toolName?: string;
+  toolCallId?: string;
+  payload?: Record<string, unknown>;
+  ts: number;
+}
+
+export interface LaunchWorkflowModalState {
+  open: boolean;
+  projectId?: string;
+  templateId?: string;
+  title?: string;
+  goalMd?: string;
+  sourceDiscussionId?: string | null;
+}
+
 export interface ProjectDagState {
   tasks: Task[];
   dependencies: TaskDependency[];
 }
 
+function checkUserPermission(
+  user: User | null,
+  permission: UserPermission,
+  projectId?: string,
+): boolean {
+  if (!user || !user.isActive) {
+    return false;
+  }
+  if (user.role === "admin") {
+    return true;
+  }
+
+  const fallbackPerms: UserPermission[] =
+    user.role === "producer"
+      ? [...USER_PERMISSION_PRESETS.producer.permissions]
+      : [...USER_PERMISSION_PRESETS.collaborator.permissions];
+  const basePerms = user.permissions ?? fallbackPerms;
+
+  if (projectId && projectId !== "all") {
+    const allProjects = user.allProjects ?? user.role === "producer";
+    const entry = (user.projectAccess ?? []).find((a) => a.projectId === projectId);
+    if (!allProjects && !entry) {
+      return false;
+    }
+    if (entry?.permissionsOverride && entry.permissionsOverride.length > 0) {
+      return entry.permissionsOverride.includes(permission);
+    }
+  }
+
+  return basePerms.includes(permission);
+}
+
+export { createDefaultBuiltinPluginRecords };
+
+export interface LiveWorkerActivitySnapshot {
+  projectId: string;
+  ticketId: string;
+  activity: WorkerLiveActivityProtocol;
+  latestSnippet: string | null;
+  updatedAt: number;
+}
+
+function summarizeStreamEntrySnippet(entry: WorkerStreamEntry): string | null {
+  if (entry.kind === "tool_call") {
+    const target = entry.toolInputSummary?.trim() || "";
+    const title = entry.toolTitle?.trim() || "";
+    const desc = [title, target].filter(Boolean).join(" ").trim();
+    return desc ? desc.slice(0, 80) : null;
+  }
+  if (entry.kind === "assistant_message" || entry.kind === "progress_report") {
+    const clean = entry.body.replace(/\s+/g, " ").trim();
+    return clean ? clean.slice(0, 80) : null;
+  }
+  if (entry.kind === "thinking") {
+    const clean = entry.body.replace(/\s+/g, " ").trim();
+    return clean ? clean.slice(0, 64) : null;
+  }
+  return null;
+}
+
 interface StudioContextValue {
   authStatus: AuthStatus;
   user: User | null;
+  setUser: (user: User | null) => void;
+  can: (permission: UserPermission, projectId?: string) => boolean;
   producerMemberId: string | null;
   wsStatus: WsConnectionStatus;
+  theme: StudioTheme;
+  toggleTheme: () => void;
+  palette: StudioPaletteId;
+  setPalette: (palette: StudioPaletteId) => void;
+  resetPalette: () => void;
+  typography: StudioTypographySettings;
+  setTypography: (patch: Partial<StudioTypographySettings>) => void;
+  resetTypography: () => void;
+  proMode: boolean;
+  setProMode: (value: boolean) => void;
+  notificationsEnabled: boolean;
+  setNotificationsEnabled: (value: boolean) => void;
+  sendShortcut: SendShortcutMode;
+  setSendShortcut: (mode: SendShortcutMode) => void;
+  rightPanelWidth: number;
+  setRightPanelWidth: (width: number) => void;
+  resetRightPanelWidth: () => void;
+  leftSidebarWidth: number;
+  setLeftSidebarWidth: (width: number) => void;
+  resetLeftSidebarWidth: () => void;
+  leftSidebarCollapsed: boolean;
+  setLeftSidebarCollapsed: (next: boolean | ((prev: boolean) => boolean)) => void;
+  effectiveLeftSidebarWidth: number;
+  effectiveRightPanelWidth: number;
+  leftSidebarMaxAllowed: number;
+  rightPanelMaxAllowed: number;
   activeTab: StudioTab;
   setActiveTab: (tab: StudioTab) => void;
   governanceSection: GovernanceSection;
@@ -73,6 +375,23 @@ interface StudioContextValue {
   skills: Skill[];
   roles: RoleProfile[];
   members: Member[];
+  users: User[];
+  workflowTemplates: WorkflowTemplate[];
+  workflowRuns: WorkflowRun[];
+  discussions: Discussion[];
+  discussionDeltasById: Record<string, DiscussionDeltaEntry[]>;
+  discussionVersionById: Record<string, number>;
+  selectedDiscussionId: string | null;
+  setSelectedDiscussionId: (id: string | null) => void;
+  createProjectModalOpen: boolean;
+  setCreateProjectModalOpen: (open: boolean) => void;
+  createProjectModalTab: "idea" | "import";
+  setCreateProjectModalTab: (tab: "idea" | "import") => void;
+  openCreateProjectModal: (initialTab?: "idea" | "import") => void;
+  accountModalOpen: boolean;
+  setAccountModalOpen: (open: boolean) => void;
+  launchWorkflowModalState: LaunchWorkflowModalState;
+  setLaunchWorkflowModalState: (state: LaunchWorkflowModalState) => void;
   transcriptDeltasByRun: Record<string, TranscriptDeltaEntry[]>;
   selectedChatTaskId: string | null;
   setSelectedChatTaskId: (taskId: string | null) => void;
@@ -82,35 +401,792 @@ interface StudioContextValue {
   taskVersionById: Record<string, number>;
   settledRunIds: Record<string, boolean>;
   loadingData: boolean;
+  syncStatus: SyncStatus;
+  syncError: string | null;
+  lastSyncedAt: number | null;
+  retrySyncNow: () => Promise<void>;
   login: (password: string, username?: string) => Promise<void>;
+  loginWithSessionToken: (params: {
+    sessionToken: string;
+    user: User;
+    producerMemberId: string;
+  }) => Promise<void>;
   logout: () => Promise<void>;
+  authNotice: string | null;
+  clearAuthNotice: () => void;
+  connectionChannel: ConnectionChannel;
+  connectionSwitching: boolean;
+  switchConnectionChannel: (
+    mode: "auto" | "lan" | "relay",
+  ) => Promise<ConnectionResolution>;
+  lanDiscoveryStatus: LanDiscoveryStatusResponse | null;
+  pendingLanPairings: LanPairingRequestPublic[];
+  refreshLanDiscoveryStatus: () => Promise<void>;
+  approveLanPairing: (requestId: string) => Promise<void>;
+  rejectLanPairing: (requestId: string) => Promise<void>;
+  revokePairedDevice: (deviceRecordId: string) => Promise<void>;
   refreshAll: () => Promise<void>;
   refreshInbox: () => Promise<void>;
   refreshProjectDag: (projectId: string) => Promise<void>;
   refreshChats: () => Promise<void>;
   refreshNodesAndLocks: () => Promise<void>;
   refreshCatalog: () => Promise<void>;
+  refreshWorkflows: () => Promise<void>;
+  refreshDiscussions: () => Promise<void>;
+  refreshUsers: () => Promise<void>;
   openTaskChat: (taskId: string) => void;
   openTaskInspector: (taskId: string) => void;
+  openDiscussion: (discussionId: string) => void;
+  openGameStudio: (projectId: string, discussionId?: string) => void;
+  runtimeStatus: RuntimeStatus | null;
+  studioSettings: StudioSettings | null;
+  setStudioSettingsSnapshot: (settings: StudioSettings) => void;
+  studioPlugins: StudioPluginRecord[];
+  refreshStudioPlugins: () => Promise<void>;
+  setStudioPluginsSnapshot: (plugins: StudioPluginRecord[]) => void;
+  subscriptionUsage: SubscriptionUsageSummary | null;
+  subscriptionUsageLoading: boolean;
+  subscriptionUsageError: string | null;
+  refreshSubscriptionUsage: (forceRefresh?: boolean) => Promise<void>;
+  setSubscriptionUsageSnapshot: (usage: SubscriptionUsageSummary) => void;
+  settingsSection: SettingsSection;
+  setSettingsSection: (section: SettingsSection) => void;
+  settingsAnchorId: string | null;
+  clearSettingsAnchorId: () => void;
+  openSettings: (section?: SettingsSection, anchorId?: string | null) => void;
+  navigationBackTarget: NavigationLocation | null;
+  goBackNavigation: () => void;
+  clearNavigationBackTarget: () => void;
+  dispatchOverview: DispatchOverview;
+  dispatchVersionByProject: Record<string, number>;
+  globalBoardVersion: number;
+  globalDispatchVersion: number;
+  bumpGlobalDispatchVersion: () => void;
+  pendingGlobalMentionProjectIds: string[];
+  setPendingGlobalMentionProjectIds: (ids: string[]) => void;
+  openGlobalChatWithProjects: (projectIds: string[]) => void;
+  executionDrawerOpen: boolean;
+  executionDrawerTab: ExecutionDrawerTab;
+  selectedExecutionJobId: string | null;
+  selectedExecutionCapsuleId: string | null;
+  selectedExecutionProjectId: string | null;
+  executionDrawerScope: ExecutionDrawerScope;
+  selectedExecutionDiffFilePath: string | null;
+  openExecutionDrawer: (
+    tab?: ExecutionDrawerTab,
+    jobId?: string | null,
+    capsuleMessageId?: string | null,
+    projectId?: string | null,
+    scope?: ExecutionDrawerScope,
+  ) => void;
+  openReportFileDiff: (
+    taskId: string,
+    filePath: string,
+    projectId?: string | null,
+  ) => void;
+  clearReportFileDiff: () => void;
+  toggleExecutionDrawer: (
+    tab?: ExecutionDrawerTab,
+    defaultScope?: ExecutionDrawerScope,
+  ) => void;
+  closeExecutionDrawer: () => void;
+  activeCapabilityRun: CapabilityRunResult | null;
+  setActiveCapabilityRun: (run: CapabilityRunResult | null) => void;
+  projectViewMode: ProjectViewMode;
+  setProjectViewMode: (mode: ProjectViewMode) => void;
+  selectedKnowledgePath: string | null;
+  setSelectedKnowledgePath: (path: string | null) => void;
+  openKnowledgeDoc: (filePath: string) => void;
+  selectedTaskReportId: string | null;
+  setSelectedTaskReportId: (taskId: string | null) => void;
+  openTaskReport: (taskId: string | null, projectId?: string) => void;
+  openProjectView: (projectId: string, mode: ProjectViewMode) => void;
+  knowledgeCountByProject: Record<string, number>;
+  setProjectKnowledgeCount: (projectId: string, count: number) => void;
+  reportProjectSubviewSignals: (
+    projectId: string,
+    signals: Partial<Record<ProjectViewMode, SubviewChannelSignals>>,
+  ) => void;
+  isProjectSubviewUnread: (projectId: string, viewMode: ProjectViewMode) => boolean;
+  markProjectSubviewSeen: (projectId: string, viewMode: ProjectViewMode) => void;
+  isProjectOutcomeUnread: (projectId: string) => boolean;
+  isGlobalOutcomeUnread: boolean;
+  markProjectOutcomeSeen: (projectId: string) => void;
+  markGlobalOutcomeSeen: () => void;
+  reportCompletedJobsSnapshot: (
+    projectId: string,
+    jobs: ReadonlyArray<CompletedJobRef>,
+    viewedJobId?: string | null,
+  ) => void;
+  isCompletedJobUnread: (projectId: string, job: CompletedJobRef) => boolean;
+  markCompletedJobSeen: (projectId: string, job: CompletedJobRef) => void;
+  bumpProjectDispatchVersion: (projectId: string) => void;
+  markDecisionResolved: (
+    projectId: string,
+    messageId: string,
+    updatedMessage?: DispatchMessage | null,
+    updatedThread?: ProjectDispatchThread | null,
+  ) => void;
+  refreshRuntimeAndDispatch: () => Promise<void>;
+  openProjectChat: (projectId: string) => void;
   clearTranscriptDeltas: (runId: string, upToSeq?: number) => void;
+  clearDiscussionDeltas: (discussionId: string) => void;
+  liveWorkerActivityByTicketId: Record<string, LiveWorkerActivitySnapshot>;
+  focusedWorkerSessionJobId: string | null;
+  workerSessionReturnView: ProjectViewMode | null;
+  activeWorkerSessionHeader: ActiveWorkerSessionHeaderContext | null;
+  setActiveWorkerSessionHeader: (
+    next: ActiveWorkerSessionHeaderContext | null,
+  ) => void;
+  openWorkerLiveSession: (
+    jobId: string,
+    options?: { projectId?: string; returnView?: ProjectViewMode },
+  ) => void;
+  closeWorkerLiveSession: () => void;
+  subscribeWorkerStream: (
+    ticketId: string,
+    listener: (ev: {
+      projectId: string;
+      ticketId: string;
+      assignmentId?: string | null;
+      entry: WorkerStreamEntry;
+      liveActivity?: WorkerLiveActivityProtocol | null;
+      ts: number;
+    }) => void,
+  ) => () => void;
+}
+
+export interface ActiveWorkerSessionHeaderActions {
+  onSelectAssignment: (assignmentId: string | null) => void;
+  onStop?: () => Promise<void> | void;
+  onRetry?: () => Promise<void> | void;
+  onDockRight: () => void;
+}
+
+export interface ActiveWorkerSessionHeaderContext {
+  projectId: string;
+  projectName?: string | null;
+  jobId: string;
+  taskTitle: string;
+  roleLabel: string;
+  status: string;
+  canStop: boolean;
+  canRetry: boolean;
+  busyAction: boolean;
+  siblingJobs: Array<{
+    id: string;
+    roleLabel: string;
+    taskTitle: string;
+    status: string;
+  }>;
+  workers: WorkerSessionSummary[];
+  selectedAssignmentId: string | null;
+  actionsRef: { current: ActiveWorkerSessionHeaderActions };
 }
 
 const StudioContext = createContext<StudioContextValue | null>(null);
 
 export function StudioProvider({ children }: { children: ReactNode }) {
-  const [authStatus, setAuthStatus] = useState<AuthStatus>("loading");
+  const [authStatus, setAuthStatusState] = useState<AuthStatus>("loading");
   const [user, setUser] = useState<User | null>(null);
   const [producerMemberId, setProducerMemberId] = useState<string | null>(null);
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>("disconnected");
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [connectionChannel, setConnectionChannel] = useState<ConnectionChannel>(
+    () => getActiveConnectionChannel(),
+  );
+  const [connectionSwitching, setConnectionSwitching] = useState(false);
+  const [lanDiscoveryStatus, setLanDiscoveryStatus] =
+    useState<LanDiscoveryStatusResponse | null>(null);
+  const prevLanPendingCountRef = useRef<number | null>(null);
+  const lastDesktopServerWakeAtRef = useRef<number>(0);
+  const unauthorizedProbeInFlightRef = useRef<Promise<void> | null>(null);
+  const workerStreamListenersRef = useRef<
+    Map<
+      string,
+      Set<
+        (ev: {
+          projectId: string;
+          ticketId: string;
+          assignmentId?: string | null;
+          entry: WorkerStreamEntry;
+          liveActivity?: WorkerLiveActivityProtocol | null;
+          ts: number;
+        }) => void
+      >
+    >
+  >(new Map());
+  const [theme, setTheme] = useState<StudioTheme>(() => {
+    try {
+      return readInitialStudioTheme(window.localStorage);
+    } catch {
+      return DEFAULT_STUDIO_THEME;
+    }
+  });
+  const [palette, setPaletteState] = useState<StudioPaletteId>(() => {
+    try {
+      return readInitialStudioPalette(window.localStorage);
+    } catch {
+      return DEFAULT_STUDIO_PALETTE;
+    }
+  });
+  const [typography, setTypographyState] = useState<StudioTypographySettings>(() => {
+    try {
+      return readInitialStudioTypography(window.localStorage);
+    } catch {
+      return { ...DEFAULT_STUDIO_TYPOGRAPHY };
+    }
+  });
+  const [proMode, setProModeState] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("gamestudio_pro_mode") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [notificationsEnabled, setNotificationsEnabledState] =
+    useState<boolean>(() => {
+      try {
+        const saved = window.localStorage.getItem(
+          "gamestudio_notifications_enabled",
+        );
+        return saved === null ? true : saved !== "0";
+      } catch {
+        return true;
+      }
+    });
+  const [sendShortcut, setSendShortcutState] = useState<SendShortcutMode>(
+    () => {
+      try {
+        const saved = window.localStorage.getItem("gamestudio_send_shortcut");
+        return saved === "mod_enter" ? "mod_enter" : "enter";
+      } catch {
+        return "enter";
+      }
+    },
+  );
+  const [rightPanelWidth, setRightPanelWidthState] = useState<number>(() =>
+    readPersistedRightPanelWidth(),
+  );
+  const [leftSidebarWidth, setLeftSidebarWidthState] = useState<number>(() =>
+    readPersistedLeftSidebarWidth(),
+  );
+  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1360,
+  );
 
-  const [activeTab, setActiveTab] = useState<StudioTab>("inbox");
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const syncWidth = () => {
+      setViewportWidth(window.innerWidth);
+    };
+    syncWidth();
+    window.addEventListener("resize", syncWidth);
+    return () => {
+      window.removeEventListener("resize", syncWidth);
+    };
+  }, []);
+
+  useEffect(() => {
+    return subscribePrefersReducedMotion(syncReducedMotionAttribute);
+  }, []);
+
+  useEffect(() => {
+    const bgHex = getStudioPalette(palette).swatches[theme].bg;
+    if (typeof document !== "undefined") {
+      applyStudioThemeAttributes(document.documentElement, theme, palette);
+      document.documentElement.dataset.desktop = isTauriRuntime()
+        ? "true"
+        : "false";
+      syncDocumentThemeMeta(theme, bgHex);
+    }
+    void syncWindowAppearance(theme, bgHex);
+    try {
+      window.localStorage.setItem("gamestudio_theme", theme);
+      window.localStorage.setItem("gamestudio_palette", palette);
+      window.localStorage.setItem(
+        STUDIO_THEME_VERSION_KEY,
+        STUDIO_THEME_VERSION,
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme, palette]);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      applyStudioTypographyAttributes(document.documentElement, typography);
+    }
+    try {
+      persistStudioTypography(window.localStorage, typography);
+    } catch {
+      // ignore storage errors
+    }
+  }, [typography]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === "light" ? "dark" : "light"));
+  }, []);
+
+  const setPalette = useCallback((next: StudioPaletteId) => {
+    setPaletteState(next);
+  }, []);
+
+  const resetPalette = useCallback(() => {
+    setPaletteState(DEFAULT_STUDIO_PALETTE);
+  }, []);
+
+  const setTypography = useCallback((patch: Partial<StudioTypographySettings>) => {
+    setTypographyState((prev) => normalizeStudioTypography({ ...prev, ...patch }));
+  }, []);
+
+  const resetTypography = useCallback(() => {
+    setTypographyState({ ...DEFAULT_STUDIO_TYPOGRAPHY });
+  }, []);
+
+  const setProMode = useCallback((value: boolean) => {
+    setProModeState(value);
+    try {
+      window.localStorage.setItem("gamestudio_pro_mode", value ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const setNotificationsEnabled = useCallback((value: boolean) => {
+    setNotificationsEnabledState(value);
+    try {
+      window.localStorage.setItem(
+        "gamestudio_notifications_enabled",
+        value ? "1" : "0",
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const setSendShortcut = useCallback((mode: SendShortcutMode) => {
+    setSendShortcutState(mode);
+    try {
+      window.localStorage.setItem("gamestudio_send_shortcut", mode);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const setRightPanelWidth = useCallback((width: number) => {
+    const clamped = clampRightPanelWidth(width);
+    setRightPanelWidthState(clamped);
+    try {
+      window.localStorage.setItem(
+        RIGHT_PANEL_WIDTH_STORAGE_KEY,
+        String(clamped),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const resetRightPanelWidth = useCallback(() => {
+    setRightPanelWidth(DEFAULT_RIGHT_PANEL_WIDTH);
+  }, [setRightPanelWidth]);
+
+  const setLeftSidebarWidth = useCallback((width: number) => {
+    const clamped = clampLeftSidebarWidth(width);
+    setLeftSidebarWidthState(clamped);
+    try {
+      window.localStorage.setItem(
+        LEFT_SIDEBAR_WIDTH_STORAGE_KEY,
+        String(clamped),
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const resetLeftSidebarWidth = useCallback(() => {
+    setLeftSidebarWidth(DEFAULT_LEFT_SIDEBAR_WIDTH);
+  }, [setLeftSidebarWidth]);
+
+  const [activeTab, setActiveTabRaw] = useState<StudioTab>(() => {
+    const isMobile = isMobileLandingContext();
+    try {
+      const saved = window.localStorage.getItem("gamestudio_active_tab");
+      const migrated =
+        window.localStorage.getItem(MOBILE_HOME_MIGRATION_KEY) === "1";
+      const resolved = resolveInitialStudioTab({
+        savedTab: saved,
+        isMobile,
+        mobileHomeMigrated: migrated,
+      });
+      if (isMobile && !migrated) {
+        window.localStorage.setItem(MOBILE_HOME_MIGRATION_KEY, "1");
+        window.localStorage.setItem("gamestudio_active_tab", resolved);
+      }
+      return resolved;
+    } catch {
+      return isMobile ? "global_home" : "chat";
+    }
+  });
+  const setActiveTabState = useCallback(
+    (next: StudioTab | ((prev: StudioTab) => StudioTab)) => {
+      setActiveTabRaw((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        if (
+          resolved === "global_home" ||
+          resolved === "chat" ||
+          resolved === "global_board" ||
+          resolved === "global_chat"
+        ) {
+          try {
+            window.localStorage.setItem("gamestudio_active_tab", resolved);
+          } catch {
+            // ignore storage errors
+          }
+        }
+        return resolved;
+      });
+    },
+    [],
+  );
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection>("general");
+  const [settingsAnchorId, setSettingsAnchorId] = useState<string | null>(null);
+  const clearSettingsAnchorId = useCallback(() => setSettingsAnchorId(null), []);
+  const [navigationHistory, setNavigationHistory] = useState<NavigationLocation[]>([]);
   const [governanceSection, setGovernanceSection] =
     useState<GovernanceSection>("runners");
-  const [selectedProjectId, setSelectedProjectId] = useState<"all" | string>(
-    "all",
+  const [focusedWorkerSessionJobId, setFocusedWorkerSessionJobId] = useState<
+    string | null
+  >(null);
+  const [workerSessionReturnView, setWorkerSessionReturnView] =
+    useState<ProjectViewMode | null>(null);
+  const [activeWorkerSessionHeader, setActiveWorkerSessionHeader] =
+    useState<ActiveWorkerSessionHeaderContext | null>(null);
+  const workerSessionReturnViewRef = useRef<ProjectViewMode | null>(null);
+  workerSessionReturnViewRef.current = workerSessionReturnView;
+  const clearWorkerSessionFocus = useCallback(() => {
+    setFocusedWorkerSessionJobId(null);
+    setWorkerSessionReturnView(null);
+    setActiveWorkerSessionHeader(null);
+  }, []);
+  const [selectedProjectId, setSelectedProjectIdState] = useState<
+    "all" | string
+  >(() => readPersistedSelectedProjectId());
+  const setSelectedProjectId = useCallback(
+    (
+      next:
+        | "all"
+        | string
+        | ((prev: "all" | string) => "all" | string),
+    ) => {
+      setSelectedProjectIdState((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        if (resolved !== prev) {
+          clearWorkerSessionFocus();
+        }
+        writePersistedSelectedProjectId(resolved);
+        return resolved;
+      });
+    },
+    [clearWorkerSessionFocus],
+  );
+  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
+  const [studioSettings, setStudioSettings] = useState<StudioSettings | null>(
+    null,
+  );
+  const [studioPlugins, setStudioPlugins] = useState<StudioPluginRecord[]>(() =>
+    createDefaultBuiltinPluginRecords(),
+  );
+  const studioSettingsJsonRef = useRef<string | null>(null);
+  const applyStudioSettingsIfChanged = useCallback((next: StudioSettings) => {
+    const serialized = JSON.stringify(next);
+    if (studioSettingsJsonRef.current === serialized) {
+      return;
+    }
+    studioSettingsJsonRef.current = serialized;
+    setStudioSettings(next);
+  }, []);
+  const [subscriptionUsage, setSubscriptionUsage] =
+    useState<SubscriptionUsageSummary | null>(null);
+  const [subscriptionUsageLoading, setSubscriptionUsageLoading] =
+    useState(false);
+  const [subscriptionUsageError, setSubscriptionUsageError] = useState<
+    string | null
+  >(null);
+  const [dispatchOverview, setDispatchOverview] = useState<DispatchOverview>({
+    projects: [],
+    pendingDecisions: [],
+  });
+  const [dispatchVersionByProject, setDispatchVersionByProject] = useState<
+    Record<string, number>
+  >({});
+  const [globalBoardVersion, setGlobalBoardVersion] = useState(0);
+  const [globalDispatchVersion, setGlobalDispatchVersion] = useState(0);
+  const [pendingGlobalMentionProjectIds, setPendingGlobalMentionProjectIds] =
+    useState<string[]>([]);
+  const [executionDrawer, dispatchExecutionDrawer] = useReducer(
+    executionDrawerReducer,
+    INITIAL_EXECUTION_DRAWER_STATE,
+  );
+  const executionDrawerOpen = executionDrawer.open;
+  const executionDrawerTab = executionDrawer.tab;
+  const selectedExecutionJobId = executionDrawer.selectedJobId;
+  const selectedExecutionCapsuleId = executionDrawer.selectedCapsuleId;
+  const selectedExecutionProjectId = executionDrawer.selectedProjectId ?? null;
+  const executionDrawerScope: ExecutionDrawerScope =
+    executionDrawer.scope ?? "project";
+  const selectedExecutionDiffFilePath =
+    executionDrawer.selectedDiffFilePath ?? null;
+  const [activeCapabilityRun, setActiveCapabilityRun] =
+    useState<CapabilityRunResult | null>(null);
+  const [selectedKnowledgePath, setSelectedKnowledgePath] = useState<
+    string | null
+  >(null);
+  const [selectedTaskReportId, setSelectedTaskReportId] = useState<
+    string | null
+  >(null);
+  const [knowledgeCountByProject, setKnowledgeCountByProject] = useState<
+    Record<string, number>
+  >({});
+  const [liveWorkerActivityByTicketId, setLiveWorkerActivityByTicketId] =
+    useState<Record<string, LiveWorkerActivitySnapshot>>({});
+
+  const [projectViewMode, setProjectViewModeState] = useState<ProjectViewMode>(
+    () => {
+      try {
+        const saved = window.localStorage.getItem("gamestudio_project_view");
+        return saved === "board" ||
+          saved === "reports" ||
+          saved === "knowledge" ||
+          saved === "skills" ||
+          saved === "preview"
+          ? saved
+          : "chat";
+      } catch {
+        return "chat";
+      }
+    },
+  );
+
+  const setProjectViewMode = useCallback(
+    (mode: ProjectViewMode) => {
+      clearWorkerSessionFocus();
+      setProjectViewModeState(mode);
+      try {
+        window.localStorage.setItem("gamestudio_project_view", mode);
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [clearWorkerSessionFocus],
+  );
+
+  const activeTabRef = useRef<StudioTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const projectViewModeRef = useRef<ProjectViewMode>(projectViewMode);
+  projectViewModeRef.current = projectViewMode;
+  const executionDrawerRef = useRef(executionDrawer);
+  executionDrawerRef.current = executionDrawer;
+
+  const recordNavigationBeforeJump = useCallback(
+    (
+      nextTarget: {
+        activeTab: StudioTab;
+        projectId?: "all" | string;
+        projectViewMode?: ProjectViewMode;
+      },
+      opts?: { preserveDrawerSnapshot?: boolean },
+    ) => {
+      const curTab = activeTabRef.current;
+      const curProjId = selectedProjectIdRef.current;
+      const curViewMode = projectViewModeRef.current;
+      const resolvedNextProj = nextTarget.projectId ?? curProjId;
+      const resolvedNextView = nextTarget.projectViewMode ?? curViewMode;
+      if (
+        isSameNavigationLocation(
+          { activeTab: curTab, projectId: curProjId, projectViewMode: curViewMode },
+          {
+            activeTab: nextTarget.activeTab,
+            projectId: resolvedNextProj,
+            projectViewMode: resolvedNextView,
+          },
+        )
+      ) {
+        return;
+      }
+      const curProject =
+        curProjId !== "all"
+          ? projectsRef.current.find((p) => p.id === curProjId) ??
+            projectsRef.current[0] ??
+            null
+          : projectsRef.current[0] ?? null;
+      const drawer = executionDrawerRef.current;
+      const entry: NavigationLocation = {
+        activeTab: curTab,
+        projectId: curProject?.id ?? curProjId,
+        projectViewMode: curViewMode,
+        ...(opts?.preserveDrawerSnapshot && drawer.open
+          ? {
+              executionDrawerOpen: true,
+              executionDrawerTab: drawer.tab,
+              selectedExecutionJobId: drawer.selectedJobId,
+              selectedExecutionCapsuleId: drawer.selectedCapsuleId,
+              selectedExecutionProjectId: drawer.selectedProjectId ?? null,
+              executionDrawerScope: drawer.scope ?? "project",
+              selectedExecutionDiffFilePath: drawer.selectedDiffFilePath ?? null,
+            }
+          : {}),
+        label: formatNavigationLocationLabel({
+          activeTab: curTab,
+          projectName: curProject?.name ?? null,
+          projectViewMode: curViewMode,
+        }),
+      };
+      setNavigationHistory((prev) => pushNavigationHistory(prev, entry));
+    },
+    [],
+  );
+
+  const setActiveTab = useCallback(
+    (next: StudioTab | ((prev: StudioTab) => StudioTab)) => {
+      const resolved =
+        typeof next === "function" ? next(activeTabRef.current) : next;
+      clearWorkerSessionFocus();
+      recordNavigationBeforeJump({ activeTab: resolved });
+      if (resolved === "global_chat") {
+        markOutcomeKeySeenRef.current(GLOBAL_OUTCOME_KEY);
+      }
+      setActiveTabState(resolved);
+    },
+    [clearWorkerSessionFocus, recordNavigationBeforeJump],
+  );
+
+  const clearNavigationBackTarget = useCallback(() => {
+    setNavigationHistory([]);
+  }, []);
+
+  const goBackNavigation = useCallback(() => {
+    clearWorkerSessionFocus();
+    setNavigationHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const target = prev[prev.length - 1]!;
+      const rest = prev.slice(0, -1);
+      if (target.projectId) {
+        setSelectedProjectId(target.projectId);
+      }
+      setProjectViewMode(target.projectViewMode);
+      setActiveTabState(target.activeTab);
+      if (target.executionDrawerOpen) {
+        dispatchExecutionDrawer({
+          type: "open",
+          tab: target.executionDrawerTab ?? "workers",
+          jobId: target.selectedExecutionJobId ?? null,
+          capsuleMessageId: target.selectedExecutionCapsuleId ?? null,
+          projectId: target.selectedExecutionProjectId ?? null,
+          scope: target.executionDrawerScope ?? "project",
+          diffFilePath: target.selectedExecutionDiffFilePath ?? null,
+        });
+      }
+      return rest;
+    });
+  }, [setProjectViewMode, setSelectedProjectId]);
+
+  const openKnowledgeDoc = useCallback(
+    (filePath: string) => {
+      clearWorkerSessionFocus();
+      recordNavigationBeforeJump(
+        { activeTab: "chat", projectViewMode: "knowledge" },
+        { preserveDrawerSnapshot: true },
+      );
+      setSelectedKnowledgePath(filePath);
+      setProjectViewMode("knowledge");
+      setActiveTabState("chat");
+      dispatchExecutionDrawer({ type: "close" });
+    },
+    [clearWorkerSessionFocus, recordNavigationBeforeJump, setProjectViewMode],
+  );
+
+  const openTaskReport = useCallback(
+    (taskId: string | null, projectId?: string) => {
+      clearWorkerSessionFocus();
+      recordNavigationBeforeJump(
+        {
+          activeTab: "chat",
+          projectId: projectId ?? selectedProjectIdRef.current,
+          projectViewMode: "reports",
+        },
+        { preserveDrawerSnapshot: true },
+      );
+      if (projectId) {
+        setSelectedProjectId(projectId);
+      }
+      const targetPid = projectId ?? selectedProjectIdRef.current;
+      if (targetPid && targetPid !== "all") {
+        markOutcomeKeySeenRef.current(targetPid);
+      }
+      setSelectedTaskReportId(taskId);
+      setProjectViewMode("reports");
+      setActiveTabState("chat");
+      dispatchExecutionDrawer({ type: "close" });
+    },
+    [clearWorkerSessionFocus, recordNavigationBeforeJump, setProjectViewMode, setSelectedProjectId],
+  );
+
+  const openProjectView = useCallback(
+    (projectId: string, mode: ProjectViewMode) => {
+      clearWorkerSessionFocus();
+      const fromDrawer = executionDrawerRef.current.open && mode !== "chat" && mode !== "board";
+      recordNavigationBeforeJump(
+        { activeTab: "chat", projectId, projectViewMode: mode },
+        { preserveDrawerSnapshot: fromDrawer },
+      );
+      if (mode === "chat" || mode === "board" || mode === "reports") {
+        markOutcomeKeySeenRef.current(projectId);
+      }
+      setSelectedProjectId(projectId);
+      setProjectViewMode(mode);
+      setActiveTabState("chat");
+      if (fromDrawer) {
+        dispatchExecutionDrawer({ type: "close" });
+      }
+    },
+    [clearWorkerSessionFocus, recordNavigationBeforeJump, setProjectViewMode, setSelectedProjectId],
+  );
+
+  const setProjectKnowledgeCount = useCallback(
+    (projectId: string, count: number) => {
+      setKnowledgeCountByProject((prev) => {
+        if (prev[projectId] === count) {
+          return prev;
+        }
+        return { ...prev, [projectId]: count };
+      });
+    },
+    [],
   );
 
   const [projects, setProjects] = useState<Project[]>([]);
+  const navigationBackTarget = useMemo<NavigationLocation | null>(() => {
+    if (navigationHistory.length === 0) return null;
+    const top = navigationHistory[navigationHistory.length - 1]!;
+    if (
+      isSameNavigationLocation(top, {
+        activeTab,
+        projectId:
+          selectedProjectId !== "all"
+            ? selectedProjectId
+            : projects[0]?.id ?? "all",
+        projectViewMode,
+      })
+    ) {
+      return null;
+    }
+    return top;
+  }, [navigationHistory, activeTab, selectedProjectId, projects, projectViewMode]);
   const [inbox, setInbox] = useState<{
     blockers: BlockerInboxItem[];
     gates: GateInboxItem[];
@@ -123,8 +1199,51 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [locks, setLocks] = useState<LockSnapshot>({ locks: [], waitQueue: [] });
   const [runnerTokens, setRunnerTokens] = useState<RunnerTokenInfo[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [skillsLoaded, setSkillsLoaded] = useState(false);
+  const [reportedSubviewSignals, setReportedSubviewSignals] =
+    useState<ProjectSubviewSignalsMap>({});
+  const [sidebarSeenState, setSidebarSeenState] = useState<SidebarSeenState>({});
+  const [sidebarSeenLoadedUserId, setSidebarSeenLoadedUserId] = useState<
+    string | null
+  >(null);
+  const [completionSeenState, setCompletionSeenState] =
+    useState<CompletionSeenState>(() => createEmptyCompletionSeenState());
+  const [completionSeenLoadedUserId, setCompletionSeenLoadedUserId] = useState<
+    string | null
+  >(null);
   const [roles, setRoles] = useState<RoleProfile[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [workflowTemplates, setWorkflowTemplates] = useState<WorkflowTemplate[]>(
+    [],
+  );
+  const [workflowRuns, setWorkflowRuns] = useState<WorkflowRun[]>([]);
+  const [discussions, setDiscussions] = useState<Discussion[]>([]);
+  const [discussionDeltasById, setDiscussionDeltasById] = useState<
+    Record<string, DiscussionDeltaEntry[]>
+  >({});
+  const [discussionVersionById, setDiscussionVersionById] = useState<
+    Record<string, number>
+  >({});
+  const [selectedDiscussionId, setSelectedDiscussionId] = useState<
+    string | null
+  >(null);
+
+  const [createProjectModalOpen, setCreateProjectModalOpen] = useState(false);
+  const [createProjectModalTab, setCreateProjectModalTab] = useState<
+    "idea" | "import"
+  >("idea");
+  const openCreateProjectModal = useCallback(
+    (initialTab: "idea" | "import" = "idea") => {
+      setCreateProjectModalTab(initialTab);
+      setCreateProjectModalOpen(true);
+    },
+    [],
+  );
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [launchWorkflowModalState, setLaunchWorkflowModalState] =
+    useState<LaunchWorkflowModalState>({ open: false });
+
   const [transcriptDeltasByRun, setTranscriptDeltasByRun] = useState<
     Record<string, TranscriptDeltaEntry[]>
   >({});
@@ -135,6 +1254,32 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [activeInspectorTaskId, setActiveInspectorTaskId] = useState<
     string | null
   >(null);
+
+  const effectivePanelLayout = useMemo(
+    () =>
+      resolveEffectivePanelWidths({
+        viewportWidth,
+        leftDesiredWidth: leftSidebarWidth,
+        leftCollapsed: leftSidebarCollapsed,
+        rightDesiredWidth: rightPanelWidth,
+        rightOpen: executionDrawerOpen || Boolean(activeInspectorTaskId),
+      }),
+    [
+      viewportWidth,
+      leftSidebarWidth,
+      leftSidebarCollapsed,
+      rightPanelWidth,
+      executionDrawerOpen,
+      activeInspectorTaskId,
+    ],
+  );
+  const effectiveLeftSidebarWidth = leftSidebarCollapsed
+    ? clampLeftSidebarWidth(leftSidebarWidth)
+    : effectivePanelLayout.leftWidth;
+  const effectiveRightPanelWidth =
+    executionDrawerOpen || Boolean(activeInspectorTaskId)
+      ? effectivePanelLayout.rightWidth
+      : clampRightPanelWidth(rightPanelWidth);
   const [taskDetailsVersion, setTaskDetailsVersion] = useState(0);
   const [taskVersionById, setTaskVersionById] = useState<Record<string, number>>(
     {},
@@ -143,21 +1288,68 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     {},
   );
   const [loadingData, setLoadingData] = useState(false);
+  const [syncStatus, setSyncStatusState] = useState<SyncStatus>("idle");
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
 
   const wsClientRef = useRef<StudioWsClient | null>(null);
   const dagCacheKeysRef = useRef<Set<string>>(new Set());
   const prevWsStatusRef = useRef<WsConnectionStatus>("disconnected");
   const hasConnectedOnceRef = useRef(false);
+  const selectedProjectIdRef = useRef<"all" | string>(selectedProjectId);
+  const projectsRef = useRef<Project[]>(projects);
+  const dispatchOverviewRef = useRef<DispatchOverview>(dispatchOverview);
+  const producerMemberIdRef = useRef<string | null>(producerMemberId);
+  const selectedDiscussionIdRef = useRef<string | null>(selectedDiscussionId);
   const selectedChatTaskIdRef = useRef<string | null>(null);
   const activeInspectorTaskIdRef = useRef<string | null>(null);
+  const userRef = useRef<User | null>(null);
+  const authStatusRef = useRef<AuthStatus>(authStatus);
+  const wsStatusRef = useRef<WsConnectionStatus>(wsStatus);
+  const syncStatusRef = useRef<SyncStatus>(syncStatus);
+  const handleWsEventRef = useRef<(ev: ServerToWebEvent) => void>(() => {});
+  const markOutcomeKeySeenRef = useRef<(key: string) => void>(() => {});
   const chatsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatsInFlightRef = useRef<Promise<void> | null>(null);
   const chatsDirtyRef = useRef(false);
   const inboxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dispatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevDecisionCountRef = useRef<number | null>(null);
   const dagTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const refreshAllInFlightRef = useRef<Promise<void> | null>(null);
+  const refreshAllDirtyRef = useRef(false);
+  const refreshAllOverrideUserRef = useRef<User | null | undefined>(undefined);
+  const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoRetryAttemptRef = useRef(0);
+  const recoverInFlightRef = useRef<Promise<void> | null>(null);
 
+  selectedProjectIdRef.current = selectedProjectId;
+  projectsRef.current = projects;
+  dispatchOverviewRef.current = dispatchOverview;
+  producerMemberIdRef.current = producerMemberId;
+  selectedDiscussionIdRef.current = selectedDiscussionId;
   selectedChatTaskIdRef.current = selectedChatTaskId;
   activeInspectorTaskIdRef.current = activeInspectorTaskId;
+  userRef.current = user;
+  authStatusRef.current = authStatus;
+  wsStatusRef.current = wsStatus;
+  syncStatusRef.current = syncStatus;
+
+  const setAuthStatus = useCallback((next: AuthStatus) => {
+    authStatusRef.current = next;
+    setAuthStatusState(next);
+  }, []);
+
+  const setSyncStatus = useCallback((next: SyncStatus) => {
+    syncStatusRef.current = next;
+    setSyncStatusState(next);
+  }, []);
+
+  const can = useCallback(
+    (permission: UserPermission, projectId?: string) =>
+      checkUserPermission(user, permission, projectId),
+    [user],
+  );
 
   const clearScheduledRefreshes = useCallback(() => {
     if (chatsTimerRef.current) {
@@ -169,6 +1361,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearTimeout(inboxTimerRef.current);
       inboxTimerRef.current = null;
     }
+    if (dispatchTimerRef.current) {
+      clearTimeout(dispatchTimerRef.current);
+      dispatchTimerRef.current = null;
+    }
+    if (autoRetryTimerRef.current) {
+      clearTimeout(autoRetryTimerRef.current);
+      autoRetryTimerRef.current = null;
+    }
+    autoRetryAttemptRef.current = 0;
     for (const timer of Object.values(dagTimersRef.current)) {
       clearTimeout(timer);
     }
@@ -182,6 +1383,228 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       [taskId]: (prev[taskId] ?? 0) + 1,
     }));
   }, []);
+
+  const bumpDiscussionVersion = useCallback((discussionId: string) => {
+    setDiscussionVersionById((prev) => ({
+      ...prev,
+      [discussionId]: (prev[discussionId] ?? 0) + 1,
+    }));
+  }, []);
+
+  const bumpDispatchVersion = useCallback((projectId: string) => {
+    setDispatchVersionByProject((prev) => ({
+      ...prev,
+      [projectId]: (prev[projectId] ?? 0) + 1,
+    }));
+  }, []);
+
+  const bumpGlobalDispatchVersion = useCallback(() => {
+    setGlobalDispatchVersion((v) => v + 1);
+    setGlobalBoardVersion((v) => v + 1);
+  }, []);
+
+  const refreshStudioPlugins = useCallback(async () => {
+    try {
+      const res = await api.listStudioPlugins();
+      if (Array.isArray(res?.plugins)) {
+        setStudioPlugins(res.plugins);
+      }
+    } catch {
+      // 保留当前已加载插件状态
+    }
+  }, []);
+
+  const setStudioPluginsSnapshot = useCallback(
+    (plugins: StudioPluginRecord[]) => {
+      setStudioPlugins(plugins);
+    },
+    [],
+  );
+
+  const refreshSubscriptionUsage = useCallback(async (forceRefresh = false) => {
+    setSubscriptionUsageLoading(true);
+    try {
+      const res = await api.getSubscriptionUsage(forceRefresh);
+      if (res?.usage) {
+        setSubscriptionUsage(res.usage);
+        setSubscriptionUsageError(null);
+      }
+    } catch (err) {
+      setSubscriptionUsageError(
+        err instanceof Error ? err.message : "订阅额度拉取失败",
+      );
+    } finally {
+      setSubscriptionUsageLoading(false);
+    }
+  }, []);
+
+  const setSubscriptionUsageSnapshot = useCallback(
+    (usage: SubscriptionUsageSummary) => {
+      setSubscriptionUsage(usage);
+      setSubscriptionUsageError(null);
+    },
+    [],
+  );
+
+  const openSettings = useCallback(
+    (section?: SettingsSection, anchorId?: string | null) => {
+      clearWorkerSessionFocus();
+      recordNavigationBeforeJump({ activeTab: "settings" });
+      if (section) {
+        setSettingsSection(section);
+      }
+      setSettingsAnchorId(anchorId ?? null);
+      setActiveTabState("settings");
+    },
+    [clearWorkerSessionFocus, recordNavigationBeforeJump],
+  );
+
+  const applyDispatchOverview = useCallback((raw: DispatchOverview) => {
+    const normalizedOverview: DispatchOverview = {
+      ...raw,
+      projects: Array.isArray(raw.projects) ? raw.projects : [],
+      pendingDecisions: Array.isArray(raw.pendingDecisions)
+        ? raw.pendingDecisions
+        : [],
+    };
+    dispatchOverviewRef.current = normalizedOverview;
+    setDispatchOverview(normalizedOverview);
+    if (userRef.current) {
+      writeWorkspaceSnapshot({
+        user: userRef.current,
+        producerMemberId: producerMemberIdRef.current,
+        projects: projectsRef.current,
+        dispatchOverview: normalizedOverview,
+        selectedProjectId: selectedProjectIdRef.current,
+      });
+    }
+  }, []);
+
+  const markDecisionResolved = useCallback(
+    (
+      projectId: string,
+      messageId: string,
+      updatedMessage?: DispatchMessage | null,
+      updatedThread?: ProjectDispatchThread | null,
+    ) => {
+      patchCachedProjectDispatchDecision(
+        projectId,
+        messageId,
+        updatedMessage,
+        updatedThread,
+      );
+      const cur = dispatchOverviewRef.current;
+      const nextPendingDecisions = cur.pendingDecisions.filter(
+        (d) => d.messageId !== messageId,
+      );
+      const remainingForProject = nextPendingDecisions.filter(
+        (d) => d.projectId === projectId,
+      ).length;
+      const nextProjects = cur.projects.map((p) => {
+        if (p.projectId !== projectId) {
+          return p;
+        }
+        const nextStatus =
+          updatedThread?.status ??
+          (p.status === "needs_you" && remainingForProject === 0
+            ? p.activeWorkersCount > 0
+              ? "working"
+              : "idle"
+            : p.status);
+        return {
+          ...p,
+          pendingDecisionCount: remainingForProject,
+          status: nextStatus,
+        };
+      });
+      applyDispatchOverview({
+        ...cur,
+        projects: nextProjects,
+        pendingDecisions: nextPendingDecisions,
+      });
+      if (projectId === "__studio_global__") {
+        bumpGlobalDispatchVersion();
+      } else {
+        bumpDispatchVersion(projectId);
+        setGlobalBoardVersion((v) => v + 1);
+      }
+    },
+    [applyDispatchOverview, bumpDispatchVersion, bumpGlobalDispatchVersion],
+  );
+
+  const refreshRuntimeAndDispatch = useCallback(async () => {
+    const [runtimeRes, settingsRes, overviewRes, usageRes] =
+      await Promise.allSettled([
+        api.getRuntimeStatus(),
+        api.getStudioSettings(),
+        api.getDispatchOverview(),
+        api.getSubscriptionUsage(false),
+      ]);
+    if (runtimeRes.status === "fulfilled" && runtimeRes.value?.status) {
+      setRuntimeStatus(runtimeRes.value.status);
+    }
+    if (settingsRes.status === "fulfilled" && settingsRes.value?.settings) {
+      applyStudioSettingsIfChanged(settingsRes.value.settings);
+    }
+    if (usageRes.status === "fulfilled" && usageRes.value?.usage) {
+      setSubscriptionUsage(usageRes.value.usage);
+      setSubscriptionUsageError(null);
+    } else if (usageRes.status === "rejected") {
+      setSubscriptionUsageError(
+        usageRes.reason instanceof Error
+          ? usageRes.reason.message
+          : "订阅额度拉取失败",
+      );
+    }
+    if (
+      overviewRes.status === "fulfilled" &&
+      overviewRes.value &&
+      typeof overviewRes.value === "object" &&
+      (Array.isArray(overviewRes.value.projects) ||
+        Array.isArray(overviewRes.value.pendingDecisions))
+    ) {
+      applyDispatchOverview(overviewRes.value);
+    }
+  }, [applyDispatchOverview, applyStudioSettingsIfChanged]);
+
+  const scheduleRefreshDispatch = useCallback(() => {
+    if (dispatchTimerRef.current) {
+      return;
+    }
+    dispatchTimerRef.current = setTimeout(() => {
+      dispatchTimerRef.current = null;
+      void api
+        .getDispatchOverview()
+        .then((res) => {
+          if (
+            res &&
+            typeof res === "object" &&
+            (Array.isArray(res.projects) || Array.isArray(res.pendingDecisions))
+          ) {
+            applyDispatchOverview(res);
+            const curIds = new Set(projectsRef.current.map((p) => p.id));
+            const overviewProjects = Array.isArray(res.projects)
+              ? res.projects
+              : [];
+            const projectsDiffer =
+              overviewProjects.length !== projectsRef.current.length ||
+              overviewProjects.some((p) => !curIds.has(p.projectId));
+            if (projectsDiffer) {
+              void api
+                .listProjects()
+                .then((projRes) => {
+                  if (Array.isArray(projRes?.projects)) {
+                    projectsRef.current = projRes.projects;
+                    setProjects(projRes.projects);
+                  }
+                })
+                .catch(() => undefined);
+            }
+          }
+        })
+        .catch(() => undefined);
+    }, 150);
+  }, [applyDispatchOverview]);
 
   const refreshInbox = useCallback(async () => {
     if (inboxTimerRef.current) {
@@ -203,10 +1626,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
     const data = await api.getProjectDag(projectId);
     dagCacheKeysRef.current.add(projectId);
-    setDagByProject((prev) => ({
-      ...prev,
-      [projectId]: data,
-    }));
+    if (data && Array.isArray(data.tasks)) {
+      setDagByProject((prev) => ({
+        ...prev,
+        [projectId]: data,
+      }));
+    }
   }, []);
 
   const refreshChats = useCallback(async () => {
@@ -232,6 +1657,45 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (chatsInFlightRef.current === run) {
         chatsInFlightRef.current = null;
       }
+    }
+  }, []);
+
+  const refreshWorkflows = useCallback(async () => {
+    const [tplRes, runsRes] = await Promise.allSettled([
+      api.listWorkflowTemplates(),
+      api.listWorkflowRuns(),
+    ]);
+    if (tplRes.status === "fulfilled" && Array.isArray(tplRes.value?.templates)) {
+      setWorkflowTemplates(tplRes.value.templates);
+    }
+    if (runsRes.status === "fulfilled" && Array.isArray(runsRes.value?.runs)) {
+      setWorkflowRuns(runsRes.value.runs);
+    }
+  }, []);
+
+  const refreshDiscussions = useCallback(async () => {
+    try {
+      const res = await api.listDiscussions();
+      if (Array.isArray(res?.discussions)) {
+        setDiscussions(res.discussions);
+      }
+    } catch {
+      // preserve last known discussions on transient error
+    }
+  }, []);
+
+  const refreshUsers = useCallback(async () => {
+    if (!checkUserPermission(userRef.current, "user_manage")) {
+      setUsers([]);
+      return;
+    }
+    try {
+      const res = await api.listUsers();
+      if (Array.isArray(res?.users)) {
+        setUsers(res.users);
+      }
+    } catch {
+      // preserve last known users on transient error
     }
   }, []);
 
@@ -273,10 +1737,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
 
   const refreshNodesAndLocks = useCallback(async () => {
+    const canGov = checkUserPermission(userRef.current, "governance_manage");
     const [runnersRes, locksRes, tokensRes] = await Promise.all([
       api.listRunners(),
       api.listLocks(),
-      api.listRunnerTokens(),
+      canGov
+        ? api.listRunnerTokens().catch(() => ({ tokens: [] }))
+        : Promise.resolve({ tokens: [] as RunnerTokenInfo[] }),
     ]);
     setRunners(runnersRes.runners);
     setLocks(locksRes);
@@ -290,62 +1757,568 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       api.listMembers(),
     ]);
     setSkills(skillsRes.skills);
+    setSkillsLoaded(true);
     setRoles(rolesRes.roles);
     setMembers(membersRes.members);
   }, []);
 
-  const refreshAll = useCallback(async () => {
-    setLoadingData(true);
-    try {
-      const [
-        projectsRes,
-        inboxRes,
-        chatsRes,
-        runnersRes,
-        locksRes,
-        tokensRes,
-        skillsRes,
-        rolesRes,
-        membersRes,
-      ] = await Promise.all([
-        api.listProjects(),
-        api.getInbox(),
-        api.listGlobalChats(),
-        api.listRunners(),
-        api.listLocks(),
-        api.listRunnerTokens(),
-        api.listSkills(),
-        api.listRoles(),
-        api.listMembers(),
-      ]);
+  const handleUnauthorizedSession = useCallback(
+    (notice?: string) => {
+      setAppSessionToken(null);
+      clearWorkspaceSnapshots();
+      clearScheduledRefreshes();
+      hasConnectedOnceRef.current = false;
+      wsClientRef.current?.disconnect();
+      userRef.current = null;
+      setUser(null);
+      setProducerMemberId(null);
+      setAuthStatus("unauthenticated");
+      setSyncStatus("idle");
+      setSyncError(null);
+      if (notice) {
+        setAuthNotice(notice);
+      }
+    },
+    [clearScheduledRefreshes],
+  );
 
-      setProjects(projectsRes.projects);
-      setInbox(inboxRes);
-      setChats(chatsRes.chats);
-      setRunners(runnersRes.runners);
-      setLocks(locksRes);
-      setRunnerTokens(tokensRes.tokens);
-      setSkills(skillsRes.skills);
-      setRoles(rolesRes.roles);
-      setMembers(membersRes.members);
+  const bumpActiveProjectViews = useCallback(() => {
+    const curProjectId = selectedProjectIdRef.current;
+    const effectivePid =
+      curProjectId !== "all"
+        ? curProjectId
+        : projectsRef.current[0]?.id ?? null;
+    if (effectivePid) {
+      bumpDispatchVersion(effectivePid);
+    }
+    const chatTid = selectedChatTaskIdRef.current;
+    const inspTid = activeInspectorTaskIdRef.current;
+    if (chatTid) {
+      bumpTaskVersion(chatTid);
+    }
+    if (inspTid && inspTid !== chatTid) {
+      bumpTaskVersion(inspTid);
+    }
+    const discId = selectedDiscussionIdRef.current;
+    if (discId) {
+      bumpDiscussionVersion(discId);
+    }
+  }, [bumpDispatchVersion, bumpDiscussionVersion, bumpTaskVersion]);
 
-      const activeKeys = Array.from(dagCacheKeysRef.current);
-      if (activeKeys.length > 0) {
-        await Promise.all(
-          activeKeys.map(async (pid) => {
-            try {
-              const dag = await api.getProjectDag(pid);
-              setDagByProject((prev) => ({ ...prev, [pid]: dag }));
-            } catch {
-              // ignore deleted/archived edge errors
+  const executeRefreshAllOnce = useCallback(
+    async (overrideUser?: User | null) => {
+      const activeUser =
+        overrideUser !== undefined ? overrideUser : userRef.current;
+      const canGov = checkUserPermission(activeUser, "governance_manage");
+      const canUsers = checkUserPermission(activeUser, "user_manage");
+
+      setLoadingData(true);
+      setSyncStatus("syncing");
+      try {
+        const [
+          projectsRes,
+          inboxRes,
+          chatsRes,
+          runnersRes,
+          locksRes,
+          tokensRes,
+          skillsRes,
+          rolesRes,
+          membersRes,
+          wfTemplatesRes,
+          wfRunsRes,
+          discussionsRes,
+          usersRes,
+          runtimeRes,
+          settingsRes,
+          overviewRes,
+          usageRes,
+          pluginsRes,
+        ] = await Promise.allSettled([
+          api.listProjects(),
+          api.getInbox(),
+          api.listGlobalChats(),
+          api.listRunners(),
+          api.listLocks(),
+          canGov
+            ? api.listRunnerTokens()
+            : Promise.resolve({ tokens: [] as RunnerTokenInfo[] }),
+          api.listSkills(),
+          api.listRoles(),
+          api.listMembers(),
+          api.listWorkflowTemplates(),
+          api.listWorkflowRuns(),
+          api.listDiscussions(),
+          canUsers
+            ? api.listUsers()
+            : Promise.resolve({ users: [] as User[] }),
+          api.getRuntimeStatus(),
+          api.getStudioSettings(),
+          api.getDispatchOverview(),
+          api.getSubscriptionUsage(false),
+          api.listStudioPlugins(),
+        ]);
+
+        // 检测鉴权失效（401）：先用 api.me() 复核避免偶发单接口误判
+        const coreResults = [projectsRes, overviewRes, inboxRes, chatsRes];
+        const sawUnauthorized = coreResults.some(
+          (r) =>
+            r.status === "rejected" &&
+            r.reason instanceof ApiError &&
+            r.reason.status === 401,
+        );
+        if (sawUnauthorized) {
+          try {
+            await api.me();
+          } catch (meErr) {
+            if (meErr instanceof ApiError && meErr.status === 401) {
+              handleUnauthorizedSession(
+                "当前会话已失效或设备授权已撤销，请重新登录或配对。",
+              );
+              return;
             }
-          }),
+          }
+        }
+
+        let nextProjects = projectsRef.current;
+        let nextOverview = dispatchOverviewRef.current;
+        let nextSelectedProjectId = selectedProjectIdRef.current;
+
+        if (
+          projectsRes.status === "fulfilled" &&
+          Array.isArray(projectsRes.value?.projects)
+        ) {
+          nextProjects = projectsRes.value.projects;
+          projectsRef.current = nextProjects;
+          setProjects(nextProjects);
+        }
+        if (
+          inboxRes.status === "fulfilled" &&
+          inboxRes.value &&
+          Array.isArray(inboxRes.value.blockers) &&
+          Array.isArray(inboxRes.value.gates)
+        ) {
+          setInbox(inboxRes.value);
+        }
+        if (
+          chatsRes.status === "fulfilled" &&
+          Array.isArray(chatsRes.value?.chats)
+        ) {
+          setChats(chatsRes.value.chats);
+        }
+        if (
+          runnersRes.status === "fulfilled" &&
+          Array.isArray(runnersRes.value?.runners)
+        ) {
+          setRunners(runnersRes.value.runners);
+        }
+        if (
+          locksRes.status === "fulfilled" &&
+          locksRes.value &&
+          Array.isArray(locksRes.value.locks)
+        ) {
+          setLocks(locksRes.value);
+        }
+        if (
+          tokensRes.status === "fulfilled" &&
+          Array.isArray(tokensRes.value?.tokens)
+        ) {
+          setRunnerTokens(tokensRes.value.tokens);
+        }
+        if (
+          skillsRes.status === "fulfilled" &&
+          Array.isArray(skillsRes.value?.skills)
+        ) {
+          setSkills(skillsRes.value.skills);
+          setSkillsLoaded(true);
+        }
+        if (
+          rolesRes.status === "fulfilled" &&
+          Array.isArray(rolesRes.value?.roles)
+        ) {
+          setRoles(rolesRes.value.roles);
+        }
+        if (
+          membersRes.status === "fulfilled" &&
+          Array.isArray(membersRes.value?.members)
+        ) {
+          setMembers(membersRes.value.members);
+        }
+        if (
+          wfTemplatesRes.status === "fulfilled" &&
+          Array.isArray(wfTemplatesRes.value?.templates)
+        ) {
+          setWorkflowTemplates(wfTemplatesRes.value.templates);
+        }
+        if (
+          wfRunsRes.status === "fulfilled" &&
+          Array.isArray(wfRunsRes.value?.runs)
+        ) {
+          setWorkflowRuns(wfRunsRes.value.runs);
+        }
+        if (
+          discussionsRes.status === "fulfilled" &&
+          Array.isArray(discussionsRes.value?.discussions)
+        ) {
+          setDiscussions(discussionsRes.value.discussions);
+        }
+        if (
+          usersRes.status === "fulfilled" &&
+          Array.isArray(usersRes.value?.users)
+        ) {
+          setUsers(usersRes.value.users);
+        }
+        if (runtimeRes.status === "fulfilled" && runtimeRes.value?.status) {
+          setRuntimeStatus(runtimeRes.value.status);
+        }
+        if (settingsRes.status === "fulfilled" && settingsRes.value?.settings) {
+          applyStudioSettingsIfChanged(settingsRes.value.settings);
+        }
+        if (usageRes.status === "fulfilled" && usageRes.value?.usage) {
+          setSubscriptionUsage(usageRes.value.usage);
+          setSubscriptionUsageError(null);
+        } else if (usageRes.status === "rejected") {
+          setSubscriptionUsageError(
+            usageRes.reason instanceof Error
+              ? usageRes.reason.message
+              : "订阅额度拉取失败",
+          );
+        }
+        if (
+          pluginsRes.status === "fulfilled" &&
+          Array.isArray(pluginsRes.value?.plugins)
+        ) {
+          setStudioPlugins(pluginsRes.value.plugins);
+        }
+        if (
+          overviewRes.status === "fulfilled" &&
+          overviewRes.value &&
+          typeof overviewRes.value === "object" &&
+          (Array.isArray(overviewRes.value.projects) ||
+            Array.isArray(overviewRes.value.pendingDecisions))
+        ) {
+          nextOverview = {
+            ...overviewRes.value,
+            projects: Array.isArray(overviewRes.value.projects)
+              ? overviewRes.value.projects
+              : [],
+            pendingDecisions: Array.isArray(overviewRes.value.pendingDecisions)
+              ? overviewRes.value.pendingDecisions
+              : [],
+          };
+          dispatchOverviewRef.current = nextOverview;
+          setDispatchOverview(nextOverview);
+        }
+
+        const defaultProjectId =
+          nextOverview.projects[0]?.projectId ?? nextProjects[0]?.id;
+        if (defaultProjectId) {
+          const prevSelected = selectedProjectIdRef.current;
+          const prevStillValid =
+            prevSelected !== "all" &&
+            nextProjects.some((p) => p.id === prevSelected);
+          if (
+            prevSelected === "all" ||
+            (nextProjects.length > 0 && !prevStillValid)
+          ) {
+            nextSelectedProjectId = defaultProjectId;
+            selectedProjectIdRef.current = defaultProjectId;
+            setSelectedProjectId(defaultProjectId);
+          }
+        }
+
+        const coreFailedCount = [projectsRes, overviewRes].filter(
+          (r) => r.status === "rejected",
+        ).length;
+
+        if (
+          activeUser &&
+          (projectsRes.status === "fulfilled" ||
+            overviewRes.status === "fulfilled")
+        ) {
+          writeWorkspaceSnapshot({
+            user: activeUser,
+            producerMemberId: producerMemberIdRef.current,
+            projects: nextProjects,
+            dispatchOverview: nextOverview,
+            selectedProjectId: nextSelectedProjectId,
+          });
+        }
+
+        if (coreFailedCount > 0) {
+          setSyncStatus("error");
+          setSyncError(
+            nextProjects.length > 0
+              ? "部分数据同步失败，已保留上次内容，正在自动重连…"
+              : "连接控制面失败，无法加载项目数据，请检查网络后重试",
+          );
+        } else {
+          setSyncStatus("idle");
+          setSyncError(null);
+          setLastSyncedAt(Date.now());
+          autoRetryAttemptRef.current = 0;
+          if (autoRetryTimerRef.current) {
+            clearTimeout(autoRetryTimerRef.current);
+            autoRetryTimerRef.current = null;
+          }
+        }
+
+        const activeKeys = Array.from(dagCacheKeysRef.current);
+        if (activeKeys.length > 0) {
+          await Promise.allSettled(
+            activeKeys.map(async (pid) => {
+              const dag = await api.getProjectDag(pid);
+              if (dag && Array.isArray(dag.tasks)) {
+                setDagByProject((prev) => ({ ...prev, [pid]: dag }));
+              }
+            }),
+          );
+        }
+      } finally {
+        setLoadingData(false);
+      }
+    },
+    [handleUnauthorizedSession, setSelectedProjectId],
+  );
+
+  const refreshAll = useCallback(
+    async (overrideUser?: User | null) => {
+      if (overrideUser !== undefined) {
+        refreshAllOverrideUserRef.current = overrideUser;
+      }
+      if (refreshAllInFlightRef.current) {
+        refreshAllDirtyRef.current = true;
+        return refreshAllInFlightRef.current;
+      }
+      const run = (async () => {
+        do {
+          refreshAllDirtyRef.current = false;
+          const nextOverride = refreshAllOverrideUserRef.current;
+          refreshAllOverrideUserRef.current = undefined;
+          await executeRefreshAllOnce(nextOverride);
+        } while (refreshAllDirtyRef.current);
+      })();
+      refreshAllInFlightRef.current = run;
+      try {
+        await run;
+      } finally {
+        if (refreshAllInFlightRef.current === run) {
+          refreshAllInFlightRef.current = null;
+        }
+      }
+    },
+    [executeRefreshAllOnce],
+  );
+
+  const maybeWakeDesktopLocalServer = useCallback(
+    async (force: boolean): Promise<boolean> => {
+      if (
+        !isTauriRuntime() ||
+        Boolean(getRelayAccessToken()) ||
+        !isLocalLoopbackServerUrl()
+      ) {
+        return false;
+      }
+      const now = Date.now();
+      if (!force && now - lastDesktopServerWakeAtRef.current < 15_000) {
+        return false;
+      }
+      lastDesktopServerWakeAtRef.current = now;
+      const res = await ensureDesktopLocalServer().catch(() => null);
+      return Boolean(res?.localServerAvailable);
+    },
+    [],
+  );
+
+  const scheduleSyncAutoRetry = useCallback(() => {
+    if (
+      authStatusRef.current !== "authenticated" ||
+      autoRetryTimerRef.current
+    ) {
+      return;
+    }
+    const delays = [1500, 3000, 6000, 15000];
+    const attempt = autoRetryAttemptRef.current;
+    const delayMs = delays[Math.min(attempt, delays.length - 1)] ?? 15000;
+    autoRetryAttemptRef.current = attempt + 1;
+    autoRetryTimerRef.current = setTimeout(() => {
+      autoRetryTimerRef.current = null;
+      if (authStatusRef.current !== "authenticated") {
+        return;
+      }
+      if (typeof document !== "undefined" && document.hidden) {
+        return;
+      }
+      const runRetry = async () => {
+        if (
+          isTauriRuntime() &&
+          !getRelayAccessToken() &&
+          isLocalLoopbackServerUrl()
+        ) {
+          const woke = await maybeWakeDesktopLocalServer(false);
+          if (woke) {
+            wsClientRef.current?.reconnectNow({
+              verifyOpenSocket: true,
+              pongTimeoutMs: 3000,
+            });
+          }
+        }
+        await refreshAll().catch(() => undefined);
+        bumpActiveProjectViews();
+        if (syncStatusRef.current === "error") {
+          scheduleSyncAutoRetry();
+        }
+      };
+      void runRetry();
+    }, delayMs);
+  }, [bumpActiveProjectViews, maybeWakeDesktopLocalServer, refreshAll]);
+
+  const recoverConnectionAndSync = useCallback(
+    async (
+      reason: "foreground" | "online" | "ws_reconnect" | "manual",
+      backgroundDurationMs = 0,
+    ) => {
+      if (authStatusRef.current !== "authenticated") {
+        return;
+      }
+      if (recoverInFlightRef.current) {
+        return recoverInFlightRef.current;
+      }
+      const run = (async () => {
+        const wasSyncError = syncStatusRef.current === "error";
+        setSyncStatus("syncing");
+        if (
+          isTauriRuntime() &&
+          !getRelayAccessToken() &&
+          isLocalLoopbackServerUrl() &&
+          (reason === "manual" ||
+            wsStatusRef.current !== "connected" ||
+            wasSyncError)
+        ) {
+          await maybeWakeDesktopLocalServer(reason === "manual");
+        }
+        const hasDualProfiles =
+          Boolean(getSavedLanProfile()) || Boolean(getSavedRelayBackup());
+        const shouldCheckChannel =
+          (isCapacitorRuntime() || hasDualProfiles) &&
+          (wsStatusRef.current !== "connected" ||
+            reason === "online" ||
+            reason === "manual" ||
+            backgroundDurationMs >= 5000);
+
+        let channelSwitched = false;
+        if (shouldCheckChannel) {
+          const res = await resolvePreferredConnection({
+            timeoutMs: reason === "manual" ? 2000 : 1400,
+          }).catch(() => null);
+          if (res) {
+            setConnectionChannel(res.channel);
+            channelSwitched = res.switched;
+          }
+        }
+
+        if (channelSwitched) {
+          wsClientRef.current?.disconnect();
+          wsClientRef.current?.connect();
+        } else if (reason !== "ws_reconnect") {
+          wsClientRef.current?.reconnectNow({
+            verifyOpenSocket: true,
+            pongTimeoutMs: 3000,
+          });
+        }
+
+        await refreshAll().catch(() => undefined);
+        bumpActiveProjectViews();
+        if (syncStatusRef.current === "error") {
+          scheduleSyncAutoRetry();
+        }
+      })();
+      recoverInFlightRef.current = run;
+      try {
+        await run;
+      } finally {
+        if (recoverInFlightRef.current === run) {
+          recoverInFlightRef.current = null;
+        }
+      }
+    },
+    [
+      bumpActiveProjectViews,
+      maybeWakeDesktopLocalServer,
+      refreshAll,
+      scheduleSyncAutoRetry,
+    ],
+  );
+
+  const retrySyncNow = useCallback(async () => {
+    autoRetryAttemptRef.current = 0;
+    await recoverConnectionAndSync("manual");
+  }, [recoverConnectionAndSync]);
+
+  const clearAuthNotice = useCallback(() => {
+    setAuthNotice(null);
+  }, []);
+
+  const refreshLanDiscoveryStatus = useCallback(async () => {
+    const activeUser = userRef.current;
+    if (!activeUser || !checkUserPermission(activeUser, "governance_manage")) {
+      setLanDiscoveryStatus(null);
+      return;
+    }
+    try {
+      const next = await api.getLanDiscoveryStatus();
+      if (
+        !next ||
+        !Array.isArray(next.pendingRequests) ||
+        !Array.isArray(next.pairedDevices)
+      ) {
+        setLanDiscoveryStatus(null);
+        return;
+      }
+      setLanDiscoveryStatus(next);
+      const prevCount = prevLanPendingCountRef.current;
+      const curCount = next.pendingRequests.length;
+      if (
+        notificationsEnabled &&
+        prevCount !== null &&
+        curCount > prevCount &&
+        next.pendingRequests[0]
+      ) {
+        const req = next.pendingRequests[0];
+        void sendNativeNotification(
+          "GameStudio · 新移动设备请求连接",
+          `${req.deviceName}（核对码 ${req.verificationCode}）等待确认`,
         );
       }
-    } finally {
-      setLoadingData(false);
+      prevLanPendingCountRef.current = curCount;
+    } catch {
+      // 忽略权限不足或服务端未启用局域网管理接口时的异常
     }
-  }, []);
+  }, [notificationsEnabled]);
+
+  const approveLanPairing = useCallback(
+    async (requestId: string) => {
+      await api.approveLanPairingRequest(requestId);
+      await refreshLanDiscoveryStatus();
+    },
+    [refreshLanDiscoveryStatus],
+  );
+
+  const rejectLanPairing = useCallback(
+    async (requestId: string) => {
+      await api.rejectLanPairingRequest(requestId);
+      await refreshLanDiscoveryStatus();
+    },
+    [refreshLanDiscoveryStatus],
+  );
+
+  const revokePairedDevice = useCallback(
+    async (deviceRecordId: string) => {
+      await api.revokePairedDevice(deviceRecordId);
+      await refreshLanDiscoveryStatus();
+    },
+    [refreshLanDiscoveryStatus],
+  );
 
   const handleWsEvent = useCallback(
     (ev: ServerToWebEvent) => {
@@ -378,6 +2351,58 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           });
           if (ev.eventKind === "turn_done") {
             bumpTaskVersion(ev.taskId);
+          }
+          break;
+        }
+        case "discussion.delta": {
+          const entry: DiscussionDeltaEntry = {
+            discussionId: ev.discussionId,
+            runId: ev.runId,
+            seq: ev.seq,
+            eventKind: ev.eventKind,
+            text: ev.text,
+            toolName: ev.toolName,
+            toolCallId: ev.toolCallId,
+            payload: ev.payload,
+            ts: ev.ts,
+          };
+          setDiscussionDeltasById((prev) => {
+            const existing = prev[ev.discussionId] ?? [];
+            if (
+              existing.some(
+                (item) => item.runId === ev.runId && item.seq === ev.seq,
+              )
+            ) {
+              return prev;
+            }
+            const next = [
+              ...existing.filter((item) => item.runId === ev.runId),
+              entry,
+            ].sort((a, b) => a.seq - b.seq);
+            return { ...prev, [ev.discussionId]: next };
+          });
+          if (ev.eventKind === "turn_done") {
+            bumpDiscussionVersion(ev.discussionId);
+          }
+          break;
+        }
+        case "discussion.updated": {
+          if (ev.activeRunId === null) {
+            setDiscussionDeltasById((prev) => {
+              if (!(ev.discussionId in prev)) return prev;
+              const copy = { ...prev };
+              delete copy[ev.discussionId];
+              return copy;
+            });
+          }
+          bumpDiscussionVersion(ev.discussionId);
+          void refreshDiscussions().catch(() => undefined);
+          break;
+        }
+        case "workflow.updated": {
+          void refreshWorkflows().catch(() => undefined);
+          if (dagCacheKeysRef.current.has(ev.projectId)) {
+            scheduleRefreshDag(ev.projectId);
           }
           break;
         }
@@ -473,30 +2498,144 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             .catch(() => undefined);
           break;
         }
+        case "dispatch.updated": {
+          bumpDispatchVersion(ev.projectId);
+          setGlobalBoardVersion((v) => v + 1);
+          scheduleRefreshDispatch();
+          break;
+        }
+        case "studio_dispatch.updated": {
+          bumpGlobalDispatchVersion();
+          const affected = ev.affectedProjectIds ?? [];
+          for (const pid of affected) {
+            bumpDispatchVersion(pid);
+          }
+          if (
+            affected.some(
+              (pid) => !projectsRef.current.some((proj) => proj.id === pid),
+            )
+          ) {
+            void api
+              .listProjects()
+              .then((projRes) => {
+                if (Array.isArray(projRes?.projects)) {
+                  projectsRef.current = projRes.projects;
+                  setProjects(projRes.projects);
+                }
+              })
+              .catch(() => undefined);
+          }
+          scheduleRefreshDispatch();
+          break;
+        }
+        case "worker.stream": {
+          setLiveWorkerActivityByTicketId((prev) => {
+            const existing = prev[ev.ticketId];
+            const nowTs = ev.ts || Date.now();
+            const derivedPhase: WorkerLiveActivityProtocol["phase"] =
+              ev.entry.kind === "tool_call" && ev.entry.toolStatus === "running"
+                ? "tool_running"
+                : ev.entry.kind === "thinking"
+                  ? "thinking"
+                  : ev.entry.kind === "assistant_message"
+                    ? "responding"
+                    : existing?.activity.phase ?? "thinking";
+            const activity: WorkerLiveActivityProtocol = ev.liveActivity
+              ? ev.liveActivity
+              : {
+                  phase: derivedPhase,
+                  currentToolTitle:
+                    derivedPhase === "tool_running"
+                      ? `${ev.entry.toolTitle ?? "tool"}${ev.entry.toolInputSummary ? ` ${ev.entry.toolInputSummary}` : ""}`.trim()
+                      : null,
+                  lastEventAt: nowTs,
+                  phaseStartedAt:
+                    existing?.activity.phase === derivedPhase
+                      ? existing.activity.phaseStartedAt
+                      : nowTs,
+                  toolCallCount:
+                    (existing?.activity.toolCallCount ?? 0) +
+                    (ev.entry.kind === "tool_call" && ev.entry.subject === "tool_call" ? 1 : 0),
+                  consecutiveFailureStreak: existing?.activity.consecutiveFailureStreak ?? 0,
+                };
+            const nextSnippet = summarizeStreamEntrySnippet(ev.entry) ?? existing?.latestSnippet ?? null;
+            return {
+              ...prev,
+              [ev.ticketId]: {
+                projectId: ev.projectId,
+                ticketId: ev.ticketId,
+                activity,
+                latestSnippet: nextSnippet,
+                updatedAt: nowTs,
+              },
+            };
+          });
+          const listeners = workerStreamListenersRef.current.get(ev.ticketId);
+          if (listeners && listeners.size > 0) {
+            const payload = {
+              projectId: ev.projectId,
+              ticketId: ev.ticketId,
+              assignmentId: ev.assignmentId ?? null,
+              entry: ev.entry,
+              liveActivity: ev.liveActivity ?? null,
+              ts: ev.ts,
+            };
+            for (const fn of listeners) {
+              try {
+                fn(payload);
+              } catch {}
+            }
+          }
+          break;
+        }
+        case "lan.pairing_updated":
+        case "lan.device_revoked": {
+          void refreshLanDiscoveryStatus();
+          break;
+        }
       }
     },
     [
+      bumpDiscussionVersion,
+      bumpDispatchVersion,
+      bumpGlobalDispatchVersion,
       bumpTaskVersion,
+      refreshDiscussions,
+      refreshLanDiscoveryStatus,
+      refreshWorkflows,
       scheduleRefreshChats,
       scheduleRefreshDag,
+      scheduleRefreshDispatch,
       scheduleRefreshInbox,
     ],
   );
+
+  handleWsEventRef.current = handleWsEvent;
 
   useEffect(() => {
     const client = new StudioWsClient();
     wsClientRef.current = client;
     const unsubStatus = client.onStatusChange(setWsStatus);
-    const unsubEvent = client.onEvent(handleWsEvent);
+    const unsubEvent = client.onEvent((ev) => {
+      handleWsEventRef.current(ev);
+    });
+    const unsubRevoked = client.onRevoked((reason) => {
+      handleUnauthorizedSession(
+        reason === "DEVICE_REPAIRED"
+          ? "该设备已在其他会话中重新配对，请重新确认连接。"
+          : "当前设备的局域网授权已在桌面端撤销，请重新配对授权。",
+      );
+    });
 
     return () => {
       clearScheduledRefreshes();
       unsubStatus();
       unsubEvent();
+      unsubRevoked();
       client.disconnect();
       wsClientRef.current = null;
     };
-  }, [clearScheduledRefreshes, handleWsEvent]);
+  }, [clearScheduledRefreshes, handleUnauthorizedSession]);
 
   useEffect(() => {
     const prevStatus = prevWsStatusRef.current;
@@ -510,69 +2649,422 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
 
     if (wsStatus === "connected") {
-      if (
-        hasConnectedOnceRef.current &&
-        (prevStatus === "disconnected" || prevStatus === "connecting")
-      ) {
+      const needsResyncAfterReconnect =
+        (hasConnectedOnceRef.current &&
+          (prevStatus === "disconnected" || prevStatus === "connecting")) ||
+        projectsRef.current.length === 0 ||
+        syncStatusRef.current === "error";
+      if (needsResyncAfterReconnect) {
         void refreshAll()
           .then(() => {
-            const chatTid = selectedChatTaskIdRef.current;
-            const inspTid = activeInspectorTaskIdRef.current;
-            if (chatTid) {
-              bumpTaskVersion(chatTid);
-            }
-            if (inspTid && inspTid !== chatTid) {
-              bumpTaskVersion(inspTid);
+            bumpActiveProjectViews();
+            if (syncStatusRef.current === "error") {
+              scheduleSyncAutoRetry();
             }
           })
           .catch(() => undefined);
       }
       hasConnectedOnceRef.current = true;
+    } else if (
+      wsStatus === "disconnected" &&
+      prevStatus === "connected" &&
+      hasConnectedOnceRef.current
+    ) {
+      setSyncStatus("error");
+      scheduleSyncAutoRetry();
     }
-  }, [wsStatus, authStatus, refreshAll, bumpTaskVersion]);
+  }, [
+    wsStatus,
+    authStatus,
+    refreshAll,
+    bumpActiveProjectViews,
+    scheduleSyncAutoRetry,
+  ]);
+
+  useEffect(() => {
+    return subscribeUnauthorizedApi(() => {
+      if (authStatusRef.current !== "authenticated") {
+        return;
+      }
+      if (unauthorizedProbeInFlightRef.current) {
+        return;
+      }
+      const probe = (async () => {
+        try {
+          await api.me();
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            handleUnauthorizedSession(
+              "当前登录会话已过期或授权已失效，请重新登录。",
+            );
+          }
+        }
+      })().finally(() => {
+        if (unauthorizedProbeInFlightRef.current === probe) {
+          unauthorizedProbeInFlightRef.current = null;
+        }
+      });
+      unauthorizedProbeInFlightRef.current = probe;
+    });
+  }, [handleUnauthorizedSession]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") {
+      return;
+    }
+    return subscribeDesktopServerRecovered(() => {
+      if (authStatusRef.current === "authenticated") {
+        void recoverConnectionAndSync("online");
+      }
+    });
+  }, [authStatus, recoverConnectionAndSync]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") {
+      return;
+    }
+    return subscribeAppLifecycle({
+      onForeground: ({ backgroundDurationMs, source }) => {
+        void recoverConnectionAndSync(
+          source === "online" ? "online" : "foreground",
+          backgroundDurationMs,
+        );
+      },
+    });
+  }, [authStatus, recoverConnectionAndSync]);
+
+  useEffect(() => {
+    const totalPending =
+      dispatchOverview.pendingDecisions.length +
+      inbox.blockers.length +
+      inbox.gates.length;
+    if (authStatus !== "authenticated") {
+      prevDecisionCountRef.current = null;
+      void syncNativeBadge(0);
+      return;
+    }
+    void syncNativeBadge(totalPending);
+    const prev = prevDecisionCountRef.current;
+    const currentDecisions = dispatchOverview.pendingDecisions.length;
+    if (notificationsEnabled && prev !== null && currentDecisions > prev) {
+      const latest = dispatchOverview.pendingDecisions[0];
+      if (latest) {
+        void sendNativeNotification(
+          `GameStudio · ${latest.projectName} 待你拍板`,
+          latest.title,
+        );
+      }
+    }
+    prevDecisionCountRef.current = currentDecisions;
+  }, [
+    authStatus,
+    notificationsEnabled,
+    dispatchOverview.pendingDecisions,
+    inbox.blockers.length,
+    inbox.gates.length,
+  ]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") {
+      return;
+    }
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) {
+        return;
+      }
+      void refreshRuntimeAndDispatch().catch(() => undefined);
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [authStatus, refreshRuntimeAndDispatch]);
 
   useEffect(() => {
     let active = true;
-    api
-      .me()
-      .then(async (res) => {
-        if (!active) return;
-        setUser(res.user);
-        setProducerMemberId(res.producerMemberId);
-        setAuthStatus("authenticated");
-        wsClientRef.current?.connect();
-        await refreshAll().catch(() => undefined);
-      })
-      .catch(() => {
-        if (!active) return;
-        setAuthStatus("unauthenticated");
-      });
-    return () => {
-      active = false;
+    const hydrateFromSnapshot = (
+      snapshot: NonNullable<ReturnType<typeof readWorkspaceSnapshot>>,
+    ) => {
+      if (snapshot.projects.length > 0 && projectsRef.current.length === 0) {
+        projectsRef.current = snapshot.projects;
+        setProjects(snapshot.projects);
+      }
+      if (
+        snapshot.dispatchOverview &&
+        (snapshot.dispatchOverview.projects.length > 0 ||
+          snapshot.dispatchOverview.pendingDecisions.length > 0) &&
+        dispatchOverviewRef.current.projects.length === 0
+      ) {
+        dispatchOverviewRef.current = snapshot.dispatchOverview;
+        setDispatchOverview(snapshot.dispatchOverview);
+      }
+      if (
+        selectedProjectIdRef.current === "all" &&
+        snapshot.selectedProjectId !== "all"
+      ) {
+        selectedProjectIdRef.current = snapshot.selectedProjectId;
+        setSelectedProjectId(snapshot.selectedProjectId);
+      }
     };
-  }, [refreshAll]);
+
+    const bootstrap = async () => {
+      await bootstrapDesktopRuntime();
+      const hasToken = Boolean(getAppSessionToken());
+      const hasDualProfiles =
+        Boolean(getSavedLanProfile()) || Boolean(getSavedRelayBackup());
+      if (hasToken && (isCapacitorRuntime() || hasDualProfiles)) {
+        const res = await resolvePreferredConnection({ timeoutMs: 1200 }).catch(
+          () => null,
+        );
+        if (active && res) {
+          setConnectionChannel(res.channel);
+        }
+      }
+
+      let meRes: { user: User; producerMemberId: string };
+      try {
+        meRes = await api.me();
+      } catch (firstErr) {
+        if (firstErr instanceof ApiError && firstErr.status === 401) {
+          throw firstErr;
+        }
+        if (
+          isTauriRuntime() &&
+          !getRelayAccessToken() &&
+          isLocalLoopbackServerUrl()
+        ) {
+          const woke = await maybeWakeDesktopLocalServer(true);
+          if (woke) {
+            try {
+              meRes = await api.me();
+            } catch (desktopRetryErr) {
+              if (
+                desktopRetryErr instanceof ApiError &&
+                desktopRetryErr.status === 401
+              ) {
+                throw desktopRetryErr;
+              }
+              const cached = hasToken ? readWorkspaceSnapshot() : null;
+              if (active && cached) {
+                userRef.current = cached.user;
+                producerMemberIdRef.current = cached.producerMemberId;
+                setUser(cached.user);
+                setProducerMemberId(cached.producerMemberId);
+                hydrateFromSnapshot(cached);
+                setConnectionChannel(getActiveConnectionChannel());
+                setAuthStatus("authenticated");
+                setSyncStatus("error");
+                setSyncError("本地控制面唤醒中，已恢复上次内容，正在后台重连…");
+                wsClientRef.current?.connect();
+                scheduleSyncAutoRetry();
+                return;
+              }
+              throw desktopRetryErr;
+            }
+          } else {
+            const cached = hasToken ? readWorkspaceSnapshot() : null;
+            if (active && cached) {
+              userRef.current = cached.user;
+              producerMemberIdRef.current = cached.producerMemberId;
+              setUser(cached.user);
+              setProducerMemberId(cached.producerMemberId);
+              hydrateFromSnapshot(cached);
+              setConnectionChannel(getActiveConnectionChannel());
+              setAuthStatus("authenticated");
+              setSyncStatus("error");
+              setSyncError("本地控制面尚未就绪，已恢复上次内容，正在后台拉起…");
+              wsClientRef.current?.connect();
+              scheduleSyncAutoRetry();
+              return;
+            }
+            throw firstErr;
+          }
+        } else if (hasToken && (isCapacitorRuntime() || hasDualProfiles)) {
+          const retryChannel = await resolvePreferredConnection({
+            timeoutMs: 1600,
+          }).catch(() => null);
+          if (active && retryChannel) {
+            setConnectionChannel(retryChannel.channel);
+          }
+          try {
+            meRes = await api.me();
+          } catch (secondErr) {
+            if (secondErr instanceof ApiError && secondErr.status === 401) {
+              throw secondErr;
+            }
+            const cached = readWorkspaceSnapshot();
+            if (active && cached) {
+              userRef.current = cached.user;
+              producerMemberIdRef.current = cached.producerMemberId;
+              setUser(cached.user);
+              setProducerMemberId(cached.producerMemberId);
+              hydrateFromSnapshot(cached);
+              setConnectionChannel(getActiveConnectionChannel());
+              setAuthStatus("authenticated");
+              setSyncStatus("error");
+              setSyncError("网络连接暂不可达，已恢复上次内容，正在后台重连…");
+              wsClientRef.current?.connect();
+              scheduleSyncAutoRetry();
+              return;
+            }
+            throw secondErr;
+          }
+        } else {
+          const cached = hasToken ? readWorkspaceSnapshot() : null;
+          if (active && cached) {
+            userRef.current = cached.user;
+            producerMemberIdRef.current = cached.producerMemberId;
+            setUser(cached.user);
+            setProducerMemberId(cached.producerMemberId);
+            hydrateFromSnapshot(cached);
+            setConnectionChannel(getActiveConnectionChannel());
+            setAuthStatus("authenticated");
+            setSyncStatus("error");
+            setSyncError("网络连接暂不可达，已恢复上次内容，正在后台重连…");
+            wsClientRef.current?.connect();
+            scheduleSyncAutoRetry();
+            return;
+          }
+          throw firstErr;
+        }
+      }
+
+      if (!active) return;
+      userRef.current = meRes.user;
+      producerMemberIdRef.current = meRes.producerMemberId;
+      setUser(meRes.user);
+      setProducerMemberId(meRes.producerMemberId);
+      const cached = readWorkspaceSnapshot();
+      if (cached && cached.user.id === meRes.user.id) {
+        hydrateFromSnapshot(cached);
+      }
+      setConnectionChannel(getActiveConnectionChannel());
+      setAuthStatus("authenticated");
+      wsClientRef.current?.connect();
+      await refreshAll(meRes.user).catch(() => undefined);
+      if (active && syncStatusRef.current === "error") {
+        scheduleSyncAutoRetry();
+      }
+      await refreshLanDiscoveryStatus().catch(() => undefined);
+    };
+
+    void bootstrap().catch((err) => {
+      if (!active) return;
+      if (err instanceof ApiError && err.status === 401) {
+        clearWorkspaceSnapshots();
+        if (Boolean(getAppSessionToken()) && Boolean(getSavedLanProfile())) {
+          setAppSessionToken(null);
+          setAuthNotice("当前设备授权已失效或已在桌面端撤销，请重新配对授权。");
+        }
+      }
+      setAuthStatus("unauthenticated");
+    });
+      return () => {
+        active = false;
+      };
+    },
+    [
+      maybeWakeDesktopLocalServer,
+      refreshAll,
+      refreshLanDiscoveryStatus,
+      scheduleSyncAutoRetry,
+      setSelectedProjectId,
+    ],
+  );
 
   const login = useCallback(
     async (password: string, username?: string) => {
       const res = await api.login(password, username);
+      setAuthNotice(null);
+      userRef.current = res.user;
       setUser(res.user);
       setProducerMemberId(res.producerMemberId);
+      setConnectionChannel(getActiveConnectionChannel());
       setAuthStatus("authenticated");
       wsClientRef.current?.connect();
-      await refreshAll();
+      await refreshAll(res.user);
+      await refreshLanDiscoveryStatus().catch(() => undefined);
     },
-    [refreshAll],
+    [refreshAll, refreshLanDiscoveryStatus],
+  );
+
+  const loginWithSessionToken = useCallback(
+    async (params: {
+      sessionToken: string;
+      user: User;
+      producerMemberId: string;
+    }) => {
+      setAppSessionToken(params.sessionToken);
+      setAuthNotice(null);
+      userRef.current = params.user;
+      setUser(params.user);
+      setProducerMemberId(params.producerMemberId);
+      setConnectionChannel(getActiveConnectionChannel());
+      setAuthStatus("authenticated");
+      wsClientRef.current?.disconnect();
+      wsClientRef.current?.connect();
+      await refreshAll(params.user).catch(() => undefined);
+      await refreshLanDiscoveryStatus().catch(() => undefined);
+    },
+    [refreshAll, refreshLanDiscoveryStatus],
+  );
+
+  const switchConnectionChannel = useCallback(
+    async (mode: "auto" | "lan" | "relay"): Promise<ConnectionResolution> => {
+      setConnectionSwitching(true);
+      try {
+        let resolution: ConnectionResolution;
+        if (mode === "relay") {
+          const ok = activateRelayChannel();
+          resolution = {
+            channel: ok ? "relay" : getActiveConnectionChannel(),
+            serverUrl: getActiveConnectionChannel() === "relay" ? "relay" : "",
+            switched: ok,
+            discoveredServers: [],
+          };
+        } else {
+          resolution = await resolvePreferredConnection({
+            timeoutMs: 1600,
+            forceNativeScan: mode === "lan",
+          });
+        }
+        setConnectionChannel(resolution.channel);
+        if (authStatus === "authenticated") {
+          wsClientRef.current?.disconnect();
+          wsClientRef.current?.connect();
+          await refreshAll().catch(() => undefined);
+        }
+        return resolution;
+      } finally {
+        setConnectionSwitching(false);
+      }
+    },
+    [authStatus, refreshAll],
   );
 
   const logout = useCallback(async () => {
     await api.logout().catch(() => undefined);
+    clearWorkspaceSnapshots();
     clearScheduledRefreshes();
     hasConnectedOnceRef.current = false;
     wsClientRef.current?.disconnect();
+    userRef.current = null;
+    producerMemberIdRef.current = null;
+    projectsRef.current = [];
+    dispatchOverviewRef.current = { projects: [], pendingDecisions: [] };
+    selectedProjectIdRef.current = "all";
     setUser(null);
     setProducerMemberId(null);
     setAuthStatus("unauthenticated");
+    setSyncStatus("idle");
+    setSyncError(null);
+    setLastSyncedAt(null);
+    setSelectedProjectId("all");
+    setActiveTab(isMobileLandingContext() ? "global_home" : "chat");
+    try {
+      window.localStorage.removeItem("gamestudio_active_tab");
+    } catch {
+      // ignore storage errors
+    }
     setProjects([]);
+    setDispatchOverview({ projects: [], pendingDecisions: [] });
     setInbox({ blockers: [], gates: [] });
     setDagByProject({});
     dagCacheKeysRef.current.clear();
@@ -581,14 +3073,36 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setLocks({ locks: [], waitQueue: [] });
     setRunnerTokens([]);
     setSkills([]);
+    setSkillsLoaded(false);
+    setReportedSubviewSignals({});
+    setSidebarSeenState({});
+    setSidebarSeenLoadedUserId(null);
+    setCompletionSeenState(createEmptyCompletionSeenState());
+    setCompletionSeenLoadedUserId(null);
     setRoles([]);
     setMembers([]);
+    setUsers([]);
+    setWorkflowTemplates([]);
+    setWorkflowRuns([]);
+    setDiscussions([]);
+    setDiscussionDeltasById({});
+    setDiscussionVersionById({});
+    setSelectedDiscussionId(null);
+    setCreateProjectModalOpen(false);
+    setAccountModalOpen(false);
+    setLaunchWorkflowModalState({ open: false });
     setTranscriptDeltasByRun({});
     setTaskVersionById({});
     setSettledRunIds({});
     setSelectedChatTaskId(null);
     setActiveInspectorTaskId(null);
-  }, [clearScheduledRefreshes]);
+    setSubscriptionUsage(null);
+    setSubscriptionUsageError(null);
+    setLanDiscoveryStatus(null);
+    setLiveWorkerActivityByTicketId({});
+    clearWorkerSessionFocus();
+    prevLanPendingCountRef.current = null;
+  }, [clearScheduledRefreshes, clearWorkerSessionFocus, setSelectedProjectId]);
 
   const navigateGovernance = useCallback((section: GovernanceSection) => {
     setGovernanceSection(section);
@@ -601,8 +3115,183 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const openTaskInspector = useCallback((taskId: string) => {
+    dispatchExecutionDrawer({ type: "close" });
     setActiveInspectorTaskId(taskId);
   }, []);
+
+  const openDiscussion = useCallback((discussionId: string) => {
+    setSelectedDiscussionId(discussionId);
+    setActiveTab("discussions");
+  }, []);
+
+  const openGameStudio = useCallback(
+    (projectId: string, discussionId?: string) => {
+      setSelectedProjectId(projectId);
+      if (discussionId) {
+        setSelectedDiscussionId(discussionId);
+      }
+      setActiveTab("studio");
+      void refreshProjectDag(projectId).catch(() => undefined);
+    },
+    [refreshProjectDag],
+  );
+
+  const openExecutionDrawer = useCallback(
+    (
+      tab: ExecutionDrawerTab = "workers",
+      jobId?: string | null,
+      capsuleMessageId?: string | null,
+      projectId?: string | null,
+      scope?: ExecutionDrawerScope,
+    ) => {
+      setActiveInspectorTaskId(null);
+      const inGlobalTab =
+        activeTabRef.current === "global_board" ||
+        activeTabRef.current === "global_chat";
+      const explicitProjectId =
+        projectId !== undefined ? projectId : inGlobalTab ? undefined : null;
+      const explicitScope =
+        scope !== undefined ? scope : inGlobalTab ? undefined : "project";
+      dispatchExecutionDrawer({
+        type: "open",
+        tab,
+        jobId,
+        capsuleMessageId,
+        ...(explicitProjectId !== undefined ? { projectId: explicitProjectId } : {}),
+        ...(explicitScope !== undefined ? { scope: explicitScope } : {}),
+      });
+    },
+    [],
+  );
+
+  const openReportFileDiff = useCallback(
+    (taskId: string, filePath: string, projectId?: string | null) => {
+      const cleanTaskId = taskId.trim();
+      const cleanPath = filePath.trim();
+      if (!cleanTaskId || !cleanPath) return;
+      setActiveInspectorTaskId(null);
+      dispatchExecutionDrawer({
+        type: "open",
+        tab: "report",
+        jobId: cleanTaskId,
+        projectId: projectId ?? null,
+        scope: "project",
+        diffFilePath: cleanPath,
+      });
+    },
+    [],
+  );
+
+  const clearReportFileDiff = useCallback(() => {
+    const cur = executionDrawerRef.current;
+    dispatchExecutionDrawer({
+      type: "open",
+      tab: "report",
+      jobId: cur.selectedJobId,
+      capsuleMessageId: cur.selectedCapsuleId,
+      projectId: cur.selectedProjectId ?? null,
+      scope: cur.scope ?? "project",
+      diffFilePath: null,
+    });
+  }, []);
+
+  const toggleExecutionDrawer = useCallback(
+    (
+      defaultTabWhenOpening?: ExecutionDrawerTab,
+      defaultScope?: ExecutionDrawerScope,
+    ) => {
+      setActiveInspectorTaskId(null);
+      dispatchExecutionDrawer({
+        type: "toggle",
+        defaultTabWhenOpening,
+        defaultScope,
+      });
+    },
+    [],
+  );
+
+  const closeExecutionDrawer = useCallback(() => {
+    dispatchExecutionDrawer({ type: "close" });
+  }, []);
+
+  const openGlobalChatWithProjects = useCallback(
+    (projectIds: string[]) => {
+      setPendingGlobalMentionProjectIds(
+        Array.from(new Set(projectIds.filter(Boolean))),
+      );
+      recordNavigationBeforeJump({ activeTab: "global_chat" });
+      markOutcomeKeySeenRef.current(GLOBAL_OUTCOME_KEY);
+      setActiveTabState("global_chat");
+    },
+    [recordNavigationBeforeJump, setActiveTabState],
+  );
+
+  const openProjectChat = useCallback(
+    (projectId: string) => {
+      clearWorkerSessionFocus();
+      recordNavigationBeforeJump({
+        activeTab: "chat",
+        projectId,
+        projectViewMode: "chat",
+      });
+      markOutcomeKeySeenRef.current(projectId);
+      setSelectedProjectId(projectId);
+      setProjectViewMode("chat");
+      setActiveTabState("chat");
+      if (
+        executionDrawerRef.current.open &&
+        (executionDrawerRef.current.scope === "global_queue" ||
+          (executionDrawerRef.current.selectedProjectId &&
+            executionDrawerRef.current.selectedProjectId !== projectId))
+      ) {
+        dispatchExecutionDrawer({
+          type: "open",
+          tab: executionDrawerRef.current.tab,
+          jobId: null,
+          capsuleMessageId: null,
+          projectId: null,
+          scope: "project",
+        });
+      }
+    },
+    [
+      clearWorkerSessionFocus,
+      recordNavigationBeforeJump,
+      setActiveTabState,
+      setProjectViewMode,
+      setSelectedProjectId,
+    ],
+  );
+
+  const openWorkerLiveSession = useCallback(
+    (
+      jobId: string,
+      options?: { projectId?: string; returnView?: ProjectViewMode },
+    ) => {
+      if (options?.projectId) {
+        setSelectedProjectId(options.projectId);
+      }
+      const nextReturn = options?.returnView ?? projectViewModeRef.current;
+      setWorkerSessionReturnView(nextReturn);
+      setFocusedWorkerSessionJobId(jobId);
+      setActiveTabState("chat");
+      dispatchExecutionDrawer({ type: "close" });
+    },
+    [setSelectedProjectId],
+  );
+
+  const closeWorkerLiveSession = useCallback(() => {
+    const restoreView = workerSessionReturnViewRef.current;
+    clearWorkerSessionFocus();
+    if (restoreView) {
+      setProjectViewModeState(restoreView);
+      try {
+        window.localStorage.setItem("gamestudio_project_view", restoreView);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [clearWorkerSessionFocus]);
 
   const clearTranscriptDeltas = useCallback(
     (runId: string, upToSeq?: number) => {
@@ -630,12 +3319,445 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const clearDiscussionDeltas = useCallback((discussionId: string) => {
+    setDiscussionDeltasById((prev) => {
+      if (!(discussionId in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[discussionId];
+      return copy;
+    });
+  }, []);
+
+  const reportProjectSubviewSignals = useCallback(
+    (
+      projectId: string,
+      signals: Partial<Record<ProjectViewMode, SubviewChannelSignals>>,
+    ) => {
+      if (!projectId) {
+        return;
+      }
+      setReportedSubviewSignals((prev) => {
+        const existingProj = prev[projectId];
+        let changed = false;
+        let nextProj = existingProj;
+        for (const [modeKey, channels] of Object.entries(signals)) {
+          if (!channels) continue;
+          const mode = modeKey as ProjectViewMode;
+          const existingMode = existingProj?.[mode];
+          let modeChanged = false;
+          for (const [ch, fp] of Object.entries(channels)) {
+            if (existingMode?.[ch] !== fp) {
+              modeChanged = true;
+              break;
+            }
+          }
+          if (!modeChanged) continue;
+          if (!changed) {
+            nextProj = { ...(existingProj ?? {}) };
+            changed = true;
+          }
+          nextProj![mode] = {
+            ...(existingMode ?? {}),
+            ...channels,
+          };
+        }
+        if (!changed || !nextProj) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [projectId]: nextProj,
+        };
+      });
+    },
+    [],
+  );
+
+  const overviewByProjectIdForUnread = useMemo(
+    () =>
+      new Map(dispatchOverview.projects.map((item) => [item.projectId, item])),
+    [dispatchOverview.projects],
+  );
+
+  const currentSubviewSignals = useMemo(
+    () =>
+      buildProjectSubviewSignals({
+        projects,
+        overviewByProjectId: overviewByProjectIdForUnread,
+        dagByProject,
+        skills,
+        skillsLoaded,
+        knowledgeCountByProject,
+        reportedSignalsByProject: reportedSubviewSignals,
+      }),
+    [
+      projects,
+      overviewByProjectIdForUnread,
+      dagByProject,
+      skills,
+      skillsLoaded,
+      knowledgeCountByProject,
+      reportedSubviewSignals,
+    ],
+  );
+
+  const activeSubviewTarget = useMemo<ActiveProjectSubviewTarget | null>(() => {
+    if (authStatus !== "authenticated" || activeTab !== "chat") {
+      return null;
+    }
+    const effectivePid =
+      selectedProjectId !== "all"
+        ? projects.find((p) => p.id === selectedProjectId)?.id ??
+          projects[0]?.id ??
+          null
+        : projects[0]?.id ?? null;
+    if (!effectivePid) {
+      return null;
+    }
+    return { projectId: effectivePid, viewMode: projectViewMode };
+  }, [authStatus, activeTab, selectedProjectId, projects, projectViewMode]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !user?.id) {
+      return;
+    }
+    if (sidebarSeenLoadedUserId === user.id) {
+      return;
+    }
+    const persisted = readSidebarSeenState(getSidebarSeenStorageKey(user.id));
+    setSidebarSeenState(persisted);
+    setSidebarSeenLoadedUserId(user.id);
+  }, [authStatus, user?.id, sidebarSeenLoadedUserId]);
+
+  useEffect(() => {
+    if (
+      authStatus !== "authenticated" ||
+      !user?.id ||
+      sidebarSeenLoadedUserId !== user.id
+    ) {
+      return;
+    }
+    setSidebarSeenState((prev) => {
+      const { nextSeen, changed } = reconcileSidebarSeenState(
+        prev,
+        currentSubviewSignals,
+        activeSubviewTarget,
+      );
+      if (changed) {
+        writeSidebarSeenState(getSidebarSeenStorageKey(user.id), nextSeen);
+        return nextSeen;
+      }
+      return prev;
+    });
+  }, [
+    authStatus,
+    user?.id,
+    sidebarSeenLoadedUserId,
+    currentSubviewSignals,
+    activeSubviewTarget,
+  ]);
+
+  const markProjectSubviewSeen = useCallback(
+    (projectId: string, viewMode: ProjectViewMode) => {
+      const uid = userRef.current?.id;
+      setSidebarSeenState((prev) => {
+        const next = computeMarkedProjectSubviewSeen(
+          prev,
+          currentSubviewSignals,
+          projectId,
+          viewMode,
+        );
+        if (next !== prev && uid) {
+          writeSidebarSeenState(getSidebarSeenStorageKey(uid), next);
+        }
+        return next;
+      });
+    },
+    [currentSubviewSignals],
+  );
+
+  const isProjectSubviewUnread = useCallback(
+    (projectId: string, viewMode: ProjectViewMode) => {
+      if (
+        authStatus !== "authenticated" ||
+        !user?.id ||
+        sidebarSeenLoadedUserId !== user.id
+      ) {
+        return false;
+      }
+      return checkProjectSubviewUnread(
+        sidebarSeenState,
+        currentSubviewSignals,
+        projectId,
+        viewMode,
+        activeSubviewTarget,
+      );
+    },
+    [
+      authStatus,
+      user?.id,
+      sidebarSeenLoadedUserId,
+      sidebarSeenState,
+      currentSubviewSignals,
+      activeSubviewTarget,
+    ],
+  );
+
+  const currentOutcomeSignals = useMemo<ProjectOutcomeSignalsMap>(() => {
+    const map: ProjectOutcomeSignalsMap = {};
+    for (const item of dispatchOverview.projects) {
+      map[item.projectId] = buildProjectOutcomeFingerprint(item);
+    }
+    if (dispatchOverview.globalThread) {
+      map[GLOBAL_OUTCOME_KEY] = buildGlobalOutcomeFingerprint(
+        dispatchOverview.globalThread,
+      );
+    }
+    return map;
+  }, [dispatchOverview.projects, dispatchOverview.globalThread]);
+
+  const activeCompletionTarget = useMemo<ActiveCompletionViewTarget>(() => {
+    if (authStatus !== "authenticated") {
+      return null;
+    }
+    if (activeTab === "global_chat") {
+      return { scope: "global_chat" };
+    }
+    if (activeSubviewTarget) {
+      return {
+        scope: "project",
+        projectId: activeSubviewTarget.projectId,
+        viewMode: activeSubviewTarget.viewMode,
+      };
+    }
+    return null;
+  }, [authStatus, activeTab, activeSubviewTarget]);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated" || !user?.id) {
+      return;
+    }
+    if (completionSeenLoadedUserId === user.id) {
+      return;
+    }
+    const persisted = readCompletionSeenState(
+      getCompletionSeenStorageKey(user.id),
+    );
+    setCompletionSeenState(persisted);
+    setCompletionSeenLoadedUserId(user.id);
+  }, [authStatus, user?.id, completionSeenLoadedUserId]);
+
+  useEffect(() => {
+    if (
+      authStatus !== "authenticated" ||
+      !user?.id ||
+      completionSeenLoadedUserId !== user.id
+    ) {
+      return;
+    }
+    setCompletionSeenState((prev) => {
+      const { nextSeen, changed } = reconcileCompletionSeenState(
+        prev,
+        currentOutcomeSignals,
+        activeCompletionTarget,
+      );
+      if (changed) {
+        writeCompletionSeenState(getCompletionSeenStorageKey(user.id), nextSeen);
+        return nextSeen;
+      }
+      return prev;
+    });
+  }, [
+    authStatus,
+    user?.id,
+    completionSeenLoadedUserId,
+    currentOutcomeSignals,
+    activeCompletionTarget,
+  ]);
+
+  const markProjectOutcomeSeen = useCallback(
+    (projectId: string) => {
+      if (!projectId) {
+        return;
+      }
+      const uid = userRef.current?.id;
+      setCompletionSeenState((prev) => {
+        const next = computeMarkedProjectOutcomeSeen(
+          prev,
+          currentOutcomeSignals,
+          projectId,
+        );
+        if (next !== prev && uid) {
+          writeCompletionSeenState(getCompletionSeenStorageKey(uid), next);
+        }
+        return next;
+      });
+    },
+    [currentOutcomeSignals],
+  );
+
+  const markGlobalOutcomeSeen = useCallback(() => {
+    markProjectOutcomeSeen(GLOBAL_OUTCOME_KEY);
+  }, [markProjectOutcomeSeen]);
+
+  markOutcomeKeySeenRef.current = markProjectOutcomeSeen;
+
+  const isProjectOutcomeUnread = useCallback(
+    (projectId: string) => {
+      if (
+        authStatus !== "authenticated" ||
+        !user?.id ||
+        completionSeenLoadedUserId !== user.id
+      ) {
+        return false;
+      }
+      return checkProjectOutcomeUnread(
+        completionSeenState,
+        currentOutcomeSignals,
+        projectId,
+        activeCompletionTarget,
+      );
+    },
+    [
+      authStatus,
+      user?.id,
+      completionSeenLoadedUserId,
+      completionSeenState,
+      currentOutcomeSignals,
+      activeCompletionTarget,
+    ],
+  );
+
+  const isGlobalOutcomeUnread = useMemo(
+    () => isProjectOutcomeUnread(GLOBAL_OUTCOME_KEY),
+    [isProjectOutcomeUnread],
+  );
+
+  const reportCompletedJobsSnapshot = useCallback(
+    (
+      projectId: string,
+      jobs: ReadonlyArray<CompletedJobRef>,
+      viewedJobId: string | null = null,
+    ) => {
+      if (!projectId) {
+        return;
+      }
+      const uid = userRef.current?.id;
+      setCompletionSeenState((prev) => {
+        const { nextSeen, changed } = reconcileCompletedJobsSeenState(
+          prev,
+          projectId,
+          jobs,
+          viewedJobId,
+        );
+        if (changed) {
+          if (uid) {
+            writeCompletionSeenState(getCompletionSeenStorageKey(uid), nextSeen);
+          }
+          return nextSeen;
+        }
+        return prev;
+      });
+    },
+    [],
+  );
+
+  const isCompletedJobUnread = useCallback(
+    (projectId: string, job: CompletedJobRef) => {
+      if (
+        authStatus !== "authenticated" ||
+        !user?.id ||
+        completionSeenLoadedUserId !== user.id
+      ) {
+        return false;
+      }
+      return checkCompletedJobUnread(completionSeenState, projectId, job);
+    },
+    [authStatus, user?.id, completionSeenLoadedUserId, completionSeenState],
+  );
+
+  const markCompletedJobSeen = useCallback(
+    (projectId: string, job: CompletedJobRef) => {
+      if (!projectId) {
+        return;
+      }
+      const uid = userRef.current?.id;
+      setCompletionSeenState((prev) => {
+        const next = computeMarkedCompletedJobSeen(prev, projectId, job);
+        if (next !== prev && uid) {
+          writeCompletionSeenState(getCompletionSeenStorageKey(uid), next);
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const subscribeWorkerStream = useCallback(
+    (
+      ticketId: string,
+      listener: (ev: {
+        projectId: string;
+        ticketId: string;
+        assignmentId?: string | null;
+        entry: WorkerStreamEntry;
+        liveActivity?: WorkerLiveActivityProtocol | null;
+        ts: number;
+      }) => void,
+    ) => {
+      const map = workerStreamListenersRef.current;
+      let set = map.get(ticketId);
+      if (!set) {
+        set = new Set();
+        map.set(ticketId, set);
+      }
+      set.add(listener);
+      return () => {
+        const current = map.get(ticketId);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) {
+          map.delete(ticketId);
+        }
+      };
+    },
+    [],
+  );
+
   const value = useMemo<StudioContextValue>(
     () => ({
       authStatus,
       user,
+      setUser,
+      can,
       producerMemberId,
       wsStatus,
+      theme,
+      toggleTheme,
+      palette,
+      setPalette,
+      resetPalette,
+      typography,
+      setTypography,
+      resetTypography,
+      proMode,
+      setProMode,
+      notificationsEnabled,
+      setNotificationsEnabled,
+      sendShortcut,
+      setSendShortcut,
+      rightPanelWidth,
+      setRightPanelWidth,
+      resetRightPanelWidth,
+      leftSidebarWidth,
+      setLeftSidebarWidth,
+      resetLeftSidebarWidth,
+      leftSidebarCollapsed,
+      setLeftSidebarCollapsed,
+      effectiveLeftSidebarWidth,
+      effectiveRightPanelWidth,
+      leftSidebarMaxAllowed: effectivePanelLayout.leftMaxAllowed,
+      rightPanelMaxAllowed: effectivePanelLayout.rightMaxAllowed,
       activeTab,
       setActiveTab,
       governanceSection,
@@ -653,6 +3775,23 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       skills,
       roles,
       members,
+      users,
+      workflowTemplates,
+      workflowRuns,
+      discussions,
+      discussionDeltasById,
+      discussionVersionById,
+      selectedDiscussionId,
+      setSelectedDiscussionId,
+      createProjectModalOpen,
+      setCreateProjectModalOpen,
+      createProjectModalTab,
+      setCreateProjectModalTab,
+      openCreateProjectModal,
+      accountModalOpen,
+      setAccountModalOpen,
+      launchWorkflowModalState,
+      setLaunchWorkflowModalState,
       transcriptDeltasByRun,
       selectedChatTaskId,
       setSelectedChatTaskId,
@@ -662,27 +3801,149 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       taskVersionById,
       settledRunIds,
       loadingData,
+      syncStatus,
+      syncError,
+      lastSyncedAt,
+      retrySyncNow,
       login,
+      loginWithSessionToken,
       logout,
+      authNotice,
+      clearAuthNotice,
+      connectionChannel,
+      connectionSwitching,
+      switchConnectionChannel,
+      lanDiscoveryStatus,
+      pendingLanPairings: lanDiscoveryStatus?.pendingRequests ?? [],
+      refreshLanDiscoveryStatus,
+      approveLanPairing,
+      rejectLanPairing,
+      revokePairedDevice,
       refreshAll,
       refreshInbox,
       refreshProjectDag,
       refreshChats,
       refreshNodesAndLocks,
       refreshCatalog,
+      refreshWorkflows,
+      refreshDiscussions,
+      refreshUsers,
       openTaskChat,
       openTaskInspector,
+      openDiscussion,
+      openGameStudio,
+      runtimeStatus,
+      studioSettings,
+      setStudioSettingsSnapshot: applyStudioSettingsIfChanged,
+      studioPlugins,
+      refreshStudioPlugins,
+      setStudioPluginsSnapshot,
+      subscriptionUsage,
+      subscriptionUsageLoading,
+      subscriptionUsageError,
+      refreshSubscriptionUsage,
+      setSubscriptionUsageSnapshot,
+      settingsSection,
+      setSettingsSection,
+      settingsAnchorId,
+      clearSettingsAnchorId,
+      openSettings,
+      navigationBackTarget,
+      goBackNavigation,
+      clearNavigationBackTarget,
+      dispatchOverview,
+      dispatchVersionByProject,
+      globalBoardVersion,
+      globalDispatchVersion,
+      bumpGlobalDispatchVersion,
+      pendingGlobalMentionProjectIds,
+      setPendingGlobalMentionProjectIds,
+      openGlobalChatWithProjects,
+      executionDrawerOpen,
+      executionDrawerTab,
+      selectedExecutionJobId,
+      selectedExecutionCapsuleId,
+      selectedExecutionProjectId,
+      executionDrawerScope,
+      selectedExecutionDiffFilePath,
+      openExecutionDrawer,
+      openReportFileDiff,
+      clearReportFileDiff,
+      toggleExecutionDrawer,
+      closeExecutionDrawer,
+      activeCapabilityRun,
+      setActiveCapabilityRun,
+      projectViewMode,
+      setProjectViewMode,
+      selectedKnowledgePath,
+      setSelectedKnowledgePath,
+      openKnowledgeDoc,
+      selectedTaskReportId,
+      setSelectedTaskReportId,
+      openTaskReport,
+      openProjectView,
+      knowledgeCountByProject,
+      setProjectKnowledgeCount,
+      reportProjectSubviewSignals,
+      isProjectSubviewUnread,
+      markProjectSubviewSeen,
+      isProjectOutcomeUnread,
+      isGlobalOutcomeUnread,
+      markProjectOutcomeSeen,
+      markGlobalOutcomeSeen,
+      reportCompletedJobsSnapshot,
+      isCompletedJobUnread,
+      markCompletedJobSeen,
+      bumpProjectDispatchVersion: bumpDispatchVersion,
+      markDecisionResolved,
+      refreshRuntimeAndDispatch,
+      openProjectChat,
       clearTranscriptDeltas,
+      clearDiscussionDeltas,
+      liveWorkerActivityByTicketId,
+      focusedWorkerSessionJobId,
+      workerSessionReturnView,
+      activeWorkerSessionHeader,
+      setActiveWorkerSessionHeader,
+      openWorkerLiveSession,
+      closeWorkerLiveSession,
+      subscribeWorkerStream,
     }),
     [
       authStatus,
       user,
+      can,
       producerMemberId,
       wsStatus,
+      theme,
+      toggleTheme,
+      palette,
+      setPalette,
+      resetPalette,
+      typography,
+      setTypography,
+      resetTypography,
+      proMode,
+      setProMode,
+      notificationsEnabled,
+      setNotificationsEnabled,
+      sendShortcut,
+      setSendShortcut,
+      rightPanelWidth,
+      setRightPanelWidth,
+      resetRightPanelWidth,
+      leftSidebarWidth,
+      setLeftSidebarWidth,
+      resetLeftSidebarWidth,
+      leftSidebarCollapsed,
+      effectiveLeftSidebarWidth,
+      effectiveRightPanelWidth,
+      effectivePanelLayout,
       activeTab,
       governanceSection,
       navigateGovernance,
       selectedProjectId,
+      setSelectedProjectId,
       projects,
       inbox,
       dagByProject,
@@ -693,6 +3954,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       skills,
       roles,
       members,
+      users,
+      workflowTemplates,
+      workflowRuns,
+      discussions,
+      discussionDeltasById,
+      discussionVersionById,
+      selectedDiscussionId,
+      createProjectModalOpen,
+      createProjectModalTab,
+      openCreateProjectModal,
+      accountModalOpen,
+      launchWorkflowModalState,
       transcriptDeltasByRun,
       selectedChatTaskId,
       activeInspectorTaskId,
@@ -700,23 +3973,119 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       taskVersionById,
       settledRunIds,
       loadingData,
+      syncStatus,
+      syncError,
+      lastSyncedAt,
+      retrySyncNow,
       login,
+      loginWithSessionToken,
       logout,
+      authNotice,
+      clearAuthNotice,
+      connectionChannel,
+      connectionSwitching,
+      switchConnectionChannel,
+      lanDiscoveryStatus,
+      refreshLanDiscoveryStatus,
+      approveLanPairing,
+      rejectLanPairing,
+      revokePairedDevice,
       refreshAll,
       refreshInbox,
       refreshProjectDag,
       refreshChats,
       refreshNodesAndLocks,
       refreshCatalog,
+      refreshWorkflows,
+      refreshDiscussions,
+      refreshUsers,
       openTaskChat,
       openTaskInspector,
+      openDiscussion,
+      openGameStudio,
+      runtimeStatus,
+      studioSettings,
+      applyStudioSettingsIfChanged,
+      studioPlugins,
+      refreshStudioPlugins,
+      setStudioPluginsSnapshot,
+      subscriptionUsage,
+      subscriptionUsageLoading,
+      subscriptionUsageError,
+      refreshSubscriptionUsage,
+      setSubscriptionUsageSnapshot,
+      settingsSection,
+      setSettingsSection,
+      settingsAnchorId,
+      clearSettingsAnchorId,
+      openSettings,
+      navigationBackTarget,
+      goBackNavigation,
+      clearNavigationBackTarget,
+      dispatchOverview,
+      dispatchVersionByProject,
+      globalBoardVersion,
+      globalDispatchVersion,
+      bumpGlobalDispatchVersion,
+      pendingGlobalMentionProjectIds,
+      executionDrawerOpen,
+      executionDrawerTab,
+      selectedExecutionJobId,
+      selectedExecutionCapsuleId,
+      selectedExecutionProjectId,
+      executionDrawerScope,
+      selectedExecutionDiffFilePath,
+      openExecutionDrawer,
+      openReportFileDiff,
+      clearReportFileDiff,
+      toggleExecutionDrawer,
+      closeExecutionDrawer,
+      openGlobalChatWithProjects,
+      activeCapabilityRun,
+      projectViewMode,
+      setProjectViewMode,
+      selectedKnowledgePath,
+      setSelectedKnowledgePath,
+      openKnowledgeDoc,
+      selectedTaskReportId,
+      setSelectedTaskReportId,
+      openTaskReport,
+      openProjectView,
+      knowledgeCountByProject,
+      setProjectKnowledgeCount,
+      reportProjectSubviewSignals,
+      isProjectSubviewUnread,
+      markProjectSubviewSeen,
+      isProjectOutcomeUnread,
+      isGlobalOutcomeUnread,
+      markProjectOutcomeSeen,
+      markGlobalOutcomeSeen,
+      reportCompletedJobsSnapshot,
+      isCompletedJobUnread,
+      markCompletedJobSeen,
+      bumpDispatchVersion,
+      markDecisionResolved,
+      refreshRuntimeAndDispatch,
+      openProjectChat,
       clearTranscriptDeltas,
+      clearDiscussionDeltas,
+      liveWorkerActivityByTicketId,
+      focusedWorkerSessionJobId,
+      workerSessionReturnView,
+      activeWorkerSessionHeader,
+      openWorkerLiveSession,
+      closeWorkerLiveSession,
+      subscribeWorkerStream,
     ],
   );
 
   return (
     <StudioContext.Provider value={value}>{children}</StudioContext.Provider>
   );
+}
+
+export function useOptionalStudio(): StudioContextValue | null {
+  return useContext(StudioContext);
 }
 
 export function useStudio(): StudioContextValue {

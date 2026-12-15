@@ -1,0 +1,290 @@
+import crypto from "node:crypto";
+import { describe, expect, it } from "vitest";
+import {
+  DesktopUpdateManifestSchema,
+  MobileUpdateManifestSchema,
+  UpdateChannelSchema,
+  buildAndroidApkSigningPayload,
+  buildWebBundleSigningPayload,
+  compareSemver,
+  evaluateMobileUpdatePlan,
+  isAllowedUpdateEndpointUrl,
+  isSemverGreater,
+  isSemverGte,
+  verifyEd25519Signature,
+} from "../src/index.js";
+
+describe("@gamestudio/protocol update distribution schemas & logic", () => {
+  it("compares SemVer strings accurately including prerelease and v-prefix", () => {
+    expect(compareSemver("0.4.0", "0.3.2")).toBe(1);
+    expect(compareSemver("v0.4.0", "0.4.0")).toBe(0);
+    expect(compareSemver("0.3.9", "0.3.10")).toBe(-1);
+    expect(compareSemver("0.4.0", "0.4.0-rc.1")).toBe(1);
+    expect(compareSemver("0.4.0-rc.1", "0.4.0-rc.2")).toBe(-1);
+    expect(isSemverGreater("0.4.0", "0.3.2")).toBe(true);
+    expect(isSemverGreater("0.3.2", "0.3.2")).toBe(false);
+    expect(isSemverGte("0.4.0", "0.4.0")).toBe(true);
+    expect(isSemverGte("0.3.9", "0.4.0")).toBe(false);
+  });
+
+  it("validates Tauri latest.json and mobile-manifest.json schemas", () => {
+    expect(UpdateChannelSchema.parse("stable")).toBe("stable");
+    expect(UpdateChannelSchema.parse("lan-dev")).toBe("lan-dev");
+
+    const desktop = DesktopUpdateManifestSchema.parse({
+      version: "0.4.0",
+      notes: "LAN + GitHub auto-update",
+      pub_date: "2026-12-15T10:00:00Z",
+      platforms: {
+        "darwin-aarch64": {
+          signature: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWdu",
+          url: "http://192.168.1.10:3900/api/updates/artifacts/stable/GameStudio_0.4.0_aarch64.app.tar.gz",
+        },
+      },
+    });
+    expect(desktop.version).toBe("0.4.0");
+
+    const sha = "a".repeat(64);
+    const mobile = MobileUpdateManifestSchema.parse({
+      schemaVersion: 1,
+      channel: "stable",
+      publishedAt: "2026-12-15T10:00:00Z",
+      gitCommit: "a1b2c3d",
+      webBundle: {
+        version: "0.4.1",
+        buildId: "mxyz12ab-9k4p2q",
+        url: "http://192.168.1.10:3900/api/updates/artifacts/stable/gamestudio-web-0.4.1.zip",
+        sha256: sha,
+        signature: "ZmFrZS1zaWduYXR1cmU=",
+        sizeBytes: 1624800,
+        minNativeVersion: "0.4.0",
+        minServerApiVersion: "0.4.0",
+      },
+      androidApk: {
+        version: "0.4.0",
+        versionCode: 6,
+        url: "http://192.168.1.10:3900/api/updates/artifacts/stable/GameStudio-android-v0.4.0-b6.apk",
+        sha256: sha,
+        signature: "ZmFrZS1hcGstc2ln",
+        sizeBytes: 4720000,
+        minSdkVersion: 23,
+        notes: "Includes AppUpdaterPlugin and long-term Release signing",
+      },
+      ios: {
+        minVersion: "0.4.0",
+        testflightUrl: "",
+      },
+    });
+    expect(mobile.webBundle?.sha256).toBe(sha);
+    expect(mobile.androidApk?.versionCode).toBe(6);
+
+    // Rejects malformed SHA-256
+    expect(() =>
+      MobileUpdateManifestSchema.parse({
+        schemaVersion: 1,
+        channel: "stable",
+        publishedAt: "2026-12-15T10:00:00Z",
+        gitCommit: "a1b2c3d",
+        webBundle: {
+          version: "0.4.1",
+          buildId: "b1",
+          url: "http://192.168.1.10:3900/a.zip",
+          sha256: "not-a-sha",
+          signature: "sig",
+          sizeBytes: 10,
+          minNativeVersion: "0.4.0",
+          minServerApiVersion: "0.4.0",
+        },
+      }),
+    ).toThrow();
+  });
+
+  it("enforces LAN-only HTTP vs strict HTTPS for public mirror and GitHub endpoints", () => {
+    expect(isAllowedUpdateEndpointUrl("http://192.168.1.8:3900/api/updates/mobile/manifest.json", "lan")).toBe(true);
+    expect(isAllowedUpdateEndpointUrl("http://127.0.0.1:3900/api/updates/mobile/manifest.json", "lan")).toBe(true);
+    expect(isAllowedUpdateEndpointUrl("http://10.0.0.2:3900/api/updates/desktop/latest.json", "lan")).toBe(true);
+    expect(isAllowedUpdateEndpointUrl("http://example.com/api/updates/latest.json", "lan")).toBe(false);
+
+    expect(isAllowedUpdateEndpointUrl("https://updates.example.com/stable/latest.json", "mirror")).toBe(true);
+    expect(isAllowedUpdateEndpointUrl("http://updates.example.com/stable/latest.json", "mirror")).toBe(false);
+    expect(isAllowedUpdateEndpointUrl("https://github.com/owner/repo/releases/latest/download/latest.json", "github")).toBe(true);
+    expect(isAllowedUpdateEndpointUrl("http://github.com/owner/repo/releases/latest/download/latest.json", "github")).toBe(false);
+    expect(isAllowedUpdateEndpointUrl("https://user:pass@updates.example.com/latest.json", "mirror")).toBe(false);
+  });
+
+  it("enforces three-way compatibility gate: blocks L1 Web OTA when native shell < minNativeVersion and routes to L2 APK", () => {
+    const sha = "b".repeat(64);
+    const manifest = MobileUpdateManifestSchema.parse({
+      schemaVersion: 1,
+      channel: "stable",
+      publishedAt: "2026-12-15T10:00:00Z",
+      gitCommit: "abc1234",
+      webBundle: {
+        version: "0.4.2",
+        buildId: "build-new",
+        url: "http://192.168.1.8:3900/api/updates/artifacts/stable/web.zip",
+        sha256: sha,
+        signature: "sig",
+        sizeBytes: 1500000,
+        minNativeVersion: "0.4.0",
+        minServerApiVersion: "0.4.0",
+      },
+      androidApk: {
+        version: "0.4.0",
+        versionCode: 6,
+        url: "http://192.168.1.8:3900/api/updates/artifacts/stable/app.apk",
+        sha256: sha,
+        signature: "sig",
+        sizeBytes: 4700000,
+        minSdkVersion: 23,
+        notes: "Native shell required",
+      },
+      ios: {
+        minVersion: "0.4.0",
+        testflightUrl: "",
+      },
+    });
+
+    // Old native shell 0.3.2 < minNativeVersion 0.4.0 -> MUST block Web OTA and require APK
+    const blockedAndroid = evaluateMobileUpdatePlan({
+      manifest,
+      platform: "android",
+      installedNativeVersion: "0.3.2",
+      installedVersionCode: 5,
+      currentWebBuildId: "build-old",
+      currentWebVersion: "0.3.2",
+      serverVersion: "0.4.0",
+      blacklistedVersions: [],
+    });
+    expect(blockedAndroid.action).toBe("native_apk_required");
+    expect(blockedAndroid.androidApk?.versionCode).toBe(6);
+
+    // Compatible native shell 0.4.0 + compatible server 0.4.0 -> L1 Web OTA allowed
+    const webOta = evaluateMobileUpdatePlan({
+      manifest,
+      platform: "android",
+      installedNativeVersion: "0.4.0",
+      installedVersionCode: 6,
+      currentWebBuildId: "build-old",
+      currentWebVersion: "0.4.0",
+      serverVersion: "0.4.0",
+      blacklistedVersions: [],
+    });
+    expect(webOta.action).toBe("web_ota");
+    expect(webOta.webBundle?.buildId).toBe("build-new");
+
+    // Server version too old -> blocks blind Web OTA hot-switch
+    const serverOld = evaluateMobileUpdatePlan({
+      manifest,
+      platform: "android",
+      installedNativeVersion: "0.4.0",
+      installedVersionCode: 6,
+      currentWebBuildId: "build-old",
+      currentWebVersion: "0.4.0",
+      serverVersion: "0.3.2",
+      blacklistedVersions: [],
+    });
+    expect(serverOld.action).toBe("server_upgrade_required");
+
+    // Blacklisted bad version -> refuses to re-apply
+    const blacklisted = evaluateMobileUpdatePlan({
+      manifest,
+      platform: "android",
+      installedNativeVersion: "0.4.0",
+      installedVersionCode: 6,
+      currentWebBuildId: "build-old",
+      currentWebVersion: "0.4.0",
+      serverVersion: "0.4.0",
+      blacklistedVersions: ["0.4.2"],
+    });
+    expect(blacklisted.action).toBe("blocked_blacklisted");
+
+    // Already on latest buildId & versionCode -> up_to_date
+    const upToDate = evaluateMobileUpdatePlan({
+      manifest,
+      platform: "android",
+      installedNativeVersion: "0.4.0",
+      installedVersionCode: 6,
+      currentWebBuildId: "build-new",
+      currentWebVersion: "0.4.2",
+      serverVersion: "0.4.0",
+      blacklistedVersions: [],
+    });
+    expect(upToDate.action).toBe("up_to_date");
+
+    // Already applied L1 Web OTA (buildId matches), while native APK shell is older (0.4.0 b6 < 0.4.5 b11):
+    // MUST NOT loop web_ota even when currentWebVersion falls back to native shell version; should offer native_apk_available
+    const manifestWithNewerApk = MobileUpdateManifestSchema.parse({
+      ...manifest,
+      webBundle: {
+        ...manifest.webBundle!,
+        version: "0.4.5",
+        buildId: "build-045",
+        minNativeVersion: "0.4.2",
+        minServerApiVersion: "0.4.0",
+      },
+      androidApk: {
+        ...manifest.androidApk!,
+        version: "0.4.5",
+        versionCode: 11,
+      },
+    });
+    const postOtaWithNewerApk = evaluateMobileUpdatePlan({
+      manifest: manifestWithNewerApk,
+      platform: "android",
+      installedNativeVersion: "0.4.4",
+      installedVersionCode: 10,
+      currentWebBuildId: "build-045",
+      currentWebVersion: "0.4.4",
+      serverVersion: "0.4.4",
+      blacklistedVersions: [],
+    });
+    expect(postOtaWithNewerApk.action).toBe("native_apk_available");
+    expect(postOtaWithNewerApk.androidApk?.versionCode).toBe(11);
+
+    // Already applied L1 Web OTA (buildId matches) and no newer native APK -> up_to_date (never loops web_ota)
+    const postOtaNoNewerApk = evaluateMobileUpdatePlan({
+      manifest,
+      platform: "android",
+      installedNativeVersion: "0.4.0",
+      installedVersionCode: 6,
+      currentWebBuildId: "build-new",
+      currentWebVersion: "0.4.0",
+      serverVersion: "0.4.0",
+      blacklistedVersions: [],
+    });
+    expect(postOtaNoNewerApk.action).toBe("up_to_date");
+  });
+
+  it("verifies real Ed25519 signatures for webBundle and androidApk payloads and rejects tampered payloads", async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+    const rawPubSpki = publicKey.export({ format: "der", type: "spki" });
+    // Raw 32-byte Ed25519 public key is the last 32 bytes of SPKI DER
+    const rawPub32 = rawPubSpki.subarray(rawPubSpki.length - 32);
+    const pubBase64 = rawPub32.toString("base64");
+
+    const webPayload = buildWebBundleSigningPayload({
+      version: "0.4.1",
+      buildId: "mxyz-1234",
+      sha256: "c".repeat(64),
+      sizeBytes: 123456,
+      minNativeVersion: "0.4.0",
+      minServerApiVersion: "0.4.0",
+    });
+    const webSig = crypto.sign(null, Buffer.from(webPayload, "utf8"), privateKey).toString("base64");
+
+    expect(await verifyEd25519Signature(webPayload, webSig, pubBase64)).toBe(true);
+    expect(await verifyEd25519Signature(`${webPayload}-tampered`, webSig, pubBase64)).toBe(false);
+
+    const apkPayload = buildAndroidApkSigningPayload({
+      version: "0.4.0",
+      versionCode: 6,
+      sha256: "d".repeat(64),
+      sizeBytes: 4700000,
+      minSdkVersion: 23,
+    });
+    const apkSig = crypto.sign(null, Buffer.from(apkPayload, "utf8"), privateKey).toString("base64");
+    expect(await verifyEd25519Signature(apkPayload, apkSig, pubBase64)).toBe(true);
+    expect(await verifyEd25519Signature(apkPayload, webSig, pubBase64)).toBe(false);
+  });
+});

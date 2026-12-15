@@ -6,6 +6,11 @@ import Database from "better-sqlite3";
 const DATA_SUBDIRS = ["artifacts", "skills", "backups"] as const;
 let backupSequence = 0;
 
+export interface MigrationOptions {
+  /** 可选自定义迁移目录列表（默认合并当前目录与源码目录 ../../src/db/migrations） */
+  migrationDirs?: string[];
+}
+
 function hasSqlFiles(dir: string): boolean {
   return (
     fs.existsSync(dir) &&
@@ -13,22 +18,56 @@ function hasSqlFiles(dir: string): boolean {
   );
 }
 
-function resolveMigrationsDir(): string {
+function resolveDefaultMigrationDirs(): string[] {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  const localMigrations = path.join(currentDir, "migrations");
-  if (hasSqlFiles(localMigrations)) {
-    return localMigrations;
+  const candidates = [
+    path.join(currentDir, "migrations"),
+    // 编译到 dist/db/database.js 后同时检查源码目录，避免新合入的迁移尚未 copy-assets 时漏报滞后
+    path.resolve(currentDir, "../../src/db/migrations"),
+  ];
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+  for (const dir of candidates) {
+    if (!hasSqlFiles(dir)) {
+      continue;
+    }
+    let key = dir;
+    try {
+      key = fs.realpathSync(dir);
+    } catch {
+      // keep logical path
+    }
+    if (!seen.has(key)) {
+      seen.add(key);
+      resolved.push(dir);
+    }
   }
-
-  // 编译到 dist/db/database.js 后回退到源码目录中的 .sql 迁移文件
-  const fallbackMigrations = path.resolve(currentDir, "../../src/db/migrations");
-  if (hasSqlFiles(fallbackMigrations)) {
-    return fallbackMigrations;
+  if (resolved.length === 0) {
+    throw new Error(
+      `Migrations directory not found at ${candidates[0]} or ${candidates[1]}`,
+    );
   }
+  return resolved;
+}
 
-  throw new Error(
-    `Migrations directory not found at ${localMigrations} or ${fallbackMigrations}`,
-  );
+function collectMigrationEntries(
+  options?: MigrationOptions,
+): Array<{ name: string; fullPath: string }> {
+  const dirs = options?.migrationDirs ?? resolveDefaultMigrationDirs();
+  const byName = new Map<string, string>();
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) {
+      continue;
+    }
+    for (const file of fs.readdirSync(dir)) {
+      if (file.endsWith(".sql")) {
+        byName.set(file, path.join(dir, file));
+      }
+    }
+  }
+  return Array.from(byName.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([name, fullPath]) => ({ name, fullPath }));
 }
 
 /** 打开并初始化 SQLite WAL 数据库与数据子目录 */
@@ -47,7 +86,10 @@ export function openDatabase(dataDir: string): Database.Database {
 }
 
 /** 幂等执行全部 SQL 迁移脚本 */
-export function runMigrations(db: Database.Database): void {
+export function runMigrations(
+  db: Database.Database,
+  options?: MigrationOptions,
+): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -56,11 +98,7 @@ export function runMigrations(db: Database.Database): void {
     );
   `);
 
-  const migrationsDir = resolveMigrationsDir();
-  const files = fs
-    .readdirSync(migrationsDir)
-    .filter((file) => file.endsWith(".sql"))
-    .sort();
+  const entries = collectMigrationEntries(options);
 
   const appliedRows = db
     .prepare("SELECT name FROM schema_migrations")
@@ -71,17 +109,40 @@ export function runMigrations(db: Database.Database): void {
     "INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
   );
 
-  for (const file of files) {
-    if (applied.has(file)) {
+  for (const entry of entries) {
+    if (applied.has(entry.name)) {
       continue;
     }
-    const sql = fs.readFileSync(path.join(migrationsDir, file), "utf8");
+    const sql = fs.readFileSync(entry.fullPath, "utf8");
     const applyOne = db.transaction(() => {
       db.exec(sql);
-      insertMigration.run(file, Date.now());
+      insertMigration.run(entry.name, Date.now());
     });
     applyOne();
   }
+}
+
+/** 统计磁盘上尚未应用到 schema_migrations 的迁移脚本数量 */
+export function countPendingMigrations(
+  db: Database.Database,
+  options?: MigrationOptions,
+): number {
+  const entries = collectMigrationEntries(options);
+
+  const hasTable = db
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'",
+    )
+    .get();
+  if (!hasTable) {
+    return entries.length;
+  }
+
+  const appliedRows = db
+    .prepare("SELECT name FROM schema_migrations")
+    .all() as Array<{ name: string }>;
+  const applied = new Set(appliedRows.map((row) => row.name));
+  return entries.filter((entry) => !applied.has(entry.name)).length;
 }
 
 /** 使用 SQLite 在线热备生成快照，并按时间滚动保留最新 keepCount 份 */

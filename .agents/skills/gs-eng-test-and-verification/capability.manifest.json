@@ -1,0 +1,137 @@
+{
+  "slug": "gs-eng-test-and-verification",
+  "name": "AI 时代五级分级测试与判定体系",
+  "category": "qa",
+  "ownerRole": "engineer",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot",
+    "custom"
+  ],
+  "taskTypes": [
+    "coding",
+    "qa_verify"
+  ],
+  "license": "MIT / Apache-2.0",
+  "upstream": "Unity Test Framework, NetArchTest, fast-check, FsCheck, Stryker",
+  "description": "落地 L0-L4 五级测试金字塔（静态/单测+PBT+变异/无头仿真/引擎E2E/独立盲审）与 7 大游戏测试判定 Oracle，杜绝形式主义假测试。",
+  "tags": [
+    "builtin",
+    "v2",
+    "engineer",
+    "testing",
+    "pbt",
+    "mutation",
+    "headless",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "核心逻辑是否覆盖正常路径、极值边界与同种子确定性回放三类用例？",
+    "是否禁止在测试中复制业务公式或使用 test.skip 掩盖失败？",
+    "是否产出带 Git SHA 与 SHA-256 摘要的防篡改 Session Receipt？"
+  ],
+  "expectedOutputs": [
+    "验证矩阵表",
+    "L0-L3 自动化测试套件",
+    "session-receipt.json"
+  ],
+  "cliSpec": {
+    "namespace": "test",
+    "actions": [
+      {
+        "id": "generate-receipt",
+        "label": "生成分级测试矩阵与防篡改回执",
+        "description": "按目标引擎生成 L0-L4 分级测试命令清单、7 大判定 Oracle 与带 SHA-256 的 Session Receipt",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-eng-test-and-verification:generate-receipt --engine unity --tiers L0,L1,L2,L3 --json",
+        "params": [
+          {
+            "name": "engine",
+            "label": "目标引擎",
+            "type": "enum",
+            "required": false,
+            "defaultValue": "unity",
+            "options": [
+              "unity",
+              "web"
+            ]
+          },
+          {
+            "name": "tiers",
+            "label": "分级范围",
+            "type": "string",
+            "required": false,
+            "defaultValue": "L0,L1,L2,L3"
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "session-receipt.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/test-design",
+    "aliases": [
+      "/verify",
+      "/pyramid"
+    ],
+    "intakeCard": {
+      "title": "前置测试验证矩阵与回执生成",
+      "maxQuestions": 3,
+      "fields": [
+        {
+          "name": "engine",
+          "label": "目标引擎",
+          "type": "enum",
+          "required": true,
+          "defaultValue": "unity",
+          "options": [
+            "unity",
+            "web"
+          ]
+        },
+        {
+          "name": "tiers",
+          "label": "测试分级",
+          "type": "string",
+          "required": false,
+          "defaultValue": "L0,L1,L2,L3"
+        }
+      ]
+    },
+    "approvalCards": []
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "unity_console",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "L0-L4 五级测试金字塔、7 大游戏 Oracle 与防篡改验收回执",
+    "l1ContractPath": "SKILL.md",
+    "l2References": [
+      "references/test-pyramid-and-oracles.md"
+    ]
+  },
+  "externalTools": [
+    {
+      "id": "dotnet",
+      "name": ".NET SDK (NUnit / FsCheck / Stryker.NET)",
+      "kind": "cli",
+      "optional": true,
+      "binary": "dotnet",
+      "envVars": [],
+      "setupHint": "本机安装 dotnet SDK 可直接跑 C# 纯逻辑单测与变异测试。",
+      "fallbackHint": "纯 Web 项目使用内置 Vitest + fast-check。"
+    }
+  ]
+}

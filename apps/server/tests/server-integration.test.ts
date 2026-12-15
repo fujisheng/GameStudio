@@ -3613,6 +3613,7 @@ describe("Plan 3 Step 7: DAG edges, global chats aggregation, <24h chat follow-u
     const svgRes = await fetch(`${httpBase}/icon.svg`);
     expect(svgRes.status).toBe(200);
     expect(svgRes.headers.get("content-type")).toContain("image/svg+xml");
+    expect(svgRes.headers.get("cache-control")).toBe("no-cache");
     await svgRes.text();
 
     // Client SPA fallback (GET & HEAD)
@@ -4297,5 +4298,58 @@ describe("Plan 3 Step 7: DAG edges, global chats aggregation, <24h chat follow-u
         .slice(msgsBeforePausedDone)
         .filter((m) => m.type === "run.start" || m.type === "run.message"),
     ).toEqual([]);
+  });
+
+  it("exposes build drift, server staleness, and pending migration diagnostics on /healthz", async () => {
+    const dataDir = createTempDir();
+    const webDistDir = createTempDir();
+    fs.writeFileSync(path.join(webDistDir, "index.html"), "<html><body>ok</body></html>", "utf8");
+    fs.writeFileSync(
+      path.join(webDistDir, "build-meta.json"),
+      JSON.stringify({ buildId: "build-v1", builtAt: new Date().toISOString() }),
+      "utf8",
+    );
+
+    const config = loadServerConfig({
+      STUDIO_DATA_DIR: dataDir,
+      STUDIO_HOST: "127.0.0.1",
+      STUDIO_PORT: "0",
+      STUDIO_ADMIN_USERNAME: "admin",
+      STUDIO_ADMIN_PASSWORD: "drift-test-password-1",
+      STUDIO_TOKEN_SECRET: "drift-test-secret-0123456789abcdef",
+      STUDIO_WEB_DIST_DIR: webDistDir,
+    });
+    const server = await buildServer(config);
+    cleanups.push(async () => server.close());
+    const httpBase = await server.app.listen({ port: 0, host: "127.0.0.1" });
+
+    const res1 = await fetch(`${httpBase}/healthz`);
+    expect(res1.status).toBe(200);
+    const body1 = (await res1.json()) as Record<string, unknown>;
+    expect(body1).toMatchObject({
+      status: "ok",
+      webBuildId: "build-v1",
+      loadedWebBuildId: "build-v1",
+      buildMismatch: false,
+      serverCodeStale: false,
+      pendingMigrationsCount: 0,
+    });
+    expect(typeof body1.serverStartedAt).toBe("number");
+
+    // Simulate frontend rebuild without restarting server process
+    fs.writeFileSync(
+      path.join(webDistDir, "build-meta.json"),
+      JSON.stringify({ buildId: "build-v2", builtAt: new Date().toISOString() }),
+      "utf8",
+    );
+    const res2 = await fetch(`${httpBase}/healthz`);
+    expect(res2.status).toBe(200);
+    const body2 = (await res2.json()) as Record<string, unknown>;
+    expect(body2).toMatchObject({
+      status: "ok",
+      webBuildId: "build-v2",
+      loadedWebBuildId: "build-v1",
+      buildMismatch: true,
+    });
   });
 });

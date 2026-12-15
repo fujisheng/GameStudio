@@ -1,0 +1,412 @@
+import dns from "node:dns";
+import type { TicketRecoveryInfo } from "./types.js";
+
+export type { TicketRecoveryInfo } from "./types.js";
+
+export type FailureKind =
+  | "quota_exhausted"
+  | "transient_network"
+  | "auth_or_network_ambiguous"
+  | "terminal_failure"
+  | "retryable_execution";
+
+export type RecoveryTerminalCategory =
+  | "quota_exhausted"
+  | "terminal_failure"
+  | "fatal_auth"
+  | "network_timeout"
+  | "execution_failed";
+
+export interface ConnectivityProbeResult {
+  reachable: boolean;
+  detail?: string;
+}
+
+export interface ConnectivityProbe {
+  check(): Promise<ConnectivityProbeResult>;
+}
+
+export type RecoveryDecision =
+  | {
+      action: "failover_quota";
+      reason: string;
+      resetHint: string | null;
+      suggestedCooldownMs: number;
+      userMessage: string;
+    }
+  | {
+      action: "wait_network";
+      delayMs: number;
+      reason: string;
+      userMessage: string;
+    }
+  | {
+      action: "retry_auto_heal";
+      delayMs: number;
+      reason: string;
+      userMessage: string;
+    }
+  | {
+      action: "fail_terminal";
+      category: RecoveryTerminalCategory;
+      reason: string;
+      userMessage: string;
+    };
+
+export interface EvaluateRecoveryParams {
+  key: string;
+  errorMessage: string;
+  tracker: RecoveryTracker;
+  connectivityProbe: ConnectivityProbe;
+  maxAutoHealRounds: number;
+  networkBackoffBaseMs?: number;
+  networkBackoffMaxMs?: number;
+  maxNetworkWaitMs?: number;
+  authReprobeDelaysMs?: readonly number[];
+  autoHealBackoffBaseMs?: number;
+  now?: number;
+}
+
+interface InternalRecoveryState {
+  startedAt: number;
+  networkAttempts: number;
+  authReprobeAttempts: number;
+  autoHealAttempts: number;
+  info: TicketRecoveryInfo;
+}
+
+const DEFAULT_NETWORK_BASE_MS = 5_000;
+const DEFAULT_NETWORK_MAX_MS = 60_000;
+const DEFAULT_MAX_NETWORK_WAIT_MS = 2 * 60 * 60 * 1_000;
+const DEFAULT_AUTH_REPROBE_DELAYS_MS = [5_000, 15_000] as const;
+const DEFAULT_AUTO_HEAL_BASE_MS = 10_000;
+
+const TERMINAL_PATTERNS: ReadonlyArray<RegExp> = [
+  /is not registered/i,
+  /executable\b.*not found/i,
+  /\bENOENT\b/,
+  /escapes\s+(?:project root|\.gamestudio\/worktrees)/i,
+  /missing\s+worktree/i,
+  /invalid_grant/i,
+  /silent\s+exit\s+after\s+reminder/i,
+];
+
+const AMBIGUOUS_AUTH_PATTERNS: ReadonlyArray<RegExp> = [
+  /authentication\s+required/i,
+  /auth_required/i,
+  /silent\s+sign-?in\s+failed/i,
+  /token\s+refresh\s+failed/i,
+  /error\s+getting\s+token\s+source/i,
+  /not\s+logged\s+into\s+antigravity/i,
+  /\bunauthenticated\b|\bunauthorized\b/i,
+];
+
+const QUOTA_EXHAUSTED_PATTERNS: ReadonlyArray<RegExp> = [
+  /reached\s+your\s+(?:monthly|weekly|daily|hourly)?\s*[\w\s-]*allowance/i,
+  /\b(?:quota|usage\s+limit|monthly\s+limit|weekly\s+limit|daily\s+limit|spending\s+limit|billing\s+hard\s+limit|credit\s+balance)\b.*(?:exceeded|reached|exhausted|depleted|too\s+low|limit)/i,
+  /\b(?:insufficient_quota|quota_exceeded|resource_exhausted)\b/i,
+  /switch\s+to\s+a\s+gemini\s+api\s+key|wait\s+for\s+it\s+to\s+reset/i,
+  /plan\s+limit\s+reached|subscription\s+(?:quota|limit)\s+(?:reached|exceeded)/i,
+  /out\s+of\s+(?:credits|quota|usage)/i,
+];
+
+const TRANSIENT_NETWORK_PATTERNS: ReadonlyArray<RegExp> = [
+  /no such host/i,
+  /\b(?:ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|EAI_AGAIN)\b/i,
+  /context\s+deadline\s+exceeded/i,
+  /network\s+error|fetch\s+failed|socket\s+hang\s+up|tls\s+handshake\s+timeout|i\/o\s+timeout/i,
+  /\b(?:http\s*)?(?:429|502|503|504)\b|rate\s*limit|temporarily\s+unavailable/i,
+];
+
+/**
+ * Extracts best-effort quota reset hints and deterministic cooldown duration (ms)
+ * from provider error messages without over-locking manual upgrades.
+ */
+export function parseQuotaResetHint(errorMessage: string): {
+  resetHint: string | null;
+  suggestedCooldownMs: number;
+} {
+  const msg = errorMessage.trim();
+  const relMatch =
+    /(?:reset(?:s|ting)?\s+in|try\s+again\s+in)\s+(\d+)\s*(h(?:ours?)?|m(?:in(?:utes?)?)?|d(?:ays?)?)/i.exec(
+      msg,
+    );
+  if (relMatch) {
+    const qty = Math.max(1, Number(relMatch[1]));
+    const unit = relMatch[2]!.toLowerCase();
+    const mult = unit.startsWith("d")
+      ? 24 * 3600_000
+      : unit.startsWith("h")
+        ? 3600_000
+        : 60_000;
+    const bounded = Math.min(6 * 3600_000, Math.max(5 * 60_000, qty * mult));
+    return { resetHint: `${qty}${unit[0]}`, suggestedCooldownMs: bounded };
+  }
+  const isoMatch = /\b(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?)\b/.exec(
+    msg,
+  );
+  if (isoMatch) {
+    const ts = Date.parse(isoMatch[1]!);
+    if (Number.isFinite(ts) && ts > Date.now()) {
+      return {
+        resetHint: isoMatch[1]!,
+        suggestedCooldownMs: Math.min(6 * 3600_000, Math.max(5 * 60_000, ts - Date.now())),
+      };
+    }
+    return { resetHint: isoMatch[1]!, suggestedCooldownMs: 30 * 60_000 };
+  }
+  if (/monthly/i.test(msg)) {
+    return { resetHint: "monthly", suggestedCooldownMs: 2 * 3600_000 };
+  }
+  if (/weekly/i.test(msg)) {
+    return { resetHint: "weekly", suggestedCooldownMs: 2 * 3600_000 };
+  }
+  if (/daily/i.test(msg)) {
+    return { resetHint: "daily", suggestedCooldownMs: 60 * 60_000 };
+  }
+  return { resetHint: null, suggestedCooldownMs: 30 * 60_000 };
+}
+
+/**
+ * Classifies an ACP / runtime error message into deterministic recovery buckets
+ * shared across Worker, Coordinator, and Integrator lifecycles.
+ */
+export function classifyFailure(errorMessage: string): FailureKind {
+  const msg = errorMessage.trim();
+  if (QUOTA_EXHAUSTED_PATTERNS.some((re) => re.test(msg))) {
+    return "quota_exhausted";
+  }
+  if (TERMINAL_PATTERNS.some((re) => re.test(msg))) {
+    return "terminal_failure";
+  }
+  if (TRANSIENT_NETWORK_PATTERNS.some((re) => re.test(msg))) {
+    return "transient_network";
+  }
+  if (AMBIGUOUS_AUTH_PATTERNS.some((re) => re.test(msg))) {
+    return "auth_or_network_ambiguous";
+  }
+  return "retryable_execution";
+}
+
+/**
+ * Default lightweight connectivity probe checking DNS resolution for Google OAuth endpoints
+ * with a bounded timeout so local server loops never stall.
+ */
+export function createDefaultConnectivityProbe(
+  host = "oauth2.googleapis.com",
+  timeoutMs = 2_500,
+): ConnectivityProbe {
+  return {
+    async check(): Promise<ConnectivityProbeResult> {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          dns.promises.lookup(host),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              reject(new Error(`DNS probe timeout (${timeoutMs}ms)`));
+            }, timeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+        return { reachable: true, detail: "ok" };
+      } catch (err) {
+        return {
+          reachable: false,
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    },
+  };
+}
+
+/** Tracks transient network wait & auto-heal counters in memory without mutating SQLite enums. */
+export class RecoveryTracker {
+  private readonly entries = new Map<string, InternalRecoveryState>();
+
+  get(key: string): TicketRecoveryInfo | null {
+    return this.entries.get(key)?.info ?? null;
+  }
+
+  getInternal(key: string): InternalRecoveryState | undefined {
+    return this.entries.get(key);
+  }
+
+  setInternal(key: string, state: InternalRecoveryState): void {
+    this.entries.set(key, state);
+  }
+
+  clear(key: string): void {
+    this.entries.delete(key);
+  }
+}
+
+function deferForNetwork(
+  params: EvaluateRecoveryParams,
+  now: number,
+  userMessage: string,
+): RecoveryDecision {
+  const baseMs = Math.max(10, params.networkBackoffBaseMs ?? DEFAULT_NETWORK_BASE_MS);
+  const maxMs = Math.max(baseMs, params.networkBackoffMaxMs ?? DEFAULT_NETWORK_MAX_MS);
+  const maxWaitMs = Math.max(maxMs, params.maxNetworkWaitMs ?? DEFAULT_MAX_NETWORK_WAIT_MS);
+  const existing = params.tracker.getInternal(params.key);
+  const startedAt = existing?.startedAt ?? now;
+
+  if (now - startedAt > maxWaitMs) {
+    params.tracker.clear(params.key);
+    return {
+      action: "fail_terminal",
+      category: "network_timeout",
+      reason: params.errorMessage,
+      userMessage: `网络持续中断超过等待上限，任务已暂停保留现场（最后错误：${params.errorMessage.slice(0, 180)}）`,
+    };
+  }
+
+  const priorAttempts = existing?.networkAttempts ?? 0;
+  const delayMs = Math.min(maxMs, baseMs * Math.pow(2, Math.min(priorAttempts, 8)));
+  const nextAttempt = priorAttempts + 1;
+  params.tracker.setInternal(params.key, {
+    startedAt,
+    networkAttempts: nextAttempt,
+    authReprobeAttempts: existing?.authReprobeAttempts ?? 0,
+    autoHealAttempts: existing?.autoHealAttempts ?? 0,
+    info: {
+      state: "waiting_network",
+      reason: userMessage,
+      attempt: nextAttempt,
+      nextRetryAt: now + delayMs,
+    },
+  });
+
+  return {
+    action: "wait_network",
+    delayMs,
+    reason: params.errorMessage,
+    userMessage,
+  };
+}
+
+/**
+ * Evaluates an execution failure against network connectivity, -32000 OAuth/network disambiguation,
+ * and configured `maxAutoHealRounds`.
+ */
+export async function evaluateRecoveryDecision(
+  params: EvaluateRecoveryParams,
+): Promise<RecoveryDecision> {
+  const now = params.now ?? Date.now();
+  const kind = classifyFailure(params.errorMessage);
+
+  if (kind === "quota_exhausted") {
+    const hint = parseQuotaResetHint(params.errorMessage);
+    params.tracker.clear(params.key);
+    return {
+      action: "failover_quota",
+      reason: params.errorMessage,
+      resetHint: hint.resetHint,
+      suggestedCooldownMs: hint.suggestedCooldownMs,
+      userMessage: `当前订阅/模型达到使用上限（${params.errorMessage.slice(0, 180)}）`,
+    };
+  }
+
+  if (kind === "terminal_failure") {
+    params.tracker.clear(params.key);
+    return {
+      action: "fail_terminal",
+      category: "terminal_failure",
+      reason: params.errorMessage,
+      userMessage: params.errorMessage,
+    };
+  }
+
+  if (kind === "transient_network") {
+    return deferForNetwork(
+      params,
+      now,
+      `网络异常或连接中断（${params.errorMessage.slice(0, 140)}），等待恢复后自动续跑`,
+    );
+  }
+
+  if (kind === "auth_or_network_ambiguous") {
+    const probeRes = await params.connectivityProbe.check();
+    if (!probeRes.reachable) {
+      return deferForNetwork(
+        params,
+        now,
+        `网络未连通或代理未就绪（${probeRes.detail ?? "认证服务不可达"}），等待网络恢复后自动续跑`,
+      );
+    }
+
+    const reprobeDelays =
+      params.authReprobeDelaysMs ?? DEFAULT_AUTH_REPROBE_DELAYS_MS;
+    const existing = params.tracker.getInternal(params.key);
+    const authAttempts = existing?.authReprobeAttempts ?? 0;
+    if (authAttempts < reprobeDelays.length) {
+      const delayMs = reprobeDelays[authAttempts]!;
+      const nextAttempt = authAttempts + 1;
+      params.tracker.setInternal(params.key, {
+        startedAt: existing?.startedAt ?? now,
+        networkAttempts: existing?.networkAttempts ?? 0,
+        authReprobeAttempts: nextAttempt,
+        autoHealAttempts: existing?.autoHealAttempts ?? 0,
+        info: {
+          state: "waiting_network",
+          reason: "网络已恢复但认证刷新抖动，等待短暂确认重试",
+          attempt: nextAttempt,
+          nextRetryAt: now + delayMs,
+        },
+      });
+      return {
+        action: "wait_network",
+        delayMs,
+        reason: params.errorMessage,
+        userMessage: "网络刚恢复，ACP 认证刷新暂未就绪，将在数秒后自动重试",
+      };
+    }
+
+    params.tracker.clear(params.key);
+    return {
+      action: "fail_terminal",
+      category: "fatal_auth",
+      reason: params.errorMessage,
+      userMessage:
+        "CLI 登录认证已失效（当前网络可达但连续认证失败），请重新登录后点击重试。",
+    };
+  }
+
+  // retryable_execution
+  const existing = params.tracker.getInternal(params.key);
+  const autoAttempts = existing?.autoHealAttempts ?? 0;
+  if (autoAttempts < params.maxAutoHealRounds) {
+    const baseMs = Math.max(10, params.autoHealBackoffBaseMs ?? DEFAULT_AUTO_HEAL_BASE_MS);
+    const delayMs = Math.min(60_000, baseMs * Math.pow(2, Math.min(autoAttempts, 6)));
+    const nextAttempt = autoAttempts + 1;
+    params.tracker.setInternal(params.key, {
+      startedAt: existing?.startedAt ?? now,
+      networkAttempts: existing?.networkAttempts ?? 0,
+      authReprobeAttempts: existing?.authReprobeAttempts ?? 0,
+      autoHealAttempts: nextAttempt,
+      info: {
+        state: "auto_retrying",
+        reason: params.errorMessage.slice(0, 160),
+        attempt: nextAttempt,
+        nextRetryAt: now + delayMs,
+      },
+    });
+    return {
+      action: "retry_auto_heal",
+      delayMs,
+      reason: params.errorMessage,
+      userMessage: `执行异常（${params.errorMessage.slice(0, 140)}），正在自动退避重跑`,
+    };
+  }
+
+  params.tracker.clear(params.key);
+  return {
+    action: "fail_terminal",
+    category: "execution_failed",
+    reason: params.errorMessage,
+    userMessage: params.errorMessage,
+  };
+}

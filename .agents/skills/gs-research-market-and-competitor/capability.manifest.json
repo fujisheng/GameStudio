@@ -1,0 +1,103 @@
+{
+  "slug": "gs-research-market-and-competitor",
+  "name": "产品市场调研、竞品拆解与证据账本",
+  "category": "design",
+  "ownerRole": "researcher",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot",
+    "custom"
+  ],
+  "taskTypes": [
+    "design",
+    "docs_ops"
+  ],
+  "license": "Apache-2.0 / MIT",
+  "upstream": "nexu-io/opengame (reference-design-contract), mattpocock/skills (research)",
+  "description": "赛道格局扫描、竞品四层拆解（循环/视觉/商业化/差评痛点）、参考转 DESIGN.md 合约、四轴去换皮复刻与铁律级证据账本审计。",
+  "tags": [
+    "builtin",
+    "v2",
+    "researcher",
+    "market",
+    "competitor",
+    "ledger",
+    "design-md",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "每条关键事实是否标注 [已实证]/[推断]/[待验证] 且无编造销量或留存数字？",
+    "竞品拆解是否提炼出玩家公开差评中的真实痛点切入机会？",
+    "视觉参考是否沉淀为含色板与 Anti-Patterns 的 docs/art/DESIGN.md？"
+  ],
+  "expectedOutputs": [
+    "docs/design/research-*.md",
+    "docs/art/DESIGN.md",
+    "research-ledger-audit.json"
+  ],
+  "cliSpec": {
+    "namespace": "research",
+    "actions": [
+      {
+        "id": "audit-ledger",
+        "label": "证据账本闭合率与标签审计",
+        "description": "扫描调研文档统计 [已实证]/[推断]/[待验证] 覆盖情况，防编造臆断",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-research-market-and-competitor:audit-ledger --json",
+        "params": [
+          {
+            "name": "target",
+            "label": "调研文档路径（留空跑示例）",
+            "type": "path",
+            "required": false,
+            "defaultValue": ""
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "research-ledger-audit.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/research",
+    "aliases": [
+      "/competitor"
+    ],
+    "intakeCard": {
+      "title": "市场竞品拆解与证据账本审计",
+      "maxQuestions": 3,
+      "fields": [
+        {
+          "name": "target",
+          "label": "调研文档路径（可选）",
+          "type": "path",
+          "required": false,
+          "defaultValue": ""
+        }
+      ]
+    },
+    "approvalCards": [
+      "direction_decision"
+    ]
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "decision_room",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "证据账本竞品四层拆解、DESIGN.md 合约与四轴原创复刻",
+    "l1ContractPath": "SKILL.md",
+    "l2References": []
+  },
+  "externalTools": []
+}

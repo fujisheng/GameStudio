@@ -1,0 +1,99 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DecisionCardReplyControls } from "../src/components/DecisionCardReplyControls";
+import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
+import { api } from "../src/lib/api";
+
+vi.mock("../src/lib/store", () => ({
+  useStudio: () => ({
+    selectedKnowledgePath: null,
+    setSelectedKnowledgePath: vi.fn(),
+    setProjectKnowledgeCount: vi.fn(),
+    openExecutionDrawer: vi.fn(),
+    dispatchVersionByProject: {},
+  }),
+}));
+
+describe("Mobile UI sync gap fixes (Wiki mobile pane & DecisionCard mobile input)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("uses full-height mobile list/reader pane switching in Wiki without trapping sidebar in max-h-[44dvh]", async () => {
+    vi.spyOn(api, "getProjectKnowledge").mockResolvedValue({
+      workspaceRoot: "/tmp/proj",
+      counts: { all: 1, design: 1, tech: 0, art: 0, qa: 0, general: 0 },
+      items: [
+        {
+          path: "docs/design/plan.md",
+          name: "plan.md",
+          title: "移动端产品方案",
+          category: "design",
+          kind: "markdown",
+          docStatus: "canonical",
+          sourceGroup: "docs",
+          sizeBytes: 120,
+          updatedAt: 1_765_200_000_000,
+          excerpt: "方案正文",
+        },
+      ],
+    });
+    vi.spyOn(api, "getProjectKnowledgeFile").mockResolvedValue({
+      item: {
+        path: "docs/design/plan.md",
+        name: "plan.md",
+        title: "移动端产品方案",
+        category: "design",
+        kind: "markdown",
+        docStatus: "canonical",
+        sourceGroup: "docs",
+        sizeBytes: 120,
+        updatedAt: 1_765_200_000_000,
+        excerpt: "方案正文",
+      },
+      content: "# 移动端产品方案\n\n正文内容",
+    });
+
+    const u = userEvent.setup();
+    render(<ProjectKnowledgeBaseView projectId="proj-m" projectName="DemoMobile" />);
+
+    const root = await screen.findByTestId("project-knowledge-base-view");
+    expect(root).toHaveAttribute("data-mobile-pane", "list");
+
+    const aside = root.querySelector("aside");
+    expect(aside).toBeTruthy();
+    expect(aside!.className).not.toContain("max-h-[44dvh]");
+    expect(aside!.className).not.toContain("max-h-[42dvh]");
+    // Desktop layout remains untouched
+    expect(aside!.className).toContain("lg:w-[320px]");
+
+    // Clicking a doc switches mobile pane to reader
+    const docBtn = await screen.findByTestId("kb-doc-item");
+    await u.click(docBtn);
+    await waitFor(() => {
+      expect(root).toHaveAttribute("data-mobile-pane", "reader");
+    });
+
+    // Clicking mobile back-to-list button returns to full-height list pane
+    const backBtn = screen.getByTestId("wiki-mobile-back-to-list");
+    expect(backBtn.className).toContain("lg:hidden");
+    await u.click(backBtn);
+    expect(root).toHaveAttribute("data-mobile-pane", "list");
+  });
+
+  it("uses >=16px (text-base) font size on mobile for DecisionCardReplyControls input while preserving sm:text-xs on desktop", () => {
+    render(
+      <DecisionCardReplyControls
+        cardId="card-mobile"
+        options={[]}
+        value=""
+        onChange={() => {}}
+        onSubmit={() => {}}
+      />,
+    );
+    const input = screen.getByTestId("decision-input-card-mobile");
+    expect(input.className).toContain("text-base");
+    expect(input.className).toContain("sm:text-xs");
+  });
+});

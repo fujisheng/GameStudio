@@ -1,0 +1,122 @@
+/* ============================================================================
+ * GameStudio Mobile Native App Flat Styles
+ * Strictly derived from --gs-* semantic design tokens (all 6 palettes x Light/Dark).
+ * Scoped cleanly to mobile native shell, left drawer, sheets, and mobile views.
+ * ============================================================================ */
+
+.gs-mobile-avatar-btn {
+  box-shadow: none;
+}
+
+.gs-mobile-trigger-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  box-shadow: 0 0 0 2px var(--gs-topbar-bg, var(--gs-bg));
+}
+
+/* Left Slide-Out Navigation Drawer Motion */
+.gs-mobile-drawer-panel {
+  transform: translateX(-104%);
+  transition: transform var(--gs-dur-panel) var(--gs-ease-standard);
+}
+
+.gs-mobile-drawer-panel[data-motion-state="entered"] {
+  transform: translateX(0);
+}
+
+.gs-mobile-drawer-panel[data-motion-state="exiting"] {
+  transform: translateX(-104%);
+  pointer-events: none;
+  transition-duration: var(--gs-dur-base);
+  transition-timing-function: var(--gs-ease-exit);
+}
+
+/* Native grouped list container inside mobile views */
+.gs-mobile-grouped-list {
+  background-color: var(--gs-surface);
+  box-shadow: none;
+}
+
+html[data-theme="dark"] .gs-mobile-grouped-list {
+  box-shadow: none;
+}
+
+/* Unified mobile pulse strip & header blending */
+.gs-mobile-header {
+  background-color: var(--gs-bg);
+  border-color: var(--gs-hairline);
+}
+
+.gs-mobile-pulse-strip {
+  background-color: var(--gs-surface);
+  border-color: var(--gs-border);
+  box-shadow: none;
+}
+
+.gs-mobile-task-row {
+  transition: background-color var(--gs-dur-fast) var(--gs-ease-standard);
+}
+
+.gs-mobile-task-row:active {
+  background-color: var(--gs-accent-soft);
+}
+
+/* Mobile horizontal pill rails (Kanban lane filter & Settings category strip) */
+.gs-mobile-pill-rail {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.gs-mobile-pill-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.gs-mobile-filter-pill {
+  background-color: var(--gs-surface-subtle);
+  border: 1px solid var(--gs-border);
+  color: var(--gs-text-secondary);
+  transition:
+    background-color var(--gs-dur-fast) var(--gs-ease-standard),
+    border-color var(--gs-dur-fast) var(--gs-ease-standard),
+    color var(--gs-dur-fast) var(--gs-ease-standard),
+    transform var(--gs-dur-fast) var(--gs-ease-spring);
+}
+
+.gs-mobile-filter-pill[data-active="true"] {
+  background-color: var(--gs-accent);
+  border-color: var(--gs-accent);
+  color: var(--gs-accent-fg);
+  font-weight: 600;
+}
+
+/* Mobile Composer & Typography refinement (< 640px): crisp CJK/Latin balance & thumb-friendly shell */
+@media (max-width: 639px) {
+  .gs-mobile-header {
+    font-family: var(--gs-font-ui);
+    letter-spacing: -0.005em;
+  }
+
+  .gs-mobile-pulse-strip,
+  .gs-mobile-grouped-list {
+    font-family: var(--gs-font-ui);
+    line-height: 1.48;
+  }
+
+  .gs-mobile-task-row {
+    line-height: 1.48;
+  }
+
+  .gs-mobile-composer-shell {
+    border-radius: 20px;
+    padding: 10px 12px 10px 14px;
+    box-shadow: none;
+  }
+
+  html[data-theme="dark"] .gs-mobile-composer-shell {
+    box-shadow: none;
+  }
+}

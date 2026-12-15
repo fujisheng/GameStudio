@@ -1,9 +1,31 @@
 import { z } from "zod";
 import {
+  CapabilityCliSpecSchema,
+  CapabilityCuiSpecSchema,
+  CapabilityEngineRoleSchema,
+  CapabilityOwnerRoleSchema,
+  CapabilityPromptLayersSchema,
+  CapabilityUiSpecSchema,
+} from "./capabilities-v2.js";
+import {
+  SkillExternalToolSpecSchema,
+  SkillToolScriptSchema,
+} from "./entities.js";
+import {
+  SchedulingTaskTypeSchema,
+} from "./scheduling-routing.js";
+import {
+  WorkerLiveActivityProtocolSchema,
+  WorkerStreamEntrySchema,
+} from "./worker-stream.js";
+import {
   BlockerCategorySchema,
   BlockerStatusSchema,
+  CapabilityCategorySchema,
+  DiscussionStatusSchema,
   GateStatusSchema,
   McpToolNameSchema,
+  ProjectEngineTypeSchema,
   RunKindSchema,
   RunMessageModeSchema,
   RunStatusSchema,
@@ -12,8 +34,47 @@ import {
   RunnerStatusSchema,
   TaskStatusSchema,
   TranscriptEventKindSchema,
+  WorkflowRunStatusSchema,
   WorkspaceModeSchema,
 } from "./enums.js";
+
+/** 传递给 CLI Run 的附件描述（供 Runner 拉取写入工作沙箱） */
+export const RunAttachmentRefSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  mimeType: z.string().min(1),
+  downloadPath: z.string().min(1),
+});
+export type RunAttachmentRef = z.infer<typeof RunAttachmentRefSchema>;
+
+/** Runner 扫描本地目录发现的 Skill 元数据 */
+export const DiscoveredLocalSkillSchema = z.object({
+  slug: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().default(""),
+  contentMd: z.string(),
+  sourcePath: z.string().min(1),
+  category: CapabilityCategorySchema.default("general"),
+  requiredLocks: z.array(z.string()).default([]),
+  requiredTools: z.array(z.string()).default([]),
+  tags: z.array(z.string()).default([]),
+  engines: z.array(ProjectEngineTypeSchema).optional(),
+  taskTypes: z.array(SchedulingTaskTypeSchema).optional(),
+  genres: z.array(z.string()).optional(),
+  license: z.string().nullable().optional(),
+  upstream: z.string().nullable().optional(),
+  checklist: z.array(z.string()).optional(),
+  expectedOutputs: z.array(z.string()).optional(),
+  externalTools: z.array(SkillExternalToolSpecSchema).optional(),
+  toolScripts: z.array(SkillToolScriptSchema).optional(),
+  engineRole: CapabilityEngineRoleSchema.nullable().optional(),
+  ownerRole: CapabilityOwnerRoleSchema.nullable().optional(),
+  cliSpec: CapabilityCliSpecSchema.nullable().optional(),
+  cuiSpec: CapabilityCuiSpecSchema.nullable().optional(),
+  uiSpec: CapabilityUiSpecSchema.nullable().optional(),
+  promptLayers: CapabilityPromptLayersSchema.nullable().optional(),
+});
+export type DiscoveredLocalSkill = z.infer<typeof DiscoveredLocalSkillSchema>;
 
 /** 下发给 Runner 的 Skill 同步条目 */
 export const SkillSyncItemSchema = z.object({
@@ -52,6 +113,8 @@ export const ServerToRunnerMessageSchema = z.discriminatedUnion("type", [
     branchName: z.string().nullable().optional(),
     baseCommitSha: z.string().nullable().optional(),
     externalSessionId: z.string().nullable().optional(),
+    executionScope: z.enum(["task", "discussion"]).optional(),
+    attachments: z.array(RunAttachmentRefSchema).optional(),
   }),
   z.object({
     type: z.literal("run.message"),
@@ -62,6 +125,14 @@ export const ServerToRunnerMessageSchema = z.discriminatedUnion("type", [
     externalSessionId: z.string().nullable().optional(),
     taskToken: z.string().min(1).optional(),
     payload: z.record(z.unknown()).optional(),
+    executionScope: z.enum(["task", "discussion"]).optional(),
+    attachments: z.array(RunAttachmentRefSchema).optional(),
+  }),
+  z.object({
+    type: z.literal("runner.inspect_path"),
+    requestId: z.string().min(1),
+    localPath: z.string().min(1),
+    scanSkills: z.boolean().default(true),
   }),
   z.object({
     type: z.literal("run.cancel"),
@@ -225,6 +296,20 @@ export const RunnerToServerMessageSchema = z.discriminatedUnion("type", [
     cleanedPaths: z.array(z.string()).default([]),
     ts: z.number().int(),
   }),
+  z.object({
+    type: z.literal("runner.inspect_path_result"),
+    requestId: z.string().min(1),
+    ok: z.boolean(),
+    localPath: z.string().min(1),
+    exists: z.boolean(),
+    isDirectory: z.boolean(),
+    isGitRepo: z.boolean(),
+    detectedEngine: ProjectEngineTypeSchema.default("custom"),
+    hasAgentsMd: z.boolean().default(false),
+    agentsMdPreview: z.string().nullable().optional(),
+    discoveredSkills: z.array(DiscoveredLocalSkillSchema).default([]),
+    error: z.string().optional(),
+  }),
 ]);
 export type RunnerToServerMessage = z.infer<typeof RunnerToServerMessageSchema>;
 
@@ -292,6 +377,65 @@ export const ServerToWebEventSchema = z.discriminatedUnion("type", [
     runnerId: z.string().min(1),
     status: RunnerStatusSchema,
     activeRuns: z.number().int().nonnegative().optional(),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("discussion.updated"),
+    discussionId: z.string().min(1),
+    projectId: z.string().nullable().optional(),
+    status: DiscussionStatusSchema,
+    activeRunId: z.string().nullable().optional(),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("discussion.delta"),
+    discussionId: z.string().min(1),
+    projectId: z.string().nullable().optional(),
+    runId: z.string().min(1),
+    seq: z.number().int().nonnegative(),
+    eventKind: TranscriptEventKindSchema,
+    text: z.string().optional(),
+    toolName: z.string().optional(),
+    toolCallId: z.string().optional(),
+    payload: z.record(z.unknown()).optional(),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("workflow.updated"),
+    workflowRunId: z.string().min(1),
+    projectId: z.string().min(1),
+    status: WorkflowRunStatusSchema,
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("dispatch.updated"),
+    projectId: z.string().min(1),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("studio_dispatch.updated"),
+    scope: z.literal("global"),
+    affectedProjectIds: z.array(z.string().min(1)).optional(),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("worker.stream"),
+    projectId: z.string().min(1),
+    ticketId: z.string().min(1),
+    assignmentId: z.string().nullable().optional(),
+    entry: WorkerStreamEntrySchema,
+    liveActivity: WorkerLiveActivityProtocolSchema.nullable().optional(),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("lan.pairing_updated"),
+    requestId: z.string().min(1),
+    status: z.enum(["pending", "approved", "rejected", "expired"]),
+    ts: z.number().int(),
+  }),
+  z.object({
+    type: z.literal("lan.device_revoked"),
+    deviceRecordId: z.string().min(1),
     ts: z.number().int(),
   }),
 ]);

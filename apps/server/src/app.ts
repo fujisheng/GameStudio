@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import fastifyCookie from "@fastify/cookie";
 import fastifyMultipart from "@fastify/multipart";
 import type Database from "better-sqlite3";
@@ -11,30 +12,67 @@ import fastify, {
 import { AuthService } from "./auth/auth-service.js";
 import { TaskTokenRevocationSet } from "./auth/tokens.js";
 import type { ServerConfig } from "./config.js";
-import { openDatabase, runMigrations } from "./db/database.js";
-import { registerErrorHandler, type AppContext } from "./http/middleware.js";
+import { countPendingMigrations, openDatabase, runMigrations } from "./db/database.js";
+import {
+  registerErrorHandler,
+  resolveAllowedCorsOrigin,
+  type AppContext,
+} from "./http/middleware.js";
 import { registerArtifactRoutes } from "./http/routes/artifacts.routes.js";
 import { registerAuthRoutes } from "./http/routes/auth.routes.js";
+import { registerBlueprintRoutes } from "./http/routes/blueprints.routes.js";
 import { registerCatalogRoutes } from "./http/routes/catalog.routes.js";
+import { registerDiscussionRoutes } from "./http/routes/discussions.routes.js";
 import { registerInboxRoutes } from "./http/routes/inbox.routes.js";
+import { registerDispatchRoutes } from "./http/routes/dispatch.routes.js";
+import { registerLanDiscoveryRoutes } from "./http/routes/lan-discovery.routes.js";
+import { registerRelayRoutes } from "./http/routes/relay.routes.js";
+import { registerUpdateRoutes } from "./http/routes/updates.routes.js";
 import { registerProjectRoutes } from "./http/routes/projects.routes.js";
+import { registerPluginRoutes } from "./http/routes/plugins.routes.js";
 import { registerTaskRoutes } from "./http/routes/tasks.routes.js";
+import { registerUserRoutes } from "./http/routes/users.routes.js";
+import { registerWorkflowRoutes } from "./http/routes/workflows.routes.js";
 import { TranscriptCoalescer } from "./realtime/transcript-buffer.js";
 import { WsHub } from "./realtime/ws-hub.js";
+import { RelayService } from "./relay/relay-service.js";
 import { ArtifactService } from "./services/artifact-service.js";
 import { BlockerService } from "./services/blocker-service.js";
+import { BlueprintService } from "./services/blueprint-service.js";
 import { ConversationService } from "./services/conversation-service.js";
 import { DagService } from "./services/dag-service.js";
+import { DiscussionService } from "./services/discussion-service.js";
+import { DispatcherService } from "./services/dispatcher-service.js";
 import { GateService } from "./services/gate-service.js";
 import { LockService } from "./services/lock-service.js";
 import { McpDispatcher } from "./services/mcp-dispatcher.js";
 import { MemberService } from "./services/member-service.js";
+import type { AgentRuntimeDriver } from "./scheduling/runtime-driver.js";
+import {
+  SchedulingOrchestrator,
+  type SchedulingResilienceOptions,
+} from "./scheduling/scheduling-orchestrator.js";
 import { ProjectService } from "./services/project-service.js";
 import { RunnerService } from "./services/runner-service.js";
 import { SchedulerService } from "./services/scheduler-service.js";
-import { seedBuiltInStudioPresets } from "./services/seed-presets.js";
+import {
+  seedBuiltInCapabilitiesAndWorkflows,
+  seedBuiltInStudioPresets,
+} from "./services/seed-presets.js";
 import { SkillService } from "./services/skill-service.js";
+import { CapabilityRunnerService } from "./services/capability-runner-service.js";
+import { createBuiltinSubscriptionQuotaProbes } from "./services/subscription-quota-probes.js";
+import {
+  SubscriptionUsageService,
+  type SubscriptionQuotaProbe,
+} from "./services/subscription-usage-service.js";
+import { LanDiscoveryResponder } from "./services/lan-discovery-service.js";
+import { LanPairingService } from "./services/lan-pairing-service.js";
 import { TaskService } from "./services/task-service.js";
+import { StudioPluginService } from "./services/studio-plugin-service.js";
+import { UnityPreviewService } from "./services/unity-preview-service.js";
+import { UpdateDistributionService } from "./services/update-distribution-service.js";
+import { WorkflowService } from "./services/workflow-service.js";
 
 const MAX_ARTIFACT_UPLOAD_BYTES = 256 * 1024 * 1024;
 
@@ -58,7 +96,122 @@ const NO_CACHE_STATIC_FILES = new Set<string>([
   "index.html",
   "sw.js",
   "manifest.webmanifest",
+  "build-meta.json",
+  "icon.svg",
 ]);
+
+function readWebBuildId(webDistDir: string | null): string | null {
+  if (!webDistDir) return null;
+  const metaPath = path.join(webDistDir, "build-meta.json");
+  if (!fs.existsSync(metaPath)) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(metaPath, "utf8")) as {
+      buildId?: unknown;
+    };
+    return typeof raw.buildId === "string" && raw.buildId.trim()
+      ? raw.buildId.trim()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeStatMtimeMs(filePath: string): number | null {
+  try {
+    return fs.statSync(filePath).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+const SOURCE_DRIFT_EXTENSIONS = new Set([
+  ".ts",
+  ".tsx",
+  ".js",
+  ".mjs",
+  ".css",
+  ".sql",
+  ".json",
+]);
+
+function scanNewestSourceMtimeMs(dir: string, maxDepth = 5, depth = 0): number {
+  if (depth > maxDepth || !fs.existsSync(dir)) {
+    return 0;
+  }
+  let newest = 0;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    if (
+      entry.name === "node_modules" ||
+      entry.name === "dist" ||
+      entry.name === ".git"
+    ) {
+      continue;
+    }
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const childNewest = scanNewestSourceMtimeMs(fullPath, maxDepth, depth + 1);
+      if (childNewest > newest) {
+        newest = childNewest;
+      }
+    } else if (entry.isFile()) {
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!SOURCE_DRIFT_EXTENSIONS.has(ext)) {
+        continue;
+      }
+      const mtime = safeStatMtimeMs(fullPath) ?? 0;
+      if (mtime > newest) {
+        newest = mtime;
+      }
+    }
+  }
+  return newest;
+}
+
+export interface SourceAheadDriftResult {
+  serverSourceAhead: boolean;
+  webSourceAhead: boolean;
+}
+
+/** 检测源码目录是否已有比当前已加载 dist 产物更新的改动（用于自举合入后未重新构建的场景） */
+export function detectSourceAheadOfDist(params: {
+  loadedServerMtimeMs: number | null;
+  serverSrcDirs: ReadonlyArray<string>;
+  webSrcDir: string | null;
+  webDistDir: string | null;
+  toleranceMs?: number;
+}): SourceAheadDriftResult {
+  const tolerance = params.toleranceMs ?? 1500;
+  let serverSourceAhead = false;
+  if (params.loadedServerMtimeMs && params.serverSrcDirs.length > 0) {
+    let newestServerSrc = 0;
+    for (const dir of params.serverSrcDirs) {
+      const m = scanNewestSourceMtimeMs(dir);
+      if (m > newestServerSrc) {
+        newestServerSrc = m;
+      }
+    }
+    serverSourceAhead = newestServerSrc > params.loadedServerMtimeMs + tolerance;
+  }
+
+  let webSourceAhead = false;
+  if (params.webSrcDir && params.webDistDir) {
+    const webMetaMtime =
+      safeStatMtimeMs(path.join(params.webDistDir, "build-meta.json")) ??
+      safeStatMtimeMs(path.join(params.webDistDir, "index.html"));
+    if (webMetaMtime) {
+      const newestWebSrc = scanNewestSourceMtimeMs(params.webSrcDir);
+      webSourceAhead = newestWebSrc > webMetaMtime + tolerance;
+    }
+  }
+
+  return { serverSourceAhead, webSourceAhead };
+}
 
 function isReservedServerPath(pathname: string): boolean {
   return (
@@ -270,16 +423,32 @@ function registerStaticSpaAndNotFound(
   });
 }
 
+export interface BuildServerOptions {
+  runtimeDriver?: AgentRuntimeDriver;
+  schedulingOptions?: SchedulingResilienceOptions;
+  subscriptionQuotaProbes?: SubscriptionQuotaProbe[];
+  enableStartupWarmup?: boolean;
+}
+
 export interface BuiltServer {
   app: FastifyInstance;
   wsHub: WsHub;
   db: Database.Database;
   transcriptCoalescer: TranscriptCoalescer;
+  dispatcherService: DispatcherService;
+  schedulingOrchestrator: SchedulingOrchestrator;
+  relayService: RelayService;
+  lanPairingService: LanPairingService;
+  lanDiscoveryResponder: LanDiscoveryResponder | null;
+  startLanDiscovery: () => Promise<void>;
   close: () => Promise<void>;
 }
 
 /** 组装完整 GameStudio NAS 控制面服务（SQLite WAL + 全套领域服务 + Fastify HTTP + WebSocket Hub） */
-export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
+export async function buildServer(
+  config: ServerConfig,
+  options?: BuildServerOptions,
+): Promise<BuiltServer> {
   const db = openDatabase(config.dataDir);
   try {
     runMigrations(db);
@@ -292,6 +461,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
     const projectService = new ProjectService(db);
     const runnerService = new RunnerService(db);
     const skillService = new SkillService(db);
+    const capabilityRunnerService = new CapabilityRunnerService(skillService);
     const memberService = new MemberService(db);
     const dagService = new DagService(db);
 
@@ -366,6 +536,31 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
 
     const artifactService = new ArtifactService(db, { config });
 
+    seedBuiltInCapabilitiesAndWorkflows(db);
+
+    const workflowService = new WorkflowService(db, {
+      skillService,
+      taskService,
+      dagService,
+      gateService,
+    });
+
+    const discussionService = new DiscussionService(db, {
+      config,
+      skillService,
+      taskService,
+      workflowService,
+    });
+
+    const blueprintService = new BlueprintService(db, {
+      config,
+      projectService,
+      skillService,
+      taskService,
+      workflowService,
+      discussionService,
+    });
+
     const conversationService = new ConversationService(db, {
       taskService,
       memberService,
@@ -411,6 +606,8 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
       gateService,
       artifactService,
       conversationService,
+      discussionService,
+      blueprintService,
       mcpDispatcher,
       revocationSet,
       transcriptCoalescer,
@@ -429,6 +626,186 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
 
     registerErrorHandler(app);
 
+    app.addHook("onRequest", async (req, reply) => {
+      const origin =
+        typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+      const allowedOrigin = resolveAllowedCorsOrigin(
+        origin,
+        process.env.STUDIO_ALLOWED_ORIGINS,
+      );
+      if (allowedOrigin) {
+        reply.header("Access-Control-Allow-Origin", allowedOrigin);
+        reply.header("Vary", "Origin");
+        reply.header("Access-Control-Allow-Credentials", "true");
+        reply.header(
+          "Access-Control-Allow-Headers",
+          "Content-Type, Authorization, X-GameStudio-Client, X-Relay-Token",
+        );
+        reply.header(
+          "Access-Control-Allow-Methods",
+          "GET, POST, PATCH, PUT, DELETE, OPTIONS",
+        );
+        if (req.method === "OPTIONS") {
+          return reply.status(204).send();
+        }
+      }
+    });
+
+    const broadcastDispatchUpdate = (projectId: string) => {
+      wsHubRef.current?.broadcastToWeb(projectId, {
+        type: "dispatch.updated",
+        projectId,
+        ts: Date.now(),
+      });
+    };
+
+    const broadcastWorkerStream = (
+      projectId: string,
+      payload: {
+        ticketId: string;
+        assignmentId?: string | null;
+        entry: Parameters<
+          NonNullable<
+            import("./scheduling/scheduling-orchestrator.js").SchedulingOrchestratorDeps["onBroadcastWorkerStream"]
+          >
+        >[1]["entry"];
+        liveActivity?: Parameters<
+          NonNullable<
+            import("./scheduling/scheduling-orchestrator.js").SchedulingOrchestratorDeps["onBroadcastWorkerStream"]
+          >
+        >[1]["liveActivity"];
+      },
+    ) => {
+      wsHubRef.current?.broadcastToWeb(projectId, {
+        type: "worker.stream",
+        projectId,
+        ticketId: payload.ticketId,
+        assignmentId: payload.assignmentId ?? null,
+        entry: payload.entry,
+        liveActivity: payload.liveActivity ?? null,
+        ts: Date.now(),
+      });
+    };
+
+    const broadcastStudioDispatchUpdate = (affectedProjectIds?: string[]) => {
+      wsHubRef.current?.broadcastToWeb(null, {
+        type: "studio_dispatch.updated",
+        scope: "global",
+        ...(affectedProjectIds && affectedProjectIds.length > 0
+          ? { affectedProjectIds }
+          : {}),
+        ts: Date.now(),
+      });
+    };
+
+    const enableStartupWarmup =
+      options?.enableStartupWarmup ??
+      (!options?.runtimeDriver && !process.env.VITEST);
+
+    const schedulingOrchestrator = new SchedulingOrchestrator({
+      config,
+      db,
+      projectService,
+      skillService,
+      driver: options?.runtimeDriver,
+      onBroadcastDispatchUpdated: broadcastDispatchUpdate,
+      onBroadcastStudioDispatchUpdated: broadcastStudioDispatchUpdate,
+      onBroadcastWorkerStream: broadcastWorkerStream,
+      enableStartupWarmup,
+      ...options?.schedulingOptions,
+    });
+    await schedulingOrchestrator.start();
+
+    const dispatcherService = new DispatcherService({
+      config,
+      db,
+      projectService,
+      skillService,
+      authService,
+      schedulingOrchestrator,
+      workflowService,
+      onBroadcastDispatchUpdated: broadcastDispatchUpdate,
+    });
+    schedulingOrchestrator.setProjectCreator((input, userId) =>
+      dispatcherService.createCraftProject(input, userId),
+    );
+    const evolutionService = dispatcherService.getEvolutionService();
+
+    const resolveLocalPort = () => {
+      const addr = app.server.address();
+      if (addr && typeof addr === "object" && typeof addr.port === "number") {
+        return addr.port;
+      }
+      return config.port;
+    };
+
+    const relayService = new RelayService(db, {
+      resolveLocalPort,
+    });
+
+    let lanDiscoveryResponder: LanDiscoveryResponder | null = null;
+    const lanPairingService = new LanPairingService({
+      db,
+      config,
+      authService,
+      relayService,
+      wsHub,
+      producerMemberId,
+      resolveHttpPort: resolveLocalPort,
+      getDiscoveryResponder: () => lanDiscoveryResponder,
+    });
+
+    if (config.lanDiscoveryEnabled) {
+      lanDiscoveryResponder = new LanDiscoveryResponder({
+        udpPort: config.lanDiscoveryPort,
+        getBeacon: () => ({
+          ...lanPairingService.getServerInfo(),
+          kind: "announce",
+        }),
+      });
+    }
+
+    const startLanDiscovery = async () => {
+      if (lanDiscoveryResponder) {
+        await lanDiscoveryResponder.start();
+      }
+    };
+
+    const subscriptionQuotaProbes =
+      options?.subscriptionQuotaProbes ??
+      (options?.runtimeDriver ? [] : createBuiltinSubscriptionQuotaProbes());
+
+    const subscriptionUsageService = new SubscriptionUsageService({
+      db,
+      listProviders: async (forceRefresh = false) => {
+        const res = await dispatcherService.listRuntimeProviders(forceRefresh);
+        return res.providers;
+      },
+      getSettings: () => dispatcherService.getSettings(),
+      listQuotaCooldowns: () => schedulingOrchestrator.listQuotaCooldowns(),
+      probes: subscriptionQuotaProbes,
+    });
+    schedulingOrchestrator.setUsageSummaryProvider(() =>
+      Promise.resolve(subscriptionUsageService.getCachedSummaryForHotPath()),
+    );
+    if (enableStartupWarmup) {
+      subscriptionUsageService.warmupInBackground();
+    }
+
+    const updateDistributionService = new UpdateDistributionService({
+      dataDir: config.dataDir,
+      releasesDir: process.env.STUDIO_RELEASES_DIR,
+    });
+
+    const studioPluginService = new StudioPluginService(db);
+    studioPluginService.ensureBuiltinPluginsSeeded();
+    const unityPreviewService = new UnityPreviewService(
+      config,
+      db,
+      projectService,
+      studioPluginService,
+    );
+
     const ctx: AppContext = {
       config,
       db,
@@ -438,6 +815,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
       projectService,
       runnerService,
       skillService,
+      capabilityRunnerService,
       memberService,
       dagService,
       taskService,
@@ -447,9 +825,48 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
       gateService,
       artifactService,
       conversationService,
+      workflowService,
+      discussionService,
+      blueprintService,
+      schedulingOrchestrator,
+      dispatcherService,
+      evolutionService,
       mcpDispatcher,
       transcriptCoalescer,
       wsHub,
+      relayService,
+      subscriptionUsageService,
+      lanPairingService,
+      updateDistributionService,
+      studioPluginService,
+      unityPreviewService,
+    };
+
+    const serverStartedAt = Date.now();
+    const loadedWebBuildId = readWebBuildId(config.webDistDir);
+    const serverModulePath = fileURLToPath(import.meta.url);
+    const loadedServerMtimeMs = safeStatMtimeMs(serverModulePath);
+    const isCompiledDistRuntime =
+      path.basename(path.dirname(serverModulePath)) === "dist" &&
+      serverModulePath.endsWith(".js");
+    const serverDistDir = path.dirname(serverModulePath);
+    const loadedServerDistMtimeMs = isCompiledDistRuntime
+      ? Math.max(loadedServerMtimeMs ?? 0, scanNewestSourceMtimeMs(serverDistDir))
+      : loadedServerMtimeMs;
+    const monorepoRoot = path.resolve(serverDistDir, "../../..");
+    const serverSrcDirs = isCompiledDistRuntime
+      ? [
+          path.resolve(serverDistDir, "../src"),
+          path.join(monorepoRoot, "packages", "protocol", "src"),
+        ]
+      : [];
+    const webSrcDir = isCompiledDistRuntime
+      ? path.join(monorepoRoot, "apps", "web", "src")
+      : null;
+    let cachedDriftAt = 0;
+    let cachedDrift: SourceAheadDriftResult = {
+      serverSourceAhead: false,
+      webSourceAhead: false,
     };
 
     app.get("/healthz", async () => {
@@ -459,20 +876,59 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
           .prepare("SELECT COUNT(*) AS count FROM runners WHERE status = 'online'")
           .get() as { count: number }
       ).count;
+      const webBuildId = readWebBuildId(config.webDistDir);
+      const nowMs = Date.now();
+      if (isCompiledDistRuntime && nowMs - cachedDriftAt > 3_000) {
+        cachedDriftAt = nowMs;
+        cachedDrift = detectSourceAheadOfDist({
+          loadedServerMtimeMs: loadedServerDistMtimeMs,
+          serverSrcDirs,
+          webSrcDir,
+          webDistDir: config.webDistDir,
+        });
+      }
+      const buildMismatch = Boolean(
+        (loadedWebBuildId && webBuildId && loadedWebBuildId !== webBuildId) ||
+          cachedDrift.webSourceAhead,
+      );
+      const currentServerMtimeMs = safeStatMtimeMs(serverModulePath);
+      const serverCodeStale = Boolean(
+        (loadedServerMtimeMs &&
+          currentServerMtimeMs &&
+          currentServerMtimeMs > loadedServerMtimeMs + 500) ||
+          cachedDrift.serverSourceAhead,
+      );
+      const pendingMigrationsCount = countPendingMigrations(db);
 
       return {
         status: "ok",
+        serverVersion: updateDistributionService.serverVersion,
         uptimeSec: Math.floor(process.uptime()),
         runnersOnline: onlineCount,
+        serverStartedAt,
+        loadedWebBuildId,
+        webBuildId,
+        buildMismatch,
+        serverCodeStale,
+        pendingMigrationsCount,
       };
     });
 
     await registerAuthRoutes(app, ctx);
+    await registerUserRoutes(app, ctx);
     await registerProjectRoutes(app, ctx);
     await registerCatalogRoutes(app, ctx);
     await registerTaskRoutes(app, ctx);
     await registerInboxRoutes(app, ctx);
     await registerArtifactRoutes(app, ctx);
+    await registerWorkflowRoutes(app, ctx);
+    await registerDiscussionRoutes(app, ctx);
+    await registerBlueprintRoutes(app, ctx);
+    await registerDispatchRoutes(app, ctx);
+    await registerRelayRoutes(app, ctx);
+    await registerLanDiscoveryRoutes(app, ctx);
+    await registerUpdateRoutes(app, ctx);
+    await registerPluginRoutes(app, ctx);
     registerStaticSpaAndNotFound(app, config.webDistDir);
 
     wsHub.attachToServer(app.server);
@@ -481,6 +937,12 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
     const close = (): Promise<void> => {
       if (!closePromise) {
         closePromise = (async () => {
+          subscriptionUsageService.markClosed();
+          await lanDiscoveryResponder?.close();
+          await relayService.close();
+          await schedulingOrchestrator.close();
+          unityPreviewService.close();
+          await dispatcherService.close();
           await wsHub.close();
           await app.close();
           if (db.open) {
@@ -496,6 +958,12 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
       wsHub,
       db,
       transcriptCoalescer,
+      dispatcherService,
+      schedulingOrchestrator,
+      relayService,
+      lanPairingService,
+      lanDiscoveryResponder,
+      startLanDiscovery,
       close,
     };
   } catch (err) {

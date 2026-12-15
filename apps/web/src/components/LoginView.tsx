@@ -1,32 +1,334 @@
-import { useState, type FormEvent } from "react";
-import { Lock, ShieldCheck } from "lucide-react";
-import { ApiError } from "../lib/api";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { StudioIcon } from "./icons";
+import { parseRelayPairingString } from "@gamestudio/protocol";
+import { api, ApiError } from "../lib/api";
+import {
+  activateLanDirectChannel,
+  discoverLanServers,
+  getClientDeviceMetadata,
+  saveLanProfile,
+  saveRelayBackup,
+  type DiscoveredLanServer,
+  type LanDiscoveryDiagnostics,
+} from "../lib/lan-discovery";
+import {
+  clearRelayConnectionConfig,
+  getAppPlatformLabel,
+  getRelayAccessToken,
+  getRelayConnectionMeta,
+  getServerBaseUrl,
+  isCapacitorRuntime,
+  isNativeAppRuntime,
+  setRelayConnectionConfig,
+  setServerBaseUrl,
+} from "../lib/runtime";
 import { useStudio } from "../lib/store";
 
+type LoginConnectionMode = "direct" | "relay";
+
+interface ActiveLanPairingState {
+  server: DiscoveredLanServer;
+  requestId: string;
+  verificationCode: string;
+  pollSecret: string;
+  expiresAt: number;
+  status: "pending" | "rejected" | "expired";
+}
+
 export function LoginView() {
-  const { login } = useStudio();
+  const { login, loginWithSessionToken, authNotice, clearAuthNotice, theme, toggleTheme } =
+    useStudio();
+  const initialRelayMeta = getRelayConnectionMeta();
+  const initialRelayToken = getRelayAccessToken();
+  const isMobileNative = isCapacitorRuntime();
+
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [connectionMode, setConnectionMode] = useState<LoginConnectionMode>(
+    () => (initialRelayMeta && initialRelayToken ? "relay" : "direct"),
+  );
+  const [serverUrl, setServerUrl] = useState(() =>
+    initialRelayMeta ? "" : getServerBaseUrl(),
+  );
+  const [relayUrl, setRelayUrl] = useState(() => initialRelayMeta?.relayUrl ?? "");
+  const [relayNodeId, setRelayNodeId] = useState(
+    () => initialRelayMeta?.nodeId ?? "",
+  );
+  const [relayToken, setRelayToken] = useState(() => initialRelayToken);
+  const [relayNodeName, setRelayNodeName] = useState(
+    () => initialRelayMeta?.nodeName ?? "",
+  );
+  const [relayAllowLan, setRelayAllowLan] = useState(
+    () => initialRelayMeta?.allowInsecureLan ?? false,
+  );
+  const [pairingCode, setPairingCode] = useState("");
+  const [pairingString, setPairingString] = useState("");
+  const [redeemingPair, setRedeemingPair] = useState(false);
+  const [pairNotice, setPairNotice] = useState<string | null>(null);
+
+  const [showServerUrl, setShowServerUrl] = useState(
+    () =>
+      (!isMobileNative && isNativeAppRuntime()) ||
+      Boolean(getServerBaseUrl()) ||
+      Boolean(initialRelayMeta && initialRelayToken),
+  );
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const platformLabel = getAppPlatformLabel();
+
+  // 局域网自发现与桌面配对授权状态
+  const [lanScanning, setLanScanning] = useState(false);
+  const [discoveredServers, setDiscoveredServers] = useState<
+    DiscoveredLanServer[]
+  >([]);
+  const [lanDiagnostics, setLanDiagnostics] =
+    useState<LanDiscoveryDiagnostics | null>(null);
+  const [activeLanPairing, setActiveLanPairing] =
+    useState<ActiveLanPairingState | null>(null);
+  const [lanPairingError, setLanPairingError] = useState<string | null>(null);
+  const autoScanStartedRef = useRef(false);
+
+  const startLanPairingForServer = useCallback(
+    async (
+      server: DiscoveredLanServer,
+      options?: { preserveAuthNotice?: boolean },
+    ) => {
+      setLanPairingError(null);
+      setErrorMsg(null);
+      if (!options?.preserveAuthNotice) {
+        clearAuthNotice();
+      }
+      try {
+        const deviceMeta = await getClientDeviceMetadata();
+        const created = await api.createLanPairingRequest(
+          server.reachableUrl,
+          deviceMeta,
+        );
+        setActiveLanPairing({
+          server,
+          requestId: created.request.id,
+          verificationCode: created.request.verificationCode,
+          pollSecret: created.pollSecret,
+          expiresAt: created.request.expiresAt,
+          status: "pending",
+        });
+      } catch (err) {
+        setLanPairingError(
+          err instanceof Error ? err.message : "发起局域网配对请求失败，请重试",
+        );
+      }
+    },
+    [clearAuthNotice],
+  );
+
+  const runLanAutoDiscovery = useCallback(
+    async (autoPairSingle = true) => {
+      setLanScanning(true);
+      setLanPairingError(null);
+      try {
+        const result = await discoverLanServers({ timeoutMs: 1800 });
+        setDiscoveredServers(result.servers);
+        setLanDiagnostics(result.diagnostics);
+        if (result.servers.length === 1 && autoPairSingle) {
+          await startLanPairingForServer(result.servers[0]!, {
+            preserveAuthNotice: true,
+          });
+        }
+      } catch (err) {
+        setLanPairingError(
+          err instanceof Error ? err.message : "局域网扫描失败，请重试或手动输入地址",
+        );
+      } finally {
+        setLanScanning(false);
+      }
+    },
+    [startLanPairingForServer],
+  );
+
+  useEffect(() => {
+    if (!isMobileNative || autoScanStartedRef.current) {
+      return;
+    }
+    autoScanStartedRef.current = true;
+    void runLanAutoDiscovery(true);
+  }, [isMobileNative, runLanAutoDiscovery]);
+
+  useEffect(() => {
+    if (!activeLanPairing || activeLanPairing.status !== "pending") {
+      return;
+    }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const pollOnce = async () => {
+      try {
+        const res = await api.pollLanPairingStatus(
+          activeLanPairing.server.reachableUrl,
+          activeLanPairing.requestId,
+          activeLanPairing.pollSecret,
+        );
+        if (cancelled) return;
+        if (res.status === "approved" && res.sessionToken && res.user) {
+          activateLanDirectChannel(activeLanPairing.server.reachableUrl, {
+            instanceId: activeLanPairing.server.instanceId,
+            serverName: activeLanPairing.server.serverName,
+            url: activeLanPairing.server.reachableUrl,
+            lanUrls: activeLanPairing.server.lanUrls,
+            deviceRecordId: res.deviceRecordId,
+          });
+          saveLanProfile({
+            instanceId: activeLanPairing.server.instanceId,
+            serverName: activeLanPairing.server.serverName,
+            url: activeLanPairing.server.reachableUrl,
+            lanUrls: activeLanPairing.server.lanUrls,
+            deviceRecordId: res.deviceRecordId,
+          });
+          setActiveLanPairing(null);
+          await loginWithSessionToken({
+            sessionToken: res.sessionToken,
+            user: res.user,
+            producerMemberId: res.producerMemberId ?? "",
+          });
+          return;
+        }
+        if (res.status === "rejected") {
+          setActiveLanPairing((prev) =>
+            prev ? { ...prev, status: "rejected" } : null,
+          );
+          setLanPairingError("桌面端已拒绝本次连接请求，未授予访问权限。");
+          return;
+        }
+        if (res.status === "expired") {
+          setActiveLanPairing((prev) =>
+            prev ? { ...prev, status: "expired" } : null,
+          );
+          setLanPairingError("本次授权请求已过期，请点击下方重新发起。");
+          return;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLanPairingError(
+            err instanceof Error ? err.message : "等待桌面端确认时通信中断，正在重试...",
+          );
+        }
+      }
+      if (!cancelled) {
+        timer = setTimeout(() => void pollOnce(), 900);
+      }
+    };
+
+    timer = setTimeout(() => void pollOnce(), 400);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [activeLanPairing, loginWithSessionToken]);
+
+  const handleApplyPairingString = (raw: string) => {
+    setPairingString(raw);
+    if (!raw.trim()) {
+      return;
+    }
+    const parsed = parseRelayPairingString(raw);
+    if (!parsed.ok) {
+      setErrorMsg(parsed.message);
+      setPairNotice(null);
+      return;
+    }
+    setErrorMsg(null);
+    setRelayUrl(parsed.bundle.relayUrl);
+    setRelayNodeId(parsed.bundle.nodeId);
+    setRelayToken(parsed.bundle.relayToken);
+    setRelayNodeName(parsed.bundle.nodeName ?? "");
+    setRelayAllowLan(Boolean(parsed.bundle.allowInsecureLan));
+    setPairNotice(
+      `已解析配对配置：${parsed.bundle.nodeName || parsed.bundle.nodeId}，输入登录口令即可进入。`,
+    );
+  };
+
+  const handleRedeemPairingCode = async () => {
+    if (!relayUrl.trim()) {
+      setErrorMsg("请先填写自建中转服务器地址（https://...）");
+      return;
+    }
+    if (!pairingCode.trim()) {
+      setErrorMsg("请输入桌面端生成的一次性配对码");
+      return;
+    }
+    setRedeemingPair(true);
+    setErrorMsg(null);
+    setPairNotice(null);
+    try {
+      const res = await api.redeemRelayPairingCode(
+        relayUrl,
+        pairingCode,
+        relayAllowLan,
+      );
+      setRelayUrl(res.normalizedRelayUrl);
+      setRelayNodeId(res.nodeId);
+      setRelayToken(res.relayToken);
+      setRelayNodeName(res.nodeName);
+      setPairingCode("");
+      setPairNotice(
+        `配对成功：已绑定「${res.nodeName || res.nodeId}」，现在输入登录口令即可连接。`,
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "兑换配对码失败，请检查地址与配对码",
+      );
+    } finally {
+      setRedeemingPair(false);
+    }
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!password) {
-      setErrorMsg("请输入制作人口令");
+      setErrorMsg("请输入登录口令（初次使用默认 gamestudio）");
       return;
     }
     setSubmitting(true);
     setErrorMsg(null);
     try {
+      if (connectionMode === "relay") {
+        setRelayConnectionConfig({
+          relayUrl,
+          nodeId: relayNodeId,
+          relayToken,
+          nodeName: relayNodeName || undefined,
+          allowInsecureLan: relayAllowLan,
+        });
+        saveRelayBackup({
+          relayUrl: relayUrl.trim().replace(/\/+$/, ""),
+          nodeId: relayNodeId.trim(),
+          relayToken: relayToken.trim(),
+          nodeName: relayNodeName.trim() || undefined,
+          allowInsecureLan: relayAllowLan,
+        });
+      } else {
+        clearRelayConnectionConfig();
+        setServerBaseUrl(serverUrl);
+      }
       await login(password, username.trim() || undefined);
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMsg(
-          err.status === 401 ? "口令或用户名不正确，请重试" : err.message,
+          err.status === 401
+            ? connectionMode === "relay"
+              ? "账号/口令或中转访问密钥不正确，请检查后重试"
+              : "账号或口令不正确，请重试"
+            : err.message,
         );
+      } else if (err instanceof Error && connectionMode === "relay" && err.message) {
+        setErrorMsg(err.message);
       } else {
-        setErrorMsg("连接控制面失败，请检查服务状态");
+        setErrorMsg(
+          connectionMode === "relay"
+            ? `暂时无法经中转连接桌面控制面（${relayUrl.trim() || "未填地址"}），请确认中转服务与桌面端隧道在线`
+            : serverUrl.trim()
+              ? `暂时无法连接工作台服务端（${serverUrl.trim()}），请检查地址和端口`
+              : "暂时无法连接本机工作台服务，请确认服务已启动",
+        );
       }
     } finally {
       setSubmitting(false);
@@ -34,50 +336,260 @@ export function LoginView() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-950 px-4 py-8">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/90 p-6 sm:p-8 shadow-2xl">
-        <div className="flex items-center gap-3 mb-6">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-300">
-            <ShieldCheck className="h-6 w-6" />
+    <div className="gs-page gs-login-stage relative h-dvh w-full overflow-y-auto overscroll-contain gs-scroll-pane pt-safe pb-safe flex items-center justify-center px-4 py-10">
+      <div data-tauri-drag-region className="fixed top-0 inset-x-0 h-11 z-10" />
+      <button
+        type="button"
+        onClick={toggleTheme}
+        aria-label="切换浅色或深色主题"
+        className="gs-surface fixed top-[max(1rem,env(safe-area-inset-top))] right-4 z-20 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium hover:border-[var(--gs-border-strong)] transition"
+      >
+        {theme === "light" ? (
+          <>
+            <StudioIcon name="moon" size="sm" />
+            <span>深色外观</span>
+          </>
+        ) : (
+          <>
+            <StudioIcon name="sun" size="sm" tone="warning" />
+            <span>浅色外观</span>
+          </>
+        )}
+      </button>
+
+      <div
+        className="gs-card gs-view-enter w-full max-w-[440px] rounded-[24px] border p-7 sm:p-9 my-auto"
+      >
+        <div className="flex items-center gap-3.5 mb-5">
+          <div className="gs-brand-mark h-11 w-11 shrink-0 rounded-2xl">
+            <StudioIcon name="brand-mark" size="xl" weight="fill" />
           </div>
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-100">
-              GameStudio 研发指挥台
+            <div className="inline-flex items-center gap-1 text-[11px] font-medium tracking-wide gs-text-muted">
+              <StudioIcon name="sparkles" size="xs" />
+              <span>AI 游戏协同创作台</span>
+            </div>
+            <h1 className="text-[20px] font-semibold tracking-[-0.025em] text-[var(--gs-text)]">
+              GameStudio
             </h1>
-            <p className="text-xs text-slate-400">
-              多项目 · 多 CLI 游戏研发协调控制面
-            </p>
           </div>
         </div>
+
+        <p className="gs-text-secondary text-[12.5px] leading-relaxed mb-6">
+          描述玩法与视觉方向，总控自动调研方案、拆分策划 / 技术 / 美术 / QA 协作，并实时交付可玩预览。
+        </p>
+
+        {authNotice && (
+          <div
+            data-testid="login-auth-notice"
+            role="status"
+            className="gs-callout gs-callout-warning mb-4 rounded-xl px-3.5 py-2.5 text-xs"
+          >
+            {authNotice}
+          </div>
+        )}
+
+        {/* 局域网自发现直连卡片（手机 App 启动自动触发；无需手动输入地址端口，手动配置折叠为兜底） */}
+        {(isMobileNative ||
+          lanScanning ||
+          activeLanPairing ||
+          discoveredServers.length > 0 ||
+          lanDiagnostics !== null) && (
+          <div
+            data-testid="lan-auto-discovery-card"
+            className="mb-5 rounded-2xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] p-4 text-xs space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <StudioIcon name="radio" size="sm" tone="success" />
+                <span className="font-semibold text-[var(--gs-text)] truncate">
+                  局域网自发现直连
+                </span>
+              </div>
+              <button
+                type="button"
+                data-testid="lan-rescan-button"
+                disabled={lanScanning}
+                onClick={() => {
+                  setActiveLanPairing(null);
+                  void runLanAutoDiscovery(true);
+                }}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium disabled:opacity-50"
+              >
+                <StudioIcon name="refresh" size="xs" spin={lanScanning} />
+                <span>{lanScanning ? "扫描中" : "重新扫描"}</span>
+              </button>
+            </div>
+
+            {lanScanning && !activeLanPairing && (
+              <div className="flex items-center gap-2 gs-text-muted py-1">
+                <StudioIcon name="loader" size="sm" spin />
+                <span>正在同一局域网自动发现本机 GameStudio 服务端...</span>
+              </div>
+            )}
+
+            {activeLanPairing && (
+              <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-[var(--gs-text)] truncate">
+                      {activeLanPairing.server.serverName}
+                    </div>
+                    <div className="font-mono text-[11px] gs-text-muted truncate">
+                      {activeLanPairing.server.reachableUrl}
+                    </div>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0.5 text-[10px] gs-text-muted">
+                    {activeLanPairing.status === "pending"
+                      ? "等待桌面确认"
+                      : activeLanPairing.status === "rejected"
+                        ? "已被拒绝"
+                        : "已过期"}
+                  </span>
+                </div>
+
+                <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2.5 text-center space-y-1">
+                  <div className="text-[11px] gs-text-muted">
+                    请在桌面端核对以下 6 位配对码并点击「允许并记住设备」
+                  </div>
+                  <div
+                    data-testid="lan-pairing-code-display"
+                    className="font-mono text-2xl font-bold tracking-[0.2em] text-[var(--gs-text)]"
+                  >
+                    {activeLanPairing.verificationCode}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  {activeLanPairing.status === "pending" ? (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] gs-text-muted">
+                      <StudioIcon name="loader" size="xs" spin />
+                      <span>批准后自动记住本机并进入工作台</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="lan-pairing-retry-button"
+                      onClick={() =>
+                        void startLanPairingForServer(activeLanPairing.server)
+                      }
+                      className="gs-btn-primary rounded-lg px-3 py-1.5 text-[11px] font-medium"
+                    >
+                      重新请求授权
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveLanPairing(null)}
+                    className="gs-text-muted hover:text-[var(--gs-text)] text-[11px]"
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {!activeLanPairing && !lanScanning && discoveredServers.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-[11px] gs-text-muted">
+                  已发现 {discoveredServers.length} 个局域网 GameStudio 服务，点击直接配对：
+                </div>
+                {discoveredServers.map((srv) => (
+                  <button
+                    key={srv.instanceId}
+                    type="button"
+                    data-testid={`lan-discovered-server-${srv.instanceId}`}
+                    onClick={() => void startLanPairingForServer(srv)}
+                    className="gs-surface flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] px-3 py-2.5 text-left hover:border-[var(--gs-border-strong)] transition"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[var(--gs-text)] truncate">
+                        {srv.serverName}
+                      </div>
+                      <div className="font-mono text-[11px] gs-text-muted truncate">
+                        {srv.reachableUrl} · {srv.latencyMs}ms
+                      </div>
+                    </div>
+                    <span className="shrink-0 gs-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-medium">
+                      请求连接
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {lanPairingError && (
+              <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-[11px]">
+                {lanPairingError}
+              </div>
+            )}
+
+            {!lanScanning &&
+              !activeLanPairing &&
+              discoveredServers.length === 0 &&
+              lanDiagnostics?.hint && (
+                <div className="space-y-2">
+                  <div className="gs-callout gs-callout-warning rounded-xl px-3 py-2 text-[11px] leading-relaxed">
+                    {lanDiagnostics.hint}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConnectionMode("relay");
+                        setShowServerUrl(true);
+                      }}
+                      className="gs-btn-ghost rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                    >
+                      改用外网中转
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConnectionMode("direct");
+                        setShowServerUrl(true);
+                      }}
+                      className="gs-btn-ghost rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                    >
+                      手动输入局域网地址
+                    </button>
+                  </div>
+                </div>
+              )}
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label
               htmlFor="login-username"
-              className="block text-xs font-medium text-slate-300 mb-1.5"
+              className="block text-xs font-medium mb-1.5"
             >
-              用户名（可选）
+              账号（默认 admin，可留空）
             </label>
-            <input
-              id="login-username"
-              type="text"
-              autoComplete="username"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="默认 admin"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
-            />
+            <div className="relative">
+              <StudioIcon name="user" size="md" tone="muted" className="pointer-events-none absolute left-3.5 top-2.5" />
+              <input
+                id="login-username"
+                type="text"
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="默认 admin"
+                className="gs-input w-full rounded-xl border pl-10 pr-3.5 py-2.5 text-base sm:text-sm"
+              />
+            </div>
           </div>
 
           <div>
             <label
               htmlFor="login-password"
-              className="block text-xs font-medium text-slate-300 mb-1.5"
+              className="block text-xs font-medium mb-1.5"
             >
-              制作人口令
+              登录口令
             </label>
             <div className="relative">
-              <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+              <StudioIcon name="lock" size="md" tone="muted" className="pointer-events-none absolute left-3.5 top-2.5" />
               <input
                 id="login-password"
                 type="password"
@@ -85,27 +597,257 @@ export function LoginView() {
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="输入 STUDIO_ADMIN_PASSWORD"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                placeholder="初次默认 gamestudio"
+                className="gs-input w-full rounded-xl border pl-10 pr-3.5 py-2.5 text-base sm:text-sm"
               />
             </div>
           </div>
 
+          {pairNotice && (
+            <div className="gs-callout gs-callout-success flex items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs">
+              <StudioIcon name="check-circle" size="sm" tone="success" className="mt-0.5" />
+              <span className="gs-status-text-success">{pairNotice}</span>
+            </div>
+          )}
+
           {errorMsg && (
             <div
               role="alert"
-              className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+              className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2.5 text-xs"
             >
               {errorMsg}
             </div>
           )}
 
+          <div>
+            <button
+              type="button"
+              data-testid="toggle-server-url-button"
+              onClick={() => setShowServerUrl((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-[11px] gs-text-muted hover:text-[var(--gs-text)] transition"
+            >
+              <StudioIcon name="globe" size="sm" />
+              <span>
+                {showServerUrl
+                  ? "收起服务端接入配置"
+                  : platformLabel === "mobile"
+                    ? "设置局域网直连或外网中转"
+                    : "连接指定或外网中转服务端"}
+              </span>
+            </button>
+
+            <div
+              className="gs-collapse"
+              data-open={showServerUrl ? "true" : "false"}
+            >
+              <div className="gs-collapse-inner">
+                <div className="mt-2.5 rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 space-y-3">
+                  {/* 接入方式切换：局域网直连 vs 自建外网中转 */}
+                  <div
+                    role="tablist"
+                    aria-label="服务端接入方式"
+                    className="gs-segmented grid grid-cols-2 rounded-xl p-1 text-xs"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={connectionMode === "direct"}
+                      data-testid="login-mode-direct"
+                      tabIndex={showServerUrl ? 0 : -1}
+                      onClick={() => {
+                        setConnectionMode("direct");
+                        setErrorMsg(null);
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
+                        connectionMode === "direct"
+                          ? "gs-segmented-item-active"
+                          : "gs-text-muted hover:text-[var(--gs-text)]"
+                      }`}
+                    >
+                      <StudioIcon name="globe" size="sm" />
+                      <span>局域网直连</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={connectionMode === "relay"}
+                      data-testid="login-mode-relay"
+                      tabIndex={showServerUrl ? 0 : -1}
+                      onClick={() => {
+                        setConnectionMode("relay");
+                        setErrorMsg(null);
+                      }}
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-medium transition ${
+                        connectionMode === "relay"
+                          ? "gs-segmented-item-active"
+                          : "gs-text-muted hover:text-[var(--gs-text)]"
+                      }`}
+                    >
+                      <StudioIcon name="radio" size="sm" />
+                      <span>外网中转</span>
+                    </button>
+                  </div>
+
+                  {connectionMode === "direct" ? (
+                    <div className="space-y-1.5">
+                      <input
+                        type="url"
+                        data-testid="server-url-input"
+                        tabIndex={showServerUrl ? 0 : -1}
+                        value={serverUrl}
+                        onChange={(e) => setServerUrl(e.target.value)}
+                        placeholder={
+                          platformLabel === "mobile"
+                            ? "例如 http://192.168.1.8:3900"
+                            : "留空用本机（桌面版默认 http://127.0.0.1:3900）"
+                        }
+                        className="gs-input w-full rounded-xl border px-3 py-2 text-base sm:text-xs font-mono"
+                      />
+                      <p className="text-[11px] gs-text-muted">
+                        手机与电脑在同一 Wi-Fi 时填写局域网地址；外网访问请切换至「外网中转」。
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="login-relay-url"
+                          className="block text-[11px] font-medium gs-text-secondary"
+                        >
+                          自建中转服务器地址（外网强制 HTTPS）
+                        </label>
+                        <input
+                          id="login-relay-url"
+                          type="url"
+                          data-testid="login-relay-url-input"
+                          tabIndex={showServerUrl ? 0 : -1}
+                          value={relayUrl}
+                          onChange={(e) => setRelayUrl(e.target.value)}
+                          placeholder="https://relay.your-domain.com"
+                          className="gs-input w-full rounded-xl border px-3 py-2 text-base sm:text-xs font-mono"
+                        />
+                      </div>
+
+                      {/* 一次性配对码兑换 */}
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="login-relay-pairing-code"
+                          className="block text-[11px] font-medium gs-text-secondary"
+                        >
+                          快捷配对：输入桌面端一次性配对码
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="login-relay-pairing-code"
+                            type="text"
+                            data-testid="login-relay-pairing-code-input"
+                            tabIndex={showServerUrl ? 0 : -1}
+                            value={pairingCode}
+                            onChange={(e) => setPairingCode(e.target.value)}
+                            placeholder="例如 ABCD-1234"
+                            className="gs-input min-w-0 flex-1 rounded-xl border px-3 py-2 text-base sm:text-xs font-mono uppercase"
+                          />
+                          <button
+                            type="button"
+                            data-testid="login-relay-redeem-button"
+                            disabled={redeemingPair}
+                            tabIndex={showServerUrl ? 0 : -1}
+                            onClick={() => void handleRedeemPairingCode()}
+                            className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-xl border px-3 py-2 text-xs font-medium disabled:opacity-50"
+                          >
+                            {redeemingPair ? (
+                              <StudioIcon name="loader" size="sm" spin />
+                            ) : (
+                              <StudioIcon name="key" size="sm" />
+                            )}
+                            <span>配对</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* 一键粘贴 gsrelay:// 配对串 */}
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="login-relay-pairing-str"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium gs-text-secondary"
+                        >
+                          <StudioIcon name="link" size="xs" />
+                          <span>或粘贴配对配置串（gsrelay://pair?...）</span>
+                        </label>
+                        <input
+                          id="login-relay-pairing-str"
+                          type="text"
+                          data-testid="login-relay-pairing-string-input"
+                          tabIndex={showServerUrl ? 0 : -1}
+                          value={pairingString}
+                          onChange={(e) => handleApplyPairingString(e.target.value)}
+                          placeholder="粘贴桌面设置中心复制的配对串自动填充"
+                          className="gs-input w-full rounded-xl border px-3 py-2 text-base sm:text-xs font-mono"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="login-relay-node"
+                            className="block text-[11px] font-medium gs-text-secondary"
+                          >
+                            桌面节点 ID
+                          </label>
+                          <input
+                            id="login-relay-node"
+                            type="text"
+                            data-testid="login-relay-node-input"
+                            tabIndex={showServerUrl ? 0 : -1}
+                            value={relayNodeId}
+                            onChange={(e) => setRelayNodeId(e.target.value)}
+                            placeholder="例如 mac-mini-home"
+                            className="gs-input w-full rounded-xl border px-3 py-2 text-base sm:text-xs font-mono"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="login-relay-token"
+                            className="block text-[11px] font-medium gs-text-secondary"
+                          >
+                            中转访问密钥
+                          </label>
+                          <input
+                            id="login-relay-token"
+                            type="password"
+                            data-testid="login-relay-token-input"
+                            tabIndex={showServerUrl ? 0 : -1}
+                            value={relayToken}
+                            onChange={(e) => setRelayToken(e.target.value)}
+                            placeholder="gsrt_..."
+                            className="gs-input w-full rounded-xl border px-3 py-2 text-base sm:text-xs font-mono"
+                          />
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-2 text-[11px] gs-text-muted select-none cursor-pointer">
+                        <input
+                          type="checkbox"
+                          tabIndex={showServerUrl ? 0 : -1}
+                          checked={relayAllowLan}
+                          onChange={(e) => setRelayAllowLan(e.target.checked)}
+                          className="gs-checkbox"
+                        />
+                        <span>允许局域网测试中转使用 HTTP（外网域名始终强制 HTTPS）</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-lg bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
+            className="gs-btn-primary w-full rounded-xl px-4 py-3 text-sm font-semibold transition disabled:opacity-50"
           >
-            {submitting ? "登录中..." : "登录指挥台"}
+            {submitting ? "正在进入..." : "进入创作台"}
           </button>
         </form>
       </div>

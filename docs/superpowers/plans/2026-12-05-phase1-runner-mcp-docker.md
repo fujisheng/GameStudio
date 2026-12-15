@@ -1,3 +1,9 @@
+---
+status: superseded
+version: 1.0
+superseded_by: docs/tech/gamestudio-architecture-v2.md
+---
+
 # GameStudio Phase 1 (Plan 2/3) — `packages/studio-mcp`, `apps/runner`, `gamestudio up` 与 NAS Docker 部署实施计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement task-by-task on branch `feat/phase1-runner-mcp-docker`.

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
+  ArchiveBoardItemSchema,
   ConversationKindSchema,
   LockScopeSchema,
   MessageTypeSchema,
@@ -32,6 +33,8 @@ import {
   type TaskRunRow,
 } from "../../services/task-service.js";
 import {
+  assertUserPermission,
+  filterVisibleByProject,
   requireUserSession,
   validateInput,
   type AppContext,
@@ -586,6 +589,9 @@ const CreateTaskBodySchema = z.object({
   requiredLocks: z.array(z.string().min(1)).optional(),
   requireFinalGate: z.boolean().optional(),
   dependsOnTaskIds: z.array(z.string().min(1)).optional(),
+  capabilityIds: z.array(z.string().min(1)).optional(),
+  preferredAgentId: z.string().min(1).nullable().optional(),
+  autoAssign: z.boolean().optional(),
 });
 
 const AddDependencyBodySchema = z.object({
@@ -632,6 +638,7 @@ export async function registerTaskRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { projectId } = req.params as { projectId: string };
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
       assertFound(
         ctx.projectService.getProjectById(projectId) ?? undefined,
         `Project '${projectId}' not found`,
@@ -650,8 +657,15 @@ export async function registerTaskRoutes(
       typeof query.projectId === "string" && query.projectId.trim()
         ? query.projectId.trim()
         : undefined;
+    assertUserPermission(ctx, req.authUser!, "view", projectId);
+    const chats = listGlobalChats(ctx, projectId);
     return {
-      chats: listGlobalChats(ctx, projectId),
+      chats: filterVisibleByProject(
+        ctx,
+        req.authUser!,
+        chats,
+        (chat) => chat.project.id,
+      ),
     };
   });
 
@@ -660,6 +674,7 @@ export async function registerTaskRoutes(
     { preHandler: userGuard },
     async (req) => {
       const { projectId } = req.params as { projectId: string };
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
       const query = req.query as { status?: string; parentTaskId?: string };
       const status =
         typeof query.status === "string" && query.status.trim()
@@ -683,6 +698,7 @@ export async function registerTaskRoutes(
     { preHandler: userGuard },
     async (req, reply) => {
       const { projectId } = req.params as { projectId: string };
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
       const body = validateInput(
         CreateTaskBodySchema,
         req.body,
@@ -706,6 +722,7 @@ export async function registerTaskRoutes(
   app.get("/api/tasks/:id", { preHandler: userGuard }, async (req) => {
     const { id } = req.params as { id: string };
     const task = ctx.taskService.requireTaskById(id);
+    assertUserPermission(ctx, req.authUser!, "view", task.projectId);
     const subtasks = ctx.taskService.listSubtasks(task.id);
     const runRows = ctx.db
       .prepare(
@@ -733,6 +750,7 @@ export async function registerTaskRoutes(
     async (req, reply) => {
       const { id } = req.params as { id: string };
       const task = ctx.taskService.requireTaskById(id);
+      assertUserPermission(ctx, req.authUser!, "task_manage", task.projectId);
       const body = validateInput(
         AddDependencyBodySchema,
         req.body,
@@ -750,6 +768,8 @@ export async function registerTaskRoutes(
 
   app.post("/api/tasks/:id/cancel", { preHandler: userGuard }, async (req) => {
     const { id } = req.params as { id: string };
+    const targetTask = ctx.taskService.requireTaskById(id);
+    assertUserPermission(ctx, req.authUser!, "task_manage", targetTask.projectId);
     const result = ctx.taskService.cancelTask(id);
     const ts = Date.now();
 
@@ -823,7 +843,59 @@ export async function registerTaskRoutes(
     };
   });
 
-  app.post("/api/tasks/dispatch", { preHandler: userGuard }, async () => {
+  app.delete("/api/tasks/:id", { preHandler: userGuard }, async (req) => {
+    const { id } = req.params as { id: string };
+    const targetTask = ctx.taskService.requireTaskById(id);
+    assertUserPermission(ctx, req.authUser!, "task_manage", targetTask.projectId);
+    const rawQuery = (req.query ?? {}) as Record<string, unknown>;
+    const rawBody =
+      req.body && typeof req.body === "object"
+        ? (req.body as Record<string, unknown>)
+        : {};
+    const pickNonEmpty = (val: unknown): unknown =>
+      typeof val === "string" && val.trim() === "" ? undefined : val;
+    const parsed = validateInput(ArchiveBoardItemSchema, {
+      mode: pickNonEmpty(rawBody.mode) ?? pickNonEmpty(rawQuery.mode),
+      reason: pickNonEmpty(rawBody.reason) ?? pickNonEmpty(rawQuery.reason),
+    });
+    const archived = ctx.taskService.archiveTask(id, parsed);
+    const ts = Date.now();
+    if (archived.cancelled) {
+      for (const cancelled of archived.cancelled.cancelledRuns) {
+        await ctx.transcriptCoalescer.flushRun(cancelled.runId);
+        ctx.wsHub.evictTerminalRun(cancelled.runId);
+        ctx.wsHub.sendToRunner(cancelled.runnerId, {
+          type: "run.cancel",
+          runId: cancelled.runId,
+          reason: "Task archived",
+        });
+        const grants = ctx.lockService.releaseLocksForRun(cancelled.runId, ts);
+        if (grants.length > 0) {
+          ctx.wsHub.processReleasedGrants(grants, ts);
+        }
+      }
+    }
+    ctx.wsHub.dispatchReadyRuns();
+    return {
+      ok: true,
+      taskId: archived.taskId,
+      mode: archived.mode,
+      archivedAt: archived.archivedAt,
+      alreadyArchived: archived.alreadyArchived,
+    };
+  });
+
+  app.post("/api/tasks/:id/restore", { preHandler: userGuard }, async (req) => {
+    const { id } = req.params as { id: string };
+    const targetTask = ctx.taskService.requireTaskById(id);
+    assertUserPermission(ctx, req.authUser!, "task_manage", targetTask.projectId);
+    const task = ctx.taskService.restoreTask(id);
+    ctx.wsHub.broadcastTaskUpdated(task, Date.now());
+    return { ok: true, task };
+  });
+
+  app.post("/api/tasks/dispatch", { preHandler: userGuard }, async (req) => {
+    assertUserPermission(ctx, req.authUser!, "task_manage");
     const plans = ctx.wsHub.dispatchReadyRuns();
     return {
       dispatchedRunIds: plans.map((p) => p.run.id),
@@ -839,6 +911,7 @@ export async function registerTaskRoutes(
       direction?: string;
     };
     const task = ctx.taskService.requireTaskById(id);
+    assertUserPermission(ctx, req.authUser!, "view", task.projectId);
     const kind = query.kind
       ? validateInput(
           ConversationKindSchema,
@@ -883,6 +956,7 @@ export async function registerTaskRoutes(
     const { id } = req.params as { id: string };
     const body = validateInput(ChatBodySchema, req.body, "INVALID_CHAT_INPUT");
     const task = ctx.taskService.requireTaskById(id);
+    assertUserPermission(ctx, req.authUser!, "discuss", task.projectId);
     if (task.status === "cancelled") {
       throw new ServiceError(
         `Task '${task.id}' is cancelled and cannot accept chat messages`,
@@ -996,6 +1070,7 @@ export async function registerTaskRoutes(
     "/api/locks/force-release",
     { preHandler: userGuard },
     async (req) => {
+      assertUserPermission(ctx, req.authUser!, "governance_manage");
       const body = validateInput(
         ForceReleaseLockBodySchema,
         req.body,

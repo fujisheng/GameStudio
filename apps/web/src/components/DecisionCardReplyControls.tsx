@@ -1,0 +1,212 @@
+import { useState, type FormEvent, type KeyboardEvent } from "react";
+import { StudioIcon } from "./icons";
+
+export interface DecisionCardOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export interface DecisionReplySubmission {
+  choice?: string;
+  freeText?: string;
+}
+
+export interface DecisionCardReplyControlsProps {
+  cardId: string;
+  options: DecisionCardOption[];
+  value: string;
+  onChange: (nextValue: string) => void;
+  onSubmit: (submission: DecisionReplySubmission) => Promise<void> | void;
+  submitting?: boolean;
+  error?: string | null;
+  onRetry?: () => Promise<void> | void;
+}
+
+/**
+ * 总控 / 子代理决策卡片统一交互区：
+ * - 支持纯自由文本输入（Enter 或发送按钮直发，空输入明确禁用与提示）
+ * - 支持一键点击选项，或填写补充说明后再点选项组合提交
+ * - 失败时保留输入内容并提供卡片内联重试
+ */
+export function DecisionCardReplyControls({
+  cardId,
+  options,
+  value,
+  onChange,
+  onSubmit,
+  submitting = false,
+  error = null,
+  onRetry,
+}: DecisionCardReplyControlsProps) {
+  const [emptyAttempted, setEmptyAttempted] = useState(false);
+
+  const trimmed = value.trim();
+  const hasOptions = options.length > 0;
+  const canSubmitFreeText = trimmed.length > 0 && !submitting;
+  const hintId = `decision-hint-${cardId}`;
+
+  const submitFreeText = () => {
+    if (submitting) {
+      return;
+    }
+    if (!trimmed) {
+      setEmptyAttempted(true);
+      return;
+    }
+    setEmptyAttempted(false);
+    void onSubmit({ freeText: trimmed });
+  };
+
+  const handleFormSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    submitFreeText();
+  };
+
+  const handleInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      submitFreeText();
+    }
+  };
+
+  const handleOptionClick = (opt: DecisionCardOption) => {
+    if (submitting) {
+      return;
+    }
+    setEmptyAttempted(false);
+    void onSubmit({
+      choice: opt.label,
+      ...(trimmed ? { freeText: trimmed } : {}),
+    });
+  };
+
+  const placeholder = hasOptions
+    ? "输入自定义回复或补充说明…"
+    : "输入你的回复（Enter 发送）";
+
+  const hintText = submitting
+    ? "正在提交给总控，请稍候..."
+    : trimmed.length === 0
+      ? hasOptions
+        ? "请输入回复内容后按 Enter 或点击「发送」，或直接点击上方选项（空内容无法发送）"
+        : "请输入回复内容后按 Enter 或点击「发送」（空内容无法发送）"
+      : hasOptions
+        ? "按 Enter 或点击「发送」直接提交文字；点击上方选项将附带此说明一并提交"
+        : "按 Enter 或点击「发送」提交给总控";
+
+  return (
+    <div className="space-y-2.5 pt-1">
+      {hasOptions && (
+        <div className="flex flex-wrap gap-2">
+          {options.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={submitting}
+              onClick={() => handleOptionClick(opt)}
+              className="gs-card gs-card-interactive rounded-xl border border-[var(--gs-warning-border)] px-3.5 py-2 text-xs font-semibold text-[var(--gs-text)] disabled:opacity-50 disabled:cursor-not-allowed transition text-left"
+            >
+              <div>{opt.label}</div>
+              {opt.description && (
+                <div className="text-[11px] font-normal gs-text-muted mt-0.5">
+                  {opt.description}
+                </div>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <form
+        onSubmit={handleFormSubmit}
+        noValidate
+        className="flex items-center gap-2"
+      >
+        <input
+          type="text"
+          data-testid={`decision-input-${cardId}`}
+          aria-label="回复总控决策"
+          aria-describedby={hintId}
+          aria-invalid={Boolean(error)}
+          disabled={submitting}
+          value={value}
+          onChange={(e) => {
+            if (emptyAttempted && e.target.value.trim().length > 0) {
+              setEmptyAttempted(false);
+            }
+            onChange(e.target.value);
+          }}
+          onKeyDown={handleInputKeyDown}
+          placeholder={placeholder}
+          className="gs-input min-w-0 flex-1 rounded-xl border px-3 py-2 text-base sm:text-xs disabled:opacity-60"
+        />
+        <button
+          type="submit"
+          data-testid={`decision-submit-${cardId}`}
+          disabled={!canSubmitFreeText}
+          title={canSubmitFreeText ? "发送回复 (Enter)" : "请输入内容后再发送"}
+          className={`shrink-0 inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+            canSubmitFreeText
+              ? "gs-btn-primary cursor-pointer"
+              : "gs-surface-subtle gs-text-muted border border-[var(--gs-border)] cursor-not-allowed opacity-70"
+          }`}
+        >
+          {submitting ? (
+            <>
+              <StudioIcon name="loader" size="sm" spin />
+              <span>发送中</span>
+            </>
+          ) : (
+            <>
+              <StudioIcon name="send" size="sm" />
+              <span>发送</span>
+            </>
+          )}
+        </button>
+      </form>
+
+      <p
+        id={hintId}
+        data-testid={`decision-hint-${cardId}`}
+        role="status"
+        data-empty-feedback={emptyAttempted ? "true" : "false"}
+        className={`text-[11px] leading-relaxed ${
+          emptyAttempted || submitting ? "block" : "hidden sm:block"
+        } ${
+          emptyAttempted ? "gs-status-text-warning font-medium" : "gs-text-muted"
+        }`}
+      >
+        {hintText}
+      </p>
+
+      {error && (
+        <div
+          data-testid={`decision-error-${cardId}`}
+          role="alert"
+          className="gs-callout gs-callout-danger flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <StudioIcon name="alert-triangle" size="sm" className="mt-0.5" />
+            <span className="min-w-0 break-words leading-relaxed">{error}</span>
+          </div>
+          {onRetry && (
+            <button
+              type="button"
+              data-testid={`decision-retry-${cardId}`}
+              disabled={submitting}
+              onClick={() => void onRetry()}
+              className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+            >
+              <StudioIcon name="retry" size="xs" />
+              <span>重试</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

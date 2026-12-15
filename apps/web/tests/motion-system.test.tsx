@@ -1,0 +1,698 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Project, User } from "@gamestudio/protocol";
+import { App } from "../src/App";
+import * as motion from "../src/lib/motion";
+
+const WEB_ROOT = path.resolve(__dirname, "..");
+
+function createMatchMediaController(initialMatches = false) {
+  let matches = initialMatches;
+  const listeners = new Set<(event: MediaQueryListEvent) => void>();
+
+  const mql: MediaQueryList = {
+    get matches() {
+      return matches;
+    },
+    media: "(prefers-reduced-motion: reduce)",
+    onchange: null,
+    addEventListener: vi.fn((type: string, listener: EventListenerOrEventListenerObject) => {
+      if (type === "change" && typeof listener === "function") {
+        listeners.add(listener as (event: MediaQueryListEvent) => void);
+      }
+    }),
+    removeEventListener: vi.fn((type: string, listener: EventListenerOrEventListenerObject) => {
+      if (type === "change" && typeof listener === "function") {
+        listeners.delete(listener as (event: MediaQueryListEvent) => void);
+      }
+    }),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(() => true),
+  };
+
+  return {
+    mql,
+    setMatches(next: boolean) {
+      matches = next;
+      const ev = {
+        matches: next,
+        media: mql.media,
+      } as MediaQueryListEvent;
+      listeners.forEach((fn) => fn(ev));
+      mql.onchange?.(ev);
+    },
+    listenerCount() {
+      return listeners.size;
+    },
+  };
+}
+
+class MockWebSocket {
+  static instances: MockWebSocket[] = [];
+  readyState = 0;
+  onopen: ((ev: Event) => void) | null = null;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
+  sent: string[] = [];
+
+  constructor(public readonly url: string) {
+    MockWebSocket.instances.push(this);
+    queueMicrotask(() => {
+      this.readyState = 1;
+      this.onopen?.(new Event("open"));
+    });
+  }
+
+  send(data: string): void {
+    this.sent.push(data);
+  }
+
+  close(): void {
+    this.readyState = 3;
+    this.onclose?.(new CloseEvent("close"));
+  }
+}
+
+function createMockAppData() {
+  const now = 1_765_000_000_000;
+  const user: User = {
+    id: "user-admin",
+    username: "admin",
+    displayName: "制作人 Admin",
+    role: "admin",
+    isActive: true,
+    mustChangePassword: false,
+    allProjects: true,
+    permissions: [
+      "view",
+      "discuss",
+      "task_manage",
+      "review_approve",
+      "capability_manage",
+      "project_manage",
+      "governance_manage",
+      "user_manage",
+    ],
+    projectAccess: [],
+    createdAt: now,
+  };
+
+  const projects: Project[] = [
+    {
+      id: "proj-frosttd",
+      slug: "frost-td",
+      name: "FrostTD",
+      description: "塔防核心研发项目",
+      engineType: "web",
+      priority: 80,
+      status: "active",
+      defaultWorkspaceMode: "shared_locked",
+      baseBranch: "main",
+      gitRemote: "origin",
+      artifactRetentionDays: 30,
+      settings: {},
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "proj-bubble",
+      slug: "star-drifter",
+      name: "3DBubble",
+      description: "泡泡龙休闲验证项目",
+      engineType: "unity",
+      priority: 50,
+      status: "paused",
+      defaultWorkspaceMode: "shared_locked",
+      baseBranch: "main",
+      gitRemote: "origin",
+      artifactRetentionDays: 30,
+      settings: {},
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+
+  return { now, user, projects };
+}
+
+function installMinimalFetchMock() {
+  const { now, user, projects } = createMockAppData();
+  const jsonResponse = (data: unknown, status = 200) =>
+    new Response(JSON.stringify(data), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    const rawUrl = typeof input === "string" ? input : input.toString();
+    const url = new URL(rawUrl, "http://localhost");
+
+    if (url.pathname === "/api/auth/me") {
+      return jsonResponse({ user, producerMemberId: "member-producer" });
+    }
+    if (url.pathname === "/api/projects") {
+      return jsonResponse({ projects });
+    }
+    if (url.pathname === "/api/inbox") {
+      return jsonResponse({ blockers: [], gates: [] });
+    }
+    if (url.pathname === "/api/chats") {
+      return jsonResponse({ chats: [] });
+    }
+    if (url.pathname === "/api/runners") {
+      return jsonResponse({ runners: [] });
+    }
+    if (url.pathname === "/api/locks") {
+      return jsonResponse({ locks: [], waitQueue: [] });
+    }
+    if (url.pathname === "/api/runner-tokens") {
+      return jsonResponse({ tokens: [] });
+    }
+    if (url.pathname === "/api/skills") {
+      return jsonResponse({ skills: [] });
+    }
+    if (url.pathname === "/api/roles") {
+      return jsonResponse({ roles: [] });
+    }
+    if (url.pathname === "/api/members") {
+      return jsonResponse({ members: [] });
+    }
+    if (url.pathname === "/api/users") {
+      return jsonResponse({ users: [user] });
+    }
+    if (url.pathname === "/api/workflows/templates") {
+      return jsonResponse({ templates: [] });
+    }
+    if (url.pathname === "/api/workflows/runs") {
+      return jsonResponse({ runs: [] });
+    }
+    if (url.pathname === "/api/discussions") {
+      return jsonResponse({ discussions: [] });
+    }
+    if (url.pathname === "/api/client/connect-info") {
+      return jsonResponse({
+        port: 3900,
+        localUrl: "http://127.0.0.1:3900",
+        lanUrls: [],
+        recommendedMobileUrl: "http://127.0.0.1:3900",
+      });
+    }
+    if (url.pathname === "/api/runtime/status") {
+      return jsonResponse({
+        status: {
+          available: true,
+          appRunning: true,
+          reachable: true,
+          driverName: "acp",
+          runtimeId: "self-hosted-acp",
+          appVersion: "2.1.0",
+          hosts: [{ id: "local", name: "本机自研 ACP", kind: "local", platform: "darwin" }],
+          agents: [
+            { id: "opencode2", name: "OpenCode ACP", default: true },
+            { id: "antigravity", name: "Antigravity ACP", default: false },
+          ],
+          providers: [],
+          error: null,
+        },
+      });
+    }
+    if (url.pathname === "/api/runtime/providers") {
+      return jsonResponse({ driverName: "acp", providers: [] });
+    }
+    if (url.pathname === "/api/studio/settings") {
+      return jsonResponse({
+        settings: {
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          workerAgent: "antigravity",
+          workerModel: "",
+          trustLevel: "key_decisions",
+          maxAutoHealRounds: 2,
+          updatedAt: now,
+        },
+      });
+    }
+    if (url.pathname === "/api/dispatch/overview") {
+      return jsonResponse({
+        projects: projects.map((p) => ({
+          projectId: p.id,
+          projectName: p.name,
+          slug: p.slug,
+          engineType: p.engineType,
+          status: p.status === "paused" ? "paused" : "idle",
+          activeWorkersCount: 0,
+          pendingDecisionCount: 0,
+          activeGoal: p.description,
+          latestDigest: "",
+          repoPath: null,
+          orcaEnvironment: "local",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          updatedAt: p.updatedAt,
+        })),
+        pendingDecisions: [],
+      });
+    }
+    if (/^\/api\/projects\/[^/]+\/dag$/.test(url.pathname)) {
+      return jsonResponse({ tasks: [], dependencies: [] });
+    }
+    if (/^\/api\/projects\/[^/]+\/dispatch$/.test(url.pathname)) {
+      const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+      return jsonResponse({
+        thread: {
+          projectId: pid,
+          orcaEnvironment: "local",
+          orcaRepoId: null,
+          orcaRepoPath: "/Volumes/FData/GameStudio",
+          orcaRunId: null,
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          status: "idle",
+          activeGoal: "",
+          latestDigest: "",
+          lastError: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        messages: [],
+        jobs: [],
+        skills: [],
+      });
+    }
+    if (/^\/api\/projects\/[^/]+\/dispatch\/trace$/.test(url.pathname)) {
+      const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+      return jsonResponse({
+        projectId: pid,
+        selectedBatchId: null,
+        coordinator: {
+          agentId: "opencode2",
+          modelId: null,
+          effectiveModelLabel: "默认模型",
+          modelSource: "executor_default",
+          status: "idle",
+        },
+        batches: [],
+        nodes: [],
+        edges: [],
+        steps: [],
+      });
+    }
+    if (/^\/api\/projects\/[^/]+\/knowledge$/.test(url.pathname)) {
+      const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+      return jsonResponse({
+        workspaceRoot: `/mock/${pid}`,
+        counts: { all: 0, design: 0, tech: 0, art: 0, qa: 0, general: 0 },
+        items: [],
+      });
+    }
+    if (/^\/api\/projects\/[^/]+\/knowledge\/ledgers$/.test(url.pathname)) {
+      const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+      return jsonResponse({
+        workspaceRoot: `/mock/${pid}`,
+        constraintsPath: "docs/_ledger/CONSTRAINTS.md",
+        repoMapPath: "docs/_ledger/REPO_MAP.md",
+        stateDigestPath: "docs/_ledger/STATE_DIGEST.md",
+        constraintsMd: "# 约束",
+        repoMapMd: "# 地图",
+        stateDigestMd: "# 状态",
+        updatedAt: now,
+      });
+    }
+    return jsonResponse({ ok: true });
+  });
+}
+
+describe("1. CSS Motion Tokens & Reduced-Motion Contract", () => {
+  it("defines restrained motion tokens, structural motion classes, reduced-motion overrides, and preserves native viewport locks", () => {
+    const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
+
+    // Motion tokens
+    for (const token of [
+      "--gs-ease-standard",
+      "--gs-ease-spring",
+      "--gs-ease-exit",
+      "--gs-dur-instant",
+      "--gs-dur-fast",
+      "--gs-dur-base",
+      "--gs-dur-panel",
+      "--gs-dur-sheet",
+    ]) {
+      expect(indexCss).toContain(token);
+    }
+
+    // Reduced motion overrides
+    expect(indexCss).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(indexCss).toContain('html[data-reduced-motion="true"]');
+    expect(indexCss).toContain("0.01ms");
+    expect(indexCss).toContain("scroll-behavior: auto");
+
+    // Semantic motion classes
+    for (const cls of [
+      ".gs-desktop-sidebar",
+      ".gs-collapse",
+      ".gs-chevron",
+      ".gs-popover",
+      ".gs-execution-drawer",
+      ".gs-sheet-panel",
+      ".gs-sheet-backdrop",
+      ".gs-segmented-thumb",
+      ".gs-tab-pill",
+      ".gs-view-enter",
+      ".gs-msg-enter",
+      ".gs-icon-btn",
+      ".gs-card-interactive",
+      ".gs-modal-backdrop",
+      ".gs-modal-panel",
+    ]) {
+      expect(indexCss).toContain(cls);
+    }
+
+    // Native App Shell CSS locks preserved
+    expect(indexCss).toContain("100dvh");
+    expect(indexCss).toContain("overflow: hidden");
+    expect(indexCss).toContain("overscroll-behavior: none");
+    expect(indexCss).toContain("-webkit-tap-highlight-color: transparent");
+    expect(indexCss).toContain("user-select: none");
+  });
+});
+
+describe("2. Core Motion Utility & Reduced-Motion State Machine", () => {
+  const originalMatchMedia = window.matchMedia;
+
+  beforeEach(() => {
+    delete document.documentElement.dataset.reducedMotion;
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    window.matchMedia = originalMatchMedia;
+    vi.restoreAllMocks();
+  });
+
+  it("reads prefers-reduced-motion safely, clamps durations, syncs html[data-reduced-motion], and cleans up listeners", () => {
+    // Missing matchMedia fallback
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    expect(motion.getPrefersReducedMotion()).toBe(false);
+
+    // Effective duration helper
+    expect(motion.getEffectiveMotionDuration(260, false)).toBe(260);
+    expect(motion.getEffectiveMotionDuration(260, true)).toBe(0);
+
+    // Sync dataset attribute
+    motion.syncReducedMotionAttribute(true);
+    expect(document.documentElement.dataset.reducedMotion).toBe("true");
+    motion.syncReducedMotionAttribute(false);
+    expect(document.documentElement.dataset.reducedMotion).toBe("false");
+
+    // Live matchMedia subscription
+    const mm = createMatchMediaController(false);
+    window.matchMedia = vi.fn(() => mm.mql);
+    expect(motion.getPrefersReducedMotion()).toBe(false);
+
+    const changes: boolean[] = [];
+    const unsubscribe = motion.subscribePrefersReducedMotion((reduced) => {
+      motion.syncReducedMotionAttribute(reduced);
+      changes.push(reduced);
+    });
+
+    expect(document.documentElement.dataset.reducedMotion).toBe("false");
+    expect(mm.listenerCount()).toBe(1);
+
+    mm.setMatches(true);
+    expect(document.documentElement.dataset.reducedMotion).toBe("true");
+    expect(changes).toEqual([true]);
+
+    mm.setMatches(false);
+    expect(document.documentElement.dataset.reducedMotion).toBe("false");
+    expect(changes).toEqual([true, false]);
+
+    unsubscribe();
+    expect(mm.listenerCount()).toBe(0);
+  });
+
+  it("manages entering -> entered -> exiting -> unmounted phases and cancels exit on rapid reopen", () => {
+    const mm = createMatchMediaController(false);
+    window.matchMedia = vi.fn(() => mm.mql);
+
+    const { result, rerender } = renderHook(
+      ({ open }: { open: boolean }) => motion.useAnimatedPresence(open, 120),
+      { initialProps: { open: false } },
+    );
+
+    expect(result.current).toEqual({
+      mounted: false,
+      phase: "unmounted",
+      reducedMotion: false,
+    });
+
+    // Open -> entering -> entered (after double rAF)
+    rerender({ open: true });
+    expect(result.current.mounted).toBe(true);
+    expect(result.current.phase).toBe("entering");
+
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(result.current.phase).toBe("entered");
+
+    // Close -> exiting (still mounted), then unmounted after 120ms
+    rerender({ open: false });
+    expect(result.current.mounted).toBe(true);
+    expect(result.current.phase).toBe("exiting");
+
+    act(() => {
+      vi.advanceTimersByTime(60);
+    });
+    // Rapid reopen while exiting cancels exit timer & restores entered immediately
+    rerender({ open: true });
+    expect(result.current.mounted).toBe(true);
+    expect(result.current.phase).toBe("entered");
+
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
+    expect(result.current.mounted).toBe(true);
+    expect(result.current.phase).toBe("entered");
+
+    // Now close completely
+    rerender({ open: false });
+    expect(result.current.phase).toBe("exiting");
+    act(() => {
+      vi.advanceTimersByTime(120);
+    });
+    expect(result.current).toEqual({
+      mounted: false,
+      phase: "unmounted",
+      reducedMotion: false,
+    });
+  });
+
+  it("enters and unmounts immediately without exit delay when prefers-reduced-motion is reduce", () => {
+    const mm = createMatchMediaController(true);
+    window.matchMedia = vi.fn(() => mm.mql);
+
+    const { result, rerender } = renderHook(
+      ({ open }: { open: boolean }) => motion.useAnimatedPresence(open, 260),
+      { initialProps: { open: false } },
+    );
+
+    expect(result.current).toEqual({
+      mounted: false,
+      phase: "unmounted",
+      reducedMotion: true,
+    });
+
+    rerender({ open: true });
+    expect(result.current).toEqual({
+      mounted: true,
+      phase: "entered",
+      reducedMotion: true,
+    });
+
+    rerender({ open: false });
+    expect(result.current).toEqual({
+      mounted: false,
+      phase: "unmounted",
+      reducedMotion: true,
+    });
+  });
+});
+
+describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Reduced Motion)", () => {
+  const originalMatchMedia = window.matchMedia;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    delete document.documentElement.dataset.reducedMotion;
+    Element.prototype.scrollIntoView = vi.fn();
+    MockWebSocket.instances = [];
+    vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
+  });
+
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("toggles desktop left sidebar collapse/expand via button & Cmd/Ctrl+B, animates accordion & popover", async () => {
+    const mm = createMatchMediaController(false);
+    window.matchMedia = vi.fn(() => mm.mql);
+    installMinimalFetchMock();
+    const user = userEvent.setup();
+    render(<App />);
+
+    const sidebar = await screen.findByTestId("desktop-sidebar");
+    expect(sidebar).toHaveAttribute("data-collapsed", "false");
+    expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("252px");
+    expect(document.documentElement.dataset.reducedMotion).toBe("false");
+
+    // Popover opens with data-motion-state and closes cleanly when sidebar collapses
+    await user.click(screen.getByTestId("account-menu-trigger"));
+    const popover = await screen.findByTestId("account-menu-popover");
+    await waitFor(() => {
+      expect(popover).toHaveAttribute("data-motion-state", "entered");
+    });
+
+    const toggleBtn = screen.getByTestId("toggle-left-sidebar-button");
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "true");
+    await user.click(toggleBtn);
+
+    expect(sidebar).toHaveAttribute("data-collapsed", "true");
+    expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => {
+      expect(screen.queryByTestId("account-menu-popover")).toBeNull();
+    });
+
+    // Cmd/Ctrl+B restores desktop sidebar
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+    expect(sidebar).toHaveAttribute("data-collapsed", "false");
+    expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("252px");
+
+    // Project tree accordion toggles .gs-collapse & chevron data-open while hiding tree testid synchronously
+    const treeNode = await screen.findByTestId("sidebar-project-tree-frost-td");
+    const collapseWrapper = treeNode.closest(".gs-collapse");
+    expect(collapseWrapper).not.toBeNull();
+    expect(collapseWrapper).toHaveAttribute("data-open", "true");
+
+    const projectToggle = screen.getByTestId("sidebar-project-toggle-frost-td");
+    const chevron = projectToggle.querySelector(".gs-chevron");
+    expect(chevron).toHaveAttribute("data-open", "true");
+
+    await user.click(projectToggle);
+    expect(screen.queryByTestId("sidebar-project-tree-frost-td")).toBeNull();
+    expect(collapseWrapper).toHaveAttribute("data-open", "false");
+    expect(chevron).toHaveAttribute("data-open", "false");
+
+    await user.click(projectToggle);
+    expect(await screen.findByTestId("sidebar-project-tree-frost-td")).toBeInTheDocument();
+    expect(collapseWrapper).toHaveAttribute("data-open", "true");
+    expect(chevron).toHaveAttribute("data-open", "true");
+  });
+
+  it("animates right docked execution drawer, sliding tab thumb, main view stage, mobile segmented thumb & mobile project sheet", async () => {
+    const mm = createMatchMediaController(false);
+    window.matchMedia = vi.fn(() => mm.mql);
+    installMinimalFetchMock();
+    const user = userEvent.setup();
+    render(<App />);
+
+    const stage = await screen.findByTestId("main-view-stage");
+    expect(stage.className).toContain("gs-view-enter");
+    expect(stage).toHaveAttribute("data-view-key", "chat");
+
+    // Open docked right execution drawer
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    expect(drawer).toHaveAttribute("data-docked", "true");
+    expect(drawer).toHaveAttribute("data-resizing", "false");
+    await waitFor(() => {
+      expect(drawer).toHaveAttribute("data-motion-state", "entered");
+    });
+
+    // Sliding thumb on drawer segmented tabs (3 tabs: report=0%, trace=100%, workers=200%)
+    const drawerThumb = within(drawer).getByTestId("drawer-segmented-thumb");
+    expect(drawerThumb.style.transform).toBe("translateX(200%)");
+
+    await user.click(within(drawer).getByTestId("drawer-tab-report"));
+    expect(drawerThumb.style.transform).toBe("translateX(0%)");
+
+    await user.click(within(drawer).getByTestId("drawer-tab-trace"));
+    expect(drawerThumb.style.transform).toBe("translateX(100%)");
+
+    // Close drawer via external collapse button (single click from any tab) -> exits then unmounts
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    expect(drawer).toHaveAttribute("data-motion-state", "exiting");
+    await waitFor(() => {
+      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    });
+
+    // Main view stage updates key on tab switch
+    await user.click(screen.getByTestId("nav-triage"));
+    const triageStage = await screen.findByTestId("main-view-stage");
+    expect(triageStage).toHaveAttribute("data-view-key", "triage");
+    expect(triageStage.className).toContain("gs-view-enter");
+
+    // Zero legacy mobile bottom nav; mobile left nav drawer mount & animated unmount
+    expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
+
+    await user.click(screen.getByTestId("mobile-drawer-trigger"));
+    const navDrawer = await screen.findByTestId("mobile-nav-drawer");
+    const scrim = screen.getByTestId("mobile-drawer-scrim");
+    await waitFor(() => {
+      expect(navDrawer).toHaveAttribute("data-motion-state", "entered");
+      expect(scrim).toHaveAttribute("data-motion-state", "entered");
+    });
+
+    await user.click(within(navDrawer).getByTestId("mobile-drawer-close"));
+    expect(navDrawer).toHaveAttribute("data-motion-state", "exiting");
+    await waitFor(() => {
+      expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+    });
+  });
+
+  it("unmounts drawer and mobile nav drawer synchronously with 0ms delay when prefers-reduced-motion is reduce", async () => {
+    const mm = createMatchMediaController(true);
+    window.matchMedia = vi.fn(() => mm.mql);
+    installMinimalFetchMock();
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByTestId("desktop-sidebar");
+    expect(document.documentElement.dataset.reducedMotion).toBe("true");
+
+    // Open & immediately unmount drawer via external collapse button
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    expect(drawer).toHaveAttribute("data-motion-state", "entered");
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    // Open & immediately unmount mobile nav drawer
+    await user.click(screen.getByTestId("mobile-drawer-trigger"));
+    const navDrawer = await screen.findByTestId("mobile-nav-drawer");
+    expect(navDrawer).toHaveAttribute("data-motion-state", "entered");
+    await user.click(within(navDrawer).getByTestId("mobile-drawer-close"));
+    expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+  });
+});

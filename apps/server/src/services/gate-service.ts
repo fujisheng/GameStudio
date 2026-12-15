@@ -462,6 +462,14 @@ export class GateService {
             epicRollup = rollupOutcome.immediate;
             createdFinalGate = rollupOutcome.createdFinalGate;
           }
+
+          this.taskService.syncWorkflowRunStatus(task.id, "done", now);
+          for (const epicId of rolledUpEpicIds) {
+            const epic = this.taskService.getTaskById(epicId);
+            if (epic) {
+              this.taskService.syncWorkflowRunStatus(epic.id, epic.status, now);
+            }
+          }
         } else {
           // onApprove === 'resume_task'
           assertTransitionOrConflict(task.status, "in_progress");
@@ -554,6 +562,8 @@ export class GateService {
              WHERE id = ?`,
           )
           .run(rejectionSummary, now, task.id);
+
+        this.taskService.syncWorkflowRunStatus(task.id, "blocked", now);
 
         if (targetRunId) {
           this.db

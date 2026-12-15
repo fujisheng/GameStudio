@@ -1,0 +1,2677 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StudioIcon } from "./icons";
+import { MediaLightbox } from "./media";
+import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { resolveWorkerJobSignal } from "../lib/status-signals";
+import type { MediaLightboxItem } from "../lib/media-viewer";
+import { resolveMediaUrl } from "../lib/runtime";
+import {
+  computeBatchCleanupCandidates,
+  evaluateDagTaskStaleness,
+  evaluateWorkerJobStaleness,
+  groupCompletedByTimeBucket,
+  type BatchCleanupPreset,
+  type CompletedTimeBucketKey,
+  type Task,
+  type TaskBoardDeleteMode,
+  type TaskStalenessResult,
+} from "@gamestudio/protocol";
+import type {
+  DispatchThreadStatus,
+  WorkerJob,
+  WorkerJobStatus,
+} from "../lib/api";
+import { TASK_STATUS_LABELS } from "../lib/format";
+import { formatLiveActivityHeadline } from "../lib/worker-stream-presenter";
+import {
+  DONE_AUTO_COLLAPSE_THRESHOLD,
+  DONE_VIRTUALIZE_THRESHOLD,
+  buildVirtualDoneRows,
+  formatRelativeTimeZh,
+  formatShortTaskId,
+  matchesDagTaskSearch,
+  matchesJobSearch,
+  sliceVirtualDoneRows,
+  type DoneEntry,
+} from "../lib/task-board";
+
+type KanbanColumnKey = "queued" | "running" | "attention" | "done";
+type BoardQuickFilter = "all" | "active" | "stale";
+
+export interface BoardDeleteOptions {
+  mode: TaskBoardDeleteMode;
+  reason?: string;
+}
+
+export interface BoardBatchCleanupPayload {
+  jobIds: string[];
+  dagTaskIds: string[];
+  mode: TaskBoardDeleteMode;
+  reason?: string;
+}
+
+export interface BoardBatchCleanupResult {
+  cleanedJobIds: string[];
+  cleanedDagTaskIds: string[];
+  skippedJobIds?: string[];
+  skippedDagTaskIds?: string[];
+  failedItems?: Array<{ kind: "job" | "dag"; id: string; error: string }>;
+}
+
+export interface BoardRestorePayload {
+  jobIds: string[];
+  dagTaskIds: string[];
+}
+
+interface DeleteTargetState {
+  kind: "job" | "dag";
+  id: string;
+  title: string;
+  statusLabel: string;
+  isActiveRunning: boolean;
+  staleReason: string | null;
+}
+
+interface UndoBannerState {
+  jobIds: string[];
+  dagTaskIds: string[];
+  label: string;
+}
+
+interface ProjectTaskKanbanBoardProps {
+  projectName: string;
+  jobs: WorkerJob[];
+  dagTasks: Task[];
+  archivedJobsCount?: number;
+  threadStatus: DispatchThreadStatus;
+  loading: boolean;
+  autoRefresh: boolean;
+  onToggleAutoRefresh: () => void;
+  refreshIntervalSec: number;
+  lastUpdatedAt: number | null;
+  onRefreshNow: () => void;
+  onSelectJob: (jobId: string) => void;
+  onOpenWorkerChat?: (jobId: string) => void;
+  onStopJob?: (jobId: string) => void;
+  onRetryJob?: (
+    jobId: string,
+    mode?: "incremental" | "escalate_t3" | "rollback_fresh",
+  ) => void;
+  onDeleteJob?: (jobId: string, options: BoardDeleteOptions) => Promise<void> | void;
+  onDeleteDagTask?: (
+    taskId: string,
+    options: BoardDeleteOptions,
+  ) => Promise<void> | void;
+  onBatchCleanup?: (
+    payload: BoardBatchCleanupPayload,
+  ) => Promise<BoardBatchCleanupResult | void> | void;
+  onRestoreItems?: (payload: BoardRestorePayload) => Promise<void> | void;
+  onLoadArchivedItems?: () => Promise<{ jobs: WorkerJob[]; dagTasks: Task[] }>;
+  onSelectDagTask?: (taskId: string) => void;
+  onOpenKnowledgePath?: (path: string) => void;
+  onBackToChat: () => void;
+  isJobCompletionUnread?: (job: WorkerJob) => boolean;
+  onMarkJobCompletionSeen?: (job: WorkerJob) => void;
+}
+
+const JOB_STATUS_META: Readonly<
+  Record<
+    WorkerJobStatus,
+    { label: string; badgeClass: string; dotClass: string; active?: boolean }
+  >
+> = {
+  queued: {
+    label: "排队中",
+    badgeClass: "gs-badge gs-badge-neutral",
+    dotClass: resolveWorkerJobSignal("queued").dotClass,
+  },
+  starting: {
+    label: "启动中",
+    badgeClass: "gs-badge gs-badge-success",
+    dotClass: resolveWorkerJobSignal("starting").dotClass,
+    active: true,
+  },
+  running: {
+    label: "执行中",
+    badgeClass: "gs-badge gs-badge-success",
+    dotClass: resolveWorkerJobSignal("running").dotClass,
+    active: true,
+  },
+  needs_input: {
+    label: "待你确认",
+    badgeClass: "gs-badge gs-badge-warning",
+    dotClass: resolveWorkerJobSignal("needs_input").dotClass,
+  },
+  done: {
+    label: "已完成",
+    badgeClass: "gs-badge gs-badge-neutral",
+    dotClass: resolveWorkerJobSignal("done").dotClass,
+  },
+  failed: {
+    label: "执行失败",
+    badgeClass: "gs-badge gs-badge-danger",
+    dotClass: resolveWorkerJobSignal("failed").dotClass,
+  },
+  stopped: {
+    label: "已停止",
+    badgeClass: "gs-badge gs-badge-neutral",
+    dotClass: resolveWorkerJobSignal("stopped").dotClass,
+  },
+};
+
+const COLUMNS: ReadonlyArray<{
+  key: KanbanColumnKey;
+  title: string;
+  accentStyle: string;
+  emptyText: string;
+}> = [
+  {
+    key: "queued",
+    title: "待执行",
+    accentStyle: "var(--gs-border-strong)",
+    emptyText: "暂无排队任务",
+  },
+  {
+    key: "running",
+    title: "执行中",
+    accentStyle: "var(--gs-success)",
+    emptyText: "当前无运行中任务",
+  },
+  {
+    key: "attention",
+    title: "待确认 / 受阻",
+    accentStyle: "var(--gs-warning)",
+    emptyText: "无阻塞或待拍板项",
+  },
+  {
+    key: "done",
+    title: "已完成",
+    accentStyle: "var(--gs-border)",
+    emptyText: "尚无已完成任务",
+  },
+];
+
+const CLEANUP_PRESETS: ReadonlyArray<{
+  key: BatchCleanupPreset;
+  label: string;
+  desc: string;
+}> = [
+  {
+    key: "stale_and_blocked",
+    label: "过期与受阻/失败",
+    desc: "含所有已过期、受阻、失败与已停止条目",
+  },
+  {
+    key: "stale_only",
+    label: "仅已过期",
+    desc: "仅清理超过滞留阈值或前置失效的条目",
+  },
+  {
+    key: "failed_and_stopped",
+    label: "失败与已停止",
+    desc: "仅清理失败、已停止或已取消条目",
+  },
+];
+
+function formatDurationMs(ms: number): string {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  if (sec < 60) {
+    return `${sec}s`;
+  }
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem > 0 ? `${min}m${rem}s` : `${min}m`;
+}
+
+function mapJobToColumn(job: WorkerJob): KanbanColumnKey {
+  if (job.status === "queued" && job.blockedReason) {
+    return "attention";
+  }
+  switch (job.status) {
+    case "queued":
+      return "queued";
+    case "starting":
+    case "running":
+      return "running";
+    case "needs_input":
+    case "failed":
+    case "stopped":
+      return "attention";
+    case "done":
+      return "done";
+  }
+}
+
+function mapDagTaskToColumn(status: Task["status"]): KanbanColumnKey {
+  switch (status) {
+    case "backlog":
+    case "ready":
+      return "queued";
+    case "in_progress":
+    case "queued":
+      return "running";
+    case "blocked":
+    case "in_review":
+    case "changes_requested":
+      return "attention";
+    case "done":
+    case "cancelled":
+      return "done";
+  }
+}
+
+function formatJobElapsed(job: WorkerJob, nowMs: number): string {
+  if (job.status === "queued") {
+    return "排队等待";
+  }
+  const anchor = job.startedAt ?? job.createdAt;
+  if (job.finishedAt) {
+    return `耗时 ${formatDurationMs(job.finishedAt - anchor)}`;
+  }
+  if (job.status === "starting" || job.status === "running") {
+    return `已运行 ${formatDurationMs(nowMs - anchor)}`;
+  }
+  return formatRelativeTimeZh(job.updatedAt || job.createdAt, nowMs);
+}
+
+function formatKanbanLivePhase(
+  activity?: WorkerJob["liveActivity"],
+  status?: WorkerJobStatus,
+): string | null {
+  const headline = formatLiveActivityHeadline(activity);
+  if (headline) return headline;
+  if (status === "queued") return "排队启动中";
+  if (status === "starting") return "正在启动会话";
+  if (status === "needs_input") return "等待你的确认";
+  if (status === "running") return "执行推进中";
+  return null;
+}
+
+export function ProjectTaskKanbanBoard({
+  projectName,
+  jobs,
+  dagTasks,
+  archivedJobsCount = 0,
+  threadStatus,
+  loading,
+  onRefreshNow,
+  onSelectJob,
+  onOpenWorkerChat,
+  onStopJob,
+  onRetryJob,
+  onDeleteJob,
+  onDeleteDagTask,
+  onBatchCleanup,
+  onRestoreItems,
+  onLoadArchivedItems,
+  onSelectDagTask,
+  onOpenKnowledgePath,
+  onBackToChat,
+  isJobCompletionUnread,
+  onMarkJobCompletionSeen,
+}: ProjectTaskKanbanBoardProps) {
+  const hasActiveJob = useMemo(
+    () =>
+      jobs.some((j) => j.status === "starting" || j.status === "running"),
+    [jobs],
+  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [deliverableLightbox, setDeliverableLightbox] = useState<{
+    items: MediaLightboxItem[];
+    index: number;
+  } | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [quickFilter, setQuickFilter] = useState<BoardQuickFilter>("all");
+  const [mobileLaneFilter, setMobileLaneFilter] = useState<
+    "all" | KanbanColumnKey
+  >("all");
+
+  // 已完成区折叠与分组控制
+  const [doneExpandedOverride, setDoneExpandedOverride] = useState<
+    boolean | null
+  >(null);
+  const [collapsedDoneBuckets, setCollapsedDoneBuckets] = useState<
+    Record<string, boolean>
+  >({});
+  const [doneScrollTop, setDoneScrollTop] = useState(0);
+  const [doneViewportHeight, setDoneViewportHeight] = useState(440);
+  const doneViewportRef = useRef<HTMLDivElement | null>(null);
+
+  // 删除/清理/归档/撤销状态
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTargetState | null>(
+    null,
+  );
+  const [deleteMode, setDeleteMode] = useState<TaskBoardDeleteMode>("archive");
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
+
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [batchPreset, setBatchPreset] =
+    useState<BatchCleanupPreset>("stale_and_blocked");
+  const [batchSelectedKeys, setBatchSelectedKeys] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [batchMode, setBatchMode] = useState<TaskBoardDeleteMode>("archive");
+  const [batchSubmitting, setBatchSubmitting] = useState(false);
+  const [batchModalError, setBatchModalError] = useState<string | null>(null);
+
+  const [undoBanner, setUndoBanner] = useState<UndoBannerState | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [archivedPanelOpen, setArchivedPanelOpen] = useState(false);
+  const [activeWorkersExpanded, setActiveWorkersExpanded] = useState(false);
+  const [archivedLoading, setArchivedLoading] = useState(false);
+  const [archivedData, setArchivedData] = useState<{
+    jobs: WorkerJob[];
+    dagTasks: Task[];
+  }>({ jobs: [], dagTasks: [] });
+  const [restoringKey, setRestoringKey] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!hasActiveJob) {
+      return;
+    }
+    setNowMs(Date.now());
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [hasActiveJob]);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) {
+        clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showUndoToast = useCallback((banner: UndoBannerState) => {
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+    }
+    setUndoBanner(banner);
+    undoTimerRef.current = setTimeout(() => {
+      setUndoBanner(null);
+    }, 8500);
+  }, []);
+
+  // 计算每项任务的过期/滞留元数据
+  const jobStatusById = useMemo(
+    () => new Map(jobs.map((j) => [j.id, j.status])),
+    [jobs],
+  );
+  const jobTitleMap = useMemo(
+    () => new Map(jobs.map((j) => [j.id, j.taskTitle])),
+    [jobs],
+  );
+
+  const jobStalenessMap = useMemo(() => {
+    const map = new Map<string, TaskStalenessResult>();
+    for (const job of jobs) {
+      map.set(
+        job.id,
+        evaluateWorkerJobStaleness(job, { nowMs, jobStatusById }),
+      );
+    }
+    return map;
+  }, [jobs, nowMs, jobStatusById]);
+
+  const dagStalenessMap = useMemo(() => {
+    const map = new Map<string, TaskStalenessResult>();
+    for (const task of dagTasks) {
+      map.set(task.id, evaluateDagTaskStaleness(task, { nowMs }));
+    }
+    return map;
+  }, [dagTasks, nowMs]);
+
+  const staleCount = useMemo(() => {
+    let count = 0;
+    for (const r of jobStalenessMap.values()) {
+      if (r.isStale) count += 1;
+    }
+    for (const r of dagStalenessMap.values()) {
+      if (r.isStale) count += 1;
+    }
+    return count;
+  }, [jobStalenessMap, dagStalenessMap]);
+
+  const defaultCleanupCandidates = useMemo(
+    () =>
+      computeBatchCleanupCandidates(jobs, dagTasks, {
+        nowMs,
+        preset: "stale_and_blocked",
+      }),
+    [jobs, dagTasks, nowMs],
+  );
+
+  // 搜索与快捷筛选后的条目
+  const trimmedSearch = searchQuery.trim();
+  const filteredJobs = useMemo(() => {
+    return jobs.filter((job) => {
+      if (!matchesJobSearch(job, trimmedSearch)) return false;
+      if (quickFilter === "active" && mapJobToColumn(job) === "done") {
+        return false;
+      }
+      if (quickFilter === "stale" && !jobStalenessMap.get(job.id)?.isStale) {
+        return false;
+      }
+      return true;
+    });
+  }, [jobs, trimmedSearch, quickFilter, jobStalenessMap]);
+
+  const filteredDagTasks = useMemo(() => {
+    return dagTasks.filter((task) => {
+      if (!matchesDagTaskSearch(task, trimmedSearch)) return false;
+      if (quickFilter === "active" && mapDagTaskToColumn(task.status) === "done") {
+        return false;
+      }
+      if (quickFilter === "stale" && !dagStalenessMap.get(task.id)?.isStale) {
+        return false;
+      }
+      return true;
+    });
+  }, [dagTasks, trimmedSearch, quickFilter, dagStalenessMap]);
+
+  // 全量分组统计（用于顶部进度条，不受搜索干扰）
+  const rawCounts = useMemo(() => {
+    const counts: Record<KanbanColumnKey, number> = {
+      queued: 0,
+      running: 0,
+      attention: 0,
+      done: 0,
+    };
+    for (const job of jobs) counts[mapJobToColumn(job)] += 1;
+    for (const task of dagTasks) counts[mapDagTaskToColumn(task.status)] += 1;
+    return counts;
+  }, [jobs, dagTasks]);
+
+  const totalCount = jobs.length + dagTasks.length;
+  const doneCount = rawCounts.done;
+  const runningCount = rawCounts.running;
+  const queuedCount = rawCounts.queued;
+  const attentionCount = rawCounts.attention;
+  const activeCount = totalCount - doneCount;
+  const progressPct =
+    totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+
+  // 当前可见列分组
+  const grouped = useMemo(() => {
+    const map: Record<
+      KanbanColumnKey,
+      { jobs: WorkerJob[]; dagTasks: Task[] }
+    > = {
+      queued: { jobs: [], dagTasks: [] },
+      running: { jobs: [], dagTasks: [] },
+      attention: { jobs: [], dagTasks: [] },
+      done: { jobs: [], dagTasks: [] },
+    };
+
+    for (const job of filteredJobs) {
+      map[mapJobToColumn(job)].jobs.push(job);
+    }
+    for (const task of filteredDagTasks) {
+      map[mapDagTaskToColumn(task.status)].dagTasks.push(task);
+    }
+
+    // 受阻/过期区优先把过期条目排前面便于第一时间清理
+    map.attention.jobs.sort((a, b) => {
+      const aStale = jobStalenessMap.get(a.id)?.isStale ? 1 : 0;
+      const bStale = jobStalenessMap.get(b.id)?.isStale ? 1 : 0;
+      if (bStale !== aStale) return bStale - aStale;
+      return (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt);
+    });
+
+    return map;
+  }, [filteredJobs, filteredDagTasks, jobStalenessMap]);
+
+  // 已完成区：按时间分组 + 智能默认折叠 + 虚拟列表数据
+  const doneEntries = useMemo<DoneEntry[]>(() => {
+    const entries: DoneEntry[] = [];
+    for (const job of grouped.done.jobs) {
+      entries.push({
+        kind: "job",
+        id: job.id,
+        timestamp: job.finishedAt ?? job.updatedAt ?? job.createdAt,
+        job,
+      });
+    }
+    for (const task of grouped.done.dagTasks) {
+      entries.push({
+        kind: "dag",
+        id: task.id,
+        timestamp: task.updatedAt ?? task.createdAt,
+        task,
+      });
+    }
+    return entries;
+  }, [grouped.done]);
+
+  const doneTimeGroups = useMemo(
+    () => groupCompletedByTimeBucket(doneEntries, (e) => e.timestamp, nowMs),
+    [doneEntries, nowMs],
+  );
+
+  const visibleDoneCount = doneEntries.length;
+  const shouldAutoFoldDone = visibleDoneCount > DONE_AUTO_COLLAPSE_THRESHOLD;
+  // 搜索时自动展开匹配项，保证“找得到”；否则遵循手动开关或超阈值默认收纳
+  const isDoneExpanded =
+    trimmedSearch.length > 0
+      ? true
+      : doneExpandedOverride !== null
+        ? doneExpandedOverride
+        : !shouldAutoFoldDone;
+
+  const useDoneVirtualList =
+    isDoneExpanded && visibleDoneCount > DONE_VIRTUALIZE_THRESHOLD;
+
+  const virtualDoneLayout = useMemo(() => {
+    if (!useDoneVirtualList) {
+      return { rows: [], totalHeight: 0 };
+    }
+    return buildVirtualDoneRows(doneTimeGroups, collapsedDoneBuckets);
+  }, [useDoneVirtualList, doneTimeGroups, collapsedDoneBuckets]);
+
+  const visibleVirtualRows = useMemo(() => {
+    if (!useDoneVirtualList) return [];
+    return sliceVirtualDoneRows(
+      virtualDoneLayout.rows,
+      doneScrollTop,
+      doneViewportHeight,
+      5,
+    );
+  }, [
+    useDoneVirtualList,
+    virtualDoneLayout.rows,
+    doneScrollTop,
+    doneViewportHeight,
+  ]);
+
+  useEffect(() => {
+    const el = doneViewportRef.current;
+    if (!el || !useDoneVirtualList) return;
+    if (el.clientHeight > 0) {
+      setDoneViewportHeight(el.clientHeight);
+    }
+  }, [useDoneVirtualList, isDoneExpanded]);
+
+  // 打开批量清理弹窗时同步预设勾选项
+  const openBatchCleanupModal = useCallback(
+    (preset: BatchCleanupPreset = "stale_and_blocked") => {
+      setActionError(null);
+      setBatchModalError(null);
+      setBatchPreset(preset);
+      setBatchMode("archive");
+      const cand = computeBatchCleanupCandidates(jobs, dagTasks, {
+        nowMs,
+        preset,
+      });
+      const keys = new Set<string>();
+      for (const id of cand.jobIds) keys.add(`job:${id}`);
+      for (const id of cand.dagTaskIds) keys.add(`dag:${id}`);
+      setBatchSelectedKeys(keys);
+      setBatchModalOpen(true);
+    },
+    [jobs, dagTasks, nowMs],
+  );
+
+  const handleSelectBatchPreset = (preset: BatchCleanupPreset) => {
+    setBatchModalError(null);
+    setBatchPreset(preset);
+    const cand = computeBatchCleanupCandidates(jobs, dagTasks, {
+      nowMs,
+      preset,
+    });
+    const keys = new Set<string>();
+    for (const id of cand.jobIds) keys.add(`job:${id}`);
+    for (const id of cand.dagTaskIds) keys.add(`dag:${id}`);
+    setBatchSelectedKeys(keys);
+  };
+
+  // 所有可纳入批量清理弹窗展示的候选项（过期/受阻/失败/停止/取消，严格不含运行中与已完成）
+  const allCleanableItems = useMemo(() => {
+    const list: Array<{
+      key: string;
+      kind: "job" | "dag";
+      id: string;
+      title: string;
+      statusLabel: string;
+      reason: string;
+      isStale: boolean;
+    }> = [];
+
+    for (const job of jobs) {
+      if (
+        job.status === "running" ||
+        job.status === "starting" ||
+        job.status === "done"
+      ) {
+        continue;
+      }
+      const st = jobStalenessMap.get(job.id);
+      const isBlockedOrTerminal =
+        job.status === "failed" ||
+        job.status === "stopped" ||
+        job.status === "needs_input" ||
+        Boolean(job.blockedReason?.trim());
+      if (!st?.isStale && !isBlockedOrTerminal) {
+        continue;
+      }
+      list.push({
+        key: `job:${job.id}`,
+        kind: "job",
+        id: job.id,
+        title: job.taskTitle,
+        statusLabel:
+          job.status === "queued" && job.blockedReason
+            ? "受阻"
+            : JOB_STATUS_META[job.status].label,
+        reason: st?.reason ?? job.blockedReason ?? job.lastError ?? "非活跃任务",
+        isStale: Boolean(st?.isStale),
+      });
+    }
+
+    for (const task of dagTasks) {
+      if (task.status === "in_progress" || task.status === "done") {
+        continue;
+      }
+      const st = dagStalenessMap.get(task.id);
+      const isBlockedOrCancelled =
+        task.status === "blocked" ||
+        task.status === "cancelled" ||
+        task.status === "changes_requested";
+      if (!st?.isStale && !isBlockedOrCancelled) {
+        continue;
+      }
+      list.push({
+        key: `dag:${task.id}`,
+        kind: "dag",
+        id: task.id,
+        title: task.title,
+        statusLabel: TASK_STATUS_LABELS[task.status],
+        reason: st?.reason ?? task.statusSummary ?? "DAG 受阻/取消项",
+        isStale: Boolean(st?.isStale),
+      });
+    }
+
+    list.sort((a, b) => Number(b.isStale) - Number(a.isStale));
+    return list;
+  }, [jobs, dagTasks, jobStalenessMap, dagStalenessMap]);
+
+  // 弹窗打开期间，若看板条目发生变化则同步裁剪已失效的勾选项
+  useEffect(() => {
+    if (!batchModalOpen) return;
+    const validKeys = new Set(allCleanableItems.map((item) => item.key));
+    setBatchSelectedKeys((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const key of prev) {
+        if (validKeys.has(key)) {
+          next.add(key);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [batchModalOpen, allCleanableItems]);
+
+  // 支持 Esc 关闭确认弹窗（提交中除外）
+  useEffect(() => {
+    if (!deleteTarget && !batchModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (deleteTarget && !deleteSubmitting) {
+        setDeleteTarget(null);
+        setDeleteModalError(null);
+      } else if (batchModalOpen && !batchSubmitting) {
+        setBatchModalOpen(false);
+        setBatchModalError(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deleteTarget, deleteSubmitting, batchModalOpen, batchSubmitting]);
+
+  const refreshArchivedPanelIfOpen = useCallback(async () => {
+    if (!archivedPanelOpen || !onLoadArchivedItems) return;
+    try {
+      const res = await onLoadArchivedItems();
+      setArchivedData(res);
+    } catch {
+      // 保留当前已加载列表，避免干扰主操作成功反馈
+    }
+  }, [archivedPanelOpen, onLoadArchivedItems]);
+
+  const openSingleDeleteModal = (target: DeleteTargetState) => {
+    setActionError(null);
+    setDeleteModalError(null);
+    setDeleteMode("archive");
+    setDeleteTarget(target);
+  };
+
+  const closeSingleDeleteModal = () => {
+    if (deleteSubmitting) return;
+    setDeleteTarget(null);
+    setDeleteModalError(null);
+  };
+
+  const handleConfirmSingleDelete = async () => {
+    if (!deleteTarget || deleteSubmitting) return;
+    setDeleteSubmitting(true);
+    setDeleteModalError(null);
+    setActionError(null);
+    try {
+      const rawReason = deleteTarget.staleReason ?? "看板手动清理";
+      const reason = rawReason.trim().slice(0, 300) || "看板手动清理";
+      if (deleteTarget.kind === "job") {
+        await onDeleteJob?.(deleteTarget.id, { mode: deleteMode, reason });
+      } else {
+        await onDeleteDagTask?.(deleteTarget.id, { mode: deleteMode, reason });
+      }
+      const removed = deleteTarget;
+      const usedMode = deleteMode;
+      setDeleteTarget(null);
+      setDeleteModalError(null);
+      if (usedMode === "archive" && onRestoreItems) {
+        showUndoToast({
+          jobIds: removed.kind === "job" ? [removed.id] : [],
+          dagTaskIds: removed.kind === "dag" ? [removed.id] : [],
+          label: `已将「${removed.title}」移入归档`,
+        });
+      }
+      await refreshArchivedPanelIfOpen();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "清理任务失败";
+      setDeleteModalError(msg);
+      setActionError(msg);
+    } finally {
+      setDeleteSubmitting(false);
+    }
+  };
+
+  const handleConfirmBatchCleanup = async () => {
+    if (batchSelectedKeys.size === 0 || batchSubmitting) return;
+    const jobIds: string[] = [];
+    const dagTaskIds: string[] = [];
+    for (const key of batchSelectedKeys) {
+      if (key.startsWith("job:")) jobIds.push(key.slice(4));
+      else if (key.startsWith("dag:")) dagTaskIds.push(key.slice(4));
+    }
+    if (jobIds.length + dagTaskIds.length === 0) return;
+
+    setBatchSubmitting(true);
+    setBatchModalError(null);
+    setActionError(null);
+    try {
+      const result = await onBatchCleanup?.({
+        jobIds,
+        dagTaskIds,
+        mode: batchMode,
+        reason: "批量清理过期/受阻任务",
+      });
+      const actualJobIds = result?.cleanedJobIds ?? jobIds;
+      const actualDagIds = result?.cleanedDagTaskIds ?? dagTaskIds;
+      const failedItems = result?.failedItems ?? [];
+      const skippedCount =
+        (result?.skippedJobIds?.length ?? 0) +
+        (result?.skippedDagTaskIds?.length ?? 0);
+      const totalCleaned = actualJobIds.length + actualDagIds.length;
+      const usedMode = batchMode;
+
+      if (totalCleaned === 0 && failedItems.length > 0) {
+        const firstErr = failedItems[0]?.error ?? "未知错误";
+        const msg = `批量清理失败（共 ${failedItems.length} 项失败：${firstErr}），请重试`;
+        setBatchModalError(msg);
+        setActionError(msg);
+        return;
+      }
+
+      setBatchModalOpen(false);
+      setBatchModalError(null);
+
+      if (failedItems.length > 0) {
+        const firstErr = failedItems[0]?.error ?? "未知错误";
+        setActionError(
+          `已清理 ${totalCleaned} 项，但有 ${failedItems.length} 项清理失败（${firstErr}），可在看板中重试`,
+        );
+      } else if (totalCleaned === 0 && skippedCount > 0) {
+        setActionError(
+          `所选 ${skippedCount} 项均受保护或已清理，无需重复操作`,
+        );
+      }
+
+      if (usedMode === "archive" && totalCleaned > 0 && onRestoreItems) {
+        showUndoToast({
+          jobIds: actualJobIds,
+          dagTaskIds: actualDagIds,
+          label: `已批量归档 ${totalCleaned} 项任务`,
+        });
+      }
+      await refreshArchivedPanelIfOpen();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "批量清理失败";
+      setBatchModalError(msg);
+      setActionError(msg);
+    } finally {
+      setBatchSubmitting(false);
+    }
+  };
+
+  const handleUndoCleanup = async () => {
+    if (!undoBanner || !onRestoreItems || undoBusy) return;
+    setUndoBusy(true);
+    setActionError(null);
+    try {
+      await onRestoreItems({
+        jobIds: undoBanner.jobIds,
+        dagTaskIds: undoBanner.dagTaskIds,
+      });
+      setUndoBanner(null);
+      await refreshArchivedPanelIfOpen();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "撤销恢复失败");
+    } finally {
+      setUndoBusy(false);
+    }
+  };
+
+  const handleToggleArchivedPanel = async () => {
+    const nextOpen = !archivedPanelOpen;
+    setArchivedPanelOpen(nextOpen);
+    if (nextOpen && onLoadArchivedItems) {
+      setArchivedLoading(true);
+      setActionError(null);
+      try {
+        const res = await onLoadArchivedItems();
+        setArchivedData(res);
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : "加载已归档任务失败");
+      } finally {
+        setArchivedLoading(false);
+      }
+    }
+  };
+
+  const handleRestoreArchivedItem = async (
+    kind: "job" | "dag",
+    id: string,
+  ) => {
+    if (!onRestoreItems || restoringKey) return;
+    setRestoringKey(`${kind}:${id}`);
+    setActionError(null);
+    try {
+      await onRestoreItems({
+        jobIds: kind === "job" ? [id] : [],
+        dagTaskIds: kind === "dag" ? [id] : [],
+      });
+      setArchivedData((prev) => ({
+        jobs:
+          kind === "job" ? prev.jobs.filter((j) => j.id !== id) : prev.jobs,
+        dagTasks:
+          kind === "dag"
+            ? prev.dagTasks.filter((t) => t.id !== id)
+            : prev.dagTasks,
+      }));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "恢复任务失败");
+    } finally {
+      setRestoringKey(null);
+    }
+  };
+
+  const handlePermanentPurgeArchived = async (
+    kind: "job" | "dag",
+    id: string,
+  ) => {
+    if (restoringKey) return;
+    setRestoringKey(`purge:${kind}:${id}`);
+    setActionError(null);
+    try {
+      if (kind === "job") {
+        await onDeleteJob?.(id, { mode: "permanent", reason: "从归档彻底删除" });
+      } else {
+        await onDeleteDagTask?.(id, { mode: "permanent", reason: "从归档彻底删除" });
+      }
+      setArchivedData((prev) => ({
+        jobs:
+          kind === "job" ? prev.jobs.filter((j) => j.id !== id) : prev.jobs,
+        dagTasks:
+          kind === "dag"
+            ? prev.dagTasks.filter((t) => t.id !== id)
+            : prev.dagTasks,
+      }));
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "彻底删除失败");
+    } finally {
+      setRestoringKey(null);
+    }
+  };
+
+  const handleExpandDoneToBucket = (bucketKey: CompletedTimeBucketKey) => {
+    setDoneExpandedOverride(true);
+    const nextCollapsed: Record<string, boolean> = {};
+    for (const g of doneTimeGroups) {
+      nextCollapsed[g.key] = g.key !== bucketKey;
+    }
+    setCollapsedDoneBuckets(nextCollapsed);
+  };
+
+  const toggleDoneBucket = (bucketKey: CompletedTimeBucketKey) => {
+    setCollapsedDoneBuckets((prev) => ({
+      ...prev,
+      [bucketKey]: !prev[bucketKey],
+    }));
+  };
+
+  const renderDoneEntryRow = (entry: DoneEntry) => {
+    if (entry.kind === "job") {
+      const job = entry.job;
+      const unreadCompletion = isJobCompletionUnread?.(job) ?? false;
+      const openDoneJob = () => {
+        onMarkJobCompletionSeen?.(job);
+        onSelectJob(job.id);
+      };
+      return (
+        <div
+          key={`job-${job.id}`}
+          role="button"
+          tabIndex={0}
+          data-testid={`kanban-job-card-${job.id}`}
+          data-unread-completion={unreadCompletion ? "true" : "false"}
+          onClick={openDoneJob}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openDoneJob();
+            }
+          }}
+          className="gs-board-done-row group cursor-pointer rounded-lg border px-2.5 py-2 text-left"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center gap-1.5">
+                {unreadCompletion ? (
+                  <span
+                    data-testid={`kanban-job-unread-dot-${job.id}`}
+                    data-unread-completion="true"
+                    data-status-signal="unread_completion"
+                    data-signal-breathing="false"
+                    title="刚完成 · 点击查看"
+                    className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success shrink-0"
+                  />
+                ) : (
+                  <StudioIcon name="check-circle" size="xs" tone="muted" className="opacity-75" />
+                )}
+                <span className="truncate text-[12px] font-medium leading-snug">
+                  {job.taskTitle}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 pl-[18px] text-[10px] gs-text-muted tabular-nums">
+                <span className="truncate max-w-[92px]">{job.roleLabel}</span>
+                <span>·</span>
+                <span>{formatRelativeTimeZh(entry.timestamp, nowMs)}</span>
+                {job.deliverables && job.deliverables.length > 0 && (
+                  <>
+                    <span>·</span>
+                    <span>{job.deliverables.length} 产物</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {onDeleteJob && (
+              <button
+                type="button"
+                aria-label={`清理任务 ${job.taskTitle}`}
+                data-testid={`kanban-delete-job-${job.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openSingleDeleteModal({
+                    kind: "job",
+                    id: job.id,
+                    title: job.taskTitle,
+                    statusLabel: "已完成",
+                    isActiveRunning: false,
+                    staleReason: null,
+                  });
+                }}
+                className="gs-icon-btn shrink-0 rounded-md p-1 opacity-60 group-hover:opacity-100 focus-visible:opacity-100 gs-text-muted hover:text-[var(--gs-danger)]"
+                title="归档 / 删除"
+              >
+                <StudioIcon name="trash" size="xs" />
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    const task = entry.task;
+    return (
+      <div
+        key={`dag-${task.id}`}
+        role="button"
+        tabIndex={0}
+        data-testid={`kanban-dag-card-${task.id}`}
+        onClick={() => onSelectDagTask?.(task.id)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelectDagTask?.(task.id);
+          }
+        }}
+        className="gs-board-done-row group cursor-pointer rounded-lg border px-2.5 py-2 text-left"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center gap-1.5">
+              <StudioIcon name="check-circle" size="xs" tone="muted" className="opacity-75" />
+              <span className="truncate text-[12px] font-medium leading-snug">
+                {task.title}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 pl-[18px] text-[10px] gs-text-muted tabular-nums">
+              <span className="font-mono">DAG · {task.priority.toUpperCase()}</span>
+              <span>·</span>
+              <span>{TASK_STATUS_LABELS[task.status]}</span>
+              <span>·</span>
+              <span>{formatRelativeTimeZh(entry.timestamp, nowMs)}</span>
+            </div>
+          </div>
+
+          {onDeleteDagTask && (
+            <button
+              type="button"
+              aria-label={`清理 DAG 任务 ${task.title}`}
+              data-testid={`kanban-delete-dag-${task.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                openSingleDeleteModal({
+                  kind: "dag",
+                  id: task.id,
+                  title: task.title,
+                  statusLabel: TASK_STATUS_LABELS[task.status],
+                  isActiveRunning: false,
+                  staleReason: null,
+                });
+              }}
+              className="gs-icon-btn shrink-0 rounded-md p-1 opacity-60 group-hover:opacity-100 focus-visible:opacity-100 gs-text-muted hover:text-[var(--gs-danger)]"
+              title="归档 / 删除"
+            >
+              <StudioIcon name="trash" size="xs" />
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const activeWorkerJobs = useMemo(
+    () =>
+      jobs.filter(
+        (j) =>
+          j.status === "running" ||
+          j.status === "starting" ||
+          j.status === "needs_input",
+      ),
+    [jobs],
+  );
+  const activeWorkersTotal = useMemo(
+    () =>
+      activeWorkerJobs.reduce(
+        (sum, j) => sum + Math.max(1, j.activeWorkersCount ?? 0),
+        0,
+      ),
+    [activeWorkerJobs],
+  );
+
+  const donePct = totalCount > 0 ? (doneCount / totalCount) * 100 : 0;
+  const runningPct = totalCount > 0 ? (runningCount / totalCount) * 100 : 0;
+  const attentionPct = totalCount > 0 ? (attentionCount / totalCount) * 100 : 0;
+
+  return (
+    <div
+      data-testid="project-task-kanban-board"
+      className="gs-kanban-container relative mx-auto w-full max-w-6xl space-y-3.5 pb-6"
+    >
+      {/* 精炼 Linear 风格工作区头部 + 进度 + 搜索筛选 + 清理入口 */}
+      <div
+        data-testid="project-kanban-summary"
+        className="gs-board-header rounded-xl border px-4 py-3 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <h1 className="text-[13.5px] font-semibold tracking-tight text-[var(--gs-text)]">
+              任务看板
+            </h1>
+            <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--gs-text)]">
+              {progressPct}%
+            </span>
+            <span className="text-xs gs-text-muted tabular-nums">
+              已完成 {doneCount} / {totalCount}
+            </span>
+            {(threadStatus === "planning" || runningCount > 0) &&
+              activeWorkerJobs.length === 0 && (
+                <span className="gs-badge gs-badge-success px-2 py-0.5 text-[10.5px]">
+                  <StudioIcon name="loader" size="xs" spin />
+                  <span>实时推进中</span>
+                </span>
+              )}
+            {activeWorkerJobs.length > 0 && (
+              <button
+                type="button"
+                data-testid="kanban-active-workers-toggle"
+                aria-expanded={activeWorkersExpanded}
+                onClick={() => setActiveWorkersExpanded((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-medium tabular-nums transition ${
+                  activeWorkersExpanded
+                    ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]"
+                    : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)]"
+                }`}
+              >
+                <StudioIcon name="cpu" size="xs" />
+                <span>{activeWorkersTotal} 个 Worker 执行中</span>
+                <StudioIcon
+                  name={activeWorkersExpanded ? "chevron-down" : "chevron-right"}
+                  size="xs"
+                />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              data-testid="kanban-refresh-button"
+              aria-label="刷新任务看板"
+              title="刷新任务看板"
+              onClick={onRefreshNow}
+              className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border transition"
+            >
+              <StudioIcon name="refresh" size="xs" spin={loading} />
+            </button>
+          </div>
+        </div>
+
+        {/* 多段式语义进度条 */}
+        <div className="space-y-1.5">
+          <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--gs-surface-subtle)]">
+            {donePct > 0 && (
+              <div
+                className="h-full transition-all duration-500"
+                style={{
+                  width: `${donePct}%`,
+                  backgroundColor: "var(--gs-success)",
+                }}
+              />
+            )}
+            {runningPct > 0 && (
+              <div
+                className="h-full transition-all duration-500"
+                style={{
+                  width: `${runningPct}%`,
+                  backgroundColor: "var(--gs-info)",
+                }}
+              />
+            )}
+            {attentionPct > 0 && (
+              <div
+                className="h-full transition-all duration-500"
+                style={{
+                  width: `${attentionPct}%`,
+                  backgroundColor: "var(--gs-warning)",
+                }}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* 第二行工具条：搜索、视图筛选、批量清理与归档回收站 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--gs-board-hairline)]">
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
+            <div className="relative flex-1 min-w-[180px] max-w-[300px]">
+              <StudioIcon name="search" size="sm" tone="muted" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                data-testid="kanban-search-input"
+                placeholder="搜索任务标题、角色或阻塞原因…"
+                className="gs-input h-9 sm:h-7 w-full rounded-lg border pl-8 pr-7 text-base sm:text-[11.5px]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 gs-text-muted hover:text-[var(--gs-text)]"
+                >
+                  <StudioIcon name="close" size="xs" />
+                </button>
+              )}
+            </div>
+
+            <div
+              className="gs-board-filter-tray inline-flex items-center rounded-lg text-[11px]"
+              role="tablist"
+              aria-label="任务筛选"
+            >
+              {(
+                [
+                  { key: "all", label: "全部", count: totalCount },
+                  { key: "active", label: "活跃", count: activeCount },
+                  { key: "stale", label: "已过期", count: staleCount },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={quickFilter === tab.key}
+                  data-active={quickFilter === tab.key}
+                  data-testid={`kanban-filter-${tab.key}`}
+                  onClick={() => setQuickFilter(tab.key)}
+                  className="gs-board-filter-tab inline-flex items-center gap-1 rounded-md px-2 py-0.5 tabular-nums"
+                >
+                  <span>{tab.label}</span>
+                  <span className="text-[10px] opacity-75">{tab.count}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onBatchCleanup && (
+              <button
+                type="button"
+                data-testid="kanban-batch-cleanup-trigger"
+                disabled={allCleanableItems.length === 0}
+                onClick={() => openBatchCleanupModal("stale_and_blocked")}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition disabled:opacity-45 disabled:cursor-not-allowed ${
+                  defaultCleanupCandidates.totalCount > 0
+                    ? "gs-callout-warning gs-status-text-warning hover:opacity-90"
+                    : "gs-btn-ghost"
+                }`}
+              >
+                <StudioIcon name="sparkles" size="xs" />
+                <span>清理过期/受阻</span>
+                {defaultCleanupCandidates.totalCount > 0 && (
+                  <span className="rounded-full bg-[var(--gs-surface)] px-1.5 py-0 text-[10px] font-semibold tabular-nums text-[var(--gs-text)]">
+                    {defaultCleanupCandidates.totalCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {(archivedJobsCount > 0 || onLoadArchivedItems) && (
+              <button
+                type="button"
+                data-testid="kanban-archived-drawer-trigger"
+                onClick={() => void handleToggleArchivedPanel()}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition ${
+                  archivedPanelOpen
+                    ? "bg-[var(--gs-surface-subtle)] border-[var(--gs-border-strong)] text-[var(--gs-text)]"
+                    : "gs-btn-ghost"
+                }`}
+              >
+                <StudioIcon name="archive" size="xs" />
+                <span>已归档</span>
+                {archivedJobsCount > 0 && (
+                  <span className="rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-1.5 py-0 text-[10px] tabular-nums">
+                    {archivedJobsCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 按需展开的执行中 Worker 精炼列表（默认收起，保持看板简洁克制） */}
+      {activeWorkersExpanded && activeWorkerJobs.length > 0 && (
+        <div
+          data-testid="kanban-active-workers-panel"
+          className="gs-surface rounded-xl border border-[var(--gs-border)] p-3 space-y-2"
+        >
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
+              <StudioIcon name="cpu" size="xs" tone="secondary" />
+              <span>当前执行中的 Worker</span>
+            </span>
+            <span className="gs-text-muted text-[10.5px]">
+              点击任意 Worker 进入实时对话与直接微调
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {activeWorkerJobs.map((job) => {
+              const phaseText = formatKanbanLivePhase(job.liveActivity, job.status);
+              const workerCount = Math.max(
+                1,
+                job.activeWorkersCount ?? job.workerSessions?.length ?? 1,
+              );
+              return (
+                <button
+                  key={job.id}
+                  type="button"
+                  data-testid={`kanban-active-worker-item-${job.id}`}
+                  onClick={() => (onOpenWorkerChat ?? onSelectJob)(job.id)}
+                  className="gs-card gs-card-interactive flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <StatusSignalIndicator
+                        signal={resolveWorkerJobSignal(job.status)}
+                        showQuietIcon
+                      />
+                      <span className="rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-0 text-[10px] font-medium text-[var(--gs-text-secondary)] shrink-0">
+                        {job.roleLabel}
+                      </span>
+                      <span className="truncate text-xs font-semibold text-[var(--gs-text)]">
+                        {job.taskTitle}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 pl-3 text-[10.5px] gs-text-muted tabular-nums">
+                      <span>{workerCount} Worker</span>
+                      {phaseText && (
+                        <>
+                          <span>·</span>
+                          <span className="truncate max-w-[180px] text-[var(--gs-text-secondary)]">
+                            {phaseText}
+                          </span>
+                        </>
+                      )}
+                      <span>·</span>
+                      <span className="font-mono truncate max-w-[140px]">
+                        {job.agentId} /{" "}
+                        {job.effectiveModelLabel ?? job.modelId ?? "默认模型"}
+                      </span>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[10.5px] font-medium text-[var(--gs-text)] shrink-0">
+                    <StudioIcon name="message" size="xs" />
+                    <span>实时对话</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="gs-callout gs-callout-danger flex items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-xs"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="rounded p-0.5 hover:opacity-75"
+          >
+            <StudioIcon name="close" size="sm" />
+          </button>
+        </div>
+      )}
+
+      {/* 已归档回收站面板（可随时查看、恢复或彻底删除） */}
+      {archivedPanelOpen && (
+        <div
+          data-testid="kanban-archived-panel"
+          className="gs-surface rounded-xl border p-3.5 space-y-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <StudioIcon name="archive" size="sm" tone="muted" />
+              <span className="text-xs font-semibold">
+                已归档回收站（可随时恢复到看板）
+              </span>
+              <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10.5px] gs-text-muted tabular-nums">
+                {archivedData.jobs.length + archivedData.dagTasks.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setArchivedPanelOpen(false)}
+              className="gs-icon-btn rounded-md p-1 gs-text-muted"
+            >
+              <StudioIcon name="close" size="sm" />
+            </button>
+          </div>
+
+          {archivedLoading ? (
+            <div className="flex items-center justify-center gap-2 py-6 text-xs gs-text-muted">
+              <StudioIcon name="loader" size="sm" spin />
+              <span>正在加载已归档任务…</span>
+            </div>
+          ) : archivedData.jobs.length + archivedData.dagTasks.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[var(--gs-border)] py-5 text-center text-xs gs-text-muted">
+              回收站为空，所有任务均在活跃看板中。
+            </div>
+          ) : (
+            <div className="max-h-[240px] overflow-y-auto gs-scroll-pane space-y-1.5 pr-1">
+              {archivedData.jobs.map((job) => (
+                <div
+                  key={`arch-job-${job.id}`}
+                  className="gs-board-done-row flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-[10px] gs-text-muted">
+                        {formatShortTaskId(job.id)}
+                      </span>
+                      <span className="truncate font-medium text-[var(--gs-text)]">
+                        {job.taskTitle}
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] gs-text-muted">
+                      {job.archivedReason || "已归档"}
+                      {job.archivedAt
+                        ? ` · ${formatRelativeTimeZh(job.archivedAt, nowMs)}`
+                        : ""}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onRestoreItems && (
+                      <button
+                        type="button"
+                        data-testid={`kanban-restore-job-${job.id}`}
+                        disabled={restoringKey !== null}
+                        onClick={() =>
+                          void handleRestoreArchivedItem("job", job.id)
+                        }
+                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium"
+                      >
+                        <StudioIcon name="archive-restore" size="xs" />
+                        <span>恢复</span>
+                      </button>
+                    )}
+                    {onDeleteJob && (
+                      <button
+                        type="button"
+                        data-testid={`kanban-purge-job-${job.id}`}
+                        disabled={restoringKey !== null}
+                        onClick={() =>
+                          void handlePermanentPurgeArchived("job", job.id)
+                        }
+                        className="gs-btn-danger inline-flex items-center rounded-lg px-2 py-1 text-[11px] font-medium transition"
+                      >
+                        彻底删除
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {archivedData.dagTasks.map((task) => (
+                <div
+                  key={`arch-dag-${task.id}`}
+                  className="gs-board-done-row flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-[10px] gs-text-muted">
+                        DAG
+                      </span>
+                      <span className="truncate font-medium text-[var(--gs-text)]">
+                        {task.title}
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] gs-text-muted">
+                      {TASK_STATUS_LABELS[task.status]}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onRestoreItems && (
+                      <button
+                        type="button"
+                        data-testid={`kanban-restore-dag-${task.id}`}
+                        disabled={restoringKey !== null}
+                        onClick={() =>
+                          void handleRestoreArchivedItem("dag", task.id)
+                        }
+                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium"
+                      >
+                        <StudioIcon name="archive-restore" size="xs" />
+                        <span>恢复</span>
+                      </button>
+                    )}
+                    {onDeleteDagTask && (
+                      <button
+                        type="button"
+                        data-testid={`kanban-purge-dag-${task.id}`}
+                        disabled={restoringKey !== null}
+                        onClick={() =>
+                          void handlePermanentPurgeArchived("dag", task.id)
+                        }
+                        className="gs-btn-danger inline-flex items-center rounded-lg px-2 py-1 text-[11px] font-medium transition"
+                      >
+                        彻底删除
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {totalCount === 0 ? (
+        <div className="gs-surface rounded-2xl border border-dashed p-10 text-center space-y-3">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] text-[var(--gs-text-muted)]">
+            <StudioIcon name="layers" size="lg" />
+          </div>
+          <div className="text-sm font-semibold">
+            「{projectName}」暂时还没有拆解出任务
+          </div>
+          <p className="text-xs gs-text-muted max-w-md mx-auto">
+            回到总控对话窗口发送你想做或修改的需求，总控拆单派发 Worker 后，这里会自动实时汇总各任务状态。
+          </p>
+          <button
+            type="button"
+            onClick={onBackToChat}
+            className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition"
+          >
+            <StudioIcon name="message" size="sm" />
+            <span>返回总控对话</span>
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {/* 移动端专属水平状态筛选条（Linear Mobile 风格，免去翻越空白列） */}
+          <div
+            data-testid="kanban-mobile-lane-filter"
+            role="tablist"
+            aria-label="移动端看板状态筛选"
+            className="gs-mobile-pill-rail flex md:hidden items-center gap-1.5 overflow-x-auto pb-0.5"
+          >
+            {(
+              [
+                { key: "all", label: "全部", count: totalCount },
+                { key: "running", label: "执行中", count: runningCount },
+                { key: "attention", label: "待确认", count: attentionCount },
+                { key: "queued", label: "待执行", count: queuedCount },
+                { key: "done", label: "已完成", count: doneCount },
+              ] as const
+            ).map((pill) => {
+              const active = mobileLaneFilter === pill.key;
+              return (
+                <button
+                  key={pill.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-active={active ? "true" : "false"}
+                  data-testid={`kanban-mobile-lane-${pill.key}`}
+                  onClick={() => setMobileLaneFilter(pill.key)}
+                  className="gs-mobile-filter-pill inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs tabular-nums active:scale-95"
+                >
+                  <span>{pill.label}</span>
+                  <span className="text-[10.5px] opacity-80">{pill.count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {(() => {
+            const allActiveColsEmpty =
+              grouped.queued.jobs.length + grouped.queued.dagTasks.length === 0 &&
+              grouped.running.jobs.length + grouped.running.dagTasks.length === 0 &&
+              grouped.attention.jobs.length + grouped.attention.dagTasks.length === 0 &&
+              grouped.done.jobs.length + grouped.done.dagTasks.length > 0;
+            return (
+          <div
+            data-all-completed={allActiveColsEmpty ? "true" : "false"}
+            className={`grid gap-3 items-start ${
+              allActiveColsEmpty
+                ? "gs-kanban-compact-grid gs-kanban-all-done-grid"
+                : "grid-cols-1 md:grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(240px,1fr))]"
+            }`}
+          >
+          {COLUMNS.map((col) => {
+            const colJobs = grouped[col.key].jobs;
+            const colDagTasks = grouped[col.key].dagTasks;
+            const colCount = colJobs.length + colDagTasks.length;
+            const isDoneCol = col.key === "done";
+            const isCompactEmptyCol = !isDoneCol && colCount === 0 && allActiveColsEmpty;
+            const isExpandedDoneCol = isDoneCol && allActiveColsEmpty;
+            const hiddenOnMobile =
+              mobileLaneFilter !== "all" && mobileLaneFilter !== col.key;
+
+            return (
+              <section
+                key={col.key}
+                data-testid={`kanban-column-${col.key}`}
+                data-empty-compact={isCompactEmptyCol ? "true" : "false"}
+                data-expanded-lane={isExpandedDoneCol ? "true" : "false"}
+                className={`rounded-xl border p-2.5 space-y-2.5 ${
+                  hiddenOnMobile ? "hidden md:block" : ""
+                } ${
+                  isCompactEmptyCol
+                    ? "gs-board-lane min-h-0 opacity-75"
+                    : isDoneCol
+                      ? "gs-board-lane-done min-h-0 md:min-h-[160px]"
+                      : "gs-board-lane min-h-0 md:min-h-[220px]"
+                }`}
+              >
+                {/* 顶部细微语义色条 */}
+                <div
+                  className="gs-board-lane-accent w-full opacity-75"
+                  style={{
+                    backgroundColor:
+                      col.key === "running" && colCount === 0
+                        ? "var(--gs-border)"
+                        : col.accentStyle,
+                  }}
+                />
+
+                {/* 泳道标题头 */}
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {col.key === "running" && colCount > 0 ? (
+                      <span className="h-2 w-2 rounded-full shrink-0 gs-dot gs-dot-success gs-dot-breathe" />
+                    ) : col.key === "attention" && colCount > 0 ? (
+                      <span className="h-2 w-2 rounded-full shrink-0 gs-dot gs-dot-warning" />
+                    ) : col.key === "done" ? (
+                      <StudioIcon name="check-circle" size="xs" tone="muted" />
+                    ) : col.key === "queued" ? (
+                      <StudioIcon name="clock" size="xs" tone="muted" />
+                    ) : col.key === "running" ? (
+                      <StudioIcon name="cpu" size="xs" tone="muted" />
+                    ) : (
+                      <StudioIcon name="alert-triangle" size="xs" tone="muted" />
+                    )}
+                    <h2
+                      className={`text-xs font-semibold truncate ${
+                        isDoneCol ? "gs-text-secondary" : "text-[var(--gs-text)]"
+                      }`}
+                    >
+                      {col.title}
+                    </h2>
+                    <span className="rounded-md bg-[var(--gs-surface)] border border-[var(--gs-border)] px-1.5 py-0 text-[10.5px] font-medium gs-text-muted tabular-nums">
+                      {colCount}
+                    </span>
+                  </div>
+
+                  {col.key === "attention" &&
+                    colCount > 0 &&
+                    onBatchCleanup &&
+                    defaultCleanupCandidates.totalCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => openBatchCleanupModal("stale_and_blocked")}
+                        className="text-[10.5px] font-medium gs-status-text-warning hover:underline shrink-0"
+                      >
+                        批量清理
+                      </button>
+                    )}
+
+                  {isDoneCol && colCount > 0 && (
+                    <button
+                      type="button"
+                      data-testid="kanban-done-collapse-toggle"
+                      onClick={() => setDoneExpandedOverride(!isDoneExpanded)}
+                      className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10.5px] gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition shrink-0"
+                    >
+                      {isDoneExpanded ? (
+                        <>
+                          <StudioIcon name="chevron-down" size="xs" />
+                          <span>收纳</span>
+                        </>
+                      ) : (
+                        <>
+                          <StudioIcon name="chevron-right" size="xs" />
+                          <span>展开</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                {/* 泳道主体 */}
+                {colCount === 0 ? (
+                  <div className="rounded-lg border border-dashed border-[var(--gs-border)] px-3 py-6 text-center text-[11px] gs-text-muted">
+                    {trimmedSearch || quickFilter !== "all"
+                      ? "当前筛选下无匹配项"
+                      : col.emptyText}
+                  </div>
+                ) : isDoneCol ? (
+                  !isDoneExpanded ? (
+                    /* 已完成区默认收纳态：时间桶分布 + 一键展开，彻底解决尾部堆积 */
+                    <div
+                      data-testid="kanban-done-folded-summary"
+                      className="rounded-lg border border-[var(--gs-board-hairline)] bg-[var(--gs-board-card-done-bg)] p-3 space-y-2.5"
+                    >
+                      <div className="flex items-start gap-2">
+                        <StudioIcon name="history" size="sm" tone="muted" className="mt-0.5" />
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="text-[12px] font-medium text-[var(--gs-text-secondary)]">
+                            历史已完成任务已收纳
+                          </div>
+                          <p className="text-[10.5px] gs-text-muted leading-relaxed">
+                            点击下方时间分组定位，或在顶部搜索框直达任意历史任务。
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {doneTimeGroups.map((group) => (
+                          <button
+                            key={group.key}
+                            type="button"
+                            data-testid={`kanban-done-bucket-pill-${group.key}`}
+                            onClick={() => handleExpandDoneToBucket(group.key)}
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-[10.5px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition tabular-nums"
+                          >
+                            <span>{group.label}</span>
+                            <span className="font-semibold text-[var(--gs-text)]">
+                              {group.items.length}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="kanban-done-expand-button"
+                        onClick={() => {
+                          setCollapsedDoneBuckets({});
+                          setDoneExpandedOverride(true);
+                        }}
+                        className="gs-btn-ghost w-full inline-flex items-center justify-center gap-1.5 rounded-lg border py-1.5 text-[11px] font-medium"
+                      >
+                        <StudioIcon name="chevron-down" size="xs" />
+                        <span>展开全部</span>
+                      </button>
+                    </div>
+                  ) : useDoneVirtualList ? (
+                    /* 大任务量（>18项）虚拟滚动视口，保证 DOM 数量受控、滚动丝滑 */
+                    <div
+                      ref={doneViewportRef}
+                      data-testid="kanban-done-virtual-viewport"
+                      onScroll={(e) => {
+                        const target = e.currentTarget;
+                        setDoneScrollTop(target.scrollTop);
+                        if (target.clientHeight > 0) {
+                          setDoneViewportHeight(target.clientHeight);
+                        }
+                      }}
+                      className="max-h-[520px] overflow-y-auto overflow-x-hidden gs-scroll-pane pr-1"
+                    >
+                      <div
+                        className="relative w-full"
+                        style={{ height: `${virtualDoneLayout.totalHeight}px` }}
+                      >
+                        {visibleVirtualRows.map((vRow) =>
+                          vRow.type === "header" ? (
+                            <div
+                              key={vRow.key}
+                              data-testid={`kanban-done-group-${vRow.bucketKey}`}
+                              style={{
+                                position: "absolute",
+                                top: `${vRow.top}px`,
+                                left: 0,
+                                right: 0,
+                                height: `${vRow.height}px`,
+                              }}
+                              className="flex items-center"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => toggleDoneBucket(vRow.bucketKey)}
+                                className="flex w-full items-center justify-between rounded-md px-1.5 py-1 text-[10.5px] font-semibold gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
+                              >
+                                <span className="inline-flex items-center gap-1">
+                                  {vRow.collapsed ? (
+                                    <StudioIcon name="chevron-right" size="xs" />
+                                  ) : (
+                                    <StudioIcon name="chevron-down" size="xs" />
+                                  )}
+                                  <span>{vRow.label}</span>
+                                </span>
+                                <span className="tabular-nums">{vRow.count}</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <div
+                              key={vRow.key}
+                              style={{
+                                position: "absolute",
+                                top: `${vRow.top}px`,
+                                left: 0,
+                                right: 0,
+                                height: `${vRow.height - 4}px`,
+                              }}
+                            >
+                              {renderDoneEntryRow(vRow.entry)}
+                            </div>
+                          ),
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    /* 中小任务量已完成区：按时间分组展示紧凑低权重行 */
+                    <div className="space-y-2.5">
+                      {doneTimeGroups.map((group) => {
+                        const bucketCollapsed = Boolean(
+                          collapsedDoneBuckets[group.key],
+                        );
+                        return (
+                          <div
+                            key={group.key}
+                            data-testid={`kanban-done-group-${group.key}`}
+                            className="space-y-1.5"
+                          >
+                            {(doneTimeGroups.length > 1 ||
+                              visibleDoneCount > DONE_AUTO_COLLAPSE_THRESHOLD) && (
+                              <button
+                                type="button"
+                                onClick={() => toggleDoneBucket(group.key)}
+                                className="flex w-full items-center justify-between rounded-md px-1 py-0.5 text-[10.5px] font-semibold gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
+                              >
+                                <span className="inline-flex items-center gap-1">
+                                  {bucketCollapsed ? (
+                                    <StudioIcon name="chevron-right" size="xs" />
+                                  ) : (
+                                    <StudioIcon name="chevron-down" size="xs" />
+                                  )}
+                                  <span>{group.label}</span>
+                                </span>
+                                <span className="tabular-nums">
+                                  {group.items.length}
+                                </span>
+                              </button>
+                            )}
+                            {!bucketCollapsed && (
+                              <div className="space-y-1.5">
+                                {group.items.map((entry) =>
+                                  renderDoneEntryRow(entry),
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : (
+                  /* 非已完成活跃列：精致 Linear 风格卡片 */
+                  <div className="space-y-2">
+                    {colJobs.map((job) => {
+                      const isBlockedQueued =
+                        job.status === "queued" && Boolean(job.blockedReason?.trim());
+                      const statusMeta = isBlockedQueued
+                        ? {
+                            label: "已受阻",
+                            badgeClass: "gs-badge gs-badge-warning",
+                            dotClass: "gs-dot-warning",
+                            active: false,
+                          }
+                        : JOB_STATUS_META[job.status];
+                      const staleness = jobStalenessMap.get(job.id);
+                      const isActive =
+                        job.status === "starting" ||
+                        job.status === "running" ||
+                        job.status === "needs_input";
+                      const showWorkerStatusRow =
+                        isActive || (job.status === "queued" && !isBlockedQueued);
+                      const workerPhaseText = formatKanbanLivePhase(
+                        job.liveActivity,
+                        job.status,
+                      );
+                      const toolCallsCount = job.liveActivity?.toolCallCount ?? 0;
+                      const depNames = job.dependsOnJobIds
+                        .map(
+                          (depId) => jobTitleMap.get(depId) ?? depId.slice(0, 8),
+                        )
+                        .slice(0, 2);
+
+                      return (
+                        <div
+                          key={job.id}
+                          role="button"
+                          tabIndex={0}
+                          data-testid={`kanban-job-card-${job.id}`}
+                          onClick={() => onSelectJob(job.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectJob(job.id);
+                            }
+                          }}
+                          className={`gs-board-card min-w-0 overflow-hidden group cursor-pointer rounded-[10px] border p-3 space-y-2 text-left ${
+                            staleness?.isStale ? "gs-board-card-stale" : ""
+                          }`}
+                        >
+                          {/* 顶部标识与状态行：单行零挤压 */}
+                          <div className="flex items-center justify-between gap-2 min-w-0">
+                            <span
+                              title={`${job.roleLabel} · ${job.id}`}
+                              className="min-w-0 truncate max-w-[120px] rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--gs-text-secondary)]"
+                            >
+                              {job.roleLabel}
+                            </span>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span
+                                className={`px-1.5 py-0.5 text-[10px] ${statusMeta.badgeClass}`}
+                              >
+                                {statusMeta.active ? (
+                                  <StudioIcon name="loader" size="xs" spin />
+                                ) : isBlockedQueued ||
+                                  job.status === "failed" ||
+                                  job.status === "needs_input" ? (
+                                  <StudioIcon name="alert-triangle" size="xs" />
+                                ) : null}
+                                <span>{statusMeta.label}</span>
+                              </span>
+
+                              {onDeleteJob && (
+                                <button
+                                  type="button"
+                                  aria-label={`清理任务 ${job.taskTitle}`}
+                                  data-testid={`kanban-delete-job-${job.id}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openSingleDeleteModal({
+                                      kind: "job",
+                                      id: job.id,
+                                      title: job.taskTitle,
+                                      statusLabel: statusMeta.label,
+                                      isActiveRunning:
+                                        job.status === "running" ||
+                                        job.status === "starting",
+                                      staleReason: staleness?.reason ?? null,
+                                    });
+                                  }}
+                                  className="gs-icon-btn rounded-md p-1 opacity-65 group-hover:opacity-100 focus-visible:opacity-100 gs-text-muted hover:text-[var(--gs-danger)]"
+                                  title="清理 / 删除任务"
+                                >
+                                  <StudioIcon name="trash" size="xs" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* 标题 */}
+                          <div className="min-w-0 text-[12.5px] font-semibold leading-[1.42] text-[var(--gs-text)] line-clamp-2 break-words [overflow-wrap:anywhere]">
+                            {job.taskTitle}
+                          </div>
+
+                          {/* 执行态 Worker 实时状态条：整行可点击直接进入实时对话流 */}
+                          {showWorkerStatusRow && (
+                            <button
+                              type="button"
+                              data-testid={`kanban-job-workers-row-${job.id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                (onOpenWorkerChat ?? onSelectJob)(job.id);
+                              }}
+                              title="点击进入该 Worker 的实时对话并直接发消息"
+                              className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]/80 px-2.5 py-1.5 text-left text-[10.5px] hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]/65 transition"
+                            >
+                              <span className="inline-flex items-center gap-1.5 min-w-0 gs-text-secondary">
+                                <StatusSignalIndicator
+                                  signal={resolveWorkerJobSignal(job.status, {
+                                    isBlockedQueued,
+                                  })}
+                                  showQuietIcon
+                                />
+                                <StudioIcon name="cpu" size="xs" tone="muted" />
+                                <span className="font-semibold text-[var(--gs-text)] shrink-0">
+                                  {Math.max(
+                                    1,
+                                    job.activeWorkersCount ??
+                                      job.workerSessions?.length ??
+                                      1,
+                                  )}{" "}
+                                  Worker
+                                </span>
+                                {workerPhaseText && (
+                                  <span className="truncate text-[var(--gs-text-secondary)]">
+                                    · {workerPhaseText}
+                                  </span>
+                                )}
+                                {toolCallsCount > 0 && (
+                                  <span className="rounded bg-[var(--gs-surface)] border border-[var(--gs-hairline)] px-1 py-0 font-mono text-[9.5px] gs-text-muted shrink-0">
+                                    {toolCallsCount}步
+                                  </span>
+                                )}
+                              </span>
+                              <span
+                                data-testid={`kanban-open-worker-chat-${job.id}`}
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text)] shrink-0"
+                              >
+                                <StudioIcon name="message" size="xs" />
+                                <span>实时对话</span>
+                              </span>
+                            </button>
+                          )}
+
+                          {/* 阻塞/过期合并提示条（不拥挤、一眼扫清） */}
+                          {(job.blockedReason || staleness?.isStale) && (
+                            <div className="gs-callout gs-callout-warning flex items-start gap-1.5 rounded-lg px-2 py-1.5 text-[10.5px] leading-snug gs-status-text-warning">
+                              {staleness?.isStale && (
+                                <span
+                                  data-testid={`kanban-stale-badge-${job.id}`}
+                                  title={staleness.reason ?? "任务已过期"}
+                                  className="shrink-0 rounded bg-[var(--gs-surface)] border border-[var(--gs-warning-border)] px-1 py-0 text-[9.5px] font-semibold leading-[1.45]"
+                                >
+                                  已过期
+                                </span>
+                              )}
+                              <span className="min-w-0 line-clamp-2">
+                                {job.blockedReason ?? staleness?.reason}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* 报错或简明摘要 */}
+                          {(job.lastError || job.resultSummary) && (
+                            <p
+                              className={`min-w-0 text-[11px] leading-relaxed line-clamp-2 break-words [overflow-wrap:anywhere] ${
+                                job.lastError
+                                  ? "gs-status-text-danger"
+                                  : "gs-text-muted"
+                              }`}
+                            >
+                              {job.lastError ?? job.resultSummary}
+                            </p>
+                          )}
+
+                          {depNames.length > 0 && (
+                            <div className="truncate rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1 text-[10px] gs-text-muted">
+                              前置: {depNames.join(" / ")}
+                            </div>
+                          )}
+
+                          {/* 产物链接芯片 */}
+                          {job.deliverables && job.deliverables.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {job.deliverables.slice(0, 2).map((doc) => (
+                                <button
+                                  key={doc.path}
+                                  type="button"
+                                  data-testid="kanban-deliverable-chip"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (doc.kind === "image" && doc.rawUrl) {
+                                      const jobImages: MediaLightboxItem[] = (
+                                        job.deliverables ?? []
+                                      )
+                                        .filter((d) => d.kind === "image" && Boolean(d.rawUrl))
+                                        .map((d) => ({
+                                          id: `kanban-img:${job.id}:${d.path}`,
+                                          src: resolveMediaUrl(d.rawUrl!),
+                                          alt: d.title || d.name,
+                                          title: d.name,
+                                          sourcePath: d.path,
+                                          sourceLabel: job.taskTitle,
+                                          wikiPath: d.path,
+                                        }));
+                                      const idx = jobImages.findIndex(
+                                        (x) => x.sourcePath === doc.path,
+                                      );
+                                      if (jobImages.length > 0) {
+                                        setDeliverableLightbox({
+                                          items: jobImages,
+                                          index: idx >= 0 ? idx : 0,
+                                        });
+                                        return;
+                                      }
+                                    }
+                                    if (onOpenKnowledgePath) {
+                                      onOpenKnowledgePath(doc.path);
+                                    } else {
+                                      onSelectJob(job.id);
+                                    }
+                                  }}
+                                  title={doc.path}
+                                  className="gs-surface-subtle inline-flex max-w-[150px] items-center gap-1 rounded-md border border-[var(--gs-border)] px-1.5 py-0.5 text-[10px] hover:border-[var(--gs-border-strong)] transition"
+                                >
+                                  {doc.kind === "image" ? (
+                                    <StudioIcon name="image" size="xs" tone="muted" />
+                                  ) : (
+                                    <StudioIcon name="file-text" size="xs" tone="muted" />
+                                  )}
+                                  <span className="truncate">{doc.name}</span>
+                                </button>
+                              ))}
+                              {job.deliverables.length > 2 && (
+                                <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] gs-text-muted">
+                                  +{job.deliverables.length - 2}
+                                </span>
+                              )}
+                            </div>
+                          )}
+
+                          {/* 底部精简元数据与快捷操作 */}
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--gs-board-hairline)] text-[10px] gs-text-muted tabular-nums min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+                              <span className="font-mono truncate">
+                                {job.effectiveModelLabel ??
+                                  job.modelId ??
+                                  job.agentId}
+                              </span>
+                              <span>·</span>
+                              <span className="shrink-0">
+                                {formatJobElapsed(job, nowMs)}
+                              </span>
+                              {job.gateStatus === "passed" && (
+                                <span className="gs-status-text-success shrink-0">
+                                  · 门禁✓
+                                </span>
+                              )}
+                              {job.gateStatus === "failed" && (
+                                <span className="gs-status-text-danger shrink-0">
+                                  · 门禁×
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {(job.status === "failed" ||
+                                job.status === "stopped") &&
+                                onRetryJob && (
+                                  <button
+                                    type="button"
+                                    data-testid={`kanban-retry-job-${job.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onRetryJob(job.id, "incremental");
+                                    }}
+                                    className="gs-btn-success inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[10px] font-medium transition"
+                                  >
+                                    <StudioIcon name="retry" size="xs" />
+                                    <span>重试</span>
+                                  </button>
+                                )}
+                              {isActive && onStopJob && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onStopJob(job.id);
+                                  }}
+                                  className="gs-btn-danger inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[10px] font-medium transition"
+                                >
+                                  <StudioIcon name="stop" size="xs" />
+                                  <span>停止</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {colDagTasks.map((task) => {
+                      const staleness = dagStalenessMap.get(task.id);
+                      return (
+                        <div
+                          key={task.id}
+                          role="button"
+                          tabIndex={0}
+                          data-testid={`kanban-dag-card-${task.id}`}
+                          onClick={() => onSelectDagTask?.(task.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              onSelectDagTask?.(task.id);
+                            }
+                          }}
+                          className={`gs-board-card group cursor-pointer rounded-[10px] border p-3 space-y-2 text-left ${
+                            staleness?.isStale ? "gs-board-card-stale" : ""
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--gs-text-secondary)]">
+                              DAG · {task.priority.toUpperCase()}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {staleness?.isStale && (
+                                <span
+                                  data-testid={`kanban-stale-badge-${task.id}`}
+                                  title={staleness.reason ?? "任务已过期"}
+                                  className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px]"
+                                >
+                                  已过期
+                                </span>
+                              )}
+                              <span className="text-[10px] gs-text-muted">
+                                {TASK_STATUS_LABELS[task.status]}
+                              </span>
+                              {onDeleteDagTask && (
+                                <button
+                                  type="button"
+                                  aria-label={`清理 DAG 任务 ${task.title}`}
+                                  data-testid={`kanban-delete-dag-${task.id}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openSingleDeleteModal({
+                                      kind: "dag",
+                                      id: task.id,
+                                      title: task.title,
+                                      statusLabel:
+                                        TASK_STATUS_LABELS[task.status],
+                                      isActiveRunning:
+                                        task.status === "in_progress",
+                                      staleReason: staleness?.reason ?? null,
+                                    });
+                                  }}
+                                  className="gs-icon-btn rounded-md p-1 opacity-65 group-hover:opacity-100 focus-visible:opacity-100 gs-text-muted hover:text-[var(--gs-danger)]"
+                                  title="清理 / 删除任务"
+                                >
+                                  <StudioIcon name="trash" size="xs" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="text-[12.5px] font-semibold leading-[1.4] text-[var(--gs-text)] line-clamp-2">
+                            {task.title}
+                          </div>
+
+                          {staleness?.isStale && staleness.reason && (
+                            <div className="gs-callout gs-callout-warning rounded-lg px-2 py-1 text-[10.5px] gs-status-text-warning">
+                              {staleness.reason}
+                            </div>
+                          )}
+
+                          <div className="space-y-1">
+                            <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--gs-surface-subtle)]">
+                              <div
+                                className="h-full rounded-full bg-[var(--gs-accent)]"
+                                style={{ width: `${task.progressPct}%` }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between text-[10px] gs-text-muted tabular-nums">
+                              <span>
+                                {formatRelativeTimeZh(
+                                  task.updatedAt || task.createdAt,
+                                  nowMs,
+                                )}
+                              </span>
+                              <span>{task.progressPct}%</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+          </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* 单条删除/归档二次确认弹窗 */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="确认清理任务"
+          data-testid="kanban-delete-modal"
+          className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
+          onClick={closeSingleDeleteModal}
+        >
+          <div
+            className="gs-surface-elevated w-full max-w-md rounded-2xl border p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-[var(--gs-text)]">
+                  确认清理该任务？
+                </h3>
+                <p className="text-xs gs-text-muted">
+                  「{deleteTarget.title}」（{deleteTarget.statusLabel}）
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={deleteSubmitting}
+                onClick={closeSingleDeleteModal}
+                aria-label="关闭确认弹窗"
+                title="关闭"
+                className="gs-icon-btn rounded-lg p-1 gs-text-muted"
+              >
+                <StudioIcon name="close" size="md" />
+              </button>
+            </div>
+
+            {deleteTarget.isActiveRunning && (
+              <div className="gs-callout gs-callout-warning rounded-xl px-3 py-2 text-xs gs-status-text-warning">
+                该任务目前处于运行状态，清理前将先自动安全停止运行中的 Worker。
+              </div>
+            )}
+
+            {deleteTarget.staleReason && (
+              <div className="gs-callout gs-callout-neutral rounded-xl px-3 py-2 text-xs gs-text-secondary">
+                系统识别原因：{deleteTarget.staleReason}
+              </div>
+            )}
+
+            <div className="space-y-2 text-xs">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
+                <input
+                  type="radio"
+                  name="delete-mode"
+                  checked={deleteMode === "archive"}
+                  onChange={() => {
+                    setDeleteMode("archive");
+                    setDeleteModalError(null);
+                  }}
+                  className="mt-0.5"
+                />
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-[var(--gs-text)]">
+                    移出看板并归档（推荐，可撤销恢复）
+                  </div>
+                  <div className="text-[11px] gs-text-muted">
+                    立即从活跃看板与项目阻塞状态中移除，保留历史轨迹并可随时在「已归档」中恢复。
+                  </div>
+                </div>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--gs-border)] p-3">
+                <input
+                  type="radio"
+                  name="delete-mode"
+                  checked={deleteMode === "permanent"}
+                  onChange={() => {
+                    setDeleteMode("permanent");
+                    setDeleteModalError(null);
+                  }}
+                  className="mt-0.5"
+                />
+                <div className="space-y-0.5">
+                  <div className="font-semibold gs-status-text-danger">
+                    彻底永久删除（不可恢复）
+                  </div>
+                  <div className="text-[11px] gs-text-muted">
+                    直接从数据库永久移除此条目，操作后无法撤销。
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            {deleteModalError && (
+              <div
+                role="alert"
+                data-testid="kanban-delete-modal-error"
+                className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs gs-status-text-danger"
+              >
+                {deleteModalError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deleteSubmitting}
+                onClick={closeSingleDeleteModal}
+                className="gs-btn-ghost rounded-xl border px-3.5 py-1.5 text-xs font-medium"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-testid="kanban-delete-confirm-button"
+                disabled={deleteSubmitting}
+                onClick={() => void handleConfirmSingleDelete()}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                  deleteMode === "permanent" ? "gs-btn-danger" : "gs-btn-primary"
+                }`}
+              >
+                {deleteSubmitting && (
+                  <StudioIcon name="loader" size="sm" spin />
+                )}
+                <span>
+                  {deleteModalError
+                    ? deleteMode === "permanent"
+                      ? "重试彻底删除"
+                      : "重试移出看板"
+                    : deleteMode === "permanent"
+                      ? "确认彻底删除"
+                      : "确认移出看板"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 批量清理过期/受阻任务弹窗 */}
+      {batchModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="批量清理过期与受阻任务"
+          data-testid="kanban-batch-cleanup-modal"
+          className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
+          onClick={() => !batchSubmitting && setBatchModalOpen(false)}
+        >
+          <div
+            className="gs-surface-elevated w-full max-w-lg max-h-[85vh] flex flex-col rounded-2xl border p-5 space-y-3.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-[var(--gs-text)]">
+                  批量清理过期与受阻任务
+                </h3>
+                <p className="text-[11.5px] gs-text-muted">
+                  正在执行中与已完成任务受保护，不会出现在批量清理范围中。
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={batchSubmitting}
+                onClick={() => setBatchModalOpen(false)}
+                className="gs-icon-btn rounded-lg p-1 gs-text-muted"
+              >
+                <StudioIcon name="close" size="md" />
+              </button>
+            </div>
+
+            {/* 预设范围快捷切换 */}
+            <div className="flex flex-wrap gap-1.5">
+              {CLEANUP_PRESETS.map((preset) => (
+                <button
+                  key={preset.key}
+                  type="button"
+                  data-testid={`kanban-cleanup-preset-${preset.key}`}
+                  onClick={() => handleSelectBatchPreset(preset.key)}
+                  title={preset.desc}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                    batchPreset === preset.key
+                      ? "bg-[var(--gs-accent)] text-[var(--gs-accent-fg)] border-[var(--gs-accent)]"
+                      : "gs-btn-ghost"
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
+            {/* 候选勾选清单 */}
+            <div className="flex-1 min-h-0 overflow-y-auto gs-scroll-pane rounded-xl border border-[var(--gs-border)] divide-y divide-[var(--gs-board-hairline)]">
+              {allCleanableItems.length === 0 ? (
+                <div className="p-6 text-center text-xs gs-text-muted">
+                  当前没有需要清理的过期或受阻任务。
+                </div>
+              ) : (
+                allCleanableItems.map((item) => {
+                  const checked = batchSelectedKeys.has(item.key);
+                  return (
+                    <label
+                      key={item.key}
+                      className="flex cursor-pointer items-start gap-2.5 px-3 py-2.5 text-xs hover:bg-[var(--gs-surface-hover)] transition"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          setBatchSelectedKeys((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(item.key)) next.delete(item.key);
+                            else next.add(item.key);
+                            return next;
+                          });
+                        }}
+                        className="gs-checkbox mt-0.5"
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="min-w-0 flex-1 truncate font-medium text-[var(--gs-text)]">
+                            {item.title}
+                          </span>
+                          <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                            {item.statusLabel}
+                          </span>
+                          {item.isStale && (
+                            <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[10px]">
+                              已过期
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10.5px] gs-text-muted truncate">
+                          {item.reason}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            {batchModalError && (
+              <div
+                role="alert"
+                data-testid="kanban-batch-modal-error"
+                className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs gs-status-text-danger"
+              >
+                {batchModalError}
+              </div>
+            )}
+
+            {/* 模式选择 + 提交栏 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] gs-text-secondary">
+                <input
+                  type="checkbox"
+                  checked={batchMode === "permanent"}
+                  onChange={(e) => {
+                    setBatchMode(e.target.checked ? "permanent" : "archive");
+                    setBatchModalError(null);
+                  }}
+                  className="gs-checkbox"
+                />
+                <span>彻底删除（跳过归档回收站，不可撤销）</span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={batchSubmitting}
+                  onClick={() => {
+                    setBatchModalOpen(false);
+                    setBatchModalError(null);
+                  }}
+                  className="gs-btn-ghost rounded-xl border px-3 py-1.5 text-xs font-medium"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  data-testid="kanban-batch-cleanup-confirm"
+                  disabled={batchSelectedKeys.size === 0 || batchSubmitting}
+                  onClick={() => void handleConfirmBatchCleanup()}
+                  className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-45"
+                >
+                  {batchSubmitting ? (
+                    <StudioIcon name="loader" size="sm" spin />
+                  ) : (
+                    <StudioIcon name="check" size="sm" />
+                  )}
+                  <span>
+                    {batchMode === "permanent"
+                      ? `彻底删除 (${batchSelectedKeys.size})`
+                      : `移出看板 (${batchSelectedKeys.size})`}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 软删除后即时撤销 Toast */}
+      {undoBanner && (
+        <div
+          role="status"
+          data-testid="kanban-undo-toast"
+          className="gs-board-undo-toast fixed bottom-5 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-xs"
+        >
+          <span>{undoBanner.label}</span>
+          <button
+            type="button"
+            data-testid="kanban-undo-button"
+            disabled={undoBusy}
+            onClick={() => void handleUndoCleanup()}
+            className="inline-flex items-center gap-1 rounded-lg border border-current/25 px-2.5 py-1 text-[11px] font-semibold hover:opacity-85 disabled:opacity-50"
+          >
+            <StudioIcon name="undo" size="xs" />
+            <span>{undoBusy ? "恢复中…" : "撤销恢复"}</span>
+          </button>
+          <button
+            type="button"
+            aria-label="关闭提示"
+            onClick={() => setUndoBanner(null)}
+            className="opacity-70 hover:opacity-100"
+          >
+            <StudioIcon name="close" size="sm" />
+          </button>
+        </div>
+      )}
+      <MediaLightbox
+        open={Boolean(deliverableLightbox)}
+        items={deliverableLightbox?.items ?? []}
+        index={deliverableLightbox?.index ?? 0}
+        onIndexChange={(next) =>
+          setDeliverableLightbox((prev) =>
+            prev ? { ...prev, index: next } : null,
+          )
+        }
+        onClose={() => setDeliverableLightbox(null)}
+        extraActions={
+          onOpenKnowledgePath
+            ? (item) =>
+                item.wikiPath ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetPath = item.wikiPath!;
+                      setDeliverableLightbox(null);
+                      onOpenKnowledgePath(targetPath);
+                    }}
+                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium"
+                  >
+                    <StudioIcon name="external-link" size="xs" />
+                    <span>打开位置</span>
+                  </button>
+                ) : null
+            : undefined
+        }
+      />
+    </div>
+  );
+}

@@ -1,0 +1,929 @@
+import {
+  buildRelayNodeEndpointUrl,
+  validateRelayUrl,
+} from "@gamestudio/protocol";
+
+const SERVER_URL_STORAGE_KEY = "gamestudio_server_url";
+const APP_TOKEN_STORAGE_KEY = "gamestudio_app_token";
+const RELAY_TOKEN_STORAGE_KEY = "gamestudio_relay_token";
+const RELAY_META_STORAGE_KEY = "gamestudio_relay_meta";
+const DEFAULT_TAURI_SERVER_URL = "http://127.0.0.1:3900";
+
+export interface RelayConnectionMeta {
+  relayUrl: string;
+  nodeId: string;
+  nodeName?: string;
+  allowInsecureLan: boolean;
+}
+
+interface TauriInvokeGlobal {
+  core?: {
+    invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+  };
+}
+
+interface TauriInternalsGlobal {
+  invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+}
+
+interface CapacitorPluginHandle {
+  remove?: () => Promise<void> | void;
+}
+
+interface CapacitorGlobal {
+  isNativePlatform?: () => boolean;
+  getPlatform?: () => string;
+  Plugins?: {
+    LocalNotifications?: {
+      checkPermissions?: () => Promise<{ display?: string }>;
+      requestPermissions?: () => Promise<{ display?: string }>;
+      schedule?: (opts: {
+        notifications: Array<{
+          id: number;
+          title: string;
+          body: string;
+          extra?: Record<string, unknown>;
+        }>;
+      }) => Promise<unknown>;
+    };
+    StatusBar?: {
+      setOverlaysWebView?: (options: { overlay: boolean }) => Promise<void>;
+      setStyle?: (options: {
+        style: "DARK" | "LIGHT" | "DEFAULT";
+      }) => Promise<void>;
+      setBackgroundColor?: (options: { color: string }) => Promise<void>;
+    };
+    Keyboard?: {
+      setStyle?: (options: {
+        style: "DARK" | "LIGHT" | "DEFAULT";
+      }) => Promise<void>;
+      addListener?: (
+        eventName:
+          | "keyboardWillShow"
+          | "keyboardDidShow"
+          | "keyboardWillHide"
+          | "keyboardDidHide",
+        listenerFunc: (info?: { keyboardHeight?: number }) => void,
+      ) => Promise<CapacitorPluginHandle> | CapacitorPluginHandle;
+    };
+    Haptics?: {
+      selectionChanged?: () => Promise<void>;
+      impact?: (options: { style: "HEAVY" | "MEDIUM" | "LIGHT" }) => Promise<void>;
+      notification?: (options: {
+        type: "SUCCESS" | "WARNING" | "ERROR";
+      }) => Promise<void>;
+    };
+    App?: {
+      addListener?: (
+        eventName: "backButton" | "appStateChange" | "resume" | "pause",
+        listenerFunc: (info?: { isActive?: boolean }) => void,
+      ) => Promise<CapacitorPluginHandle> | CapacitorPluginHandle;
+    };
+    LanDiscovery?: {
+      scan?: (options?: {
+        udpPort?: number;
+        timeoutMs?: number;
+      }) => Promise<unknown>;
+      getDeviceInfo?: () => Promise<unknown>;
+    };
+  };
+}
+
+function getCapacitorGlobal(): CapacitorGlobal | undefined {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+  return (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+}
+
+export function isTauriRuntime(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  const win = window as unknown as Record<string, unknown>;
+  return Boolean(win.__TAURI_INTERNALS__ || win.__TAURI__);
+}
+
+export function isCapacitorRuntime(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  if (!cap) {
+    return false;
+  }
+  return Boolean(cap.isNativePlatform?.());
+}
+
+export function isNativeAppRuntime(): boolean {
+  return isTauriRuntime() || isCapacitorRuntime();
+}
+
+export function getAppPlatformLabel(): "desktop" | "mobile" | "web" {
+  if (isTauriRuntime()) {
+    return "desktop";
+  }
+  if (isCapacitorRuntime()) {
+    return "mobile";
+  }
+  return "web";
+}
+
+export function normalizeServerUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) {
+    return "";
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    return `http://${trimmed}`;
+  }
+  return trimmed;
+}
+
+export function getServerBaseUrl(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  try {
+    const saved = window.localStorage.getItem(SERVER_URL_STORAGE_KEY)?.trim() ?? "";
+    if (saved) {
+      return normalizeServerUrl(saved);
+    }
+  } catch {
+    // 忽略存储读取失败
+  }
+  return isTauriRuntime() ? DEFAULT_TAURI_SERVER_URL : "";
+}
+
+export function setServerBaseUrl(rawUrl: string): string {
+  const normalized = normalizeServerUrl(rawUrl);
+  if (typeof window !== "undefined") {
+    try {
+      if (normalized) {
+        window.localStorage.setItem(SERVER_URL_STORAGE_KEY, normalized);
+      } else {
+        window.localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+      }
+    } catch {
+      // 忽略存储写入失败
+    }
+  }
+  return normalized;
+}
+
+export function getAppSessionToken(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  try {
+    return window.localStorage.getItem(APP_TOKEN_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAppSessionToken(token: string | null): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    if (token && token.trim()) {
+      window.localStorage.setItem(APP_TOKEN_STORAGE_KEY, token.trim());
+    } else {
+      window.localStorage.removeItem(APP_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // 忽略存储写入失败
+  }
+}
+
+export function getRelayAccessToken(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  try {
+    return window.localStorage.getItem(RELAY_TOKEN_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setRelayAccessToken(token: string | null): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    if (token && token.trim()) {
+      window.localStorage.setItem(RELAY_TOKEN_STORAGE_KEY, token.trim());
+    } else {
+      window.localStorage.removeItem(RELAY_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // 忽略存储写入失败
+  }
+}
+
+export function getRelayConnectionMeta(): RelayConnectionMeta | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(RELAY_META_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<RelayConnectionMeta>;
+    if (!parsed.relayUrl || !parsed.nodeId) {
+      return null;
+    }
+    return {
+      relayUrl: parsed.relayUrl,
+      nodeId: parsed.nodeId,
+      ...(parsed.nodeName ? { nodeName: parsed.nodeName } : {}),
+      allowInsecureLan: Boolean(parsed.allowInsecureLan),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function setRelayConnectionConfig(params: {
+  relayUrl: string;
+  nodeId: string;
+  relayToken: string;
+  nodeName?: string;
+  allowInsecureLan?: boolean;
+}): { endpointUrl: string; normalizedRelayUrl: string } {
+  const urlCheck = validateRelayUrl(params.relayUrl, {
+    allowInsecureLan: Boolean(params.allowInsecureLan),
+  });
+  if (!urlCheck.ok) {
+    throw new Error(urlCheck.message);
+  }
+  const nodeId = params.nodeId.trim();
+  const relayToken = params.relayToken.trim();
+  if (!nodeId || !relayToken) {
+    throw new Error("请填写完整的桌面节点 ID 与中转访问密钥");
+  }
+
+  const endpointUrl = buildRelayNodeEndpointUrl(urlCheck.normalizedUrl, nodeId);
+  setServerBaseUrl(endpointUrl);
+  setRelayAccessToken(relayToken);
+  if (typeof window !== "undefined") {
+    try {
+      const meta: RelayConnectionMeta = {
+        relayUrl: urlCheck.normalizedUrl,
+        nodeId,
+        ...(params.nodeName?.trim() ? { nodeName: params.nodeName.trim() } : {}),
+        allowInsecureLan: Boolean(params.allowInsecureLan),
+      };
+      window.localStorage.setItem(RELAY_META_STORAGE_KEY, JSON.stringify(meta));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return { endpointUrl, normalizedRelayUrl: urlCheck.normalizedUrl };
+}
+
+export function clearRelayConnectionConfig(): void {
+  setRelayAccessToken(null);
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(RELAY_META_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+export function usesAppBearerAuth(): boolean {
+  return (
+    isNativeAppRuntime() ||
+    Boolean(getServerBaseUrl()) ||
+    Boolean(getRelayAccessToken())
+  );
+}
+
+export function resolveApiUrl(apiPath: string): string {
+  if (/^https?:\/\//i.test(apiPath)) {
+    return apiPath;
+  }
+  const base = getServerBaseUrl();
+  if (!base) {
+    return apiPath;
+  }
+  const suffix = apiPath.startsWith("/") ? apiPath : `/${apiPath}`;
+  return `${base}${suffix}`;
+}
+
+export function resolveMediaUrl(apiPath: string): string {
+  let full = resolveApiUrl(apiPath);
+  const token = getAppSessionToken();
+  if (token && usesAppBearerAuth()) {
+    const sep = full.includes("?") ? "&" : "?";
+    full = `${full}${sep}sessionToken=${encodeURIComponent(token)}`;
+  }
+  const relayToken = getRelayAccessToken();
+  if (relayToken) {
+    const sep = full.includes("?") ? "&" : "?";
+    full = `${full}${sep}relayToken=${encodeURIComponent(relayToken)}`;
+  }
+  return full;
+}
+
+export function resolveSandboxUrl(apiPath: string): string {
+  const full = resolveApiUrl(apiPath);
+  const relayToken = getRelayAccessToken();
+  if (!relayToken) {
+    return full;
+  }
+  const sep = full.includes("?") ? "&" : "?";
+  return `${full}${sep}relayToken=${encodeURIComponent(relayToken)}`;
+}
+
+export function resolveWsUrl(): string {
+  if (typeof window === "undefined") {
+    return "ws://127.0.0.1:3900/ws/client";
+  }
+  const base = getServerBaseUrl();
+  let wsBase: string;
+  if (base) {
+    const parsed = new URL(base);
+    const wsProto = parsed.protocol === "https:" ? "wss:" : "ws:";
+    const basePath = parsed.pathname.replace(/\/+$/, "");
+    wsBase = `${wsProto}//${parsed.host}${basePath}/ws/client`;
+  } else {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    wsBase = `${protocol}//${window.location.host}/ws/client`;
+  }
+  const params: string[] = [];
+  const token = getAppSessionToken();
+  if (token && usesAppBearerAuth()) {
+    params.push(`token=${encodeURIComponent(token)}`);
+  }
+  const relayToken = getRelayAccessToken();
+  if (relayToken) {
+    params.push(`relayToken=${encodeURIComponent(relayToken)}`);
+  }
+  return params.length > 0 ? `${wsBase}?${params.join("&")}` : wsBase;
+}
+
+async function invokeTauriCommand<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T | null> {
+  if (typeof window === "undefined" || !isTauriRuntime()) {
+    return null;
+  }
+  const win = window as unknown as {
+    __TAURI__?: TauriInvokeGlobal;
+    __TAURI_INTERNALS__?: TauriInternalsGlobal;
+  };
+  const invoker = win.__TAURI__?.core?.invoke ?? win.__TAURI_INTERNALS__?.invoke;
+  if (!invoker) {
+    return null;
+  }
+  try {
+    return await invoker<T>(cmd, args);
+  } catch {
+    return null;
+  }
+}
+
+export async function bootstrapDesktopRuntime(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return;
+  }
+  const info = await invokeTauriCommand<{ serverUrl?: string }>(
+    "get_desktop_runtime_info",
+  );
+  if (typeof window !== "undefined") {
+    try {
+      const existing = window.localStorage.getItem(SERVER_URL_STORAGE_KEY);
+      if (!existing && info?.serverUrl) {
+        setServerBaseUrl(info.serverUrl);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
+export function isLocalLoopbackServerUrl(rawUrl?: string): boolean {
+  const raw = (rawUrl !== undefined ? rawUrl : getServerBaseUrl()).trim();
+  if (!raw) {
+    return isTauriRuntime();
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host !== "127.0.0.1" &&
+    host !== "localhost" &&
+    host !== "::1" &&
+    host !== "[::1]"
+  ) {
+    return false;
+  }
+  const effectivePort =
+    parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+  return effectivePort === "3900";
+}
+
+export async function ensureDesktopLocalServer(): Promise<{
+  localServerAvailable: boolean;
+  serverUrl?: string;
+} | null> {
+  if (
+    !isTauriRuntime() ||
+    Boolean(getRelayAccessToken()) ||
+    !isLocalLoopbackServerUrl()
+  ) {
+    return null;
+  }
+  const res = await invokeTauriCommand<{
+    localServerAvailable?: boolean;
+    serverUrl?: string;
+  }>("ensure_local_server");
+  if (!res) {
+    return null;
+  }
+  return {
+    localServerAvailable: Boolean(res.localServerAvailable),
+    ...(typeof res.serverUrl === "string" ? { serverUrl: res.serverUrl } : {}),
+  };
+}
+
+export function subscribeDesktopServerRecovered(
+  onRecovered: () => void,
+): () => void {
+  if (typeof window === "undefined" || !isTauriRuntime()) {
+    return () => {};
+  }
+  const win = window as unknown as {
+    __TAURI__?: {
+      event?: {
+        listen?: (
+          event: string,
+          handler: () => void,
+        ) => Promise<() => void> | (() => void);
+      };
+    };
+  };
+  const listenFn = win.__TAURI__?.event?.listen;
+  if (typeof listenFn !== "function") {
+    return () => {};
+  }
+  let cancelled = false;
+  let unlisten: (() => void) | null = null;
+  try {
+    const maybePromise = listenFn("local-server-recovered", () => {
+      if (!cancelled) {
+        onRecovered();
+      }
+    });
+    if (typeof maybePromise === "function") {
+      unlisten = maybePromise;
+    } else if (maybePromise && typeof maybePromise.then === "function") {
+      void maybePromise
+        .then((fn) => {
+          if (cancelled) {
+            try {
+              fn();
+            } catch {}
+          } else {
+            unlisten = fn;
+          }
+        })
+        .catch(() => undefined);
+    }
+  } catch {
+    return () => {};
+  }
+  return () => {
+    cancelled = true;
+    if (unlisten) {
+      try {
+        unlisten();
+      } catch {}
+    }
+  };
+}
+
+export async function syncNativeBadge(count: number): Promise<void> {
+  if (isTauriRuntime()) {
+    await invokeTauriCommand("set_tray_badge", { count });
+  }
+}
+
+export function syncDocumentThemeMeta(
+  theme: "light" | "dark",
+  bgHex: string,
+): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const ensureMeta = (name: string): HTMLMetaElement | null => {
+    let el = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+    if (!el && document.head) {
+      el = document.createElement("meta");
+      el.setAttribute("name", name);
+      document.head.appendChild(el);
+    }
+    return el;
+  };
+  ensureMeta("theme-color")?.setAttribute("content", bgHex);
+  ensureMeta("apple-mobile-web-app-status-bar-style")?.setAttribute(
+    "content",
+    theme === "dark" ? "black-translucent" : "default",
+  );
+  document.documentElement.dataset.platform = getAppPlatformLabel();
+}
+
+export async function syncWindowAppearance(
+  theme: "light" | "dark",
+  bgHex?: string,
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invokeTauriCommand(
+      "set_window_appearance",
+      bgHex ? { theme, bgHex } : { theme },
+    );
+  }
+  if (isCapacitorRuntime()) {
+    const plugins = getCapacitorGlobal()?.Plugins;
+    const barStyle = theme === "dark" ? "DARK" : "LIGHT";
+    try {
+      await plugins?.StatusBar?.setOverlaysWebView?.({ overlay: false });
+      await plugins?.StatusBar?.setStyle?.({ style: barStyle });
+      if (bgHex) {
+        await plugins?.StatusBar?.setBackgroundColor?.({ color: bgHex });
+      }
+      await plugins?.Keyboard?.setStyle?.({ style: barStyle });
+    } catch {
+      // 忽略移动端原生状态栏/键盘插件不可用错误
+    }
+  }
+}
+
+export type HapticFeedbackKind =
+  | "selection"
+  | "light"
+  | "medium"
+  | "success"
+  | "warning";
+
+export async function triggerHapticFeedback(
+  kind: HapticFeedbackKind = "light",
+): Promise<void> {
+  if (!isCapacitorRuntime()) {
+    return;
+  }
+  const haptics = getCapacitorGlobal()?.Plugins?.Haptics;
+  if (!haptics) {
+    return;
+  }
+  try {
+    switch (kind) {
+      case "selection":
+        await haptics.selectionChanged?.();
+        break;
+      case "light":
+        await haptics.impact?.({ style: "LIGHT" });
+        break;
+      case "medium":
+        await haptics.impact?.({ style: "MEDIUM" });
+        break;
+      case "success":
+        await haptics.notification?.({ type: "SUCCESS" });
+        break;
+      case "warning":
+        await haptics.notification?.({ type: "WARNING" });
+        break;
+    }
+  } catch {
+    // 忽略设备不支持触感反馈的异常
+  }
+}
+
+export function subscribeMobileKeyboard(
+  onChange: (state: { open: boolean; height: number }) => void,
+): () => void {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return () => {};
+  }
+  let disposed = false;
+  let lastOpen = false;
+  let lastHeight = 0;
+
+  document.documentElement.dataset.keyboardOpen = "false";
+  document.documentElement.style.setProperty("--gs-keyboard-height", "0px");
+
+  const apply = (open: boolean, height: number) => {
+    if (disposed) {
+      return;
+    }
+    const normalizedHeight = open ? Math.max(0, Math.round(height)) : 0;
+    document.documentElement.dataset.keyboardOpen = open ? "true" : "false";
+    document.documentElement.style.setProperty(
+      "--gs-keyboard-height",
+      `${normalizedHeight}px`,
+    );
+    if (lastOpen !== open || lastHeight !== normalizedHeight) {
+      lastOpen = open;
+      lastHeight = normalizedHeight;
+      onChange({ open, height: normalizedHeight });
+    }
+  };
+
+  if (isCapacitorRuntime()) {
+    const keyboard = getCapacitorGlobal()?.Plugins?.Keyboard;
+    if (keyboard?.addListener) {
+      const handles: CapacitorPluginHandle[] = [];
+      const register = (
+        eventName:
+          | "keyboardWillShow"
+          | "keyboardDidShow"
+          | "keyboardWillHide"
+          | "keyboardDidHide",
+        cb: (info?: { keyboardHeight?: number }) => void,
+      ) => {
+        try {
+          void Promise.resolve(keyboard.addListener!(eventName, cb))
+            .then((handle) => {
+              if (disposed) {
+                void handle?.remove?.();
+              } else if (handle) {
+                handles.push(handle);
+              }
+            })
+            .catch(() => undefined);
+        } catch {
+          // ignore listener errors
+        }
+      };
+
+      register("keyboardWillShow", (info) =>
+        apply(true, info?.keyboardHeight ?? 0),
+      );
+      register("keyboardDidShow", (info) =>
+        apply(true, info?.keyboardHeight ?? 0),
+      );
+      register("keyboardWillHide", () => apply(false, 0));
+      register("keyboardDidHide", () => apply(false, 0));
+
+      return () => {
+        disposed = true;
+        for (const handle of handles) {
+          try {
+            void handle.remove?.();
+          } catch {
+            // ignore cleanup errors
+          }
+        }
+        document.documentElement.dataset.keyboardOpen = "false";
+        document.documentElement.style.setProperty("--gs-keyboard-height", "0px");
+      };
+    }
+  }
+
+  const vv = window.visualViewport;
+  const handleViewportResize = () => {
+    if (!vv || window.innerWidth >= 1024) {
+      apply(false, 0);
+      return;
+    }
+    const kbHeight = window.innerHeight - vv.height - vv.offsetTop;
+    if (kbHeight > 120) {
+      apply(true, kbHeight);
+    } else {
+      apply(false, 0);
+    }
+  };
+
+  if (vv) {
+    vv.addEventListener("resize", handleViewportResize);
+  }
+  window.addEventListener("resize", handleViewportResize);
+
+  return () => {
+    disposed = true;
+    if (vv) {
+      vv.removeEventListener("resize", handleViewportResize);
+    }
+    window.removeEventListener("resize", handleViewportResize);
+    document.documentElement.dataset.keyboardOpen = "false";
+    document.documentElement.style.setProperty("--gs-keyboard-height", "0px");
+  };
+}
+
+export function subscribeCapacitorBackButton(handler: () => void): () => void {
+  if (!isCapacitorRuntime()) {
+    return () => {};
+  }
+  const appPlugin = getCapacitorGlobal()?.Plugins?.App;
+  if (!appPlugin?.addListener) {
+    return () => {};
+  }
+  let disposed = false;
+  let handle: CapacitorPluginHandle | null = null;
+  try {
+    void Promise.resolve(appPlugin.addListener("backButton", handler))
+      .then((res) => {
+        if (disposed) {
+          void res?.remove?.();
+        } else {
+          handle = res ?? null;
+        }
+      })
+      .catch(() => undefined);
+  } catch {
+    // ignore listener error
+  }
+  return () => {
+    disposed = true;
+    try {
+      void handle?.remove?.();
+    } catch {
+      // ignore cleanup error
+    }
+  };
+}
+
+export type AppLifecycleResumeSource =
+  | "capacitor_app_state"
+  | "capacitor_resume"
+  | "visibilitychange"
+  | "pageshow"
+  | "online";
+
+export interface AppLifecycleHandlers {
+  onForeground: (meta: {
+    backgroundDurationMs: number;
+    source: AppLifecycleResumeSource;
+  }) => void;
+  onBackground?: () => void;
+}
+
+/**
+ * 统一订阅移动端 Capacitor App 前后台切换（appStateChange / resume / pause）
+ * 与 WebView/浏览器生命周期事件（visibilitychange / pageshow / online），
+ * 并对同一次切回前台的突发重复事件做去重防抖。
+ */
+export function subscribeAppLifecycle(
+  handlers: AppLifecycleHandlers,
+): () => void {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return () => {};
+  }
+  let disposed = false;
+  let lastBackgroundAt: number | null = null;
+  let lastForegroundFiredAt = 0;
+  const handles: CapacitorPluginHandle[] = [];
+
+  const markBackground = () => {
+    if (disposed) {
+      return;
+    }
+    if (lastBackgroundAt === null) {
+      lastBackgroundAt = Date.now();
+    }
+    handlers.onBackground?.();
+  };
+
+  const triggerForeground = (source: AppLifecycleResumeSource) => {
+    if (disposed) {
+      return;
+    }
+    const now = Date.now();
+    const minIntervalMs = source === "online" ? 150 : 350;
+    if (now - lastForegroundFiredAt < minIntervalMs) {
+      return;
+    }
+    lastForegroundFiredAt = now;
+    const backgroundDurationMs =
+      lastBackgroundAt !== null ? Math.max(0, now - lastBackgroundAt) : 0;
+    lastBackgroundAt = null;
+    handlers.onForeground({ backgroundDurationMs, source });
+  };
+
+  if (isCapacitorRuntime()) {
+    const appPlugin = getCapacitorGlobal()?.Plugins?.App;
+    if (appPlugin?.addListener) {
+      const register = (
+        eventName: "appStateChange" | "resume" | "pause",
+        cb: (info?: { isActive?: boolean }) => void,
+      ) => {
+        try {
+          void Promise.resolve(appPlugin.addListener!(eventName, cb))
+            .then((handle) => {
+              if (disposed) {
+                void handle?.remove?.();
+              } else if (handle) {
+                handles.push(handle);
+              }
+            })
+            .catch(() => undefined);
+        } catch {
+          // ignore listener errors
+        }
+      };
+
+      register("appStateChange", (state) => {
+        if (state?.isActive === false) {
+          markBackground();
+        } else if (state?.isActive === true) {
+          triggerForeground("capacitor_app_state");
+        }
+      });
+      register("resume", () => triggerForeground("capacitor_resume"));
+      register("pause", () => markBackground());
+    }
+  }
+
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
+      markBackground();
+    } else if (document.visibilityState === "visible") {
+      triggerForeground("visibilitychange");
+    }
+  };
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted || document.visibilityState === "visible") {
+      triggerForeground("pageshow");
+    }
+  };
+  const onOnline = () => {
+    triggerForeground("online");
+  };
+
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pageshow", onPageShow);
+  window.addEventListener("online", onOnline);
+
+  return () => {
+    disposed = true;
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    window.removeEventListener("pageshow", onPageShow);
+    window.removeEventListener("online", onOnline);
+    for (const handle of handles) {
+      try {
+        void handle.remove?.();
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+  };
+}
+
+let notificationSeq = 1;
+
+export async function sendNativeNotification(
+  title: string,
+  body: string,
+): Promise<void> {
+  if (isTauriRuntime()) {
+    await invokeTauriCommand("send_native_notification", { title, body });
+    return;
+  }
+  if (isCapacitorRuntime()) {
+    try {
+      const cap = (window as unknown as { Capacitor?: CapacitorGlobal })
+        .Capacitor;
+      const localNotif = cap?.Plugins?.LocalNotifications;
+      if (localNotif?.schedule) {
+        const perm = await localNotif.checkPermissions?.();
+        if (perm?.display !== "granted") {
+          await localNotif.requestPermissions?.();
+        }
+        await localNotif.schedule({
+          notifications: [
+            {
+              id: notificationSeq++,
+              title,
+              body,
+            },
+          ],
+        });
+      }
+    } catch {
+      // 忽略通知权限未授予错误
+    }
+    return;
+  }
+  if (
+    typeof window !== "undefined" &&
+    "Notification" in window &&
+    Notification.permission === "granted"
+  ) {
+    try {
+      new Notification(title, { body });
+    } catch {
+      // ignore browser notification failure
+    }
+  }
+}

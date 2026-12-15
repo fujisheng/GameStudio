@@ -1,0 +1,114 @@
+{
+  "slug": "gs-design-config-luban",
+  "name": "商业级强类型配表工程（Luban 双端导出）",
+  "category": "config",
+  "ownerRole": "designer",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot"
+  ],
+  "taskTypes": [
+    "design",
+    "coding"
+  ],
+  "license": "MIT",
+  "upstream": "focus-creative-games/luban (Luban.Agent)",
+  "description": "以 Luban 强类型配表为核心，校验主键唯一、外键与数值范围，并同步生成 Unity C# 与 Web TypeScript DTO 绑定代码。",
+  "tags": [
+    "builtin",
+    "v2",
+    "designer",
+    "config",
+    "luban",
+    "table",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "所有配置表是否通过主键唯一性与数值合法性校验？",
+    "是否同步导出 Unity C# 与 Web TypeScript 强类型 DTO？",
+    "改动核心数值后是否附带前后对比 Diff 与影响面说明？"
+  ],
+  "expectedOutputs": [
+    "ConfigDto.cs",
+    "config-dto.ts",
+    "config-audit.json"
+  ],
+  "cliSpec": {
+    "namespace": "config",
+    "actions": [
+      {
+        "id": "validate-config",
+        "label": "强类型配表校验与 C#/TS DTO 导出",
+        "description": "校验 JSON 配置表主键/数值完整性并生成 Unity C# 与 Web TS DTO",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-design-config-luban:validate-config --json",
+        "params": [
+          {
+            "name": "input",
+            "label": "JSON 配表路径（留空用示例表）",
+            "type": "path",
+            "required": false,
+            "defaultValue": ""
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "file",
+            "pathHint": "ConfigDto.cs"
+          },
+          {
+            "kind": "file",
+            "pathHint": "config-dto.ts"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/config",
+    "aliases": [
+      "/luban"
+    ],
+    "intakeCard": {
+      "title": "Luban 强类型配表校验与导表",
+      "maxQuestions": 2,
+      "fields": [
+        {
+          "name": "input",
+          "label": "配置文件路径（可选）",
+          "type": "path",
+          "required": false,
+          "defaultValue": ""
+        }
+      ]
+    },
+    "approvalCards": []
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "decision_room",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "Luban 强类型配表校验与 Unity C# / Web TS 双端 DTO 导出",
+    "l1ContractPath": "SKILL.md",
+    "l2References": []
+  },
+  "externalTools": [
+    {
+      "id": "dotnet",
+      "name": ".NET SDK (运行 Luban / Luban.Agent)",
+      "kind": "cli",
+      "optional": true,
+      "binary": "dotnet",
+      "envVars": [],
+      "setupHint": "使用本机 .NET 10 运行 focus-creative-games/luban 与 Luban.Agent。",
+      "fallbackHint": "使用内置零依赖 JSON Schema 校验与 C#/TS DTO 导出器。"
+    }
+  ]
+}

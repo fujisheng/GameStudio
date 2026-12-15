@@ -1,0 +1,99 @@
+{
+  "slug": "gs-design-full-gdd-and-spec",
+  "name": "完整策划案分层撰写与活文档同步",
+  "category": "design",
+  "ownerRole": "designer",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot",
+    "custom"
+  ],
+  "taskTypes": [
+    "design",
+    "docs_ops"
+  ],
+  "license": "Apache-2.0 / MIT",
+  "upstream": "nexu-io/opengame (game-brief), awesome-gamedev-agent-skills, mattpocock/skills",
+  "description": "三层商业策划文档体系：L1 1 页核心简报 + L2 完整系统详案（操作流/状态机/公式/边界/埋点/验收）+ L3 活文档同步与确定性 GDD 校验。",
+  "tags": [
+    "builtin",
+    "v2",
+    "designer",
+    "gdd",
+    "spec",
+    "living-docs",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "是否区分 [locked] / [target] / [assumption] 三态需求标注？",
+    "L2 系统详案是否包含状态机、数值公式边界表、异常兜底与可量化 QA 验收标准？",
+    "是否运行 check-gdd-and-sim 确保文档结构合规零缺漏？"
+  ],
+  "expectedOutputs": [
+    "docs/design/GDD.md",
+    "docs/design/sys-*.md"
+  ],
+  "cliSpec": {
+    "namespace": "gdd",
+    "actions": [
+      {
+        "id": "validate-gdd",
+        "label": "校验策划案 Frontmatter 与三态需求完整性",
+        "description": "调用 check-gdd-and-sim 校验 GDD.md 或指定系统详案的结构完整性",
+        "command": "node scripts/capabilities/gs-cap.mjs validate gs-design-full-gdd-and-spec --target docs/design/GDD.md --json",
+        "params": [
+          {
+            "name": "target",
+            "label": "策划文档路径",
+            "type": "path",
+            "required": false,
+            "defaultValue": "docs/design/gamestudio-product-plan.md"
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "gdd-check.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/gdd",
+    "aliases": [
+      "/spec"
+    ],
+    "intakeCard": {
+      "title": "完整策划案撰写与校验",
+      "maxQuestions": 3,
+      "fields": [
+        {
+          "name": "target",
+          "label": "待校验文档路径",
+          "type": "path",
+          "required": false,
+          "defaultValue": "docs/design/GDD.md"
+        }
+      ]
+    },
+    "approvalCards": []
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "decision_room",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "L1 1 页简报 + L2 完整系统详案 + L3 活文档同步校验",
+    "l1ContractPath": "SKILL.md",
+    "l2References": []
+  },
+  "externalTools": []
+}

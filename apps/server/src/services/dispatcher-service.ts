@@ -1,0 +1,3223 @@
+import fs from "node:fs";
+import path from "node:path";
+import type Database from "better-sqlite3";
+import {
+  STUDIO_GLOBAL_SCOPE_ID,
+  SchedulingTaskTypeSchema,
+  isMergeConflictBrief,
+  normalizeModelFallbackPolicy,
+  normalizeTaskTypeRoutingConfig,
+  type ApplyProjectStandardizationBody,
+  type DispatchAttachment,
+  type ExecutionModelSource,
+  type GetTaskReportDiffRawQuery,
+  type GetTaskReportFileDiffQuery,
+  type ListTaskReportsQuery,
+  type MergeConflictBrief,
+  type ModelFallbackPolicy,
+  type ProjectEngineType,
+  type ProjectExecutionTrace,
+  type ProjectStructureAudit,
+  type QuotaPoolCooldown,
+  type SchedulingTaskType,
+  type Skill,
+  type StandardizationApplyResult,
+  type StandardizationRollbackResult,
+  type StudioGlobalBoardQuery,
+  type StudioGlobalBoardResponse,
+  type StudioGlobalThreadStatus,
+  type TaskReportDiffFilesResponse,
+  type TaskReportFileDiffResponse,
+  type TaskTypeRoutingConfig,
+  type TaskTypeRoutingRule,
+  type UpsertTaskReportInput,
+  type WorkerLiveActivityProtocol,
+  type WorkerSessionSummary,
+  type WorkerStreamEntry,
+} from "@gamestudio/protocol";
+import { formatDispatchAttachmentSummary } from "./dispatch-attachment-service.js";
+import type { AuthService, AuthUser } from "../auth/auth-service.js";
+import type { ServerConfig } from "../config.js";
+import type { RuntimeStatus } from "../scheduling/runtime-driver.js";
+import { reconcileStaleDecisionCards } from "../scheduling/decision-card-lifecycle.js";
+import {
+  ensureGlobalThreadRow,
+  reconcileGlobalDecisionCards,
+} from "../scheduling/global-dispatch-helpers.js";
+import type { SchedulingOrchestrator } from "../scheduling/scheduling-orchestrator.js";
+import { GlobalBoardService } from "./global-board-service.js";
+import { buildUpdateSet, parseJson, ServiceError } from "./json-helpers.js";
+import { scanLocalProject } from "./local-skill-scanner.js";
+import {
+  buildProjectExecutionTrace,
+  resolveCoordinatorRuntime,
+  resolveWorkerRuntime,
+} from "./execution-trace-service.js";
+import type { ProjectService } from "./project-service.js";
+import type { SkillService } from "./skill-service.js";
+import {
+  linkJobsToKnowledge,
+  readKnowledgeTextFile,
+  resolveKnowledgeRawFile,
+  resolveProjectWorkspaceRoot,
+  scanProjectKnowledge,
+  updateKnowledgeDocAdmission,
+  updateKnowledgeDocStatus,
+  writeKnowledgeTextFile,
+  type KnowledgeCategory,
+  type KnowledgeDocStatus,
+  type KnowledgeDocType,
+  type KnowledgeItemRef,
+  type ProjectKnowledgeItem,
+  type ProjectKnowledgeListing,
+  type ScanKnowledgeOptions,
+} from "./project-knowledge-service.js";
+import {
+  TaskReportService,
+  type ProjectTaskReportsResponse,
+  type TaskReportRecord,
+} from "./task-report-service.js";
+import { TaskReportDiffService } from "./task-report-diff-service.js";
+import {
+  applyProjectStandardization as applyWorkspaceStandardization,
+  auditProjectStructure,
+  rollbackProjectStandardization as rollbackWorkspaceStandardization,
+} from "./project-standardization-service.js";
+import {
+  compactDispatchHistory,
+  ensureProjectLedgers,
+  getLatestCompaction,
+  getProjectLedgersPayload,
+  listCompactions,
+  refreshProjectRepoMap,
+  refreshProjectStateDigest,
+  type DispatchCompactionRecord,
+  type ProjectLedgersPayload,
+} from "./project-ledger-service.js";
+import type { GateReport } from "./durable-execution-service.js";
+import {
+  getProjectMetrics,
+  type ModelTier,
+  type ProjectMetricsPayload,
+} from "./routing-and-skills-service.js";
+import { EvolutionService } from "./evolution-service.js";
+import { WorkflowService } from "./workflow-service.js";
+import {
+  scaffoldStarterWebGame,
+  type StarterGameGenre,
+} from "./starter-game-generator.js";
+
+export type TrustLevel = "confirm_every_step" | "key_decisions" | "full_auto";
+export type DispatchThreadStatus =
+  | "idle"
+  | "planning"
+  | "working"
+  | "needs_you"
+  | "new_outcome"
+  | "error"
+  | "paused";
+export type DispatchMessageRole = "user" | "dispatcher" | "system";
+export type DispatchMessageKind =
+  | "text"
+  | "progress_capsule"
+  | "decision_card"
+  | "outcome_card"
+  | "error";
+export type DispatchMessageStatus =
+  | "sent"
+  | "pending_decision"
+  | "resolved"
+  | "superseded";
+export type OrcaWorkerJobStatus =
+  | "queued"
+  | "starting"
+  | "running"
+  | "needs_input"
+  | "done"
+  | "failed"
+  | "stopped";
+
+export interface StudioSettings {
+  dispatcherAgent: string;
+  dispatcherModel: string;
+  workerAgent: string;
+  workerModel: string;
+  trustLevel: TrustLevel;
+  maxAutoHealRounds: number;
+  fastPathEnabled: boolean;
+  tierT1Model: string;
+  tierT2Model: string;
+  tierT3Model: string;
+  dailyBudgetUsd: number;
+  workerStallTimeoutSec: number;
+  evolutionMode: "off" | "approval_required" | "auto_project";
+  maxConcurrentWorkers: number;
+  mergeAutoL0: boolean;
+  mergeStrategy: "no_ff" | "squash";
+  taskRouting: Record<SchedulingTaskType, TaskTypeRoutingRule>;
+  modelFallbackPolicy: ModelFallbackPolicy;
+  updatedAt: number;
+}
+
+export interface ProjectDispatchThread {
+  projectId: string;
+  orcaRepoPath: string | null;
+  dispatcherAgent: string | null;
+  dispatcherModel: string | null;
+  effectiveDispatcherAgent?: string;
+  effectiveDispatcherModel?: string | null;
+  effectiveDispatcherModelLabel?: string;
+  dispatcherModelSource?: ExecutionModelSource;
+  status: DispatchThreadStatus;
+  activeGoal: string;
+  latestDigest: string;
+  lastError: string | null;
+  interruptedTurn?: { userInput: string; startedAt: number } | null;
+  compactedUpToAt?: number | null;
+  compactionCount?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DispatchMessage {
+  id: string;
+  projectId: string;
+  role: DispatchMessageRole;
+  kind: DispatchMessageKind;
+  contentMd: string;
+  payload: Record<string, unknown>;
+  status: DispatchMessageStatus;
+  decisionChoice: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+export interface OrcaWorkerJob {
+  id: string;
+  projectId: string;
+  dispatchMessageId: string | null;
+  orcaRunId: string | null;
+  orcaDispatchId: string | null;
+  taskTitle: string;
+  roleLabel: string;
+  taskType?: SchedulingTaskType;
+  agentId: string;
+  modelId: string | null;
+  effectiveModelLabel?: string;
+  modelSource?: ExecutionModelSource;
+  runtimeDetectedModel?: string | null;
+  worktreeMode: string;
+  skillIds: string[];
+  specMd: string;
+  dependsOnJobIds: string[];
+  attemptNo: number;
+  maxAutoHealRounds: number;
+  status: OrcaWorkerJobStatus;
+  lastError: string | null;
+  resultSummary: string | null;
+  previewUrl: string | null;
+  blockedReason?: string | null;
+  baseGitRef?: string | null;
+  checkpointPath?: string | null;
+  lastProgressAt?: number | null;
+  stallProbedAt?: number | null;
+  modelTier?: ModelTier;
+  gateStatus?: string | null;
+  gateReport?: GateReport | null;
+  inputTokens?: number;
+  cachedTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  resumeMode?: string | null;
+  startedAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt: number | null;
+  archivedAt?: number | null;
+  archivedReason?: string | null;
+  deliverables?: KnowledgeItemRef[];
+  referencedDocs?: KnowledgeItemRef[];
+  liveActivity?: WorkerLiveActivityProtocol | null;
+  activeWorkersCount?: number;
+  workerSessions?: WorkerSessionSummary[];
+}
+
+export interface DispatchProjectOverviewItem {
+  projectId: string;
+  projectName: string;
+  slug: string;
+  engineType: ProjectEngineType;
+  status: DispatchThreadStatus;
+  activeWorkersCount: number;
+  totalJobsCount: number;
+  doneJobsCount: number;
+  pendingDecisionCount: number;
+  runningCount?: number;
+  queuedCount?: number;
+  attentionCount?: number;
+  doneTodayCount?: number;
+  reportCount?: number;
+  activeGoal: string;
+  latestDigest: string;
+  repoPath: string | null;
+  dispatcherAgent: string;
+  dispatcherModel: string;
+  updatedAt: number;
+}
+
+export interface PendingDecisionItem {
+  messageId: string;
+  projectId: string;
+  projectName: string;
+  scope?: "project" | "global";
+  title: string;
+  question: string;
+  options: Array<{ id: string; label: string; description?: string }>;
+  mergeQueueDecision?: boolean;
+  conflictingFiles?: string[];
+  worktreePath?: string | null;
+  mergeConflictBrief?: MergeConflictBrief | null;
+  createdAt: number;
+}
+
+export interface StudioGlobalThreadOverview {
+  status: StudioGlobalThreadStatus;
+  activeGoal: string;
+  latestDigest: string;
+  pendingDecisionCount: number;
+  updatedAt: number;
+}
+
+export interface DispatchOverview {
+  projects: DispatchProjectOverviewItem[];
+  pendingDecisions: PendingDecisionItem[];
+  pendingEvolutionCount?: number;
+  pendingEvolutions?: ReturnType<EvolutionService["listProposals"]>;
+  globalThread?: StudioGlobalThreadOverview;
+}
+
+export interface StudioGlobalDispatchThread {
+  id: "global";
+  dispatcherAgent: string | null;
+  dispatcherModel: string | null;
+  effectiveDispatcherAgent?: string;
+  effectiveDispatcherModel?: string | null;
+  effectiveDispatcherModelLabel?: string;
+  dispatcherModelSource?: ExecutionModelSource;
+  status: StudioGlobalThreadStatus;
+  activeGoal: string;
+  latestDigest: string;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface StudioGlobalDispatchMessage {
+  id: string;
+  role: DispatchMessageRole;
+  kind: DispatchMessageKind;
+  contentMd: string;
+  payload: Record<string, unknown>;
+  targetProjectIds: string[];
+  linkedProjectId: string | null;
+  linkedProjectMessageId: string | null;
+  status: DispatchMessageStatus;
+  decisionChoice: string | null;
+  createdAt: number;
+  resolvedAt: number | null;
+}
+
+export interface StudioGlobalDispatchMessagesPage {
+  messages: StudioGlobalDispatchMessage[];
+  pagination: DispatchMessagePagination;
+  targetFound?: boolean;
+}
+
+export interface StudioGlobalDispatchState {
+  thread: StudioGlobalDispatchThread;
+  messages: StudioGlobalDispatchMessage[];
+  messagePagination: DispatchMessagePagination;
+  userMessageOutline: DispatchOutlineItem[];
+  pendingDecisionIds: string[];
+}
+
+export interface DispatchMessagePagination {
+  totalCount: number;
+  hasMoreOlder: boolean;
+  hasMoreNewer: boolean;
+  oldestCursor: string | null;
+  newestCursor: string | null;
+}
+
+export interface DispatchOutlineItem {
+  id: string;
+  turnIndex: number;
+  preview: string;
+  createdAt: number;
+}
+
+export interface DispatchMessagesPage {
+  messages: DispatchMessage[];
+  pagination: DispatchMessagePagination;
+  targetFound?: boolean;
+}
+
+export interface ProjectDispatchState {
+  thread: ProjectDispatchThread;
+  messages: DispatchMessage[];
+  jobs: OrcaWorkerJob[];
+  archivedJobsCount?: number;
+  archivedDagTasksCount?: number;
+  skills: Skill[];
+  screenshots?: Array<{ name: string; url: string }>;
+  knowledgeCount?: number;
+  compactionsCount?: number;
+  latestCompaction?: DispatchCompactionRecord | null;
+  pendingEvolutionsCount?: number;
+  metrics?: ProjectMetricsPayload;
+  messagePagination?: DispatchMessagePagination;
+  userMessageOutline?: DispatchOutlineItem[];
+  pendingDecisionIds?: string[];
+}
+
+export interface WorkerLogMessage {
+  role?: string;
+  subject?: string;
+  body: string;
+  createdAt?: string | number | null;
+}
+
+interface SettingsRow {
+  id: string;
+  dispatcher_agent: string;
+  dispatcher_model: string;
+  worker_agent: string;
+  worker_model: string;
+  trust_level: TrustLevel;
+  max_auto_heal_rounds: number;
+  fast_path_enabled?: number;
+  tier_t1_model?: string;
+  tier_t2_model?: string;
+  tier_t3_model?: string;
+  daily_budget_usd?: number;
+  worker_stall_timeout_sec?: number;
+  evolution_mode?: string;
+  max_concurrent_workers?: number;
+  merge_auto_l0?: number;
+  merge_strategy?: string;
+  task_routing_json?: string;
+  model_fallback_policy_json?: string;
+  updated_at: number;
+}
+
+interface ThreadRow {
+  project_id: string;
+  orca_repo_path: string | null;
+  dispatcher_agent: string | null;
+  dispatcher_model: string | null;
+  status: DispatchThreadStatus;
+  active_goal: string;
+  latest_digest: string;
+  last_error: string | null;
+  interrupted_turn_json?: string | null;
+  compacted_up_to_at?: number | null;
+  compaction_count?: number;
+  created_at: number;
+  updated_at: number;
+}
+
+interface DispatchMessageRow {
+  id: string;
+  project_id: string;
+  role: DispatchMessageRole;
+  kind: DispatchMessageKind;
+  content_md: string;
+  payload_json: string;
+  status: DispatchMessageStatus;
+  decision_choice: string | null;
+  created_at: number;
+  resolved_at: number | null;
+}
+
+interface DispatchMessageRowWithRowId extends DispatchMessageRow {
+  _rowid: number;
+}
+
+interface WorkerJobRow {
+  id: string;
+  project_id: string;
+  dispatch_message_id: string | null;
+  orca_run_id: string | null;
+  orca_dispatch_id: string | null;
+  task_title: string;
+  role_label: string;
+  task_type?: string | null;
+  agent_id: string;
+  model_id: string | null;
+  worktree_mode: string;
+  skill_ids_json: string;
+  spec_md: string;
+  depends_on_job_ids_json: string;
+  attempt_no: number;
+  max_auto_heal_rounds: number;
+  status: OrcaWorkerJobStatus;
+  last_error: string | null;
+  result_summary: string | null;
+  preview_url: string | null;
+  blocked_reason?: string | null;
+  base_git_ref?: string | null;
+  checkpoint_path?: string | null;
+  last_progress_at?: number | null;
+  stall_probed_at?: number | null;
+  model_tier?: string | null;
+  model_source?: string | null;
+  runtime_detected_model?: string | null;
+  gate_status?: string | null;
+  gate_report_json?: string | null;
+  input_tokens?: number;
+  cached_tokens?: number;
+  output_tokens?: number;
+  cost_usd?: number;
+  resume_mode?: string | null;
+  started_at: number | null;
+  created_at: number;
+  updated_at: number;
+  finished_at: number | null;
+  archived_at?: number | null;
+  archived_reason?: string | null;
+}
+
+export interface DispatcherServiceDeps {
+  config: ServerConfig;
+  db: Database.Database;
+  projectService: ProjectService;
+  skillService: SkillService;
+  authService: AuthService;
+  schedulingOrchestrator: SchedulingOrchestrator;
+  workflowService?: WorkflowService;
+  evolutionService?: EvolutionService;
+  onBroadcastDispatchUpdated?: (projectId: string) => void;
+}
+
+function mapSettingsRow(row: SettingsRow): StudioSettings {
+  return {
+    dispatcherAgent: row.dispatcher_agent,
+    dispatcherModel: row.dispatcher_model,
+    workerAgent: row.worker_agent,
+    workerModel: row.worker_model,
+    trustLevel: row.trust_level,
+    maxAutoHealRounds: row.max_auto_heal_rounds,
+    fastPathEnabled: row.fast_path_enabled !== 0,
+    tierT1Model: row.tier_t1_model ?? "",
+    tierT2Model: row.tier_t2_model ?? "",
+    tierT3Model: row.tier_t3_model ?? "",
+    dailyBudgetUsd: Number(row.daily_budget_usd ?? 0),
+    workerStallTimeoutSec: row.worker_stall_timeout_sec ?? 900,
+    evolutionMode:
+      row.evolution_mode === "auto_project"
+        ? "auto_project"
+        : row.evolution_mode === "off"
+          ? "off"
+          : "approval_required",
+    maxConcurrentWorkers: Math.max(1, Number(row.max_concurrent_workers ?? 3) || 3),
+    mergeAutoL0: row.merge_auto_l0 !== 0,
+    mergeStrategy: row.merge_strategy === "squash" ? "squash" : "no_ff",
+    taskRouting: normalizeTaskTypeRoutingConfig(
+      row.task_routing_json
+        ? parseJson<Record<string, unknown>>(row.task_routing_json, {})
+        : {},
+    ),
+    modelFallbackPolicy: normalizeModelFallbackPolicy(
+      row.model_fallback_policy_json
+        ? parseJson<Record<string, unknown>>(row.model_fallback_policy_json, {})
+        : {},
+    ),
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapThreadRow(row: ThreadRow): ProjectDispatchThread {
+  let interruptedTurn: { userInput: string; startedAt: number } | null = null;
+  if (row.interrupted_turn_json && row.status !== "planning") {
+    const parsed = parseJson<{ userInput?: string; startedAt?: number } | null>(
+      row.interrupted_turn_json,
+      null,
+    );
+    if (parsed && typeof parsed.userInput === "string" && parsed.userInput.trim()) {
+      interruptedTurn = {
+        userInput: parsed.userInput,
+        startedAt: typeof parsed.startedAt === "number" ? parsed.startedAt : row.updated_at,
+      };
+    }
+  }
+  return {
+    projectId: row.project_id,
+    orcaRepoPath: row.orca_repo_path,
+    dispatcherAgent: row.dispatcher_agent,
+    dispatcherModel: row.dispatcher_model,
+    status: row.status,
+    activeGoal: row.active_goal,
+    latestDigest: row.latest_digest,
+    lastError: row.last_error,
+    interruptedTurn,
+    compactedUpToAt: row.compacted_up_to_at ?? null,
+    compactionCount: row.compaction_count ?? 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapMessageRow(row: DispatchMessageRow): DispatchMessage {
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    role: row.role,
+    kind: row.kind,
+    contentMd: row.content_md,
+    payload: parseJson<Record<string, unknown>>(row.payload_json, {}),
+    status: row.status,
+    decisionChoice: row.decision_choice,
+    createdAt: row.created_at,
+    resolvedAt: row.resolved_at,
+  };
+}
+
+function mapJobRow(row: WorkerJobRow): OrcaWorkerJob {
+  const tierRaw = row.model_tier;
+  const modelTier: ModelTier =
+    tierRaw === "t1" || tierRaw === "t2" || tierRaw === "t3" ? tierRaw : "t2";
+  const gateReport = row.gate_report_json
+    ? parseJson<GateReport | null>(row.gate_report_json, null)
+    : null;
+  const runtime = resolveWorkerRuntime({
+    agentId: row.agent_id,
+    modelId: row.model_id,
+    runtimeDetectedModel: row.runtime_detected_model ?? null,
+    modelSource: row.model_source ?? null,
+  });
+  return {
+    id: row.id,
+    projectId: row.project_id,
+    dispatchMessageId: row.dispatch_message_id,
+    orcaRunId: row.orca_run_id,
+    orcaDispatchId: row.orca_dispatch_id,
+    taskTitle: row.task_title,
+    roleLabel: row.role_label,
+    taskType: (() => {
+      const parsed = row.task_type
+        ? SchedulingTaskTypeSchema.safeParse(row.task_type)
+        : null;
+      return parsed?.success ? parsed.data : "coding";
+    })(),
+    agentId: runtime.agentId,
+    modelId: row.model_id,
+    effectiveModelLabel: runtime.effectiveModelLabel,
+    modelSource: runtime.modelSource,
+    runtimeDetectedModel: row.runtime_detected_model ?? null,
+    worktreeMode: row.worktree_mode,
+    skillIds: parseJson<string[]>(row.skill_ids_json, []),
+    specMd: row.spec_md,
+    dependsOnJobIds: parseJson<string[]>(row.depends_on_job_ids_json, []),
+    attemptNo: row.attempt_no,
+    maxAutoHealRounds: row.max_auto_heal_rounds,
+    status: row.status,
+    lastError: row.last_error,
+    resultSummary: row.result_summary,
+    previewUrl: row.preview_url,
+    blockedReason: row.blocked_reason ?? null,
+    baseGitRef: row.base_git_ref ?? null,
+    checkpointPath: row.checkpoint_path ?? null,
+    lastProgressAt: row.last_progress_at ?? null,
+    stallProbedAt: row.stall_probed_at ?? null,
+    modelTier,
+    gateStatus: row.gate_status ?? null,
+    gateReport,
+    inputTokens: row.input_tokens ?? 0,
+    cachedTokens: row.cached_tokens ?? 0,
+    outputTokens: row.output_tokens ?? 0,
+    costUsd: Number(row.cost_usd ?? 0),
+    resumeMode: row.resume_mode ?? null,
+    startedAt: row.started_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    finishedAt: row.finished_at,
+    archivedAt: row.archived_at ?? null,
+    archivedReason: row.archived_reason ?? null,
+  };
+}
+
+function inferStarterGenre(name: string, idea: string): StarterGameGenre {
+  const combined = `${name} ${idea}`;
+  if (/三消|消除|match-?3|puzzle|连连看/i.test(combined)) return "puzzle";
+  if (/塔防|tower/i.test(combined)) return "tower_defense";
+  if (/肉鸽|roguelike|割草/i.test(combined)) return "roguelike";
+  if (/卡牌|card/i.test(combined)) return "card";
+  if (/剧情|冒险|adventure/i.test(combined)) return "adventure";
+  return "custom";
+}
+
+function slugifyName(raw: string): string {
+  const base = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return base || `game-${Date.now().toString(36)}`;
+}
+
+function formatOutlinePreview(contentMd: string, maxLen = 80): string {
+  const collapsed = contentMd.replace(/\s+/g, " ").trim();
+  if (!collapsed) return "(空消息)";
+  if (collapsed.length <= maxLen) return collapsed;
+  return `${collapsed.slice(0, maxLen - 1)}…`;
+}
+
+function formatDispatchCursor(row: { created_at: number; _rowid: number }): string {
+  return `${row.created_at}:${row._rowid}`;
+}
+
+/**
+ * Control-plane facade for GameStudio's project-scoped conversations, settings,
+ * knowledge base, durable ledgers, execution traces, and self-hosted ACP scheduling.
+ */
+export class DispatcherService {
+  private readonly config: ServerConfig;
+  private readonly db: Database.Database;
+  private readonly projectService: ProjectService;
+  private readonly skillService: SkillService;
+  private readonly authService: AuthService;
+  private readonly workflowService: WorkflowService;
+  private readonly evolutionService: EvolutionService;
+  private readonly taskReportService: TaskReportService;
+  private readonly taskReportDiffService: TaskReportDiffService;
+  private readonly globalBoardService: GlobalBoardService;
+  private readonly schedulingOrchestrator: SchedulingOrchestrator;
+  private readonly onBroadcastDispatchUpdated?: (projectId: string) => void;
+
+  constructor(deps: DispatcherServiceDeps) {
+    this.config = deps.config;
+    this.db = deps.db;
+    this.projectService = deps.projectService;
+    this.skillService = deps.skillService;
+    this.authService = deps.authService;
+    this.schedulingOrchestrator = deps.schedulingOrchestrator;
+    this.taskReportService = new TaskReportService(deps.db);
+    this.taskReportDiffService = new TaskReportDiffService(deps.db);
+    this.globalBoardService = new GlobalBoardService(
+      this.db,
+      this.projectService,
+      this.schedulingOrchestrator,
+      () => this.getSettings().maxConcurrentWorkers,
+    );
+    this.workflowService =
+      deps.workflowService ??
+      new WorkflowService(deps.db, { skillService: deps.skillService });
+    this.evolutionService =
+      deps.evolutionService ??
+      new EvolutionService(deps.db, {
+        projectService: deps.projectService,
+        skillService: deps.skillService,
+        workflowService: this.workflowService,
+      });
+    this.onBroadcastDispatchUpdated = deps.onBroadcastDispatchUpdated;
+  }
+
+  getEvolutionService(): EvolutionService {
+    return this.evolutionService;
+  }
+
+  async close(): Promise<void> {
+    // Lifecycle owned cleanly by SchedulingOrchestrator
+  }
+
+  private broadcastUpdate(projectId: string): void {
+    this.onBroadcastDispatchUpdated?.(projectId);
+  }
+
+  getSettings(): StudioSettings {
+    const existing = this.db
+      .prepare("SELECT * FROM studio_settings WHERE id = 'default'")
+      .get() as SettingsRow | undefined;
+    if (existing) {
+      return mapSettingsRow(existing);
+    }
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO studio_settings (
+          id, orca_environment, dispatcher_agent, dispatcher_model,
+          worker_agent, worker_model, trust_level, max_auto_heal_rounds, updated_at
+        ) VALUES ('default', 'local', 'opencode2', '', 'antigravity', '', 'key_decisions', 2, ?)`,
+      )
+      .run(now);
+    return this.getSettings();
+  }
+
+  getPublicSettings(): StudioSettings {
+    return this.getSettings();
+  }
+
+  updateSettings(
+    patch: Partial<{
+      dispatcherAgent: string;
+      dispatcherModel: string;
+      workerAgent: string;
+      workerModel: string;
+      trustLevel: TrustLevel;
+      maxAutoHealRounds: number;
+      fastPathEnabled: boolean;
+      tierT1Model: string;
+      tierT2Model: string;
+      tierT3Model: string;
+      dailyBudgetUsd: number;
+      workerStallTimeoutSec: number;
+      evolutionMode: "off" | "approval_required" | "auto_project";
+      maxConcurrentWorkers: number;
+      mergeAutoL0: boolean;
+      mergeStrategy: "no_ff" | "squash";
+      taskRouting: TaskTypeRoutingConfig;
+      modelFallbackPolicy: Partial<ModelFallbackPolicy>;
+    }>,
+  ): StudioSettings {
+    const previous = this.getSettings();
+    const mergedTaskRouting =
+      patch.taskRouting !== undefined
+        ? normalizeTaskTypeRoutingConfig({
+            ...previous.taskRouting,
+            ...patch.taskRouting,
+          })
+        : undefined;
+    const mergedFallbackPolicy =
+      patch.modelFallbackPolicy !== undefined
+        ? normalizeModelFallbackPolicy({
+            ...previous.modelFallbackPolicy,
+            ...patch.modelFallbackPolicy,
+          })
+        : undefined;
+    const { clauses, values } = buildUpdateSet([
+      ["dispatcher_agent", patch.dispatcherAgent?.trim()],
+      [
+        "dispatcher_model",
+        patch.dispatcherModel !== undefined ? patch.dispatcherModel.trim() : undefined,
+      ],
+      ["worker_agent", patch.workerAgent?.trim()],
+      [
+        "worker_model",
+        patch.workerModel !== undefined ? patch.workerModel.trim() : undefined,
+      ],
+      ["trust_level", patch.trustLevel],
+      ["max_auto_heal_rounds", patch.maxAutoHealRounds],
+      [
+        "fast_path_enabled",
+        patch.fastPathEnabled !== undefined ? (patch.fastPathEnabled ? 1 : 0) : undefined,
+      ],
+      [
+        "tier_t1_model",
+        patch.tierT1Model !== undefined ? patch.tierT1Model.trim() : undefined,
+      ],
+      [
+        "tier_t2_model",
+        patch.tierT2Model !== undefined ? patch.tierT2Model.trim() : undefined,
+      ],
+      [
+        "tier_t3_model",
+        patch.tierT3Model !== undefined ? patch.tierT3Model.trim() : undefined,
+      ],
+      ["daily_budget_usd", patch.dailyBudgetUsd],
+      ["worker_stall_timeout_sec", patch.workerStallTimeoutSec],
+      ["evolution_mode", patch.evolutionMode],
+      ["max_concurrent_workers", patch.maxConcurrentWorkers],
+      [
+        "merge_auto_l0",
+        patch.mergeAutoL0 !== undefined ? (patch.mergeAutoL0 ? 1 : 0) : undefined,
+      ],
+      ["merge_strategy", patch.mergeStrategy],
+      [
+        "task_routing_json",
+        mergedTaskRouting !== undefined ? JSON.stringify(mergedTaskRouting) : undefined,
+      ],
+      [
+        "model_fallback_policy_json",
+        mergedFallbackPolicy !== undefined
+          ? JSON.stringify(mergedFallbackPolicy)
+          : undefined,
+      ],
+      ["updated_at", Date.now()],
+    ]);
+    if (values.length > 1) {
+      this.db
+        .prepare(`UPDATE studio_settings SET ${clauses.join(", ")} WHERE id = 'default'`)
+        .run(...values);
+    }
+    // 清理未显式覆写、仅沿用旧全局总控设置的线程快照，使全局总控 CLI/模型修改立即在所有项目生效
+    if (
+      patch.dispatcherAgent !== undefined ||
+      patch.dispatcherModel !== undefined
+    ) {
+      this.db
+        .prepare(
+          `UPDATE project_dispatch_threads
+           SET dispatcher_agent = CASE WHEN dispatcher_agent = ? THEN NULL ELSE dispatcher_agent END,
+               dispatcher_model = CASE WHEN COALESCE(dispatcher_model, '') = ? THEN NULL ELSE dispatcher_model END`,
+        )
+        .run(previous.dispatcherAgent, previous.dispatcherModel);
+    }
+    this.schedulingOrchestrator.onSettingsUpdated();
+    return this.getSettings();
+  }
+
+  async getRuntimeStatus(): Promise<RuntimeStatus> {
+    return this.schedulingOrchestrator.getRuntimeStatus();
+  }
+
+  async listRuntimeProviders(forceRefresh = false) {
+    return this.schedulingOrchestrator.listProviders(forceRefresh);
+  }
+
+  listQuotaCooldowns(): QuotaPoolCooldown[] {
+    return this.schedulingOrchestrator.listQuotaCooldowns();
+  }
+
+  clearQuotaCooldown(poolKey: string): boolean {
+    return this.schedulingOrchestrator.clearQuotaCooldown(poolKey);
+  }
+
+  private ensureThread(projectId: string): ProjectDispatchThread {
+    this.projectService.requireProjectById(projectId);
+    const row = this.db
+      .prepare("SELECT * FROM project_dispatch_threads WHERE project_id = ?")
+      .get(projectId) as ThreadRow | undefined;
+    if (row) {
+      return mapThreadRow(row);
+    }
+    const bindingRow = this.db
+      .prepare(
+        "SELECT local_path FROM runner_project_bindings WHERE project_id = ? AND enabled = 1 ORDER BY is_primary DESC LIMIT 1",
+      )
+      .get(projectId) as { local_path: string } | undefined;
+
+    const now = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO project_dispatch_threads (
+          project_id, orca_environment, orca_repo_id, orca_repo_path, orca_run_id,
+          dispatcher_agent, dispatcher_model, status, active_goal, latest_digest, last_error, created_at, updated_at
+        ) VALUES (?, 'local', NULL, ?, NULL, NULL, NULL, 'idle', '', '', NULL, ?, ?)`,
+      )
+      .run(
+        projectId,
+        bindingRow?.local_path ?? null,
+        now,
+        now,
+      );
+
+    return this.ensureThread(projectId);
+  }
+
+  updateProjectThreadSettings(
+    projectId: string,
+    patch: Partial<{
+      dispatcherAgent: string | null;
+      dispatcherModel: string | null;
+      status: DispatchThreadStatus;
+    }>,
+  ): ProjectDispatchThread {
+    this.ensureThread(projectId);
+    const { clauses, values } = buildUpdateSet([
+      ["dispatcher_agent", patch.dispatcherAgent],
+      ["dispatcher_model", patch.dispatcherModel],
+      ["status", patch.status],
+      ["updated_at", Date.now()],
+    ]);
+    if (values.length > 1) {
+      this.db
+        .prepare(
+          `UPDATE project_dispatch_threads SET ${clauses.join(", ")} WHERE project_id = ?`,
+        )
+        .run(...values, projectId);
+      this.broadcastUpdate(projectId);
+    }
+    return this.ensureThread(projectId);
+  }
+
+  async createCraftProject(
+    input: {
+      name?: string;
+      idea: string;
+      engineType?: ProjectEngineType;
+      genre?: StarterGameGenre;
+      artStyle?: string;
+      localPath?: string;
+      autoStart?: boolean;
+    },
+    userId: string,
+  ): Promise<{
+    projectId: string;
+    thread: ProjectDispatchThread;
+    userMessage: DispatchMessage | null;
+  }> {
+    const cleanName =
+      input.name?.trim() || input.idea.trim().slice(0, 18) || "新游戏";
+    const baseSlug = slugifyName(cleanName);
+    let slug = baseSlug;
+    let idx = 2;
+    while (this.projectService.getProjectBySlug(slug)) {
+      slug = `${baseSlug}-${idx}`;
+      idx += 1;
+    }
+
+    const engineType: ProjectEngineType = input.engineType ?? "web";
+    const gamesRoot = path.join(this.config.dataDir, "games");
+    let resolvedDir = input.localPath?.trim()
+      ? path.resolve(input.localPath.trim())
+      : path.join(gamesRoot, slug);
+    let starterWebDir: string | undefined;
+
+    if (engineType === "web" && !input.localPath?.trim()) {
+      const scaffolded = scaffoldStarterWebGame({
+        gamesRoot,
+        slug,
+        name: cleanName,
+        idea: input.idea,
+        genre: input.genre ?? inferStarterGenre(cleanName, input.idea),
+        artStyle: input.artStyle,
+      });
+      resolvedDir = scaffolded.dirPath;
+      starterWebDir = scaffolded.dirPath;
+    } else {
+      fs.mkdirSync(resolvedDir, { recursive: true });
+      const isExistingGitRepo = fs.existsSync(path.join(resolvedDir, ".git"));
+      if (
+        !isExistingGitRepo &&
+        !fs.existsSync(path.join(resolvedDir, "README.md"))
+      ) {
+        fs.writeFileSync(
+          path.join(resolvedDir, "README.md"),
+          `# ${cleanName}\n\n${input.idea.trim()}\n`,
+          "utf8",
+        );
+      }
+    }
+
+    const project = this.projectService.createProject({
+      slug,
+      name: cleanName,
+      description: input.idea.trim().slice(0, 240),
+      engineType,
+      settings: starterWebDir ? { starterWebDir } : {},
+    });
+    this.authService.grantProjectAccessIfScoped(userId, project.id);
+
+    this.ensureThread(project.id);
+    this.db
+      .prepare(
+        `UPDATE project_dispatch_threads
+         SET orca_repo_path = ?, active_goal = ?, updated_at = ?
+         WHERE project_id = ?`,
+      )
+      .run(resolvedDir, input.idea.trim(), Date.now(), project.id);
+
+    const inspection = scanLocalProject(resolvedDir, true);
+    if (inspection.discoveredSkills.length > 0) {
+      this.skillService.upsertLocalSyncedSkills(
+        project.id,
+        inspection.discoveredSkills,
+      );
+    }
+
+    let userMessage: DispatchMessage | null = null;
+    if (input.autoStart !== false && input.idea.trim()) {
+      const sent = this.sendUserMessage(project.id, input.idea.trim());
+      userMessage = sent.userMessage;
+    }
+
+    return {
+      projectId: project.id,
+      thread: this.ensureThread(project.id),
+      userMessage,
+    };
+  }
+
+  async bindLocalWorkspace(
+    projectId: string,
+    localPath: string,
+    activeGoal?: string,
+  ): Promise<ProjectDispatchThread> {
+    const resolvedDir = path.resolve(localPath.trim());
+    this.ensureThread(projectId);
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE project_dispatch_threads
+         SET orca_repo_path = ?,
+             active_goal = COALESCE(?, active_goal),
+             updated_at = ?
+         WHERE project_id = ?`,
+      )
+      .run(resolvedDir, activeGoal?.trim() || null, now, projectId);
+
+    const inspection = scanLocalProject(resolvedDir, true);
+    if (inspection.discoveredSkills.length > 0) {
+      this.skillService.upsertLocalSyncedSkills(
+        projectId,
+        inspection.discoveredSkills,
+      );
+    }
+
+    this.broadcastUpdate(projectId);
+    return this.ensureThread(projectId);
+  }
+
+  getOverview(allowedProjectIds: Set<string> | null = null): DispatchOverview {
+    reconcileStaleDecisionCards(this.db);
+    reconcileGlobalDecisionCards(this.db);
+    ensureGlobalThreadRow(this.db);
+    const settings = this.getSettings();
+    const allProjects = this.projectService.listProjects().filter((project) => {
+      if (!allowedProjectIds) return true;
+      return allowedProjectIds.has(project.id);
+    });
+
+    const items: DispatchProjectOverviewItem[] = [];
+    const pendingDecisions: PendingDecisionItem[] = [];
+
+    for (const project of allProjects) {
+      const thread = this.ensureThread(project.id);
+      const counts = this.db
+        .prepare(
+          `SELECT
+            (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL AND status IN ('queued','starting','running','needs_input')) AS active_workers,
+            (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL AND status IN ('starting','running')) AS running_jobs,
+            (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL AND status = 'queued') AS queued_jobs,
+            (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL AND status IN ('needs_input','failed')) AS attention_jobs,
+            (SELECT COUNT(*) FROM dispatch_messages WHERE project_id = ? AND kind = 'decision_card' AND status = 'pending_decision') AS pending_decisions,
+            (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL) AS total_jobs,
+            (SELECT COUNT(*) FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL AND status = 'done') AS done_jobs,
+            (SELECT COUNT(*) FROM task_reports WHERE project_id = ?) AS report_count`,
+        )
+        .get(
+          project.id,
+          project.id,
+          project.id,
+          project.id,
+          project.id,
+          project.id,
+          project.id,
+          project.id,
+        ) as {
+        active_workers: number;
+        running_jobs: number;
+        queued_jobs: number;
+        attention_jobs: number;
+        pending_decisions: number;
+        total_jobs: number;
+        done_jobs: number;
+        report_count: number;
+      };
+
+      let computedStatus: DispatchThreadStatus = thread.status;
+      if (counts.pending_decisions > 0) {
+        computedStatus = "needs_you";
+      } else if (counts.active_workers > 0 && computedStatus === "idle") {
+        computedStatus = "working";
+      }
+
+      items.push({
+        projectId: project.id,
+        projectName: project.name,
+        slug: project.slug,
+        engineType: project.engineType,
+        status: computedStatus,
+        activeWorkersCount: counts.active_workers,
+        totalJobsCount: counts.total_jobs,
+        doneJobsCount: counts.done_jobs,
+        pendingDecisionCount: counts.pending_decisions,
+        runningCount: counts.running_jobs,
+        queuedCount: counts.queued_jobs,
+        attentionCount: Math.max(counts.pending_decisions, counts.attention_jobs),
+        reportCount: counts.report_count,
+        activeGoal: thread.activeGoal,
+        latestDigest: thread.latestDigest,
+        repoPath: thread.orcaRepoPath,
+        dispatcherAgent: thread.dispatcherAgent || settings.dispatcherAgent,
+        dispatcherModel: thread.dispatcherModel ?? settings.dispatcherModel,
+        updatedAt: thread.updatedAt,
+      });
+
+      const decisionRows = this.db
+        .prepare(
+          `SELECT * FROM dispatch_messages
+           WHERE project_id = ? AND kind = 'decision_card' AND status = 'pending_decision'
+           ORDER BY created_at DESC`,
+        )
+        .all(project.id) as DispatchMessageRow[];
+
+      for (const row of decisionRows) {
+        const payload = parseJson<Record<string, unknown>>(row.payload_json, {});
+        const rawOpts = Array.isArray(payload.options) ? payload.options : [];
+        const isMerge = payload.mergeQueueDecision === true;
+        pendingDecisions.push({
+          messageId: row.id,
+          projectId: project.id,
+          projectName: project.name,
+          scope: "project",
+          title:
+            typeof payload.title === "string" && payload.title.trim()
+              ? payload.title.trim()
+              : "需要你的确认",
+          question:
+            typeof payload.question === "string" && payload.question.trim()
+              ? payload.question.trim()
+              : row.content_md,
+          options: rawOpts
+            .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === "object"))
+            .map((o, idx) => ({
+              id: typeof o.id === "string" ? o.id : `opt_${idx + 1}`,
+              label: typeof o.label === "string" ? o.label : `选项 ${idx + 1}`,
+              description:
+                typeof o.description === "string" ? o.description : undefined,
+            })),
+          ...(isMerge
+            ? {
+                mergeQueueDecision: true,
+                conflictingFiles: Array.isArray(payload.conflictingFiles)
+                  ? payload.conflictingFiles.filter(
+                      (f): f is string => typeof f === "string",
+                    )
+                  : undefined,
+                worktreePath:
+                  typeof payload.worktreePath === "string"
+                    ? payload.worktreePath
+                    : null,
+                mergeConflictBrief: isMergeConflictBrief(payload.mergeConflictBrief)
+                  ? payload.mergeConflictBrief
+                  : undefined,
+              }
+            : {}),
+          createdAt: row.created_at,
+        });
+      }
+    }
+
+    // Standalone global coordinator decision cards (e.g. project disambiguation)
+    const standaloneGlobalDecisions = this.db
+      .prepare(
+        `SELECT id, content_md, payload_json, created_at
+         FROM studio_dispatch_messages
+         WHERE kind = 'decision_card' AND status = 'pending_decision'
+           AND linked_project_message_id IS NULL
+         ORDER BY created_at DESC`,
+      )
+      .all() as Array<{
+      id: string;
+      content_md: string;
+      payload_json: string;
+      created_at: number;
+    }>;
+
+    for (const row of standaloneGlobalDecisions) {
+      const payload = parseJson<Record<string, unknown>>(row.payload_json, {});
+      const rawOpts = Array.isArray(payload.options) ? payload.options : [];
+      const isMerge = payload.mergeQueueDecision === true;
+      pendingDecisions.push({
+        messageId: row.id,
+        projectId: STUDIO_GLOBAL_SCOPE_ID,
+        projectName: "工作室通用",
+        scope: "global",
+        title:
+          typeof payload.title === "string" && payload.title.trim()
+            ? payload.title.trim()
+            : "通用调度需要你的确认",
+        question:
+          typeof payload.question === "string" && payload.question.trim()
+            ? payload.question.trim()
+            : row.content_md,
+        options: rawOpts
+          .filter((o): o is Record<string, unknown> => Boolean(o && typeof o === "object"))
+          .map((o, idx) => ({
+            id: typeof o.id === "string" ? o.id : `opt_${idx + 1}`,
+            label: typeof o.label === "string" ? o.label : `选项 ${idx + 1}`,
+            description:
+              typeof o.description === "string" ? o.description : undefined,
+          })),
+        ...(isMerge
+          ? {
+              mergeQueueDecision: true,
+              conflictingFiles: Array.isArray(payload.conflictingFiles)
+                ? payload.conflictingFiles.filter(
+                    (f): f is string => typeof f === "string",
+                  )
+                : undefined,
+              worktreePath:
+                typeof payload.worktreePath === "string"
+                  ? payload.worktreePath
+                  : null,
+              mergeConflictBrief: isMergeConflictBrief(payload.mergeConflictBrief)
+                ? payload.mergeConflictBrief
+                : undefined,
+            }
+          : {}),
+        createdAt: row.created_at,
+      });
+    }
+
+    items.sort((a, b) => {
+      const rank = (s: DispatchThreadStatus): number =>
+        s === "needs_you" ? 0 : s === "working" || s === "planning" ? 1 : s === "new_outcome" ? 2 : 3;
+      const diff = rank(a.status) - rank(b.status);
+      return diff !== 0 ? diff : b.updatedAt - a.updatedAt;
+    });
+
+    pendingDecisions.sort((a, b) => b.createdAt - a.createdAt);
+
+    const pendingEvolutions = this.evolutionService
+      .listProposals({ status: "draft" })
+      .filter((p) => !allowedProjectIds || !p.projectId || allowedProjectIds.has(p.projectId));
+
+    const globalRow = this.db
+      .prepare("SELECT * FROM studio_dispatch_threads WHERE id = 'global'")
+      .get() as {
+      status: StudioGlobalThreadStatus;
+      active_goal: string;
+      latest_digest: string;
+      updated_at: number;
+    };
+    const globalPendingCount = (
+      this.db
+        .prepare(
+          `SELECT COUNT(*) AS cnt FROM studio_dispatch_messages
+           WHERE kind = 'decision_card' AND status = 'pending_decision'`,
+        )
+        .get() as { cnt: number }
+    ).cnt;
+
+    return {
+      projects: items,
+      pendingDecisions,
+      pendingEvolutionCount: pendingEvolutions.length,
+      pendingEvolutions,
+      globalThread: {
+        status: globalRow.status,
+        activeGoal: globalRow.active_goal,
+        latestDigest: globalRow.latest_digest,
+        pendingDecisionCount: globalPendingCount,
+        updatedAt: globalRow.updated_at,
+      },
+    };
+  }
+
+  getGlobalBoard(
+    allowedProjectIds: Set<string> | null,
+    query?: Partial<StudioGlobalBoardQuery>,
+  ): StudioGlobalBoardResponse {
+    return this.globalBoardService.getGlobalBoard(allowedProjectIds, query);
+  }
+
+  private mapGlobalMessageRow(row: {
+    id: string;
+    role: DispatchMessageRole;
+    kind: DispatchMessageKind;
+    content_md: string;
+    payload_json: string;
+    target_project_ids_json: string;
+    linked_project_id: string | null;
+    linked_project_message_id: string | null;
+    status: DispatchMessageStatus;
+    decision_choice: string | null;
+    created_at: number;
+    resolved_at: number | null;
+  }): StudioGlobalDispatchMessage {
+    return {
+      id: row.id,
+      role: row.role,
+      kind: row.kind,
+      contentMd: row.content_md,
+      payload: parseJson<Record<string, unknown>>(row.payload_json, {}),
+      targetProjectIds: parseJson<string[]>(row.target_project_ids_json, []),
+      linkedProjectId: row.linked_project_id,
+      linkedProjectMessageId: row.linked_project_message_id,
+      status: row.status,
+      decisionChoice: row.decision_choice,
+      createdAt: row.created_at,
+      resolvedAt: row.resolved_at,
+    };
+  }
+
+  private ensureGlobalThread(settings?: StudioSettings): StudioGlobalDispatchThread {
+    ensureGlobalThreadRow(this.db);
+    const resolvedSettings = settings ?? this.getSettings();
+    const row = this.db
+      .prepare("SELECT * FROM studio_dispatch_threads WHERE id = 'global'")
+      .get() as {
+      id: "global";
+      dispatcher_agent: string | null;
+      dispatcher_model: string | null;
+      status: StudioGlobalThreadStatus;
+      active_goal: string;
+      latest_digest: string;
+      last_error: string | null;
+      created_at: number;
+      updated_at: number;
+    };
+    const coordRuntime = resolveCoordinatorRuntime(
+      {
+        dispatcherAgent: row.dispatcher_agent,
+        dispatcherModel: row.dispatcher_model,
+      },
+      resolvedSettings,
+    );
+    return {
+      id: "global",
+      dispatcherAgent: row.dispatcher_agent,
+      dispatcherModel: row.dispatcher_model,
+      effectiveDispatcherAgent: coordRuntime.agentId,
+      effectiveDispatcherModel: coordRuntime.modelId,
+      effectiveDispatcherModelLabel: coordRuntime.effectiveModelLabel,
+      dispatcherModelSource: coordRuntime.modelSource,
+      status: row.status,
+      activeGoal: row.active_goal,
+      latestDigest: row.latest_digest,
+      lastError: row.last_error,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  private filterGlobalMessagesByAccess(
+    messages: StudioGlobalDispatchMessage[],
+    allowedProjectIds: Set<string> | null,
+  ): StudioGlobalDispatchMessage[] {
+    if (!allowedProjectIds) return messages;
+    return messages.map((msg) => {
+      if (msg.kind === "progress_capsule" && Array.isArray(msg.payload.jobs)) {
+        const jobs = (msg.payload.jobs as Array<Record<string, unknown>>).filter(
+          (j) => typeof j.projectId !== "string" || allowedProjectIds.has(j.projectId),
+        );
+        return { ...msg, payload: { ...msg.payload, jobs } };
+      }
+      return msg;
+    });
+  }
+
+  private getGlobalUserMessageOutline(): DispatchOutlineItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, content_md, payload_json, created_at
+         FROM studio_dispatch_messages
+         WHERE role = 'user'
+         ORDER BY created_at ASC, rowid ASC`,
+      )
+      .all() as Array<{
+      id: string;
+      content_md: string;
+      payload_json: string;
+      created_at: number;
+    }>;
+
+    return rows.map((row, index) => {
+      const cleaned = row.content_md.trim();
+      let previewSource = cleaned;
+      if (!previewSource) {
+        const payload = parseJson<Record<string, unknown>>(row.payload_json, {});
+        const attachments = Array.isArray(payload.attachments)
+          ? (payload.attachments as Array<{ name?: string }>)
+              .filter((a) => typeof a?.name === "string" && a.name.trim())
+              .map((a) => ({ name: a.name!.trim() }))
+          : [];
+        previewSource =
+          attachments.length > 0
+            ? formatDispatchAttachmentSummary(attachments)
+            : "(空消息)";
+      }
+      return {
+        id: row.id,
+        turnIndex: index + 1,
+        preview: formatOutlinePreview(previewSource),
+        createdAt: row.created_at,
+      };
+    });
+  }
+
+  getGlobalThreadState(
+    allowedProjectIds: Set<string> | null,
+    options?: { messageLimit?: number },
+  ): StudioGlobalDispatchState {
+    reconcileStaleDecisionCards(this.db);
+    reconcileGlobalDecisionCards(this.db);
+    this.schedulingOrchestrator.syncGlobalThreadState();
+    const thread = this.ensureGlobalThread();
+    const totalCount = (
+      this.db
+        .prepare("SELECT COUNT(*) AS count FROM studio_dispatch_messages")
+        .get() as { count: number }
+    ).count;
+
+    type GlobalMsgRow = {
+      _rowid: number;
+      id: string;
+      role: DispatchMessageRole;
+      kind: DispatchMessageKind;
+      content_md: string;
+      payload_json: string;
+      target_project_ids_json: string;
+      linked_project_id: string | null;
+      linked_project_message_id: string | null;
+      status: DispatchMessageStatus;
+      decision_choice: string | null;
+      created_at: number;
+      resolved_at: number | null;
+    };
+
+    let messageRows: GlobalMsgRow[];
+    let hasMoreOlder = false;
+    if (options?.messageLimit !== undefined) {
+      const limit = options.messageLimit;
+      const descRows = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, * FROM studio_dispatch_messages
+           ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(limit + 1) as GlobalMsgRow[];
+      hasMoreOlder = descRows.length > limit;
+      messageRows = hasMoreOlder ? descRows.slice(0, limit) : descRows;
+      messageRows.reverse();
+    } else {
+      messageRows = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, * FROM studio_dispatch_messages
+           ORDER BY created_at ASC, rowid ASC`,
+        )
+        .all() as GlobalMsgRow[];
+    }
+
+    const messages = this.filterGlobalMessagesByAccess(
+      messageRows.map((r) => this.mapGlobalMessageRow(r)),
+      allowedProjectIds,
+    );
+    const pendingDecisionIds = (
+      this.db
+        .prepare(
+          `SELECT id FROM studio_dispatch_messages
+           WHERE kind = 'decision_card' AND status = 'pending_decision'
+           ORDER BY created_at DESC`,
+        )
+        .all() as Array<{ id: string }>
+    ).map((r) => r.id);
+
+    return {
+      thread,
+      messages,
+      messagePagination: {
+        totalCount,
+        hasMoreOlder,
+        hasMoreNewer: false,
+        oldestCursor:
+          messageRows.length > 0 ? formatDispatchCursor(messageRows[0]!) : null,
+        newestCursor:
+          messageRows.length > 0
+            ? formatDispatchCursor(messageRows[messageRows.length - 1]!)
+            : null,
+      },
+      userMessageOutline: this.getGlobalUserMessageOutline(),
+      pendingDecisionIds,
+    };
+  }
+
+  private resolveGlobalMessageAnchor(cursor: string): {
+    _rowid: number;
+    created_at: number;
+  } {
+    let anchor: { _rowid: number; created_at: number } | undefined;
+    const cursorMatch = /^(-?\d+):(\d+)$/.exec(cursor);
+    if (cursorMatch) {
+      const parsedCreatedAt = Number(cursorMatch[1]);
+      const parsedRowId = Number(cursorMatch[2]);
+      if (
+        Number.isSafeInteger(parsedCreatedAt) &&
+        Number.isSafeInteger(parsedRowId) &&
+        parsedRowId > 0
+      ) {
+        anchor = this.db
+          .prepare(
+            `SELECT rowid AS _rowid, created_at
+             FROM studio_dispatch_messages
+             WHERE created_at = ? AND rowid = ? LIMIT 1`,
+          )
+          .get(parsedCreatedAt, parsedRowId) as
+          | { _rowid: number; created_at: number }
+          | undefined;
+      }
+    } else {
+      anchor = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, created_at FROM studio_dispatch_messages WHERE id = ? LIMIT 1`,
+        )
+        .get(cursor) as { _rowid: number; created_at: number } | undefined;
+    }
+    if (!anchor) {
+      throw new ServiceError(`Invalid pagination cursor '${cursor}'`, 400, "INVALID_CURSOR");
+    }
+    return anchor;
+  }
+
+  listGlobalDispatchMessages(
+    allowedProjectIds: Set<string> | null,
+    options: {
+      limit?: number;
+      beforeCursor?: string;
+      afterCursor?: string;
+      aroundMessageId?: string;
+    } = {},
+  ): StudioGlobalDispatchMessagesPage {
+    reconcileStaleDecisionCards(this.db);
+    reconcileGlobalDecisionCards(this.db);
+    ensureGlobalThreadRow(this.db);
+    const limit = options.limit ?? 30;
+    const totalCount = (
+      this.db
+        .prepare("SELECT COUNT(*) AS count FROM studio_dispatch_messages")
+        .get() as { count: number }
+    ).count;
+
+    type GlobalMsgRow = {
+      _rowid: number;
+      id: string;
+      role: DispatchMessageRole;
+      kind: DispatchMessageKind;
+      content_md: string;
+      payload_json: string;
+      target_project_ids_json: string;
+      linked_project_id: string | null;
+      linked_project_message_id: string | null;
+      status: DispatchMessageStatus;
+      decision_choice: string | null;
+      created_at: number;
+      resolved_at: number | null;
+    };
+
+    if (options.aroundMessageId !== undefined) {
+      const targetRow = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, * FROM studio_dispatch_messages WHERE id = ? LIMIT 1`,
+        )
+        .get(options.aroundMessageId) as GlobalMsgRow | undefined;
+      if (!targetRow) {
+        return {
+          messages: [],
+          targetFound: false,
+          pagination: {
+            totalCount,
+            hasMoreOlder: false,
+            hasMoreNewer: false,
+            oldestCursor: null,
+            newestCursor: null,
+          },
+        };
+      }
+      const beforeLimit = Math.floor((limit - 1) / 2);
+      const beforeDesc =
+        beforeLimit > 0
+          ? (this.db
+              .prepare(
+                `SELECT rowid AS _rowid, * FROM studio_dispatch_messages
+                 WHERE created_at < ? OR (created_at = ? AND rowid < ?)
+                 ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+              )
+              .all(
+                targetRow.created_at,
+                targetRow.created_at,
+                targetRow._rowid,
+                beforeLimit + 1,
+              ) as GlobalMsgRow[])
+          : [];
+      const hasMoreOlder = beforeDesc.length > beforeLimit;
+      const beforeSlice = hasMoreOlder
+        ? beforeDesc.slice(0, beforeLimit)
+        : beforeDesc;
+      const afterLimit = Math.max(0, limit - 1 - beforeSlice.length);
+      const afterAsc =
+        afterLimit > 0
+          ? (this.db
+              .prepare(
+                `SELECT rowid AS _rowid, * FROM studio_dispatch_messages
+                 WHERE created_at > ? OR (created_at = ? AND rowid > ?)
+                 ORDER BY created_at ASC, rowid ASC LIMIT ?`,
+              )
+              .all(
+                targetRow.created_at,
+                targetRow.created_at,
+                targetRow._rowid,
+                afterLimit + 1,
+              ) as GlobalMsgRow[])
+          : [];
+      const hasMoreNewer = afterAsc.length > afterLimit;
+      const afterSlice = hasMoreNewer
+        ? afterAsc.slice(0, afterLimit)
+        : afterAsc;
+      beforeSlice.reverse();
+      const windowRows = [...beforeSlice, targetRow, ...afterSlice];
+      return {
+        messages: this.filterGlobalMessagesByAccess(
+          windowRows.map((r) => this.mapGlobalMessageRow(r)),
+          allowedProjectIds,
+        ),
+        targetFound: true,
+        pagination: {
+          totalCount,
+          hasMoreOlder,
+          hasMoreNewer,
+          oldestCursor:
+            windowRows.length > 0 ? formatDispatchCursor(windowRows[0]!) : null,
+          newestCursor:
+            windowRows.length > 0
+              ? formatDispatchCursor(windowRows[windowRows.length - 1]!)
+              : null,
+        },
+      };
+    }
+
+    if (options.beforeCursor !== undefined) {
+      const anchor = this.resolveGlobalMessageAnchor(options.beforeCursor);
+      const descRows = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, * FROM studio_dispatch_messages
+           WHERE created_at < ? OR (created_at = ? AND rowid < ?)
+           ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(anchor.created_at, anchor.created_at, anchor._rowid, limit + 1) as GlobalMsgRow[];
+      const hasMoreOlder = descRows.length > limit;
+      const pageRows = hasMoreOlder ? descRows.slice(0, limit) : descRows;
+      pageRows.reverse();
+      return {
+        messages: this.filterGlobalMessagesByAccess(
+          pageRows.map((r) => this.mapGlobalMessageRow(r)),
+          allowedProjectIds,
+        ),
+        pagination: {
+          totalCount,
+          hasMoreOlder,
+          hasMoreNewer: true,
+          oldestCursor:
+            pageRows.length > 0 ? formatDispatchCursor(pageRows[0]!) : null,
+          newestCursor:
+            pageRows.length > 0
+              ? formatDispatchCursor(pageRows[pageRows.length - 1]!)
+              : null,
+        },
+      };
+    }
+
+    if (options.afterCursor !== undefined) {
+      const anchor = this.resolveGlobalMessageAnchor(options.afterCursor);
+      const ascRows = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, * FROM studio_dispatch_messages
+           WHERE created_at > ? OR (created_at = ? AND rowid > ?)
+           ORDER BY created_at ASC, rowid ASC LIMIT ?`,
+        )
+        .all(anchor.created_at, anchor.created_at, anchor._rowid, limit + 1) as GlobalMsgRow[];
+      const hasMoreNewer = ascRows.length > limit;
+      const pageRows = hasMoreNewer ? ascRows.slice(0, limit) : ascRows;
+      return {
+        messages: this.filterGlobalMessagesByAccess(
+          pageRows.map((r) => this.mapGlobalMessageRow(r)),
+          allowedProjectIds,
+        ),
+        pagination: {
+          totalCount,
+          hasMoreOlder: true,
+          hasMoreNewer,
+          oldestCursor:
+            pageRows.length > 0 ? formatDispatchCursor(pageRows[0]!) : null,
+          newestCursor:
+            pageRows.length > 0
+              ? formatDispatchCursor(pageRows[pageRows.length - 1]!)
+              : null,
+        },
+      };
+    }
+
+    const descRows = this.db
+      .prepare(
+        `SELECT rowid AS _rowid, * FROM studio_dispatch_messages
+         ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(limit + 1) as GlobalMsgRow[];
+    const hasMoreOlder = descRows.length > limit;
+    const pageRows = hasMoreOlder ? descRows.slice(0, limit) : descRows;
+    pageRows.reverse();
+    return {
+      messages: this.filterGlobalMessagesByAccess(
+        pageRows.map((r) => this.mapGlobalMessageRow(r)),
+        allowedProjectIds,
+      ),
+      pagination: {
+        totalCount,
+        hasMoreOlder,
+        hasMoreNewer: false,
+        oldestCursor:
+          pageRows.length > 0 ? formatDispatchCursor(pageRows[0]!) : null,
+        newestCursor:
+          pageRows.length > 0
+            ? formatDispatchCursor(pageRows[pageRows.length - 1]!)
+            : null,
+      },
+    };
+  }
+
+  async saveGlobalDispatchImageAttachment(params: {
+    uploadedByUserId: string | null;
+    fileName: string;
+    mimeType: string;
+    fileStream: NodeJS.ReadableStream & { truncated?: boolean };
+  }): Promise<DispatchAttachment> {
+    return this.schedulingOrchestrator.attachments.saveGlobalImageStream(params);
+  }
+
+  getGlobalDispatchAttachmentFile(attachmentId: string): {
+    attachment: DispatchAttachment;
+    absPath: string;
+  } {
+    return this.schedulingOrchestrator.attachments.getGlobalAttachmentFile(
+      attachmentId,
+    );
+  }
+
+  sendGlobalUserMessage(params: {
+    text: string;
+    targetProjectIds?: string[];
+    attachmentIds?: string[];
+    authorUserId?: string | null;
+    canManageProjects?: boolean;
+    allowedProjectIds: Set<string> | null;
+  }): {
+    userMessage: StudioGlobalDispatchMessage;
+    thread: StudioGlobalDispatchThread;
+  } {
+    const res = this.schedulingOrchestrator.sendGlobalUserMessage(params);
+    return {
+      userMessage: res.userMessage as unknown as StudioGlobalDispatchMessage,
+      thread: this.ensureGlobalThread(),
+    };
+  }
+
+  async resolveGlobalDecision(
+    messageId: string,
+    choiceOrInput:
+      | string
+      | {
+          choice?: string;
+          freeText?: string;
+          customNote?: string;
+        },
+    customNote?: string,
+    allowedProjectIds: Set<string> | null = null,
+    context?: {
+      authorUserId?: string | null;
+      canManageProjects?: boolean;
+    },
+  ): Promise<{
+    message: StudioGlobalDispatchMessage;
+    thread: StudioGlobalDispatchThread;
+  }> {
+    await this.schedulingOrchestrator.resolveGlobalDecision(
+      messageId,
+      choiceOrInput,
+      customNote,
+      allowedProjectIds,
+      context,
+    );
+    const updated = this.db
+      .prepare("SELECT * FROM studio_dispatch_messages WHERE id = ?")
+      .get(messageId) as {
+      id: string;
+      role: DispatchMessageRole;
+      kind: DispatchMessageKind;
+      content_md: string;
+      payload_json: string;
+      target_project_ids_json: string;
+      linked_project_id: string | null;
+      linked_project_message_id: string | null;
+      status: DispatchMessageStatus;
+      decision_choice: string | null;
+      created_at: number;
+      resolved_at: number | null;
+    };
+    return {
+      message: this.mapGlobalMessageRow(updated),
+      thread: this.ensureGlobalThread(),
+    };
+  }
+
+  private getUserMessageOutline(projectId: string): DispatchOutlineItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, content_md, payload_json, created_at
+         FROM dispatch_messages
+         WHERE project_id = ? AND role = 'user'
+         ORDER BY created_at ASC, rowid ASC`,
+      )
+      .all(projectId) as Array<{
+      id: string;
+      content_md: string;
+      payload_json: string;
+      created_at: number;
+    }>;
+
+    return rows.map((row, index) => {
+      const cleanedContent = row.content_md.trim();
+      let previewSource = cleanedContent;
+      if (!previewSource) {
+        const payload = parseJson<Record<string, unknown>>(row.payload_json, {});
+        const attachments = Array.isArray(payload.attachments)
+          ? (payload.attachments as Array<{ name?: string }>)
+              .filter((a) => typeof a?.name === "string" && a.name.trim())
+              .map((a) => ({ name: a.name!.trim() }))
+          : [];
+        previewSource =
+          attachments.length > 0
+            ? formatDispatchAttachmentSummary(attachments)
+            : "(空消息)";
+      }
+      return {
+        id: row.id,
+        turnIndex: index + 1,
+        preview: formatOutlinePreview(previewSource),
+        createdAt: row.created_at,
+      };
+    });
+  }
+
+  private resolveDispatchMessageAnchor(
+    projectId: string,
+    cursor: string,
+  ): { _rowid: number; created_at: number } {
+    let anchor: { _rowid: number; created_at: number } | undefined;
+    const cursorMatch = /^(-?\d+):(\d+)$/.exec(cursor);
+    if (cursorMatch) {
+      const parsedCreatedAt = Number(cursorMatch[1]);
+      const parsedRowId = Number(cursorMatch[2]);
+      if (Number.isSafeInteger(parsedCreatedAt) && Number.isSafeInteger(parsedRowId) && parsedRowId > 0) {
+        anchor = this.db
+          .prepare(
+            `SELECT rowid AS _rowid, created_at
+             FROM dispatch_messages
+             WHERE project_id = ? AND created_at = ? AND rowid = ?
+             LIMIT 1`,
+          )
+          .get(projectId, parsedCreatedAt, parsedRowId) as
+          | { _rowid: number; created_at: number }
+          | undefined;
+      }
+    } else {
+      anchor = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, created_at
+           FROM dispatch_messages
+           WHERE id = ? AND project_id = ?
+           LIMIT 1`,
+        )
+        .get(cursor, projectId) as { _rowid: number; created_at: number } | undefined;
+    }
+
+    if (!anchor) {
+      throw new ServiceError(`Invalid pagination cursor '${cursor}'`, 400, "INVALID_CURSOR");
+    }
+    return anchor;
+  }
+
+  private hydrateMessages(
+    projectId: string,
+    messages: DispatchMessage[],
+    preloaded?: {
+      jobs?: OrcaWorkerJob[];
+      thread?: ProjectDispatchThread;
+      settings?: StudioSettings;
+    },
+  ): DispatchMessage[] {
+    if (!messages.some((m) => m.kind === "progress_capsule")) {
+      return messages;
+    }
+    const thread = preloaded?.thread ?? this.ensureThread(projectId);
+    const settings = preloaded?.settings ?? this.getSettings();
+    const coordRuntime = resolveCoordinatorRuntime(thread, settings);
+    const jobs =
+      preloaded?.jobs ??
+      (
+        this.db
+          .prepare("SELECT * FROM orca_worker_jobs WHERE project_id = ? ORDER BY created_at ASC")
+          .all(projectId) as WorkerJobRow[]
+      ).map(mapJobRow);
+    const jobById = new Map(jobs.map((j) => [j.id, j]));
+
+    return messages.map((msg) => {
+      if (msg.kind !== "progress_capsule") return msg;
+      const payload = { ...msg.payload };
+      payload.dispatcherAgent =
+        typeof payload.dispatcherAgent === "string" && payload.dispatcherAgent.trim()
+          ? payload.dispatcherAgent.trim()
+          : coordRuntime.agentId;
+      payload.dispatcherModel =
+        typeof payload.dispatcherModel === "string" && payload.dispatcherModel.trim()
+          ? payload.dispatcherModel.trim()
+          : coordRuntime.modelId ?? null;
+      payload.dispatcherModelLabel =
+        typeof payload.dispatcherModelLabel === "string" && payload.dispatcherModelLabel.trim()
+          ? payload.dispatcherModelLabel.trim()
+          : (typeof payload.dispatcherModel === "string" ? payload.dispatcherModel : "") ||
+            coordRuntime.effectiveModelLabel;
+
+      const batchJobs = jobs.filter((j) => j.dispatchMessageId === msg.id);
+      const rawPayloadJobs = Array.isArray(payload.jobs)
+        ? (payload.jobs as Array<Record<string, unknown>>)
+        : [];
+      if (rawPayloadJobs.length > 0) {
+        payload.jobs = rawPayloadJobs.map((pj) => {
+          const jobId = typeof pj.id === "string" ? pj.id : "";
+          const live = jobId ? jobById.get(jobId) : undefined;
+          if (!live) {
+            return {
+              ...pj,
+              agentId:
+                typeof pj.agentId === "string" && pj.agentId
+                  ? pj.agentId
+                  : settings.workerAgent || "antigravity",
+              effectiveModelLabel:
+                typeof pj.effectiveModelLabel === "string" && pj.effectiveModelLabel
+                  ? pj.effectiveModelLabel
+                  : typeof pj.modelId === "string" && pj.modelId
+                    ? pj.modelId
+                    : "默认模型",
+            };
+          }
+          return {
+            ...pj,
+            status: live.status,
+            attemptNo: live.attemptNo,
+            agentId: live.agentId,
+            modelId: live.modelId,
+            effectiveModelLabel: live.effectiveModelLabel ?? "默认模型",
+            modelTier: live.modelTier ?? "t2",
+            modelSource: live.modelSource ?? "executor_default",
+            worktreeMode: live.worktreeMode,
+            dependsOnJobIds: live.dependsOnJobIds,
+          };
+        });
+      } else if (batchJobs.length > 0) {
+        payload.jobs = batchJobs.map((live) => ({
+          id: live.id,
+          taskTitle: live.taskTitle,
+          roleLabel: live.roleLabel,
+          status: live.status,
+          attemptNo: live.attemptNo,
+          agentId: live.agentId,
+          modelId: live.modelId,
+          effectiveModelLabel: live.effectiveModelLabel ?? "默认模型",
+          modelTier: live.modelTier ?? "t2",
+          modelSource: live.modelSource ?? "executor_default",
+          worktreeMode: live.worktreeMode,
+          dependsOnJobIds: live.dependsOnJobIds,
+        }));
+      }
+      return { ...msg, payload };
+    });
+  }
+
+  getThreadState(
+    projectId: string,
+    options?: { messageLimit?: number },
+  ): ProjectDispatchState {
+    reconcileStaleDecisionCards(this.db, projectId);
+    const thread = this.ensureThread(projectId);
+    const totalCount = (
+      this.db
+        .prepare("SELECT COUNT(*) AS count FROM dispatch_messages WHERE project_id = ?")
+        .get(projectId) as { count: number }
+    ).count;
+
+    let messageRows: DispatchMessageRowWithRowId[];
+    let hasMoreOlder = false;
+    if (options?.messageLimit !== undefined) {
+      const limit = options.messageLimit;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+        throw new ServiceError("messageLimit must be an integer between 1 and 200", 400, "INVALID_LIMIT");
+      }
+      const descRows = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, *
+           FROM dispatch_messages
+           WHERE project_id = ?
+           ORDER BY created_at DESC, rowid DESC
+           LIMIT ?`,
+        )
+        .all(projectId, limit + 1) as DispatchMessageRowWithRowId[];
+      hasMoreOlder = descRows.length > limit;
+      messageRows = hasMoreOlder ? descRows.slice(0, limit) : descRows;
+      messageRows.reverse();
+    } else {
+      messageRows = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, *
+           FROM dispatch_messages
+           WHERE project_id = ?
+           ORDER BY created_at ASC, rowid ASC`,
+        )
+        .all(projectId) as DispatchMessageRowWithRowId[];
+    }
+
+    const messages = messageRows.map(mapMessageRow);
+    const messagePagination: DispatchMessagePagination = {
+      totalCount,
+      hasMoreOlder,
+      hasMoreNewer: false,
+      oldestCursor: messageRows.length > 0 ? formatDispatchCursor(messageRows[0]!) : null,
+      newestCursor:
+        messageRows.length > 0 ? formatDispatchCursor(messageRows[messageRows.length - 1]!) : null,
+    };
+    const userMessageOutline = this.getUserMessageOutline(projectId);
+
+    const jobs = (
+      this.db
+        .prepare(
+          "SELECT * FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NULL ORDER BY created_at ASC",
+        )
+        .all(projectId) as WorkerJobRow[]
+    ).map(mapJobRow);
+
+    const archivedJobsCount = (
+      this.db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM orca_worker_jobs WHERE project_id = ? AND archived_at IS NOT NULL",
+        )
+        .get(projectId) as { count: number }
+    ).count;
+
+    const archivedDagTasksCount = (
+      this.db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM tasks WHERE project_id = ? AND archived_at IS NOT NULL",
+        )
+        .get(projectId) as { count: number }
+    ).count;
+
+    const skills = this.skillService.listSkillsForProject(projectId);
+    const project = this.projectService.getProjectById(projectId);
+    const settings = this.getSettings();
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    const listing = scanProjectKnowledge(projectId, workspaceRoot, jobs);
+    const linked = linkJobsToKnowledge(jobs, listing.items);
+    const enrichedJobs: OrcaWorkerJob[] = jobs.map((job) => {
+      const refs = linked.get(job.id);
+      const workerSessions = this.schedulingOrchestrator.getWorkerSessionSummaries(
+        job.id,
+      );
+      const activeWorkersCount = workerSessions.filter((w) => w.isActive).length;
+      const liveActivity = this.schedulingOrchestrator.getWorkerLiveActivity(
+        job.id,
+      );
+      return {
+        ...job,
+        ...(refs
+          ? { deliverables: refs.deliverables, referencedDocs: refs.referencedDocs }
+          : {}),
+        liveActivity,
+        activeWorkersCount,
+        workerSessions,
+      };
+    });
+
+    const latestCompaction = getLatestCompaction(this.db, projectId);
+    const compactionsCount = listCompactions(this.db, projectId).length;
+    const pendingEvolutionsCount = this.evolutionService.listProposals({
+      projectId,
+      status: "draft",
+    }).length;
+    const metrics = getProjectMetrics(this.db, projectId, settings.dailyBudgetUsd);
+
+    let screenshots: Array<{ name: string; url: string }> | undefined;
+    try {
+      const starterDir =
+        typeof project?.settings?.starterWebDir === "string"
+          ? project.settings.starterWebDir.trim()
+          : "";
+      if (starterDir) {
+        const shotsDir = path.join(starterDir, "docs", "screenshots");
+        if (fs.existsSync(shotsDir) && fs.statSync(shotsDir).isDirectory()) {
+          const files = fs
+            .readdirSync(shotsDir)
+            .filter((f) => /\.(png|jpe?g|webp)$/i.test(f))
+            .sort()
+            .slice(0, 20);
+          if (files.length > 0) {
+            screenshots = files.map((fileName) => ({
+              name: fileName,
+              url: `/sandbox/projects/${encodeURIComponent(projectId)}/preview/docs/screenshots/${encodeURIComponent(fileName)}`,
+            }));
+          }
+        }
+      }
+    } catch {}
+
+    const coordRuntime = resolveCoordinatorRuntime(thread, settings);
+    const enrichedThread: ProjectDispatchThread = {
+      ...thread,
+      effectiveDispatcherAgent: coordRuntime.agentId,
+      effectiveDispatcherModel: coordRuntime.modelId,
+      effectiveDispatcherModelLabel: coordRuntime.effectiveModelLabel,
+      dispatcherModelSource: coordRuntime.modelSource,
+    };
+    const hydratedMessages = this.hydrateMessages(projectId, messages, {
+      jobs: enrichedJobs,
+      thread: enrichedThread,
+      settings,
+    });
+    const pendingDecisionIds = (
+      this.db
+        .prepare(
+          `SELECT id FROM dispatch_messages
+           WHERE project_id = ? AND kind = 'decision_card' AND status = 'pending_decision'
+           ORDER BY created_at DESC`,
+        )
+        .all(projectId) as Array<{ id: string }>
+    ).map((r) => r.id);
+
+    return {
+      thread: enrichedThread,
+      messages: hydratedMessages,
+      jobs: enrichedJobs,
+      archivedJobsCount,
+      archivedDagTasksCount,
+      skills,
+      knowledgeCount: listing.items.length,
+      compactionsCount,
+      latestCompaction,
+      pendingEvolutionsCount,
+      metrics,
+      messagePagination,
+      userMessageOutline,
+      pendingDecisionIds,
+      ...(screenshots ? { screenshots } : {}),
+    };
+  }
+
+  listDispatchMessages(
+    projectId: string,
+    options: {
+      limit?: number;
+      beforeCursor?: string;
+      afterCursor?: string;
+      aroundMessageId?: string;
+    } = {},
+  ): DispatchMessagesPage {
+    reconcileStaleDecisionCards(this.db, projectId);
+    this.ensureThread(projectId);
+    const limit = options.limit ?? 30;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      throw new ServiceError("limit must be an integer between 1 and 100", 400, "INVALID_LIMIT");
+    }
+
+    const activeModes = [options.beforeCursor, options.afterCursor, options.aroundMessageId].filter(
+      (v) => v !== undefined,
+    );
+    if (activeModes.length > 1) {
+      throw new ServiceError(
+        "beforeCursor, afterCursor, and aroundMessageId are mutually exclusive",
+        400,
+        "INVALID_QUERY",
+      );
+    }
+
+    const totalCount = (
+      this.db
+        .prepare("SELECT COUNT(*) AS count FROM dispatch_messages WHERE project_id = ?")
+        .get(projectId) as { count: number }
+    ).count;
+
+    if (options.aroundMessageId !== undefined) {
+      const targetRow = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, * FROM dispatch_messages WHERE id = ? AND project_id = ? LIMIT 1`,
+        )
+        .get(options.aroundMessageId, projectId) as DispatchMessageRowWithRowId | undefined;
+
+      if (!targetRow) {
+        return {
+          messages: [],
+          targetFound: false,
+          pagination: {
+            totalCount,
+            hasMoreOlder: false,
+            hasMoreNewer: false,
+            oldestCursor: null,
+            newestCursor: null,
+          },
+        };
+      }
+
+      const beforeLimit = Math.floor((limit - 1) / 2);
+      let beforeDesc =
+        beforeLimit > 0
+          ? (this.db
+              .prepare(
+                `SELECT rowid AS _rowid, * FROM dispatch_messages
+                 WHERE project_id = ? AND (created_at < ? OR (created_at = ? AND rowid < ?))
+                 ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+              )
+              .all(projectId, targetRow.created_at, targetRow.created_at, targetRow._rowid, beforeLimit + 1) as DispatchMessageRowWithRowId[])
+          : [];
+      let hasMoreOlder = beforeDesc.length > beforeLimit;
+      let beforeSlice = hasMoreOlder ? beforeDesc.slice(0, beforeLimit) : beforeDesc;
+
+      const afterLimit = Math.max(0, limit - 1 - beforeSlice.length);
+      const afterAsc =
+        afterLimit > 0
+          ? (this.db
+              .prepare(
+                `SELECT rowid AS _rowid, * FROM dispatch_messages
+                 WHERE project_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?))
+                 ORDER BY created_at ASC, rowid ASC LIMIT ?`,
+              )
+              .all(projectId, targetRow.created_at, targetRow.created_at, targetRow._rowid, afterLimit + 1) as DispatchMessageRowWithRowId[])
+          : [];
+      const hasMoreNewer = afterAsc.length > afterLimit;
+      const afterSlice = hasMoreNewer ? afterAsc.slice(0, afterLimit) : afterAsc;
+
+      if (!hasMoreNewer && hasMoreOlder && beforeSlice.length + 1 + afterSlice.length < limit) {
+        const toppedBeforeLimit = Math.max(0, limit - 1 - afterSlice.length);
+        beforeDesc = this.db
+          .prepare(
+            `SELECT rowid AS _rowid, * FROM dispatch_messages
+             WHERE project_id = ? AND (created_at < ? OR (created_at = ? AND rowid < ?))
+             ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+          )
+          .all(projectId, targetRow.created_at, targetRow.created_at, targetRow._rowid, toppedBeforeLimit + 1) as DispatchMessageRowWithRowId[];
+        hasMoreOlder = beforeDesc.length > toppedBeforeLimit;
+        beforeSlice = hasMoreOlder ? beforeDesc.slice(0, toppedBeforeLimit) : beforeDesc;
+      }
+
+      beforeSlice.reverse();
+      const windowRows = [...beforeSlice, targetRow, ...afterSlice];
+      return {
+        messages: this.hydrateMessages(projectId, windowRows.map(mapMessageRow)),
+        targetFound: true,
+        pagination: {
+          totalCount,
+          hasMoreOlder,
+          hasMoreNewer,
+          oldestCursor: windowRows.length > 0 ? formatDispatchCursor(windowRows[0]!) : null,
+          newestCursor: windowRows.length > 0 ? formatDispatchCursor(windowRows[windowRows.length - 1]!) : null,
+        },
+      };
+    }
+
+    if (options.beforeCursor !== undefined) {
+      const anchor = this.resolveDispatchMessageAnchor(projectId, options.beforeCursor);
+      const descRows = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, * FROM dispatch_messages
+           WHERE project_id = ? AND (created_at < ? OR (created_at = ? AND rowid < ?))
+           ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+        )
+        .all(projectId, anchor.created_at, anchor.created_at, anchor._rowid, limit + 1) as DispatchMessageRowWithRowId[];
+      const hasMoreOlder = descRows.length > limit;
+      const pageRows = hasMoreOlder ? descRows.slice(0, limit) : descRows;
+      pageRows.reverse();
+      return {
+        messages: this.hydrateMessages(projectId, pageRows.map(mapMessageRow)),
+        pagination: {
+          totalCount,
+          hasMoreOlder,
+          hasMoreNewer: true,
+          oldestCursor: pageRows.length > 0 ? formatDispatchCursor(pageRows[0]!) : null,
+          newestCursor: pageRows.length > 0 ? formatDispatchCursor(pageRows[pageRows.length - 1]!) : null,
+        },
+      };
+    }
+
+    if (options.afterCursor !== undefined) {
+      const anchor = this.resolveDispatchMessageAnchor(projectId, options.afterCursor);
+      const ascRows = this.db
+        .prepare(
+          `SELECT rowid AS _rowid, * FROM dispatch_messages
+           WHERE project_id = ? AND (created_at > ? OR (created_at = ? AND rowid > ?))
+           ORDER BY created_at ASC, rowid ASC LIMIT ?`,
+        )
+        .all(projectId, anchor.created_at, anchor.created_at, anchor._rowid, limit + 1) as DispatchMessageRowWithRowId[];
+      const hasMoreNewer = ascRows.length > limit;
+      const pageRows = hasMoreNewer ? ascRows.slice(0, limit) : ascRows;
+      return {
+        messages: this.hydrateMessages(projectId, pageRows.map(mapMessageRow)),
+        pagination: {
+          totalCount,
+          hasMoreOlder: true,
+          hasMoreNewer,
+          oldestCursor: pageRows.length > 0 ? formatDispatchCursor(pageRows[0]!) : null,
+          newestCursor: pageRows.length > 0 ? formatDispatchCursor(pageRows[pageRows.length - 1]!) : null,
+        },
+      };
+    }
+
+    const descRows = this.db
+      .prepare(
+        `SELECT rowid AS _rowid, * FROM dispatch_messages WHERE project_id = ?
+         ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+      )
+      .all(projectId, limit + 1) as DispatchMessageRowWithRowId[];
+    const hasMoreOlder = descRows.length > limit;
+    const pageRows = hasMoreOlder ? descRows.slice(0, limit) : descRows;
+    pageRows.reverse();
+    return {
+      messages: this.hydrateMessages(projectId, pageRows.map(mapMessageRow)),
+      pagination: {
+        totalCount,
+        hasMoreOlder,
+        hasMoreNewer: false,
+        oldestCursor: pageRows.length > 0 ? formatDispatchCursor(pageRows[0]!) : null,
+        newestCursor: pageRows.length > 0 ? formatDispatchCursor(pageRows[pageRows.length - 1]!) : null,
+      },
+    };
+  }
+
+  async getProjectExecutionTrace(
+    projectId: string,
+    options: {
+      capsuleMessageId?: string;
+      scope?: "latest" | "all";
+    } = {},
+  ): Promise<ProjectExecutionTrace> {
+    const state = this.getThreadState(projectId);
+    const settings = this.getSettings();
+    return buildProjectExecutionTrace({
+      db: this.db,
+      projectId,
+      thread: state.thread,
+      settings,
+      messages: state.messages,
+      jobs: state.jobs,
+      inboxMessages: [],
+      capsuleMessageId: options.capsuleMessageId,
+      scope: options.scope,
+    });
+  }
+
+  getProjectKnowledge(
+    projectId: string,
+    options?: ScanKnowledgeOptions,
+  ): ProjectKnowledgeListing {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const jobs = (
+      this.db
+        .prepare("SELECT * FROM orca_worker_jobs WHERE project_id = ? ORDER BY created_at ASC")
+        .all(projectId) as WorkerJobRow[]
+    ).map(mapJobRow);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    return scanProjectKnowledge(projectId, workspaceRoot, jobs, options);
+  }
+
+  getProjectKnowledgeFile(
+    projectId: string,
+    relPath: string,
+  ): { item: ProjectKnowledgeItem; content: string } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    if (/^docs\/_ledger\//i.test(relPath.replace(/\\/g, "/"))) {
+      ensureProjectLedgers(workspaceRoot, project.name, project.engineType);
+      refreshProjectStateDigest(
+        this.db,
+        projectId,
+        workspaceRoot,
+        project.name,
+        project.engineType,
+      );
+    }
+    return readKnowledgeTextFile(projectId, workspaceRoot, relPath);
+  }
+
+  getProjectKnowledgeRawFile(
+    projectId: string,
+    relPath: string,
+  ): {
+    absPath: string;
+    mimeType: string;
+    sizeBytes: number;
+    fileName: string;
+    isDownloadAttachment: boolean;
+  } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    return resolveKnowledgeRawFile(workspaceRoot, relPath);
+  }
+
+  saveProjectKnowledgeFile(
+    projectId: string,
+    input: {
+      category: KnowledgeCategory;
+      fileName: string;
+      content: string;
+      docType?: KnowledgeDocType;
+    },
+  ): { item: ProjectKnowledgeItem; content: string } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    return writeKnowledgeTextFile(projectId, workspaceRoot, input);
+  }
+
+  updateKnowledgeDocStatus(
+    projectId: string,
+    relPath: string,
+    status: KnowledgeDocStatus,
+    supersededBy?: string,
+  ): { item: ProjectKnowledgeItem; content: string } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    const updated = updateKnowledgeDocStatus(
+      projectId,
+      workspaceRoot,
+      relPath,
+      status,
+      supersededBy,
+    );
+    refreshProjectRepoMap(workspaceRoot, project.name, project.engineType);
+    this.broadcastUpdate(projectId);
+    return updated;
+  }
+
+  updateKnowledgeDocAdmission(
+    projectId: string,
+    relPath: string,
+    admitted: boolean,
+    docType?: KnowledgeDocType,
+  ): { item: ProjectKnowledgeItem; content: string } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    const updated = updateKnowledgeDocAdmission(
+      projectId,
+      workspaceRoot,
+      relPath,
+      admitted,
+      docType,
+    );
+    refreshProjectRepoMap(workspaceRoot, project.name, project.engineType);
+    this.broadcastUpdate(projectId);
+    return updated;
+  }
+
+  listProjectTaskReports(
+    projectId: string,
+    query?: ListTaskReportsQuery,
+  ): ProjectTaskReportsResponse {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    return this.taskReportService.listProjectTaskReports(
+      projectId,
+      workspaceRoot,
+      query,
+    );
+  }
+
+  getProjectTaskReport(
+    projectId: string,
+    taskId: string,
+  ): { report: TaskReportRecord } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    return {
+      report: this.taskReportService.getTaskReport(
+        projectId,
+        taskId,
+        workspaceRoot,
+      ),
+    };
+  }
+
+  upsertProjectTaskReport(
+    projectId: string,
+    taskId: string,
+    input: UpsertTaskReportInput,
+  ): { report: TaskReportRecord } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    const { title, ...payload } = input;
+    const report = this.taskReportService.upsertTaskReport({
+      projectId,
+      taskId,
+      payload,
+      source: "manual",
+      title,
+      workspaceRoot,
+    });
+    this.broadcastUpdate(projectId);
+    return { report };
+  }
+
+  private resolveTaskDiffInputs(
+    projectId: string,
+    taskId: string,
+  ): { workspaceRoot: string | null; reportChangedFiles: string[] } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    let reportChangedFiles: string[] = [];
+    try {
+      const report = this.taskReportService.getTaskReport(
+        projectId,
+        taskId,
+        workspaceRoot,
+      );
+      reportChangedFiles = report.implementation.changedFiles;
+    } catch (err) {
+      const ticketExists = this.db
+        .prepare("SELECT 1 FROM scheduling_tickets WHERE id = ? AND project_id = ?")
+        .get(taskId, projectId);
+      if (!ticketExists) {
+        throw err;
+      }
+    }
+    return { workspaceRoot, reportChangedFiles };
+  }
+
+  getProjectTaskReportDiffFiles(
+    projectId: string,
+    taskId: string,
+  ): TaskReportDiffFilesResponse {
+    const { workspaceRoot, reportChangedFiles } = this.resolveTaskDiffInputs(
+      projectId,
+      taskId,
+    );
+    return this.taskReportDiffService.listDiffFiles({
+      projectId,
+      taskId,
+      workspaceRoot,
+      reportChangedFiles,
+    });
+  }
+
+  getProjectTaskReportFileDiff(
+    projectId: string,
+    taskId: string,
+    query: GetTaskReportFileDiffQuery,
+  ): TaskReportFileDiffResponse {
+    const { workspaceRoot, reportChangedFiles } = this.resolveTaskDiffInputs(
+      projectId,
+      taskId,
+    );
+    return this.taskReportDiffService.getFileDiff({
+      projectId,
+      taskId,
+      workspaceRoot,
+      reportChangedFiles,
+      query,
+    });
+  }
+
+  getProjectTaskReportDiffRaw(
+    projectId: string,
+    taskId: string,
+    query: GetTaskReportDiffRawQuery,
+  ): { buffer: Buffer; mimeType: string; sizeBytes: number } {
+    const { workspaceRoot } = this.resolveTaskDiffInputs(projectId, taskId);
+    const blob = this.taskReportDiffService.getDiffRawBlob({
+      projectId,
+      taskId,
+      workspaceRoot,
+      query,
+    });
+    if (!blob) {
+      throw new ServiceError(
+        `未找到任务 ${taskId} 关联的图片资源`,
+        404,
+        "TASK_REPORT_DIFF_RAW_NOT_FOUND",
+      );
+    }
+    return blob;
+  }
+
+  getProjectLedgers(projectId: string): ProjectLedgersPayload {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    return getProjectLedgersPayload(
+      this.db,
+      projectId,
+      workspaceRoot,
+      project.name,
+      project.engineType,
+    );
+  }
+
+  refreshProjectLedgers(projectId: string): ProjectLedgersPayload {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    ensureProjectLedgers(workspaceRoot, project.name, project.engineType);
+    refreshProjectRepoMap(workspaceRoot, project.name, project.engineType);
+    refreshProjectStateDigest(
+      this.db,
+      projectId,
+      workspaceRoot,
+      project.name,
+      project.engineType,
+    );
+    this.broadcastUpdate(projectId);
+    return this.getProjectLedgers(projectId);
+  }
+
+  getProjectStandardizationAudit(projectId: string): {
+    audit: ProjectStructureAudit;
+  } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    return {
+      audit: auditProjectStructure(workspaceRoot, {
+        engineType: project.engineType,
+      }),
+    };
+  }
+
+  applyProjectStandardization(
+    projectId: string,
+    input: Partial<ApplyProjectStandardizationBody>,
+  ): { result: StandardizationApplyResult } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    const result = applyWorkspaceStandardization(workspaceRoot, {
+      ...input,
+      projectName: project.name,
+      engineType: project.engineType,
+    });
+    this.broadcastUpdate(projectId);
+    return { result };
+  }
+
+  rollbackProjectStandardization(
+    projectId: string,
+    runId: string,
+  ): { result: StandardizationRollbackResult } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    const result = rollbackWorkspaceStandardization(workspaceRoot, runId);
+    refreshProjectRepoMap(workspaceRoot, project.name, project.engineType);
+    this.broadcastUpdate(projectId);
+    return { result };
+  }
+
+  compactProjectHistory(
+    projectId: string,
+  ): { compaction: DispatchCompactionRecord | null; thread: ProjectDispatchThread } {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    const compaction = compactDispatchHistory(this.db, projectId, workspaceRoot, {
+      projectName: project.name,
+      engineType: project.engineType,
+      keepRecentCount: 6,
+      minMessagesToCompact: 2,
+    });
+    this.broadcastUpdate(projectId);
+    return { compaction, thread: this.ensureThread(projectId) };
+  }
+
+  getProjectMetrics(projectId: string): ProjectMetricsPayload {
+    this.projectService.requireProjectById(projectId);
+    const settings = this.getSettings();
+    return getProjectMetrics(this.db, projectId, settings.dailyBudgetUsd);
+  }
+
+  async saveDispatchImageAttachment(params: {
+    projectId: string;
+    uploadedByUserId: string | null;
+    fileName: string;
+    mimeType: string;
+    fileStream: NodeJS.ReadableStream & { truncated?: boolean };
+  }): Promise<DispatchAttachment> {
+    this.projectService.requireProjectById(params.projectId);
+    return this.schedulingOrchestrator.attachments.saveImageStream(params);
+  }
+
+  getDispatchAttachmentFile(
+    projectId: string,
+    attachmentId: string,
+  ): { attachment: DispatchAttachment; absPath: string } {
+    this.projectService.requireProjectById(projectId);
+    return this.schedulingOrchestrator.attachments.getAttachmentFile(
+      projectId,
+      attachmentId,
+    );
+  }
+
+  sendUserMessage(
+    projectId: string,
+    text: string,
+    attachmentIds: string[] = [],
+  ): { userMessage: DispatchMessage; thread: ProjectDispatchThread } {
+    const cleanText = text.trim();
+    if (!cleanText && attachmentIds.length === 0) {
+      throw new ServiceError(
+        "请输入消息内容或至少附带一张图片",
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+    const res = this.schedulingOrchestrator.sendUserMessage(
+      projectId,
+      cleanText,
+      attachmentIds,
+    );
+    return {
+      userMessage: res.userMessage as unknown as DispatchMessage,
+      thread: this.ensureThread(projectId),
+    };
+  }
+
+  async resolveDecision(
+    projectId: string,
+    messageId: string,
+    choiceOrInput:
+      | string
+      | {
+          choice?: string;
+          freeText?: string;
+          customNote?: string;
+        },
+    customNote?: string,
+  ): Promise<{ message: DispatchMessage; thread: ProjectDispatchThread }> {
+    const exists = this.db
+      .prepare("SELECT id FROM dispatch_messages WHERE id = ? AND project_id = ?")
+      .get(messageId, projectId);
+    if (!exists) {
+      throw new ServiceError(`Decision message '${messageId}' not found`, 404, "DECISION_NOT_FOUND");
+    }
+    await this.schedulingOrchestrator.resolveDecision(
+      projectId,
+      messageId,
+      choiceOrInput,
+      customNote,
+    );
+    const updatedMsg = this.db
+      .prepare("SELECT * FROM dispatch_messages WHERE id = ?")
+      .get(messageId) as DispatchMessageRow;
+    return {
+      message: mapMessageRow(updatedMsg),
+      thread: this.ensureThread(projectId),
+    };
+  }
+
+  async recoverInterruptedThread(
+    projectId: string,
+  ): Promise<{ recovered: boolean; thread: ProjectDispatchThread }> {
+    this.ensureThread(projectId);
+    const rec = this.schedulingOrchestrator.engine.reconcileInterrupted();
+    this.broadcastUpdate(projectId);
+    return {
+      recovered: rec.recoveredTickets > 0,
+      thread: this.ensureThread(projectId),
+    };
+  }
+
+  async retryWorkerJob(
+    projectId: string,
+    jobId: string,
+  ): Promise<OrcaWorkerJob> {
+    const ticket = this.schedulingOrchestrator.engine.getTicket(jobId);
+    if (!ticket || ticket.projectId !== projectId) {
+      throw new ServiceError(`Worker job '${jobId}' not found`, 404, "JOB_NOT_FOUND");
+    }
+    await this.schedulingOrchestrator.retryTicket(projectId, jobId);
+    const row = this.db
+      .prepare("SELECT * FROM orca_worker_jobs WHERE id = ? AND project_id = ?")
+      .get(jobId, projectId) as WorkerJobRow | undefined;
+    if (!row) {
+      throw new ServiceError(`Worker job '${jobId}' not found`, 404, "JOB_NOT_FOUND");
+    }
+    return mapJobRow(row);
+  }
+
+  async sendWorkerMessage(
+    projectId: string,
+    jobId: string,
+    message: string,
+    interrupt = false,
+  ): Promise<{
+    accepted: true;
+    job: OrcaWorkerJob;
+    entry: WorkerStreamEntry;
+    deliveryStatus: WorkerStreamEntry["deliveryStatus"];
+  }> {
+    const ticket = this.schedulingOrchestrator.engine.getTicket(jobId);
+    if (!ticket || ticket.projectId !== projectId) {
+      throw new ServiceError(`Worker job '${jobId}' not found`, 404, "JOB_NOT_FOUND");
+    }
+    const sent = await this.schedulingOrchestrator.sendWorkerDirectMessage(
+      projectId,
+      jobId,
+      message,
+      interrupt,
+    );
+    const row = this.db
+      .prepare("SELECT * FROM orca_worker_jobs WHERE id = ? AND project_id = ?")
+      .get(jobId, projectId) as WorkerJobRow | undefined;
+    if (!row) {
+      throw new ServiceError(`Worker job '${jobId}' not found`, 404, "JOB_NOT_FOUND");
+    }
+    const workerSessions = this.schedulingOrchestrator.getWorkerSessionSummaries(jobId);
+    const job: OrcaWorkerJob = {
+      ...mapJobRow(row),
+      liveActivity: this.schedulingOrchestrator.getWorkerLiveActivity(jobId),
+      activeWorkersCount: workerSessions.filter((w) => w.isActive).length,
+      workerSessions,
+    };
+    return {
+      accepted: true,
+      job,
+      entry: sent.entry,
+      deliveryStatus: sent.entry.deliveryStatus ?? "queued",
+    };
+  }
+
+  async steerWorker(
+    projectId: string,
+    jobId: string,
+    message: string,
+    interrupt = false,
+  ): Promise<OrcaWorkerJob> {
+    const res = await this.sendWorkerMessage(projectId, jobId, message, interrupt);
+    return res.job;
+  }
+
+  async stopWorker(projectId: string, jobId: string): Promise<OrcaWorkerJob> {
+    const ticket = this.schedulingOrchestrator.engine.getTicket(jobId);
+    if (!ticket || ticket.projectId !== projectId) {
+      throw new ServiceError(`Worker job '${jobId}' not found`, 404, "JOB_NOT_FOUND");
+    }
+    await this.schedulingOrchestrator.stopTicket(projectId, jobId);
+    const row = this.db
+      .prepare("SELECT * FROM orca_worker_jobs WHERE id = ? AND project_id = ?")
+      .get(jobId, projectId) as WorkerJobRow | undefined;
+    if (!row) {
+      throw new ServiceError(`Worker job '${jobId}' not found`, 404, "JOB_NOT_FOUND");
+    }
+    return mapJobRow(row);
+  }
+
+  async archiveOrDeleteWorkerJob(
+    projectId: string,
+    jobId: string,
+    options?: { mode?: "archive" | "permanent"; reason?: string },
+  ): Promise<{
+    ok: true;
+    jobId: string;
+    mode: "archive" | "permanent";
+    archivedAt: number | null;
+    alreadyArchived: boolean;
+  }> {
+    this.projectService.requireProjectById(projectId);
+    try {
+      const result = await this.schedulingOrchestrator.archiveOrDeleteWorkerJob(
+        projectId,
+        jobId,
+        options,
+      );
+      return {
+        ok: true,
+        jobId,
+        mode: result.mode,
+        archivedAt: result.archivedAt,
+        alreadyArchived: result.alreadyArchived,
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes("not found")) {
+        throw new ServiceError(message, 404, "JOB_NOT_FOUND");
+      }
+      throw err;
+    }
+  }
+
+  async restoreWorkerJob(
+    projectId: string,
+    jobId: string,
+  ): Promise<{ ok: true; jobId: string }> {
+    this.projectService.requireProjectById(projectId);
+    try {
+      await this.schedulingOrchestrator.restoreWorkerJob(projectId, jobId);
+      return { ok: true, jobId };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (message.includes("not found")) {
+        throw new ServiceError(message, 404, "JOB_NOT_FOUND");
+      }
+      throw err;
+    }
+  }
+
+  listArchivedBoardItems(
+    projectId: string,
+    taskService: {
+      listTasks: (
+        projectId: string,
+        filter?: { onlyArchived?: boolean },
+      ) => Array<{ id: string; [key: string]: unknown }>;
+    },
+  ): {
+    jobs: OrcaWorkerJob[];
+    dagTasks: Array<{ id: string; [key: string]: unknown }>;
+  } {
+    this.projectService.requireProjectById(projectId);
+    const jobs = (
+      this.db
+        .prepare(
+          `SELECT * FROM orca_worker_jobs
+           WHERE project_id = ? AND archived_at IS NOT NULL
+           ORDER BY archived_at DESC, updated_at DESC`,
+        )
+        .all(projectId) as WorkerJobRow[]
+    ).map(mapJobRow);
+    const dagTasks = taskService.listTasks(projectId, { onlyArchived: true });
+    return { jobs, dagTasks };
+  }
+
+  async batchCleanupBoardItems(
+    projectId: string,
+    input: {
+      jobIds: string[];
+      dagTaskIds: string[];
+      mode: "archive" | "permanent";
+      reason?: string;
+    },
+    taskService: {
+      getTaskById: (id: string) => { id: string; projectId: string; status: string } | null;
+      archiveTask: (
+        id: string,
+        opts?: { mode?: "archive" | "permanent"; reason?: string },
+      ) => unknown;
+    },
+  ): Promise<{
+    ok: true;
+    mode: "archive" | "permanent";
+    cleanedJobIds: string[];
+    cleanedDagTaskIds: string[];
+    skippedJobIds: string[];
+    skippedDagTaskIds: string[];
+    failedItems: Array<{ kind: "job" | "dag"; id: string; error: string }>;
+    totalCleaned: number;
+  }> {
+    this.projectService.requireProjectById(projectId);
+    const cleanedJobIds: string[] = [];
+    const skippedJobIds: string[] = [];
+    const cleanedDagTaskIds: string[] = [];
+    const skippedDagTaskIds: string[] = [];
+    const failedItems: Array<{ kind: "job" | "dag"; id: string; error: string }> = [];
+
+    const uniqueJobIds = Array.from(new Set(input.jobIds));
+    for (const jobId of uniqueJobIds) {
+      const row = this.db
+        .prepare(
+          "SELECT id, status, archived_at FROM orca_worker_jobs WHERE id = ? AND project_id = ?",
+        )
+        .get(jobId, projectId) as
+        | { id: string; status: string; archived_at: number | null }
+        | undefined;
+      if (!row) {
+        skippedJobIds.push(jobId);
+        continue;
+      }
+      if (
+        row.status === "running" ||
+        row.status === "starting" ||
+        row.status === "done"
+      ) {
+        skippedJobIds.push(jobId);
+        continue;
+      }
+      if (input.mode === "archive" && row.archived_at !== null) {
+        skippedJobIds.push(jobId);
+        continue;
+      }
+      try {
+        await this.schedulingOrchestrator.archiveOrDeleteWorkerJob(
+          projectId,
+          jobId,
+          { mode: input.mode, reason: input.reason },
+        );
+        cleanedJobIds.push(jobId);
+      } catch (err) {
+        failedItems.push({
+          kind: "job",
+          id: jobId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const uniqueDagIds = Array.from(new Set(input.dagTaskIds));
+    for (const taskId of uniqueDagIds) {
+      const task = taskService.getTaskById(taskId);
+      if (!task || task.projectId !== projectId) {
+        skippedDagTaskIds.push(taskId);
+        continue;
+      }
+      if (task.status === "in_progress" || task.status === "done") {
+        skippedDagTaskIds.push(taskId);
+        continue;
+      }
+      if (input.mode === "archive") {
+        const taskRow = this.db
+          .prepare("SELECT archived_at FROM tasks WHERE id = ? LIMIT 1")
+          .get(taskId) as { archived_at: number | null } | undefined;
+        if (taskRow && taskRow.archived_at !== null) {
+          skippedDagTaskIds.push(taskId);
+          continue;
+        }
+      }
+      try {
+        taskService.archiveTask(taskId, {
+          mode: input.mode,
+          reason: input.reason,
+        });
+        cleanedDagTaskIds.push(taskId);
+      } catch (err) {
+        failedItems.push({
+          kind: "dag",
+          id: taskId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    return {
+      ok: true,
+      mode: input.mode,
+      cleanedJobIds,
+      cleanedDagTaskIds,
+      skippedJobIds,
+      skippedDagTaskIds,
+      failedItems,
+      totalCleaned: cleanedJobIds.length + cleanedDagTaskIds.length,
+    };
+  }
+
+  async batchRestoreBoardItems(
+    projectId: string,
+    input: { jobIds: string[]; dagTaskIds: string[] },
+    taskService: {
+      getTaskById: (id: string) => { id: string; projectId: string } | null;
+      restoreTask: (id: string) => unknown;
+    },
+  ): Promise<{
+    ok: true;
+    restoredJobIds: string[];
+    restoredDagTaskIds: string[];
+    totalRestored: number;
+  }> {
+    this.projectService.requireProjectById(projectId);
+    const restoredJobIds: string[] = [];
+    const restoredDagTaskIds: string[] = [];
+
+    for (const jobId of Array.from(new Set(input.jobIds))) {
+      const row = this.db
+        .prepare(
+          "SELECT id FROM orca_worker_jobs WHERE id = ? AND project_id = ?",
+        )
+        .get(jobId, projectId) as { id: string } | undefined;
+      if (!row) continue;
+      await this.schedulingOrchestrator.restoreWorkerJob(projectId, jobId);
+      restoredJobIds.push(jobId);
+    }
+
+    for (const taskId of Array.from(new Set(input.dagTaskIds))) {
+      const task = taskService.getTaskById(taskId);
+      if (!task || task.projectId !== projectId) continue;
+      taskService.restoreTask(taskId);
+      restoredDagTaskIds.push(taskId);
+    }
+
+    return {
+      ok: true,
+      restoredJobIds,
+      restoredDagTaskIds,
+      totalRestored: restoredJobIds.length + restoredDagTaskIds.length,
+    };
+  }
+
+  async getWorkerLogs(
+    projectId: string,
+    jobId: string,
+    limit = 120,
+    assignmentId?: string,
+  ): Promise<{
+    job: OrcaWorkerJob;
+    workers: WorkerSessionSummary[];
+    activeWorkersCount: number;
+    canSendMessage: boolean;
+    cannotSendReason: string | null;
+    liveActivity: WorkerLiveActivityProtocol | null;
+    entries: WorkerStreamEntry[];
+    messages: WorkerLogMessage[];
+  }> {
+    const row = this.db
+      .prepare("SELECT * FROM orca_worker_jobs WHERE id = ? AND project_id = ?")
+      .get(jobId, projectId) as WorkerJobRow | undefined;
+    if (!row) {
+      throw new ServiceError(`Worker job '${jobId}' not found`, 404, "JOB_NOT_FOUND");
+    }
+    const ticket = this.schedulingOrchestrator.engine.getTicket(jobId);
+    const workers = this.schedulingOrchestrator.getWorkerSessionSummaries(jobId);
+    const activeWorkersCount = workers.filter((w) => w.isActive).length;
+    const liveActivity = this.schedulingOrchestrator.getWorkerLiveActivity(jobId);
+    const sendCap = this.schedulingOrchestrator.getWorkerSendCapability(ticket);
+    const job: OrcaWorkerJob = {
+      ...mapJobRow(row),
+      liveActivity,
+      activeWorkersCount,
+      workerSessions: workers,
+    };
+
+    const inputs = this.schedulingOrchestrator.engine.listInputs(jobId);
+    const entries = this.schedulingOrchestrator.workerStreams.listEntries(jobId, {
+      limit,
+      assignmentId,
+      fallbackInputs: inputs,
+      fallbackResultSummary: job.resultSummary,
+      fallbackUpdatedAt: job.updatedAt,
+    });
+    const messages: WorkerLogMessage[] =
+      this.schedulingOrchestrator.workerStreams.toLegacyLogMessages(entries);
+    if (
+      job.resultSummary &&
+      !entries.some(
+        (e) =>
+          (e.kind === "progress_report" || e.kind === "assistant_message") &&
+          e.body.includes(job.resultSummary!),
+      )
+    ) {
+      messages.push({
+        role: "assistant",
+        subject: "report",
+        body: job.resultSummary,
+        createdAt: job.updatedAt,
+      });
+    }
+    return {
+      job,
+      workers,
+      activeWorkersCount,
+      canSendMessage: sendCap.canSendMessage,
+      cannotSendReason: sendCap.cannotSendReason,
+      liveActivity,
+      entries,
+      messages,
+    };
+  }
+}

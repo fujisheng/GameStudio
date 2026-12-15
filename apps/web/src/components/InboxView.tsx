@@ -1,11 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  MessageSquare,
-  RotateCcw,
-  ShieldAlert,
-} from "lucide-react";
+import { StudioIcon } from "./icons";
 import { api, type ArtifactRecord } from "../lib/api";
 import {
   BLOCKER_CATEGORY_LABELS,
@@ -16,7 +10,12 @@ import {
 import { useStudio } from "../lib/store";
 import { ArtifactPreview } from "./ArtifactPreview";
 
-export function InboxView() {
+interface InboxViewProps {
+  projectIdOverride?: string;
+  compact?: boolean;
+}
+
+export function InboxView({ projectIdOverride, compact = false }: InboxViewProps) {
   const {
     inbox,
     selectedProjectId,
@@ -26,6 +25,8 @@ export function InboxView() {
     openTaskChat,
     openTaskInspector,
   } = useStudio();
+
+  const effectiveProjectFilter = projectIdOverride ?? selectedProjectId;
 
   const [artifactsById, setArtifactsById] = useState<
     Record<string, ArtifactRecord>
@@ -62,21 +63,21 @@ export function InboxView() {
 
   const filteredBlockers = useMemo(
     () =>
-      selectedProjectId === "all"
+      effectiveProjectFilter === "all"
         ? inbox.blockers
-        : inbox.blockers.filter((b) => b.projectId === selectedProjectId),
-    [inbox.blockers, selectedProjectId],
+        : inbox.blockers.filter((b) => b.projectId === effectiveProjectFilter),
+    [inbox.blockers, effectiveProjectFilter],
   );
 
   const filteredGates = useMemo(
     () =>
-      selectedProjectId === "all"
+      effectiveProjectFilter === "all"
         ? inbox.gates
-        : inbox.gates.filter((g) => g.projectId === selectedProjectId),
-    [inbox.gates, selectedProjectId],
+        : inbox.gates.filter((g) => g.projectId === effectiveProjectFilter),
+    [inbox.gates, effectiveProjectFilter],
   );
 
-  // Fetch metadata for all artifactIds attached to pending gates
+  // 拉取闸门挂载产物的元信息
   useEffect(() => {
     const missingIds = new Set<string>();
     for (const gate of filteredGates) {
@@ -118,7 +119,7 @@ export function InboxView() {
     };
   }, [filteredGates, artifactsById]);
 
-  // Listen for interactive HTML sandbox postMessage payloads (authenticated by origin & iframe source)
+  // 严格校验 sandbox iframe 回传数据的 origin 与 contentWindow 归属
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       if (
@@ -190,7 +191,7 @@ export function InboxView() {
       });
       await Promise.all([refreshInbox(), refreshChats()]);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "解决卡点失败");
+      setActionError(err instanceof Error ? err.message : "提交决策失败");
     } finally {
       setBusyIds((prev) => ({ ...prev, [blockerId]: false }));
     }
@@ -210,45 +211,48 @@ export function InboxView() {
       });
       await Promise.all([refreshInbox(), refreshChats()]);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "闸门裁决失败");
+      setActionError(err instanceof Error ? err.message : "确认提交失败");
     } finally {
       setBusyIds((prev) => ({ ...prev, [gateId]: false }));
     }
   };
 
   const totalCount = filteredBlockers.length + filteredGates.length;
+  if (compact && totalCount === 0) {
+    return null;
+  }
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-base sm:text-lg font-semibold text-slate-100">
-            全局收件箱
-          </h2>
-          <p className="text-xs text-slate-400">
-            待解决卡点 {filteredBlockers.length} 项 · 待审批闸门{" "}
-            {filteredGates.length} 项
-          </p>
+      {!compact && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-bold tracking-tight">等你拍板确认</h2>
+            <p className="text-xs gs-text-muted">
+              需要拿主意 {filteredBlockers.length} 项 · 等你验收效果{" "}
+              {filteredGates.length} 项
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
       {actionError && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+          className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs"
         >
           {actionError}
         </div>
       )}
 
       {totalCount === 0 ? (
-        <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-8 text-center">
-          <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-400/70 mb-2" />
-          <p className="text-sm font-medium text-slate-200">
-            当前没有待处理的卡点或审批闸门
+        <div className="gs-card rounded-3xl border border-dashed p-10 text-center">
+          <StudioIcon name="check-circle" size="2xl" tone="success" className="mx-auto mb-2.5" />
+          <p className="text-sm font-semibold">
+            当前没有等待你拍板的内容
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            当 Agent 上报卡点或发起产物审批时，卡片会实时出现在此处。
+          <p className="mt-1 text-xs gs-text-muted">
+            当 AI 做完重要阶段并上传了效果图/试玩画面，或者遇到需要你做决定的问题时，会自动出现到这里。
           </p>
         </div>
       ) : (
@@ -259,44 +263,47 @@ export function InboxView() {
               <article
                 key={blocker.id}
                 data-testid={`blocker-card-${blocker.id}`}
-                className="rounded-2xl border border-rose-500/30 bg-slate-900/80 p-4 space-y-3 shadow-lg"
+                className="gs-editorial-card gs-editorial-card-danger rounded-2xl p-5 pl-6 space-y-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/20 px-2 py-0.5 font-medium text-rose-300 border border-rose-500/30">
-                        <AlertTriangle className="h-3 w-3" />
-                        卡点 · {BLOCKER_CATEGORY_LABELS[blocker.category]}
+                      <span className="gs-badge gs-badge-danger px-2.5 py-0.5">
+                        <StudioIcon name="alert-triangle" size="xs" />
+                        需要拍板 · {BLOCKER_CATEGORY_LABELS[blocker.category]}
                       </span>
-                      <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-200 font-medium">
+                      <span
+                        title={blocker.projectName}
+                        className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 font-medium"
+                      >
                         {blocker.projectName}
                       </span>
                       <span
-                        className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${priorityBadgeClass(
+                        className={`px-1.5 py-0.5 text-[11px] font-medium ${priorityBadgeClass(
                           blocker.taskPriority,
                         )}`}
                       >
                         {blocker.taskPriority.toUpperCase()}
                       </span>
                     </div>
-                    <h3 className="text-sm sm:text-base font-semibold text-slate-100">
+                    <h3 className="text-sm sm:text-[15px] font-semibold tracking-[-0.01em]">
                       {blocker.title}
                     </h3>
                     <button
                       type="button"
                       onClick={() => openTaskInspector(blocker.taskId)}
-                      className="text-xs text-cyan-300 hover:underline text-left"
+                      className="text-xs text-[var(--gs-accent)] hover:underline text-left"
                     >
                       任务：{blocker.taskTitle}
                     </button>
                   </div>
-                  <span className="text-[11px] text-slate-500 tabular-nums">
+                  <span className="text-[11px] gs-text-muted tabular-nums">
                     {formatTimeShort(blocker.createdAt)}
                   </span>
                 </div>
 
                 {blocker.detailMd && (
-                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300 whitespace-pre-wrap">
+                  <div className="gs-surface-subtle rounded-xl border p-3 text-xs whitespace-pre-wrap">
                     {blocker.detailMd}
                   </div>
                 )}
@@ -313,7 +320,7 @@ export function InboxView() {
                             [blocker.id]: opt,
                           }))
                         }
-                        className="rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-200 hover:border-cyan-500/50 hover:text-cyan-200"
+                        className="gs-btn-ghost rounded-lg border px-2.5 py-1 text-xs"
                       >
                         建议：{opt}
                       </button>
@@ -332,25 +339,25 @@ export function InboxView() {
                         [blocker.id]: e.target.value,
                       }))
                     }
-                    placeholder="填写解决说明或决策指令..."
-                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                    placeholder="告诉 AI 你的决定..."
+                    className="gs-input flex-1 rounded-xl border px-3 py-2 text-xs"
                   />
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => openTaskChat(blocker.taskId)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                      className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium"
                     >
-                      <MessageSquare className="h-3.5 w-3.5" />
-                      <span>进对话指挥</span>
+                      <StudioIcon name="message" size="sm" />
+                      <span>进对话细聊</span>
                     </button>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleResolveBlocker(blocker.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                      className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <StudioIcon name="check-circle" size="sm" />
                       <span>标记解决</span>
                     </button>
                   </div>
@@ -366,74 +373,83 @@ export function InboxView() {
               <article
                 key={gate.id}
                 data-testid={`gate-card-${gate.id}`}
-                className="rounded-2xl border border-amber-500/30 bg-slate-900/80 p-4 space-y-3 shadow-lg"
+                className="gs-editorial-card gs-editorial-card-warning rounded-2xl p-5 pl-6 space-y-3"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 font-medium text-amber-300 border border-amber-500/30">
-                        <ShieldAlert className="h-3 w-3" />
-                        闸门 · {GATE_TYPE_LABELS[gate.gateType]}
+                      <span className="gs-badge gs-badge-warning px-2.5 py-0.5">
+                        <StudioIcon name="shield-alert" size="xs" />
+                        等你确认 · {GATE_TYPE_LABELS[gate.gateType]}
                       </span>
-                      <span className="rounded bg-slate-800 px-2 py-0.5 text-slate-200 font-medium">
+                      <span
+                        title={gate.projectName}
+                        className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 font-medium"
+                      >
                         {gate.projectName}
                       </span>
-                      <span className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px] text-slate-400">
+                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]">
                         {gate.onApprove === "complete_task"
-                          ? "通过后结单"
-                          : "通过后唤醒续作"}
+                          ? "满意即完成"
+                          : "满意后继续下一步"}
                       </span>
                     </div>
-                    <h3 className="text-sm sm:text-base font-semibold text-slate-100">
+                    <h3 className="text-sm sm:text-[15px] font-semibold tracking-[-0.01em]">
                       {gate.title}
                     </h3>
                     <button
                       type="button"
                       onClick={() => openTaskInspector(gate.taskId)}
-                      className="text-xs text-cyan-300 hover:underline text-left"
+                      className="text-xs text-[var(--gs-accent)] hover:underline text-left"
                     >
                       任务：{gate.taskTitle}
                     </button>
                   </div>
-                  <span className="text-[11px] text-slate-500 tabular-nums">
+                  <span className="text-[11px] gs-text-muted tabular-nums">
                     {formatTimeShort(gate.createdAt)}
                   </span>
                 </div>
 
                 {gate.summaryMd && (
-                  <p className="text-xs text-slate-300 whitespace-pre-wrap">
+                  <p className="text-xs gs-text-muted whitespace-pre-wrap leading-relaxed">
                     {gate.summaryMd}
                   </p>
                 )}
 
-                {gate.artifactIds.length > 0 && (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {gate.artifactIds.map((artId) => {
-                      const art = artifactsById[artId];
-                      if (!art) {
+                {gate.artifactIds.length > 0 && (() => {
+                  const gateArtifacts = gate.artifactIds
+                    .map((id) => artifactsById[id])
+                    .filter((a): a is NonNullable<typeof a> => Boolean(a));
+                  return (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {gate.artifactIds.map((artId) => {
+                        const art = artifactsById[artId];
+                        if (!art) {
+                          return (
+                            <div
+                              key={artId}
+                              className="gs-surface-subtle rounded-xl border p-3 text-xs gs-text-muted"
+                            >
+                              正在加载预览内容 {artId}...
+                            </div>
+                          );
+                        }
                         return (
-                          <div
+                          <ArtifactPreview
                             key={artId}
-                            className="rounded-xl border border-slate-800 bg-slate-950/50 p-3 text-xs text-slate-400"
-                          >
-                            正在加载产物 {artId}...
-                          </div>
+                            artifact={art}
+                            galleryArtifacts={gateArtifacts}
+                            gateId={gate.id}
+                            onRegisterIframe={registerGateIframe}
+                          />
                         );
-                      }
-                      return (
-                        <ArtifactPreview
-                          key={artId}
-                          artifact={art}
-                          gateId={gate.id}
-                          onRegisterIframe={registerGateIframe}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {capturedPayload && (
-                  <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-2.5 text-xs text-cyan-200">
+                  <div className="gs-callout gs-callout-info rounded-xl p-2.5 text-xs">
                     <span className="font-semibold">
                       已捕获沙箱交互回传数据：
                     </span>
@@ -454,8 +470,8 @@ export function InboxView() {
                         [gate.id]: e.target.value,
                       }))
                     }
-                    placeholder="填写审批意见或打回修改要求..."
-                    className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                    placeholder="觉得哪里还不够好？写下你的修改意见..."
+                    className="gs-input flex-1 rounded-xl border px-3 py-2 text-xs"
                   />
                   <div className="flex items-center gap-2 shrink-0">
                     <button
@@ -464,18 +480,18 @@ export function InboxView() {
                       onClick={() =>
                         void handleDecideGate(gate.id, "changes_requested")
                       }
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
+                      className="gs-callout gs-callout-danger inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-medium disabled:opacity-50"
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
+                      <StudioIcon name="retry" size="sm" />
                       <span>打回修改</span>
                     </button>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleDecideGate(gate.id, "approved")}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                      className="gs-btn-primary inline-flex items-center gap-1 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      <StudioIcon name="check-circle" size="sm" />
                       <span>通过</span>
                     </button>
                   </div>

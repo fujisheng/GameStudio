@@ -1,0 +1,131 @@
+import { z } from "zod";
+
+/** Worker 实时对话流条目类型 */
+export const WorkerStreamEntryKindSchema = z.enum([
+  "user_prompt",
+  "assistant_message",
+  "thinking",
+  "tool_call",
+  "progress_report",
+  "system_event",
+]);
+export type WorkerStreamEntryKind = z.infer<typeof WorkerStreamEntryKindSchema>;
+
+/** Worker 实时对话流角色 */
+export const WorkerStreamRoleSchema = z.enum(["user", "assistant", "system"]);
+export type WorkerStreamRole = z.infer<typeof WorkerStreamRoleSchema>;
+
+/** 制作人直发消息的投递状态 */
+export const WorkerStreamDeliveryStatusSchema = z.enum([
+  "queued",
+  "delivered",
+  "read",
+  "failed",
+]);
+export type WorkerStreamDeliveryStatus = z.infer<
+  typeof WorkerStreamDeliveryStatusSchema
+>;
+
+/** 工具调用执行状态 */
+export const WorkerToolCallStatusSchema = z.enum([
+  "running",
+  "completed",
+  "failed",
+]);
+export type WorkerToolCallStatus = z.infer<typeof WorkerToolCallStatusSchema>;
+
+/** Worker 运行时实时阶段 */
+export const WorkerLivePhaseSchema = z.enum([
+  "initializing",
+  "thinking",
+  "tool_running",
+  "responding",
+  "waiting_human",
+]);
+export type WorkerLivePhaseProtocol = z.infer<typeof WorkerLivePhaseSchema>;
+
+/** Worker 实时活动快照 */
+export const WorkerLiveActivityProtocolSchema = z.object({
+  phase: WorkerLivePhaseSchema,
+  currentToolTitle: z.string().nullable().default(null),
+  lastEventAt: z.number().int(),
+  phaseStartedAt: z.number().int(),
+  toolCallCount: z.number().int().nonnegative().default(0),
+  consecutiveFailureStreak: z.number().int().nonnegative().default(0),
+});
+export type WorkerLiveActivityProtocol = z.infer<
+  typeof WorkerLiveActivityProtocolSchema
+>;
+
+/** 单条 Worker 对话/输出流结构化记录 */
+export const WorkerStreamEntrySchema = z.object({
+  id: z.string().min(1),
+  ticketId: z.string().min(1),
+  assignmentId: z.string().nullable().default(null),
+  seq: z.number().int().positive(),
+  role: WorkerStreamRoleSchema,
+  kind: WorkerStreamEntryKindSchema,
+  subject: z.string().default("message"),
+  body: z.string().default(""),
+  toolCallId: z.string().nullable().optional(),
+  toolTitle: z.string().nullable().optional(),
+  toolKind: z.string().nullable().optional(),
+  toolStatus: WorkerToolCallStatusSchema.nullable().optional(),
+  toolInputSummary: z.string().nullable().optional(),
+  toolDurationMs: z.number().int().nonnegative().nullable().optional(),
+  toolOutputPreview: z.string().nullable().optional(),
+  deliveryStatus: WorkerStreamDeliveryStatusSchema.nullable().optional(),
+  triggerId: z.string().nullable().optional(),
+  streaming: z.boolean().optional(),
+  createdAt: z.number().int(),
+  updatedAt: z.number().int(),
+});
+export type WorkerStreamEntry = z.infer<typeof WorkerStreamEntrySchema>;
+
+/** 任务关联的单个 Worker 实例摘要 */
+export const WorkerSessionSummarySchema = z.object({
+  assignmentId: z.string().min(1),
+  ticketId: z.string().min(1),
+  attemptNo: z.number().int().positive(),
+  role: z.enum(["worker", "integrator"]),
+  roleLabel: z.string().min(1),
+  taskTitle: z.string().min(1),
+  providerId: z.string().min(1),
+  modelId: z.string().nullable().default(null),
+  effectiveModelLabel: z.string().min(1),
+  driverSessionId: z.string().nullable().default(null),
+  status: z.enum([
+    "pending",
+    "running",
+    "completed",
+    "failed",
+    "interrupted",
+    "stopped",
+  ]),
+  ticketStatus: z.string().min(1),
+  isActive: z.boolean(),
+  canSendMessage: z.boolean(),
+  liveActivity: WorkerLiveActivityProtocolSchema.nullable().default(null),
+  worktreeMode: z.string().default("isolated_worktree"),
+  branchName: z.string().nullable().default(null),
+  lastError: z.string().nullable().default(null),
+  startedAt: z.number().int().nullable().default(null),
+  endedAt: z.number().int().nullable().default(null),
+  createdAt: z.number().int(),
+});
+export type WorkerSessionSummary = z.infer<typeof WorkerSessionSummarySchema>;
+
+/** 向运行中 Worker 直接发送会话消息请求体 */
+export const SendWorkerMessageSchema = z.object({
+  message: z.string().trim().min(1, "消息内容不能为空").max(4000),
+  interrupt: z.boolean().optional().default(false),
+});
+export type SendWorkerMessageInput = z.infer<typeof SendWorkerMessageSchema>;
+
+/** 查询 Worker 实时对话与输出流参数 */
+export const GetWorkerLogsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(10).max(400).optional().default(120),
+  raw: z.union([z.string(), z.boolean()]).optional(),
+  assignmentId: z.string().trim().min(1).optional(),
+});
+export type GetWorkerLogsQuery = z.infer<typeof GetWorkerLogsQuerySchema>;

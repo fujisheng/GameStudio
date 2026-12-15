@@ -1,0 +1,495 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  UNITY_GAME_PREVIEW_PLUGIN_ID,
+  type UnityPreviewStatusResponse,
+} from "@gamestudio/protocol";
+import { StudioIcon } from "../../../components/icons";
+import { api, unityPreviewSandboxUrl } from "../../api";
+import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
+
+interface UnityTelemetryState {
+  wasmVersion: number;
+  fps: number;
+  score: number;
+  ticks: number;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function resolveBuildSourceLabel(
+  source: UnityPreviewStatusResponse["build"]["source"],
+): string {
+  if (source === "workspace_build") return "工程 WebGL 构建";
+  if (source === "managed_build") return "托管无头构建";
+  if (source === "sample_build") return "WASM 交互校验样本";
+  return "未就绪";
+}
+
+function UnityGamePreviewStage({
+  project,
+  bezelSizeClass,
+  reloadNonce,
+  onBackToChat,
+  onOpenPluginStore,
+  onCanPreviewChange,
+}: GamePreviewStageProps) {
+  const [status, setStatus] = useState<UnityPreviewStatusResponse | null>(null);
+  const [loadingStatus, setLoadingStatus] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<
+    "sample" | "build" | "config" | null
+  >(null);
+  const [bindPathOpen, setBindPathOpen] = useState(false);
+  const [bindPathInput, setBindPathInput] = useState("");
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [localNonce, setLocalNonce] = useState(0);
+  const [telemetry, setTelemetry] = useState<UnityTelemetryState | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  const effectiveNonce = reloadNonce + localNonce;
+  const sandboxUrl = unityPreviewSandboxUrl(
+    project.id,
+    effectiveNonce > 0 ? effectiveNonce : undefined,
+  );
+
+  const loadStatus = useCallback(async () => {
+    setLoadingStatus(true);
+    setErrorMsg(null);
+    try {
+      const res = await api.getUnityPreviewStatus(project.id);
+      if (res && typeof res === "object" && "build" in res) {
+        setStatus(res);
+        setBindPathInput(res.inspection?.configuredBuildPath ?? "");
+        const canPreview = Boolean(
+          res.pluginEnabled && res.build?.available,
+        );
+        onCanPreviewChange?.(
+          canPreview,
+          canPreview ? unityPreviewSandboxUrl(project.id) : null,
+        );
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "读取 Unity 预览状态失败",
+      );
+      onCanPreviewChange?.(false, null);
+    } finally {
+      setLoadingStatus(false);
+    }
+  }, [project.id, onCanPreviewChange]);
+
+  useEffect(() => {
+    setIframeLoaded(false);
+    setTelemetry(null);
+    void loadStatus();
+  }, [loadStatus, reloadNonce]);
+
+  useEffect(() => {
+    if (status?.buildJob?.status !== "building") {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void loadStatus();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [status?.buildJob?.status, loadStatus]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || typeof data !== "object") return;
+      if (data.type !== "gs-unity-preview:telemetry") return;
+      const msgProjectId =
+        typeof data.projectId === "string" ? data.projectId : "";
+      if (
+        msgProjectId &&
+        msgProjectId !== project.id &&
+        event.source !== iframeRef.current?.contentWindow
+      ) {
+        return;
+      }
+      setTelemetry({
+        wasmVersion: Number(data.wasmVersion) || 6000,
+        fps: Number(data.fps) || 60,
+        score: Number(data.score) || 0,
+        ticks: Number(data.ticks) || 0,
+      });
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [project.id]);
+
+  const handleGenerateSample = async () => {
+    setBusyAction("sample");
+    setErrorMsg(null);
+    try {
+      const next = await api.generateUnityPreviewSample(project.id, {
+        title: project.name,
+      });
+      setStatus(next);
+      setIframeLoaded(false);
+      setTelemetry(null);
+      setLocalNonce((n) => n + 1);
+      onCanPreviewChange?.(true, unityPreviewSandboxUrl(project.id));
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "生成 Unity 校验样本失败",
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTriggerBuild = async () => {
+    setBusyAction("build");
+    setErrorMsg(null);
+    try {
+      const res = await api.triggerUnityWebGLBuild(project.id, {});
+      setStatus(res.status);
+      const canPreview = Boolean(res.status.build?.available);
+      onCanPreviewChange?.(
+        canPreview,
+        canPreview ? unityPreviewSandboxUrl(project.id) : null,
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "触发 Unity WebGL 构建失败",
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveBuildPath = async () => {
+    setBusyAction("config");
+    setErrorMsg(null);
+    try {
+      const next = await api.updateUnityPreviewConfig(project.id, {
+        webglBuildPath: bindPathInput.trim() || null,
+      });
+      setStatus(next);
+      setBindPathOpen(false);
+      setIframeLoaded(false);
+      setLocalNonce((n) => n + 1);
+      const canPreview = Boolean(next.build?.available);
+      onCanPreviewChange?.(
+        canPreview,
+        canPreview ? unityPreviewSandboxUrl(project.id) : null,
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "绑定 WebGL 构建目录失败",
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  if (loadingStatus && !status) {
+    return (
+      <div className="gs-wiki-paper max-w-md w-full rounded-2xl p-6 text-center flex flex-col items-center gap-3">
+        <StudioIcon name="loader" size="lg" spin tone="muted" />
+        <p className="text-xs gs-text-muted">
+          正在检测 Unity 工程与 WebGL 构建产物…
+        </p>
+      </div>
+    );
+  }
+
+  if (status && !status.pluginEnabled) {
+    return (
+      <div
+        data-testid="preview-plugin-disabled-card"
+        className="gs-wiki-paper max-w-md w-full rounded-2xl p-6 text-center flex flex-col items-center gap-3.5"
+      >
+        <span className="gs-empty-medallion h-12 w-12">
+          <StudioIcon name="gamepad" size="lg" tone="warning" />
+        </span>
+        <div className="space-y-1.5">
+          <h2 className="text-[14.5px] font-semibold text-[var(--gs-text)]">
+            「Unity 游戏预览」插件当前未启用
+          </h2>
+          <p className="text-xs gs-text-muted leading-relaxed">
+            请在设置中心的插件 Store 启用该内置插件后，即可在当前画布中直接试玩 Unity WebGL 游戏。
+          </p>
+        </div>
+        <button
+          type="button"
+          data-testid="preview-open-plugin-store"
+          onClick={onOpenPluginStore}
+          className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+        >
+          <StudioIcon name="settings" size="xs" />
+          <span>前往插件 Store 启用</span>
+        </button>
+      </div>
+    );
+  }
+
+  const inspection = status?.inspection;
+  const build = status?.build;
+  const buildJob = status?.buildJob;
+
+  if (build?.available) {
+    return (
+      <div
+        className={`gs-preview-bezel flex flex-col overflow-hidden rounded-2xl ${bezelSizeClass}`}
+      >
+        <div className="gs-terminal-header flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 text-[10.5px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <StudioIcon
+              name="gamepad"
+              size="xs"
+              className="text-[var(--gs-terminal-muted)] shrink-0"
+            />
+            <span className="font-mono text-[var(--gs-terminal-text)] truncate">
+              {resolveBuildSourceLabel(build.source)}
+            </span>
+            {build.compression !== "none" && (
+              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] uppercase">
+                {build.compression}
+              </span>
+            )}
+            <span className="text-[var(--gs-terminal-muted)] tabular-nums shrink-0">
+              {build.fileCount} files · {formatBytes(build.totalSizeBytes)}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {telemetry && (
+              <span
+                data-testid="unity-preview-telemetry-badge"
+                className="gs-badge gs-badge-neutral inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-mono tabular-nums"
+              >
+                <span>WASM v{telemetry.wasmVersion}</span>
+                <span>·</span>
+                <span>{telemetry.fps} FPS</span>
+                <span>·</span>
+                <span>得分 {telemetry.score}</span>
+              </span>
+            )}
+            <button
+              type="button"
+              data-testid="unity-preview-toggle-bind-path"
+              onClick={() => setBindPathOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-terminal-border)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
+            >
+              <StudioIcon name="folder-open" size="xs" />
+              <span>切换构建目录</span>
+            </button>
+            <span className="inline-flex items-center gap-1 text-[var(--gs-terminal-muted)]">
+              <StudioIcon name="shield-check" size="xs" />
+              <span>WebGL Sandbox</span>
+            </span>
+          </div>
+        </div>
+
+        {bindPathOpen && (
+          <div className="gs-surface border-b px-3.5 py-2 flex flex-wrap items-center gap-2 text-xs">
+            <input
+              type="text"
+              data-testid="unity-preview-bind-path-input"
+              aria-label="Unity WebGL 构建目录"
+              placeholder="相对工程目录（如 Builds/WebGL）或本地绝对路径"
+              value={bindPathInput}
+              onChange={(e) => setBindPathInput(e.target.value)}
+              className="gs-input h-7 flex-1 min-w-[200px] rounded-lg border px-2.5 text-xs font-mono"
+            />
+            <button
+              type="button"
+              data-testid="unity-preview-bind-path-save"
+              disabled={busyAction !== null}
+              onClick={() => void handleSaveBuildPath()}
+              className="gs-btn-primary h-7 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-50"
+            >
+              应用目录
+            </button>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div className="gs-callout gs-callout-danger px-3.5 py-1.5 text-[11px]">
+            {errorMsg}
+          </div>
+        )}
+
+        <div className="relative flex-1 min-h-0 w-full">
+          {!iframeLoaded && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-xs text-[var(--gs-terminal-muted)]">
+              <StudioIcon name="loader" size="sm" spin />
+              <span>正在启动 Unity WebGL / WASM 运行时…</span>
+            </div>
+          )}
+          <iframe
+            ref={iframeRef}
+            key={`${project.id}:unity:${effectiveNonce}`}
+            title={`Unity 游戏预览: ${project.name}`}
+            data-testid="unity-preview-iframe"
+            src={sandboxUrl}
+            sandbox="allow-scripts allow-pointer-lock"
+            allow="fullscreen; pointer-lock"
+            onLoad={() => setIframeLoaded(true)}
+            className="block h-full w-full border-0 bg-transparent"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid="unity-preview-setup-card"
+      className="gs-wiki-paper max-w-xl w-full rounded-2xl p-6 space-y-5 text-left"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <span className="gs-empty-medallion h-11 w-11 shrink-0">
+            <StudioIcon name="gamepad" size="lg" />
+          </span>
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[15px] font-semibold text-[var(--gs-text)]">
+                Unity 游戏预览
+              </h2>
+              <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px]">
+                内置插件 · {inspection?.unityVersion ?? "Unity WebGL"}
+              </span>
+            </div>
+            <p className="text-xs gs-text-muted leading-relaxed">
+              {inspection?.buildSupportNote ??
+                "自动探测工程内 WebGL 构建产物，支持无头打包或一键生成可交互 WASM 校验样本在应用内试玩。"}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2 text-xs">
+          {errorMsg}
+        </div>
+      )}
+
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        <div className="gs-inspector-meta-cell">
+          <div className="text-[10px] gs-text-muted">绑定工程目录</div>
+          <div className="mt-0.5 font-mono text-xs text-[var(--gs-text)] truncate">
+            {inspection?.workspacePath ?? "未绑定本地 Unity 目录"}
+          </div>
+        </div>
+        <div className="gs-inspector-meta-cell">
+          <div className="text-[10px] gs-text-muted">场景与 Editor 环境</div>
+          <div className="mt-0.5 text-xs text-[var(--gs-text)] truncate">
+            {inspection?.scenes.length
+              ? inspection.scenes.slice(0, 2).join("、")
+              : "未扫描到 .unity 场景"}
+          </div>
+        </div>
+      </div>
+
+      {/* 绑定已有 WebGL 构建目录 */}
+      <div className="gs-surface-subtle rounded-xl border p-3.5 space-y-2">
+        <label className="block text-[11px] font-medium text-[var(--gs-text)]">
+          绑定已有 WebGL 构建目录（含 index.html 与 Build/）
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            data-testid="unity-preview-bind-path-input"
+            aria-label="WebGL 构建目录"
+            placeholder="例如 Builds/WebGL 或本地绝对路径"
+            value={bindPathInput}
+            onChange={(e) => setBindPathInput(e.target.value)}
+            className="gs-input h-8 flex-1 min-w-[200px] rounded-lg border px-2.5 text-xs font-mono"
+          />
+          <button
+            type="button"
+            data-testid="unity-preview-bind-path-save"
+            disabled={busyAction !== null}
+            onClick={() => void handleSaveBuildPath()}
+            className="gs-btn-ghost h-8 rounded-lg border px-3 text-xs font-medium disabled:opacity-50"
+          >
+            绑定并检测
+          </button>
+        </div>
+      </div>
+
+      {buildJob &&
+        (buildJob.status === "building" ||
+          buildJob.status === "failed" ||
+          buildJob.logTail.length > 0) && (
+          <div className="gs-keep-dark gs-terminal rounded-xl border p-3 space-y-1.5 text-[11px] font-mono">
+            <div className="flex items-center justify-between gap-2 text-[var(--gs-terminal-muted)]">
+              <span>
+                Unity 无头构建状态：{buildJob.status}
+                {buildJob.editorVersion ? ` (${buildJob.editorVersion})` : ""}
+              </span>
+              {buildJob.error && (
+                <span className="gs-status-text-danger">{buildJob.error}</span>
+              )}
+            </div>
+            <pre className="max-h-28 overflow-auto whitespace-pre-wrap text-[var(--gs-terminal-text)]">
+              {buildJob.logTail.join("\n")}
+            </pre>
+          </div>
+        )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          data-testid="unity-preview-generate-sample-btn"
+          disabled={busyAction !== null}
+          onClick={() => void handleGenerateSample()}
+          className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
+        >
+          {busyAction === "sample" ? (
+            <StudioIcon name="loader" size="xs" spin />
+          ) : (
+            <StudioIcon name="play" size="xs" />
+          )}
+          <span>启动交互校验预览 (WASM)</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="unity-preview-build-btn"
+          disabled={!inspection?.webglBuildReady || busyAction !== null}
+          title={inspection?.buildSupportNote}
+          onClick={() => void handleTriggerBuild()}
+          className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium disabled:opacity-45"
+        >
+          {busyAction === "build" || buildJob?.status === "building" ? (
+            <StudioIcon name="loader" size="xs" spin />
+          ) : (
+            <StudioIcon name="wrench" size="xs" />
+          )}
+          <span>无头构建 WebGL</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onBackToChat}
+          className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium"
+        >
+          <StudioIcon name="message" size="xs" />
+          <span>返回总控对话</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export const unityGamePreviewPlugin: GamePreviewPlugin = {
+  id: UNITY_GAME_PREVIEW_PLUGIN_ID,
+  name: "Unity 游戏预览",
+  description:
+    "在独立 WebGL/WASM 沙箱中运行 Unity 游戏构建，支持工程检测、无头构建与交互校验样本。",
+  engineTypes: ["unity"],
+  priority: 200,
+  match: (project) => project.engineType === "unity",
+  renderStage: (props) => <UnityGamePreviewStage {...props} />,
+};

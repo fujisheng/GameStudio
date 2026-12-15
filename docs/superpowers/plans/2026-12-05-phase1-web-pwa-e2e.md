@@ -1,3 +1,9 @@
+---
+status: superseded
+version: 1.0
+superseded_by: docs/art/ui-design-system.md
+---
+
 # GameStudio Phase 1 (Plan 3/3) — 服务端扩展、响应式 Mobile/Desktop PWA 与全栈验收计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement task-by-task on branch `feat/phase1-web-pwa-e2e`.

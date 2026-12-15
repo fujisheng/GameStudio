@@ -1,20 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import {
-  ArrowUpRight,
-  BookOpen,
-  Check,
-  Copy,
-  Cpu,
-  FolderGit2,
-  KeyRound,
-  Lock,
-  Plus,
-  Trash2,
-  Unlock,
-  Users,
-} from "lucide-react";
+import { StudioIcon, type StudioIconName } from "./icons";
 import type {
   MemberKind,
+  Project,
   ProjectEngineType,
   ProjectWorkspaceMode,
   RepoKind,
@@ -33,6 +21,7 @@ import {
   formatTimeShort,
 } from "../lib/format";
 import { useStudio, type GovernanceSection } from "../lib/store";
+import { StudioSelect } from "./ui/StudioSelect";
 
 export function NodesAndGovernanceView() {
   const {
@@ -84,6 +73,12 @@ export function NodesAndGovernanceView() {
   const [bindRepoKind, setBindRepoKind] = useState<RepoKind>("git");
   const [bindLocksRaw, setBindLocksRaw] = useState("unity-editor, git-sync");
   const [assignMemberId, setAssignMemberId] = useState("");
+  const [pendingDeleteProjectId, setPendingDeleteProjectId] = useState<string | null>(
+    null,
+  );
+  const [deletingProjectId, setDeletingProjectId] = useState<string | null>(
+    null,
+  );
 
   // --- Skills ---
   const [editingSkillId, setEditingSkillId] = useState<string | null>(null);
@@ -230,6 +225,27 @@ export function NodesAndGovernanceView() {
       await refreshAll();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "更新项目状态失败");
+    }
+  };
+
+  const handleDeleteProject = async (project: Project) => {
+    setErrorMsg(null);
+    setBanner(null);
+    setDeletingProjectId(project.id);
+    try {
+      const res = await api.deleteProject(project.id);
+      setPendingDeleteProjectId(null);
+      if (expandedProjectId === project.id) {
+        setExpandedProjectId(null);
+      }
+      setBanner(
+        `已从工作台移除项目「${project.name}」（本地源码未删除，已生成可恢复备份：${res.backupPath}）`,
+      );
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "移除项目失败");
+    } finally {
+      setDeletingProjectId(null);
     }
   };
 
@@ -462,43 +478,47 @@ export function NodesAndGovernanceView() {
   const subTabs: ReadonlyArray<{
     id: GovernanceSection;
     label: string;
-    icon: typeof Cpu;
+    icon: StudioIconName;
   }> = [
-    { id: "runners", label: "Runner 与锁监控", icon: Cpu },
-    { id: "projects", label: "项目管理", icon: FolderGit2 },
-    { id: "skills", label: "Skill 共享仓库", icon: BookOpen },
-    { id: "roles", label: "角色与成员编制", icon: Users },
+    { id: "runners", label: "Runner 与锁监控", icon: "cpu" },
+    { id: "projects", label: "项目管理", icon: "folder-git" },
+    { id: "skills", label: "Skill 共享仓库", icon: "book-open" },
+    { id: "roles", label: "角色与成员编制", icon: "users" },
   ];
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/80 p-1.5">
-        {subTabs.map(({ id, label, icon: Icon }) => (
+      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-1.5">
+        {subTabs.map(({ id, label, icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setGovernanceSection(id)}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium transition ${
               governanceSection === id
-                ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/30"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-[var(--gs-accent-soft)] text-[var(--gs-accent)] border border-[var(--gs-accent)]"
+                : "gs-text-muted hover:text-[var(--gs-text)]"
             }`}
           >
-            <Icon className="h-3.5 w-3.5" />
+            <StudioIcon
+              name={icon}
+              size="sm"
+              weight={governanceSection === id ? "duotone" : "regular"}
+            />
             <span>{label}</span>
           </button>
         ))}
       </div>
 
       {banner && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
+        <div className="gs-callout gs-callout-success rounded-xl px-3 py-2 text-xs gs-status-text-success">
           {banner}
         </div>
       )}
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+          className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs gs-status-text-danger"
         >
           {errorMsg}
         </div>
@@ -507,10 +527,10 @@ export function NodesAndGovernanceView() {
       {governanceSection === "runners" && (
         <div className="space-y-4">
           {/* Pairing Token Creator */}
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
             <div className="flex items-center gap-2">
-              <KeyRound className="h-4 w-4 text-cyan-400" />
-              <h3 className="text-sm font-semibold text-slate-100">
+              <StudioIcon name="key" size="md" className="text-[var(--gs-accent)]" />
+              <h3 className="text-sm font-semibold text-[var(--gs-text)]">
                 Runner 配对令牌
               </h3>
             </div>
@@ -524,13 +544,13 @@ export function NodesAndGovernanceView() {
                 value={tokenName}
                 onChange={(e) => setTokenName(e.target.value)}
                 placeholder="例如：MacBook-M3 或 Win-BuildNode"
-                className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                className="flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-xs text-[var(--gs-text)] placeholder:gs-text-muted focus:border-[var(--gs-accent)] focus:outline-none"
               />
               <button
                 type="submit"
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg gs-btn-primary px-3.5 py-1.5 text-xs font-semibold "
               >
-                <Plus className="h-3.5 w-3.5" />
+                <StudioIcon name="plus" size="sm" />
                 <span>生成配对令牌</span>
               </button>
             </form>
@@ -538,29 +558,29 @@ export function NodesAndGovernanceView() {
             {createdToken && (
               <div
                 data-testid="created-runner-token"
-                className="rounded-xl border border-cyan-500/40 bg-cyan-500/10 p-3 space-y-2 text-xs"
+                className="rounded-xl border border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] p-3 space-y-2 text-xs"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-cyan-200">
+                  <span className="font-semibold text-[var(--gs-accent)]">
                     令牌已签发（仅此一次完整展示）：{createdToken.name}
                   </span>
-                  <code className="rounded bg-slate-950 px-2 py-0.5 font-mono text-cyan-300">
+                  <code className="max-w-full break-all rounded bg-[var(--gs-surface-subtle)] px-2 py-0.5 font-mono text-[var(--gs-accent)]">
                     {createdToken.plainToken}
                   </code>
                 </div>
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2">
-                  <code className="flex-1 font-mono text-[11px] text-slate-200 break-all">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2">
+                  <code className="flex-1 font-mono text-[11px] text-[var(--gs-text)] break-all">
                     {connectCmd}
                   </code>
                   <button
                     type="button"
                     onClick={() => void copyCommand()}
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800 shrink-0"
+                    className="inline-flex items-center gap-1 rounded border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2.5 py-1 text-[11px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)] shrink-0"
                   >
                     {copiedCmd ? (
-                      <Check className="h-3 w-3 text-emerald-400" />
+                      <StudioIcon name="check" size="xs" tone="success" />
                     ) : (
-                      <Copy className="h-3 w-3" />
+                      <StudioIcon name="copy" size="xs" />
                     )}
                     <span>{copiedCmd ? "已复制" : "复制接入命令"}</span>
                   </button>
@@ -573,19 +593,19 @@ export function NodesAndGovernanceView() {
                 {runnerTokens.map((tok) => (
                   <div
                     key={tok.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-xs"
                   >
                     <div className="min-w-0">
-                      <span className="font-medium text-slate-200">
+                      <span className="font-medium text-[var(--gs-text)]">
                         {tok.name}
                       </span>
-                      <span className="ml-2 text-[11px] text-slate-400">
+                      <span className="ml-2 text-[11px] gs-text-muted">
                         {tok.runnerId
                           ? `已绑定 Runner ${tok.runnerId.slice(0, 8)}`
                           : "未配对"}
                       </span>
                       {tok.revokedAt && (
-                        <span className="ml-2 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] text-rose-300">
+                        <span className="ml-2 rounded bg-[var(--gs-danger-soft)] px-1.5 py-0.5 text-[10px] gs-status-text-danger">
                           已吊销
                         </span>
                       )}
@@ -594,9 +614,9 @@ export function NodesAndGovernanceView() {
                       <button
                         type="button"
                         onClick={() => void handleRevokeToken(tok.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20"
+                        className="gs-btn-danger inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px]"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <StudioIcon name="trash" size="xs" />
                         <span>吊销令牌</span>
                       </button>
                     )}
@@ -607,12 +627,12 @@ export function NodesAndGovernanceView() {
           </section>
 
           {/* Runners */}
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-100">
+          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-[var(--gs-text)]">
               在线与历史 Runner 节点 ({runners.length})
             </h3>
             {runners.length === 0 ? (
-              <p className="text-xs text-slate-500">
+              <p className="text-xs gs-text-muted">
                 暂无 Runner 接入。请生成配对令牌并在本机执行接入命令。
               </p>
             ) : (
@@ -620,25 +640,25 @@ export function NodesAndGovernanceView() {
                 {runners.map((r) => (
                   <div
                     key={r.id}
-                    className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-2 text-xs"
+                    className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 space-y-2 text-xs"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-100">
+                      <span className="font-semibold text-[var(--gs-text)]">
                         {r.name}
                       </span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                          r.status === "online"
-                            ? "bg-emerald-500/20 text-emerald-300"
-                            : r.status === "degraded"
-                              ? "bg-amber-500/20 text-amber-300"
-                              : "bg-slate-700/40 text-slate-400"
+                          r.status === "degraded"
+                            ? "bg-[var(--gs-warning-soft)] gs-status-text-warning"
+                            : r.status === "online"
+                              ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]"
+                              : "bg-[var(--gs-surface-hover)] gs-text-muted"
                         }`}
                       >
                         {RUNNER_STATUS_LABELS[r.status]}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-[11px] gs-text-muted">
                       {r.os} · {r.arch} · 并发上限 {r.maxConcurrentRuns} ·
                       最近心跳 {formatTimeShort(r.lastHeartbeatAt)}
                     </div>
@@ -646,7 +666,7 @@ export function NodesAndGovernanceView() {
                       {r.installedAgents.map((ag) => (
                         <span
                           key={ag}
-                          className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-cyan-300"
+                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]"
                         >
                           {ag}
                         </span>
@@ -654,15 +674,44 @@ export function NodesAndGovernanceView() {
                       {r.capabilities.map((cap) => (
                         <span
                           key={cap}
-                          className="rounded bg-slate-800/70 px-1.5 py-0.5 text-[10px] text-slate-300"
+                          className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]"
                         >
                           {cap}
                         </span>
                       ))}
                     </div>
                     {Object.keys(r.resourcePools).length > 0 && (
-                      <div className="text-[11px] text-slate-400">
-                        资源池：{JSON.stringify(r.resourcePools)}
+                      <div className="space-y-1.5 pt-1">
+                        <div className="text-[10px] gs-text-muted">
+                          机器资源槽位占用
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {Object.entries(r.resourcePools).map(
+                            ([poolName, cap]) => {
+                              const used = locks.locks.filter(
+                                (lk) =>
+                                  lk.runnerId === r.id &&
+                                  lk.resourceName === poolName,
+                              ).length;
+                              const busy = used >= cap && cap > 0;
+                              return (
+                                <span
+                                  key={poolName}
+                                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] tabular-nums ${
+                                    busy
+                                      ? "border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] gs-status-text-warning"
+                                      : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-secondary)]"
+                                  }`}
+                                >
+                                  <span>{poolName}</span>
+                                  <span className="font-mono font-semibold text-[var(--gs-accent)]">
+                                    {used}/{cap}
+                                  </span>
+                                </span>
+                              );
+                            },
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -672,32 +721,32 @@ export function NodesAndGovernanceView() {
           </section>
 
           {/* Active Locks & Wait Queue */}
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-100">
+          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-[var(--gs-text)]">
               两级资源锁与等待队列 (持有 {locks.locks.length} · 排队{" "}
               {locks.waitQueue.length})
             </h3>
             {locks.locks.length === 0 ? (
-              <p className="text-xs text-slate-500">当前无活跃独占锁</p>
+              <p className="text-xs gs-text-muted">当前无活跃独占锁</p>
             ) : (
               <div className="space-y-2">
                 {locks.locks.map((lock) => (
                   <div
                     key={lock.id}
                     data-testid={`lock-row-${lock.lockKey}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-slate-950/80 p-3 text-xs"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--gs-warning-border)] bg-[var(--gs-surface-subtle)] p-3 text-xs"
                   >
                     <div className="space-y-0.5 min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <Lock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                        <span className="font-mono font-semibold text-slate-100 truncate">
+                        <StudioIcon name="lock" size="sm" tone="warning" />
+                        <span className="font-mono font-semibold text-[var(--gs-text)] truncate">
                           {lock.lockKey}
                         </span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]">
                           {lock.scope}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-[11px] gs-text-muted">
                         持有 Run: {lock.holderRunId.slice(0, 8)} · Task:{" "}
                         {lock.holderTaskId.slice(0, 8)} · 租约到期{" "}
                         {formatTimeShort(lock.leaseExpiresAt)}
@@ -706,9 +755,9 @@ export function NodesAndGovernanceView() {
                     <button
                       type="button"
                       onClick={() => void handleForceReleaseLock(lock.lockKey)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
+                      className="gs-btn-danger inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-medium"
                     >
-                      <Unlock className="h-3.5 w-3.5" />
+                      <StudioIcon name="unlock" size="sm" />
                       <span>强制释放锁</span>
                     </button>
                   </div>
@@ -717,14 +766,14 @@ export function NodesAndGovernanceView() {
             )}
 
             {locks.waitQueue.length > 0 && (
-              <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                <h4 className="text-xs font-medium text-slate-300">
+              <div className="space-y-1.5 pt-2 border-t border-[var(--gs-border)]">
+                <h4 className="text-xs font-medium text-[var(--gs-text-secondary)]">
                   锁等待队列
                 </h4>
                 {locks.waitQueue.map((item) => (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-1.5 text-[11px] text-slate-300"
+                    className="flex items-center justify-between rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] text-[var(--gs-text-secondary)]"
                   >
                     <span className="font-mono">{item.lockKey}</span>
                     <span>
@@ -743,9 +792,9 @@ export function NodesAndGovernanceView() {
         <div className="space-y-4">
           <form
             onSubmit={handleCreateProject}
-            className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3 text-xs"
+            className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3 text-xs"
           >
-            <h3 className="text-sm font-semibold text-slate-100">新建项目</h3>
+            <h3 className="text-sm font-semibold text-[var(--gs-text)]">新建项目</h3>
             <div className="grid gap-3 sm:grid-cols-3">
               <input
                 type="text"
@@ -753,7 +802,7 @@ export function NodesAndGovernanceView() {
                 value={projSlug}
                 onChange={(e) => setProjSlug(e.target.value)}
                 placeholder="Slug（如 frost-td）"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
               <input
                 type="text"
@@ -761,23 +810,21 @@ export function NodesAndGovernanceView() {
                 value={projName}
                 onChange={(e) => setProjName(e.target.value)}
                 placeholder="项目名称（如 FrostTD）"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
-              <select
+              <StudioSelect
+                ariaLabel="项目引擎"
+                size="sm"
                 value={projEngine}
-                onChange={(e) =>
-                  setProjEngine(e.target.value as ProjectEngineType)
-                }
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-              >
-                {(Object.keys(ENGINE_TYPE_LABELS) as ProjectEngineType[]).map(
-                  (eng) => (
-                    <option key={eng} value={eng}>
-                      {ENGINE_TYPE_LABELS[eng]}
-                    </option>
-                  ),
-                )}
-              </select>
+                onChange={(next) => setProjEngine(next as ProjectEngineType)}
+                className="w-full"
+                options={(
+                  Object.keys(ENGINE_TYPE_LABELS) as ProjectEngineType[]
+                ).map((eng) => ({
+                  value: eng,
+                  label: ENGINE_TYPE_LABELS[eng],
+                }))}
+              />
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <input
@@ -787,30 +834,33 @@ export function NodesAndGovernanceView() {
                 value={projPriority}
                 onChange={(e) => setProjPriority(Number(e.target.value))}
                 placeholder="优先级 1-100"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
-              <select
+              <StudioSelect
+                ariaLabel="工作区模式"
+                size="sm"
                 value={projWsMode}
-                onChange={(e) =>
-                  setProjWsMode(e.target.value as ProjectWorkspaceMode)
+                onChange={(next) =>
+                  setProjWsMode(next as ProjectWorkspaceMode)
                 }
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-              >
-                <option value="shared_locked">shared_locked</option>
-                <option value="git_worktree">git_worktree</option>
-              </select>
+                className="w-full"
+                options={[
+                  { value: "shared_locked", label: "shared_locked" },
+                  { value: "git_worktree", label: "git_worktree" },
+                ]}
+              />
               <input
                 type="text"
                 value={projDesc}
                 onChange={(e) => setProjDesc(e.target.value)}
                 placeholder="项目简介"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
             </div>
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="rounded-lg bg-cyan-500 px-4 py-1.5 font-semibold text-slate-950 hover:bg-cyan-400"
+                className="rounded-lg gs-btn-primary px-4 py-1.5 font-semibold "
               >
                 创建项目
               </button>
@@ -826,62 +876,95 @@ export function NodesAndGovernanceView() {
               return (
                 <div
                   key={p.id}
-                  className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3 text-xs"
+                  className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-100">
+                        <span className="text-sm font-semibold text-[var(--gs-text)]">
                           {p.name}
                         </span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-cyan-300">
+                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
                           P{p.priority}
                         </span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-300">
+                        <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--gs-text-secondary)]">
                           {ENGINE_TYPE_LABELS[p.engineType]} ·{" "}
                           {PROJECT_STATUS_LABELS[p.status]}
                         </span>
                       </div>
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] gs-text-muted">
                         {p.slug} · {p.defaultWorkspaceMode} · 分支{" "}
                         {p.baseBranch}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() =>
                           void handleToggleProjectStatus(p.id, p.status)
                         }
-                        className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-slate-200 hover:bg-slate-700"
+                        className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                       >
                         {p.status === "paused" ? "恢复活跃" : "暂停调度"}
                       </button>
                       <button
                         type="button"
                         onClick={() => void toggleExpandProject(p.id)}
-                        className="rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-cyan-200 hover:bg-cyan-500/20"
+                        className="rounded-lg border border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] px-3 py-1.5 text-[var(--gs-accent)] hover:bg-[var(--gs-surface-hover)]"
                       >
                         {expanded ? "收起绑定与编制" : "配置目录与成员"}
                       </button>
+                      {pendingDeleteProjectId === p.id ? (
+                        <div className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1">
+                          <span className="text-[11px] gs-text-muted">
+                            仅移除工作台登记并自动备份，不删本地文件
+                          </span>
+                          <button
+                            type="button"
+                            data-testid={`project-delete-confirm-${p.slug}`}
+                            disabled={deletingProjectId === p.id}
+                            onClick={() => void handleDeleteProject(p)}
+                            className="gs-btn-danger rounded-md px-2.5 py-1 text-[11px] font-medium disabled:opacity-60"
+                          >
+                            {deletingProjectId === p.id ? "移除中..." : "确认移除"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingProjectId === p.id}
+                            onClick={() => setPendingDeleteProjectId(null)}
+                            className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface)] px-2 py-1 text-[11px] text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={`project-delete-trigger-${p.slug}`}
+                          onClick={() => setPendingDeleteProjectId(p.id)}
+                          className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                        >
+                          移除项目
+                        </button>
+                      )}
                     </div>
                   </div>
 
                   {expanded && (
-                    <div className="grid gap-4 pt-3 border-t border-slate-800 md:grid-cols-2">
+                    <div className="grid gap-4 pt-3 border-t border-[var(--gs-border)] md:grid-cols-2">
                       <div className="space-y-2">
-                        <h4 className="font-semibold text-slate-200">
+                        <h4 className="font-semibold text-[var(--gs-text)]">
                           Runner 本地目录绑定 ({bindings.length})
                         </h4>
                         {bindings.map((b) => (
                           <div
                             key={b.id}
-                            className="rounded-lg border border-slate-800 bg-slate-950 p-2 text-[11px]"
+                            className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2 text-[11px]"
                           >
-                            <div className="font-mono text-slate-200">
+                            <div className="min-w-0 font-mono text-[var(--gs-text)] break-all">
                               {b.localPath}
                             </div>
-                            <div className="text-slate-400">
+                            <div className="gs-text-muted">
                               Runner {b.runnerId.slice(0, 8)} · {b.repoKind} ·
                               锁 {b.projectLocks.join(", ") || "无"}
                             </div>
@@ -891,47 +974,51 @@ export function NodesAndGovernanceView() {
                           onSubmit={(e) => void handleUpsertBinding(e, p.id)}
                           className="space-y-2 pt-1"
                         >
-                          <select
+                          <StudioSelect
+                            ariaLabel="选择 Runner"
+                            size="sm"
                             value={bindRunnerId}
-                            onChange={(e) => setBindRunnerId(e.target.value)}
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-                          >
-                            <option value="">选择 Runner</option>
-                            {runners.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                {r.name} ({r.os})
-                              </option>
-                            ))}
-                          </select>
+                            onChange={(next) => setBindRunnerId(next)}
+                            className="w-full"
+                            options={[
+                              { value: "", label: "选择 Runner" },
+                              ...runners.map((r) => ({
+                                value: r.id,
+                                label: `${r.name} (${r.os})`,
+                              })),
+                            ]}
+                          />
                           <input
                             type="text"
                             value={bindLocalPath}
                             onChange={(e) => setBindLocalPath(e.target.value)}
                             placeholder="本机路径，如 /Volumes/FData/FrostTD"
-                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
+                            className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[var(--gs-text)]"
                           />
                           <div className="flex gap-2">
-                            <select
+                            <StudioSelect
+                              ariaLabel="仓库类型"
+                              size="sm"
                               value={bindRepoKind}
-                              onChange={(e) =>
-                                setBindRepoKind(e.target.value as RepoKind)
+                              onChange={(next) =>
+                                setBindRepoKind(next as RepoKind)
                               }
-                              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100"
-                            >
-                              <option value="git">git</option>
-                              <option value="folder">folder</option>
-                            </select>
+                              options={[
+                                { value: "git", label: "git" },
+                                { value: "folder", label: "folder" },
+                              ]}
+                            />
                             <input
                               type="text"
                               value={bindLocksRaw}
                               onChange={(e) => setBindLocksRaw(e.target.value)}
                               placeholder="项目锁（逗号分隔）"
-                              className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
+                              className="flex-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[var(--gs-text)]"
                             />
                           </div>
                           <button
                             type="submit"
-                            className="rounded-lg bg-slate-800 border border-slate-700 px-3 py-1 text-slate-100 hover:bg-slate-700"
+                            className="rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-3 py-1 text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                           >
                             保存路径绑定
                           </button>
@@ -939,18 +1026,24 @@ export function NodesAndGovernanceView() {
                       </div>
 
                       <div className="space-y-2">
-                        <h4 className="font-semibold text-slate-200">
+                        <h4 className="font-semibold text-[var(--gs-text)]">
                           项目成员编制 ({projMembers.length})
                         </h4>
                         {projMembers.map((pm) => (
                           <div
                             key={pm.id}
-                            className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px]"
+                            className="flex items-center justify-between rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px]"
                           >
-                            <span className="text-slate-200">
+                            <span className="text-[var(--gs-text)]">
                               {pm.member.displayName} ({pm.member.kind})
                             </span>
-                            <span className="text-emerald-300">
+                            <span
+                              className={
+                                pm.enabled
+                                  ? "gs-text-muted"
+                                  : "gs-status-text-warning"
+                              }
+                            >
                               {pm.enabled ? "已启用" : "已禁用"}
                             </span>
                           </div>
@@ -961,20 +1054,20 @@ export function NodesAndGovernanceView() {
                           }
                           className="flex gap-2 pt-1"
                         >
-                          <select
+                          <StudioSelect
+                            ariaLabel="选择项目成员"
+                            size="sm"
                             value={assignMemberId}
-                            onChange={(e) => setAssignMemberId(e.target.value)}
-                            className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-                          >
-                            {members.map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.displayName} ({m.kind})
-                              </option>
-                            ))}
-                          </select>
+                            onChange={(next) => setAssignMemberId(next)}
+                            className="flex-1 min-w-0"
+                            options={members.map((m) => ({
+                              value: m.id,
+                              label: `${m.displayName} (${m.kind})`,
+                            }))}
+                          />
                           <button
                             type="submit"
-                            className="rounded-lg bg-slate-800 border border-slate-700 px-3 py-1 text-slate-100 hover:bg-slate-700"
+                            className="rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-3 py-1 text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                           >
                             加入项目
                           </button>
@@ -993,17 +1086,17 @@ export function NodesAndGovernanceView() {
         <div className="space-y-4">
           <form
             onSubmit={handleSaveSkill}
-            className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3 text-xs"
+            className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3 text-xs"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-100">
+              <h3 className="text-sm font-semibold text-[var(--gs-text)]">
                 {editingSkillId ? "编辑 Skill" : "新增 Skill"}
               </h3>
               {editingSkillId && (
                 <button
                   type="button"
                   onClick={resetSkillForm}
-                  className="text-slate-400 hover:text-slate-200"
+                  className="gs-text-muted hover:text-[var(--gs-text)]"
                 >
                   取消编辑
                 </button>
@@ -1016,7 +1109,7 @@ export function NodesAndGovernanceView() {
                 value={skillSlug}
                 onChange={(e) => setSkillSlug(e.target.value)}
                 placeholder="Slug（如 unity-compile-guard）"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
               <input
                 type="text"
@@ -1024,34 +1117,33 @@ export function NodesAndGovernanceView() {
                 value={skillName}
                 onChange={(e) => setSkillName(e.target.value)}
                 placeholder="名称"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
               {!editingSkillId && (
-                <select
+                <StudioSelect
+                  ariaLabel="能力包归属范围"
+                  size="sm"
                   value={skillScope}
-                  onChange={(e) =>
-                    setSkillScope(e.target.value as SkillScope)
-                  }
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-                >
-                  <option value="studio">Studio 全局共享</option>
-                  <option value="project">项目专属</option>
-                </select>
+                  onChange={(next) => setSkillScope(next as SkillScope)}
+                  options={[
+                    { value: "studio", label: "Studio 全局共享" },
+                    { value: "project", label: "项目专属" },
+                  ]}
+                />
               )}
             </div>
             {!editingSkillId && skillScope === "project" && (
-              <select
+              <StudioSelect
+                ariaLabel="选择所属项目"
+                size="sm"
                 value={skillProjectId}
-                onChange={(e) => setSkillProjectId(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-              >
-                <option value="">选择所属项目</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => setSkillProjectId(next)}
+                className="w-full"
+                options={[
+                  { value: "", label: "选择所属项目" },
+                  ...projects.map((p) => ({ value: p.id, label: p.name })),
+                ]}
+              />
             )}
             <div className="grid gap-3 sm:grid-cols-3">
               <input
@@ -1059,7 +1151,7 @@ export function NodesAndGovernanceView() {
                 value={skillDesc}
                 onChange={(e) => setSkillDesc(e.target.value)}
                 placeholder="Skill 说明"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
               <input
                 type="text"
@@ -1067,14 +1159,14 @@ export function NodesAndGovernanceView() {
                 value={skillToolsRaw}
                 onChange={(e) => setSkillToolsRaw(e.target.value)}
                 placeholder="所需工具（逗号分隔）"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
               <input
                 type="text"
                 value={skillLocksRaw}
                 onChange={(e) => setSkillLocksRaw(e.target.value)}
                 placeholder="关联资源锁（逗号分隔）"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
             </div>
             <textarea
@@ -1083,12 +1175,12 @@ export function NodesAndGovernanceView() {
               value={skillContentMd}
               onChange={(e) => setSkillContentMd(e.target.value)}
               placeholder="Markdown Skill 规范正文..."
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 font-mono text-[11px]"
+              className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)] font-mono text-[11px]"
             />
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="rounded-lg bg-cyan-500 px-4 py-1.5 font-semibold text-slate-950 hover:bg-cyan-400"
+                className="rounded-lg gs-btn-primary px-4 py-1.5 font-semibold "
               >
                 {editingSkillId ? "保存更新" : "创建并同步 Skill"}
               </button>
@@ -1099,14 +1191,14 @@ export function NodesAndGovernanceView() {
             {skills.map((s) => (
               <div
                 key={s.id}
-                className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5 space-y-2 text-xs"
+                className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5 space-y-2 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <span className="font-semibold text-slate-100">
+                    <span className="font-semibold text-[var(--gs-text)]">
                       {s.name}
                     </span>
-                    <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-cyan-300">
+                    <span className="ml-2 rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]">
                       {s.scope === "studio" ? "Studio 共享" : "项目专属"} · v
                       {s.version}
                     </span>
@@ -1115,7 +1207,7 @@ export function NodesAndGovernanceView() {
                     <button
                       type="button"
                       onClick={() => startEditSkill(s)}
-                      className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200"
+                      className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--gs-text)]"
                     >
                       编辑
                     </button>
@@ -1123,18 +1215,18 @@ export function NodesAndGovernanceView() {
                       <button
                         type="button"
                         onClick={() => void handlePromoteSkill(s.id)}
-                        className="inline-flex items-center gap-0.5 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-200"
+                        className="gs-btn-warning inline-flex items-center gap-0.5 rounded px-2 py-0.5 text-[11px]"
                       >
-                        <ArrowUpRight className="h-3 w-3" />
+                        <StudioIcon name="arrow-up-right" size="xs" />
                         <span>升为 Studio</span>
                       </button>
                     )}
                   </div>
                 </div>
                 {s.description && (
-                  <p className="text-[11px] text-slate-400">{s.description}</p>
+                  <p className="text-[11px] gs-text-muted">{s.description}</p>
                 )}
-                <pre className="max-h-24 overflow-auto rounded-lg bg-slate-950 p-2 text-[11px] text-slate-300 whitespace-pre-wrap">
+                <pre className="max-h-24 overflow-auto rounded-lg bg-[var(--gs-surface-subtle)] p-2 text-[11px] text-[var(--gs-text-secondary)] whitespace-pre-wrap">
                   {s.contentMd}
                 </pre>
               </div>
@@ -1148,66 +1240,65 @@ export function NodesAndGovernanceView() {
           <div className="grid gap-4 lg:grid-cols-2">
             <form
               onSubmit={handleCreateMember}
-              className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3 text-xs"
+              className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3 text-xs"
             >
-              <h3 className="text-sm font-semibold text-slate-100">
+              <h3 className="text-sm font-semibold text-[var(--gs-text)]">
                 新增成员席位（人类 / Agent）
               </h3>
               <div className="grid gap-2 sm:grid-cols-2">
-                <select
+                <StudioSelect
+                  ariaLabel="成员类型"
+                  size="sm"
                   value={memberKind}
-                  onChange={(e) => setMemberKind(e.target.value as MemberKind)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-                >
-                  <option value="agent">Agent 成员</option>
-                  <option value="human">人类成员</option>
-                  <option value="pipeline">自动化管线</option>
-                </select>
+                  onChange={(next) => setMemberKind(next as MemberKind)}
+                  className="w-full"
+                  options={[
+                    { value: "agent", label: "Agent 成员" },
+                    { value: "human", label: "人类成员" },
+                    { value: "pipeline", label: "自动化管线" },
+                  ]}
+                />
                 <input
                   type="text"
                   required
                   value={memberDisplayName}
                   onChange={(e) => setMemberDisplayName(e.target.value)}
                   placeholder="显示名称（如 UI美术-Codex）"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                  className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
                 />
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
-                <select
+                <StudioSelect
+                  ariaLabel="成员角色"
+                  size="sm"
                   value={memberRoleId}
-                  onChange={(e) => setMemberRoleId(e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-                >
-                  {roles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(next) => setMemberRoleId(next)}
+                  className="w-full"
+                  options={roles.map((r) => ({ value: r.id, label: r.name }))}
+                />
                 <input
                   type="text"
                   value={memberAgentOverride}
                   onChange={(e) => setMemberAgentOverride(e.target.value)}
                   placeholder="CLI 覆盖（如 claude / codex）"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                  className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
                 />
               </div>
-              <select
+              <StudioSelect
+                ariaLabel="偏好 Runner"
+                size="sm"
                 value={memberRunnerId}
-                onChange={(e) => setMemberRunnerId(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-              >
-                <option value="">不限定偏好 Runner</option>
-                {runners.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.name}
-                  </option>
-                ))}
-              </select>
+                onChange={(next) => setMemberRunnerId(next)}
+                className="w-full"
+                options={[
+                  { value: "", label: "不限定偏好 Runner" },
+                  ...runners.map((r) => ({ value: r.id, label: r.name })),
+                ]}
+              />
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="rounded-lg bg-cyan-500 px-4 py-1.5 font-semibold text-slate-950 hover:bg-cyan-400"
+                  className="rounded-lg gs-btn-primary px-4 py-1.5 font-semibold "
                 >
                   添加成员
                 </button>
@@ -1216,17 +1307,17 @@ export function NodesAndGovernanceView() {
 
             <form
               onSubmit={handleSaveRole}
-              className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-3 text-xs"
+              className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3 text-xs"
             >
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-100">
+                <h3 className="text-sm font-semibold text-[var(--gs-text)]">
                   {editingRoleId ? "编辑角色模板" : "新建角色模板"}
                 </h3>
                 {editingRoleId && (
                   <button
                     type="button"
                     onClick={resetRoleForm}
-                    className="text-slate-400 hover:text-slate-200"
+                    className="gs-text-muted hover:text-[var(--gs-text)]"
                   >
                     取消编辑
                   </button>
@@ -1239,7 +1330,7 @@ export function NodesAndGovernanceView() {
                   value={roleSlug}
                   onChange={(e) => setRoleSlug(e.target.value)}
                   placeholder="Slug（如 shader-ta）"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                  className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
                 />
                 <input
                   type="text"
@@ -1247,39 +1338,43 @@ export function NodesAndGovernanceView() {
                   value={roleName}
                   onChange={(e) => setRoleName(e.target.value)}
                   placeholder="角色名称（如 技术美术 TA）"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                  className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
                 />
               </div>
               <div className="grid gap-2 sm:grid-cols-3">
-                <select
+                <StudioSelect
+                  ariaLabel="角色部门"
+                  size="sm"
                   value={roleDept}
-                  onChange={(e) =>
-                    setRoleDept(e.target.value as RoleDepartment)
-                  }
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100"
-                >
-                  <option value="production">production</option>
-                  <option value="design">design</option>
-                  <option value="art">art</option>
-                  <option value="engineering">engineering</option>
-                  <option value="qa">qa</option>
-                  <option value="liveops">liveops</option>
-                </select>
-                <select
+                  onChange={(next) => setRoleDept(next as RoleDepartment)}
+                  className="w-full"
+                  options={[
+                    { value: "production", label: "production" },
+                    { value: "design", label: "design" },
+                    { value: "art", label: "art" },
+                    { value: "engineering", label: "engineering" },
+                    { value: "qa", label: "qa" },
+                    { value: "liveops", label: "liveops" },
+                  ]}
+                />
+                <StudioSelect
+                  ariaLabel="角色层级"
+                  size="sm"
                   value={roleTier}
-                  onChange={(e) => setRoleTier(e.target.value as RoleTier)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100"
-                >
-                  <option value="lead">lead</option>
-                  <option value="specialist">specialist</option>
-                </select>
+                  onChange={(next) => setRoleTier(next as RoleTier)}
+                  className="w-full"
+                  options={[
+                    { value: "lead", label: "lead" },
+                    { value: "specialist", label: "specialist" },
+                  ]}
+                />
                 <input
                   type="text"
                   required
                   value={roleAgentId}
                   onChange={(e) => setRoleAgentId(e.target.value)}
                   placeholder="默认 CLI (codex/claude/...)"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
+                  className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[var(--gs-text)]"
                 />
               </div>
               <textarea
@@ -1287,12 +1382,12 @@ export function NodesAndGovernanceView() {
                 value={rolePrompt}
                 onChange={(e) => setRolePrompt(e.target.value)}
                 placeholder="角色系统提示词..."
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
               />
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="rounded-lg bg-slate-800 border border-slate-700 px-4 py-1.5 font-semibold text-slate-100 hover:bg-slate-700"
+                  className="rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-4 py-1.5 font-semibold text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
                 >
                   {editingRoleId ? "保存角色" : "创建角色"}
                 </button>
@@ -1300,8 +1395,8 @@ export function NodesAndGovernanceView() {
             </form>
           </div>
 
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2 text-xs">
-            <h3 className="text-sm font-semibold text-slate-100">
+          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-2 text-xs">
+            <h3 className="text-sm font-semibold text-[var(--gs-text)]">
               当前成员编制 ({members.length})
             </h3>
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -1310,17 +1405,17 @@ export function NodesAndGovernanceView() {
                 return (
                   <div
                     key={m.id}
-                    className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 space-y-1"
+                    className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold text-slate-100">
+                      <span className="font-semibold text-[var(--gs-text)]">
                         {m.displayName}
                       </span>
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-cyan-300">
+                      <span className="rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] text-[var(--gs-text-secondary)]">
                         {m.kind}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-[11px] gs-text-muted">
                       {role?.name ?? m.roleProfileId} · CLI:{" "}
                       {m.agentOverride.agentId ?? role?.defaultAgentId ?? "—"}
                     </div>
@@ -1330,29 +1425,29 @@ export function NodesAndGovernanceView() {
             </div>
           </section>
 
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 space-y-2 text-xs">
-            <h3 className="text-sm font-semibold text-slate-100">
+          <section className="rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-2 text-xs">
+            <h3 className="text-sm font-semibold text-[var(--gs-text)]">
               角色能力包 ({roles.length})
             </h3>
             <div className="grid gap-2 sm:grid-cols-2">
               {roles.map((r) => (
                 <div
                   key={r.id}
-                  className="rounded-xl border border-slate-800 bg-slate-950/70 p-2.5 space-y-1"
+                  className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-100">
+                    <span className="font-semibold text-[var(--gs-text)]">
                       {r.name}
                     </span>
                     <button
                       type="button"
                       onClick={() => startEditRole(r)}
-                      className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-200"
+                      className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[10px] text-[var(--gs-text)]"
                     >
                       编辑
                     </button>
                   </div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="text-[11px] gs-text-muted">
                     {r.department} · {r.tier} · 默认 CLI: {r.defaultAgentId}
                   </div>
                 </div>

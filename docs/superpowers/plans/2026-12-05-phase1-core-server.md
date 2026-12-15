@@ -1,3 +1,9 @@
+---
+status: superseded
+version: 1.0
+superseded_by: docs/tech/gamestudio-architecture-v2.md
+---
+
 # GameStudio Phase 1 (Plan 1/3) — Core Protocol & NAS Control Plane Server Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

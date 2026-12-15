@@ -1,0 +1,227 @@
+{
+  "slug": "gs-vfx-unity-authoring",
+  "name": "Unity 特效实操编排与 6 宫格盲审闭环",
+  "category": "art",
+  "ownerRole": "art_vfx",
+  "engineRole": "unity_primary",
+  "engines": [
+    "unity",
+    "web"
+  ],
+  "taskTypes": [
+    "art_audio",
+    "coding"
+  ],
+  "license": "MIT",
+  "upstream": "IvanMurzak/Unity-AI-ParticleSystem, CoplayDev/unity-mcp vfx, effekseer-vfx-skill, keijiro/VfxGraphAssets, LucaBiada/vfxagent",
+  "description": "工具驱动 VFX 生产：从结构化 VFX Recipe 生成 Unity 6 URP Shuriken 24 模块 Prefab 构建脚本、同步产出暗/亮双底 6 宫格连拍胶片 PNG 与像素过曝质检。",
+  "tags": [
+    "builtin",
+    "v2",
+    "art",
+    "vfx",
+    "unity",
+    "shuriken",
+    "urp",
+    "filmstrip",
+    "particles"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "特效是否具备多层次结构（爆发核心 + 火花 + 暗部衬烟 + 地面印记 + 手感顿帧）？",
+    "是否生成 6 宫格暗底/亮底连拍胶片并通过过曝率 (<12%) 与边缘裁切像素质检？",
+    "是否杜绝作者自评并交由独立上下文盲审拍板？"
+  ],
+  "expectedOutputs": [
+    "Build<Name>VfxPrefab.cs",
+    "filmstrip.png",
+    "vfx-recipe.json",
+    "web-vfx-spec.json"
+  ],
+  "cliSpec": {
+    "namespace": "vfx",
+    "actions": [
+      {
+        "id": "build-shuriken",
+        "label": "生成 Shuriken Prefab 构建脚本与 6 宫格胶片",
+        "description": "输出 Unity 6 URP Shuriken C# 构建器、Web 粒子配置及 6 帧暗/亮底连拍胶片 PNG + 过曝 QA",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-vfx-unity-authoring:build-shuriken --preset fire_slash --style dark_fantasy --duration 1.2 --json",
+        "params": [
+          {
+            "name": "preset",
+            "label": "特效类型预设",
+            "type": "enum",
+            "required": true,
+            "defaultValue": "fire_slash",
+            "options": [
+              "fire_slash",
+              "arcane_nova",
+              "ice_shatter",
+              "hit_spark",
+              "heal_aura"
+            ]
+          },
+          {
+            "name": "style",
+            "label": "画风基调",
+            "type": "enum",
+            "required": false,
+            "defaultValue": "dark_fantasy",
+            "options": [
+              "dark_fantasy",
+              "anime_cel",
+              "stylized_handpainted",
+              "pixel_art",
+              "scifi_vector"
+            ]
+          },
+          {
+            "name": "duration",
+            "label": "持续时长(秒)",
+            "type": "number",
+            "required": false,
+            "defaultValue": 1.2
+          },
+          {
+            "name": "name",
+            "label": "自定义类名(可选)",
+            "type": "string",
+            "required": false,
+            "defaultValue": ""
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "image",
+            "pathHint": "filmstrip.png"
+          },
+          {
+            "kind": "file",
+            "pathHint": "BuildFireSlashVfxPrefab.cs"
+          },
+          {
+            "kind": "json",
+            "pathHint": "vfx-recipe.json"
+          }
+        ],
+        "requiresApproval": null
+      },
+      {
+        "id": "video-flipbook-cloud",
+        "label": "云端视频 Flipbook 序列帧生成（Tier 3 需估价审批）",
+        "description": "调用付费视频模型生成连续形变 Flipbook 并打包至 Unity 6 URP（强制消费前估价审批）",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-vfx-unity-authoring:build-shuriken --preset fire_slash --json",
+        "params": [
+          {
+            "name": "preset",
+            "label": "特效题材",
+            "type": "enum",
+            "required": true,
+            "defaultValue": "fire_slash",
+            "options": [
+              "fire_slash",
+              "arcane_nova",
+              "ice_shatter"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "image",
+            "pathHint": "filmstrip.png"
+          }
+        ],
+        "requiresApproval": "cost_estimate",
+        "estimatedCostUsd": 0.35
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/vfx",
+    "aliases": [
+      "/fx",
+      "/particles"
+    ],
+    "intakeCard": {
+      "title": "Unity VFX 特效参数快选",
+      "description": "一键生成 Unity 6 Shuriken C# 构建脚本 + 6 宫格暗/亮底连拍胶片",
+      "maxQuestions": 3,
+      "fields": [
+        {
+          "name": "preset",
+          "label": "特效原型",
+          "type": "enum",
+          "required": true,
+          "defaultValue": "fire_slash",
+          "options": [
+            "fire_slash",
+            "arcane_nova",
+            "ice_shatter",
+            "hit_spark",
+            "heal_aura"
+          ]
+        },
+        {
+          "name": "style",
+          "label": "目标画风",
+          "type": "enum",
+          "required": false,
+          "defaultValue": "dark_fantasy",
+          "options": [
+            "dark_fantasy",
+            "anime_cel",
+            "stylized_handpainted",
+            "pixel_art",
+            "scifi_vector"
+          ]
+        },
+        {
+          "name": "duration",
+          "label": "时长(秒)",
+          "type": "number",
+          "required": false,
+          "defaultValue": 1.2
+        }
+      ]
+    },
+    "approvalCards": [
+      "vfx_filmstrip",
+      "cost_estimate"
+    ]
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "vfx_filmstrip",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "Unity Shuriken/VFX Graph 特效编排、6 宫格胶片连拍与像素质检",
+    "l1ContractPath": "SKILL.md",
+    "l2References": [
+      "references/urp-vfx-recipes.md"
+    ]
+  },
+  "externalTools": [
+    {
+      "id": "unity",
+      "name": "Unity 6 官方 CLI",
+      "kind": "cli",
+      "optional": true,
+      "binary": "unity",
+      "envVars": [],
+      "setupHint": "本机安装 unity CLI 后可直接触发 Prefab 构建与实机渲染。",
+      "fallbackHint": "离线/无编辑器时自动产出即插即用 C# Editor Builder + 6 宫格预览胶片 PNG。"
+    },
+    {
+      "id": "ffmpeg",
+      "name": "FFmpeg (录屏抽帧合成胶片)",
+      "kind": "cli",
+      "optional": true,
+      "binary": "ffmpeg",
+      "envVars": [],
+      "setupHint": "安装 ffmpeg 可将 PlayMode 录屏自动抽帧拼接为 6 宫格胶片。",
+      "fallbackHint": "使用内置纯 Node 6 宫格胶片渲染与像素过曝检测器。"
+    }
+  ]
+}

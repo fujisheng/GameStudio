@@ -1,0 +1,120 @@
+{
+  "slug": "gs-qa-blind-review-and-playtest",
+  "name": "作者不自评盲审、双端试玩与防篡改回执",
+  "category": "qa",
+  "ownerRole": "qa",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot",
+    "custom"
+  ],
+  "taskTypes": [
+    "qa_verify"
+  ],
+  "license": "Apache-2.0 / MIT",
+  "upstream": "effekseer-vfx-skill (blind review), nexu-io/opengame (rubric), Unity UTF PlayMode, Playwright",
+  "description": "统一 Web Playwright (window.__gsGame) 与 Unity PlayMode / VFX 6 宫格胶片的独立上下文盲审协议，输出 Hard Fail/P1/P2 分级止损与防篡改 Session Receipt。",
+  "tags": [
+    "builtin",
+    "v2",
+    "qa",
+    "blind-review",
+    "playtest",
+    "receipt",
+    "playwright",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "盲审 QA 是否在独立上下文启动（未继承编码/美术自夸历史）？",
+    "是否基于真实运行态（Web 0 console errors / Unity PlayMode / VFX 6 宫格胶片）打分？",
+    "是否输出带 Git SHA 与 SHA-256 校验摘要的防篡改 Session Receipt JSON？"
+  ],
+  "expectedOutputs": [
+    "session-receipt.json",
+    "docs/qa/blind-review-report.md",
+    "实机截图/胶片"
+  ],
+  "cliSpec": {
+    "namespace": "qa-blind",
+    "actions": [
+      {
+        "id": "generate-receipt",
+        "label": "生成独立盲审 100 分 Rubric 与防篡改回执",
+        "description": "汇总当前 Git SHA、分级测试门禁与 7 大判定 Oracle，生成带 SHA-256 签名的验收回执",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-qa-blind-review-and-playtest:generate-receipt --engine unity --tiers L0,L1,L2,L3,L4 --json",
+        "params": [
+          {
+            "name": "engine",
+            "label": "验收引擎",
+            "type": "enum",
+            "required": false,
+            "defaultValue": "unity",
+            "options": [
+              "unity",
+              "web"
+            ]
+          },
+          {
+            "name": "tiers",
+            "label": "覆盖层级",
+            "type": "string",
+            "required": false,
+            "defaultValue": "L0,L1,L2,L3,L4"
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "session-receipt.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/qa-blind",
+    "aliases": [
+      "/blind-review",
+      "/receipt"
+    ],
+    "intakeCard": {
+      "title": "独立上下文盲审与防篡改回执",
+      "maxQuestions": 2,
+      "fields": [
+        {
+          "name": "engine",
+          "label": "验收引擎",
+          "type": "enum",
+          "required": true,
+          "defaultValue": "unity",
+          "options": [
+            "unity",
+            "web"
+          ]
+        }
+      ]
+    },
+    "approvalCards": [
+      "vfx_filmstrip"
+    ]
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "unity_console",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "作者不自评独立盲审、Web/Unity 双端实机试玩与防篡改回执",
+    "l1ContractPath": "SKILL.md",
+    "l2References": [
+      "references/test-pyramid-and-oracles.md"
+    ]
+  },
+  "externalTools": []
+}

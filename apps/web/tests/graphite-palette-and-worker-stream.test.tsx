@@ -1,0 +1,409 @@
+import fs from "node:fs";
+import path from "node:path";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WorkerStreamEntry } from "@gamestudio/protocol";
+import { WorkerLiveChatPanel } from "../src/components/WorkerLiveChatPanel";
+import { STUDIO_PALETTES } from "../src/lib/palettes";
+import {
+  DEFAULT_STUDIO_THEME,
+  readInitialStudioPalette,
+  readInitialStudioTheme,
+  resolveStudioTheme,
+  STUDIO_THEME_VERSION,
+  STUDIO_THEME_VERSION_KEY,
+} from "../src/lib/theme-tokens";
+
+const WEB_ROOT = path.resolve(__dirname, "..");
+
+function extractCssBlock(css: string, selector: string): string {
+  const idx = css.indexOf(selector);
+  if (idx < 0) return "";
+  const openIdx = css.indexOf("{", idx);
+  if (openIdx < 0) return "";
+  let depth = 0;
+  for (let i = openIdx; i < css.length; i += 1) {
+    if (css[i] === "{") depth += 1;
+    else if (css[i] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return css.slice(openIdx + 1, i);
+      }
+    }
+  }
+  return "";
+}
+
+function extractCssVars(block: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const re = /(--gs-[a-z0-9-]+)\s*:\s*([^;]+);/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(block)) !== null) {
+    out[match[1]!] = match[2]!.trim();
+  }
+  return out;
+}
+
+function makeMemoryStorage(initial: Record<string, string> = {}): Pick<Storage, "getItem"> {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (key: string) => map.get(key) ?? null,
+  };
+}
+
+function makeWorkerEntries(): WorkerStreamEntry[] {
+  const now = 1_765_500_000_000;
+  return [
+    {
+      id: "wse-origin-1",
+      ticketId: "tkt-789cf6dd",
+      assignmentId: "asg-1",
+      seq: 1,
+      role: "user",
+      kind: "user_prompt",
+      subject: "origin",
+      body: "对齐制作人参考图配色与子 Worker 会话详情展示方式。",
+      deliveryStatus: "delivered",
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: "wse-think-1",
+      ticketId: "tkt-789cf6dd",
+      assignmentId: "asg-1",
+      seq: 2,
+      role: "assistant",
+      kind: "thinking",
+      subject: "thought",
+      body: "先核对 index.css 与 palettes.ts 中的基准色值。",
+      streaming: false,
+      createdAt: now + 1000,
+      updatedAt: now + 1500,
+    },
+    {
+      id: "wse-tool-1",
+      ticketId: "tkt-789cf6dd",
+      assignmentId: "asg-1",
+      seq: 3,
+      role: "assistant",
+      kind: "tool_call",
+      subject: "tool_call_update",
+      body: "[tool_call_update:completed] read_file apps/web/src/index.css",
+      toolCallId: "tc-1",
+      toolTitle: "read_file",
+      toolKind: "read",
+      toolStatus: "completed",
+      toolInputSummary: "apps/web/src/index.css",
+      toolDurationMs: 320,
+      toolOutputPreview: "Read 120 lines",
+      streaming: false,
+      createdAt: now + 2000,
+      updatedAt: now + 2320,
+    },
+    {
+      id: "wse-tool-2",
+      ticketId: "tkt-789cf6dd",
+      assignmentId: "asg-1",
+      seq: 4,
+      role: "assistant",
+      kind: "tool_call",
+      subject: "tool_call_update",
+      body: "[tool_call_update:completed] edit_file apps/web/src/lib/palettes.ts",
+      toolCallId: "tc-2",
+      toolTitle: "edit_file",
+      toolKind: "edit",
+      toolStatus: "completed",
+      toolInputSummary: "apps/web/src/lib/palettes.ts",
+      toolDurationMs: 480,
+      streaming: false,
+      createdAt: now + 2500,
+      updatedAt: now + 2980,
+    },
+    {
+      id: "wse-msg-1",
+      ticketId: "tkt-789cf6dd",
+      assignmentId: "asg-1",
+      seq: 5,
+      role: "assistant",
+      kind: "assistant_message",
+      subject: "message",
+      body: "已完成 `apps/web/src/index.css` 与 `apps/web/src/lib/palettes.ts` 的基准石墨深炭色板对齐。",
+      streaming: false,
+      createdAt: now + 3500,
+      updatedAt: now + 3600,
+    },
+  ];
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("1. Reference Graphite Palette, Default Dark Theme & One-Time Storage Migration", () => {
+  it("defaults studio theme to dark and migrates legacy unversioned preferences cleanly", () => {
+    expect(DEFAULT_STUDIO_THEME).toBe("dark");
+    expect(STUDIO_THEME_VERSION_KEY).toBe("gamestudio_theme_version");
+    expect(STUDIO_THEME_VERSION).toBe("2");
+
+    expect(resolveStudioTheme(null)).toBe("dark");
+    expect(resolveStudioTheme(undefined)).toBe("dark");
+    expect(resolveStudioTheme("invalid")).toBe("dark");
+    expect(resolveStudioTheme("dark")).toBe("dark");
+    expect(resolveStudioTheme("light")).toBe("light");
+
+    // Empty storage defaults to dark / neutral
+    const emptyStorage = makeMemoryStorage();
+    expect(readInitialStudioTheme(emptyStorage)).toBe("dark");
+    expect(readInitialStudioPalette(emptyStorage)).toBe("neutral");
+
+    // Legacy unversioned light + warm migrates once to dark / neutral
+    const legacyStorage = makeMemoryStorage({
+      gamestudio_theme: "light",
+      gamestudio_palette: "warm",
+    });
+    expect(readInitialStudioTheme(legacyStorage)).toBe("dark");
+    expect(readInitialStudioPalette(legacyStorage)).toBe("neutral");
+
+    // Versioned user choice is preserved faithfully
+    const versionedStorage = makeMemoryStorage({
+      gamestudio_theme_version: "2",
+      gamestudio_theme: "light",
+      gamestudio_palette: "warm",
+    });
+    expect(readInitialStudioTheme(versionedStorage)).toBe("light");
+    expect(readInitialStudioPalette(versionedStorage)).toBe("warm");
+  });
+
+  it("matches exact reference graphite color tokens in index.css and neutral swatches in palettes.ts", () => {
+    const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
+    const darkVars = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="dark"]'));
+    const lightVars = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="light"]'));
+
+    expect(darkVars["--gs-bg"]).toBe("#181818");
+    expect(darkVars["--gs-sidebar"]).toBe("#212121");
+    expect(darkVars["--gs-topbar-bg"]).toBe("var(--gs-sidebar)");
+    expect(darkVars["--gs-surface"]).toBe("#242424");
+    expect(darkVars["--gs-surface-subtle"]).toBe("#2d2d2d");
+    expect(darkVars["--gs-surface-hover"]).toBe("#363636");
+    expect(darkVars["--gs-surface-elevated"]).toBe("#2a2a2a");
+    expect(darkVars["--gs-composer"]).toBe("#252525");
+    expect(darkVars["--gs-text"]).toBe("#e8e8e8");
+    expect(darkVars["--gs-text-secondary"]).toBe("#b4b4b4");
+    expect(darkVars["--gs-text-muted"]).toBe("#8e8e8e");
+    expect(darkVars["--gs-accent"]).toBe("#ececec");
+    expect(darkVars["--gs-accent-fg"]).toBe("#181818");
+    expect(darkVars["--gs-code-text"]).toBe("#93b4d0");
+    expect(darkVars["--gs-terminal-bg"]).toBe("#141414");
+    expect(darkVars["--gs-terminal-header"]).toBe("#1e1e1e");
+
+    expect(lightVars["--gs-bg"]).toBe("#fafafa");
+    expect(lightVars["--gs-sidebar"]).toBe("#f2f2f2");
+    expect(lightVars["--gs-topbar-bg"]).toBe("var(--gs-sidebar)");
+    expect(lightVars["--gs-surface"]).toBe("#ffffff");
+    expect(lightVars["--gs-accent"]).toBe("#181818");
+    expect(lightVars["--gs-code-text"]).toBe("#27547a");
+
+    const neutral = STUDIO_PALETTES[0]!;
+    expect(neutral.id).toBe("neutral");
+    expect(neutral.swatches.dark).toEqual({
+      bg: "#181818",
+      sidebar: "#212121",
+      surface: "#242424",
+      accent: "#ececec",
+    });
+    expect(neutral.swatches.light).toEqual({
+      bg: "#fafafa",
+      sidebar: "#f2f2f2",
+      surface: "#ffffff",
+      accent: "#181818",
+    });
+
+    const desktopDockBlock = extractCssBlock(indexCss, ".gs-desktop-dock");
+    expect(desktopDockBlock).toContain("background-color: var(--gs-sidebar)");
+    expect(indexCss).toContain(".gs-worker-disclosure");
+  });
+});
+
+describe("2. Worker Session Detail Stream Presentation Alignment", () => {
+  it("renders inline quiet disclosures with trailing chevron, unboxed assistant prose without repetitive speaker headers, steel-blue tool targets, and circular scroll-to-bottom control", async () => {
+    const user = userEvent.setup();
+    const initialEntries = makeWorkerEntries();
+
+    const { rerender } = render(
+      <WorkerLiveChatPanel
+        projectId="proj-gs"
+        variant="canvas"
+        hideHeaderContext
+        taskTitle="全站配色替换"
+        roleLabel="UI Palette & Theme Consistency Engineer"
+        jobStatus="running"
+        runtimeMetaLabel="opencode2 · Gemini 4 Neon"
+        elapsedLabel="12s"
+        entries={initialEntries}
+        rawLogs={[]}
+        loading={false}
+        showRawLogs={false}
+        onToggleRawLogs={vi.fn()}
+        onRefresh={vi.fn()}
+        liveActivity={{
+          phase: "thinking",
+          currentToolTitle: null,
+          lastEventAt: 1_765_500_004_000,
+          phaseStartedAt: 1_765_500_003_800,
+          toolCallCount: 2,
+          consecutiveFailureStreak: 0,
+        }}
+        canSendMessage={true}
+        cannotSendReason={null}
+        showComposer={true}
+        draftText=""
+        onDraftChange={vi.fn()}
+        interruptMode={true}
+        onInterruptModeChange={vi.fn()}
+        sending={false}
+        onSend={vi.fn()}
+      />,
+    );
+
+    // 1. Top canvas meta strip is removed; quiet session metadata sits in bottom-left composer footer
+    expect(screen.queryByTestId("worker-canvas-meta-strip")).toBeNull();
+    const composerShell = screen.getByTestId("worker-chat-composer-shell");
+    const metaFooter = within(composerShell).getByTestId("worker-session-meta-footer");
+    expect(metaFooter).toHaveTextContent("opencode2 · Gemini 4 Neon");
+    expect(metaFooter).toHaveTextContent("已用 12s");
+
+    // 2. Origin prompt & collapsed process_run use quiet inline .gs-worker-disclosure without far-right "展开" text or decorative layers icon
+    const originPrompt = screen.getByTestId("worker-origin-prompt");
+    expect(originPrompt.className).not.toContain("border-b");
+    const originToggle = within(originPrompt).getByRole("button");
+    expect(originToggle.className).toContain("gs-worker-disclosure");
+    expect(originToggle).not.toHaveTextContent("展开");
+
+    const processRun = screen.getByTestId("worker-process-run-pr-wse-think-1");
+    const processToggle = within(processRun).getByTestId(
+      "worker-process-toggle-pr-wse-think-1",
+    );
+    expect(processToggle.className).toContain("gs-worker-disclosure");
+    expect(processToggle.className).toContain("inline-flex");
+    expect(processToggle).not.toHaveTextContent("展开");
+    expect(processToggle.querySelector('svg[data-studio-icon="layers"]')).toBeNull();
+    expect(processToggle.querySelector('svg[data-studio-icon="chevron-right"]')).toBeTruthy();
+
+    // 3. Expand process run -> tool targets use --gs-code-text steel-blue accent
+    await user.click(processToggle);
+    const toolRow = within(processRun).getByTestId("worker-tool-call-tc-1");
+    const targetSpan = within(toolRow).getByText("apps/web/src/index.css");
+    expect(targetSpan.className).toContain("text-[var(--gs-code-text)]");
+
+    // 4. Non-streaming assistant message renders unboxed prose without repetitive "{roleLabel} Worker" speaker header
+    const assistantMsg = screen.getByTestId("worker-assistant-msg-wse-msg-1");
+    expect(assistantMsg).not.toHaveTextContent("UI Palette & Theme Consistency Engineer Worker");
+    expect(assistantMsg).toHaveTextContent("基准石墨深炭色板对齐");
+
+    // 5. Scroll away from bottom and append a streaming assistant message -> shows circular scroll button & live streaming badge
+    const stream = screen.getByTestId("worker-chat-stream");
+    Object.defineProperty(stream, "scrollHeight", { value: 1200, configurable: true });
+    Object.defineProperty(stream, "clientHeight", { value: 400, configurable: true });
+    Object.defineProperty(stream, "scrollTop", { value: 100, writable: true, configurable: true });
+    fireEvent.scroll(stream);
+
+    const streamingEntry: WorkerStreamEntry = {
+      id: "wse-msg-streaming",
+      ticketId: "tkt-789cf6dd",
+      assignmentId: "asg-1",
+      seq: 6,
+      role: "assistant",
+      kind: "assistant_message",
+      subject: "message",
+      body: "正在持续输出流式校验结果…",
+      streaming: true,
+      createdAt: 1_765_500_005_000,
+      updatedAt: 1_765_500_005_100,
+    };
+
+    rerender(
+      <WorkerLiveChatPanel
+        projectId="proj-gs"
+        variant="canvas"
+        hideHeaderContext
+        taskTitle="全站配色替换"
+        roleLabel="UI Palette & Theme Consistency Engineer"
+        jobStatus="running"
+        runtimeMetaLabel="opencode2 · Gemini 4 Neon"
+        elapsedLabel="14s"
+        entries={[...initialEntries, streamingEntry]}
+        rawLogs={[]}
+        loading={false}
+        showRawLogs={false}
+        onToggleRawLogs={vi.fn()}
+        onRefresh={vi.fn()}
+        liveActivity={{
+          phase: "responding",
+          currentToolTitle: null,
+          lastEventAt: 1_765_500_005_100,
+          phaseStartedAt: 1_765_500_005_000,
+          toolCallCount: 2,
+          consecutiveFailureStreak: 0,
+        }}
+        canSendMessage={true}
+        cannotSendReason={null}
+        showComposer={true}
+        draftText=""
+        onDraftChange={vi.fn()}
+        interruptMode={true}
+        onInterruptModeChange={vi.fn()}
+        sending={false}
+        onSend={vi.fn()}
+      />,
+    );
+
+    const streamingMsg = screen.getByTestId("worker-assistant-msg-wse-msg-streaming");
+    expect(streamingMsg).toHaveTextContent("实时输出中");
+
+    const scrollBtn = screen.getByTestId("worker-scroll-to-bottom");
+    expect(scrollBtn).toHaveAttribute("aria-label", "回到底部");
+    expect(scrollBtn.className).toContain("rounded-full");
+    expect(scrollBtn.textContent?.trim() ?? "").toBe("");
+  });
+
+  it("keeps Worker 实时输出 header in drawer variant while unifying inline disclosures and borderless prose", () => {
+    render(
+      <WorkerLiveChatPanel
+        projectId="proj-gs"
+        variant="drawer"
+        hideHeaderContext
+        taskTitle="全站配色替换"
+        roleLabel="UI"
+        jobStatus="completed"
+        entries={makeWorkerEntries()}
+        rawLogs={[]}
+        loading={false}
+        showRawLogs={false}
+        onToggleRawLogs={vi.fn()}
+        onRefresh={vi.fn()}
+        liveActivity={null}
+        canSendMessage={false}
+        cannotSendReason="会话已结束"
+        showComposer={false}
+        draftText=""
+        onDraftChange={vi.fn()}
+        interruptMode={true}
+        onInterruptModeChange={vi.fn()}
+        sending={false}
+        onSend={vi.fn()}
+      />,
+    );
+
+    const panel = screen.getByTestId("worker-live-chat-panel");
+    expect(panel).toHaveTextContent("Worker 实时输出");
+    expect(
+      within(panel).getByTestId("worker-process-toggle-pr-wse-think-1").className,
+    ).toContain("gs-worker-disclosure");
+    expect(within(panel).getByTestId("worker-assistant-msg-wse-msg-1")).not.toHaveTextContent(
+      "UI Worker",
+    );
+  });
+});

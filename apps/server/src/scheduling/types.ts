@@ -1,0 +1,232 @@
+import type {
+  ExecutionModelSource,
+  SchedulingTaskType,
+  TaskReportPayload,
+} from "@gamestudio/protocol";
+
+export type TicketStatus =
+  | "queued"
+  | "running"
+  | "waiting_human"
+  | "ready_to_merge"
+  | "merging"
+  | "merge_blocked"
+  | "merged"
+  | "blocked"
+  | "failed"
+  | "stopped";
+
+export type WorkspaceMode = "isolated_worktree" | "serial_shared";
+
+export type AssignmentRole = "worker" | "integrator";
+
+export type AssignmentStatus =
+  | "pending"
+  | "running"
+  | "completed"
+  | "failed"
+  | "interrupted"
+  | "stopped";
+
+export type InputKind =
+  | "origin"
+  | "attach"
+  | "note"
+  | "human_reply"
+  | "recovery"
+  | "merge_conflict";
+
+export type EffectKind =
+  | "route_turn"
+  | "route_global_turn"
+  | "launch_assignment"
+  | "deliver_input"
+  | "merge_ticket"
+  | "cleanup_worktree"
+  | "stop_session";
+
+export type MergeQueueStatus =
+  | "queued"
+  | "rebasing"
+  | "gate_checking"
+  | "integrating"
+  | "needs_human"
+  | "merged"
+  | "discarded";
+
+export type MergeTier = "L0" | "L1" | "L2";
+export type MergeStrategy = "no_ff" | "squash";
+
+export interface TicketReport {
+  state: "progress" | "ready" | "blocked" | "failed" | "dropped";
+  summary: string;
+  humanAction?: string | null;
+  deliverables?: string[];
+  verificationEvidence?: string;
+  taskReport?: TaskReportPayload;
+}
+
+export type WorkerLivePhase =
+  | "initializing"
+  | "thinking"
+  | "tool_running"
+  | "responding"
+  | "waiting_human";
+
+export interface WorkerLiveActivity {
+  phase: WorkerLivePhase;
+  currentToolTitle: string | null;
+  lastEventAt: number;
+  phaseStartedAt: number;
+  toolCallCount: number;
+  consecutiveFailureStreak: number;
+}
+
+export interface TicketRecoveryInfo {
+  state: "waiting_network" | "auto_retrying";
+  reason: string;
+  attempt: number;
+  nextRetryAt: number | null;
+}
+
+export interface SchedulingTicket {
+  id: string;
+  projectId: string;
+  title: string;
+  mandate: string;
+  roleLabel: string;
+  taskType?: SchedulingTaskType;
+  status: TicketStatus;
+  workspaceMode: WorkspaceMode;
+  worktreePath: string | null;
+  branchName: string | null;
+  baseGitRef: string | null;
+  targetBranch: string | null;
+  mergeCommitSha: string | null;
+  retainedReason: string | null;
+  dependsOn: string[];
+  originMessageId: string | null;
+  activeAssignmentId: string | null;
+  providerId: string;
+  modelId: string | null;
+  modelTier?: "t1" | "t2" | "t3";
+  modelSource?: ExecutionModelSource;
+  latestReport: TicketReport | null;
+  humanAction: string | null;
+  handedBackTriggers: string[];
+  capsuleMessageId?: string | null;
+  originScope?: "project" | "studio_global";
+  originGlobalMessageId?: string | null;
+  globalCapsuleMessageId?: string | null;
+  liveActivity?: WorkerLiveActivity | null;
+  recovery?: TicketRecoveryInfo | null;
+  archivedAt?: number | null;
+  archivedReason?: string | null;
+  createdAt: number;
+  updatedAt: number;
+  endedAt: number | null;
+}
+
+export interface SchedulingAssignment {
+  id: string;
+  ticketId: string;
+  attemptNo: number;
+  role: AssignmentRole;
+  providerId: string;
+  modelId: string | null;
+  driverSessionId: string | null;
+  status: AssignmentStatus;
+  lastError: string | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  createdAt: number;
+}
+
+export interface SchedulingInput {
+  id: string;
+  ticketId: string;
+  triggerId: string;
+  kind: InputKind;
+  fromHuman: boolean;
+  text: string;
+  deliveredAt: number | null;
+  readAt: number | null;
+  handedBackAt: number | null;
+  createdAt: number;
+}
+
+export interface MergeQueueItem {
+  id: string;
+  projectId: string;
+  ticketId: string;
+  status: MergeQueueStatus;
+  tier: MergeTier;
+  mergeStrategy: MergeStrategy;
+  requireApproval: boolean;
+  conflictingFiles: string[];
+  gateReport: Record<string, unknown> | null;
+  integratorAttempts: number;
+  mergedCommitSha: string | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+  mergedAt: number | null;
+}
+
+export type RouteDecisionItem =
+  | {
+      kind: "accept";
+      triggerId: string;
+      title: string;
+      mandate: string;
+      roleLabel?: string;
+      taskType?: SchedulingTaskType;
+      workspaceMode?: WorkspaceMode;
+      dependsOn?: string[];
+      providerId?: string;
+      modelId?: string | null;
+      priorityHuman?: boolean;
+    }
+  | {
+      kind: "attach";
+      triggerId: string;
+      ticketId: string;
+      note: string;
+    }
+  | {
+      kind: "stop";
+      triggerId: string;
+      ticketId: string;
+      reason?: string;
+    }
+  | {
+      kind: "ignore";
+      triggerId: string;
+      reason: string;
+    };
+
+export interface RouteDecisionResult {
+  kind: RouteDecisionItem["kind"];
+  triggerId: string;
+  accepted: boolean;
+  ticketId?: string;
+  refusedReason?: string;
+  reason?: string;
+}
+
+export type GlobalRouteDecisionItem =
+  | (Extract<RouteDecisionItem, { kind: "accept" }> & { projectId: string })
+  | (Extract<RouteDecisionItem, { kind: "attach" }> & { projectId: string })
+  | (Extract<RouteDecisionItem, { kind: "stop" }> & { projectId: string })
+  | (Extract<RouteDecisionItem, { kind: "ignore" }> & { projectId?: string });
+
+export interface GlobalRouteDecisionResult extends RouteDecisionResult {
+  projectId?: string;
+}
+
+export interface FastRouteResult {
+  handled: boolean;
+  action?: "stop" | "retry" | "status" | "projects" | "human_reply";
+  ticketIds?: string[];
+  summary?: string;
+}

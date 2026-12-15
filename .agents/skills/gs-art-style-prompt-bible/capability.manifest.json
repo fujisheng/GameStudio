@@ -1,0 +1,174 @@
+{
+  "slug": "gs-art-style-prompt-bible",
+  "name": "多画风风格提示词体系与视觉定调",
+  "category": "art",
+  "ownerRole": "art_vfx",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot",
+    "unreal",
+    "custom"
+  ],
+  "taskTypes": [
+    "art_audio",
+    "frontend_ui",
+    "design"
+  ],
+  "license": "Apache-2.0 / MIT",
+  "upstream": "GameStudio 7-Style DNA Bible, MRRengi/rng-vfx",
+  "description": "内置 7 大主流游戏画风 Style DNA（像素/二次元赛璐璐/风格化手绘/低多边形/暗黑奇幻/写实 PBR/科幻极简），一键编译跨模型提示词与 Unity URP 后处理参数。",
+  "tags": [
+    "builtin",
+    "v2",
+    "art",
+    "style-bible",
+    "prompt",
+    "urp",
+    "palette",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "是否从单一项目 STYLE_DNA.json 编译所有角色/场景/UI/VFX 提示词，避免画风割裂？",
+    "是否同步输出 Unity URP Bloom/Tonemapping/阴影色调参数以统一实时渲染风格？",
+    "负向词是否显式屏蔽 AI 廉价紫蓝渐变、伪棋盘格底纹与模糊混像素？"
+  ],
+  "expectedOutputs": [
+    "STYLE_DNA.compiled.json",
+    "style-sample.html",
+    "docs/art/DESIGN.md"
+  ],
+  "cliSpec": {
+    "namespace": "art-style",
+    "actions": [
+      {
+        "id": "compile-prompt",
+        "label": "编译 7 大画风提示词与 URP 参数",
+        "description": "按选定游戏画风确定性编译正向/负向提示词、色板锚点、Unity URP 后处理参数与样板 HTML",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-art-style-prompt-bible:compile-prompt --style anime_cel --subject 霜刃女骑士 --target unity-urp --json",
+        "params": [
+          {
+            "name": "style",
+            "label": "游戏画风",
+            "type": "enum",
+            "required": true,
+            "defaultValue": "anime_cel",
+            "options": [
+              "pixel_art",
+              "anime_cel",
+              "stylized_handpainted",
+              "low_poly",
+              "dark_fantasy",
+              "photoreal_pbr",
+              "scifi_vector"
+            ]
+          },
+          {
+            "name": "subject",
+            "label": "主体描述",
+            "type": "string",
+            "required": true,
+            "defaultValue": "暗影骑士角色立绘",
+            "placeholder": "输入角色/道具/场景主体"
+          },
+          {
+            "name": "target",
+            "label": "目标生成端",
+            "type": "enum",
+            "required": false,
+            "defaultValue": "unity-urp",
+            "options": [
+              "unity-urp",
+              "midjourney",
+              "flux",
+              "comfyui",
+              "video"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "STYLE_DNA.compiled.json"
+          },
+          {
+            "kind": "html",
+            "pathHint": "style-sample.html"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/style-bible",
+    "aliases": [
+      "/style",
+      "/art-prompt"
+    ],
+    "intakeCard": {
+      "title": "多画风风格提示词编译器",
+      "description": "从 7 大画风 DNA 一键生成统一风格提示词与 Unity URP 参数",
+      "maxQuestions": 3,
+      "fields": [
+        {
+          "name": "style",
+          "label": "目标画风",
+          "type": "enum",
+          "required": true,
+          "defaultValue": "anime_cel",
+          "options": [
+            "pixel_art",
+            "anime_cel",
+            "stylized_handpainted",
+            "low_poly",
+            "dark_fantasy",
+            "photoreal_pbr",
+            "scifi_vector"
+          ]
+        },
+        {
+          "name": "subject",
+          "label": "绘制主体",
+          "type": "string",
+          "required": true,
+          "defaultValue": "主角角色与武器道具"
+        },
+        {
+          "name": "target",
+          "label": "输出格式",
+          "type": "enum",
+          "required": false,
+          "defaultValue": "unity-urp",
+          "options": [
+            "unity-urp",
+            "midjourney",
+            "flux",
+            "comfyui",
+            "video"
+          ]
+        }
+      ]
+    },
+    "approvalCards": [
+      "key_pose"
+    ]
+  },
+  "uiSpec": {
+    "workshopPanel": "preset_gallery",
+    "inspectorViewer": "decision_room",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "7 大游戏画风 Style DNA 词典与跨模型/Unity URP 提示词编译",
+    "l1ContractPath": "SKILL.md",
+    "l2References": [
+      "references/seven-art-styles-bible.md"
+    ]
+  },
+  "externalTools": []
+}

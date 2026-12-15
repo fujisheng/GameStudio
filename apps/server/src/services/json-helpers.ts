@@ -1,13 +1,26 @@
 import type Database from "better-sqlite3";
 
-/** 服务层结构化 HTTP 友好错误（支持 400 / 401 / 403 / 404 / 409 / 413） */
+/** 服务层结构化 HTTP 友好错误（支持 400 / 401 / 403 / 404 / 409 / 413 / 500 / 503 / 504） */
+export type ServiceErrorStatusCode =
+  | 400
+  | 401
+  | 403
+  | 404
+  | 409
+  | 413
+  | 429
+  | 500
+  | 502
+  | 503
+  | 504;
+
 export class ServiceError extends Error {
-  readonly statusCode: 400 | 401 | 403 | 404 | 409 | 413;
+  readonly statusCode: ServiceErrorStatusCode;
   readonly code: string;
 
   constructor(
     message: string,
-    statusCode: 400 | 401 | 403 | 404 | 409 | 413,
+    statusCode: ServiceErrorStatusCode,
     code: string,
   ) {
     super(message);

@@ -39,6 +39,7 @@ import {
   stringifyJson,
 } from "./json-helpers.js";
 import { MemberService } from "./member-service.js";
+import { AUTO_WORKER_MEMBER_ID } from "./seed-presets.js";
 
 export const TERMINAL_RUN_STATUSES = new Set<RunStatus>([
   "succeeded",
@@ -57,6 +58,11 @@ const CreateTaskInputSchema = TaskSchema.omit({
 }).extend({
   status: TaskStatusSchema.optional(),
   dependsOnTaskIds: z.array(z.string().min(1)).default([]),
+  capabilityIds: z.array(z.string().min(1)).default([]),
+  preferredAgentId: z.string().nullable().default(null),
+  workflowRunId: z.string().nullable().default(null),
+  workflowStageKey: z.string().nullable().default(null),
+  autoAssign: z.boolean().optional(),
 });
 
 const CreateSubtaskInputSchema = z.object({
@@ -98,6 +104,11 @@ export interface CreateTaskInput {
   requiredLocks?: string[];
   requireFinalGate?: boolean;
   dependsOnTaskIds?: string[];
+  capabilityIds?: string[];
+  preferredAgentId?: string | null;
+  workflowRunId?: string | null;
+  workflowStageKey?: string | null;
+  autoAssign?: boolean;
 }
 
 export interface CreateSubtaskInput {
@@ -212,9 +223,15 @@ export interface TaskRow {
   epic_branch: string | null;
   required_locks_json: string;
   require_final_gate: number;
+  capability_ids_json?: string;
+  preferred_agent_id?: string | null;
+  workflow_run_id?: string | null;
+  workflow_stage_key?: string | null;
   progress_pct: number;
   status_summary: string;
   active_run_id: string | null;
+  archived_at?: number | null;
+  archived_reason?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -280,6 +297,10 @@ export function mapTaskRow(row: TaskRow): Task {
     epicBranch: row.epic_branch,
     requiredLocks: parseJson<string[]>(row.required_locks_json, []),
     requireFinalGate: row.require_final_gate === 1,
+    capabilityIds: parseJson<string[]>(row.capability_ids_json ?? "[]", []),
+    preferredAgentId: row.preferred_agent_id ?? null,
+    workflowRunId: row.workflow_run_id ?? null,
+    workflowStageKey: row.workflow_stage_key ?? null,
     progressPct: row.progress_pct,
     statusSummary: row.status_summary,
     activeRunId: row.active_run_id,
@@ -514,6 +535,47 @@ export class TaskService {
     const initialStatus: TaskStatus =
       data.status ?? (data.dependsOnTaskIds.length > 0 ? "backlog" : "ready");
 
+    // 能力包自动合成锁与推荐 CLI，未显式指派人时优先路由至通用能力引擎
+    const mergedLocks = new Set<string>(data.requiredLocks);
+    let effectivePreferredAgent = data.preferredAgentId ?? null;
+    if (data.capabilityIds.length > 0) {
+      const capPlaceholders = data.capabilityIds.map(() => "?").join(", ");
+      const capRows = this.db
+        .prepare(
+          `SELECT id, required_locks_json, preferred_agent_id
+           FROM skills WHERE id IN (${capPlaceholders})`,
+        )
+        .all(...data.capabilityIds) as Array<{
+        id: string;
+        required_locks_json: string;
+        preferred_agent_id: string | null;
+      }>;
+      for (const cap of capRows) {
+        for (const lk of parseJson<string[]>(cap.required_locks_json, [])) {
+          if (lk && lk.trim()) {
+            mergedLocks.add(lk.trim());
+          }
+        }
+        if (!effectivePreferredAgent && cap.preferred_agent_id) {
+          effectivePreferredAgent = cap.preferred_agent_id;
+        }
+      }
+    }
+
+    let resolvedAssigneeId = data.assigneeMemberId;
+    if (
+      !resolvedAssigneeId &&
+      data.taskType !== "epic" &&
+      (data.capabilityIds.length > 0 || data.autoAssign)
+    ) {
+      const autoRow = this.db
+        .prepare("SELECT id FROM members WHERE id = ? AND is_active = 1 LIMIT 1")
+        .get(AUTO_WORKER_MEMBER_ID) as { id: string } | undefined;
+      if (autoRow) {
+        resolvedAssigneeId = autoRow.id;
+      }
+    }
+
     this.db.transaction(() => {
       this.db
         .prepare(
@@ -521,9 +583,10 @@ export class TaskService {
              id, project_id, parent_task_id, title, description, acceptance_criteria,
              task_type, priority, assignee_member_id, creator_member_id, reviewer_member_id,
              status, workspace_mode, epic_branch, required_locks_json, require_final_gate,
+             capability_ids_json, preferred_agent_id, workflow_run_id, workflow_stage_key,
              progress_pct, status_summary, active_run_id, created_at, updated_at
            )
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', NULL, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', NULL, ?, ?)`,
         )
         .run(
           id,
@@ -534,14 +597,18 @@ export class TaskService {
           data.acceptanceCriteria,
           data.taskType,
           data.priority,
-          data.assigneeMemberId,
+          resolvedAssigneeId,
           data.creatorMemberId,
           data.reviewerMemberId,
           initialStatus,
           data.workspaceMode,
           data.epicBranch,
-          stringifyJson(data.requiredLocks),
+          stringifyJson(Array.from(mergedLocks)),
           data.requireFinalGate ? 1 : 0,
+          stringifyJson(data.capabilityIds),
+          effectivePreferredAgent,
+          data.workflowRunId,
+          data.workflowStageKey,
           now,
           now,
         );
@@ -834,6 +901,14 @@ export class TaskService {
           );
         }
       }
+
+      for (const epicId of rolledUpEpicIds) {
+        const epic = this.getTaskById(epicId);
+        if (epic) {
+          this.syncWorkflowRunStatus(epic.id, epic.status, now);
+        }
+      }
+      this.syncWorkflowRunStatus(task.id, parsedDoneOrSame(this.getTaskById(task.id)?.status), now);
     })();
 
     this.revocationSet?.revoke(runId);
@@ -1076,6 +1151,17 @@ export class TaskService {
           rolledUpEpicIds,
         );
       }
+
+      const cancelTs = Date.now();
+      for (const cid of cancelledTaskIds) {
+        this.syncWorkflowRunStatus(cid, "cancelled", cancelTs);
+      }
+      for (const epicId of rolledUpEpicIds) {
+        const epic = this.getTaskById(epicId);
+        if (epic) {
+          this.syncWorkflowRunStatus(epic.id, epic.status, cancelTs);
+        }
+      }
     })();
 
     for (const cancelled of cancelledRuns) {
@@ -1134,10 +1220,21 @@ export class TaskService {
 
   listTasks(
     projectId: string,
-    filter: { status?: TaskStatus; parentTaskId?: string | null } = {},
+    filter: {
+      status?: TaskStatus;
+      parentTaskId?: string | null;
+      includeArchived?: boolean;
+      onlyArchived?: boolean;
+    } = {},
   ): Task[] {
     const conditions = ["project_id = ?"];
     const params: unknown[] = [projectId];
+
+    if (filter.onlyArchived) {
+      conditions.push("archived_at IS NOT NULL");
+    } else if (!filter.includeArchived) {
+      conditions.push("archived_at IS NULL");
+    }
 
     if (filter.status !== undefined) {
       conditions.push("status = ?");
@@ -1156,6 +1253,76 @@ export class TaskService {
       )
       .all(...params) as TaskRow[];
     return rows.map(mapTaskRow);
+  }
+
+  archiveTask(
+    taskId: string,
+    options?: { mode?: "archive" | "permanent"; reason?: string },
+  ): {
+    mode: "archive" | "permanent";
+    taskId: string;
+    projectId: string;
+    archivedAt: number | null;
+    alreadyArchived: boolean;
+    cancelled: CancelTaskResult | null;
+  } {
+    const task = this.requireTaskById(taskId);
+    const archiveRow = this.db
+      .prepare("SELECT archived_at FROM tasks WHERE id = ? LIMIT 1")
+      .get(taskId) as { archived_at: number | null } | undefined;
+    const existingArchivedAt = archiveRow?.archived_at ?? null;
+    const mode = options?.mode ?? "archive";
+    const reason = options?.reason?.trim() || null;
+
+    let cancelled: CancelTaskResult | null = null;
+    if (task.status !== "done" && task.status !== "cancelled") {
+      cancelled = this.cancelTask(taskId);
+    }
+
+    const now = Date.now();
+    if (mode === "permanent") {
+      this.db.prepare("DELETE FROM tasks WHERE id = ?").run(taskId);
+      return {
+        mode: "permanent",
+        taskId,
+        projectId: task.projectId,
+        archivedAt: null,
+        alreadyArchived: false,
+        cancelled,
+      };
+    }
+
+    const persistedArchivedAt = existingArchivedAt ?? now;
+    this.db
+      .prepare(
+        `UPDATE tasks
+         SET archived_at = COALESCE(archived_at, ?),
+             archived_reason = COALESCE(?, archived_reason),
+             updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(persistedArchivedAt, reason, now, taskId);
+    return {
+      mode: "archive",
+      taskId,
+      projectId: task.projectId,
+      archivedAt: persistedArchivedAt,
+      alreadyArchived: existingArchivedAt !== null,
+      cancelled,
+    };
+  }
+
+  restoreTask(taskId: string): Task {
+    const existing = this.requireTaskById(taskId);
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE tasks
+         SET archived_at = NULL, archived_reason = NULL, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(now, existing.id);
+    return this.requireTaskById(existing.id);
   }
 
   listSubtasks(parentTaskId: string, status?: TaskStatus): Task[] {
@@ -1398,4 +1565,35 @@ export class TaskService {
       }
     }
   }
+
+  /** 根据 Epic 终结状态同步关联的 workflow_runs 状态 */
+  syncWorkflowRunStatus(
+    epicTaskId: string,
+    epicStatus: TaskStatus | undefined,
+    now = Date.now(),
+  ): void {
+    if (!epicStatus) {
+      return;
+    }
+    const wfStatus =
+      epicStatus === "done"
+        ? "completed"
+        : epicStatus === "cancelled"
+          ? "cancelled"
+          : epicStatus === "blocked"
+            ? "failed"
+            : null;
+    if (!wfStatus) {
+      return;
+    }
+    this.db
+      .prepare(
+        "UPDATE workflow_runs SET status = ?, updated_at = ? WHERE epic_task_id = ?",
+      )
+      .run(wfStatus, now, epicTaskId);
+  }
+}
+
+function parsedDoneOrSame(status: TaskStatus | undefined): TaskStatus | undefined {
+  return status;
 }

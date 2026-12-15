@@ -1,15 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  GitBranch,
-  Kanban,
-  Lock,
-  MessageSquare,
-  Play,
-  Plus,
-  X,
-} from "lucide-react";
+import { StudioIcon } from "./icons";
 import type {
   Task,
   TaskPriority,
@@ -26,6 +16,7 @@ import {
 } from "../lib/format";
 import { useStudio } from "../lib/store";
 import { DagGraph } from "./DagGraph";
+import { StudioSelect } from "./ui/StudioSelect";
 
 type BoardViewMode = "kanban" | "dag";
 
@@ -41,31 +32,31 @@ const KANBAN_GROUPS: ReadonlyArray<KanbanGroupDef> = [
     key: "blocked",
     title: "阻塞中",
     statuses: new Set(["blocked"]),
-    accentClass: "border-t-rose-500",
+    accentClass: "border-t-[var(--gs-danger)]",
   },
   {
     key: "in_review",
     title: "待验收",
     statuses: new Set(["in_review"]),
-    accentClass: "border-t-amber-500",
+    accentClass: "border-t-[var(--gs-warning)]",
   },
   {
     key: "active",
     title: "进行中",
     statuses: new Set(["in_progress", "queued", "changes_requested"]),
-    accentClass: "border-t-cyan-500",
+    accentClass: "border-t-[var(--gs-accent)]",
   },
   {
     key: "ready",
     title: "就绪",
     statuses: new Set(["ready", "backlog"]),
-    accentClass: "border-t-indigo-500",
+    accentClass: "border-t-[var(--gs-border-strong)]",
   },
   {
     key: "done",
     title: "已完成",
     statuses: new Set(["done", "cancelled"]),
-    accentClass: "border-t-emerald-500",
+    accentClass: "border-t-[var(--gs-success)]",
   },
 ];
 
@@ -86,6 +77,8 @@ export function BoardView() {
     locks,
     members,
     roles,
+    skills,
+    runners,
     producerMemberId,
     activeInspectorTaskId,
     refreshProjectDag,
@@ -110,6 +103,9 @@ export function BoardView() {
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("inherit");
   const [requiredLocksRaw, setRequiredLocksRaw] = useState("");
   const [dependsOnTaskIds, setDependsOnTaskIds] = useState<string[]>([]);
+  const [selectedCapabilityIds, setSelectedCapabilityIds] = useState<string[]>([]);
+  const [preferredAgentId, setPreferredAgentId] = useState("");
+  const [showAdvancedAssign, setShowAdvancedAssign] = useState(false);
   const [requireFinalGate, setRequireFinalGate] = useState(false);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -137,6 +133,37 @@ export function BoardView() {
     () => new Map(roles.map((r) => [r.id, r])),
     [roles],
   );
+  const skillsById = useMemo(
+    () => new Map(skills.map((s) => [s.id, s])),
+    [skills],
+  );
+
+  const availableAgents = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of runners) {
+      for (const ag of r.installedAgents) set.add(ag);
+    }
+    return Array.from(set);
+  }, [runners]);
+
+  const autoMergedLocks = useMemo(() => {
+    const lockSet = new Set<string>();
+    for (const cid of selectedCapabilityIds) {
+      const cap = skillsById.get(cid);
+      if (cap) {
+        for (const lk of cap.requiredLocks) lockSet.add(lk);
+      }
+    }
+    return Array.from(lockSet);
+  }, [selectedCapabilityIds, skillsById]);
+
+  const toggleCapability = (capId: string) => {
+    setSelectedCapabilityIds((prev) =>
+      prev.includes(capId)
+        ? prev.filter((id) => id !== capId)
+        : [...prev, capId],
+    );
+  };
 
   const activeLocksByTask = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -212,6 +239,9 @@ export function BoardView() {
         workspaceMode,
         requiredLocks: parsedLocks,
         dependsOnTaskIds,
+        capabilityIds: selectedCapabilityIds,
+        preferredAgentId: preferredAgentId.trim() || null,
+        autoAssign: selectedCapabilityIds.length > 0 && !assigneeMemberId,
         requireFinalGate,
       });
 
@@ -220,6 +250,8 @@ export function BoardView() {
       setAcceptanceCriteria("");
       setRequiredLocksRaw("");
       setDependsOnTaskIds([]);
+      setSelectedCapabilityIds([]);
+      setPreferredAgentId("");
       setRequireFinalGate(false);
       setCreateOpen(false);
       await Promise.all([refreshProjectDag(activeProjectId), refreshChats()]);
@@ -232,44 +264,41 @@ export function BoardView() {
 
   if (projects.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-8 text-center text-xs text-slate-400">
+      <div className="rounded-2xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface)] p-8 text-center text-xs gs-text-muted">
         暂无项目。请前往「节点 · 项目管理」创建第一个游戏项目。
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div className="gs-kanban-container space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="board-project-select" className="sr-only">
             看板当前项目
           </label>
-          <select
+          <StudioSelect
             id="board-project-select"
+            ariaLabel="看板当前项目"
             value={activeProjectId ?? ""}
-            onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-100 focus:border-cyan-500 focus:outline-none"
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} [P{p.priority}]
-                {p.status === "paused" ? " [暂停]" : ""}
-              </option>
-            ))}
-          </select>
+            onChange={(next) => setSelectedProjectId(next)}
+            options={projects.map((p) => ({
+              value: p.id,
+              label: `${p.name} [P${p.priority}]${p.status === "paused" ? " [暂停]" : ""}`,
+            }))}
+          />
 
-          <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-0.5">
+          <div className="inline-flex rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-0.5">
             <button
               type="button"
               onClick={() => setViewMode("kanban")}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition ${
                 viewMode === "kanban"
-                  ? "bg-cyan-500/20 text-cyan-200"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-[var(--gs-accent-soft)] text-[var(--gs-accent)]"
+                  : "gs-text-muted hover:text-[var(--gs-text)]"
               }`}
             >
-              <Kanban className="h-3.5 w-3.5" />
+              <StudioIcon name="kanban" size="sm" />
               <span>看板</span>
             </button>
             <button
@@ -277,11 +306,11 @@ export function BoardView() {
               onClick={() => setViewMode("dag")}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition ${
                 viewMode === "dag"
-                  ? "bg-cyan-500/20 text-cyan-200"
-                  : "text-slate-400 hover:text-slate-200"
+                  ? "bg-[var(--gs-accent-soft)] text-[var(--gs-accent)]"
+                  : "gs-text-muted hover:text-[var(--gs-text)]"
               }`}
             >
-              <GitBranch className="h-3.5 w-3.5" />
+              <StudioIcon name="git-branch" size="sm" />
               <span>任务 DAG</span>
             </button>
           </div>
@@ -292,17 +321,17 @@ export function BoardView() {
             type="button"
             disabled={dispatching}
             onClick={() => void handleDispatch()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] px-3 py-1.5 text-xs font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)] disabled:opacity-50"
           >
-            <Play className="h-3.5 w-3.5 text-emerald-400" />
+            <StudioIcon name="play" size="sm" tone="success" />
             <span>触发调度</span>
           </button>
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400"
+            className="inline-flex items-center gap-1.5 rounded-xl gs-btn-primary px-3 py-1.5 text-xs font-semibold "
           >
-            <Plus className="h-3.5 w-3.5" />
+            <StudioIcon name="plus" size="sm" />
             <span>+ 新建任务</span>
           </button>
         </div>
@@ -311,7 +340,7 @@ export function BoardView() {
       {dispatchError && (
         <div
           role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+          className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs gs-status-text-danger"
         >
           {dispatchError}
         </div>
@@ -325,7 +354,7 @@ export function BoardView() {
           onSelectTask={(tid) => openTaskInspector(tid)}
         />
       ) : (
-        <div className="flex flex-col lg:grid lg:grid-cols-5 gap-3">
+        <div className="gs-board-5col">
           {KANBAN_GROUPS.map((group) => {
             const groupTasks = tasks.filter((t) => group.statuses.has(t.status));
             const collapsed = Boolean(collapsedGroups[group.key]);
@@ -333,21 +362,21 @@ export function BoardView() {
             return (
               <section
                 key={group.key}
-                className={`rounded-2xl border border-slate-800 border-t-2 ${group.accentClass} bg-slate-900/60 p-3 flex flex-col`}
+                className={`min-w-0 overflow-hidden rounded-2xl border border-[var(--gs-border)] border-t-2 ${group.accentClass} bg-[var(--gs-surface)] p-3 flex flex-col`}
               >
                 <button
                   type="button"
                   onClick={() => toggleGroup(group.key)}
                   className="flex items-center justify-between text-left pb-2"
                 >
-                  <span className="text-xs font-semibold text-slate-200">
+                  <span className="text-xs font-semibold text-[var(--gs-text)]">
                     {group.title} ({groupTasks.length})
                   </span>
-                  <span className="lg:hidden text-slate-400">
+                  <span className="lg:hidden gs-text-muted">
                     {collapsed ? (
-                      <ChevronRight className="h-4 w-4" />
+                      <StudioIcon name="chevron-right" size="md" />
                     ) : (
-                      <ChevronDown className="h-4 w-4" />
+                      <StudioIcon name="chevron-down" size="md" />
                     )}
                   </span>
                 </button>
@@ -355,7 +384,7 @@ export function BoardView() {
                 {!collapsed && (
                   <div className="space-y-2.5 flex-1">
                     {groupTasks.length === 0 ? (
-                      <p className="py-4 text-center text-[11px] text-slate-600">
+                      <p className="py-4 text-center text-[11px] gs-text-muted">
                         暂无任务
                       </p>
                     ) : (
@@ -376,10 +405,10 @@ export function BoardView() {
                           <div
                             key={task.id}
                             data-testid={`task-card-${task.id}`}
-                            className={`rounded-xl border p-3 space-y-2 transition ${
+                            className={`min-w-0 overflow-hidden rounded-xl border p-3 space-y-2 transition ${
                               activeInspectorTaskId === task.id
-                                ? "border-cyan-500 bg-slate-900"
-                                : "border-slate-800 bg-slate-950/80 hover:border-slate-700"
+                                ? "border-[var(--gs-accent)] bg-[var(--gs-surface)]"
+                                : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] hover:border-[var(--gs-border)]"
                             }`}
                           >
                             <div className="flex items-center justify-between gap-1.5 text-[10px]">
@@ -402,27 +431,41 @@ export function BoardView() {
                             <button
                               type="button"
                               onClick={() => openTaskInspector(task.id)}
-                              className="block w-full text-left text-xs font-semibold text-slate-100 hover:text-cyan-300"
+                              className="block w-full min-w-0 text-left text-xs font-semibold text-[var(--gs-text)] hover:text-[var(--gs-accent)] break-words [overflow-wrap:anywhere]"
                             >
                               {task.title}
                             </button>
 
                             <div className="space-y-1">
-                              <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+                              <div className="flex items-center justify-between text-[10px] gs-text-muted tabular-nums">
                                 <span>{TASK_TYPE_LABELS[task.taskType]}</span>
                                 <span>{task.progressPct}%</span>
                               </div>
-                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--gs-surface-subtle)]">
                                 <div
-                                  className="h-full rounded-full bg-cyan-400 transition-all"
+                                  className="h-full rounded-full bg-[var(--gs-accent)] transition-all"
                                   style={{ width: `${task.progressPct}%` }}
                                 />
                               </div>
                             </div>
 
                             {(heldLocks.length > 0 ||
-                              task.requiredLocks.length > 0) && (
+                              task.requiredLocks.length > 0 ||
+                              (task.capabilityIds?.length ?? 0) > 0) && (
                               <div className="flex flex-wrap gap-1">
+                                {(task.capabilityIds ?? []).map((cid) => {
+                                  const cap = skillsById.get(cid);
+                                  if (!cap) return null;
+                                  return (
+                                    <span
+                                      key={cid}
+                                      className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                                    >
+                                      <StudioIcon name="blocks" size="xs" />
+                                      {cap.name}
+                                    </span>
+                                  );
+                                })}
                                 {(heldLocks.length > 0
                                   ? heldLocks
                                   : task.requiredLocks
@@ -431,18 +474,18 @@ export function BoardView() {
                                     key={lk}
                                     className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] ${
                                       heldLocks.includes(lk)
-                                        ? "bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                                        : "bg-slate-800 text-slate-400"
+                                        ? "border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] gs-status-text-warning border"
+                                        : "bg-[var(--gs-surface-subtle)] gs-text-muted"
                                     }`}
                                   >
-                                    <Lock className="h-2.5 w-2.5" />
+                                    <StudioIcon name="lock" size="xs" />
                                     {lk}
                                   </span>
                                 ))}
                               </div>
                             )}
 
-                            <div className="flex items-center justify-between pt-1 border-t border-slate-800/80 text-[11px] text-slate-400">
+                            <div className="flex items-center justify-between pt-1 border-t border-[var(--gs-border)] text-[11px] gs-text-muted">
                               <span className="truncate">
                                 {assignee ? assignee.displayName : "未指派"}
                                 {agentLabel ? ` · ${agentLabel}` : ""}
@@ -450,9 +493,9 @@ export function BoardView() {
                               <button
                                 type="button"
                                 onClick={() => openTaskChat(task.id)}
-                                className="inline-flex items-center gap-1 text-cyan-300 hover:underline shrink-0"
+                                className="inline-flex items-center gap-1 text-[var(--gs-accent)] hover:underline shrink-0"
                               >
-                                <MessageSquare className="h-3 w-3" />
+                                <StudioIcon name="message" size="xs" />
                                 <span>对话</span>
                               </button>
                             </div>
@@ -473,20 +516,20 @@ export function BoardView() {
           role="dialog"
           aria-modal="true"
           aria-label="新建任务"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          className="gs-modal-backdrop gs-modal-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
         >
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <h3 className="text-base font-semibold text-slate-100">
+          <div className="gs-surface-elevated gs-modal-panel w-full max-w-lg max-h-[90vh] overflow-y-auto gs-scroll-pane rounded-2xl border p-5">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--gs-border)]">
+              <h3 className="text-base font-semibold text-[var(--gs-text)]">
                 新建研发任务
               </h3>
               <button
                 type="button"
                 aria-label="关闭新建任务弹窗"
                 onClick={() => setCreateOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                className="rounded-lg p-1 gs-text-muted hover:bg-[var(--gs-surface-subtle)] hover:text-[var(--gs-text)]"
               >
-                <X className="h-4 w-4" />
+                <StudioIcon name="close" size="md" />
               </button>
             </div>
 
@@ -494,7 +537,7 @@ export function BoardView() {
               <div>
                 <label
                   htmlFor="task-title-input"
-                  className="block font-medium text-slate-300 mb-1"
+                  className="block font-medium text-[var(--gs-text-secondary)] mb-1"
                 >
                   任务标题 *
                 </label>
@@ -505,14 +548,14 @@ export function BoardView() {
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="例如：制作冰霜塔战斗 UI 与切图"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)] focus:border-[var(--gs-accent)] focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="task-desc-input"
-                  className="block font-medium text-slate-300 mb-1"
+                  className="block font-medium text-[var(--gs-text-secondary)] mb-1"
                 >
                   任务描述
                 </label>
@@ -522,14 +565,14 @@ export function BoardView() {
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="详细目标与背景说明..."
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)] focus:border-[var(--gs-accent)] focus:outline-none"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="task-ac-input"
-                  className="block font-medium text-slate-300 mb-1"
+                  className="block font-medium text-[var(--gs-text-secondary)] mb-1"
                 >
                   验收标准
                 </label>
@@ -539,7 +582,7 @@ export function BoardView() {
                   value={acceptanceCriteria}
                   onChange={(e) => setAcceptanceCriteria(e.target.value)}
                   placeholder="例如：上传效果图并经闸门审批通过"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-cyan-500 focus:outline-none"
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)] focus:border-[var(--gs-accent)] focus:outline-none"
                 />
               </div>
 
@@ -547,99 +590,177 @@ export function BoardView() {
                 <div>
                   <label
                     htmlFor="task-type-select"
-                    className="block font-medium text-slate-300 mb-1"
+                    className="block font-medium text-[var(--gs-text-secondary)] mb-1"
                   >
                     任务类型
                   </label>
-                  <select
+                  <StudioSelect
                     id="task-type-select"
+                    ariaLabel="任务类型"
                     value={taskType}
-                    onChange={(e) => setTaskType(e.target.value as TaskType)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100"
-                  >
-                    {(Object.keys(TASK_TYPE_LABELS) as TaskType[]).map((tt) => (
-                      <option key={tt} value={tt}>
-                        {TASK_TYPE_LABELS[tt]}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(next) => setTaskType(next as TaskType)}
+                    className="w-full"
+                    options={(Object.keys(TASK_TYPE_LABELS) as TaskType[]).map(
+                      (tt) => ({ value: tt, label: TASK_TYPE_LABELS[tt] }),
+                    )}
+                  />
                 </div>
 
                 <div>
                   <label
                     htmlFor="task-priority-select"
-                    className="block font-medium text-slate-300 mb-1"
+                    className="block font-medium text-[var(--gs-text-secondary)] mb-1"
                   >
                     优先级
                   </label>
-                  <select
+                  <StudioSelect
                     id="task-priority-select"
+                    ariaLabel="优先级"
                     value={priority}
-                    onChange={(e) =>
-                      setPriority(e.target.value as TaskPriority)
-                    }
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100"
-                  >
-                    {(Object.keys(TASK_PRIORITY_LABELS) as TaskPriority[]).map(
-                      (p) => (
-                        <option key={p} value={p}>
-                          {TASK_PRIORITY_LABELS[p]}
-                        </option>
-                      ),
-                    )}
-                  </select>
+                    onChange={(next) => setPriority(next as TaskPriority)}
+                    className="w-full"
+                    options={(
+                      Object.keys(TASK_PRIORITY_LABELS) as TaskPriority[]
+                    ).map((p) => ({
+                      value: p,
+                      label: TASK_PRIORITY_LABELS[p],
+                    }))}
+                  />
                 </div>
+              </div>
+
+              <div className="space-y-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[var(--gs-text)] flex items-center gap-1">
+                    <StudioIcon name="blocks" size="sm" className="text-[var(--gs-accent)]" />
+                    <span>挂载能力包组合（自动带锁并路由 CLI）</span>
+                  </span>
+                  <span className="text-[10px] gs-text-muted">
+                    已选 {selectedCapabilityIds.length} 项
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {skills
+                    .filter(
+                      (s) =>
+                        s.scope === "studio" || s.projectId === activeProjectId,
+                    )
+                    .map((sk) => {
+                      const active = selectedCapabilityIds.includes(sk.id);
+                      return (
+                        <button
+                          key={sk.id}
+                          type="button"
+                          onClick={() => toggleCapability(sk.id)}
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] border transition ${
+                            active
+                              ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-accent)]"
+                              : "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)]"
+                          }`}
+                        >
+                          {sk.name}
+                        </button>
+                      );
+                    })}
+                </div>
+                {autoMergedLocks.length > 0 && (
+                  <div className="text-[10px] gs-status-text-warning pt-1">
+                    将自动申请互斥锁：{autoMergedLocks.join(", ")}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label
-                    htmlFor="task-assignee-select"
-                    className="block font-medium text-slate-300 mb-1"
+                    htmlFor="task-cli-select"
+                    className="block font-medium text-[var(--gs-text-secondary)] mb-1"
                   >
-                    指派成员
+                    执行 CLI 偏好
                   </label>
-                  <select
-                    id="task-assignee-select"
-                    value={assigneeMemberId}
-                    onChange={(e) => setAssigneeMemberId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100"
-                  >
-                    <option value="">暂不指派</option>
-                    {members.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.displayName} ({m.kind})
-                      </option>
-                    ))}
-                  </select>
+                  <StudioSelect
+                    id="task-cli-select"
+                    ariaLabel="执行 CLI 偏好"
+                    value={preferredAgentId}
+                    onChange={(next) => setPreferredAgentId(next)}
+                    className="w-full"
+                    options={[
+                      { value: "", label: "按能力包/在线机器自动匹配" },
+                      ...availableAgents.map((ag) => ({ value: ag, label: ag })),
+                    ]}
+                  />
                 </div>
 
                 <div>
                   <label
                     htmlFor="task-workspace-select"
-                    className="block font-medium text-slate-300 mb-1"
+                    className="block font-medium text-[var(--gs-text-secondary)] mb-1"
                   >
                     工作区模式
                   </label>
-                  <select
+                  <StudioSelect
                     id="task-workspace-select"
+                    ariaLabel="工作区模式"
                     value={workspaceMode}
-                    onChange={(e) =>
-                      setWorkspaceMode(e.target.value as WorkspaceMode)
+                    onChange={(next) =>
+                      setWorkspaceMode(next as WorkspaceMode)
                     }
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100"
-                  >
-                    <option value="inherit">继承项目默认</option>
-                    <option value="shared_locked">shared_locked（共享带锁）</option>
-                    <option value="git_worktree">git_worktree（并行分支）</option>
-                  </select>
+                    className="w-full"
+                    options={[
+                      { value: "inherit", label: "继承项目默认" },
+                      {
+                        value: "shared_locked",
+                        label: "shared_locked（共享带锁）",
+                      },
+                      {
+                        value: "git_worktree",
+                        label: "git_worktree（并行分支）",
+                      },
+                    ]}
+                  />
                 </div>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedAssign((v) => !v)}
+                  className="text-[11px] gs-text-muted hover:text-[var(--gs-accent)]"
+                >
+                  {showAdvancedAssign
+                    ? "收起高级选项（专职席位覆盖） ▴"
+                    : "展开高级选项（指定特定成员席位） ▾"}
+                </button>
+                {showAdvancedAssign && (
+                  <div className="mt-2">
+                    <label
+                      htmlFor="task-assignee-select"
+                      className="block font-medium text-[var(--gs-text-secondary)] mb-1"
+                    >
+                      指派成员（留空则由工作室能力引擎自动调度）
+                    </label>
+                    <StudioSelect
+                      id="task-assignee-select"
+                      ariaLabel="指派成员"
+                      value={assigneeMemberId}
+                      onChange={(next) => setAssigneeMemberId(next)}
+                      className="w-full"
+                      options={[
+                        { value: "", label: "自动（推荐：工作室能力引擎）" },
+                        ...members.map((m) => ({
+                          value: m.id,
+                          label: `${m.displayName} (${m.kind})`,
+                        })),
+                      ]}
+                    />
+                  </div>
+                )}
               </div>
 
               <div>
                 <label
                   htmlFor="task-locks-input"
-                  className="block font-medium text-slate-300 mb-1"
+                  className="block font-medium text-[var(--gs-text-secondary)] mb-1"
                 >
                   所需资源锁（逗号分隔）
                 </label>
@@ -649,7 +770,7 @@ export function BoardView() {
                   value={requiredLocksRaw}
                   onChange={(e) => setRequiredLocksRaw(e.target.value)}
                   placeholder="如 unity-editor, host:build-slot"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+                  className="w-full rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[var(--gs-text)]"
                 />
                 <div className="mt-1.5 flex flex-wrap gap-1">
                   {COMMON_LOCK_CHIPS.map((chip) => (
@@ -657,7 +778,7 @@ export function BoardView() {
                       key={chip}
                       type="button"
                       onClick={() => appendLockChip(chip)}
-                      className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 hover:border-cyan-500/50"
+                      className="rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[11px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-accent)]"
                     >
                       + {chip}
                     </button>
@@ -667,20 +788,20 @@ export function BoardView() {
 
               {tasks.length > 0 && (
                 <div>
-                  <span className="block font-medium text-slate-300 mb-1">
+                  <span className="block font-medium text-[var(--gs-text-secondary)] mb-1">
                     前置依赖任务（DAG）
                   </span>
-                  <div className="max-h-28 overflow-y-auto rounded-lg border border-slate-800 bg-slate-950 p-2 space-y-1">
+                  <div className="max-h-28 overflow-y-auto rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2 space-y-1">
                     {tasks.map((t) => (
                       <label
                         key={t.id}
-                        className="flex items-center gap-2 text-slate-200 cursor-pointer"
+                        className="flex items-center gap-2 text-[var(--gs-text)] cursor-pointer"
                       >
                         <input
                           type="checkbox"
                           checked={dependsOnTaskIds.includes(t.id)}
                           onChange={() => toggleDep(t.id)}
-                          className="rounded border-slate-700"
+                          className="gs-checkbox"
                         />
                         <span className="truncate">{t.title}</span>
                       </label>
@@ -689,11 +810,12 @@ export function BoardView() {
                 </div>
               )}
 
-              <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+              <label className="flex items-center gap-2 text-[var(--gs-text)] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={requireFinalGate}
                   onChange={(e) => setRequireFinalGate(e.target.checked)}
+                  className="gs-checkbox"
                 />
                 <span>子任务全完成后要求终审闸门（requireFinalGate）</span>
               </label>
@@ -701,24 +823,24 @@ export function BoardView() {
               {createError && (
                 <div
                   role="alert"
-                  className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-rose-300"
+                  className="gs-callout gs-callout-danger rounded-lg px-3 py-2 gs-status-text-danger"
                 >
                   {createError}
                 </div>
               )}
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <div className="flex justify-end gap-2 pt-2 border-t border-[var(--gs-border)]">
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-slate-200"
+                  className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[var(--gs-text)]"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
                   disabled={creating}
-                  className="rounded-lg bg-cyan-500 px-4 py-1.5 font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                  className="rounded-lg gs-btn-primary px-4 py-1.5 font-semibold disabled:opacity-50"
                 >
                   {creating ? "创建中..." : "创建任务"}
                 </button>

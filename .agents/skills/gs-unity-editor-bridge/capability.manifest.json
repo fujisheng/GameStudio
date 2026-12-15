@@ -1,0 +1,122 @@
+{
+  "slug": "gs-unity-editor-bridge",
+  "name": "Unity 6 编辑器主控与自动化桥接",
+  "category": "engineering",
+  "ownerRole": "engineer",
+  "engineRole": "unity_primary",
+  "engines": [
+    "unity"
+  ],
+  "taskTypes": [
+    "coding",
+    "qa_verify",
+    "integration"
+  ],
+  "license": "MIT",
+  "upstream": "Unity Official CLI, akiojin/unity-cli, CoplayDev/unity-mcp, IvanMurzak/Unity-MCP",
+  "description": "CLI-First 驱动 Unity 6000.x：封装官方 unity CLI 与 akiojin/unity-cli，打通资源刷新、Console 游标防漏报错、无头 UTF 测试与串行编辑器锁。",
+  "tags": [
+    "builtin",
+    "v2",
+    "engineer",
+    "unity",
+    "cli",
+    "editor",
+    "utf"
+  ],
+  "requiredLocks": [
+    "unity-editor"
+  ],
+  "requiredTools": [],
+  "checklist": [
+    "是否申请并持有 unity-editor 串行独占锁，避免并发触发 Domain Reload 崩溃？",
+    "是否通过 Console 游标确认编译 0 Error 与 0 丢失引用？",
+    "批量编辑后是否执行无头 EditMode/PlayMode 回归测试？"
+  ],
+  "expectedOutputs": [
+    "unity-bridge-status.json",
+    "编译与 Console 零报错报告",
+    "NUnit XML 测试结果"
+  ],
+  "cliSpec": {
+    "namespace": "unity",
+    "actions": [
+      {
+        "id": "doctor",
+        "label": "探测本机 Unity Editor 与 CLI 桥接状态",
+        "description": "只读探测官方 unity CLI 版本、本机已装 Unity Hub Editor 列表并输出标准无头命令",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-unity-editor-bridge:doctor --json",
+        "params": [
+          {
+            "name": "project",
+            "label": "Unity 工程路径（可选）",
+            "type": "path",
+            "required": false,
+            "defaultValue": ""
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "unity-bridge-status.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/unity",
+    "aliases": [
+      "/unity-bridge"
+    ],
+    "intakeCard": {
+      "title": "Unity 6 编辑器桥接与无头验证",
+      "maxQuestions": 2,
+      "fields": [
+        {
+          "name": "project",
+          "label": "Unity 工程目录",
+          "type": "path",
+          "required": false,
+          "defaultValue": ""
+        }
+      ]
+    },
+    "approvalCards": []
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "unity_console",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "CLI-First 驱动 Unity 6 编译、Console 游标与无头 UTF 测试",
+    "l1ContractPath": "SKILL.md",
+    "l2References": [
+      "references/unity-cli-first-workflow.md"
+    ]
+  },
+  "externalTools": [
+    {
+      "id": "unity",
+      "name": "Unity 官方 CLI (unity)",
+      "kind": "cli",
+      "optional": true,
+      "binary": "unity",
+      "envVars": [],
+      "setupHint": "安装 Unity Official CLI (1.0.0-beta.14+) 并加入 PATH。",
+      "fallbackHint": "未装 unity CLI 时可降级为直接调用 Unity Editor 可执行文件 -batchmode 或纯代码静态审计。"
+    },
+    {
+      "id": "unity-cli",
+      "name": "akiojin/unity-cli (MIT 运行时 TCP CLI)",
+      "kind": "cli",
+      "optional": true,
+      "binary": "unity-cli",
+      "envVars": [],
+      "setupHint": "安装 MIT 协议的 akiojin/unity-cli 可获得 144 个运行时场景/输入/录屏命令。",
+      "fallbackHint": "未安装时优先使用官方 unity command 与 C# Editor Script 桥接。"
+    }
+  ]
+}

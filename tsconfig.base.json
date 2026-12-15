@@ -12,6 +12,10 @@
     "composite": true,
     "declaration": true,
     "declarationMap": true,
-    "sourceMap": true
+    "sourceMap": true,
+    "paths": {
+      "@gamestudio/protocol": ["./packages/protocol/dist/index.d.ts"],
+      "@gamestudio/studio-mcp": ["./packages/studio-mcp/dist/index.d.ts"]
+    }
   }
 }

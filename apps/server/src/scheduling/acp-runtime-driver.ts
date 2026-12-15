@@ -1,0 +1,887 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { AcpClient } from "./acp-client.js";
+import {
+  AcpProviderRegistry,
+  extractSessionModels,
+  pickPreferredSubscriptionModel,
+  resolveExecutablePath,
+  type AcpProviderDescriptor,
+} from "./acp-provider-registry.js";
+import {
+  COORDINATOR_SANDBOX_POLICY,
+  GLOBAL_COORDINATOR_SANDBOX_POLICY,
+  STUDIO_GLOBAL_COORD_KEY,
+  resolveMcpServerName,
+  type AgentRuntimeDriver,
+  type DiscoveredProviderInfo,
+  type DriverPromptResult,
+  type DriverSessionHandle,
+  type DriverStartSessionSpec,
+  type DriverUpdateEvent,
+  type PromptImageInput,
+  type RuntimeHealthStatus,
+  type SessionRole,
+} from "./runtime-driver.js";
+import type { SchedulingMcpGateway } from "./scheduling-mcp-gateway.js";
+
+export interface AcpRuntimeDriverOptions {
+  dataDir: string;
+  registry?: AcpProviderRegistry;
+  mcpGateway: SchedulingMcpGateway;
+  maxWarmCoordinatorTurns?: number;
+}
+
+interface WarmCoordinatorEntry {
+  projectId: string;
+  role: "coordinator" | "global_coordinator";
+  providerId: string;
+  modelId: string | null;
+  resolvedModelId: string | null;
+  client: AcpClient;
+  sessionId: string;
+  mcpToken: string;
+  turnCount: number;
+  turnChain: Promise<unknown>;
+  onUpdate?: (event: DriverUpdateEvent) => void;
+}
+
+interface ActiveWorkerEntry {
+  role: SessionRole;
+  client: AcpClient;
+  sessionId: string;
+  mcpToken: string;
+  providerId: string;
+  turnChain: Promise<unknown>;
+  cancelRequested?: boolean;
+}
+
+const INLINE_STDIO_BRIDGE_CODE = `
+const http=require("node:http"),https=require("node:https");
+const url=process.argv[1];
+let b="";
+function post(line,id){
+  const u=new URL(url),t=u.protocol==="https:"?https:http;
+  const r=t.request(u,{method:"POST",headers:{"Content-Type":"application/json","Content-Length":Buffer.byteLength(line)}},res=>{
+    let o="";res.on("data",c=>o+=c);res.on("end",()=>{
+      if(id===undefined||id===null)return;
+      if(o.trim())process.stdout.write(o.trim()+"\\n");
+      else if((res.statusCode||500)>=400)process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,error:{code:-32000,message:"HTTP "+res.statusCode}})+"\\n");
+    });
+  });
+  r.on("error",e=>{if(id!==undefined&&id!==null)process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,error:{code:-32603,message:e.message}})+"\\n");});
+  r.end(line);
+}
+process.stdin.setEncoding("utf8");
+process.stdin.on("data",c=>{
+  b+=c;
+  for(;;){
+    const i=b.indexOf("\\n");if(i<0)break;
+    const l=b.slice(0,i).trim();b=b.slice(i+1);if(!l)continue;
+    let id;try{id=JSON.parse(l).id;}catch{process.stdout.write(JSON.stringify({jsonrpc:"2.0",id:null,error:{code:-32700,message:"Parse error"}})+"\\n");continue;}
+    post(l,id);
+  }
+});
+process.stdin.resume();
+`;
+
+function buildStdioBridgeServerConfig(
+  name: string,
+  httpUrl: string,
+): Record<string, unknown> {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const localCompiled = path.join(currentDir, "mcp-stdio-bridge.js");
+  const distCompiled = path.resolve(
+    currentDir,
+    "../../dist/scheduling/mcp-stdio-bridge.js",
+  );
+
+  if (fs.existsSync(localCompiled)) {
+    return {
+      name,
+      command: process.execPath,
+      args: [localCompiled, "--url", httpUrl],
+      env: [],
+    };
+  }
+  if (fs.existsSync(distCompiled)) {
+    return {
+      name,
+      command: process.execPath,
+      args: [distCompiled, "--url", httpUrl],
+      env: [],
+    };
+  }
+  return {
+    name,
+    command: process.execPath,
+    args: ["-e", INLINE_STDIO_BRIDGE_CODE, httpUrl],
+    env: [],
+  };
+}
+
+/**
+ * Self-hosted ACP runtime driver talking directly to subscription CLIs (`opencode acp`, `agy acp`,
+ * and extensible registry entries). Maintains a persistent warm Coordinator session per project.
+ */
+export class AcpRuntimeDriver implements AgentRuntimeDriver {
+  readonly driverName = "acp";
+  private readonly registry: AcpProviderRegistry;
+  private readonly warmCoordinators = new Map<string, WarmCoordinatorEntry>();
+  private readonly pendingWarmups = new Map<string, Promise<WarmCoordinatorEntry>>();
+  private readonly inflightWarmClients = new Set<AcpClient>();
+  private readonly coordEpoch = new Map<string, number>();
+  private readonly activeSessions = new Map<string, ActiveWorkerEntry>();
+  private readonly coordExtraEnvCache = new Map<
+    string,
+    Record<string, string>
+  >();
+  private closed = false;
+
+  constructor(private readonly options: AcpRuntimeDriverOptions) {
+    this.registry = options.registry ?? new AcpProviderRegistry();
+  }
+
+  getRegistry(): AcpProviderRegistry {
+    return this.registry;
+  }
+
+  getProviderDescriptor(providerId: string): AcpProviderDescriptor | null {
+    return this.registry.getProvider(providerId);
+  }
+
+  async listProviders(forceRefresh = false): Promise<DiscoveredProviderInfo[]> {
+    return this.registry.discoverAll({ forceRefresh });
+  }
+
+  getCachedProviders(): DiscoveredProviderInfo[] | null {
+    return this.registry.getCachedProviders({ triggerBackgroundRefresh: true });
+  }
+
+  async checkHealth(): Promise<RuntimeHealthStatus> {
+    const providers = await this.registry.discoverAll();
+    const anyAvailable = providers.some((p) => p.available);
+    return {
+      reachable: anyAvailable,
+      driverName: this.driverName,
+      providers,
+      error: anyAvailable ? null : "未检测到可用的订阅 CLI（opencode / agy）",
+    };
+  }
+
+  private resolveDescriptorAndBin(providerId: string): {
+    desc: AcpProviderDescriptor;
+    binPath: string;
+  } {
+    const desc = this.registry.getProvider(providerId);
+    if (!desc) {
+      throw new Error(`ACP provider '${providerId}' is not registered`);
+    }
+    const binPath = resolveExecutablePath(desc.command, desc.candidatePaths);
+    if (!binPath) {
+      throw new Error(
+        `ACP executable '${desc.command}' for provider '${providerId}' not found`,
+      );
+    }
+    return { desc, binPath };
+  }
+
+  private buildMcpServersForClient(
+    role: SessionRole,
+    supportsHttpMcp: boolean,
+    preferredTransport: "auto" | "http" | "stdio" | undefined,
+    mcpToken: string,
+  ): Array<Record<string, unknown>> {
+    const serverName = resolveMcpServerName(role);
+    const httpUrl = this.options.mcpGateway.getHttpMcpUrl(mcpToken);
+    const useHttp =
+      preferredTransport === "http" ||
+      (preferredTransport !== "stdio" && supportsHttpMcp);
+
+    if (useHttp) {
+      return [
+        {
+          type: "http",
+          name: serverName,
+          url: httpUrl,
+          headers: [],
+        },
+      ];
+    }
+    return [buildStdioBridgeServerConfig(serverName, httpUrl)];
+  }
+
+  hasWarmCoordinator(
+    projectId: string,
+    providerId: string,
+    modelId?: string | null,
+  ): boolean {
+    const normalizedModel = modelId?.trim() || null;
+    const maxTurns = Math.max(1, this.options.maxWarmCoordinatorTurns ?? 8);
+    const entry = this.warmCoordinators.get(projectId);
+    return Boolean(
+      entry &&
+        entry.client.isAlive() &&
+        entry.providerId === providerId &&
+        entry.modelId === normalizedModel &&
+        entry.turnCount < maxTurns,
+    );
+  }
+
+  async prewarmCoordinator(spec: {
+    projectId: string;
+    role?: "coordinator" | "global_coordinator";
+    allowedProjectIds?: Set<string> | null;
+    authorUserId?: string | null;
+    canManageProjects?: boolean;
+    providerId: string;
+    modelId?: string | null;
+  }): Promise<void> {
+    if (this.closed) return;
+    const resolvedRole: "coordinator" | "global_coordinator" =
+      spec.role ??
+      (spec.projectId === STUDIO_GLOBAL_COORD_KEY
+        ? "global_coordinator"
+        : "coordinator");
+    const normalizedModel = spec.modelId?.trim() || null;
+    if (this.hasWarmCoordinator(spec.projectId, spec.providerId, normalizedModel)) {
+      return;
+    }
+    const existingWarmup = this.pendingWarmups.get(spec.projectId);
+    if (existingWarmup) {
+      await existingWarmup.catch(() => undefined);
+      return;
+    }
+    const epochAtStart = this.coordEpoch.get(spec.projectId) ?? 0;
+    const warmup = this.createWarmCoordinator(
+      spec.projectId,
+      spec.providerId,
+      normalizedModel,
+      resolvedRole,
+      spec.allowedProjectIds ?? null,
+      spec.authorUserId ?? null,
+      spec.canManageProjects,
+    )
+      .then((created) => {
+        const epochChanged =
+          (this.coordEpoch.get(spec.projectId) ?? 0) !== epochAtStart;
+        if (this.closed || epochChanged) {
+          this.options.mcpGateway.revokeToken(created.mcpToken);
+          void created.client.close().catch(() => undefined);
+          return created;
+        }
+        const prev = this.warmCoordinators.get(spec.projectId);
+        if (prev && prev !== created) {
+          this.options.mcpGateway.revokeToken(prev.mcpToken);
+          void prev.client.close().catch(() => undefined);
+        }
+        this.warmCoordinators.set(spec.projectId, created);
+        return created;
+      })
+      .finally(() => {
+        if (this.pendingWarmups.get(spec.projectId) === warmup) {
+          this.pendingWarmups.delete(spec.projectId);
+        }
+      });
+    this.pendingWarmups.set(spec.projectId, warmup);
+    await warmup.catch(() => undefined);
+  }
+
+  async startCoordinatorTurn(spec: {
+    projectId: string;
+    role?: "coordinator" | "global_coordinator";
+    allowedProjectIds?: Set<string> | null;
+    authorUserId?: string | null;
+    canManageProjects?: boolean;
+    providerId: string;
+    modelId?: string | null;
+    prompt: string;
+    images?: PromptImageInput[];
+    onModelResolved?: (modelId: string) => void;
+    onUpdate?: (event: DriverUpdateEvent) => void;
+  }): Promise<DriverSessionHandle> {
+    const resolvedRole: "coordinator" | "global_coordinator" =
+      spec.role ??
+      (spec.projectId === STUDIO_GLOBAL_COORD_KEY
+        ? "global_coordinator"
+        : "coordinator");
+    const normalizedModel = spec.modelId?.trim() || null;
+    const maxTurns = Math.max(1, this.options.maxWarmCoordinatorTurns ?? 8);
+    const pendingWarmup = this.pendingWarmups.get(spec.projectId);
+    if (pendingWarmup) {
+      await pendingWarmup.catch(() => undefined);
+    }
+    let entry = this.warmCoordinators.get(spec.projectId);
+
+    const needsNewWarmSession =
+      !entry ||
+      !entry.client.isAlive() ||
+      entry.role !== resolvedRole ||
+      entry.providerId !== spec.providerId ||
+      entry.modelId !== normalizedModel ||
+      entry.turnCount >= maxTurns;
+
+    if (needsNewWarmSession) {
+      if (entry) {
+        this.warmCoordinators.delete(spec.projectId);
+        this.options.mcpGateway.revokeToken(entry.mcpToken);
+        await entry.client.close();
+      }
+      entry = await this.createWarmCoordinator(
+        spec.projectId,
+        spec.providerId,
+        normalizedModel,
+        resolvedRole,
+        spec.allowedProjectIds ?? null,
+        spec.authorUserId ?? null,
+        spec.canManageProjects,
+      );
+      this.warmCoordinators.set(spec.projectId, entry);
+    }
+
+    const activeEntry = entry!;
+    if (resolvedRole === "global_coordinator") {
+      if (this.options.mcpGateway.updateTokenGlobalContext) {
+        this.options.mcpGateway.updateTokenGlobalContext(activeEntry.mcpToken, {
+          allowedProjectIds: spec.allowedProjectIds ?? null,
+          authorUserId: spec.authorUserId ?? null,
+          canManageProjects: spec.canManageProjects,
+        });
+      } else {
+        this.options.mcpGateway.updateTokenAllowedProjects?.(
+          activeEntry.mcpToken,
+          spec.allowedProjectIds ?? null,
+        );
+      }
+    }
+    activeEntry.onUpdate = spec.onUpdate;
+    if (activeEntry.resolvedModelId) {
+      spec.onModelResolved?.(activeEntry.resolvedModelId);
+    }
+
+    const run = activeEntry.turnChain
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          activeEntry.turnCount += 1;
+          const res = await activeEntry.client.prompt(
+            activeEntry.sessionId,
+            spec.prompt,
+            { timeoutMs: 0, idleTimeoutMs: 180_000 },
+            spec.images,
+          );
+          return {
+            sessionId: activeEntry.sessionId,
+            providerId: activeEntry.providerId,
+            modelId: activeEntry.resolvedModelId ?? activeEntry.modelId,
+            text: res.text,
+            stopReason: res.stopReason,
+          };
+        } catch (err) {
+          await this.invalidateCoordinator(spec.projectId).catch(() => undefined);
+          throw err;
+        }
+      });
+
+    activeEntry.turnChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private async createWarmCoordinator(
+    projectId: string,
+    providerId: string,
+    modelId: string | null,
+    role: "coordinator" | "global_coordinator" = "coordinator",
+    allowedProjectIds: Set<string> | null = null,
+    authorUserId: string | null = null,
+    canManageProjects?: boolean,
+  ): Promise<WarmCoordinatorEntry> {
+    const { desc, binPath } = this.resolveDescriptorAndBin(providerId);
+    const coordDir = path.join(this.options.dataDir, "coordinators", projectId);
+    const serverName = resolveMcpServerName(role);
+
+    if (!this.coordExtraEnvCache.has(coordDir)) {
+      fs.mkdirSync(coordDir, { recursive: true });
+      const setupRes = desc.configureCoordinatorWorkspace?.(coordDir, serverName);
+      this.coordExtraEnvCache.set(
+        coordDir,
+        setupRes && typeof setupRes === "object" && setupRes.extraEnv
+          ? setupRes.extraEnv
+          : {},
+      );
+    }
+    const coordExtraEnv = this.coordExtraEnvCache.get(coordDir) ?? {};
+
+    const mcpToken = this.options.mcpGateway.issueToken({
+      role,
+      projectId,
+      ...(role === "global_coordinator"
+        ? {
+            allowedProjectIds,
+            authorUserId,
+            ...(canManageProjects !== undefined ? { canManageProjects } : {}),
+          }
+        : {}),
+    });
+
+    const sandboxPolicy =
+      role === "global_coordinator"
+        ? GLOBAL_COORDINATOR_SANDBOX_POLICY
+        : COORDINATOR_SANDBOX_POLICY;
+
+    const client = new AcpClient({
+      command: binPath,
+      args: desc.args,
+      cwd: coordDir,
+      sandboxPolicy,
+      extraEnv: { ...desc.extraEnv, ...coordExtraEnv },
+    });
+
+    let capturedEntry: WarmCoordinatorEntry | null = null;
+    client.onUpdate((rawEvent) => {
+      capturedEntry?.onUpdate?.({
+        sessionId: String(rawEvent.sessionId ?? capturedEntry?.sessionId ?? ""),
+        type: String(
+          (rawEvent.update as Record<string, unknown> | undefined)?.sessionUpdate ??
+            "update",
+        ),
+        raw: rawEvent,
+      });
+    });
+
+    client.onClose(() => {
+      if (this.warmCoordinators.get(projectId) === capturedEntry) {
+        this.warmCoordinators.delete(projectId);
+        this.options.mcpGateway.revokeToken(mcpToken);
+      }
+    });
+
+    try {
+      this.inflightWarmClients.add(client);
+      if (this.closed) {
+        throw new Error("ACP runtime driver closed");
+      }
+      const init = await client.initialize();
+      const mcpServers = this.buildMcpServersForClient(
+        role,
+        init.supportsHttpMcp,
+        desc.preferredMcpTransport,
+        mcpToken,
+      );
+      const sess = await client.newSession({ cwd: coordDir, mcpServers });
+
+      if (desc.coordinatorModeId) {
+        const modeOpt = sess.configOptions.find(
+          (c) => c.id === "mode" || c.category === "mode",
+        );
+        if (
+          modeOpt?.options?.some((o) => o.value === desc.coordinatorModeId)
+        ) {
+          await client.setConfigOption(
+            sess.sessionId,
+            modeOpt.id,
+            desc.coordinatorModeId,
+          );
+        }
+      }
+
+      const extractedModels = extractSessionModels(sess);
+      const effectiveModel =
+        modelId ??
+        pickPreferredSubscriptionModel(
+          extractedModels.currentModelId ?? undefined,
+          extractedModels.models.map((m) => ({ value: m.id, name: m.name })),
+        );
+      if (effectiveModel && effectiveModel !== extractedModels.currentModelId) {
+        if (extractedModels.configOptionId) {
+          await client.setConfigOption(
+            sess.sessionId,
+            extractedModels.configOptionId,
+            effectiveModel,
+          );
+        } else {
+          await client.setModel(sess.sessionId, effectiveModel);
+        }
+      }
+      const resolvedModelId =
+        effectiveModel ?? extractedModels.currentModelId ?? null;
+
+      if (init.supportsHttpMcp && desc.preferredMcpTransport !== "stdio") {
+        await this.options.mcpGateway.waitForToolsListed(mcpToken, 1500);
+      }
+
+      capturedEntry = {
+        projectId,
+        role,
+        providerId,
+        modelId,
+        resolvedModelId,
+        client,
+        sessionId: sess.sessionId,
+        mcpToken,
+        mcpServerName: serverName,
+        turnCount: 0,
+        turnChain: Promise.resolve(),
+      } as WarmCoordinatorEntry & { mcpServerName: string };
+      return capturedEntry;
+    } catch (err) {
+      this.options.mcpGateway.revokeToken(mcpToken);
+      await client.close();
+      throw err;
+    } finally {
+      this.inflightWarmClients.delete(client);
+    }
+  }
+
+  async startSession(spec: DriverStartSessionSpec): Promise<DriverSessionHandle> {
+    const { desc, binPath } = this.resolveDescriptorAndBin(spec.providerId);
+    const ownsToken = !spec.mcpToken;
+    const mcpToken =
+      spec.mcpToken ??
+      this.options.mcpGateway.issueToken({
+        role: spec.role,
+        projectId: spec.projectId,
+        ticketId: spec.ticketId,
+        assignmentId: spec.assignmentId,
+      });
+
+    const client = new AcpClient({
+      command: binPath,
+      args: desc.args,
+      cwd: spec.cwd,
+      sandboxPolicy: spec.sandboxPolicy,
+      extraEnv: desc.extraEnv,
+    });
+
+    let activeSessionId = "";
+    client.onUpdate((rawEvent) => {
+      const update = (rawEvent.update ?? {}) as Record<string, unknown>;
+      const content = update.content as { text?: string } | undefined;
+      spec.onUpdate?.({
+        sessionId: activeSessionId,
+        type: String(update.sessionUpdate ?? "update"),
+        text: typeof content?.text === "string" ? content.text : undefined,
+        raw: rawEvent,
+      });
+    });
+
+    try {
+      const init = await client.initialize();
+      const mcpServers = this.buildMcpServersForClient(
+        spec.role,
+        init.supportsHttpMcp,
+        desc.preferredMcpTransport,
+        mcpToken,
+      );
+      let sess: Awaited<ReturnType<AcpClient["newSession"]>> | null = null;
+      let usedResume = false;
+      const candidateResumeId = spec.resumeSessionId?.trim();
+      if (init.supportsLoadSession && candidateResumeId) {
+        try {
+          sess = await client.loadSession({
+            sessionId: candidateResumeId,
+            cwd: spec.cwd,
+            mcpServers,
+          });
+          usedResume = true;
+        } catch {
+          sess = null;
+        }
+      }
+      if (!sess) {
+        sess = await client.newSession({ cwd: spec.cwd, mcpServers });
+      }
+      activeSessionId = sess.sessionId;
+      const effectivePrompt =
+        usedResume && spec.resumePrompt?.trim()
+          ? spec.resumePrompt
+          : spec.initialPrompt;
+
+      const extractedModels = extractSessionModels(sess);
+      const effectiveModel =
+        spec.modelId?.trim() ||
+        pickPreferredSubscriptionModel(
+          extractedModels.currentModelId ?? undefined,
+          extractedModels.models.map((m) => ({ value: m.id, name: m.name })),
+        );
+      if (effectiveModel && effectiveModel !== extractedModels.currentModelId) {
+        if (extractedModels.configOptionId) {
+          await client.setConfigOption(
+            sess.sessionId,
+            extractedModels.configOptionId,
+            effectiveModel,
+          );
+        } else {
+          await client.setModel(sess.sessionId, effectiveModel);
+        }
+      }
+      const resolvedModelId =
+        effectiveModel ?? extractedModels.currentModelId ?? null;
+      if (resolvedModelId) {
+        spec.onModelResolved?.(resolvedModelId);
+      }
+
+      // Only grant write/build mode to write-capable roles; peer sessions remain read-only
+      const modeOpt = sess.configOptions.find(
+        (c) => c.id === "mode" || c.category === "mode",
+      );
+      if (modeOpt?.options) {
+        if (spec.role === "peer") {
+          const readOnlyMode =
+            modeOpt.options.find((o) => o.value === "plan")?.value ??
+            modeOpt.options.find((o) => o.value === "ask")?.value;
+          if (readOnlyMode && readOnlyMode !== modeOpt.currentValue) {
+            await client.setConfigOption(sess.sessionId, modeOpt.id, readOnlyMode);
+          }
+        } else if (spec.role !== "coordinator") {
+          const autoMode =
+            modeOpt.options.find((o) => o.value === "auto")?.value ??
+            modeOpt.options.find((o) => o.value === "build")?.value;
+          if (autoMode && autoMode !== modeOpt.currentValue) {
+            await client.setConfigOption(sess.sessionId, modeOpt.id, autoMode);
+          }
+        }
+      }
+
+      const entry: ActiveWorkerEntry = {
+        role: spec.role,
+        client,
+        sessionId: sess.sessionId,
+        mcpToken,
+        providerId: spec.providerId,
+        turnChain: Promise.resolve(),
+      };
+      this.activeSessions.set(sess.sessionId, entry);
+      client.onClose(() => {
+        this.activeSessions.delete(sess.sessionId);
+        if (ownsToken) {
+          this.options.mcpGateway.revokeToken(mcpToken);
+        }
+      });
+
+      spec.onSessionCreated?.(sess.sessionId, { resumed: usedResume });
+
+      const promptPromise = client.prompt(
+        sess.sessionId,
+        effectivePrompt,
+        {
+          timeoutMs: 0,
+          idleTimeoutMs: 0,
+        },
+        spec.images,
+      );
+      entry.turnChain = promptPromise.then(
+        () => undefined,
+        () => undefined,
+      );
+
+      let result: Awaited<typeof promptPromise>;
+      try {
+        result = await promptPromise;
+      } catch (promptErr) {
+        if (entry.cancelRequested && client.isAlive()) {
+          entry.cancelRequested = false;
+          return {
+            sessionId: sess.sessionId,
+            providerId: spec.providerId,
+            modelId: resolvedModelId ?? spec.modelId ?? null,
+            text: "",
+            stopReason: "cancelled",
+          };
+        }
+        throw promptErr;
+      }
+      entry.cancelRequested = false;
+      return {
+        sessionId: sess.sessionId,
+        providerId: spec.providerId,
+        modelId: resolvedModelId ?? spec.modelId ?? null,
+        text: result.text,
+        stopReason: result.stopReason,
+      };
+    } catch (err) {
+      if (activeSessionId) {
+        this.activeSessions.delete(activeSessionId);
+      }
+      this.options.mcpGateway.revokeToken(mcpToken);
+      await client.close();
+      throw err;
+    }
+  }
+
+  async sendPrompt(
+    sessionId: string,
+    text: string,
+    options?: {
+      onDispatched?: () => void;
+      shouldSkip?: () => boolean;
+      images?: PromptImageInput[];
+    },
+  ): Promise<DriverPromptResult> {
+    const entry = this.activeSessions.get(sessionId);
+    if (!entry || !entry.client.isAlive()) {
+      throw new Error(`ACP session '${sessionId}' is not active`);
+    }
+    const next = entry.turnChain
+      .catch(() => undefined)
+      .then(async () => {
+        if (!entry.client.isAlive()) {
+          throw new Error(`ACP session '${sessionId}' is not active`);
+        }
+        if (options?.shouldSkip?.()) {
+          return {
+            sessionId,
+            text: "",
+            stopReason: "skipped",
+          };
+        }
+        entry.cancelRequested = false;
+        options?.onDispatched?.();
+        try {
+          const res = await entry.client.prompt(
+            sessionId,
+            text,
+            {
+              timeoutMs: 0,
+              idleTimeoutMs: 0,
+            },
+            options?.images,
+          );
+          return {
+            sessionId,
+            text: res.text,
+            stopReason: res.stopReason,
+          };
+        } catch (promptErr) {
+          if (entry.cancelRequested && entry.client.isAlive()) {
+            entry.cancelRequested = false;
+            return {
+              sessionId,
+              text: "",
+              stopReason: "cancelled",
+            };
+          }
+          throw promptErr;
+        }
+      });
+    entry.turnChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  async cancelTurn(sessionId: string): Promise<void> {
+    const entry = this.activeSessions.get(sessionId);
+    if (entry) {
+      entry.cancelRequested = true;
+      await entry.client.cancel(sessionId);
+      return;
+    }
+    for (const warm of this.warmCoordinators.values()) {
+      if (warm.sessionId === sessionId) {
+        await warm.client.cancel(sessionId);
+        return;
+      }
+    }
+  }
+
+  async switchSessionModel(sessionId: string, modelId: string): Promise<boolean> {
+    const entry = this.activeSessions.get(sessionId);
+    if (!entry || !entry.client.isAlive()) {
+      return false;
+    }
+    const targetModel = modelId.trim();
+    if (!targetModel) return false;
+    try {
+      await entry.client.setConfigOption(sessionId, "model", targetModel);
+      return true;
+    } catch {
+      try {
+        await entry.client.setModel(sessionId, targetModel);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  async stopSession(sessionId: string): Promise<void> {
+    const entry = this.activeSessions.get(sessionId);
+    if (entry) {
+      this.activeSessions.delete(sessionId);
+      this.options.mcpGateway.revokeToken(entry.mcpToken);
+      await entry.client.close();
+      return;
+    }
+    for (const [projId, warm] of this.warmCoordinators.entries()) {
+      if (warm.sessionId === sessionId) {
+        this.warmCoordinators.delete(projId);
+        this.options.mcpGateway.revokeToken(warm.mcpToken);
+        await warm.client.close();
+        return;
+      }
+    }
+  }
+
+  async invalidateCoordinator(projectId: string): Promise<void> {
+    this.coordEpoch.set(projectId, (this.coordEpoch.get(projectId) ?? 0) + 1);
+    const warm = this.warmCoordinators.get(projectId);
+    if (warm) {
+      this.warmCoordinators.delete(projectId);
+      this.options.mcpGateway.revokeToken(warm.mcpToken);
+      await warm.client.close();
+    }
+  }
+
+  async invalidateAllCoordinators(): Promise<void> {
+    for (const key of new Set([
+      ...this.warmCoordinators.keys(),
+      ...this.pendingWarmups.keys(),
+    ])) {
+      this.coordEpoch.set(key, (this.coordEpoch.get(key) ?? 0) + 1);
+    }
+    const entries = Array.from(this.warmCoordinators.entries());
+    this.warmCoordinators.clear();
+    await Promise.all(
+      entries.map(async ([, warm]) => {
+        this.options.mcpGateway.revokeToken(warm.mcpToken);
+        await warm.client.close().catch(() => undefined);
+      }),
+    );
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    if (this.inflightWarmClients.size > 0) {
+      await Promise.allSettled(
+        [...this.inflightWarmClients].map((c) => c.close().catch(() => undefined)),
+      );
+      this.inflightWarmClients.clear();
+    }
+    if (this.pendingWarmups.size > 0) {
+      await Promise.allSettled([...this.pendingWarmups.values()]);
+    }
+    const closers: Array<Promise<void>> = [];
+    for (const warm of this.warmCoordinators.values()) {
+      this.options.mcpGateway.revokeToken(warm.mcpToken);
+      closers.push(warm.client.close());
+    }
+    this.warmCoordinators.clear();
+    for (const sess of this.activeSessions.values()) {
+      this.options.mcpGateway.revokeToken(sess.mcpToken);
+      closers.push(sess.client.close());
+    }
+    this.activeSessions.clear();
+    await Promise.all(closers);
+  }
+}
+
+export function fallbackTempCwd(): string {
+  return fs.existsSync(os.tmpdir()) ? os.tmpdir() : process.cwd();
+}

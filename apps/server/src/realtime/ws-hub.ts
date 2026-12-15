@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { IncomingMessage, Server as HttpServer } from "node:http";
 import path from "node:path";
 import type { Duplex } from "node:stream";
@@ -5,6 +6,7 @@ import type Database from "better-sqlite3";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   RunnerToServerMessageSchema,
+  type DiscussionToolEvent,
   type Gate,
   type RunMessageMode,
   type RunStatus,
@@ -17,6 +19,7 @@ import {
 import type { AuthService } from "../auth/auth-service.js";
 import {
   AuthError,
+  hashToken,
   signTaskToken,
   type TaskTokenRevocationSet,
   verifyTaskToken,
@@ -25,10 +28,12 @@ import type { ServerConfig } from "../config.js";
 import { backupDatabase } from "../db/database.js";
 import type { ArtifactService } from "../services/artifact-service.js";
 import type { BlockerService } from "../services/blocker-service.js";
+import type { BlueprintService } from "../services/blueprint-service.js";
 import type {
   ConversationService,
   McpSideEffect,
 } from "../services/conversation-service.js";
+import type { DiscussionService } from "../services/discussion-service.js";
 import type { GateService } from "../services/gate-service.js";
 import { ServiceError } from "../services/json-helpers.js";
 import type {
@@ -71,6 +76,8 @@ export interface WsHubOptions {
   gateService: GateService;
   artifactService: ArtifactService;
   conversationService: ConversationService;
+  discussionService?: DiscussionService;
+  blueprintService?: BlueprintService;
   mcpDispatcher: McpDispatcher;
   revocationSet: TaskTokenRevocationSet;
   transcriptCoalescer: TranscriptCoalescer;
@@ -82,7 +89,9 @@ interface RunnerSocketState {
 }
 
 interface WebClientState {
+  userId: string;
   subscribedProjectId: string | null;
+  sessionTokenHash?: string;
 }
 
 interface CachedRunMeta {
@@ -98,6 +107,26 @@ interface PendingRunMessageEntry {
   messageMd: string;
   messageId?: string;
   payload?: Record<string, unknown>;
+}
+
+interface PendingInspectRequest {
+  runnerId: string;
+  resolve: (
+    result: Extract<RunnerToServerMessage, { type: "runner.inspect_path_result" }>,
+  ) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface TrackedDiscussionRun {
+  discussionId: string;
+  projectId: string | null;
+  runnerId: string;
+  agentId: string;
+  externalSessionId: string | null;
+  bufferText: string;
+  toolEvents: DiscussionToolEvent[];
+  settled: boolean;
 }
 
 const WAITING_WAKEABLE_RUN_STATUSES = new Set<RunStatus>([
@@ -165,6 +194,8 @@ export class WsHub {
   private readonly clientSockets = new Map<WebSocket, WebClientState>();
   private readonly runMetaCache = new Map<string, CachedRunMeta>();
   private readonly pendingRunMessages = new Map<string, PendingRunMessageEntry[]>();
+  private readonly pendingInspectRequests = new Map<string, PendingInspectRequest>();
+  private readonly discussionRuns = new Map<string, TrackedDiscussionRun>();
 
   private attachedServer: HttpServer | null = null;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -203,6 +234,164 @@ export class WsHub {
     return this.safeWsSend(ws, JSON.stringify(msg));
   }
 
+  /** 通过指定在线 Runner 探测本机目录存在性、引擎类型及 .agents/skills */
+  async inspectRunnerPath(
+    runnerId: string,
+    localPath: string,
+    scanSkills = true,
+    timeoutMs = 8_000,
+  ): Promise<
+    Extract<RunnerToServerMessage, { type: "runner.inspect_path_result" }>
+  > {
+    if (!this.isRunnerConnected(runnerId)) {
+      throw new ServiceError(
+        `Runner '${runnerId}' is offline`,
+        409,
+        "RUNNER_OFFLINE",
+      );
+    }
+
+    const requestId = crypto.randomUUID();
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingInspectRequests.delete(requestId);
+        reject(
+          new ServiceError(
+            `Inspect path timed out on runner '${runnerId}'`,
+            504,
+            "RUNNER_INSPECT_TIMEOUT",
+          ),
+        );
+      }, timeoutMs);
+      timer.unref?.();
+
+      this.pendingInspectRequests.set(requestId, {
+        runnerId,
+        resolve,
+        reject,
+        timer,
+      });
+
+      const sent = this.sendToRunner(runnerId, {
+        type: "runner.inspect_path",
+        requestId,
+        localPath,
+        scanSkills,
+      });
+      if (!sent) {
+        clearTimeout(timer);
+        this.pendingInspectRequests.delete(requestId);
+        reject(
+          new ServiceError(
+            `Failed to send inspect request to runner '${runnerId}'`,
+            409,
+            "RUNNER_OFFLINE",
+          ),
+        );
+      }
+    });
+  }
+
+  /** 派发独立方案讨论运行实例给指定在线 Runner */
+  startDiscussionRun(params: {
+    discussionId: string;
+    projectId: string | null;
+    runnerId: string;
+    agentId: string;
+    startMessage: RunStartMsg;
+  }): boolean {
+    const tracked: TrackedDiscussionRun = {
+      discussionId: params.discussionId,
+      projectId: params.projectId,
+      runnerId: params.runnerId,
+      agentId: params.agentId,
+      externalSessionId: params.startMessage.externalSessionId ?? null,
+      bufferText: "",
+      toolEvents: [],
+      settled: false,
+    };
+    this.discussionRuns.set(params.startMessage.runId, tracked);
+    if (!this.sendToRunner(params.runnerId, params.startMessage)) {
+      this.discussionRuns.delete(params.startMessage.runId);
+      this.deps.discussionService?.clearActiveRun(
+        params.discussionId,
+        params.startMessage.runId,
+      );
+      return false;
+    }
+    const existing = this.deps.discussionService?.getDiscussionById(
+      params.discussionId,
+    );
+    if (existing) {
+      this.broadcastToWeb(existing.projectId, {
+        type: "discussion.updated",
+        discussionId: existing.id,
+        projectId: existing.projectId,
+        status: existing.status,
+        activeRunId: existing.activeRunId,
+        ts: Date.now(),
+      });
+    }
+    return true;
+  }
+
+  /** 中断并结束方案讨论正在运行的流式回合 */
+  cancelDiscussionRun(discussionId: string, runId: string): void {
+    const tracked = this.discussionRuns.get(runId);
+    if (tracked) {
+      tracked.settled = true;
+      if (tracked.bufferText.trim()) {
+        this.deps.discussionService?.finalizeDiscussionTurn({
+          discussionId: tracked.discussionId,
+          runId,
+          agentId: tracked.agentId,
+          bodyMd: `${tracked.bufferText.trim()}\n\n*(已手动停止生成)*`,
+          toolEvents: tracked.toolEvents,
+          externalSessionId: tracked.externalSessionId,
+          clearActiveRun: true,
+        });
+        this.deps.blueprintService?.clearPendingActionByDiscussionId(
+          tracked.discussionId,
+        );
+      } else {
+        this.deps.discussionService?.clearActiveRun(discussionId, runId);
+        this.deps.blueprintService?.clearPendingActionByDiscussionId(
+          discussionId,
+        );
+      }
+      this.discussionRuns.delete(runId);
+      this.sendToRunner(tracked.runnerId, {
+        type: "run.cancel",
+        runId,
+        reason: "Cancelled by user",
+      });
+    } else {
+      const existing = this.deps.discussionService?.clearActiveRun(
+        discussionId,
+        runId,
+      );
+      if (existing?.runnerId) {
+        this.sendToRunner(existing.runnerId, {
+          type: "run.cancel",
+          runId,
+          reason: "Cancelled by user",
+        });
+      }
+    }
+
+    const updated = this.deps.discussionService?.getDiscussionById(discussionId);
+    if (updated) {
+      this.broadcastToWeb(updated.projectId, {
+        type: "discussion.updated",
+        discussionId: updated.id,
+        projectId: updated.projectId,
+        status: updated.status,
+        activeRunId: updated.activeRunId,
+        ts: Date.now(),
+      });
+    }
+  }
+
   /** 判断指定 Runner 当前是否保持着已打开的 WebSocket 连接 */
   isRunnerConnected(runnerId: string): boolean {
     const ws = this.runnerSockets.get(runnerId);
@@ -239,6 +428,37 @@ export class WsHub {
         ws.readyState === WebSocket.CONNECTING
       ) {
         ws.close(1008, "Runner token revoked");
+        const forceTimer = setTimeout(() => {
+          if (ws.readyState !== WebSocket.CLOSED) {
+            ws.terminate();
+          }
+        }, 250);
+        forceTimer.unref();
+      }
+    }
+    return disconnected;
+  }
+
+  /** 立即断开使用指定会话令牌哈希的活跃 Web/移动端 WebSocket 连接 */
+  disconnectClientBySessionTokenHash(
+    sessionTokenHash: string,
+    code = 4401,
+    reason = "DEVICE_REVOKED",
+  ): number {
+    if (!sessionTokenHash) {
+      return 0;
+    }
+    let disconnected = 0;
+    for (const [ws, state] of this.clientSockets) {
+      if (state.sessionTokenHash !== sessionTokenHash) {
+        continue;
+      }
+      disconnected += 1;
+      if (
+        ws.readyState === WebSocket.OPEN ||
+        ws.readyState === WebSocket.CONNECTING
+      ) {
+        ws.close(code, reason);
         const forceTimer = setTimeout(() => {
           if (ws.readyState !== WebSocket.CLOSED) {
             ws.terminate();
@@ -375,11 +595,17 @@ export class WsHub {
     return { delivered: true };
   }
 
-  /** 按项目作用域广播实时事件给已鉴权 Web/PWA 客户端（projectId 为 null 时全局广播） */
+  /** 按项目作用域广播实时事件给已鉴权 Web/PWA 客户端（严格校验用户项目权限，projectId 为 null 时全局广播） */
   broadcastToWeb(projectId: string | null, ev: ServerToWebEvent): void {
     const payload = JSON.stringify(ev);
     for (const [ws, state] of this.clientSockets) {
       if (ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+      if (
+        projectId !== null &&
+        !this.deps.authService.canUserAccessProject(state.userId, projectId)
+      ) {
         continue;
       }
       if (
@@ -690,6 +916,12 @@ export class WsHub {
     this.runnerSockets.clear();
     this.clientSockets.clear();
     this.runMetaCache.clear();
+    this.discussionRuns.clear();
+    for (const [reqId, pending] of this.pendingInspectRequests) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error("WsHub closed"));
+      this.pendingInspectRequests.delete(reqId);
+    }
 
     await Promise.all(closings);
     await new Promise<void>((resolve) => this.runnerWss.close(() => resolve()));
@@ -881,7 +1113,10 @@ export class WsHub {
 
     if (pathname === "/ws/client") {
       const cookies = parseCookiesHeader(req.headers.cookie);
-      const rawSession = cookies[this.deps.config.cookieName] ?? "";
+      const rawSession =
+        cookies[this.deps.config.cookieName] ||
+        urlObj.searchParams.get("token")?.trim() ||
+        "";
       const user = this.deps.authService.verifySessionToken(rawSession);
       if (!user) {
         rejectUpgrade(socket, 401, "UNAUTHORIZED");
@@ -890,7 +1125,9 @@ export class WsHub {
 
       const rawProjectId = urlObj.searchParams.get("projectId")?.trim() || null;
       const state: WebClientState = {
+        userId: user.id,
         subscribedProjectId: rawProjectId,
+        sessionTokenHash: rawSession ? hashToken(rawSession) : undefined,
       };
       this.clientWss.handleUpgrade(req, socket, head, (ws) => {
         this.onClientConnected(ws, state);
@@ -931,6 +1168,40 @@ export class WsHub {
       }
 
       this.runnerSockets.delete(runnerId);
+      for (const [reqId, pending] of this.pendingInspectRequests) {
+        if (pending.runnerId === runnerId) {
+          clearTimeout(pending.timer);
+          this.pendingInspectRequests.delete(reqId);
+          pending.reject(
+            new ServiceError(
+              `Runner '${runnerId}' disconnected during inspection`,
+              503,
+              "RUNNER_DISCONNECTED",
+            ),
+          );
+        }
+      }
+      for (const [discRunId, disc] of this.discussionRuns) {
+        if (disc.runnerId === runnerId && !disc.settled) {
+          disc.settled = true;
+          this.discussionRuns.delete(discRunId);
+          const updated = this.deps.discussionService?.recordDiscussionSystemError(
+            disc.discussionId,
+            discRunId,
+            `Runner '${runnerId}' 已离线断开`,
+          );
+          if (updated) {
+            this.broadcastToWeb(updated.projectId, {
+              type: "discussion.updated",
+              discussionId: updated.id,
+              projectId: updated.projectId,
+              status: updated.status,
+              activeRunId: updated.activeRunId,
+              ts: Date.now(),
+            });
+          }
+        }
+      }
       const now = Date.now();
       this.deps.db
         .prepare("UPDATE runners SET status = 'offline' WHERE id = ?")
@@ -963,6 +1234,12 @@ export class WsHub {
           type?: unknown;
           projectId?: unknown;
         };
+        if (parsed.type === "ping") {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+          }
+          return;
+        }
         if (parsed.type === "subscribe") {
           state.subscribedProjectId =
             typeof parsed.projectId === "string" && parsed.projectId.trim()
@@ -1069,6 +1346,18 @@ export class WsHub {
       }
 
       case "run.started": {
+        const discRun = this.discussionRuns.get(msg.runId);
+        if (discRun && discRun.runnerId === runnerId) {
+          if (msg.externalSessionId) {
+            discRun.externalSessionId = msg.externalSessionId;
+            this.deps.db
+              .prepare(
+                "UPDATE discussions SET external_session_id = ?, updated_at = ? WHERE id = ?",
+              )
+              .run(msg.externalSessionId, msg.ts, discRun.discussionId);
+          }
+          break;
+        }
         const ownedRun = this.getOwnedRun(runnerId, msg.runId);
         if (!ownedRun) {
           return;
@@ -1151,6 +1440,77 @@ export class WsHub {
       }
 
       case "transcript.delta": {
+        const discRun = this.discussionRuns.get(msg.runId);
+        if (discRun && discRun.runnerId === runnerId) {
+          if (msg.externalSessionId) {
+            discRun.externalSessionId = msg.externalSessionId;
+          }
+          if (msg.eventKind === "assistant_delta" && msg.text) {
+            discRun.bufferText += msg.text;
+          } else if (
+            msg.eventKind === "tool_use" ||
+            msg.eventKind === "tool_result" ||
+            msg.eventKind === "thinking_summary"
+          ) {
+            discRun.toolEvents.push({
+              seq: msg.seq,
+              eventKind: msg.eventKind,
+              toolName: msg.toolName,
+              text: msg.text,
+              payload: msg.payload,
+            });
+          }
+
+          this.broadcastToWeb(discRun.projectId, {
+            type: "discussion.delta",
+            discussionId: discRun.discussionId,
+            projectId: discRun.projectId,
+            runId: msg.runId,
+            seq: msg.seq,
+            eventKind: msg.eventKind,
+            text: msg.text,
+            toolName: msg.toolName,
+            toolCallId: msg.toolCallId,
+            payload: msg.payload,
+            ts: msg.ts,
+          });
+
+          if (msg.eventKind === "turn_done" && !discRun.settled) {
+            discRun.settled = true;
+            this.deps.discussionService?.finalizeDiscussionTurn({
+              discussionId: discRun.discussionId,
+              runId: msg.runId,
+              agentId: discRun.agentId,
+              bodyMd: discRun.bufferText,
+              toolEvents: discRun.toolEvents,
+              externalSessionId: discRun.externalSessionId,
+              clearActiveRun: true,
+            });
+            this.deps.blueprintService?.applyDiscussionReplyToBlueprint(
+              discRun.discussionId,
+              discRun.bufferText,
+            );
+            const updated = this.deps.discussionService?.getDiscussionById(
+              discRun.discussionId,
+            );
+            if (updated) {
+              this.broadcastToWeb(updated.projectId, {
+                type: "discussion.updated",
+                discussionId: updated.id,
+                projectId: updated.projectId,
+                status: updated.status,
+                activeRunId: updated.activeRunId,
+                ts: msg.ts,
+              });
+            }
+            this.sendToRunner(runnerId, {
+              type: "run.cancel",
+              runId: msg.runId,
+              reason: "Discussion turn finished",
+            });
+          }
+          break;
+        }
         const meta = this.resolveRunMetaCached(msg.runId);
         if (!meta || meta.runnerId !== runnerId) {
           return;
@@ -1180,6 +1540,16 @@ export class WsHub {
 
       case "cleanup.report": {
         // 清理统计无需高频落库，保持无错消费即可
+        break;
+      }
+
+      case "runner.inspect_path_result": {
+        const pending = this.pendingInspectRequests.get(msg.requestId);
+        if (pending && pending.runnerId === runnerId) {
+          clearTimeout(pending.timer);
+          this.pendingInspectRequests.delete(msg.requestId);
+          pending.resolve(msg);
+        }
         break;
       }
     }
@@ -1324,6 +1694,51 @@ export class WsHub {
     runnerId: string,
     msg: Extract<RunnerToServerMessage, { type: "run.exited" }>,
   ): Promise<void> {
+    const discRun = this.discussionRuns.get(msg.runId);
+    if (discRun && discRun.runnerId === runnerId) {
+      if (msg.externalSessionId) {
+        discRun.externalSessionId = msg.externalSessionId;
+      }
+      this.discussionRuns.delete(msg.runId);
+      if (!discRun.settled) {
+        discRun.settled = true;
+        if (msg.exitCode === 0) {
+          this.deps.discussionService?.finalizeDiscussionTurn({
+            discussionId: discRun.discussionId,
+            runId: msg.runId,
+            agentId: discRun.agentId,
+            bodyMd: discRun.bufferText,
+            toolEvents: discRun.toolEvents,
+            externalSessionId: discRun.externalSessionId,
+            clearActiveRun: true,
+          });
+          this.deps.blueprintService?.applyDiscussionReplyToBlueprint(
+            discRun.discussionId,
+            discRun.bufferText,
+          );
+        } else {
+          this.deps.discussionService?.recordDiscussionSystemError(
+            discRun.discussionId,
+            msg.runId,
+            `CLI 进程以退出码 ${msg.exitCode} 异常结束`,
+          );
+        }
+      }
+      const updated = this.deps.discussionService?.getDiscussionById(
+        discRun.discussionId,
+      );
+      if (updated) {
+        this.broadcastToWeb(updated.projectId, {
+          type: "discussion.updated",
+          discussionId: updated.id,
+          projectId: updated.projectId,
+          status: updated.status,
+          activeRunId: updated.activeRunId,
+          ts: msg.ts,
+        });
+      }
+      return;
+    }
     if (!this.getOwnedRun(runnerId, msg.runId)) {
       return;
     }
@@ -1366,6 +1781,35 @@ export class WsHub {
     runnerId: string,
     msg: Extract<RunnerToServerMessage, { type: "run.failed" }>,
   ): Promise<void> {
+    const discRun = this.discussionRuns.get(msg.runId);
+    if (discRun && discRun.runnerId === runnerId) {
+      this.discussionRuns.delete(msg.runId);
+      if (!discRun.settled) {
+        discRun.settled = true;
+        this.deps.discussionService?.recordDiscussionSystemError(
+          discRun.discussionId,
+          msg.runId,
+          msg.reason,
+        );
+        this.deps.blueprintService?.clearPendingActionByDiscussionId(
+          discRun.discussionId,
+        );
+      }
+      const updated = this.deps.discussionService?.getDiscussionById(
+        discRun.discussionId,
+      );
+      if (updated) {
+        this.broadcastToWeb(updated.projectId, {
+          type: "discussion.updated",
+          discussionId: updated.id,
+          projectId: updated.projectId,
+          status: updated.status,
+          activeRunId: updated.activeRunId,
+          ts: msg.ts,
+        });
+      }
+      return;
+    }
     if (!this.getOwnedRun(runnerId, msg.runId)) {
       return;
     }

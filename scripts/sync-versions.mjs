@@ -1,0 +1,267 @@
+#!/usr/bin/env node
+/**
+ * GameStudio 单源版本号同步脚本（Phase 0 基础设施）
+ *
+ * 同步目标：
+ * - package.json
+ * - apps/server/package.json
+ * - apps/web/package.json
+ * - apps/desktop/package.json
+ * - apps/desktop/src-tauri/tauri.conf.json
+ * - apps/desktop/src-tauri/Cargo.toml
+ * - apps/mobile/package.json (version + androidVersionCode)
+ * - apps/mobile/ios/App/App.xcodeproj/project.pbxproj (MARKETING_VERSION + CURRENT_PROJECT_VERSION)
+ *
+ * 用法：
+ *   node scripts/sync-versions.mjs --check
+ *   node scripts/sync-versions.mjs --version 0.4.0 --build 6
+ *   node scripts/sync-versions.mjs --bump patch
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
+
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+export function bumpSemver(current, kind) {
+  const cleaned = String(current || "").trim().replace(/^v/i, "");
+  const [core] = cleaned.split("-");
+  const parts = core.split(".").map((n) => Number.parseInt(n, 10));
+  if (parts.length !== 3 || parts.some((n) => !Number.isInteger(n) || n < 0)) {
+    throw new Error(`非法 SemVer 版本号: ${current}`);
+  }
+  const [major, minor, patch] = parts;
+  if (kind === "major") return `${major + 1}.0.0`;
+  if (kind === "minor") return `${major}.${minor + 1}.0`;
+  if (kind === "patch") return `${major}.${minor}.${patch + 1}`;
+  throw new Error(`不支持的递增类型: ${kind}（仅支持 patch / minor / major）`);
+}
+
+function readJson(filePath) {
+  return JSON.parse(fs.readFileSync(filePath, "utf8"));
+}
+
+function writeJson(filePath, value) {
+  fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+}
+
+function readCargoVersion(cargoPath) {
+  const content = fs.readFileSync(cargoPath, "utf8");
+  const match = /^version\s*=\s*"([^"]+)"/m.exec(content);
+  return match ? match[1] : null;
+}
+
+function writeCargoVersion(cargoPath, version) {
+  const content = fs.readFileSync(cargoPath, "utf8");
+  if (!/^version\s*=\s*"[^"]+"/m.test(content)) {
+    throw new Error(`未在 ${cargoPath} 中找到 version 字段`);
+  }
+  const updated = content.replace(/^version\s*=\s*"[^"]+"/m, `version = "${version}"`);
+  fs.writeFileSync(cargoPath, updated, "utf8");
+}
+
+function readIosVersions(pbxprojPath) {
+  const content = fs.readFileSync(pbxprojPath, "utf8");
+  const marketingMatches = Array.from(
+    content.matchAll(/MARKETING_VERSION\s*=\s*([^;\s]+);/g),
+  ).map((m) => m[1]);
+  const projectMatches = Array.from(
+    content.matchAll(/CURRENT_PROJECT_VERSION\s*=\s*([^;\s]+);/g),
+  ).map((m) => Number.parseInt(m[1], 10));
+  return {
+    iosMarketingVersion: marketingMatches[0] ?? null,
+    iosProjectVersion: Number.isInteger(projectMatches[0]) ? projectMatches[0] : null,
+    iosMarketingConsistent:
+      marketingMatches.length > 0 &&
+      marketingMatches.every((v) => v === marketingMatches[0]),
+    iosProjectConsistent:
+      projectMatches.length > 0 &&
+      projectMatches.every((v) => v === projectMatches[0]),
+  };
+}
+
+function writeIosVersions(pbxprojPath, version, buildNumber) {
+  const content = fs.readFileSync(pbxprojPath, "utf8");
+  const updated = content
+    .replace(/MARKETING_VERSION\s*=\s*[^;\s]+;/g, `MARKETING_VERSION = ${version};`)
+    .replace(
+      /CURRENT_PROJECT_VERSION\s*=\s*[^;\s]+;/g,
+      `CURRENT_PROJECT_VERSION = ${buildNumber};`,
+    );
+  fs.writeFileSync(pbxprojPath, updated, "utf8");
+}
+
+export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
+  const rootPkg = readJson(path.join(repoRoot, "package.json"));
+  const serverPkg = readJson(path.join(repoRoot, "apps/server/package.json"));
+  const webPkg = readJson(path.join(repoRoot, "apps/web/package.json"));
+  const desktopPkg = readJson(path.join(repoRoot, "apps/desktop/package.json"));
+  const desktopTauri = readJson(
+    path.join(repoRoot, "apps/desktop/src-tauri/tauri.conf.json"),
+  );
+  const desktopCargo = readCargoVersion(
+    path.join(repoRoot, "apps/desktop/src-tauri/Cargo.toml"),
+  );
+  const mobilePkg = readJson(path.join(repoRoot, "apps/mobile/package.json"));
+  const ios = readIosVersions(
+    path.join(repoRoot, "apps/mobile/ios/App/App.xcodeproj/project.pbxproj"),
+  );
+
+  const versions = {
+    root: rootPkg.version ?? null,
+    server: serverPkg.version ?? null,
+    web: webPkg.version ?? null,
+    desktopPackage: desktopPkg.version ?? null,
+    desktopTauri: desktopTauri.version ?? null,
+    desktopCargo,
+    mobilePackage: mobilePkg.version ?? null,
+    mobileAndroidVersionCode:
+      typeof mobilePkg.androidVersionCode === "number"
+        ? mobilePkg.androidVersionCode
+        : null,
+    iosMarketingVersion: ios.iosMarketingVersion,
+    iosProjectVersion: ios.iosProjectVersion,
+  };
+
+  const expectedVersion = versions.desktopTauri || versions.mobilePackage || versions.root;
+  const semverValues = [
+    versions.root,
+    versions.server,
+    versions.web,
+    versions.desktopPackage,
+    versions.desktopTauri,
+    versions.desktopCargo,
+    versions.mobilePackage,
+    versions.iosMarketingVersion,
+  ];
+  const allVersionsMatch =
+    Boolean(expectedVersion) &&
+    semverValues.every((v) => v === expectedVersion) &&
+    ios.iosMarketingConsistent;
+
+  const buildCodesMatch =
+    typeof versions.mobileAndroidVersionCode === "number" &&
+    versions.mobileAndroidVersionCode === versions.iosProjectVersion &&
+    ios.iosProjectConsistent;
+
+  return {
+    inSync: allVersionsMatch && buildCodesMatch,
+    versions,
+  };
+}
+
+export function syncRepoVersions(options) {
+  const repoRoot = path.resolve(options.repoRoot || DEFAULT_REPO_ROOT);
+  const before = inspectRepoVersions(repoRoot);
+  const currentVersion =
+    before.versions.desktopTauri ||
+    before.versions.mobilePackage ||
+    before.versions.root ||
+    "0.3.2";
+  const currentBuild = before.versions.mobileAndroidVersionCode ?? 1;
+
+  const targetVersion = options.bump
+    ? bumpSemver(currentVersion, options.bump)
+    : String(options.version || currentVersion).trim().replace(/^v/i, "");
+
+  if (!SEMVER_RE.test(targetVersion)) {
+    throw new Error(`目标版本号不符合 SemVer 格式: ${targetVersion}`);
+  }
+
+  const targetBuild =
+    options.buildNumber !== undefined && options.buildNumber !== null
+      ? Number(options.buildNumber)
+      : options.bump
+        ? currentBuild + 1
+        : currentBuild;
+
+  if (!Number.isInteger(targetBuild) || targetBuild <= 0) {
+    throw new Error(`非法构建号 (buildNumber/versionCode): ${targetBuild}`);
+  }
+
+  if (!options.allowDowngrade && targetBuild < currentBuild) {
+    throw new Error(
+      `buildNumber/versionCode 必须单调递增（当前 ${currentBuild}，目标 ${targetBuild}），否则 Android 无法覆盖安装`,
+    );
+  }
+
+  const jsonTargets = [
+    "package.json",
+    "apps/server/package.json",
+    "apps/web/package.json",
+    "apps/desktop/package.json",
+    "apps/desktop/src-tauri/tauri.conf.json",
+  ];
+  for (const rel of jsonTargets) {
+    const abs = path.join(repoRoot, rel);
+    const data = readJson(abs);
+    data.version = targetVersion;
+    writeJson(abs, data);
+  }
+
+  writeCargoVersion(
+    path.join(repoRoot, "apps/desktop/src-tauri/Cargo.toml"),
+    targetVersion,
+  );
+
+  const mobilePkgPath = path.join(repoRoot, "apps/mobile/package.json");
+  const mobilePkg = readJson(mobilePkgPath);
+  mobilePkg.version = targetVersion;
+  mobilePkg.androidVersionCode = targetBuild;
+  writeJson(mobilePkgPath, mobilePkg);
+
+  writeIosVersions(
+    path.join(repoRoot, "apps/mobile/ios/App/App.xcodeproj/project.pbxproj"),
+    targetVersion,
+    targetBuild,
+  );
+
+  return {
+    version: targetVersion,
+    buildNumber: targetBuild,
+    after: inspectRepoVersions(repoRoot),
+  };
+}
+
+function parseCliArgs(argv) {
+  const opts = {
+    check: false,
+    version: null,
+    buildNumber: null,
+    bump: null,
+    allowDowngrade: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--check") opts.check = true;
+    else if (arg === "--version" && argv[i + 1]) opts.version = argv[++i];
+    else if (arg === "--build" && argv[i + 1]) opts.buildNumber = Number(argv[++i]);
+    else if (arg === "--bump" && argv[i + 1]) opts.bump = argv[++i];
+    else if (arg === "--allow-downgrade") opts.allowDowngrade = true;
+  }
+  return opts;
+}
+
+const isDirectEntry =
+  typeof process.argv[1] === "string" &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  const opts = parseCliArgs(process.argv.slice(2));
+  if (opts.check) {
+    const status = inspectRepoVersions(DEFAULT_REPO_ROOT);
+    console.log(JSON.stringify(status, null, 2));
+    process.exit(status.inSync ? 0 : 1);
+  }
+  const result = syncRepoVersions({
+    repoRoot: DEFAULT_REPO_ROOT,
+    version: opts.version,
+    buildNumber: opts.buildNumber,
+    bump: opts.bump,
+    allowDowngrade: opts.allowDowngrade,
+  });
+  console.log(JSON.stringify(result, null, 2));
+}

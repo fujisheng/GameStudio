@@ -1,0 +1,1286 @@
+import fs from "node:fs";
+import type { FastifyInstance } from "fastify";
+import { sendRangeAwareFile } from "../range-stream.js";
+import { z } from "zod";
+import {
+  ArchiveBoardItemSchema,
+  BatchCleanupBoardItemsSchema,
+  DISPATCH_IMAGE_MAX_BYTES,
+  GetGlobalDispatchStateQuerySchema,
+  GetKnowledgeRawQuerySchema,
+  GetProjectKnowledgeQuerySchema,
+  GetSubscriptionUsageQuerySchema,
+  GetTaskReportDiffRawQuerySchema,
+  GetTaskReportFileDiffQuerySchema,
+  GetWorkerLogsQuerySchema,
+  ListGlobalDispatchMessagesQuerySchema,
+  ListTaskReportsQuerySchema,
+  ManualHandoffRequestSchema,
+  ModelFallbackPolicySchema,
+  ProjectEngineTypeSchema,
+  ResolveDispatchDecisionSchema,
+  RestoreBoardItemsSchema,
+  SaveKnowledgeFileSchema,
+  SendDispatchMessageSchema,
+  SendGlobalDispatchMessageSchema,
+  SendWorkerMessageSchema,
+  StudioGlobalBoardQuerySchema,
+  TaskTypeRoutingConfigSchema,
+  UpdateKnowledgeAdmissionSchema,
+  UpdateKnowledgeStatusSchema,
+  UpdateSubscriptionQuotaConfigSchema,
+  UpsertTaskReportSchema,
+} from "@gamestudio/protocol";
+import { ServiceError } from "../../services/json-helpers.js";
+import {
+  assertProjectVisible,
+  assertUserPermission,
+  filterVisibleByProject,
+  requirePermission,
+  requireUserSession,
+  validateInput,
+  type AppContext,
+} from "../middleware.js";
+
+const UpdateStudioSettingsSchema = z.object({
+  dispatcherAgent: z.string().trim().min(1).optional(),
+  dispatcherModel: z.string().optional(),
+  workerAgent: z.string().trim().min(1).optional(),
+  workerModel: z.string().optional(),
+  trustLevel: z
+    .enum(["confirm_every_step", "key_decisions", "full_auto"])
+    .optional(),
+  maxAutoHealRounds: z.number().int().min(0).max(10).optional(),
+  fastPathEnabled: z.boolean().optional(),
+  tierT1Model: z.string().max(200).optional(),
+  tierT2Model: z.string().max(200).optional(),
+  tierT3Model: z.string().max(200).optional(),
+  dailyBudgetUsd: z.number().min(0).max(10_000).optional(),
+  workerStallTimeoutSec: z.number().int().min(60).max(86_400).optional(),
+  evolutionMode: z.enum(["off", "approval_required", "auto_project"]).optional(),
+  maxConcurrentWorkers: z.number().int().min(1).max(16).optional(),
+  mergeAutoL0: z.boolean().optional(),
+  mergeStrategy: z.enum(["no_ff", "squash"]).optional(),
+  taskRouting: TaskTypeRoutingConfigSchema.optional(),
+  modelFallbackPolicy: ModelFallbackPolicySchema.partial().optional(),
+});
+
+const ReflectEvolutionSchema = z
+  .object({
+    triggerKind: z
+      .enum(["auto_heal_success", "qa_fix_cycle", "human_steer", "milestone", "manual"])
+      .optional(),
+    sourceJobId: z.string().trim().min(1).optional(),
+    note: z.string().max(2000).optional(),
+  })
+  .optional();
+
+const RejectEvolutionSchema = z
+  .object({
+    reason: z.string().max(1000).optional(),
+  })
+  .optional();
+
+const UpdateSkillStatusSchema = z.object({
+  status: z.enum(["active", "deprecated", "archived"]),
+});
+
+const CreateCraftProjectSchema = z.object({
+  name: z.string().trim().max(80).optional(),
+  idea: z.string().trim().min(1).max(4000),
+  engineType: ProjectEngineTypeSchema.optional(),
+  genre: z
+    .enum(["tower_defense", "roguelike", "card", "puzzle", "adventure", "custom"])
+    .optional(),
+  artStyle: z.string().trim().max(60).optional(),
+  localPath: z.string().trim().optional(),
+  autoStart: z.boolean().optional(),
+});
+
+const UpdateThreadSettingsSchema = z.object({
+  dispatcherAgent: z.string().trim().min(1).nullable().optional(),
+  dispatcherModel: z.string().nullable().optional(),
+  status: z
+    .enum([
+      "idle",
+      "planning",
+      "working",
+      "needs_you",
+      "new_outcome",
+      "error",
+      "paused",
+    ])
+    .optional(),
+});
+
+const GetExecutionTraceQuerySchema = z.object({
+  capsuleMessageId: z.string().trim().min(1).optional(),
+  scope: z.enum(["latest", "all"]).optional(),
+});
+
+const GetDispatchStateQuerySchema = z.object({
+  messageLimit: z.coerce.number().int().min(1).max(200).optional(),
+});
+
+const ListDispatchMessagesQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  beforeCursor: z.string().trim().min(1).max(200).optional(),
+  afterCursor: z.string().trim().min(1).max(200).optional(),
+  aroundMessageId: z.string().trim().min(1).max(200).optional(),
+});
+
+/** 注册自研 ACP 运行时、工作台设置与「一项目一纯净调度会话」路由 */
+export async function registerDispatchRoutes(
+  app: FastifyInstance,
+  ctx: AppContext,
+): Promise<void> {
+  const userGuard = requireUserSession(ctx);
+
+  app.get("/api/runtime/status", { preHandler: userGuard }, async () => {
+    const status = await ctx.dispatcherService.getRuntimeStatus();
+    return { status };
+  });
+
+  app.get("/api/runtime/providers", { preHandler: userGuard }, async (req) => {
+    const query = (req.query ?? {}) as { refresh?: string };
+    const forceRefresh = query.refresh === "1" || query.refresh === "true";
+    return ctx.dispatcherService.listRuntimeProviders(forceRefresh);
+  });
+
+  app.get("/api/runtime/usage", { preHandler: userGuard }, async (req) => {
+    const query = validateInput(GetSubscriptionUsageQuerySchema, req.query ?? {});
+    const forceRefresh = query.refresh === "1" || query.refresh === "true";
+    const usage = await ctx.subscriptionUsageService.getSummary({ forceRefresh });
+    return { usage };
+  });
+
+  app.get("/api/runtime/quota-cooldowns", { preHandler: userGuard }, async () => {
+    return { cooldowns: ctx.dispatcherService.listQuotaCooldowns() };
+  });
+
+  app.delete(
+    "/api/runtime/quota-cooldowns/:poolKey",
+    { preHandler: requirePermission(ctx, "governance_manage") },
+    async (req) => {
+      const { poolKey } = req.params as { poolKey: string };
+      const cleared = ctx.dispatcherService.clearQuotaCooldown(
+        decodeURIComponent(poolKey),
+      );
+      return { cleared, cooldowns: ctx.dispatcherService.listQuotaCooldowns() };
+    },
+  );
+
+  app.put(
+    "/api/runtime/usage/providers/:providerId",
+    { preHandler: requirePermission(ctx, "governance_manage") },
+    async (req) => {
+      const { providerId } = req.params as { providerId: string };
+      const body = validateInput(UpdateSubscriptionQuotaConfigSchema, req.body);
+      ctx.subscriptionUsageService.upsertProviderQuotaConfig(providerId, body);
+      const usage = await ctx.subscriptionUsageService.getSummary();
+      return { usage };
+    },
+  );
+
+  app.get("/api/studio/settings", { preHandler: userGuard }, async () => {
+    return { settings: ctx.dispatcherService.getPublicSettings() };
+  });
+
+  app.patch(
+    "/api/studio/settings",
+    { preHandler: requirePermission(ctx, "governance_manage") },
+    async (req) => {
+      const body = validateInput(UpdateStudioSettingsSchema, req.body);
+      ctx.dispatcherService.updateSettings(body);
+      return { settings: ctx.dispatcherService.getPublicSettings() };
+    },
+  );
+
+  app.get("/api/dispatch/overview", { preHandler: userGuard }, async (req) => {
+    const allowed = ctx.authService.getAccessibleProjectIds(req.authUser!);
+    return ctx.dispatcherService.getOverview(allowed);
+  });
+
+  app.get(
+    "/api/dispatch/global/board",
+    { preHandler: userGuard },
+    async (req) => {
+      const allowed = ctx.authService.getAccessibleProjectIds(req.authUser!);
+      const query = validateInput(StudioGlobalBoardQuerySchema, req.query ?? {});
+      if (query.projectId) {
+        assertProjectVisible(ctx, req.authUser!, query.projectId);
+        assertUserPermission(ctx, req.authUser!, "view", query.projectId);
+      }
+      return ctx.dispatcherService.getGlobalBoard(allowed, query);
+    },
+  );
+
+  app.get("/api/dispatch/global", { preHandler: userGuard }, async (req) => {
+    const allowed = ctx.authService.getAccessibleProjectIds(req.authUser!);
+    const query = validateInput(
+      GetGlobalDispatchStateQuerySchema,
+      req.query ?? {},
+    );
+    return ctx.dispatcherService.getGlobalThreadState(allowed, {
+      messageLimit: query.messageLimit,
+    });
+  });
+
+  app.get(
+    "/api/dispatch/global/messages",
+    { preHandler: userGuard },
+    async (req) => {
+      const allowed = ctx.authService.getAccessibleProjectIds(req.authUser!);
+      const query = validateInput(
+        ListGlobalDispatchMessagesQuerySchema,
+        req.query ?? {},
+      );
+      return ctx.dispatcherService.listGlobalDispatchMessages(allowed, query);
+    },
+  );
+
+  app.post(
+    "/api/dispatch/global/attachments",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      let filePart;
+      try {
+        filePart = await req.file({
+          limits: {
+            fileSize: DISPATCH_IMAGE_MAX_BYTES,
+            files: 1,
+          },
+        });
+      } catch (err) {
+        if (
+          err &&
+          typeof err === "object" &&
+          "code" in err &&
+          (err as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE"
+        ) {
+          throw new ServiceError(
+            `单张图片不能超过 ${Math.round(DISPATCH_IMAGE_MAX_BYTES / (1024 * 1024))}MB`,
+            413,
+            "IMAGE_TOO_LARGE",
+          );
+        }
+        throw err;
+      }
+      if (!filePart) {
+        throw new ServiceError(
+          "请先选择要上传的图片文件",
+          400,
+          "MISSING_UPLOAD_FILE",
+        );
+      }
+      const attachment =
+        await ctx.dispatcherService.saveGlobalDispatchImageAttachment({
+          uploadedByUserId: req.authUser!.id,
+          fileName: filePart.filename || "image.png",
+          mimeType: filePart.mimetype || "application/octet-stream",
+          fileStream: filePart.file,
+        });
+      return reply.status(201).send({ attachment });
+    },
+  );
+
+  app.get(
+    "/api/dispatch/global/attachments/:attachmentId",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { attachmentId } = req.params as { attachmentId: string };
+      const resolved =
+        ctx.dispatcherService.getGlobalDispatchAttachmentFile(attachmentId);
+      const safeAsciiName = resolved.attachment.name.replace(
+        /[^\x20-\x7e]|["\\]/g,
+        "_",
+      );
+      const encodedName = encodeURIComponent(resolved.attachment.name);
+      reply.header("Content-Type", resolved.attachment.mimeType);
+      reply.header("X-Content-Type-Options", "nosniff");
+      reply.header("Content-Security-Policy", "sandbox; default-src 'none'");
+      reply.header("Cache-Control", "private, max-age=300");
+      reply.header(
+        "Content-Disposition",
+        `inline; filename="${safeAsciiName}"; filename*=UTF-8''${encodedName}`,
+      );
+      return reply.send(fs.createReadStream(resolved.absPath));
+    },
+  );
+
+  app.post(
+    "/api/dispatch/global/messages",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const allowed = ctx.authService.getAccessibleProjectIds(req.authUser!);
+      const body = validateInput(SendGlobalDispatchMessageSchema, req.body);
+      for (const pid of body.targetProjectIds) {
+        assertProjectVisible(ctx, req.authUser!, pid);
+        assertUserPermission(ctx, req.authUser!, "discuss", pid);
+      }
+      if (body.targetProjectIds.length === 0) {
+        assertUserPermission(ctx, req.authUser!, "discuss");
+      }
+      const result = ctx.dispatcherService.sendGlobalUserMessage({
+        text: body.text,
+        targetProjectIds: body.targetProjectIds,
+        attachmentIds: body.attachmentIds,
+        authorUserId: req.authUser!.id,
+        canManageProjects: ctx.authService.hasPermission(
+          req.authUser!,
+          "project_manage",
+        ),
+        allowedProjectIds: allowed,
+      });
+      return reply.status(202).send(result);
+    },
+  );
+
+  app.post(
+    "/api/dispatch/global/decisions/:messageId/resolve",
+    { preHandler: userGuard },
+    async (req) => {
+      const { messageId } = req.params as { messageId: string };
+      const allowed = ctx.authService.getAccessibleProjectIds(req.authUser!);
+      const body = validateInput(ResolveDispatchDecisionSchema, req.body);
+      return ctx.dispatcherService.resolveGlobalDecision(
+        messageId,
+        body,
+        undefined,
+        allowed,
+        {
+          authorUserId: req.authUser!.id,
+          canManageProjects: ctx.authService.hasPermission(
+            req.authUser!,
+            "project_manage",
+          ),
+        },
+      );
+    },
+  );
+
+  app.post(
+    "/api/dispatch/projects",
+    { preHandler: requirePermission(ctx, "project_manage") },
+    async (req, reply) => {
+      const body = validateInput(CreateCraftProjectSchema, req.body);
+      const result = await ctx.dispatcherService.createCraftProject(
+        body,
+        req.authUser!.id,
+      );
+      const project = ctx.projectService.requireProjectById(result.projectId);
+      return reply.status(201).send({
+        project,
+        thread: result.thread,
+        userMessage: result.userMessage,
+      });
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/dispatch",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = validateInput(GetDispatchStateQuerySchema, req.query ?? {});
+      return ctx.dispatcherService.getThreadState(projectId, {
+        messageLimit: query.messageLimit,
+      });
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/dispatch/messages",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = validateInput(
+        ListDispatchMessagesQuerySchema,
+        req.query ?? {},
+      );
+      return ctx.dispatcherService.listDispatchMessages(projectId, query);
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/dispatch/trace",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = validateInput(
+        GetExecutionTraceQuerySchema,
+        req.query ?? {},
+      );
+      return ctx.dispatcherService.getProjectExecutionTrace(projectId, {
+        capsuleMessageId: query.capsuleMessageId,
+        scope: query.scope,
+      });
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/attachments",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+
+      let filePart;
+      try {
+        filePart = await req.file({
+          limits: {
+            fileSize: DISPATCH_IMAGE_MAX_BYTES,
+            files: 1,
+          },
+        });
+      } catch (err) {
+        if (
+          err &&
+          typeof err === "object" &&
+          "code" in err &&
+          (err as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE"
+        ) {
+          throw new ServiceError(
+            `单张图片不能超过 ${Math.round(DISPATCH_IMAGE_MAX_BYTES / (1024 * 1024))}MB`,
+            413,
+            "IMAGE_TOO_LARGE",
+          );
+        }
+        throw err;
+      }
+
+      if (!filePart) {
+        throw new ServiceError(
+          "请先选择要上传的图片文件",
+          400,
+          "MISSING_UPLOAD_FILE",
+        );
+      }
+
+      const attachment = await ctx.dispatcherService.saveDispatchImageAttachment({
+        projectId,
+        uploadedByUserId: req.authUser!.id,
+        fileName: filePart.filename || "image.png",
+        mimeType: filePart.mimetype || "application/octet-stream",
+        fileStream: filePart.file,
+      });
+      return reply.status(201).send({ attachment });
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/dispatch/attachments/:attachmentId",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId, attachmentId } = req.params as {
+        projectId: string;
+        attachmentId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+
+      const resolved = ctx.dispatcherService.getDispatchAttachmentFile(
+        projectId,
+        attachmentId,
+      );
+      const safeAsciiName = resolved.attachment.name.replace(
+        /[^\x20-\x7e]|["\\]/g,
+        "_",
+      );
+      const encodedName = encodeURIComponent(resolved.attachment.name);
+      reply.header("Content-Type", resolved.attachment.mimeType);
+      reply.header("X-Content-Type-Options", "nosniff");
+      reply.header("Content-Security-Policy", "sandbox; default-src 'none'");
+      reply.header("Cache-Control", "private, max-age=300");
+      reply.header(
+        "Content-Disposition",
+        `inline; filename="${safeAsciiName}"; filename*=UTF-8''${encodedName}`,
+      );
+      return reply.send(fs.createReadStream(resolved.absPath));
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/messages",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(SendDispatchMessageSchema, req.body);
+      const result = ctx.dispatcherService.sendUserMessage(
+        projectId,
+        body.text,
+        body.attachmentIds,
+      );
+      return reply.status(202).send(result);
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/decisions/:messageId/resolve",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, messageId } = req.params as {
+        projectId: string;
+        messageId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(ResolveDispatchDecisionSchema, req.body);
+      return ctx.dispatcherService.resolveDecision(
+        projectId,
+        messageId,
+        body,
+      );
+    },
+  );
+
+  app.patch(
+    "/api/projects/:projectId/dispatch/settings",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "project_manage", projectId);
+      const body = validateInput(UpdateThreadSettingsSchema, req.body);
+      const thread = ctx.dispatcherService.updateProjectThreadSettings(
+        projectId,
+        body,
+      );
+      return { thread };
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/scheduling/tickets",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return ctx.schedulingOrchestrator.listProjectTicketsAndMerges(projectId);
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/scheduling/tickets/:ticketId/merge/approve",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, ticketId } = req.params as {
+        projectId: string;
+        ticketId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const mergeItem = await ctx.schedulingOrchestrator.approveTicketMerge(
+        projectId,
+        ticketId,
+      );
+      return { mergeItem };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/scheduling/tickets/:ticketId/merge/discard",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, ticketId } = req.params as {
+        projectId: string;
+        ticketId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const mergeItem = await ctx.schedulingOrchestrator.discardTicketMerge(
+        projectId,
+        ticketId,
+      );
+      return { mergeItem };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/scheduling/workspace/checkpoint",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const body = validateInput(
+        z.object({ message: z.string().trim().max(240).optional() }).default({}),
+        req.body ?? {},
+      );
+      const checkpoint = await ctx.schedulingOrchestrator.checkpointDirtyWorkspace(
+        projectId,
+        body.message,
+      );
+      return { checkpoint };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/scheduling/tickets/:ticketId/retry",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, ticketId } = req.params as {
+        projectId: string;
+        ticketId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const ticket = await ctx.schedulingOrchestrator.retryTicket(
+        projectId,
+        ticketId,
+      );
+      return { ticket };
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/scheduling/tickets/:ticketId/interactions",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, ticketId } = req.params as {
+        projectId: string;
+        ticketId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const t = ctx.schedulingOrchestrator
+        .listProjectTicketsAndMerges(projectId)
+        .tickets.find((x) => x.id === ticketId);
+      if (!t) {
+        throw new ServiceError(`Ticket '${ticketId}' not found`, 404, "TICKET_NOT_FOUND");
+      }
+      return {
+        interactions: ctx.schedulingOrchestrator.listTicketInteractions(ticketId),
+      };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/scheduling/tickets/:ticketId/handoff",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, ticketId } = req.params as {
+        projectId: string;
+        ticketId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const body = validateInput(ManualHandoffRequestSchema, req.body);
+      const ticket = await ctx.schedulingOrchestrator.manualHandoffTicket(
+        projectId,
+        ticketId,
+        body,
+      );
+      return { ticket };
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/dispatch/workers/:jobId/logs",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, jobId } = req.params as {
+        projectId: string;
+        jobId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = validateInput(GetWorkerLogsQuerySchema, req.query ?? {});
+      return ctx.dispatcherService.getWorkerLogs(
+        projectId,
+        jobId,
+        query.limit,
+        query.assignmentId,
+      );
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/workers/:jobId/steer",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, jobId } = req.params as {
+        projectId: string;
+        jobId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const body = validateInput(SendWorkerMessageSchema, req.body);
+      return ctx.dispatcherService.sendWorkerMessage(
+        projectId,
+        jobId,
+        body.message,
+        body.interrupt ?? false,
+      );
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/workers/:jobId/messages",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, jobId } = req.params as {
+        projectId: string;
+        jobId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const body = validateInput(SendWorkerMessageSchema, req.body);
+      return ctx.dispatcherService.sendWorkerMessage(
+        projectId,
+        jobId,
+        body.message,
+        body.interrupt ?? false,
+      );
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/workers/:jobId/stop",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, jobId } = req.params as {
+        projectId: string;
+        jobId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const job = await ctx.dispatcherService.stopWorker(projectId, jobId);
+      return { job };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/workers/:jobId/retry",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, jobId } = req.params as {
+        projectId: string;
+        jobId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const job = await ctx.dispatcherService.retryWorkerJob(projectId, jobId);
+      return { job };
+    },
+  );
+
+  app.delete(
+    "/api/projects/:projectId/dispatch/workers/:jobId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, jobId } = req.params as {
+        projectId: string;
+        jobId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const rawQuery = (req.query ?? {}) as Record<string, unknown>;
+      const rawBody =
+        req.body && typeof req.body === "object"
+          ? (req.body as Record<string, unknown>)
+          : {};
+      const pickNonEmpty = (val: unknown): unknown =>
+        typeof val === "string" && val.trim() === "" ? undefined : val;
+      const parsed = validateInput(ArchiveBoardItemSchema, {
+        mode: pickNonEmpty(rawBody.mode) ?? pickNonEmpty(rawQuery.mode),
+        reason: pickNonEmpty(rawBody.reason) ?? pickNonEmpty(rawQuery.reason),
+      });
+      return ctx.dispatcherService.archiveOrDeleteWorkerJob(
+        projectId,
+        jobId,
+        parsed,
+      );
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/workers/:jobId/restore",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, jobId } = req.params as {
+        projectId: string;
+        jobId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      return ctx.dispatcherService.restoreWorkerJob(projectId, jobId);
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/dispatch/board/archived",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return ctx.dispatcherService.listArchivedBoardItems(
+        projectId,
+        ctx.taskService,
+      );
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/board/cleanup",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const body = validateInput(BatchCleanupBoardItemsSchema, req.body);
+      return ctx.dispatcherService.batchCleanupBoardItems(
+        projectId,
+        body,
+        ctx.taskService,
+      );
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/board/restore",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const body = validateInput(RestoreBoardItemsSchema, req.body);
+      return ctx.dispatcherService.batchRestoreBoardItems(
+        projectId,
+        body,
+        ctx.taskService,
+      );
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/recover",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      return ctx.dispatcherService.recoverInterruptedThread(projectId);
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/dispatch/compact",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      return ctx.dispatcherService.compactProjectHistory(projectId);
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/dispatch/metrics",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return ctx.dispatcherService.getProjectMetrics(projectId);
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/knowledge",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const rawQuery = (req.query ?? {}) as Record<string, unknown>;
+      const hasQuery = Object.keys(rawQuery).length > 0;
+      if (!hasQuery) {
+        return ctx.dispatcherService.getProjectKnowledge(projectId);
+      }
+      const query = validateInput(GetProjectKnowledgeQuerySchema, rawQuery);
+      const includeArchived =
+        query.includeArchived === undefined
+          ? undefined
+          : query.includeArchived === true ||
+            query.includeArchived === "true" ||
+            query.includeArchived === "1";
+      return ctx.dispatcherService.getProjectKnowledge(projectId, {
+        category: query.category,
+        status: query.status,
+        kind: query.kind,
+        source: query.source,
+        admission: query.admission,
+        docType: query.docType,
+        sort: query.sort,
+        q: query.q,
+        includeArchived,
+      });
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/knowledge/file",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = (req.query ?? {}) as { path?: string };
+      return ctx.dispatcherService.getProjectKnowledgeFile(
+        projectId,
+        typeof query.path === "string" ? query.path : "",
+      );
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/knowledge/raw",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = validateInput(
+        GetKnowledgeRawQuerySchema,
+        req.query ?? {},
+      );
+      const resolved = ctx.dispatcherService.getProjectKnowledgeRawFile(
+        projectId,
+        query.path ?? "",
+      );
+      const forceDownload =
+        resolved.isDownloadAttachment ||
+        query.download === "1" ||
+        query.download === "true";
+      let contentDisposition: string | undefined;
+      if (forceDownload) {
+        const safeAsciiName = resolved.fileName.replace(/[^\x20-\x7e]|["\\]/g, "_");
+        const encodedName = encodeURIComponent(resolved.fileName);
+        contentDisposition = `attachment; filename="${safeAsciiName}"; filename*=UTF-8''${encodedName}`;
+      }
+      return sendRangeAwareFile(req, reply, {
+        absPath: resolved.absPath,
+        mimeType: resolved.mimeType,
+        sizeBytes: resolved.sizeBytes,
+        cacheControl: "private, max-age=300",
+        contentDisposition,
+      });
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/knowledge/file",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(SaveKnowledgeFileSchema, req.body);
+      const saved = ctx.dispatcherService.saveProjectKnowledgeFile(
+        projectId,
+        body,
+      );
+      return reply.status(201).send(saved);
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/knowledge/ledgers",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return ctx.dispatcherService.getProjectLedgers(projectId);
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/knowledge/ledgers/refresh",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      return ctx.dispatcherService.refreshProjectLedgers(projectId);
+    },
+  );
+
+  app.patch(
+    "/api/projects/:projectId/knowledge/status",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(UpdateKnowledgeStatusSchema, req.body);
+      return ctx.dispatcherService.updateKnowledgeDocStatus(
+        projectId,
+        body.path,
+        body.status,
+        body.supersededBy,
+      );
+    },
+  );
+
+  app.patch(
+    "/api/projects/:projectId/knowledge/admission",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(UpdateKnowledgeAdmissionSchema, req.body);
+      return ctx.dispatcherService.updateKnowledgeDocAdmission(
+        projectId,
+        body.path,
+        body.admitted,
+        body.docType,
+      );
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/task-reports",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = validateInput(ListTaskReportsQuerySchema, req.query ?? {});
+      return ctx.dispatcherService.listProjectTaskReports(projectId, query);
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/task-reports/:taskId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, taskId } = req.params as {
+        projectId: string;
+        taskId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return ctx.dispatcherService.getProjectTaskReport(projectId, taskId);
+    },
+  );
+
+  app.put(
+    "/api/projects/:projectId/task-reports/:taskId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, taskId } = req.params as {
+        projectId: string;
+        taskId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(UpsertTaskReportSchema, req.body);
+      return ctx.dispatcherService.upsertProjectTaskReport(
+        projectId,
+        taskId,
+        body,
+      );
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/task-reports/:taskId/diff-files",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, taskId } = req.params as {
+        projectId: string;
+        taskId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return ctx.dispatcherService.getProjectTaskReportDiffFiles(
+        projectId,
+        taskId,
+      );
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/task-reports/:taskId/diff",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, taskId } = req.params as {
+        projectId: string;
+        taskId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = validateInput(GetTaskReportFileDiffQuerySchema, req.query ?? {});
+      return ctx.dispatcherService.getProjectTaskReportFileDiff(
+        projectId,
+        taskId,
+        query,
+      );
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/task-reports/:taskId/diff-raw",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId, taskId } = req.params as {
+        projectId: string;
+        taskId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = validateInput(GetTaskReportDiffRawQuerySchema, req.query ?? {});
+      const blob = ctx.dispatcherService.getProjectTaskReportDiffRaw(
+        projectId,
+        taskId,
+        query,
+      );
+      reply.header("Content-Type", blob.mimeType);
+      reply.header("Content-Length", String(blob.sizeBytes));
+      reply.header("X-Content-Type-Options", "nosniff");
+      reply.header("Content-Security-Policy", "sandbox; default-src 'none'");
+      reply.header("Cache-Control", "private, max-age=300");
+      return reply.send(blob.buffer);
+    },
+  );
+
+  app.get(
+    "/api/evolution/proposals",
+    { preHandler: userGuard },
+    async (req) => {
+      const query = (req.query ?? {}) as { projectId?: string; status?: string };
+      const allowed = ctx.authService.getAccessibleProjectIds(req.authUser!);
+      if (query.projectId) {
+        assertProjectVisible(ctx, req.authUser!, query.projectId);
+      }
+      const status =
+        query.status === "draft" ||
+        query.status === "approved" ||
+        query.status === "rejected" ||
+        query.status === "all"
+          ? query.status
+          : "all";
+      const proposals = ctx.evolutionService
+        .listProposals({ projectId: query.projectId, status })
+        .filter((p) => !allowed || !p.projectId || allowed.has(p.projectId));
+      return { proposals };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/evolution/reflect",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(ReflectEvolutionSchema, req.body);
+      const proposals = ctx.evolutionService.reflectOnTrigger({
+        projectId,
+        triggerKind: body?.triggerKind ?? "manual",
+        sourceJobId: body?.sourceJobId,
+        note: body?.note,
+      });
+      return { proposals };
+    },
+  );
+
+  app.post(
+    "/api/evolution/proposals/:proposalId/approve",
+    { preHandler: userGuard },
+    async (req) => {
+      const { proposalId } = req.params as { proposalId: string };
+      const existing = ctx.evolutionService.getProposalById(proposalId);
+      if (existing?.projectId) {
+        assertProjectVisible(ctx, req.authUser!, existing.projectId);
+        assertUserPermission(ctx, req.authUser!, "review_approve", existing.projectId);
+      } else {
+        assertUserPermission(ctx, req.authUser!, "capability_manage");
+      }
+      const proposal = ctx.evolutionService.approveProposal(proposalId);
+      return { proposal };
+    },
+  );
+
+  app.post(
+    "/api/evolution/proposals/:proposalId/reject",
+    { preHandler: userGuard },
+    async (req) => {
+      const { proposalId } = req.params as { proposalId: string };
+      const existing = ctx.evolutionService.getProposalById(proposalId);
+      if (existing?.projectId) {
+        assertProjectVisible(ctx, req.authUser!, existing.projectId);
+        assertUserPermission(ctx, req.authUser!, "review_approve", existing.projectId);
+      } else {
+        assertUserPermission(ctx, req.authUser!, "capability_manage");
+      }
+      const body = validateInput(RejectEvolutionSchema, req.body);
+      const proposal = ctx.evolutionService.rejectProposal(
+        proposalId,
+        body?.reason,
+      );
+      return { proposal };
+    },
+  );
+
+  app.get(
+    "/api/skills/health",
+    { preHandler: userGuard },
+    async (req) => {
+      const query = (req.query ?? {}) as { projectId?: string };
+      if (query.projectId) {
+        assertProjectVisible(ctx, req.authUser!, query.projectId);
+      }
+      return { items: ctx.skillService.listSkillHealth(query.projectId) };
+    },
+  );
+
+  app.get(
+    "/api/skills/readiness",
+    { preHandler: userGuard },
+    async (req) => {
+      const query = (req.query ?? {}) as { projectId?: string };
+      if (query.projectId) {
+        assertProjectVisible(ctx, req.authUser!, query.projectId);
+        return { items: ctx.skillService.listSkillsReadiness(query.projectId) };
+      }
+      const visibleSkills = filterVisibleByProject(
+        ctx,
+        req.authUser!,
+        ctx.skillService.listAllSkills(),
+        (s) => s.projectId,
+      );
+      const visibleIds = new Set(visibleSkills.map((s) => s.id));
+      return {
+        items: ctx.skillService
+          .listSkillsReadiness()
+          .filter((item) => visibleIds.has(item.skillId)),
+      };
+    },
+  );
+
+  app.patch(
+    "/api/skills/:skillId/status",
+    { preHandler: requirePermission(ctx, "capability_manage") },
+    async (req) => {
+      const { skillId } = req.params as { skillId: string };
+      const body = validateInput(UpdateSkillStatusSchema, req.body);
+      const skill = ctx.skillService.setSkillStatus(skillId, body.status);
+      return { skill };
+    },
+  );
+}

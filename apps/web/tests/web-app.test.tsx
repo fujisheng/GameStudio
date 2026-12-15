@@ -2,6 +2,9 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  Discussion,
+  DiscussionAttachment,
+  DiscussionMessage,
   Member,
   Project,
   ResourceLock,
@@ -12,14 +15,36 @@ import type {
   Task,
   TaskDependency,
   User,
+  WorkflowRun,
+  WorkflowTemplate,
 } from "@gamestudio/protocol";
 import { App } from "../src/App";
+import {
+  getStudioSelectOptionValues,
+  selectStudioOption,
+} from "./helpers/select-helper";
 import type {
   ArtifactRecord,
   BlockerInboxItem,
+  DispatchOverview,
+  EvolutionProposal,
   GateInboxItem,
   GlobalChatItem,
+  HealthzStatus,
+  KnowledgeCategory,
+  KnowledgeDocStatus,
+  MergeQueueItem,
+  RuntimeStatus,
+  SchedulingTicket,
+  WorkerLogEntry,
+  ProjectBlueprint,
+  ProjectDispatchState,
+  ProjectExecutionTrace,
+  ProjectKnowledgeItem,
+  ProjectKnowledgeListing,
+  ProjectLedgersPayload,
   RunnerTokenInfo,
+  StudioSettings,
 } from "../src/lib/api";
 
 class MockWebSocket {
@@ -102,6 +127,29 @@ interface MockBackendState {
   skills: Skill[];
   roles: RoleProfile[];
   members: Member[];
+  users?: User[];
+  workflows?: WorkflowTemplate[];
+  workflowTemplates?: WorkflowTemplate[];
+  workflowRuns?: WorkflowRun[];
+  discussions?: Discussion[];
+  discussionMessages?: Record<string, DiscussionMessage[]>;
+  discussionAttachments?: Record<string, DiscussionAttachment[]>;
+  blueprints?: Record<string, ProjectBlueprint>;
+  runtimeStatus?: RuntimeStatus;
+  studioSettings?: StudioSettings;
+  dispatchOverview?: DispatchOverview;
+  dispatchByProject?: Record<string, ProjectDispatchState>;
+  schedulingTicketsByProject?: Record<
+    string,
+    { tickets: SchedulingTicket[]; mergeQueue: MergeQueueItem[] }
+  >;
+  executionTraceByProject?: Record<string, ProjectExecutionTrace>;
+  workerLogsByJob?: Record<string, WorkerLogEntry[]>;
+  knowledgeByProject?: Record<string, ProjectKnowledgeListing>;
+  knowledgeContents?: Record<string, string>;
+  ledgersByProject?: Record<string, ProjectLedgersPayload>;
+  evolutionProposals?: EvolutionProposal[];
+  healthz?: HealthzStatus;
   calls: Array<{ method: string; path: string; search: string; body?: unknown }>;
 }
 
@@ -109,12 +157,25 @@ function createMockState(authenticated = true): MockBackendState {
   const now = 1_765_000_000_000;
   return {
     authenticated,
-    user: {
+      user: {
       id: "user-admin",
       username: "admin",
       displayName: "制作人 Admin",
       role: "admin",
       isActive: true,
+      mustChangePassword: false,
+      allProjects: true,
+      permissions: [
+        "view",
+        "discuss",
+        "task_manage",
+        "review_approve",
+        "capability_manage",
+        "project_manage",
+        "governance_manage",
+        "user_manage",
+      ],
+      projectAccess: [],
       createdAt: now,
     },
     producerMemberId: "member-producer",
@@ -521,6 +582,22 @@ function installFetchMock(state: MockBackendState) {
 
       state.calls.push({ method, path: url.pathname, search: url.search, body });
 
+      if (method === "GET" && url.pathname === "/healthz") {
+        return jsonResponse(
+          state.healthz ?? {
+            status: "ok",
+            uptimeSec: 10,
+            runnersOnline: 0,
+            serverStartedAt: Date.now(),
+            serverCodeStale: false,
+            buildMismatch: false,
+            pendingMigrationsCount: 0,
+            webBuildId: "test-build",
+            loadedWebBuildId: "test-build",
+          },
+        );
+      }
+
       if (method === "GET" && url.pathname === "/api/auth/me") {
         if (!state.authenticated) {
           return jsonResponse({ error: "UNAUTHORIZED", message: "Auth required" }, 401);
@@ -546,6 +623,278 @@ function installFetchMock(state: MockBackendState) {
 
       if (method === "GET" && url.pathname === "/api/projects") {
         return jsonResponse({ projects: state.projects });
+      }
+
+      if (method === "POST" && url.pathname === "/api/projects/create-from-idea") {
+        const input = body as { name?: string; idea: string; genre?: string; artStyle?: string };
+        const now = Date.now();
+        const pid = `proj-idea-${now}`;
+        const did = `disc-idea-${now}`;
+        const newProj: Project = {
+          id: pid,
+          slug: `idea-${now}`,
+          name: input.name?.trim() || "星际冰霜塔防",
+          description: input.idea,
+          engineType: "web",
+          priority: 80,
+          status: "active",
+          defaultWorkspaceMode: "shared_locked",
+          baseBranch: "main",
+          gitRemote: "origin",
+          artifactRetentionDays: 14,
+          settings: {
+            genre: input.genre ?? "tower_defense",
+            artStyle: input.artStyle ?? "明快现代风",
+            starterIdea: input.idea,
+            starterWebDir: "/tmp/mock-games/idea",
+          },
+          createdAt: now,
+          updatedAt: now,
+        };
+        const newDisc: Discussion = {
+          id: did,
+          projectId: pid,
+          title: `${newProj.name} · 创作对话`,
+          topicMd: input.idea,
+          summaryMd: "",
+          mode: "editable",
+          status: "open",
+          capabilityIds: ["skill-unity"],
+          preferredAgentId: null,
+          runnerId: "runner-mac",
+          externalSessionId: null,
+          activeRunId: null,
+          attachmentIds: [],
+          promotedTaskId: null,
+          promotedWorkflowRunId: null,
+          createdByUserId: state.user.id,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const newBp: ProjectBlueprint = {
+          projectId: pid,
+          stage: "concept_review",
+          ideaMd: input.idea,
+          conceptDocMd: `# 《${newProj.name}》总方案\n\n- 核心创意：${input.idea}`,
+          techDocMd: "",
+          artDocMd: "",
+          gameplayDocMd: "",
+          qaDocMd: "",
+          plannedTasks: [],
+          revisionHistory: [],
+          discussionId: did,
+          activeWorkflowRunId: null,
+          pendingAiAction: null,
+          updatedAt: now,
+        };
+        state.projects = [...state.projects, newProj];
+        state.discussions = [newDisc, ...(state.discussions ?? [])];
+        state.discussionMessages = {
+          ...(state.discussionMessages ?? {}),
+          [did]: [
+            {
+              id: `dm-welcome-${now}`,
+              discussionId: did,
+              senderKind: "agent",
+              senderUserId: null,
+              senderLabel: "创作助手",
+              agentId: null,
+              capabilityIds: [],
+              bodyMd: "已为你生成第 1 版可玩原型与总概念方案！",
+              attachmentIds: [],
+              toolEvents: [],
+              createdAt: now,
+            },
+          ],
+        };
+        state.blueprints = { ...(state.blueprints ?? {}), [pid]: newBp };
+        return jsonResponse(
+          {
+            project: newProj,
+            binding: null,
+            discussion: newDisc,
+            blueprint: newBp,
+            previewUrl: `/sandbox/projects/${pid}/preview`,
+            aiDispatched: false,
+            warning: null,
+          },
+          201,
+        );
+      }
+
+      if (
+        method === "GET" &&
+        url.pathname.startsWith("/api/projects/") &&
+        url.pathname.endsWith("/artifacts")
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const proj = state.projects.find((p) => p.id === pid);
+        const hasLiveWebPreview = Boolean(proj?.settings?.starterWebDir);
+        return jsonResponse({
+          artifacts: Object.values(state.artifacts).filter((a) => a.projectId === pid),
+          hasLiveWebPreview,
+          liveWebPreviewUrl: hasLiveWebPreview ? `/sandbox/projects/${pid}/preview` : null,
+        });
+      }
+
+      if (
+        url.pathname.startsWith("/api/projects/") &&
+        url.pathname.includes("/blueprint")
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const sub = url.pathname.split("/")[5] ?? "";
+        state.blueprints = state.blueprints ?? {};
+        if (!state.blueprints[pid]) {
+          state.blueprints[pid] = {
+            projectId: pid,
+            stage: "concept_review",
+            ideaMd: "默认测试构想",
+            conceptDocMd: "# 默认总方案",
+            techDocMd: "",
+            artDocMd: "",
+            gameplayDocMd: "",
+            qaDocMd: "",
+            plannedTasks: [],
+            revisionHistory: [],
+            discussionId: null,
+            activeWorkflowRunId: null,
+            pendingAiAction: null,
+            updatedAt: Date.now(),
+          };
+        }
+        const bp = state.blueprints[pid]!;
+        if (method === "GET" && !sub) {
+          return jsonResponse({ blueprint: bp });
+        }
+        if (method === "PATCH" && !sub) {
+          const patch = (body ?? {}) as Partial<ProjectBlueprint>;
+          state.blueprints[pid] = { ...bp, ...patch, updatedAt: Date.now() };
+          return jsonResponse({ blueprint: state.blueprints[pid] });
+        }
+        if (method === "POST" && sub === "generate-specs") {
+          state.blueprints[pid] = {
+            ...bp,
+            stage: "blueprints",
+            techDocMd: "# 技术实现方案\n- 自包含 Canvas 主循环",
+            artDocMd: "# 美术与界面方案\n- 冰蓝减速高光特效",
+            gameplayDocMd: "# 玩法与数值设计\n- 3层叠加触发冻结",
+            qaDocMd: "# QA 测试验收方案\n- 零控制台报错",
+            updatedAt: Date.now(),
+          };
+          return jsonResponse({
+            blueprint: state.blueprints[pid],
+            humanMessage: null,
+            dispatched: false,
+            warning: null,
+          });
+        }
+        if (method === "POST" && sub === "generate-tasks") {
+          state.blueprints[pid] = {
+            ...bp,
+            stage: "task_plan",
+            plannedTasks: [
+              {
+                key: "core-tower",
+                title: "编写冰霜与火焰防御塔核心机制",
+                description: "落实 3 层冻结规则",
+                discipline: "tech",
+                taskType: "code",
+                capabilitySlugs: ["gameplay-code-impl"],
+                dependsOnKeys: [],
+                acceptanceCriteria: "可玩且冻结生效",
+                requireGate: false,
+              },
+            ],
+            updatedAt: Date.now(),
+          };
+          return jsonResponse({
+            blueprint: state.blueprints[pid],
+            humanMessage: null,
+            dispatched: false,
+            warning: null,
+          });
+        }
+        if (method === "POST" && sub === "launch") {
+          const now = Date.now();
+          const wfRun: WorkflowRun = {
+            id: `wf-bp-${now}`,
+            templateId: null,
+            templateName: "游戏创作流水线",
+            projectId: pid,
+            epicTaskId: `t-epic-${now}`,
+            sourceDiscussionId: bp.discussionId,
+            title: "自动制作执行",
+            goalMd: "",
+            status: "active",
+            createdByUserId: state.user.id,
+            createdAt: now,
+            updatedAt: now,
+          };
+          const stageTask: Task = {
+            id: `t-bp-child-${now}`,
+            projectId: pid,
+            parentTaskId: wfRun.epicTaskId,
+            title: bp.plannedTasks[0]?.title ?? "核心实现",
+            description: "执行蓝图任务",
+            acceptanceCriteria: "",
+            taskType: "code",
+            priority: "p1",
+            assigneeMemberId: "member-auto-worker",
+            creatorMemberId: state.producerMemberId,
+            reviewerMemberId: null,
+            status: "ready",
+            workspaceMode: "inherit",
+            epicBranch: null,
+            requiredLocks: [],
+            requireFinalGate: false,
+            workflowRunId: wfRun.id,
+            progressPct: 0,
+            statusSummary: "已就绪",
+            activeRunId: null,
+            createdAt: now,
+            updatedAt: now,
+          };
+          state.tasks = [...state.tasks, stageTask];
+          state.workflowRuns = [wfRun, ...(state.workflowRuns ?? [])];
+          state.blueprints[pid] = {
+            ...bp,
+            stage: "executing",
+            activeWorkflowRunId: wfRun.id,
+            updatedAt: now,
+          };
+          return jsonResponse(
+            {
+              blueprint: state.blueprints[pid],
+              workflowRun: wfRun,
+              epicTask: { ...stageTask, id: wfRun.epicTaskId, taskType: "epic", status: "in_progress" },
+              stageTasks: [stageTask],
+            },
+            201,
+          );
+        }
+        if (method === "POST" && sub === "revise") {
+          const input = body as { targetDoc: ProjectBlueprint["revisionHistory"][number]["targetDoc"]; note: string };
+          const now = Date.now();
+          const rev = {
+            id: `rev-${now}`,
+            targetDoc: input.targetDoc,
+            note: input.note,
+            createdTaskId: `t-rev-${now}`,
+            notifiedRunIds: [],
+            createdAt: now,
+          };
+          state.blueprints[pid] = {
+            ...bp,
+            revisionHistory: [rev, ...bp.revisionHistory],
+            updatedAt: now,
+          };
+          return jsonResponse({
+            blueprint: state.blueprints[pid],
+            revision: rev,
+            createdTask: null,
+            notifiedRunIds: [],
+          });
+        }
       }
 
       if (method === "GET" && url.pathname === "/api/inbox") {
@@ -922,12 +1271,1037 @@ function installFetchMock(state: MockBackendState) {
         return jsonResponse({ members: state.members });
       }
 
+      if (method === "PATCH" && url.pathname === "/api/auth/me") {
+        const input = body as { username?: string; displayName?: string };
+        state.user = {
+          ...state.user,
+          ...(input.username ? { username: input.username } : {}),
+          ...(input.displayName ? { displayName: input.displayName } : {}),
+        };
+        return jsonResponse({
+          user: state.user,
+          producerMemberId: state.producerMemberId,
+        });
+      }
+
+      if (method === "POST" && url.pathname === "/api/auth/change-password") {
+        state.user = { ...state.user, mustChangePassword: false };
+        return jsonResponse({ ok: true, user: state.user });
+      }
+
+      if (method === "GET" && url.pathname === "/api/users") {
+        return jsonResponse({ users: state.users ?? [state.user] });
+      }
+
+      if (method === "POST" && url.pathname === "/api/users") {
+        const input = body as Record<string, any>;
+        const created: User = {
+          id: `user-${Date.now()}`,
+          username: input.username,
+          displayName: input.displayName,
+          role: input.role ?? "member",
+          isActive: true,
+          mustChangePassword: true,
+          allProjects: Boolean(input.allProjects),
+          permissions: input.permissions ?? ["view"],
+          projectAccess: [],
+          createdAt: Date.now(),
+        };
+        state.users = [...(state.users ?? [state.user]), created];
+        return jsonResponse({ user: created }, 201);
+      }
+
+      if (
+        method === "POST" &&
+        url.pathname.startsWith("/api/runners/") &&
+        url.pathname.endsWith("/inspect-path")
+      ) {
+        const input = body as { localPath: string };
+        return jsonResponse({
+          inspection: {
+            ok: true,
+            localPath: input.localPath,
+            exists: true,
+            isDirectory: true,
+            isGitRepo: true,
+            detectedEngine: "unity",
+            hasAgentsMd: true,
+            discoveredSkills: [
+              {
+                slug: "fui-cli",
+                name: "fui-cli",
+                description: "UI 原型工作流",
+                contentMd: "# FUI",
+                sourcePath: ".agents/skills/fui-cli/SKILL.md",
+                category: "art",
+                requiredLocks: ["unity-editor"],
+                requiredTools: [],
+                tags: ["art"],
+              },
+            ],
+          },
+        });
+      }
+
+      if (method === "POST" && url.pathname === "/api/projects/quick-setup") {
+        const input = body as Record<string, any>;
+        const proj: Project = {
+          id: `proj-${input.slug}`,
+          slug: input.slug,
+          name: input.name,
+          description: input.description ?? "",
+          engineType: input.engineType ?? "unity",
+          priority: input.priority ?? 80,
+          status: "active",
+          defaultWorkspaceMode: "shared_locked",
+          baseBranch: "main",
+          gitRemote: "origin",
+          artifactRetentionDays: 30,
+          settings: {},
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        state.projects = [...state.projects, proj];
+        return jsonResponse(
+          { project: proj, binding: null, syncedSkills: [], syncWarning: null },
+          201,
+        );
+      }
+
+      if (method === "GET" && url.pathname === "/api/workflows/templates") {
+        return jsonResponse({ templates: state.workflowTemplates ?? [] });
+      }
+
+      if (method === "GET" && url.pathname === "/api/workflows/runs") {
+        return jsonResponse({ runs: state.workflowRuns ?? [] });
+      }
+
+      if (method === "POST" && url.pathname === "/api/workflows/runs") {
+        const input = body as Record<string, any>;
+        const wfRun: WorkflowRun = {
+          id: `wf-run-${Date.now()}`,
+          templateId: input.templateId ?? null,
+          templateName: "新玩法 / 新功能端到端",
+          projectId: input.projectId,
+          epicTaskId: `t-epic-${Date.now()}`,
+          sourceDiscussionId: input.sourceDiscussionId ?? null,
+          title: input.title,
+          goalMd: input.goalMd ?? "",
+          status: "active",
+          createdByUserId: state.user.id,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        state.workflowRuns = [wfRun, ...(state.workflowRuns ?? [])];
+        return jsonResponse(
+          {
+            workflowRun: wfRun,
+            epicTask: {
+              id: wfRun.epicTaskId,
+              projectId: wfRun.projectId,
+              parentTaskId: null,
+              title: wfRun.title,
+              description: wfRun.goalMd,
+              acceptanceCriteria: "",
+              taskType: "epic",
+              priority: "p1",
+              assigneeMemberId: null,
+              creatorMemberId: state.producerMemberId,
+              reviewerMemberId: null,
+              status: "in_progress",
+              workspaceMode: "inherit",
+              epicBranch: null,
+              requiredLocks: [],
+              requireFinalGate: false,
+              progressPct: 0,
+              statusSummary: "",
+              activeRunId: null,
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            },
+            stageTasks: [],
+            dependencies: [],
+          },
+          201,
+        );
+      }
+
+      if (method === "GET" && url.pathname === "/api/discussions") {
+        return jsonResponse({ discussions: state.discussions ?? [] });
+      }
+
+      if (method === "POST" && url.pathname === "/api/discussions") {
+        const input = body as Record<string, any>;
+        const disc: Discussion = {
+          id: `disc-${Date.now()}`,
+          projectId: input.projectId ?? null,
+          title: input.title,
+          topicMd: input.topicMd ?? "",
+          summaryMd: "",
+          mode: input.mode ?? "readonly_plan",
+          status: "open",
+          capabilityIds: input.capabilityIds ?? [],
+          preferredAgentId: null,
+          runnerId: null,
+          externalSessionId: null,
+          activeRunId: null,
+          attachmentIds: [],
+          promotedTaskId: null,
+          promotedWorkflowRunId: null,
+          createdByUserId: state.user.id,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        state.discussions = [disc, ...(state.discussions ?? [])];
+        return jsonResponse({ discussion: disc }, 201);
+      }
+
+      if (
+        method === "GET" &&
+        url.pathname.startsWith("/api/discussions/") &&
+        !url.pathname.includes("/attachments")
+      ) {
+        const did = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const disc = (state.discussions ?? []).find((d) => d.id === did);
+        if (!disc) {
+          return jsonResponse({ error: "DISCUSSION_NOT_FOUND" }, 404);
+        }
+        return jsonResponse({
+          discussion: disc,
+          messages: state.discussionMessages?.[did] ?? [],
+          attachments: state.discussionAttachments?.[did] ?? [],
+        });
+      }
+
+      if (method === "GET" && url.pathname === "/api/client/connect-info") {
+        return jsonResponse({
+          port: 3900,
+          localUrl: "http://127.0.0.1:3900",
+          lanUrls: ["http://192.168.1.88:3900"],
+          recommendedMobileUrl: "http://192.168.1.88:3900",
+        });
+      }
+
+      if (
+        method === "GET" &&
+        url.pathname === "/api/runtime/status"
+      ) {
+        const status: RuntimeStatus = state.runtimeStatus ?? {
+          available: true,
+          appRunning: true,
+          reachable: true,
+          driverName: "acp",
+          runtimeId: "self-hosted-acp",
+          appVersion: "2.1.0",
+          hosts: [{ id: "local", name: "本机自研 ACP", kind: "local", platform: "darwin" }],
+          agents: [
+            { id: "opencode2", name: "OpenCode ACP", default: true },
+            { id: "antigravity", name: "Antigravity ACP", default: false },
+          ],
+          providers: [
+            {
+              id: "opencode2",
+              displayName: "OpenCode ACP",
+              available: true,
+              resolvedPath: "/usr/local/bin/opencode",
+              version: "2.1.0",
+              supportsHttpMcp: true,
+              supportsStdioMcp: true,
+              models: [
+                { id: "opencode-go/glm-5.3-flash", name: "GLM 5.3 Flash" },
+                { id: "opencode-go/qwen3.8-flash", name: "Qwen 3.8 Flash" },
+              ],
+            },
+            {
+              id: "antigravity",
+              displayName: "Antigravity ACP",
+              available: true,
+              resolvedPath: "/usr/local/bin/agy",
+              version: "1.5.25",
+              supportsHttpMcp: false,
+              supportsStdioMcp: true,
+              models: [
+                { id: "gemini-3-pro", name: "Gemini 3 Pro" },
+              ],
+            },
+          ],
+          error: null,
+        };
+        return jsonResponse({ status });
+      }
+
+      if (method === "GET" && url.pathname === "/api/runtime/providers") {
+        return jsonResponse({
+          driverName: "acp",
+          providers: state.runtimeStatus?.providers ?? [
+            {
+              id: "opencode2",
+              displayName: "OpenCode ACP",
+              available: true,
+              resolvedPath: "/usr/local/bin/opencode",
+              version: "2.1.0",
+              supportsHttpMcp: true,
+              supportsStdioMcp: true,
+              models: [
+                { id: "opencode-go/glm-5.3-flash", name: "GLM 5.3 Flash" },
+                { id: "opencode-go/qwen3.8-flash", name: "Qwen 3.8 Flash" },
+              ],
+            },
+            {
+              id: "antigravity",
+              displayName: "Antigravity ACP",
+              available: true,
+              resolvedPath: "/usr/local/bin/agy",
+              version: "1.5.25",
+              supportsHttpMcp: false,
+              supportsStdioMcp: true,
+              models: [
+                { id: "gemini-3-pro", name: "Gemini 3 Pro" },
+              ],
+            },
+          ],
+        });
+      }
+
+      if (method === "GET" && url.pathname === "/api/runtime/usage") {
+        const nowTs = Date.now();
+        return jsonResponse({
+          usage: {
+            generatedAt: nowTs,
+            dailyBudgetUsd: state.studioSettings?.dailyBudgetUsd ?? 0,
+            overall: {
+              level: "unknown",
+              label: "未知",
+              ratio: null,
+              percent: null,
+              enabledCount: 2,
+              measurableCount: 0,
+              unavailableCount: 2,
+              bottleneckId: null,
+              bottleneckName: null,
+              totalTodayRuns: 0,
+              totalActiveRuns: 0,
+              totalTodayTokens: 0,
+              totalTodayCostUsd: 0,
+            },
+            items: [
+              {
+                id: "opencode2",
+                providerId: "opencode2",
+                displayName: "OpenCode ACP",
+                planLabel: "OpenCode ACP 订阅",
+                kind: "provider",
+                enabled: true,
+                available: true,
+                roles: ["coordinator"],
+                activeModel: "opencode-go/glm-5.3-flash",
+                modelsCount: 2,
+                version: "2.1.0",
+                quota: {
+                  availability: "unavailable",
+                  source: "unavailable",
+                  unit: null,
+                  used: null,
+                  limit: null,
+                  remaining: null,
+                  ratio: null,
+                  percent: null,
+                  level: "unknown",
+                  levelLabel: "未知",
+                  resetCycle: "unknown",
+                  resetAt: null,
+                  note: "该订阅暂未提供远端额度接口，额度上限未知",
+                },
+                localUsage: {
+                  todayRuns: 0,
+                  cycleRuns: 0,
+                  activeRuns: 0,
+                  todayTokens: 0,
+                  cycleTokens: 0,
+                  todayCostUsd: 0,
+                  cycleCostUsd: 0,
+                  lastUsedAt: null,
+                },
+                error: null,
+              },
+              {
+                id: "antigravity",
+                providerId: "antigravity",
+                displayName: "Antigravity ACP",
+                planLabel: "Antigravity ACP 订阅",
+                kind: "provider",
+                enabled: true,
+                available: true,
+                roles: ["worker"],
+                activeModel: "gemini-3-pro",
+                modelsCount: 1,
+                version: "1.5.25",
+                quota: {
+                  availability: "unavailable",
+                  source: "unavailable",
+                  unit: null,
+                  used: null,
+                  limit: null,
+                  remaining: null,
+                  ratio: null,
+                  percent: null,
+                  level: "unknown",
+                  levelLabel: "未知",
+                  resetCycle: "unknown",
+                  resetAt: null,
+                  note: "该订阅暂未提供远端额度接口，额度上限未知",
+                },
+                localUsage: {
+                  todayRuns: 0,
+                  cycleRuns: 0,
+                  activeRuns: 0,
+                  todayTokens: 0,
+                  cycleTokens: 0,
+                  todayCostUsd: 0,
+                  cycleCostUsd: 0,
+                  lastUsedAt: null,
+                },
+                error: null,
+              },
+            ],
+          },
+        });
+      }
+
+      if (
+        method === "GET" &&
+        /^\/api\/projects\/[^/]+\/scheduling\/tickets$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const bucket = state.schedulingTicketsByProject?.[pid] ?? {
+          tickets: [],
+          mergeQueue: [],
+        };
+        return jsonResponse(bucket);
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/scheduling\/tickets\/[^/]+\/merge\/(approve|discard)$/.test(
+          url.pathname,
+        )
+      ) {
+        const parts = url.pathname.split("/");
+        const pid = decodeURIComponent(parts[3] ?? "");
+        const tid = decodeURIComponent(parts[6] ?? "");
+        const action = parts[8];
+        const bucket = state.schedulingTicketsByProject?.[pid] ?? {
+          tickets: [],
+          mergeQueue: [],
+        };
+        const item = bucket.mergeQueue.find((m) => m.ticketId === tid);
+        const ticket = bucket.tickets.find((t) => t.id === tid);
+        if (item) {
+          item.status = action === "approve" ? "merged" : "discarded";
+          item.updatedAt = Date.now();
+        }
+        if (ticket) {
+          ticket.status = action === "approve" ? "merged" : "stopped";
+          ticket.updatedAt = Date.now();
+        }
+        return jsonResponse({ mergeItem: item ?? null });
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/scheduling\/tickets\/[^/]+\/retry$/.test(
+          url.pathname,
+        )
+      ) {
+        const parts = url.pathname.split("/");
+        const pid = decodeURIComponent(parts[3] ?? "");
+        const tid = decodeURIComponent(parts[6] ?? "");
+        const bucket = state.schedulingTicketsByProject?.[pid] ?? {
+          tickets: [],
+          mergeQueue: [],
+        };
+        const ticket = bucket.tickets.find((t) => t.id === tid);
+        if (ticket) {
+          ticket.status = "queued";
+          ticket.retainedReason = null;
+          ticket.recovery = null;
+          ticket.updatedAt = Date.now();
+        }
+        return jsonResponse({ ticket: ticket ?? null });
+      }
+
+      if (method === "GET" && url.pathname === "/api/studio/settings") {
+        const settings: StudioSettings = state.studioSettings ?? {
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          workerAgent: "antigravity",
+          workerModel: "",
+          trustLevel: "key_decisions",
+          maxAutoHealRounds: 2,
+          maxConcurrentWorkers: 3,
+          mergeAutoL0: true,
+          mergeStrategy: "no_ff",
+          updatedAt: Date.now(),
+        };
+        return jsonResponse({ settings });
+      }
+
+      if (method === "PATCH" && url.pathname === "/api/studio/settings") {
+        const current: StudioSettings = state.studioSettings ?? {
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          workerAgent: "antigravity",
+          workerModel: "",
+          trustLevel: "key_decisions",
+          maxAutoHealRounds: 2,
+          maxConcurrentWorkers: 3,
+          mergeAutoL0: true,
+          mergeStrategy: "no_ff",
+          updatedAt: Date.now(),
+        };
+        state.studioSettings = {
+          ...current,
+          ...(body as Partial<StudioSettings>),
+          updatedAt: Date.now(),
+        };
+        return jsonResponse({ settings: state.studioSettings });
+      }
+
+      if (method === "GET" && url.pathname === "/api/dispatch/overview") {
+        if (state.dispatchOverview) {
+          return jsonResponse(state.dispatchOverview);
+        }
+        return jsonResponse({
+          projects: state.projects.map((p) => ({
+            projectId: p.id,
+            projectName: p.name,
+            slug: p.slug,
+            engineType: p.engineType,
+            status: p.status === "paused" ? "paused" : "idle",
+            activeWorkersCount: 0,
+            pendingDecisionCount: 0,
+            activeGoal: p.description,
+            latestDigest: "",
+            repoPath: null,
+            orcaEnvironment: "local",
+            dispatcherAgent: "opencode2",
+            dispatcherModel: "",
+            updatedAt: p.updatedAt,
+          })),
+          pendingDecisions: [],
+        });
+      }
+
+      if (method === "POST" && url.pathname === "/api/dispatch/projects") {
+        const input = (body ?? {}) as { name?: string; idea?: string; engineType?: Project["engineType"] };
+        const now = Date.now();
+        const pid = `proj-craft-${now}`;
+        const created: Project = {
+          id: pid,
+          slug: `craft-${now}`,
+          name: input.name ?? "新游戏",
+          description: input.idea ?? "",
+          engineType: input.engineType ?? "web",
+          priority: 60,
+          status: "active",
+          defaultWorkspaceMode: "shared_locked",
+          baseBranch: "main",
+          gitRemote: "origin",
+          artifactRetentionDays: 30,
+          settings: { starterWebDir: `/tmp/${pid}` },
+          createdAt: now,
+          updatedAt: now,
+        };
+        state.projects = [...state.projects, created];
+        return jsonResponse({ project: created, thread: null, userMessage: null }, 201);
+      }
+
+      if (
+        method === "GET" &&
+        /^\/api\/projects\/[^/]+\/dispatch$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const existing = state.dispatchByProject?.[pid];
+        if (existing) {
+          return jsonResponse(existing);
+        }
+        const now = Date.now();
+        return jsonResponse({
+          thread: {
+            projectId: pid,
+            orcaEnvironment: "local",
+            orcaRepoId: null,
+            orcaRepoPath: "/Volumes/FData/GameStudio",
+            orcaRunId: null,
+            dispatcherAgent: "opencode2",
+            dispatcherModel: "",
+            status: "idle",
+            activeGoal: "",
+            latestDigest: "",
+            lastError: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          messages: [],
+          jobs: [],
+          skills: state.skills,
+        });
+      }
+
+      if (
+        method === "GET" &&
+        /^\/api\/projects\/[^/]+\/dispatch\/trace$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const custom = state.executionTraceByProject?.[pid];
+        if (custom) {
+          return jsonResponse(custom);
+        }
+        const disp = state.dispatchByProject?.[pid];
+        const coordAgent =
+          disp?.thread.dispatcherAgent ??
+          state.studioSettings?.dispatcherAgent ??
+          "opencode2";
+        const coordModel =
+          disp?.thread.effectiveDispatcherModel ??
+          disp?.thread.dispatcherModel ??
+          state.studioSettings?.dispatcherModel ??
+          null;
+        const coordModelLabel =
+          disp?.thread.effectiveDispatcherModelLabel ??
+          (coordModel && coordModel.trim() ? coordModel : "默认模型");
+        const jobs = disp?.jobs ?? [];
+        const now = Date.now();
+        return jsonResponse({
+          projectId: pid,
+          selectedBatchId: null,
+          coordinator: {
+            agentId: coordAgent,
+            modelId: coordModel && coordModel.trim() ? coordModel : null,
+            effectiveModelLabel: coordModelLabel,
+            modelSource: coordModel && coordModel.trim() ? "studio_setting" : "executor_default",
+            status: disp?.thread.status ?? "idle",
+          },
+          batches: [],
+          nodes: [
+            {
+              id: "user",
+              kind: "user",
+              label: "创作者",
+              roleLabel: "创作者",
+              jobId: null,
+              taskTitle: null,
+              agentId: "human",
+              modelId: null,
+              effectiveModelLabel: "人类指令",
+              modelTier: null,
+              modelSource: "executor_default",
+              worktreeMode: null,
+              status: "active",
+              attemptNo: null,
+              dependsOnJobIds: [],
+              startedAt: null,
+              finishedAt: null,
+              durationMs: null,
+              deliverablesCount: 0,
+              costUsd: 0,
+            },
+            {
+              id: "coordinator",
+              kind: "coordinator",
+              label: "主代理 · 总控",
+              roleLabel: "总控",
+              jobId: null,
+              taskTitle: null,
+              agentId: coordAgent,
+              modelId: coordModel && coordModel.trim() ? coordModel : null,
+              effectiveModelLabel: coordModelLabel,
+              modelTier: null,
+              modelSource: coordModel && coordModel.trim() ? "studio_setting" : "executor_default",
+              worktreeMode: null,
+              status: disp?.thread.status ?? "idle",
+              attemptNo: null,
+              dependsOnJobIds: [],
+              startedAt: disp?.thread.createdAt ?? now,
+              finishedAt: null,
+              durationMs: null,
+              deliverablesCount: 0,
+              costUsd: 0,
+            },
+            ...jobs.map((j) => ({
+              id: `worker:${j.id}`,
+              kind: "worker",
+              label: `${j.roleLabel} · ${j.taskTitle}`,
+              roleLabel: j.roleLabel,
+              jobId: j.id,
+              taskTitle: j.taskTitle,
+              agentId: j.agentId,
+              modelId: j.modelId ?? null,
+              effectiveModelLabel:
+                j.effectiveModelLabel ?? (j.modelId && j.modelId.trim() ? j.modelId : "默认模型"),
+              modelTier: j.modelTier ?? "t2",
+              modelSource: j.modelSource ?? (j.modelId ? "explicit" : "executor_default"),
+              worktreeMode: j.worktreeMode,
+              status: j.status,
+              attemptNo: j.attemptNo,
+              dependsOnJobIds: j.dependsOnJobIds,
+              startedAt: j.startedAt ?? null,
+              finishedAt: j.finishedAt ?? null,
+              durationMs:
+                j.startedAt && j.finishedAt ? Math.max(0, j.finishedAt - j.startedAt) : null,
+              deliverablesCount: j.deliverables?.length ?? 0,
+              costUsd: j.costUsd ?? 0,
+            })),
+          ],
+          edges: [],
+          steps: [],
+        });
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/dispatch\/messages$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const input = (body ?? {}) as { text: string };
+        const now = Date.now();
+        state.dispatchByProject = state.dispatchByProject ?? {};
+        const cur = state.dispatchByProject[pid] ?? {
+          thread: {
+            projectId: pid,
+            orcaEnvironment: "local",
+            orcaRepoId: null,
+            orcaRepoPath: "/Volumes/FData/GameStudio",
+            orcaRunId: "run-1",
+            dispatcherAgent: "opencode2",
+            dispatcherModel: "",
+            status: "working",
+            activeGoal: input.text,
+            latestDigest: "",
+            lastError: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          messages: [],
+          jobs: [],
+          skills: state.skills,
+        };
+        const userMsg = {
+          id: `dm-user-${now}`,
+          projectId: pid,
+          role: "user" as const,
+          kind: "text" as const,
+          contentMd: input.text,
+          payload: {},
+          status: "sent" as const,
+          decisionChoice: null,
+          createdAt: now,
+          resolvedAt: null,
+        };
+        const replyMsg = {
+          id: `dm-disp-${now + 1}`,
+          projectId: pid,
+          role: "dispatcher" as const,
+          kind: "text" as const,
+          contentMd: "收到！总控已组合能力包并调起后台 Worker。",
+          payload: {},
+          status: "sent" as const,
+          decisionChoice: null,
+          createdAt: now + 1,
+          resolvedAt: null,
+        };
+        cur.messages = [...cur.messages, userMsg, replyMsg];
+        state.dispatchByProject[pid] = cur;
+        return jsonResponse({ userMessage: userMsg, thread: cur.thread }, 202);
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/dispatch\/decisions\/[^/]+\/resolve$/.test(
+          url.pathname,
+        )
+      ) {
+        const parts = url.pathname.split("/");
+        const pid = decodeURIComponent(parts[3] ?? "");
+        const mid = decodeURIComponent(parts[6] ?? "");
+        const input = (body ?? {}) as { choice: string; customNote?: string };
+        const cur = state.dispatchByProject?.[pid];
+        const msg = cur?.messages.find((m) => m.id === mid);
+        if (msg) {
+          msg.status = "resolved";
+          msg.decisionChoice = input.choice;
+          msg.resolvedAt = Date.now();
+        }
+        return jsonResponse({ message: msg ?? null, thread: cur?.thread ?? null });
+      }
+
+      if (
+        method === "GET" &&
+        /^\/api\/projects\/[^/]+\/dispatch\/workers\/[^/]+\/logs$/.test(
+          url.pathname,
+        )
+      ) {
+        const parts = url.pathname.split("/");
+        const pid = decodeURIComponent(parts[3] ?? "");
+        const jid = decodeURIComponent(parts[6] ?? "");
+        const job = state.dispatchByProject?.[pid]?.jobs.find((j) => j.id === jid) ?? null;
+        return jsonResponse({
+          job,
+          messages: state.workerLogsByJob?.[jid] ?? [
+            { role: "worker", body: "Worker running checks..." },
+          ],
+        });
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/dispatch\/workers\/[^/]+\/(steer|stop)$/.test(
+          url.pathname,
+        )
+      ) {
+        const parts = url.pathname.split("/");
+        const pid = decodeURIComponent(parts[3] ?? "");
+        const jid = decodeURIComponent(parts[6] ?? "");
+        const action = parts[7] ?? "";
+        const job = state.dispatchByProject?.[pid]?.jobs.find((j) => j.id === jid);
+        if (job && action === "stop") {
+          job.status = "stopped";
+        }
+        return jsonResponse({ job: job ?? null });
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/dispatch\/workers\/[^/]+\/retry$/.test(
+          url.pathname,
+        )
+      ) {
+        const parts = url.pathname.split("/");
+        const pid = decodeURIComponent(parts[3] ?? "");
+        const jid = decodeURIComponent(parts[6] ?? "");
+        const input = (body ?? {}) as { mode?: string };
+        const job = state.dispatchByProject?.[pid]?.jobs.find((j) => j.id === jid);
+        if (job) {
+          job.status = "running";
+          job.attemptNo += 1;
+          job.lastError = null;
+          job.resumeMode = input.mode ?? "incremental";
+          if (input.mode === "escalate_t3") {
+            job.modelTier = "t3";
+          }
+        }
+        return jsonResponse({ job: job ?? null });
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/dispatch\/recover$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const d = state.dispatchByProject?.[pid];
+        if (d) {
+          d.thread.interruptedTurn = null;
+          d.thread.status = "planning";
+        }
+        return jsonResponse({ recovered: true, thread: d?.thread ?? null });
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/dispatch\/compact$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const d = state.dispatchByProject?.[pid];
+        if (d) {
+          d.thread.compactionCount = (d.thread.compactionCount ?? 0) + 1;
+        }
+        return jsonResponse({
+          compaction: {
+            id: `comp-${Date.now()}`,
+            projectId: pid,
+            seqNo: d?.thread.compactionCount ?? 1,
+            coveredMessageCount: 6,
+            coveredFromAt: null,
+            coveredToAt: null,
+            summaryMd: "归档摘要",
+            constraintsAdded: [],
+            openItems: [],
+            sourceRefs: [],
+            estimatedTokensSaved: 420,
+            createdAt: Date.now(),
+          },
+          thread: d?.thread ?? null,
+        });
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/knowledge\/ledgers\/refresh$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const ledgers = state.ledgersByProject?.[pid] ?? {
+          workspaceRoot: `/mock/${pid}`,
+          constraintsPath: "docs/_ledger/CONSTRAINTS.md",
+          repoMapPath: "docs/_ledger/REPO_MAP.md",
+          stateDigestPath: "docs/_ledger/STATE_DIGEST.md",
+          constraintsMd: "# 约束",
+          repoMapMd: "# 地图",
+          stateDigestMd: "# 状态",
+          updatedAt: Date.now(),
+        };
+        return jsonResponse(ledgers);
+      }
+
+      if (
+        method === "GET" &&
+        /^\/api\/projects\/[^/]+\/knowledge\/ledgers$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        return jsonResponse(
+          state.ledgersByProject?.[pid] ?? {
+            workspaceRoot: `/mock/${pid}`,
+            constraintsPath: "docs/_ledger/CONSTRAINTS.md",
+            repoMapPath: "docs/_ledger/REPO_MAP.md",
+            stateDigestPath: "docs/_ledger/STATE_DIGEST.md",
+            constraintsMd: "# 约束",
+            repoMapMd: "# 地图",
+            stateDigestMd: "# 状态",
+            updatedAt: Date.now(),
+          },
+        );
+      }
+
+      if (
+        method === "PATCH" &&
+        /^\/api\/projects\/[^/]+\/knowledge\/status$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const input = (body ?? {}) as { path: string; status: KnowledgeDocStatus };
+        const listing = state.knowledgeByProject?.[pid];
+        const item = listing?.items.find((i) => i.path === input.path);
+        if (item) {
+          item.docStatus = input.status;
+        }
+        return jsonResponse({
+          item: item ?? null,
+          content: state.knowledgeContents?.[`${pid}:${input.path}`] ?? "",
+        });
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/evolution\/reflect$/.test(url.pathname)
+      ) {
+        return jsonResponse({ proposals: state.evolutionProposals ?? [] });
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/evolution\/proposals\/[^/]+\/(approve|reject)$/.test(
+          url.pathname,
+        )
+      ) {
+        const parts = url.pathname.split("/");
+        const propId = decodeURIComponent(parts[4] ?? "");
+        const action = parts[5] ?? "";
+        const nextStatus = action === "approve" ? "approved" : "rejected";
+        if (state.dispatchOverview?.pendingEvolutions) {
+          state.dispatchOverview.pendingEvolutions =
+            state.dispatchOverview.pendingEvolutions.filter((e) => e.id !== propId);
+          state.dispatchOverview.pendingEvolutionCount =
+            state.dispatchOverview.pendingEvolutions.length;
+        }
+        const matched = (state.evolutionProposals ?? []).find((e) => e.id === propId);
+        if (matched) matched.status = nextStatus;
+        return jsonResponse({
+          proposal: matched ?? { id: propId, status: nextStatus },
+        });
+      }
+
+      if (
+        method === "GET" &&
+        /^\/api\/projects\/[^/]+\/knowledge$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        return jsonResponse(
+          state.knowledgeByProject?.[pid] ?? {
+            workspaceRoot: `/mock/${pid}`,
+            counts: { all: 0, design: 0, tech: 0, art: 0, qa: 0, general: 0 },
+            items: [],
+          },
+        );
+      }
+
+      if (
+        method === "GET" &&
+        /^\/api\/projects\/[^/]+\/knowledge\/file$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const docPath = url.searchParams.get("path") ?? "";
+        const listing = state.knowledgeByProject?.[pid];
+        const item = listing?.items.find((i) => i.path === docPath);
+        if (!item) {
+          return jsonResponse(
+            { error: "KNOWLEDGE_FILE_NOT_FOUND", message: docPath },
+            404,
+          );
+        }
+        return jsonResponse({
+          item,
+          content:
+            state.knowledgeContents?.[`${pid}:${docPath}`] ??
+            `# ${item.title}\n\nMock content for ${docPath}`,
+        });
+      }
+
+      if (
+        method === "POST" &&
+        /^\/api\/projects\/[^/]+\/knowledge\/file$/.test(url.pathname)
+      ) {
+        const pid = decodeURIComponent(url.pathname.split("/")[3] ?? "");
+        const input = (body ?? {}) as {
+          category: KnowledgeCategory;
+          fileName: string;
+          content: string;
+        };
+        const cleanName = input.fileName.trim();
+        const relPath =
+          input.category === "general"
+            ? `docs/${cleanName}`
+            : `docs/${input.category}/${cleanName}`;
+        const newItem: ProjectKnowledgeItem = {
+          path: relPath,
+          name: cleanName,
+          title: cleanName,
+          category: input.category,
+          kind: cleanName.endsWith(".json") ? "json" : "markdown",
+          sizeBytes: input.content.length,
+          updatedAt: Date.now(),
+          excerpt: input.content.slice(0, 120),
+        };
+        state.knowledgeByProject = state.knowledgeByProject ?? {};
+        const cur = state.knowledgeByProject[pid] ?? {
+          workspaceRoot: `/mock/${pid}`,
+          counts: { all: 0, design: 0, tech: 0, art: 0, qa: 0, general: 0 },
+          items: [],
+        };
+        cur.items.unshift(newItem);
+        cur.counts.all += 1;
+        cur.counts[input.category] += 1;
+        state.knowledgeByProject[pid] = cur;
+        state.knowledgeContents = state.knowledgeContents ?? {};
+        state.knowledgeContents[`${pid}:${relPath}`] = input.content;
+        return jsonResponse({ item: newItem, content: input.content }, 201);
+      }
+
       return jsonResponse({ error: "NOT_FOUND", message: url.pathname }, 404);
     });
 }
 
 describe("@gamestudio/web PWA & Workbench", () => {
   beforeEach(() => {
+    window.localStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
     MockWebSocket.instances = [];
     vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
   });
@@ -937,6 +2311,32 @@ describe("@gamestudio/web PWA & Workbench", () => {
     vi.unstubAllGlobals();
   });
 
+  async function openAccountMenu(user: ReturnType<typeof userEvent.setup>) {
+    const trigger = await screen.findByTestId("account-menu-trigger");
+    await user.click(trigger);
+    return screen.findByTestId("account-menu-popover");
+  }
+
+  async function openSettings(
+    user: ReturnType<typeof userEvent.setup>,
+    section?: "general" | "dispatch" | "efficiency" | "network" | "account",
+  ) {
+    const menu = await openAccountMenu(user);
+    await user.click(within(menu).getByTestId("nav-settings"));
+    const settingsView = await screen.findByTestId("studio-settings-view");
+    if (section) {
+      await user.click(within(settingsView).getByTestId(`settings-nav-${section}`));
+    }
+    return settingsView;
+  }
+
+  async function toggleProModeViaSettings(
+    user: ReturnType<typeof userEvent.setup>,
+  ) {
+    const settingsView = await openSettings(user, "general");
+    await user.click(within(settingsView).getByTestId("pro-mode-toggle"));
+  }
+
   it("1. handles login flow and renders 4-Tab navigation & Desktop sidebar project list", async () => {
     const state = createMockState(false);
     installFetchMock(state);
@@ -944,28 +2344,43 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     render(<App />);
 
-    const passwordInput = await screen.findByLabelText("制作人口令");
+    const passwordInput = await screen.findByLabelText("登录口令");
     await user.type(passwordInput, "super-secret-pass");
-    await user.click(screen.getByRole("button", { name: "登录指挥台" }));
+    await user.click(screen.getByRole("button", { name: "进入创作台" }));
 
-    // Wait for authenticated shell
-    const mobileNav = await screen.findByRole("navigation", {
-      name: "移动端底部导航",
-    });
-    expect(within(mobileNav).getByText(/收件箱/)).toBeInTheDocument();
-    expect(within(mobileNav).getByText("看板")).toBeInTheDocument();
-    expect(within(mobileNav).getByText(/对话/)).toBeInTheDocument();
-    expect(within(mobileNav).getByText("节点")).toBeInTheDocument();
-
-    const sidebar = screen.getByRole("complementary", {
+    // 1) 单对话极简工作台侧栏 + 我的游戏列表 + 左下角仅留极简头像入口
+    const sidebar = await screen.findByRole("complementary", {
       name: "桌面端侧边栏",
     });
+    expect(within(sidebar).getByText("待我拍板")).toBeInTheDocument();
+    expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
+    expect(within(sidebar).queryByTestId("palette-picker-button")).toBeNull();
+    expect(within(sidebar).queryByTestId("pro-mode-toggle")).toBeNull();
     expect(within(sidebar).getByText("FrostTD")).toBeInTheDocument();
-    expect(within(sidebar).getByText("[P80]")).toBeInTheDocument();
     expect(within(sidebar).getByText("3DBubble")).toBeInTheDocument();
     expect(within(sidebar).getByText("[暂停]")).toBeInTheDocument();
-    expect(within(sidebar).getByText("Skill 共享仓库")).toBeInTheDocument();
-    expect(within(sidebar).getByText("角色与成员编制")).toBeInTheDocument();
+
+    // 2) 通过头像菜单进入设置并开启专业模式后，桌面端侧栏展开完整工程视图，移动端无底部导航且左滑抽屉保持纯项目维度（零专业模式入口）
+    await toggleProModeViaSettings(user);
+
+    expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
+    await user.click(screen.getByTestId("mobile-drawer-trigger"));
+    const mobileDrawer = await screen.findByTestId("mobile-nav-drawer");
+    expect(within(mobileDrawer).getByTestId("drawer-global-home")).toBeInTheDocument();
+    expect(within(mobileDrawer).queryByText("游戏大厅")).toBeNull();
+    expect(within(mobileDrawer).queryByText("创作工作台")).toBeNull();
+    await user.click(within(mobileDrawer).getByTestId("mobile-drawer-close"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+    });
+
+    expect(within(sidebar).getByText("游戏大厅")).toBeInTheDocument();
+    expect(within(sidebar).getByText("创作工作台")).toBeInTheDocument();
+    expect(within(sidebar).getByText("[P80]")).toBeInTheDocument();
+    expect(within(sidebar).getByText("能力包工坊")).toBeInTheDocument();
+    expect(within(sidebar).getByText("工作流编排")).toBeInTheDocument();
+    expect(within(sidebar).getByText("账号与权限管理")).toBeInTheDocument();
     expect(within(sidebar).getByText("Runner 与锁监控")).toBeInTheDocument();
   });
 
@@ -975,6 +2390,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await user.click(await screen.findByTestId("nav-triage"));
 
     // Image thumbnail & zoom modal
     const thumbImg = await screen.findByAltText("frost-tower-ui.png");
@@ -1086,6 +2502,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await user.click(await screen.findByTestId("nav-triage"));
     const gateCard = await screen.findByTestId("gate-card-gate-ui-1");
     await user.type(
       within(gateCard).getByLabelText("审批意见-gate-ui-1"),
@@ -1111,8 +2528,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
 
     render(<App />);
-    await screen.findByTestId("mobile-tab-board");
-    await user.click(screen.getByTestId("mobile-tab-board"));
+    await toggleProModeViaSettings(user);
+    await screen.findByTestId("nav-board");
+    await user.click(screen.getByTestId("nav-board"));
 
     // Board renders tasks
     expect(
@@ -1155,8 +2573,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
 
     render(<App />);
-    await screen.findByTestId("mobile-tab-chats");
-    await user.click(screen.getByTestId("mobile-tab-chats"));
+    await toggleProModeViaSettings(user);
+    await screen.findByTestId("nav-chats");
+    await user.click(screen.getByTestId("nav-chats"));
 
     // Collapsed tool block hides full output until clicked
     const toolBlock = await screen.findByTestId("tool-block-msg-tool-1");
@@ -1241,8 +2660,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
 
     render(<App />);
-    await screen.findByTestId("mobile-tab-nodes");
-    await user.click(screen.getByTestId("mobile-tab-nodes"));
+    await toggleProModeViaSettings(user);
+    await screen.findByTestId("nav-nodes");
+    await user.click(screen.getByTestId("nav-nodes"));
 
     // Create pairing token
     const tokenInput = await screen.findByLabelText("Runner 令牌名称");
@@ -1317,7 +2737,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     });
 
     installFetchMock(state);
+    const user = userEvent.setup();
     render(<App />);
+    await user.click(await screen.findByTestId("nav-triage"));
 
     const frame1 = (await screen.findByTitle(
       "沙箱预览: bbox-review.html",
@@ -1427,8 +2849,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await screen.findByTestId("mobile-tab-chats");
-    await user.click(screen.getByTestId("mobile-tab-chats"));
+    await toggleProModeViaSettings(user);
+    await screen.findByTestId("nav-chats");
+    await user.click(screen.getByTestId("nav-chats"));
 
     // Initial load uses direction=desc and renders newest message #60 immediately
     expect(await screen.findByText("历史消息文本 #60")).toBeInTheDocument();
@@ -1586,6 +3009,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
 
     render(<App />);
+    await user.click(await screen.findByTestId("nav-triage"));
 
     // ArtifactPreview falls back to raw URL when thumbnailReady is false
     const img = await screen.findByAltText("frost-tower-ui.png");
@@ -1642,7 +3066,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
     );
 
     // Skill requiredTools input in NodesAndGovernanceView
-    await user.click(screen.getByTestId("mobile-tab-nodes"));
+    await toggleProModeViaSettings(user);
+    await user.click(await screen.findByTestId("nav-nodes"));
     const skillTabButtons = await screen.findAllByRole("button", {
       name: "Skill 共享仓库",
     });
@@ -1675,13 +3100,3096 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     // Clicking a specific project in desktop sidebar while on governance/nodes tab navigates straight to Board
     await user.click(screen.getByTestId("sidebar-project-star-drifter"));
-    const boardSelect = (await screen.findByLabelText(
-      "看板当前项目",
-    )) as HTMLSelectElement;
-    expect(boardSelect.value).toBe("proj-bubble");
+    const boardSelect = await screen.findByLabelText("看板当前项目");
+    expect(boardSelect).toHaveAttribute("data-value", "proj-bubble");
     await user.click(screen.getByTestId("sidebar-project-frost-td"));
-    expect((screen.getByLabelText("看板当前项目") as HTMLSelectElement).value).toBe(
+    expect(screen.getByLabelText("看板当前项目")).toHaveAttribute(
+      "data-value",
       "proj-frosttd",
     );
+  });
+
+  it("9. displays default password warning banner, updates credentials via AccountSecurityModal, and hides admin UI for restricted users", async () => {
+    const state = createMockState(true);
+    state.user = {
+      ...state.user,
+      mustChangePassword: true,
+    };
+    installFetchMock(state);
+    const user = userEvent.setup();
+
+    const { unmount } = render(<App />);
+
+    // 默认密码红点提醒与头像菜单内提醒横幅应出现，点击打开修改弹窗并修改账密
+    await screen.findByTestId("avatar-security-dot");
+    await openAccountMenu(user);
+    await screen.findByTestId("default-password-banner");
+    await user.click(screen.getByTestId("banner-change-password-button"));
+    const acctModal = await screen.findByTestId("account-security-modal");
+
+    await user.type(within(acctModal).getByPlaceholderText("默认 gamestudio"), "gamestudio");
+    // 填写新密码与确认新密码（使用类型选择器更稳妥）
+    const inputs = acctModal.querySelectorAll('input[type="password"]');
+    await user.type(inputs[1]!, "new-pass-888");
+    await user.type(inputs[2]!, "new-pass-888");
+    await user.click(within(acctModal).getByRole("button", { name: "更新密码" }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("avatar-security-dot")).toBeNull();
+    });
+    await openAccountMenu(user);
+    expect(screen.queryByTestId("default-password-banner")).toBeNull();
+    unmount();
+
+    // 使用仅含 view 权限的受限账号重新挂载 -> 验证隐藏账号管理与新建项目按钮
+    const restrictedState = createMockState(true);
+    restrictedState.user = {
+      id: "user-guest",
+      username: "guest",
+      displayName: "访客",
+      role: "member",
+      isActive: true,
+      mustChangePassword: false,
+      allProjects: false,
+      permissions: ["view"],
+      projectAccess: [
+        {
+          id: "acc-1",
+          userId: "user-guest",
+          projectId: "proj-frosttd",
+          permissionsOverride: null,
+          createdAt: Date.now(),
+        },
+      ],
+      createdAt: Date.now(),
+    };
+    installFetchMock(restrictedState);
+    render(<App />);
+    await screen.findByText("我的游戏 (2)");
+    expect(screen.queryByTestId("sidebar-users-rbac")).toBeNull();
+    expect(screen.queryByTestId("sidebar-new-project-button")).toBeNull();
+    expect(screen.queryByTestId("topbar-new-project-button")).toBeNull();
+  });
+
+  it("10. runs quick-setup project wizard with path inspection and renders Markdown discussion promoting into a workflow run", async () => {
+    const state = createMockState(true);
+    const now = Date.now();
+    state.workflowTemplates = [
+      {
+        id: "wf-new-feature-e2e",
+        slug: "new-feature-e2e",
+        name: "新玩法 / 新功能端到端",
+        description: "方案 → 研发 → QA",
+        category: "workflow",
+        scope: "studio",
+        projectId: null,
+        isBuiltin: true,
+        stages: [
+          {
+            key: "design",
+            name: "1. 玩法设计",
+            descriptionTemplate: "",
+            taskType: "design",
+            capabilitySlugs: [],
+            capabilityIds: [],
+            dependsOn: [],
+            requireGate: true,
+            gateType: "design_approval",
+            workspaceMode: "inherit",
+          },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+    state.discussions = [
+      {
+        id: "disc-1",
+        projectId: "proj-frosttd",
+        title: "冰霜减速塔机制定稿讨论",
+        topicMd: "讨论叠加三层冰冻手感",
+        summaryMd: "## 最终方案\n- 3 层叠加触发 **冻结 1.5s**",
+        mode: "readonly_plan",
+        status: "open",
+        capabilityIds: ["skill-unity"],
+        preferredAgentId: null,
+        runnerId: "runner-mac",
+        externalSessionId: null,
+        activeRunId: null,
+        attachmentIds: [],
+        promotedTaskId: null,
+        promotedWorkflowRunId: null,
+        createdByUserId: "user-admin",
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+    state.discussionMessages = {
+      "disc-1": [
+        {
+          id: "dm-1",
+          discussionId: "disc-1",
+          senderKind: "agent",
+          senderUserId: null,
+          senderLabel: "能力协同 (claude)",
+          agentId: "claude",
+          capabilityIds: ["skill-unity"],
+          bodyMd: "| 等级 | 减速幅度 |\n| --- | --- |\n| Lv1 | 30% |\n| Lv3 | **冻结 1.5s** |",
+          attachmentIds: [],
+          toolEvents: [],
+          createdAt: now,
+        },
+      ],
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 1. 打开侧栏新建项目向导，切到导入已有文件夹并发现本地 skill
+    await user.click(await screen.findByTestId("sidebar-new-project-button"));
+    const projModal = await screen.findByTestId("create-project-modal");
+    await user.click(within(projModal).getByTestId("create-project-tab-import"));
+    await user.type(
+      within(projModal).getByPlaceholderText("例如：FrostTD / 肉鸽卡牌"),
+      "NewCardGame",
+    );
+    await user.type(
+      within(projModal).getByPlaceholderText("例如：/Volumes/FData/MyUnityGame"),
+      "/Volumes/FData/NewCardGame",
+    );
+    await user.click(
+      within(projModal).getByRole("button", { name: "检测路径与能力包" }),
+    );
+    expect(
+      await within(projModal).findByText(/发现 1 个本地技能/),
+    ).toBeInTheDocument();
+    await user.click(
+      within(projModal).getByRole("button", { name: "创建并进入项目" }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByTestId("create-project-modal")).toBeNull();
+    });
+
+    // 2. 开启专业模式，切回 FrostTD 并打开方案讨论室查看 Markdown 表格渲染并一键启动工作流
+    await toggleProModeViaSettings(user);
+    await user.click(screen.getByTestId("sidebar-project-frost-td"));
+    await user.click(screen.getByTestId("nav-discussions"));
+    expect(await screen.findByText("减速幅度")).toBeInTheDocument();
+    expect(screen.getByText("冻结 1.5s")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("promote-workflow-button"));
+    const wfModal = await screen.findByTestId("launch-workflow-modal");
+    await user.click(
+      within(wfModal).getByRole("button", { name: "立即启动流水线" }),
+    );
+
+    await waitFor(() => {
+      const wfCall = state.calls.find(
+        (c) => c.method === "POST" && c.path === "/api/workflows/runs",
+      );
+      expect(wfCall?.body).toMatchObject({
+        sourceDiscussionId: "disc-1",
+        title: "冰霜减速塔机制定稿讨论",
+      });
+    });
+  });
+
+  it("11. walks a zero-experience creator from Lobby idea -> 5-stage Creator Studio -> mid-flight revision -> live playable sandbox preview and theme toggle", async () => {
+    const state = createMockState(true);
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 默认深炭石墨主题，并在设置中心支持一键切换深浅主题与专业工程视图
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    const settingsView = await openSettings(user, "general");
+    await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+    expect(document.documentElement.dataset.theme).toBe("light");
+    await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+
+    // 1. 切到专业模式的游戏大厅并使用自然语言描述想做的游戏
+    await user.click(within(settingsView).getByTestId("pro-mode-toggle"));
+    await user.click(await screen.findByTestId("nav-dashboard"));
+    await user.type(
+      screen.getByTestId("lobby-idea-input"),
+      "我想做一个冰霜减速与火焰爆炸搭配的轻松塔防游戏",
+    );
+    await user.click(screen.getByTestId("lobby-create-game-button"));
+
+    // 2. 自动进入五阶段创作工作台：查看总方案 -> 确认后细化专项方案
+    expect(
+      await screen.findByTestId("game-creator-studio"),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(/① 游戏调研与总概念方案/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId("confirm-concept-button"));
+
+    // 3. 审阅技术/美术/玩法/QA 四份专项方案并确认生成任务表
+    expect(
+      await screen.findByText(/② 专项设计方案细化/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId("spec-subtab-art"));
+    expect(await screen.findByText(/冰蓝减速高光特效/)).toBeInTheDocument();
+    await user.click(screen.getByTestId("confirm-specs-button"));
+
+    // 4. 查看任务表并点击正式交由 Agent 自动执行
+    expect(await screen.findByTestId("blueprint-task-table")).toBeInTheDocument();
+    expect(
+      screen.getByText("编写冰霜与火焰防御塔核心机制"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId("launch-blueprint-button"));
+
+    // 5. 进入自动执行阶段，中途随时修改方案并补充具体实现
+    expect(
+      await screen.findByText(/④ AI 正在按任务表自动制作/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId("open-midflight-revise-button"));
+    const revModal = await screen.findByTestId("midflight-revise-modal");
+    await user.type(
+      within(revModal).getByPlaceholderText(/希望冰霜塔满 3 层时/),
+      "第 3 层冰冻时增加冰晶爆炸提示效果",
+    );
+    await user.click(
+      within(revModal).getByRole("button", { name: "应用修改并同步执行" }),
+    );
+    await waitFor(() => {
+      const revCall = state.calls.find(
+        (c) => c.method === "POST" && c.path.endsWith("/blueprint/revise"),
+      );
+      expect(revCall?.body).toMatchObject({
+        note: "第 3 层冰冻时增加冰晶爆炸提示效果",
+      });
+    });
+
+    // 6. 切到第 5 步「效果与试玩」查看安全隔离的可玩原型预览
+    await user.click(screen.getByTestId("stage-step-preview"));
+    const previewFrame = await screen.findByTestId("live-game-preview-iframe");
+    expect(previewFrame).toHaveAttribute("sandbox", "allow-scripts");
+  });
+
+  it("12. renders Route B One-Project Single-Chat Pure-Dispatcher UX, resolves decisions, inspects Workers/Skills/Preview in right drawer, and updates ACP settings", async () => {
+    const now = Date.now();
+    const state = createMockState(true);
+    state.projects = [
+      {
+        ...state.projects[0]!,
+        engineType: "web",
+      },
+      state.projects[1]!,
+    ];
+    state.dispatchOverview = {
+      projects: [
+        {
+          projectId: "proj-frosttd",
+          projectName: "FrostTD",
+          slug: "frost-td",
+          engineType: "web",
+          status: "needs_you",
+          activeWorkersCount: 1,
+          pendingDecisionCount: 1,
+          activeGoal: "像素风背包塔防",
+          latestDigest: "等待美术风格拍板",
+          repoPath: "/Volumes/FData/FrostTD",
+          orcaEnvironment: "local",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          updatedAt: now,
+        },
+      ],
+      pendingDecisions: [
+        {
+          messageId: "msg-dec-1",
+          projectId: "proj-frosttd",
+          projectName: "FrostTD",
+          title: "核心战斗节奏拍板",
+          question: "背包整理阶段采用哪种操作？",
+          options: [
+            { id: "turn", label: "回合制自由拖放" },
+            { id: "realtime", label: "即时制限时掉落" },
+          ],
+          createdAt: now,
+        },
+      ],
+    };
+    state.dispatchByProject = {
+      "proj-frosttd": {
+        thread: {
+          projectId: "proj-frosttd",
+          orcaEnvironment: "local",
+          orcaRepoId: "repo-1",
+          orcaRepoPath: "/Volumes/FData/FrostTD",
+          orcaRunId: "run-1",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          status: "needs_you",
+          activeGoal: "像素风背包塔防",
+          latestDigest: "",
+          lastError: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        screenshots: [
+          {
+            name: "01-initial-board.png",
+            url: "/sandbox/projects/proj-frosttd/preview/docs/screenshots/01-initial-board.png",
+          },
+        ],
+        messages: [
+          {
+            id: "msg-cap-1",
+            projectId: "proj-frosttd",
+            role: "dispatcher",
+            kind: "progress_capsule",
+            contentMd: "后台协同进度：1/1 完成",
+            payload: {
+              jobs: [
+                {
+                  id: "job-1",
+                  taskTitle: "实现背包合成机制",
+                  roleLabel: "技术",
+                  status: "done",
+                  attemptNo: 2,
+                },
+              ],
+            },
+            status: "sent",
+            decisionChoice: null,
+            createdAt: now,
+            resolvedAt: null,
+          },
+          {
+            id: "msg-dec-1",
+            projectId: "proj-frosttd",
+            role: "dispatcher",
+            kind: "decision_card",
+            contentMd: "请拍板背包交互节奏",
+            payload: {
+              title: "核心战斗节奏拍板",
+              question: "背包整理阶段采用哪种操作？",
+              options: [
+                { id: "turn", label: "回合制自由拖放" },
+                { id: "realtime", label: "即时制限时掉落" },
+              ],
+            },
+            status: "pending_decision",
+            decisionChoice: null,
+            createdAt: now + 10,
+            resolvedAt: null,
+          },
+        ],
+        jobs: [
+          {
+            id: "job-1",
+            projectId: "proj-frosttd",
+            dispatchMessageId: "msg-cap-1",
+            orcaEnvironment: "local",
+            orcaRunId: "run-1",
+            orcaDispatchId: "disp-1",
+            taskTitle: "实现背包合成机制",
+            roleLabel: "技术",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "current",
+            skillIds: ["skill-unity"],
+            specMd: "# spec",
+            dependsOnJobIds: [],
+            attemptNo: 2,
+            maxAutoHealRounds: 2,
+            status: "done",
+            lastError: null,
+            resultSummary: "合成系统已自愈通过编译",
+            previewUrl: "/sandbox/projects/proj-frosttd/preview",
+            startedAt: now + 10_000,
+            createdAt: now,
+            updatedAt: now,
+            finishedAt: now + 52_000,
+          },
+        ],
+        skills: state.skills,
+      },
+    };
+    state.workerLogsByJob = {
+      "job-1": [{ role: "worker", body: "✓ 编译与自愈测试全部通过" }],
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 1. 默认直接进入单项目总控对话窗，且右侧抽屉默认闭合（空闲态不堆砌底层总控标识）
+    expect(
+      await screen.findByTestId("project-dispatcher-chat-view"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    expect(await screen.findByText("ACP 已就绪")).toBeInTheDocument();
+
+    // 2. 在对话内一键拍板决策卡片
+    const decCard = await screen.findByTestId("decision-card-msg-dec-1");
+    await user.click(
+      within(decCard).getByRole("button", { name: "回合制自由拖放" }),
+    );
+    await waitFor(() => {
+      const resolveCall = state.calls.find(
+        (c) =>
+          c.method === "POST" &&
+          c.path.includes("/dispatch/decisions/msg-dec-1/resolve"),
+      );
+      expect(resolveCall?.body).toMatchObject({ choice: "回合制自由拖放" });
+    });
+
+    // 3. 在主对话直接发自然语言指令给 opencode2 总控
+    await user.type(
+      screen.getByTestId("dispatch-chat-input"),
+      "把合成果实改成双倍伤害",
+    );
+    await user.click(screen.getByTestId("dispatch-chat-send"));
+    expect(
+      await screen.findByText("收到！总控已组合能力包并调起后台 Worker。"),
+    ).toBeInTheDocument();
+
+    // 4. 按需点击打开右滑执行检查栏检查 Worker 日志，并从左侧项目树进入「能力」与「预览」（严格沙箱预览 + QA 截图）
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    const workerCard = await within(drawer).findByTestId("drawer-worker-card-job-1");
+    await user.click(within(workerCard).getByTestId("drawer-worker-detail-toggle-job-1"));
+    expect(
+      await within(workerCard).findByText(/✓ 编译与自愈测试全部通过/),
+    ).toBeInTheDocument();
+    expect(within(workerCard).getByTestId("worker-chat-stream")).toBeInTheDocument();
+    expect(within(workerCard).queryByTestId("drawer-raw-logs-toggle")).toBeNull();
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+
+    await user.click(screen.getByTestId("project-view-tab-skills"));
+    const projectCapView = await screen.findByTestId("project-capabilities-view");
+    expect(
+      within(projectCapView).getByTestId("jump-to-global-capabilities-btn"),
+    ).toBeInTheDocument();
+    await user.click(within(projectCapView).getByTestId("jump-to-global-capabilities-btn"));
+    const globalCapView = await screen.findByTestId("project-capabilities-view");
+    expect(
+      await within(globalCapView).findByTestId(
+        `capability-card-${state.skills[0]!.slug}`,
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("project-view-tab-preview"));
+    const previewView = await screen.findByTestId("project-preview-view");
+    const previewIframe = await within(previewView).findByTestId("project-preview-iframe");
+    expect(previewIframe).toHaveAttribute("sandbox", "allow-scripts");
+    const shotsCard = await within(previewView).findByTestId("preview-qa-screenshots");
+    expect(within(shotsCard).getByText("01-initial-board.png")).toBeInTheDocument();
+    await user.click(screen.getByTestId("project-view-tab-chat"));
+
+    // 4b. 默认 Route B 模式下从左侧栏点击「新建游戏」走 /api/dispatch/projects，且顶栏不再堆放重复新建按钮
+    expect(screen.queryByTestId("topbar-new-project-button")).toBeNull();
+    await user.click(screen.getByTestId("sidebar-new-project-button"));
+    const craftModal = await screen.findByTestId("create-project-modal");
+    await user.type(
+      within(craftModal).getByPlaceholderText(/用大白话描述玩法/),
+      "做一个 8x8 宝石三消",
+    );
+    await user.click(
+      within(craftModal).getByRole("button", { name: "创建游戏并进入总控对话" }),
+    );
+    await waitFor(() => {
+      const craftCall = state.calls.find(
+        (c) => c.method === "POST" && c.path === "/api/dispatch/projects",
+      );
+      expect(craftCall).toBeDefined();
+      expect(
+        state.calls.some(
+          (c) => c.method === "POST" && c.path === "/api/projects/create-from-idea",
+        ),
+      ).toBe(false);
+    });
+    expect(screen.getByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
+
+    // 5. 切到「⚡ 待我拍板」与分类「设置」中心并保存配置
+    await user.click(screen.getByTestId("nav-triage"));
+    expect(await screen.findByTestId("quick-triage-view")).toBeInTheDocument();
+
+    const settingsView = await openSettings(user, "dispatch");
+    expect(
+      within(settingsView).getByTestId("settings-dispatcher-agent"),
+    ).toHaveAttribute("data-value", "opencode2");
+    await selectStudioOption(
+      user,
+      within(settingsView).getByTestId("settings-trust-level"),
+      "full_auto",
+    );
+    await user.click(
+      within(settingsView).getByTestId("save-studio-settings-button"),
+    );
+    await waitFor(() => {
+      const patchCall = state.calls.find(
+        (c) => c.method === "PATCH" && c.path === "/api/studio/settings",
+      );
+      expect(patchCall?.body).toMatchObject({ trustLevel: "full_auto" });
+    });
+
+    await user.click(within(settingsView).getByTestId("settings-nav-network"));
+    const connectCard = await within(settingsView).findByTestId(
+      "app-connect-info-card",
+    );
+    expect(
+      await within(connectCard).findByText("http://192.168.1.88:3900"),
+    ).toBeInTheDocument();
+  });
+
+  it("13. LoginView exposes configurable remote server URL for desktop and mobile apps", async () => {
+    const state = createMockState(false);
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByTestId("toggle-server-url-button"));
+    const urlInput = screen.getByTestId("server-url-input");
+    await user.type(urlInput, "http://192.168.1.88:3900");
+    expect(urlInput).toHaveValue("http://192.168.1.88:3900");
+  });
+
+  it("14. renders Tauri drag regions, supports 6 palette presets with persistence and default reset, and syncs set_window_appearance", async () => {
+    const invokeMock = vi.fn(async (cmd: string) => {
+      if (cmd === "get_desktop_runtime_info") {
+        return { serverUrl: "http://127.0.0.1:3900", managedServer: false };
+      }
+      return null;
+    });
+    const win = window as unknown as Record<string, unknown>;
+    win.__TAURI_INTERNALS__ = { invoke: invokeMock };
+
+    try {
+      const state = createMockState(true);
+      installFetchMock(state);
+      const user = userEvent.setup();
+      const { container } = render(<App />);
+
+      const dragRegions = await waitFor(() => {
+        const els = container.querySelectorAll("[data-tauri-drag-region]");
+        expect(els.length).toBeGreaterThanOrEqual(2);
+        return els;
+      });
+      expect(dragRegions[0]).toBeTruthy();
+      expect(document.documentElement.dataset.desktop).toBe("true");
+      expect(document.documentElement.dataset.palette).toBe("neutral");
+      expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
+        theme: "dark",
+        bgHex: "#181818",
+      });
+
+      const settingsView = await openSettings(user, "general");
+      await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+      expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
+        theme: "light",
+        bgHex: "#fafafa",
+      });
+      await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+      expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
+        theme: "dark",
+        bgHex: "#181818",
+      });
+
+      // Settings preset gallery: switch to 暖岩灰 (warm), 苔原绿灰 (sage), then reset to default (neutral)
+      const appearanceCard = await within(settingsView).findByTestId(
+        "settings-appearance-card",
+      );
+      expect(within(appearanceCard).getByTestId("settings-palette-card-neutral")).toBeInTheDocument();
+      expect(within(appearanceCard).getByTestId("settings-palette-card-obsidian")).toBeInTheDocument();
+      expect(within(appearanceCard).getByTestId("settings-palette-card-slate")).toBeInTheDocument();
+      expect(within(appearanceCard).getByTestId("settings-palette-card-amber")).toBeInTheDocument();
+      await user.click(within(appearanceCard).getByTestId("settings-palette-card-warm"));
+      expect(document.documentElement.dataset.palette).toBe("warm");
+      expect(window.localStorage.getItem("gamestudio_palette")).toBe("warm");
+      expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
+        theme: "dark",
+        bgHex: "#161412",
+      });
+
+      await user.click(within(appearanceCard).getByTestId("settings-palette-card-sage"));
+      expect(document.documentElement.dataset.palette).toBe("sage");
+      expect(window.localStorage.getItem("gamestudio_palette")).toBe("sage");
+
+      await user.click(within(appearanceCard).getByTestId("settings-palette-reset-button"));
+      expect(document.documentElement.dataset.palette).toBe("neutral");
+      expect(window.localStorage.getItem("gamestudio_palette")).toBe("neutral");
+    } finally {
+      delete win.__TAURI_INTERNALS__;
+      delete document.documentElement.dataset.desktop;
+      delete document.documentElement.dataset.palette;
+    }
+  });
+
+  it("15. displays project live progress strip and 4-column auto-refreshing Task Kanban board with drill-down into Worker drawer", async () => {
+    const state = createMockState(true);
+    const now = Date.now();
+    state.dispatchOverview = {
+      projects: [
+        {
+          projectId: "proj-frosttd",
+          projectName: "FrostTD",
+          slug: "frost-td",
+          engineType: "unity",
+          status: "working",
+          activeWorkersCount: 2,
+          totalJobsCount: 4,
+          doneJobsCount: 1,
+          pendingDecisionCount: 0,
+          activeGoal: "塔防核心闭环",
+          latestDigest: "执行中",
+          repoPath: "/Volumes/FData/FrostTD",
+          orcaEnvironment: "local",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          updatedAt: now,
+        },
+        {
+          projectId: "proj-bubble",
+          projectName: "3DBubble",
+          slug: "star-drifter",
+          engineType: "unity",
+          status: "new_outcome",
+          activeWorkersCount: 0,
+          totalJobsCount: 1,
+          doneJobsCount: 1,
+          pendingDecisionCount: 0,
+          activeGoal: "泡泡消除验收",
+          latestDigest: "全部完成",
+          repoPath: "/Volumes/FData/StarDrifter",
+          orcaEnvironment: "local",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          updatedAt: now,
+        },
+      ],
+      pendingDecisions: [],
+    };
+    state.dispatchByProject = {
+      "proj-frosttd": {
+        thread: {
+          projectId: "proj-frosttd",
+          orcaEnvironment: "local",
+          orcaRepoId: "repo-1",
+          orcaRepoPath: "/Volumes/FData/FrostTD",
+          orcaRunId: "run-1",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: null,
+          status: "working",
+          activeGoal: "塔防核心闭环",
+          latestDigest: "正在推进",
+          lastError: null,
+          createdAt: now - 120_000,
+          updatedAt: now,
+        },
+        messages: [],
+        skills: state.skills,
+        jobs: [
+          {
+            id: "job-done",
+            projectId: "proj-frosttd",
+            dispatchMessageId: null,
+            orcaEnvironment: "local",
+            orcaRunId: "run-1",
+            orcaDispatchId: "disp-done",
+            taskTitle: "关卡策划案定稿",
+            roleLabel: "策划",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "current",
+            skillIds: [],
+            specMd: "# 策划",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "done",
+            lastError: null,
+            resultSummary: "关卡配置表已输出",
+            previewUrl: null,
+            startedAt: now - 100_000,
+            createdAt: now - 110_000,
+            updatedAt: now - 60_000,
+            finishedAt: now - 60_000,
+          },
+          {
+            id: "job-run",
+            projectId: "proj-frosttd",
+            dispatchMessageId: null,
+            orcaEnvironment: "local",
+            orcaRunId: "run-1",
+            orcaDispatchId: "disp-run",
+            taskTitle: "核心战斗开发",
+            roleLabel: "技术",
+            agentId: "claude",
+            modelId: null,
+            worktreeMode: "current",
+            skillIds: [],
+            specMd: "# 技术派单\n依据 `docs/design/plan-td.md` 完成开发。",
+            dependsOnJobIds: ["job-done"],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "running",
+            lastError: null,
+            resultSummary:
+              "已依据策划案实现核心波次调度，技术方案已写入 docs/tech/combat-spec.md。",
+            previewUrl: null,
+            startedAt: now - 25_000,
+            createdAt: now - 30_000,
+            updatedAt: now,
+            finishedAt: null,
+            deliverables: [
+              {
+                path: "docs/tech/combat-spec.md",
+                name: "combat-spec.md",
+                title: "核心战斗技术方案",
+                category: "tech",
+                kind: "markdown",
+              },
+            ],
+            referencedDocs: [
+              {
+                path: "docs/design/plan-td.md",
+                name: "plan-td.md",
+                title: "塔防数值策划案",
+                category: "design",
+                kind: "markdown",
+              },
+            ],
+          },
+          {
+            id: "job-queue",
+            projectId: "proj-frosttd",
+            dispatchMessageId: null,
+            orcaEnvironment: "local",
+            orcaRunId: "run-1",
+            orcaDispatchId: null,
+            taskTitle: "自动化回归验收",
+            roleLabel: "QA",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "current",
+            skillIds: [],
+            specMd: "# QA",
+            dependsOnJobIds: ["job-run"],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "queued",
+            lastError: null,
+            resultSummary: null,
+            previewUrl: null,
+            startedAt: null,
+            createdAt: now - 30_000,
+            updatedAt: now,
+            finishedAt: null,
+          },
+          {
+            id: "job-attn",
+            projectId: "proj-frosttd",
+            dispatchMessageId: null,
+            orcaEnvironment: "local",
+            orcaRunId: "run-1",
+            orcaDispatchId: "disp-attn",
+            taskTitle: "美术资源打包确认",
+            roleLabel: "美术",
+            agentId: "codex",
+            modelId: null,
+            worktreeMode: "current",
+            skillIds: [],
+            specMd: "# 美术",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "needs_input",
+            lastError: null,
+            resultSummary: null,
+            previewUrl: null,
+            startedAt: now - 15_000,
+            createdAt: now - 20_000,
+            updatedAt: now,
+            finishedAt: null,
+          },
+        ],
+      },
+      "proj-bubble": {
+        thread: {
+          projectId: "proj-bubble",
+          orcaEnvironment: "local",
+          orcaRepoId: "repo-2",
+          orcaRepoPath: "/Volumes/FData/StarDrifter",
+          orcaRunId: "run-2",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: null,
+          status: "new_outcome",
+          activeGoal: "泡泡消除验收",
+          latestDigest: "已完成",
+          lastError: null,
+          createdAt: now - 90_000,
+          updatedAt: now,
+        },
+        messages: [],
+        skills: state.skills,
+        jobs: [
+          {
+            id: "job-bubble-done",
+            projectId: "proj-bubble",
+            dispatchMessageId: null,
+            orcaEnvironment: "local",
+            orcaRunId: "run-2",
+            orcaDispatchId: "disp-b1",
+            taskTitle: "3D 物理发射器修复",
+            roleLabel: "技术",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "current",
+            skillIds: [],
+            specMd: "# fix",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "done",
+            lastError: null,
+            resultSummary: "物理发射器修复通过",
+            previewUrl: null,
+            startedAt: now - 50_000,
+            createdAt: now - 55_000,
+            updatedAt: now - 10_000,
+            finishedAt: now - 10_000,
+          },
+        ],
+      },
+    };
+    state.workerLogsByJob = {
+      "job-run": [{ role: "assistant", body: "正在实现战斗状态机与波次生成" }],
+    };
+    state.knowledgeByProject = {
+      "proj-frosttd": {
+        workspaceRoot: "/Volumes/FData/FrostTD",
+        counts: { all: 3, design: 1, tech: 1, art: 1, qa: 0, general: 0 },
+        items: [
+          {
+            path: "docs/design/plan-td.md",
+            name: "plan-td.md",
+            title: "塔防数值策划案",
+            category: "design",
+            kind: "markdown",
+            sizeBytes: 1024,
+            updatedAt: now - 80_000,
+            excerpt: "塔防波形与冰冻塔减速曲线规范",
+            producedByJobId: "job-done",
+            producedByRole: "策划",
+            producedByTitle: "关卡策划案定稿",
+          },
+          {
+            path: "docs/tech/combat-spec.md",
+            name: "combat-spec.md",
+            title: "核心战斗技术方案",
+            category: "tech",
+            kind: "markdown",
+            sizeBytes: 2048,
+            updatedAt: now - 20_000,
+            excerpt: "波次管理与帧同步状态机架构说明",
+            producedByJobId: "job-run",
+            producedByRole: "技术",
+            producedByTitle: "核心战斗开发",
+          },
+          {
+            path: "docs/art/hero-process.md",
+            name: "hero-process.md",
+            title: "冰霜塔美术制作过程",
+            category: "art",
+            kind: "markdown",
+            sizeBytes: 900,
+            updatedAt: now - 15_000,
+            excerpt: "概念草图、SVG 矢量化与绿幕抠图流程说明",
+            producedByJobId: "job-attn",
+            producedByRole: "美术",
+            producedByTitle: "美术资源打包确认",
+          },
+        ],
+      },
+    };
+    state.knowledgeContents = {
+      "proj-frosttd:docs/design/plan-td.md":
+        "# 塔防数值策划案\n\n第 1 波起冰冻塔提供 30% 减速。",
+      "proj-frosttd:docs/tech/combat-spec.md":
+        "# 核心战斗技术方案\n\n采用独立 Tick 状态机与对象池管理子弹。",
+      "proj-frosttd:docs/art/hero-process.md":
+        "# 冰霜塔美术制作过程\n\n采用 3 层青蓝晶簇 SVG + 高光滤镜分层渲染。",
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByTestId("sidebar-project-frost-td"));
+
+    // 1. 会话上方保持纯净（无 progress-strip 堆叠），点击顶栏进度徽章可推开并排右侧栏查看进度 (4 Worker + 3 DAG = 2/7 = 29%)
+    expect(screen.queryByTestId("project-progress-strip")).toBeNull();
+    const progressPill = await screen.findByTestId("topbar-progress-pill");
+    await user.click(progressPill);
+    const rightPanel = await screen.findByTestId("execution-inspector-drawer");
+    const strip = await within(rightPanel).findByTestId("project-progress-strip");
+    expect(within(strip).getByText("项目进度 29% (2/7)")).toBeInTheDocument();
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+
+    // 2. Switch to Project Task Kanban Board
+    await user.click(screen.getByTestId("project-view-tab-board"));
+    const kanban = await screen.findByTestId("project-task-kanban-board");
+    const summary = within(kanban).getByTestId("project-kanban-summary");
+    expect(within(summary).getByText("29%")).toBeInTheDocument();
+    expect(within(summary).getByText("已完成 2 / 7")).toBeInTheDocument();
+
+    const colQueued = within(kanban).getByTestId("kanban-column-queued");
+    const colRunning = within(kanban).getByTestId("kanban-column-running");
+    const colAttention = within(kanban).getByTestId("kanban-column-attention");
+    const colDone = within(kanban).getByTestId("kanban-column-done");
+
+    expect(
+      within(colQueued).getByTestId("kanban-job-card-job-queue"),
+    ).toBeInTheDocument();
+    expect(
+      within(colRunning).getByTestId("kanban-job-card-job-run"),
+    ).toBeInTheDocument();
+    expect(
+      within(colRunning).getByTestId("kanban-dag-card-t-client"),
+    ).toBeInTheDocument();
+    expect(
+      within(colAttention).getByTestId("kanban-job-card-job-attn"),
+    ).toBeInTheDocument();
+    expect(
+      within(colAttention).getByTestId("kanban-dag-card-t-ui"),
+    ).toBeInTheDocument();
+    expect(
+      within(colDone).getByTestId("kanban-job-card-job-done"),
+    ).toBeInTheDocument();
+    expect(
+      within(colDone).getByTestId("kanban-dag-card-t-design"),
+    ).toBeInTheDocument();
+
+    // 3. Trigger manual refresh (noisy polling switch & clock removed per P2-2)
+    expect(within(summary).queryByTestId("kanban-auto-refresh-toggle")).toBeNull();
+    const callsBeforeRefresh = state.calls.filter(
+      (c) => c.method === "GET" && c.path === "/api/projects/proj-frosttd/dispatch",
+    ).length;
+    await user.click(within(summary).getByTestId("kanban-refresh-button"));
+    await waitFor(() => {
+      const callsAfterRefresh = state.calls.filter(
+        (c) =>
+          c.method === "GET" &&
+          c.path === "/api/projects/proj-frosttd/dispatch",
+      ).length;
+      expect(callsAfterRefresh).toBeGreaterThan(callsBeforeRefresh);
+    });
+
+    // 4. Click running job card to open Single-Task Focused Report drawer, then switch to Worker logs tab
+    await user.click(within(kanban).getByTestId("kanban-job-card-job-run"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    expect(drawer).toHaveAttribute("data-inspector-scope", "task");
+    expect(within(drawer).getByTestId("drawer-focused-task-header")).toHaveTextContent(
+      "核心战斗开发",
+    );
+    const reportView = await within(drawer).findByTestId("drawer-task-report-view");
+    expect(
+      await within(reportView).findByText(
+        /采用独立 Tick 状态机与对象池管理子弹/,
+      ),
+    ).toBeInTheDocument();
+    expect(within(reportView).getByText("docs/design/plan-td.md")).toBeInTheDocument();
+
+    await user.click(within(drawer).getByTestId("drawer-tab-workers"));
+    expect(await within(drawer).findByText("Worker 实时输出")).toBeInTheDocument();
+    expect(
+      await within(drawer).findByText(/正在实现战斗状态机与波次生成/),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+
+    // 4b. Open Project Knowledge Base tab, filter Art category, and create a new doc
+    await user.click(screen.getByTestId("project-view-tab-kb"));
+    const kbView = await screen.findByTestId("project-knowledge-base-view");
+    await user.click(within(kbView).getByTestId("kb-filter-art"));
+    expect(
+      await within(kbView).findByText(
+        /采用 3 层青蓝晶簇 SVG \+ 高光滤镜分层渲染/,
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(within(kbView).getByTestId("kb-new-doc-button"));
+    const kbForm = await within(kbView).findByTestId("kb-create-form");
+    await user.type(within(kbForm).getByTestId("kb-create-filename"), "qa-notes.md");
+    await user.type(
+      within(kbForm).getByTestId("kb-create-content"),
+      "# 回归核验纪要\n\n已确认通过",
+    );
+    await user.click(within(kbForm).getByTestId("kb-create-submit"));
+    await waitFor(() => {
+      const saveCall = state.calls.find(
+        (c) =>
+          c.method === "POST" && c.path === "/api/projects/proj-frosttd/knowledge/file",
+      );
+      expect(saveCall).toBeDefined();
+    });
+
+    // Switch back to Board tab so step 5 verifies switching projects on Board mode
+    await user.click(screen.getByTestId("project-view-tab-board"));
+
+    // 5. Switch to another project while on Board mode -> keeps showing Board for new project
+    await user.click(screen.getByTestId("sidebar-project-star-drifter"));
+    const bubbleKanban = await screen.findByTestId("project-task-kanban-board");
+    expect(
+      await within(bubbleKanban).findByTestId(
+        "kanban-job-card-job-bubble-done",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(within(bubbleKanban).getByTestId("project-kanban-summary")).getByText(
+        "100%",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("16. supports interrupted turn recovery, failed job retry + blocked downstream, gate report card, canonical ledger filtering, evolution approval, and efficiency settings", async () => {
+    const state = createMockState(true);
+    const now = Date.now();
+    const pendingEvo: EvolutionProposal = {
+      id: "evo-prop-1",
+      projectId: "proj-frosttd",
+      projectName: "FrostTD",
+      sourceJobId: "job-fail-1",
+      triggerKind: "qa_fix_cycle",
+      proposalKind: "tool_script",
+      slug: "frosttd-gate-check",
+      title: "固化 0-Token 校验脚本",
+      rationaleMd: "提炼自 QA 验收规律，后续零成本秒检",
+      evidence: {},
+      payload: {},
+      verificationStatus: "passed",
+      verificationLog: "node --check 语法干跑验证通过",
+      status: "draft",
+      targetRef: null,
+      createdAt: now,
+      resolvedAt: null,
+    };
+    state.evolutionProposals = [pendingEvo];
+    state.dispatchOverview = {
+      projects: [
+        {
+          projectId: "proj-frosttd",
+          projectName: "FrostTD",
+          slug: "frost-td",
+          engineType: "unity",
+          status: "needs_you",
+          activeWorkersCount: 1,
+          totalJobsCount: 2,
+          doneJobsCount: 0,
+          pendingDecisionCount: 0,
+          activeGoal: "优化塔防性能",
+          latestDigest: "存在失败与待拍板进化提案",
+          repoPath: "/Volumes/FData/FrostTD",
+          orcaEnvironment: "local",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          updatedAt: now,
+        },
+      ],
+      pendingDecisions: [],
+      pendingEvolutionCount: 1,
+      pendingEvolutions: [pendingEvo],
+    };
+    state.dispatchByProject = {
+      "proj-frosttd": {
+        thread: {
+          projectId: "proj-frosttd",
+          orcaEnvironment: "local",
+          orcaRepoId: "repo-1",
+          orcaRepoPath: "/Volumes/FData/FrostTD",
+          orcaRunId: "run-1",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          status: "idle",
+          activeGoal: "优化塔防性能",
+          latestDigest: "待恢复",
+          lastError: null,
+          interruptedTurn: {
+            userInput: "继续完成技能升级重构",
+            startedAt: now - 10_000,
+          },
+          compactionCount: 1,
+          createdAt: now - 50_000,
+          updatedAt: now,
+        },
+        messages: [
+          {
+            id: "msg-u1",
+            projectId: "proj-frosttd",
+            role: "user",
+            kind: "text",
+            contentMd: "继续完成技能升级重构",
+            payload: {},
+            status: "sent",
+            decisionChoice: null,
+            createdAt: now - 5_000,
+            resolvedAt: null,
+          },
+        ],
+        jobs: [
+          {
+            id: "job-fail-1",
+            projectId: "proj-frosttd",
+            dispatchMessageId: "cap-1",
+            orcaEnvironment: "local",
+            orcaRunId: "run-1",
+            orcaDispatchId: "disp-fail",
+            taskTitle: "战斗数值解析重构",
+            roleLabel: "技术",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "current",
+            skillIds: [],
+            specMd: "spec",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "failed",
+            lastError: "JSON syntax error",
+            resultSummary: null,
+            previewUrl: null,
+            modelTier: "t2",
+            gateStatus: "failed",
+            gateReport: {
+              status: "failed",
+              ranAt: now,
+              checks: [
+                {
+                  name: "json:docs/config.json",
+                  ok: false,
+                  severity: "hard",
+                  detail: "JSON 解析失败",
+                },
+              ],
+            },
+            checkpointPath: ".gamestudio/checkpoints/job-fail-1.md",
+            costUsd: 0.0024,
+            createdAt: now - 40_000,
+            updatedAt: now - 10_000,
+            finishedAt: now - 10_000,
+          },
+          {
+            id: "job-blocked-2",
+            projectId: "proj-frosttd",
+            dispatchMessageId: "cap-1",
+            orcaEnvironment: "local",
+            orcaRunId: "run-1",
+            orcaDispatchId: null,
+            taskTitle: "下游 QA 验收",
+            roleLabel: "QA",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "current",
+            skillIds: [],
+            specMd: "spec",
+            dependsOnJobIds: ["job-fail-1"],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "queued",
+            blockedReason: "前置任务未通过，等待恢复后自动续跑",
+            lastError: null,
+            resultSummary: null,
+            previewUrl: null,
+            createdAt: now - 40_000,
+            updatedAt: now - 10_000,
+            finishedAt: null,
+          },
+        ],
+        skills: state.skills,
+        knowledgeCount: 4,
+        metrics: {
+          projectId: "proj-frosttd",
+          totalJobs: 2,
+          doneJobs: 0,
+          failedJobs: 1,
+          activeJobs: 1,
+          tierBreakdown: { t1: 0, t2: 2, t3: 0 },
+          gatePassedCount: 0,
+          gateFailedCount: 1,
+          totalDurationMs: 30_000,
+          avgDurationMs: 30_000,
+          totalInputTokens: 1200,
+          totalCachedTokens: 540,
+          totalOutputTokens: 320,
+          totalCostUsd: 0.0024,
+          todayStudioCostUsd: 0.0024,
+          dailyBudgetUsd: 5,
+          compactionCount: 1,
+          estimatedTokensSaved: 850,
+          skillsSummary: { activeCount: 1, staleCount: 0, lowSuccessCount: 0 },
+        },
+      },
+    };
+    state.knowledgeByProject = {
+      "proj-frosttd": {
+        workspaceRoot: "/Volumes/FData/FrostTD",
+        counts: { all: 4, design: 2, tech: 1, art: 0, qa: 0, general: 1 },
+        items: [
+          {
+            path: "docs/_ledger/CONSTRAINTS.md",
+            name: "CONSTRAINTS.md",
+            title: "硬约束账本",
+            category: "general",
+            kind: "markdown",
+            docStatus: "canonical",
+            isLedger: true,
+            sizeBytes: 256,
+            updatedAt: now,
+            excerpt: "锁定规则",
+          },
+          {
+            path: "docs/design/active.md",
+            name: "active.md",
+            title: "现行数值策划",
+            category: "design",
+            kind: "markdown",
+            docStatus: "canonical",
+            sizeBytes: 400,
+            updatedAt: now,
+            excerpt: "现行规则",
+          },
+          {
+            path: "docs/design/legacy-v1.md",
+            name: "legacy-v1.md",
+            title: "历史废弃策划 v1",
+            category: "design",
+            kind: "markdown",
+            docStatus: "superseded",
+            sizeBytes: 300,
+            updatedAt: now - 10_000,
+            excerpt: "已过时规则",
+          },
+        ],
+      },
+    };
+    state.knowledgeContents = {
+      "proj-frosttd:docs/_ledger/CONSTRAINTS.md": "# 硬约束\n- 严禁外部音频",
+      "proj-frosttd:docs/design/active.md": "# 现行数值策划",
+      "proj-frosttd:docs/design/legacy-v1.md": "# 历史废弃策划 v1",
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 1. Interrupted turn banner + compact / reflect actions on Project chat
+    const banner = await screen.findByTestId("interrupted-recovery-banner");
+    expect(within(banner).getByText(/继续完成技能升级重构/)).toBeInTheDocument();
+    await user.click(within(banner).getByTestId("recover-interrupted-button"));
+    await waitFor(() => {
+      expect(
+        state.calls.some((c) => c.path === "/api/projects/proj-frosttd/dispatch/recover"),
+      ).toBe(true);
+    });
+
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    const rightPanel16 = await screen.findByTestId("execution-inspector-drawer");
+    await user.click(within(rightPanel16).getByTestId("compact-history-button"));
+    await waitFor(() => {
+      expect(
+        state.calls.some((c) => c.path === "/api/projects/proj-frosttd/dispatch/compact"),
+      ).toBe(true);
+    });
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+
+    // 2. Kanban board shows failed retry button & blocked downstream in attention column + drawer 3-tier recovery & gate card
+    await user.click(screen.getByTestId("project-view-tab-board"));
+    const kanban = await screen.findByTestId("project-task-kanban-board");
+    const attentionCol = within(kanban).getByTestId("kanban-column-attention");
+    expect(within(attentionCol).getByTestId("kanban-job-card-job-fail-1")).toBeInTheDocument();
+    expect(within(attentionCol).getByTestId("kanban-job-card-job-blocked-2")).toBeInTheDocument();
+    expect(within(attentionCol).getByText("前置任务未通过，等待恢复后自动续跑")).toBeInTheDocument();
+
+    // Open drawer report view -> inspect gate report card + 3 recovery buttons
+    await user.click(within(attentionCol).getByTestId("kanban-job-card-job-fail-1"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    const gateCard = await within(drawer).findByTestId("drawer-gate-report-card");
+    expect(within(gateCard).getByText(/json:docs\/config\.json/)).toBeInTheDocument();
+    expect(within(drawer).getByTestId("drawer-retry-escalate-job-fail-1")).toBeInTheDocument();
+    await user.click(within(drawer).getByTestId("drawer-retry-escalate-job-fail-1"));
+    await waitFor(() => {
+      const retryCall = state.calls.find(
+        (c) => c.path === "/api/projects/proj-frosttd/dispatch/workers/job-fail-1/retry",
+      );
+      expect(retryCall?.body).toEqual({ mode: "escalate_t3" });
+    });
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+
+    // 3. Knowledge base ledgers strip + canonical-only filter
+    await user.click(screen.getByTestId("project-view-tab-kb"));
+    const kbView = await screen.findByTestId("project-knowledge-base-view");
+    expect(within(kbView).getByText("历史废弃策划 v1")).toBeInTheDocument();
+    await user.click(within(kbView).getByTestId("kb-canonical-only-toggle"));
+    expect(within(kbView).queryByText("历史废弃策划 v1")).not.toBeInTheDocument();
+    await user.click(within(kbView).getByTestId("wiki-governance-menu-trigger"));
+    await user.click(within(kbView).getByTestId("kb-refresh-ledgers-button"));
+    await waitFor(() => {
+      expect(
+        state.calls.some(
+          (c) => c.path === "/api/projects/proj-frosttd/knowledge/ledgers/refresh",
+        ),
+      ).toBe(true);
+    });
+
+    // 4. Quick Triage shows self-evolution proposal & approves it
+    await user.click(screen.getByText("待我拍板"));
+    const evoSection = await screen.findByTestId("triage-evolution-section");
+    expect(within(evoSection).getByText("固化 0-Token 校验脚本")).toBeInTheDocument();
+    await user.click(within(evoSection).getByTestId("triage-evo-approve-evo-prop-1"));
+    await waitFor(() => {
+      expect(
+        state.calls.some(
+          (c) => c.path === "/api/evolution/proposals/evo-prop-1/approve",
+        ),
+      ).toBe(true);
+    });
+
+    // 5. Studio settings exposes efficiency/tiering/evolution card under efficiency category
+    await openSettings(user, "efficiency");
+    const effCard = await screen.findByTestId("settings-efficiency-card");
+    expect(within(effCard).getByText("效能与进化")).toBeInTheDocument();
+    await selectStudioOption(
+      user,
+      within(effCard).getByTestId("settings-evolution-mode"),
+      "auto_project",
+    );
+    await user.click(screen.getByTestId("save-studio-settings-button"));
+    await waitFor(() => {
+      const saveCall = state.calls.find(
+        (c) => c.method === "PATCH" && c.path === "/api/studio/settings",
+      );
+      expect((saveCall?.body as Record<string, unknown>)?.evolutionMode).toBe("auto_project");
+    });
+  });
+
+  it("17. supports collapsible sidebar project trees, cross-project subview switching, docked side-by-side right panel with resize handle, and capsule job chip drill-down", async () => {
+    const state = createMockState(true);
+    const now = Date.now();
+    state.dispatchOverview = {
+      projects: [
+        {
+          projectId: "proj-frosttd",
+          projectName: "FrostTD",
+          slug: "frost-td",
+          engineType: "unity",
+          status: "working",
+          activeWorkersCount: 1,
+          totalJobsCount: 1,
+          doneJobsCount: 0,
+          pendingDecisionCount: 0,
+          activeGoal: "塔防核心开发",
+          latestDigest: "进行中",
+          repoPath: "/Volumes/FData/FrostTD",
+          orcaEnvironment: "local",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          updatedAt: now,
+        },
+        {
+          projectId: "proj-bubble",
+          projectName: "3DBubble",
+          slug: "star-drifter",
+          engineType: "unity",
+          status: "new_outcome",
+          activeWorkersCount: 0,
+          totalJobsCount: 1,
+          doneJobsCount: 1,
+          pendingDecisionCount: 0,
+          activeGoal: "泡泡消除验收",
+          latestDigest: "完成",
+          repoPath: "/Volumes/FData/StarDrifter",
+          orcaEnvironment: "local",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          updatedAt: now,
+        },
+      ],
+      pendingDecisions: [],
+    };
+    state.dispatchByProject = {
+      "proj-frosttd": {
+        thread: {
+          projectId: "proj-frosttd",
+          orcaEnvironment: "local",
+          orcaRepoId: "repo-1",
+          orcaRepoPath: "/Volumes/FData/FrostTD",
+          orcaRunId: "run-1",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          status: "working",
+          activeGoal: "塔防核心开发",
+          latestDigest: "执行中",
+          lastError: null,
+          createdAt: now - 30_000,
+          updatedAt: now,
+        },
+        messages: [
+          {
+            id: "msg-cap-17",
+            projectId: "proj-frosttd",
+            role: "dispatcher",
+            kind: "progress_capsule",
+            contentMd: "已派发后台任务",
+            payload: {
+              jobs: [
+                {
+                  id: "job-17-a",
+                  taskTitle: "编写塔防策划案",
+                  roleLabel: "策划",
+                  status: "done",
+                },
+              ],
+            },
+            status: "sent",
+            decisionChoice: null,
+            createdAt: now - 10_000,
+            resolvedAt: null,
+          },
+        ],
+        jobs: [
+          {
+            id: "job-17-a",
+            projectId: "proj-frosttd",
+            dispatchMessageId: "msg-cap-17",
+            orcaEnvironment: "local",
+            orcaRunId: "run-1",
+            orcaDispatchId: "disp-17-a",
+            taskTitle: "编写塔防策划案",
+            roleLabel: "策划",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "current",
+            skillIds: [],
+            specMd: "# 策划任务书",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "done",
+            lastError: null,
+            resultSummary: "策划案已归档",
+            previewUrl: null,
+            createdAt: now - 20_000,
+            updatedAt: now - 5_000,
+            finishedAt: now - 5_000,
+          },
+        ],
+        skills: state.skills,
+        knowledgeCount: 2,
+      },
+      "proj-bubble": {
+        thread: {
+          projectId: "proj-bubble",
+          orcaEnvironment: "local",
+          orcaRepoId: "repo-2",
+          orcaRepoPath: "/Volumes/FData/StarDrifter",
+          orcaRunId: "run-2",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          status: "new_outcome",
+          activeGoal: "泡泡消除",
+          latestDigest: "完成",
+          lastError: null,
+          createdAt: now - 20_000,
+          updatedAt: now,
+        },
+        messages: [],
+        jobs: [
+          {
+            id: "job-17-b",
+            projectId: "proj-bubble",
+            dispatchMessageId: null,
+            orcaEnvironment: "local",
+            orcaRunId: "run-2",
+            orcaDispatchId: "disp-17-b",
+            taskTitle: "泡泡碰撞优化",
+            roleLabel: "技术",
+            agentId: "claude",
+            modelId: null,
+            worktreeMode: "current",
+            skillIds: [],
+            specMd: "# 技术优化",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "done",
+            lastError: null,
+            resultSummary: "已通过碰撞单测",
+            previewUrl: null,
+            createdAt: now - 15_000,
+            updatedAt: now - 1_000,
+            finishedAt: now - 1_000,
+          },
+        ],
+        skills: state.skills,
+      },
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 1. 当前项目默认展开子树；点击进度胶囊中的任务芯片直接推开并排右侧栏并聚焦任务报告
+    expect(await screen.findByTestId("sidebar-project-tree-frost-td")).toBeInTheDocument();
+    const jobChip = await screen.findByTestId("capsule-job-chip-job-17-a");
+    await user.click(jobChip);
+
+    const dockedPanel = await screen.findByTestId("execution-inspector-drawer");
+    expect(dockedPanel).toHaveAttribute("data-docked", "true");
+    expect(dockedPanel).toHaveAttribute("data-inspector-scope", "task");
+    expect(dockedPanel.className).toContain("lg:relative");
+    expect(within(dockedPanel).getByTestId("right-panel-resize-handle")).toBeInTheDocument();
+    expect(
+      within(dockedPanel).getByTestId("drawer-focused-task-header"),
+    ).toHaveTextContent("编写塔防策划案");
+    await within(dockedPanel).findByTestId("drawer-task-report-view");
+
+    // 2. 折叠与重新展开当前项目子树
+    await user.click(screen.getByTestId("sidebar-project-toggle-frost-td"));
+    expect(screen.queryByTestId("sidebar-project-tree-frost-td")).toBeNull();
+    await user.click(screen.getByTestId("sidebar-project-toggle-frost-td"));
+    expect(screen.getByTestId("sidebar-project-tree-frost-td")).toBeInTheDocument();
+
+    // 3. 展开另一个项目节点并直达它的「任务看板」
+    expect(screen.queryByTestId("sidebar-project-tree-star-drifter")).toBeNull();
+    await user.click(screen.getByTestId("sidebar-project-toggle-star-drifter"));
+    const bubbleBoardBtn = await screen.findByTestId("project-tree-star-drifter-board");
+    await user.click(bubbleBoardBtn);
+
+    const bubbleKanban = await screen.findByTestId("project-task-kanban-board");
+    expect(await within(bubbleKanban).findByTestId("kanban-job-card-job-17-b")).toBeInTheDocument();
+  });
+
+  it("18. consolidates bottom-left controls into Codex-style avatar menu and routes workspace preferences in categorized settings", async () => {
+    window.localStorage.setItem("gamestudio_right_panel_width", "520");
+    const state = createMockState(true);
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 1. 左下角仅保留个人头像菜单触发按钮，无外露设置/配色/深浅色/专业模式杂乱控件
+    const sidebar = await screen.findByRole("complementary", {
+      name: "桌面端侧边栏",
+    });
+    expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
+    expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
+    expect(within(sidebar).queryByTestId("palette-picker-button")).toBeNull();
+    expect(within(sidebar).queryByTestId("pro-mode-toggle")).toBeNull();
+
+    // 2. 点击头像弹出菜单，包含设置、账户与安全、刷新与退出登录
+    const menu = await openAccountMenu(user);
+    expect(within(menu).getByTestId("nav-settings")).toBeInTheDocument();
+    expect(within(menu).getByTestId("open-account-modal-button")).toBeInTheDocument();
+    expect(within(menu).getByTestId("menu-refresh-all-button")).toBeInTheDocument();
+    expect(within(menu).getByTestId("menu-logout-button")).toBeInTheDocument();
+
+    // 3. 进入分类设置中心，检查 5 大分类并修改本地偏好
+    await user.click(within(menu).getByTestId("nav-settings"));
+    const settingsView = await screen.findByTestId("studio-settings-view");
+    expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-dispatch")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-efficiency")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-network")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-account")).toBeInTheDocument();
+
+    // 开关桌面提醒与发送快捷键，并重置右侧详情栏默认宽度
+    const notifToggle = within(settingsView).getByTestId("settings-notifications-toggle");
+    await user.click(notifToggle);
+    expect(window.localStorage.getItem("gamestudio_notifications_enabled")).toBe("0");
+    await user.click(notifToggle);
+    expect(window.localStorage.getItem("gamestudio_notifications_enabled")).toBe("1");
+
+    await selectStudioOption(
+      user,
+      within(settingsView).getByTestId("settings-send-shortcut"),
+      "mod_enter",
+    );
+    expect(window.localStorage.getItem("gamestudio_send_shortcut")).toBe("mod_enter");
+
+    await user.click(within(settingsView).getByTestId("settings-reset-panel-width-button"));
+    expect(window.localStorage.getItem("gamestudio_right_panel_width")).toBe("420");
+
+    // 切到「账户与安全」分类确认退出与改密入口都在设置中
+    await user.click(within(settingsView).getByTestId("settings-nav-account"));
+    expect(within(settingsView).getByTestId("settings-open-account-modal-button")).toBeInTheDocument();
+
+    // 4. 回到项目总控对话，验证 mod_enter 发送快捷键真实生效（placeholder 保持极简）
+    await user.click(screen.getByTestId("project-view-tab-chat"));
+    const input = await screen.findByTestId("dispatch-chat-input");
+    expect(input).toHaveAttribute(
+      "placeholder",
+      expect.stringContaining("FrostTD"),
+    );
+
+    await user.type(input, "测试快捷键发送{Enter}");
+    expect(
+      state.calls.some((c) => c.path.endsWith("/dispatch/messages")),
+    ).toBe(false);
+
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => {
+      const msgCall = state.calls.find(
+        (c) => c.method === "POST" && c.path.endsWith("/dispatch/messages"),
+      );
+      expect(msgCall?.body).toMatchObject({ text: "测试快捷键发送" });
+    });
+  });
+
+  it("18. hides interrupted-recovery-banner, displays coordinator-planning-indicator, and disables send while thread status is planning", async () => {
+    const state = createMockState(true);
+    const now = Date.now();
+    state.dispatchOverview = {
+      projects: [
+        {
+          projectId: "proj-frosttd",
+          projectName: "FrostTD",
+          slug: "frost-td",
+          engineType: "unity",
+          status: "planning",
+          activeWorkersCount: 0,
+          totalJobsCount: 0,
+          doneJobsCount: 0,
+          pendingDecisionCount: 0,
+          activeGoal: "规划执行过程交流网",
+          latestDigest: "总控规划中",
+          repoPath: "/Volumes/FData/FrostTD",
+          orcaEnvironment: "local",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          updatedAt: now,
+        },
+      ],
+      pendingDecisions: [],
+      pendingEvolutionCount: 0,
+      pendingEvolutions: [],
+    };
+    state.dispatchByProject = {
+      "proj-frosttd": {
+        thread: {
+          projectId: "proj-frosttd",
+          orcaEnvironment: "local",
+          orcaRepoId: "repo-1",
+          orcaRepoPath: "/Volumes/FData/FrostTD",
+          orcaRunId: "run-1",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          status: "planning",
+          activeGoal: "规划执行过程交流网",
+          latestDigest: "总控规划中",
+          lastError: null,
+          interruptedTurn: {
+            userInput: "即便历史字段有值，规划中也不应显示中断按钮",
+            startedAt: now - 3_000,
+          },
+          compactionCount: 0,
+          createdAt: now - 10_000,
+          updatedAt: now,
+        },
+        messages: [
+          {
+            id: "msg-u1",
+            projectId: "proj-frosttd",
+            role: "user",
+            kind: "text",
+            contentMd: "希望看到 Worker 交流网",
+            payload: {},
+            status: "sent",
+            decisionChoice: null,
+            createdAt: now - 2_000,
+            resolvedAt: null,
+          },
+        ],
+        jobs: [],
+        skills: state.skills,
+        knowledgeCount: 0,
+        metrics: {
+          projectId: "proj-frosttd",
+          totalJobs: 0,
+          doneJobs: 0,
+          failedJobs: 0,
+          activeJobs: 0,
+          tierBreakdown: { t1: 0, t2: 0, t3: 0 },
+          gatePassedCount: 0,
+          gateFailedCount: 0,
+          totalDurationMs: 0,
+          avgDurationMs: 0,
+          totalInputTokens: 0,
+          totalCachedTokens: 0,
+          totalOutputTokens: 0,
+          totalCostUsd: 0,
+          todayStudioCostUsd: 0,
+          dailyBudgetUsd: 5,
+          compactionCount: 0,
+          estimatedTokensSaved: 0,
+          skillsSummary: { activeCount: 1, staleCount: 0, lowSuccessCount: 0 },
+        },
+      },
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    const indicator = await screen.findByTestId("coordinator-planning-indicator");
+    expect(within(indicator).getByText(/正在分析需求与规划任务/)).toBeInTheDocument();
+    expect(screen.queryByTestId("interrupted-recovery-banner")).not.toBeInTheDocument();
+
+    const input = await screen.findByTestId("dispatch-chat-input");
+    await user.type(input, "规划中尝试发送");
+    expect(screen.getByTestId("dispatch-chat-send")).toBeDisabled();
+  });
+
+  it("19. switching projects while viewing Knowledge Base clears previous project activePath and avoids cross-project 404 requests", async () => {
+    const state = createMockState(true);
+    const now = Date.now();
+    state.dispatchOverview = {
+      projects: [
+        {
+          projectId: "proj-frosttd",
+          projectName: "FrostTD",
+          slug: "frost-td",
+          engineType: "unity",
+          status: "idle",
+          activeWorkersCount: 0,
+          totalJobsCount: 0,
+          doneJobsCount: 0,
+          pendingDecisionCount: 0,
+          activeGoal: "",
+          latestDigest: "",
+          repoPath: "/Volumes/FData/FrostTD",
+          orcaEnvironment: "local",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          updatedAt: now,
+        },
+        {
+          projectId: "proj-bubble",
+          projectName: "3DBubble",
+          slug: "star-drifter",
+          engineType: "unity",
+          status: "idle",
+          activeWorkersCount: 0,
+          totalJobsCount: 0,
+          doneJobsCount: 0,
+          pendingDecisionCount: 0,
+          activeGoal: "",
+          latestDigest: "",
+          repoPath: "/Volumes/FData/StarDrifter",
+          orcaEnvironment: "local",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          updatedAt: now - 1000,
+        },
+      ],
+      pendingDecisions: [],
+      pendingEvolutionCount: 0,
+      pendingEvolutions: [],
+    };
+    state.knowledgeByProject = {
+      "proj-frosttd": {
+        workspaceRoot: "/Volumes/FData/FrostTD",
+        counts: { all: 1, design: 1, tech: 0, art: 0, qa: 0, general: 0 },
+        items: [
+          {
+            path: "docs/plan-frosttd.md",
+            name: "plan-frosttd.md",
+            title: "塔防专属策划案",
+            category: "design",
+            kind: "markdown",
+            docStatus: "canonical",
+            sizeBytes: 128,
+            updatedAt: now,
+            excerpt: "塔防核心机制",
+          },
+        ],
+      },
+      "proj-bubble": {
+        workspaceRoot: "/Volumes/FData/StarDrifter",
+        counts: { all: 1, design: 1, tech: 0, art: 0, qa: 0, general: 0 },
+        items: [
+          {
+            path: "docs/design/bubble-plan.md",
+            name: "bubble-plan.md",
+            title: "泡泡射击设计案",
+            category: "design",
+            kind: "markdown",
+            docStatus: "canonical",
+            sizeBytes: 128,
+            updatedAt: now,
+            excerpt: "三消泡泡玩法",
+          },
+        ],
+      },
+    };
+    state.knowledgeContents = {
+      "proj-frosttd:docs/plan-frosttd.md": "# 塔防专属策划案\n\n仅属于 FrostTD。",
+      "proj-bubble:docs/design/bubble-plan.md": "# 泡泡射击设计案\n\n仅属于 3DBubble。",
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Open FrostTD Knowledge Base and verify its file renders
+    await user.click(await screen.findByTestId("project-view-tab-kb"));
+    const kbViewA = await screen.findByTestId("project-knowledge-base-view");
+    expect(await within(kbViewA).findByText(/仅属于 FrostTD/)).toBeInTheDocument();
+
+    state.calls.length = 0;
+
+    // Switch directly to 3DBubble while staying on Knowledge Base view
+    await user.click(screen.getByTestId("sidebar-project-star-drifter"));
+    const kbViewB = await screen.findByTestId("project-knowledge-base-view");
+    expect(await within(kbViewB).findByText(/仅属于 3DBubble/)).toBeInTheDocument();
+
+    // Must NOT have requested FrostTD's stale doc path under proj-bubble
+    const badCrossProjectFileCalls = state.calls.filter(
+      (c) =>
+        c.method === "GET" &&
+        c.path === "/api/projects/proj-bubble/knowledge/file" &&
+        (c.search ?? "").includes("plan-frosttd"),
+    );
+    expect(badCrossProjectFileCalls).toHaveLength(0);
+  });
+
+  it("20. shows main & sub-agent executors/models in progress capsule and opens docked execution trace & collaboration network view", async () => {
+    const state = createMockState(true);
+    const now = Date.now();
+    state.studioSettings = {
+      dispatcherAgent: "opencode2",
+      dispatcherModel: "gpt-4.1",
+      workerAgent: "antigravity",
+      workerModel: "",
+      trustLevel: "key_decisions",
+      maxAutoHealRounds: 2,
+      updatedAt: now,
+    };
+    state.dispatchByProject = {
+      "proj-frosttd": {
+        thread: {
+          projectId: "proj-frosttd",
+          orcaEnvironment: "local",
+          orcaRepoId: "repo-1",
+          orcaRepoPath: "/Volumes/FData/FrostTD",
+          orcaRunId: "run-20",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "gpt-4.1",
+          effectiveDispatcherAgent: "opencode2",
+          effectiveDispatcherModel: "gpt-4.1",
+          effectiveDispatcherModelLabel: "gpt-4.1",
+          status: "working",
+          activeGoal: "构建执行过程协作网",
+          latestDigest: "2 个子代理协同执行中",
+          lastError: null,
+          createdAt: now - 30_000,
+          updatedAt: now,
+        },
+        messages: [
+          {
+            id: "msg-user-20",
+            projectId: "proj-frosttd",
+            role: "user",
+            kind: "text",
+            contentMd: "帮我设计并实现关卡编辑器",
+            payload: {},
+            status: "sent",
+            decisionChoice: null,
+            createdAt: now - 25_000,
+            resolvedAt: null,
+          },
+          {
+            id: "msg-cap-20",
+            projectId: "proj-frosttd",
+            role: "dispatcher",
+            kind: "progress_capsule",
+            contentMd: "后台协同进度：1/2 完成",
+            payload: {
+              totalJobs: 2,
+              dispatcherAgent: "opencode2",
+              dispatcherModel: "gpt-4.1",
+              dispatcherModelLabel: "gpt-4.1",
+              jobs: [
+                {
+                  id: "job-20-design",
+                  taskTitle: "编写关卡编辑规则",
+                  roleLabel: "策划",
+                  agentId: "claude",
+                  modelId: "claude-sonnet-4",
+                  effectiveModelLabel: "claude-sonnet-4",
+                  modelTier: "t2",
+                  status: "done",
+                  attemptNo: 1,
+                  dependsOnJobIds: [],
+                },
+                {
+                  id: "job-20-tech",
+                  taskTitle: "实现拖拽编辑面板",
+                  roleLabel: "技术",
+                  agentId: "antigravity",
+                  modelId: null,
+                  effectiveModelLabel: "默认模型",
+                  modelTier: "t3",
+                  status: "running",
+                  attemptNo: 1,
+                  dependsOnJobIds: ["job-20-design"],
+                },
+              ],
+            },
+            status: "sent",
+            decisionChoice: null,
+            createdAt: now - 20_000,
+            resolvedAt: null,
+          },
+        ],
+        jobs: [
+          {
+            id: "job-20-design",
+            projectId: "proj-frosttd",
+            dispatchMessageId: "msg-cap-20",
+            orcaEnvironment: "local",
+            orcaRunId: "run-20",
+            orcaDispatchId: "disp-20-design",
+            taskTitle: "编写关卡编辑规则",
+            roleLabel: "策划",
+            agentId: "claude",
+            modelId: "claude-sonnet-4",
+            effectiveModelLabel: "claude-sonnet-4",
+            modelSource: "tier_config",
+            modelTier: "t2",
+            worktreeMode: "current",
+            skillIds: [],
+            specMd: "# 关卡编辑规则",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "done",
+            lastError: null,
+            resultSummary: "已输出关卡数据结构文档",
+            previewUrl: null,
+            startedAt: now - 18_000,
+            createdAt: now - 20_000,
+            updatedAt: now - 10_000,
+            finishedAt: now - 10_000,
+          },
+          {
+            id: "job-20-tech",
+            projectId: "proj-frosttd",
+            dispatchMessageId: "msg-cap-20",
+            orcaEnvironment: "local",
+            orcaRunId: "run-20",
+            orcaDispatchId: "disp-20-tech",
+            taskTitle: "实现拖拽编辑面板",
+            roleLabel: "技术",
+            agentId: "antigravity",
+            modelId: null,
+            effectiveModelLabel: "默认模型",
+            modelSource: "executor_default",
+            modelTier: "t3",
+            worktreeMode: "new-child",
+            skillIds: [],
+            specMd: "# 拖拽编辑面板",
+            dependsOnJobIds: ["job-20-design"],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "running",
+            lastError: null,
+            resultSummary: null,
+            previewUrl: null,
+            startedAt: now - 9_000,
+            createdAt: now - 20_000,
+            updatedAt: now - 2_000,
+            finishedAt: null,
+          },
+        ],
+        skills: state.skills,
+        knowledgeCount: 2,
+      },
+    };
+    state.executionTraceByProject = {
+      "proj-frosttd": {
+        projectId: "proj-frosttd",
+        selectedBatchId: "msg-cap-20",
+        coordinator: {
+          agentId: "opencode2",
+          modelId: "gpt-4.1",
+          effectiveModelLabel: "gpt-4.1",
+          modelSource: "studio_setting",
+          status: "working",
+        },
+        batches: [
+          {
+            id: "msg-cap-20",
+            title: "编写关卡编辑规则 等 2 项",
+            createdAt: now - 20_000,
+            totalJobs: 2,
+            doneJobs: 1,
+            failedJobs: 0,
+            activeJobs: 1,
+            dispatcherAgent: "opencode2",
+            dispatcherModelLabel: "gpt-4.1",
+          },
+        ],
+        nodes: [
+          {
+            id: "user",
+            kind: "user",
+            label: "创作者",
+            roleLabel: "创作者",
+            jobId: null,
+            taskTitle: null,
+            agentId: "human",
+            modelId: null,
+            effectiveModelLabel: "人类指令",
+            modelTier: null,
+            modelSource: "executor_default",
+            worktreeMode: null,
+            status: "active",
+            attemptNo: null,
+            dependsOnJobIds: [],
+            startedAt: null,
+            finishedAt: null,
+            durationMs: null,
+            deliverablesCount: 0,
+            costUsd: 0,
+          },
+          {
+            id: "coordinator",
+            kind: "coordinator",
+            label: "主代理 · 总控",
+            roleLabel: "总控",
+            jobId: null,
+            taskTitle: null,
+            agentId: "opencode2",
+            modelId: "gpt-4.1",
+            effectiveModelLabel: "gpt-4.1",
+            modelTier: null,
+            modelSource: "studio_setting",
+            worktreeMode: null,
+            status: "working",
+            attemptNo: null,
+            dependsOnJobIds: [],
+            startedAt: now - 24_000,
+            finishedAt: null,
+            durationMs: null,
+            deliverablesCount: 0,
+            costUsd: 0,
+          },
+          {
+            id: "worker:job-20-design",
+            kind: "worker",
+            label: "策划 · 编写关卡编辑规则",
+            roleLabel: "策划",
+            jobId: "job-20-design",
+            taskTitle: "编写关卡编辑规则",
+            agentId: "claude",
+            modelId: "claude-sonnet-4",
+            effectiveModelLabel: "claude-sonnet-4",
+            modelTier: "t2",
+            modelSource: "tier_config",
+            worktreeMode: "current",
+            status: "done",
+            attemptNo: 1,
+            dependsOnJobIds: [],
+            startedAt: now - 18_000,
+            finishedAt: now - 10_000,
+            durationMs: 8_000,
+            deliverablesCount: 1,
+            costUsd: 0.012,
+          },
+          {
+            id: "worker:job-20-tech",
+            kind: "worker",
+            label: "技术 · 实现拖拽编辑面板",
+            roleLabel: "技术",
+            jobId: "job-20-tech",
+            taskTitle: "实现拖拽编辑面板",
+            agentId: "antigravity",
+            modelId: null,
+            effectiveModelLabel: "默认模型",
+            modelTier: "t3",
+            modelSource: "executor_default",
+            worktreeMode: "new-child",
+            status: "running",
+            attemptNo: 1,
+            dependsOnJobIds: ["job-20-design"],
+            startedAt: now - 9_000,
+            finishedAt: null,
+            durationMs: null,
+            deliverablesCount: 0,
+            costUsd: 0,
+          },
+        ],
+        edges: [
+          {
+            id: "edge-req",
+            fromNodeId: "user",
+            toNodeId: "coordinator",
+            kind: "request",
+            label: "下达目标",
+            count: 1,
+            status: "done",
+            latestSummary: "帮我设计并实现关卡编辑器",
+            latestTimestamp: now - 25_000,
+          },
+          {
+            id: "edge-disp-design",
+            fromNodeId: "coordinator",
+            toNodeId: "worker:job-20-design",
+            kind: "dispatch",
+            label: "派发任务",
+            count: 1,
+            status: "done",
+            latestSummary: "已派单给策划子代理",
+            latestTimestamp: now - 18_000,
+          },
+          {
+            id: "edge-disp-tech",
+            fromNodeId: "coordinator",
+            toNodeId: "worker:job-20-tech",
+            kind: "dispatch",
+            label: "派发任务",
+            count: 1,
+            status: "active",
+            latestSummary: "上游完成后自动拉起技术子代理",
+            latestTimestamp: now - 9_000,
+          },
+          {
+            id: "edge-dep-1",
+            fromNodeId: "worker:job-20-design",
+            toNodeId: "worker:job-20-tech",
+            kind: "dependency",
+            label: "上游交付依赖",
+            count: 1,
+            status: "done",
+            latestSummary: "技术依赖策划完成",
+            latestTimestamp: now - 10_000,
+          },
+          {
+            id: "edge-rep-design",
+            fromNodeId: "worker:job-20-design",
+            toNodeId: "coordinator",
+            kind: "report",
+            label: "汇报成果",
+            count: 1,
+            status: "done",
+            latestSummary: "已输出关卡数据结构文档",
+            latestTimestamp: now - 10_000,
+          },
+        ],
+        steps: [
+          {
+            id: "s-1",
+            seq: 1,
+            timestamp: now - 25_000,
+            kind: "user_request",
+            source: "persisted",
+            capsuleMessageId: "msg-cap-20",
+            jobId: null,
+            fromNodeId: "user",
+            toNodeId: "coordinator",
+            actorRole: "创作者",
+            agentId: "human",
+            modelId: null,
+            effectiveModelLabel: "人类指令",
+            modelTier: null,
+            title: "发起研发目标",
+            detailMd: "帮我设计并实现关卡编辑器",
+            status: "done",
+          },
+          {
+            id: "s-2",
+            seq: 2,
+            timestamp: now - 22_000,
+            kind: "coordinator_plan_done",
+            source: "persisted",
+            capsuleMessageId: "msg-cap-20",
+            jobId: null,
+            fromNodeId: "coordinator",
+            toNodeId: "user",
+            actorRole: "总控",
+            agentId: "opencode2",
+            modelId: "gpt-4.1",
+            effectiveModelLabel: "gpt-4.1",
+            modelTier: null,
+            title: "总控规划 2 个子代理任务",
+            detailMd: "策划 (claude/claude-sonnet-4) -> 技术 (antigravity/默认模型)",
+            status: "done",
+          },
+          {
+            id: "s-3",
+            seq: 3,
+            timestamp: now - 18_000,
+            kind: "worker_started",
+            source: "persisted",
+            capsuleMessageId: "msg-cap-20",
+            jobId: "job-20-design",
+            fromNodeId: "coordinator",
+            toNodeId: "worker:job-20-design",
+            actorRole: "策划",
+            agentId: "claude",
+            modelId: "claude-sonnet-4",
+            effectiveModelLabel: "claude-sonnet-4",
+            modelTier: "t2",
+            title: "启动策划子代理",
+            detailMd: "开始编写关卡编辑规则",
+            status: "done",
+          },
+          {
+            id: "s-4",
+            seq: 4,
+            timestamp: now - 10_000,
+            kind: "worker_completed",
+            source: "persisted",
+            capsuleMessageId: "msg-cap-20",
+            jobId: "job-20-design",
+            fromNodeId: "worker:job-20-design",
+            toNodeId: "coordinator",
+            actorRole: "策划",
+            agentId: "claude",
+            modelId: "claude-sonnet-4",
+            effectiveModelLabel: "claude-sonnet-4",
+            modelTier: "t2",
+            title: "策划子代理交付完成",
+            detailMd: "已输出关卡数据结构文档",
+            status: "done",
+          },
+          {
+            id: "s-5",
+            seq: 5,
+            timestamp: now - 9_000,
+            kind: "worker_started",
+            source: "persisted",
+            capsuleMessageId: "msg-cap-20",
+            jobId: "job-20-tech",
+            fromNodeId: "coordinator",
+            toNodeId: "worker:job-20-tech",
+            actorRole: "技术",
+            agentId: "antigravity",
+            modelId: null,
+            effectiveModelLabel: "默认模型",
+            modelTier: "t3",
+            title: "启动技术子代理",
+            detailMd: "前置策划已完成，启动实现拖拽编辑面板",
+            status: "running",
+          },
+        ],
+      },
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 1. 点击前就在任务启动胶囊中直接可见主代理和各子代理的执行器与模型
+    const capsule = await screen.findByTestId("progress-capsule-msg-cap-20");
+    expect(within(capsule).getByTestId("capsule-coordinator-badge-msg-cap-20")).toHaveTextContent(/opencode2/);
+    expect(within(capsule).getByTestId("capsule-coordinator-badge-msg-cap-20")).toHaveTextContent(/gpt-4\.1/);
+    expect(within(capsule).getByTestId("capsule-job-runtime-job-20-design")).toHaveTextContent(/claude/);
+    expect(within(capsule).getByTestId("capsule-job-runtime-job-20-design")).toHaveTextContent(/claude-sonnet-4/);
+    expect(within(capsule).getByTestId("capsule-job-runtime-job-20-tech")).toHaveTextContent(/antigravity/);
+    expect(within(capsule).getByTestId("capsule-job-runtime-job-20-tech")).toHaveTextContent(/默认模型/);
+
+    // 2. 点击任务启动入口直达应用内非遮挡右侧停靠栏「协作网与执行步骤」视图
+    await user.click(within(capsule).getByTestId("open-execution-trace-msg-cap-20"));
+
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    expect(drawer).toHaveAttribute("data-docked", "true");
+    expect(drawer.className).toContain("lg:relative");
+
+    const traceView = await within(drawer).findByTestId("execution-trace-view");
+    expect(within(traceView).getByTestId("trace-coordinator-card")).toHaveTextContent(/opencode2/);
+    expect(within(traceView).getByTestId("trace-coordinator-card")).toHaveTextContent(/gpt-4\.1/);
+
+    const designCard = within(traceView).getByTestId("trace-worker-card-job-20-design");
+    expect(designCard).toHaveTextContent(/claude/);
+    expect(designCard).toHaveTextContent(/claude-sonnet-4/);
+
+    const techCard = within(traceView).getByTestId("trace-worker-card-job-20-tech");
+    expect(techCard).toHaveTextContent(/antigravity/);
+    expect(techCard).toHaveTextContent(/默认模型/);
+
+    // 3. 协作关系网 SVG 节点、连线及按时序排列的执行步骤均正确渲染
+    const graphArea = within(traceView).getByTestId("trace-collaboration-network");
+    expect(within(graphArea).getByTestId("collab-node-coordinator")).toBeInTheDocument();
+    expect(within(graphArea).getByTestId("collab-node-worker:job-20-design")).toBeInTheDocument();
+    expect(within(graphArea).getByTestId("collab-node-worker:job-20-tech")).toBeInTheDocument();
+    expect(within(graphArea).getByTestId("collab-edge-edge-dep-1")).toBeInTheDocument();
+
+    const timeline = within(traceView).getByTestId("trace-steps-timeline");
+    expect(within(timeline).getByTestId("trace-step-item-1")).toBeInTheDocument();
+    expect(within(timeline).getByTestId("trace-step-item-5")).toHaveTextContent(/启动技术子代理/);
+
+    // 4. 点击协作网节点筛选相关步骤，并切换关系表视图检索边关系
+    await user.click(within(graphArea).getByTestId("collab-node-worker:job-20-tech"));
+    expect(within(timeline).queryByTestId("trace-step-item-1")).toBeNull();
+    expect(within(timeline).getByTestId("trace-step-item-5")).toBeInTheDocument();
+
+    await user.click(within(traceView).getByTestId("trace-graph-view-table"));
+    const edgesTable = await within(traceView).findByTestId("trace-edges-table");
+    expect(edgesTable).toHaveTextContent(/上游交付依赖/);
+
+    // 5. 回归：直接点击单个子代理芯片仍可直接查看任务报告
+    await user.click(within(capsule).getByTestId("capsule-job-chip-job-20-design"));
+    expect(await within(drawer).findByTestId("drawer-task-report-view")).toBeInTheDocument();
+  });
+
+  it("21. locks root viewport with h-dvh, syncs dynamic theme-color meta across palettes, and preserves desktop constraints", async () => {
+    const state = createMockState(true);
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    const rootShell = await screen.findByTestId("app-shell-root");
+    expect(rootShell.className).toContain("h-dvh");
+    expect(rootShell.className).toContain("overflow-hidden");
+    expect(rootShell.className).not.toContain("min-h-screen");
+
+    // 桌面硬约束回归：左树默认 252px 可拖拽改宽、左下仅头像触发器、右侧并排停靠栏
+    const sidebar = await screen.findByRole("complementary", {
+      name: "桌面端侧边栏",
+    });
+    expect(sidebar.className).toContain("lg:w-[var(--gs-left-sidebar-w)]");
+    expect(sidebar.style.getPropertyValue("--gs-left-sidebar-w")).toBe("252px");
+    expect(within(sidebar).getByTestId("account-menu-trigger")).toBeInTheDocument();
+    expect(within(sidebar).queryByTestId("nav-settings")).toBeNull();
+    expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
+
+    const themeMeta = document.head.querySelector('meta[name="theme-color"]');
+    expect(themeMeta?.getAttribute("content")).toBe("#181818");
+
+    const settingsView = await openSettings(user, "general");
+    expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-dispatch")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-efficiency")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-network")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-account")).toBeInTheDocument();
+
+    await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+    expect(themeMeta?.getAttribute("content")).toBe("#fafafa");
+    await user.click(within(settingsView).getByTestId("theme-toggle-button"));
+    expect(themeMeta?.getAttribute("content")).toBe("#181818");
+
+    const appearanceCard = await within(settingsView).findByTestId(
+      "settings-appearance-card",
+    );
+    await user.click(within(appearanceCard).getByTestId("settings-palette-card-warm"));
+    expect(themeMeta?.getAttribute("content")).toBe("#161412");
+
+    await user.click(within(appearanceCard).getByTestId("settings-palette-card-slate"));
+    expect(themeMeta?.getAttribute("content")).toBe("#10141d");
+
+    await user.click(within(appearanceCard).getByTestId("settings-palette-reset-button"));
+    expect(themeMeta?.getAttribute("content")).toBe("#181818");
+
+    await user.click(screen.getByTestId("project-view-tab-chat"));
+    await user.click(await screen.findByTestId("open-execution-drawer-button"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    expect(drawer).toHaveAttribute("data-docked", "true");
+    expect(drawer).toHaveAttribute("data-mobile-sheet", "true");
+    expect(drawer.className).toContain("lg:relative");
+    expect(screen.getByTestId("execution-drawer-sheet-handle")).toBeInTheDocument();
+    expect(screen.getByTestId("execution-drawer-backdrop")).toBeInTheDocument();
+  });
+
+  it("22. renders minimalist mobile app header, left project drawer, global home, zero bottom tab bar, and bottom-sheet inspector drawer", async () => {
+    const state = createMockState(true);
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    const mobileHeader = await screen.findByTestId("mobile-app-header");
+    expect(mobileHeader.className).toContain("pt-safe");
+    expect(within(mobileHeader).queryByRole("combobox")).toBeNull();
+    expect(screen.queryByTestId("mobile-bottom-nav")).toBeNull();
+    expect(within(mobileHeader).queryByTestId("mobile-project-switcher-trigger")).toBeNull();
+
+    const drawerTrigger = within(mobileHeader).getByTestId("mobile-drawer-trigger");
+    await user.click(drawerTrigger);
+    const drawer = await screen.findByTestId("mobile-nav-drawer");
+    expect(drawer).toHaveAttribute("role", "dialog");
+    expect(within(drawer).getByTestId("drawer-global-home")).toBeInTheDocument();
+
+    // Expand 3DBubble and switch to its board / wiki / chat views
+    await user.click(within(drawer).getByTestId("drawer-project-toggle-star-drifter"));
+    await user.click(within(drawer).getByTestId("drawer-project-star-drifter-board"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+    });
+    expect(await screen.findByTestId("project-task-kanban-board")).toBeInTheDocument();
+    expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent("3DBubble");
+    expect(within(mobileHeader).getByTestId("mobile-header-context")).toHaveTextContent("任务看板");
+
+    await user.click(drawerTrigger);
+    const drawer2 = await screen.findByTestId("mobile-nav-drawer");
+    await user.click(within(drawer2).getByTestId("drawer-project-star-drifter-kb"));
+    expect(await screen.findByTestId("project-knowledge-base-view")).toBeInTheDocument();
+
+    await user.click(drawerTrigger);
+    const drawer3 = await screen.findByTestId("mobile-nav-drawer");
+    await user.click(within(drawer3).getByTestId("drawer-project-star-drifter-chat"));
+    expect(await screen.findByTestId("dispatch-chat-input")).toBeInTheDocument();
+
+    // Open mobile bottom-sheet execution inspector & dismiss via backdrop
+    await user.click(within(mobileHeader).getByTestId("mobile-open-inspector-button"));
+    const inspector = await screen.findByTestId("execution-inspector-drawer");
+    expect(inspector).toHaveAttribute("data-mobile-sheet", "true");
+
+    await user.click(screen.getByTestId("execution-drawer-backdrop"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    });
+
+    // Return to Global Home via drawer
+    await user.click(drawerTrigger);
+    const drawer4 = await screen.findByTestId("mobile-nav-drawer");
+    await user.click(within(drawer4).getByTestId("drawer-global-home"));
+    expect(await screen.findByTestId("mobile-global-home")).toBeInTheDocument();
+  });
+
+  it("23. integrates Capacitor StatusBar, Haptics, Keyboard tracking, and hardware backButton in App", async () => {
+    const statusSetStyle = vi.fn(async () => undefined);
+    const statusSetBg = vi.fn(async () => undefined);
+    const statusSetOverlays = vi.fn(async () => undefined);
+    const keyboardSetStyle = vi.fn(async () => undefined);
+    const hapticsSelectionChanged = vi.fn(async () => undefined);
+    const keyboardListeners: Record<string, Array<(info?: { keyboardHeight?: number }) => void>> = {};
+    const appListeners: Record<string, Array<() => void>> = {};
+
+    const win = window as unknown as Record<string, unknown>;
+    win.Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => "android",
+      Plugins: {
+        StatusBar: {
+          setOverlaysWebView: statusSetOverlays,
+          setStyle: statusSetStyle,
+          setBackgroundColor: statusSetBg,
+        },
+        Keyboard: {
+          setStyle: keyboardSetStyle,
+          addListener: vi.fn(
+            async (
+              eventName: string,
+              cb: (info?: { keyboardHeight?: number }) => void,
+            ) => {
+              keyboardListeners[eventName] = keyboardListeners[eventName] ?? [];
+              keyboardListeners[eventName]!.push(cb);
+              return { remove: vi.fn(async () => undefined) };
+            },
+          ),
+        },
+        Haptics: {
+          selectionChanged: hapticsSelectionChanged,
+          impact: vi.fn(async () => undefined),
+          notification: vi.fn(async () => undefined),
+        },
+        App: {
+          addListener: vi.fn(async (eventName: string, cb: () => void) => {
+            appListeners[eventName] = appListeners[eventName] ?? [];
+            appListeners[eventName]!.push(cb);
+            return { remove: vi.fn(async () => undefined) };
+          }),
+        },
+      },
+    };
+
+    try {
+      const state = createMockState(true);
+      installFetchMock(state);
+      const user = userEvent.setup();
+      render(<App />);
+
+      const mobileHeader = await screen.findByTestId("mobile-app-header");
+      await waitFor(() => {
+        expect(statusSetStyle).toHaveBeenCalledWith({ style: "DARK" });
+        expect(statusSetBg).toHaveBeenCalledWith({ color: "#181818" });
+      });
+
+      await user.click(
+        within(mobileHeader).getByTestId("mobile-drawer-trigger"),
+      );
+      const navDrawer = await screen.findByTestId("mobile-nav-drawer");
+      expect(navDrawer).toBeInTheDocument();
+      await user.click(
+        within(navDrawer).getByTestId("drawer-project-frost-td-board"),
+      );
+      expect(hapticsSelectionChanged).toHaveBeenCalled();
+
+      act(() => {
+        keyboardListeners.keyboardWillShow?.forEach((cb) =>
+          cb({ keyboardHeight: 300 }),
+        );
+      });
+      await waitFor(() => {
+        expect(document.documentElement.dataset.keyboardOpen).toBe("true");
+      });
+
+      act(() => {
+        keyboardListeners.keyboardWillHide?.forEach((cb) => cb());
+      });
+      await waitFor(() => {
+        expect(document.documentElement.dataset.keyboardOpen).toBe("false");
+      });
+
+      await user.click(
+        within(mobileHeader).getByTestId("mobile-drawer-trigger"),
+      );
+      expect(await screen.findByTestId("mobile-nav-drawer")).toBeInTheDocument();
+
+      act(() => {
+        appListeners.backButton?.forEach((cb) => cb());
+      });
+      await waitFor(() => {
+        expect(screen.queryByTestId("mobile-nav-drawer")).toBeNull();
+      });
+    } finally {
+      delete win.Capacitor;
+      delete document.documentElement.dataset.keyboardOpen;
+      delete document.documentElement.dataset.platform;
+      document.documentElement.style.removeProperty("--gs-keyboard-height");
+    }
+  });
+
+  it("25. enables subscription model select dropdowns for opencode2 and worker agents in StudioSettingsView", async () => {
+    const state = createMockState(true);
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    const settingsView = await openSettings(user, "dispatch");
+    const coordModelSelect = within(settingsView).getByTestId(
+      "settings-dispatcher-model",
+    );
+    expect(coordModelSelect).toHaveAttribute("role", "combobox");
+    expect(coordModelSelect).not.toBeDisabled();
+    expect(await getStudioSelectOptionValues(user, coordModelSelect)).toContain(
+      "opencode-go/glm-5.3-flash",
+    );
+
+    const workerModelSelect = within(settingsView).getByTestId(
+      "settings-worker-model",
+    );
+    expect(workerModelSelect).toHaveAttribute("role", "combobox");
+
+    await selectStudioOption(
+      user,
+      coordModelSelect,
+      "opencode-go/glm-5.3-flash",
+    );
+    await user.click(
+      within(settingsView).getByTestId("save-studio-settings-button"),
+    );
+
+    await waitFor(() => {
+      const patchCall = state.calls.find(
+        (c) => c.method === "PATCH" && c.path === "/api/studio/settings",
+      );
+      expect(patchCall?.body).toMatchObject({
+        dispatcherModel: "opencode-go/glm-5.3-flash",
+      });
+    });
+  });
+
+  it("26. renders worktree branch & merge queue badges with approve and discard controls in ExecutionInspectorDrawer", async () => {
+    const now = 1_765_000_000_000;
+    const state = createMockState(true);
+    state.dispatchByProject = {
+      "proj-frosttd": {
+        thread: {
+          projectId: "proj-frosttd",
+          orcaEnvironment: "local",
+          orcaRepoId: null,
+          orcaRepoPath: "/Volumes/FData/GameStudio",
+          orcaRunId: "run-merge-ui",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          status: "needs_you",
+          activeGoal: "测试合入队列控制",
+          latestDigest: "等待裁决",
+          lastError: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        messages: [],
+        jobs: [
+          {
+            id: "tkt-merge-1",
+            projectId: "proj-frosttd",
+            dispatchMessageId: null,
+            orcaRunId: null,
+            orcaDispatchId: "tkt-merge-1",
+            taskTitle: "核心战斗合入分支",
+            roleLabel: "主程",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "isolated",
+            skillIds: [],
+            specMd: "实现并合入主干",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "needs_input",
+            lastError: "Merge conflict in src/core.ts",
+            blockedReason: "Merge conflict in src/core.ts",
+            resultSummary: "待审批合并",
+            previewUrl: null,
+            baseGitRef: "abc1234",
+            startedAt: now - 5000,
+            createdAt: now - 6000,
+            updatedAt: now,
+            finishedAt: null,
+          },
+          {
+            id: "tkt-merge-2",
+            projectId: "proj-frosttd",
+            dispatchMessageId: null,
+            orcaRunId: null,
+            orcaDispatchId: "tkt-merge-2",
+            taskTitle: "实验性废弃分支",
+            roleLabel: "UI",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "isolated",
+            skillIds: [],
+            specMd: "试验性改动",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "needs_input",
+            lastError: null,
+            blockedReason: "Superseded",
+            resultSummary: "可废弃",
+            previewUrl: null,
+            baseGitRef: "abc1234",
+            startedAt: now - 4000,
+            createdAt: now - 5000,
+            updatedAt: now,
+            finishedAt: null,
+          },
+        ],
+        skills: [],
+      },
+    };
+    state.schedulingTicketsByProject = {
+      "proj-frosttd": {
+        tickets: [
+          {
+            id: "tkt-merge-1",
+            projectId: "proj-frosttd",
+            title: "核心战斗合入分支",
+            mandate: "实现并合入主干",
+            roleLabel: "主程",
+            status: "merge_blocked",
+            workspaceMode: "isolated_worktree",
+            worktreePath: "/repo/.gamestudio/worktrees/tkt-merge-1",
+            branchName: "gs/tkt-merge-1/feat",
+            baseGitRef: "abc1234",
+            targetBranch: "main",
+            mergeCommitSha: null,
+            retainedReason: "L2 conflict",
+            dependsOn: [],
+            originMessageId: null,
+            activeAssignmentId: null,
+            providerId: "antigravity",
+            modelId: null,
+            latestReport: null,
+            humanAction: null,
+            handedBackTriggers: [],
+            createdAt: now - 6000,
+            updatedAt: now,
+            endedAt: null,
+          },
+          {
+            id: "tkt-merge-2",
+            projectId: "proj-frosttd",
+            title: "实验性废弃分支",
+            mandate: "试验性改动",
+            roleLabel: "UI",
+            status: "merge_blocked",
+            workspaceMode: "isolated_worktree",
+            worktreePath: "/repo/.gamestudio/worktrees/tkt-merge-2",
+            branchName: "gs/tkt-merge-2/discard",
+            baseGitRef: "abc1234",
+            targetBranch: "main",
+            mergeCommitSha: null,
+            retainedReason: "needs approval",
+            dependsOn: [],
+            originMessageId: null,
+            activeAssignmentId: null,
+            providerId: "antigravity",
+            modelId: null,
+            latestReport: null,
+            humanAction: null,
+            handedBackTriggers: [],
+            createdAt: now - 5000,
+            updatedAt: now,
+            endedAt: null,
+          },
+        ],
+        mergeQueue: [
+          {
+            id: "mq-1",
+            projectId: "proj-frosttd",
+            ticketId: "tkt-merge-1",
+            status: "needs_human",
+            tier: "L2",
+            mergeStrategy: "no_ff",
+            requireApproval: true,
+            conflictingFiles: ["src/core.ts"],
+            gateReport: null,
+            integratorAttempts: 1,
+            mergedCommitSha: null,
+            lastError: "Conflict in src/core.ts",
+            createdAt: now - 2000,
+            updatedAt: now,
+            mergedAt: null,
+          },
+          {
+            id: "mq-2",
+            projectId: "proj-frosttd",
+            ticketId: "tkt-merge-2",
+            status: "needs_human",
+            tier: "L0",
+            mergeStrategy: "no_ff",
+            requireApproval: true,
+            conflictingFiles: [],
+            gateReport: null,
+            integratorAttempts: 0,
+            mergedCommitSha: null,
+            lastError: null,
+            createdAt: now - 1000,
+            updatedAt: now,
+            mergedAt: null,
+          },
+        ],
+      },
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByTestId("open-execution-drawer-button"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+
+    const branch1 = await within(drawer).findByTestId("job-branch-tkt-merge-1");
+    expect(branch1).toHaveTextContent("gs/tkt-merge-1/feat");
+    expect(within(drawer).getByTestId("job-merge-badge-tkt-merge-1")).toHaveTextContent(/L2/);
+
+    await user.click(within(drawer).getByTestId("drawer-merge-approve-tkt-merge-1"));
+    await waitFor(() => {
+      expect(
+        state.calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.path === "/api/projects/proj-frosttd/scheduling/tickets/tkt-merge-1/merge/approve",
+        ),
+      ).toBe(true);
+    });
+
+    await user.click(within(drawer).getByTestId("drawer-merge-discard-tkt-merge-2"));
+    await waitFor(() => {
+      expect(
+        state.calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.path === "/api/projects/proj-frosttd/scheduling/tickets/tkt-merge-2/merge/discard",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("27. displays real-time live execution phase and tool counter for running workers in ExecutionInspectorDrawer", async () => {
+    const now = 1_765_000_000_000;
+    const state = createMockState(true);
+    state.dispatchByProject = {
+      "proj-frosttd": {
+        thread: {
+          projectId: "proj-frosttd",
+          orcaEnvironment: "local",
+          orcaRepoId: null,
+          orcaRepoPath: "/Volumes/FData/GameStudio",
+          orcaRunId: "run-live-phase",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          status: "working",
+          activeGoal: "观察实时阶段",
+          latestDigest: "1 个工单正在后台推进",
+          lastError: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        messages: [],
+        jobs: [
+          {
+            id: "tkt-phase-1",
+            projectId: "proj-frosttd",
+            dispatchMessageId: null,
+            orcaRunId: null,
+            orcaDispatchId: "tkt-phase-1",
+            taskTitle: "全局视觉打磨",
+            roleLabel: "前端",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "serial_shared",
+            skillIds: [],
+            specMd: "优化 UI 表现",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "running",
+            lastError: null,
+            resultSummary: null,
+            previewUrl: null,
+            startedAt: now - 3000,
+            createdAt: now - 4000,
+            updatedAt: now,
+            finishedAt: null,
+          },
+        ],
+        skills: [],
+      },
+    };
+    state.schedulingTicketsByProject = {
+      "proj-frosttd": {
+        tickets: [
+          {
+            id: "tkt-phase-1",
+            projectId: "proj-frosttd",
+            title: "全局视觉打磨",
+            mandate: "优化 UI 表现",
+            roleLabel: "前端",
+            status: "running",
+            workspaceMode: "serial_shared",
+            worktreePath: null,
+            branchName: null,
+            baseGitRef: "abc1234",
+            targetBranch: "main",
+            mergeCommitSha: null,
+            retainedReason: null,
+            dependsOn: [],
+            originMessageId: null,
+            activeAssignmentId: "asg-1",
+            providerId: "antigravity",
+            modelId: null,
+            latestReport: null,
+            humanAction: null,
+            handedBackTriggers: [],
+            liveActivity: {
+              phase: "tool_running",
+              currentToolTitle: "npx vitest run",
+              lastEventAt: now,
+              phaseStartedAt: now - 1000,
+              toolCallCount: 4,
+              consecutiveFailureStreak: 0,
+            },
+            createdAt: now - 4000,
+            updatedAt: now,
+            endedAt: null,
+          } as SchedulingTicket & { liveActivity?: unknown },
+        ],
+        mergeQueue: [],
+      },
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByTestId("open-execution-drawer-button"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+
+    const phaseBadge = await within(drawer).findByTestId("job-live-phase-tkt-phase-1");
+    expect(phaseBadge).toHaveTextContent("执行工具: npx vitest run");
+    expect(phaseBadge).toHaveTextContent("4 次工具");
+  });
+
+  it("28. surfaces subtle server-stale/build-drift warning inside bottom-left account popover without adding global chrome", async () => {
+    const state = createMockState(true);
+    state.healthz = {
+      status: "ok",
+      uptimeSec: 120,
+      runnersOnline: 0,
+      serverStartedAt: Date.now() - 120_000,
+      serverCodeStale: true,
+      buildMismatch: true,
+      pendingMigrationsCount: 2,
+      webBuildId: "new-b",
+      loadedWebBuildId: "old-b",
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    const avatarTrigger = await screen.findByTestId("account-menu-trigger");
+    await waitFor(() => {
+      expect(within(avatarTrigger).getByTestId("avatar-security-dot")).toBeInTheDocument();
+    });
+
+    await user.click(avatarTrigger);
+    const popover = await screen.findByTestId("account-menu-popover");
+    const warning = await within(popover).findByTestId("server-stale-warning");
+    expect(warning).toHaveClass("gs-callout", "gs-callout-warning");
+    expect(warning.textContent).toMatch(/重启|版本/);
+  });
+
+  it("29. displays waiting_network recovery state in progress_capsule and ExecutionInspectorDrawer with immediate retry", async () => {
+    const now = 1_765_000_000_000;
+    const recoveryReason = "网络中断，已挂起等待网络恢复后自动续跑 (ENOTFOUND)";
+    const state = createMockState(true);
+    state.dispatchByProject = {
+      "proj-frosttd": {
+        thread: {
+          projectId: "proj-frosttd",
+          orcaEnvironment: "local",
+          orcaRepoId: null,
+          orcaRepoPath: "/Volumes/FData/GameStudio",
+          orcaRunId: "run-net-recovery",
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          status: "working",
+          activeGoal: "联网同步关卡",
+          latestDigest: "1 个工单等待网络恢复",
+          lastError: null,
+          createdAt: now - 5000,
+          updatedAt: now,
+        },
+        messages: [
+          {
+            id: "msg-cap-net-1",
+            projectId: "proj-frosttd",
+            role: "dispatcher",
+            kind: "progress_capsule",
+            contentMd: "执行进度：0/1 已完成",
+            payload: {
+              dispatcherAgent: "opencode2",
+              dispatcherModel: "",
+              dispatcherModelLabel: "默认模型",
+              jobs: [
+                {
+                  id: "tkt-net-1",
+                  taskTitle: "联网同步关卡",
+                  roleLabel: "程序",
+                  status: "queued",
+                  attemptNo: 1,
+                  agentId: "antigravity",
+                  modelId: null,
+                  effectiveModelLabel: "默认模型",
+                  lastError: recoveryReason,
+                  recoveryState: "waiting_network",
+                  nextRetryAt: now + 10_000,
+                },
+              ],
+            },
+            status: "sent",
+            decisionChoice: null,
+            createdAt: now - 3000,
+            resolvedAt: null,
+          },
+        ],
+        jobs: [
+          {
+            id: "tkt-net-1",
+            projectId: "proj-frosttd",
+            dispatchMessageId: "msg-cap-net-1",
+            orcaRunId: null,
+            orcaDispatchId: "tkt-net-1",
+            taskTitle: "联网同步关卡",
+            roleLabel: "程序",
+            agentId: "antigravity",
+            modelId: null,
+            worktreeMode: "serial_shared",
+            skillIds: [],
+            specMd: "同步远程资源",
+            dependsOnJobIds: [],
+            attemptNo: 1,
+            maxAutoHealRounds: 2,
+            status: "queued",
+            lastError: `waiting_network:${recoveryReason}`,
+            resultSummary: null,
+            previewUrl: null,
+            startedAt: now - 3000,
+            createdAt: now - 4000,
+            updatedAt: now,
+            finishedAt: null,
+          },
+        ],
+        skills: [],
+      },
+    };
+    state.schedulingTicketsByProject = {
+      "proj-frosttd": {
+        tickets: [
+          {
+            id: "tkt-net-1",
+            projectId: "proj-frosttd",
+            title: "联网同步关卡",
+            mandate: "同步远程资源",
+            roleLabel: "程序",
+            status: "queued",
+            workspaceMode: "serial_shared",
+            worktreePath: null,
+            branchName: null,
+            baseGitRef: "abc1234",
+            targetBranch: "main",
+            mergeCommitSha: null,
+            retainedReason: `waiting_network:${recoveryReason}`,
+            dependsOn: [],
+            originMessageId: null,
+            activeAssignmentId: "asg-net-1",
+            providerId: "antigravity",
+            modelId: null,
+            latestReport: null,
+            humanAction: null,
+            handedBackTriggers: [],
+            recovery: {
+              state: "waiting_network",
+              reason: recoveryReason,
+              attempt: 2,
+              nextRetryAt: now + 10_000,
+            },
+            createdAt: now - 4000,
+            updatedAt: now,
+            endedAt: null,
+          } as SchedulingTicket,
+        ],
+        mergeQueue: [],
+      },
+    };
+
+    installFetchMock(state);
+    const user = userEvent.setup();
+    render(<App />);
+
+    const chip = await screen.findByTestId("capsule-job-chip-tkt-net-1");
+    expect(chip).toHaveTextContent("等待网络恢复");
+
+    await user.click(await screen.findByTestId("open-execution-drawer-button"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+
+    const recoveryBadge = await within(drawer).findByTestId("job-recovery-badge-tkt-net-1");
+    expect(recoveryBadge).toHaveTextContent(/等待网络恢复/);
+    expect(recoveryBadge).toHaveClass("gs-badge-warning");
+
+    const errorSummary = await within(drawer).findByTestId("job-error-summary-tkt-net-1");
+    expect(errorSummary).toHaveTextContent(recoveryReason);
+
+    await user.click(await within(drawer).findByTestId("drawer-retry-now-tkt-net-1"));
+    await waitFor(() => {
+      expect(
+        state.calls.some(
+          (c) =>
+            c.method === "POST" &&
+            c.path === "/api/projects/proj-frosttd/scheduling/tickets/tkt-net-1/retry",
+        ),
+      ).toBe(true);
+    });
   });
 });

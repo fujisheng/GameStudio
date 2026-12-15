@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { LAN_DISCOVERY_UDP_PORT } from "@gamestudio/protocol";
 
 /** 服务端运行配置与核心阈值常量 */
 export interface ServerConfig {
@@ -24,6 +25,8 @@ export interface ServerConfig {
   backupKeepCount: number;
   maxArtifactUploadBytes?: number;
   webDistDir: string | null;
+  lanDiscoveryEnabled: boolean;
+  lanDiscoveryPort: number;
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number): number {
@@ -74,7 +77,7 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
     tokenSecret,
     cookieName: "studio_session",
     cookieSecure: env.STUDIO_COOKIE_SECURE === "true",
-    sessionTtlSec: parsePositiveInt(env.STUDIO_SESSION_TTL_SEC, 7 * 24 * 3600),
+    sessionTtlSec: parsePositiveInt(env.STUDIO_SESSION_TTL_SEC, 30 * 24 * 3600),
     taskTokenTtlSec: parsePositiveInt(env.STUDIO_TASK_TOKEN_TTL_SEC, 12 * 3600),
     leaseSec: parsePositiveInt(env.STUDIO_LOCK_LEASE_SEC, 300),
     disconnectGraceSec: parsePositiveInt(env.STUDIO_RUNNER_GRACE_SEC, 90),
@@ -87,5 +90,10 @@ export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerCo
       256 * 1024 * 1024,
     ),
     webDistDir: resolveWebDistDir(env),
+    lanDiscoveryEnabled: env.STUDIO_DISCOVERY_ENABLED !== "false",
+    lanDiscoveryPort:
+      env.STUDIO_DISCOVERY_PORT === "0"
+        ? 0
+        : parsePositiveInt(env.STUDIO_DISCOVERY_PORT, LAN_DISCOVERY_UDP_PORT),
   };
 }

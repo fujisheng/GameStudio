@@ -1,0 +1,206 @@
+{
+  "slug": "gs-art-image-slicing-and-2d-pipeline",
+  "name": "单图切图、9-Slice 与 2D 精灵管线",
+  "category": "art",
+  "ownerRole": "art_vfx",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot"
+  ],
+  "taskTypes": [
+    "art_audio",
+    "frontend_ui"
+  ],
+  "license": "MIT",
+  "upstream": "rembg, free-tex-packer-core, sprite-dicing, agent-sprite-forge, Unity ISpriteEditorDataProvider",
+  "description": "零 GPU 开箱完成单图 Alpha 连通域/网格/BBox 自动切图、9-Slice 边框探测、精灵图集打包，并输出 Unity ISpriteEditorDataProvider 元数据写入脚本。",
+  "tags": [
+    "builtin",
+    "v2",
+    "art",
+    "slice",
+    "sprite",
+    "9slice",
+    "atlas",
+    "2d",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "切图是否去除伪透明底纹并输出每个精灵的精确 Rect、Pivot 与 9-Slice 边框？",
+    "Unity 端是否使用 ApplySpriteSlices.cs 自动写入 SpriteRects（坐标系原点左下角）？",
+    "角色多帧动画是否先拍板 1 张 Key-Pose 主图再生成序列并做脚底防滑步对齐？"
+  ],
+  "expectedOutputs": [
+    "slices/*.png",
+    "slices.json",
+    "ApplySpriteSlices.cs",
+    "atlas.png"
+  ],
+  "cliSpec": {
+    "namespace": "slice",
+    "actions": [
+      {
+        "id": "slice",
+        "label": "单图自动切图 + 9-Slice 探测 + Unity 元数据脚本",
+        "description": "支持 Alpha 连通域(island)/网格(grid)/BBox 切图，内置示例图可零准备实测",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-art-image-slicing-and-2d-pipeline:slice --mode island --demo-sheet true --json",
+        "params": [
+          {
+            "name": "input",
+            "label": "输入 PNG 路径（留空用内置 UI 样板图）",
+            "type": "path",
+            "required": false,
+            "defaultValue": ""
+          },
+          {
+            "name": "mode",
+            "label": "切图模式",
+            "type": "enum",
+            "required": false,
+            "defaultValue": "island",
+            "options": [
+              "island",
+              "grid",
+              "bbox"
+            ]
+          },
+          {
+            "name": "rows",
+            "label": "网格行数(grid)",
+            "type": "number",
+            "required": false,
+            "defaultValue": 2
+          },
+          {
+            "name": "cols",
+            "label": "网格列数(grid)",
+            "type": "number",
+            "required": false,
+            "defaultValue": 2
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "image",
+            "pathHint": "demo_ui_sheet.png"
+          },
+          {
+            "kind": "json",
+            "pathHint": "slices.json"
+          },
+          {
+            "kind": "file",
+            "pathHint": "ApplySpriteSlices.cs"
+          }
+        ],
+        "requiresApproval": null
+      },
+      {
+        "id": "pack-atlas",
+        "label": "精灵合图与图集 JSON 打包",
+        "description": "将散图自动打包为 2 的幂纹理图集与 Phaser/Pixi/Unity 兼容 JSON",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-art-image-slicing-and-2d-pipeline:pack-atlas --pad 2 --json",
+        "params": [
+          {
+            "name": "input",
+            "label": "散图目录（留空用示例切图）",
+            "type": "path",
+            "required": false,
+            "defaultValue": ""
+          },
+          {
+            "name": "pad",
+            "label": "边距像素",
+            "type": "number",
+            "required": false,
+            "defaultValue": 2
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "image",
+            "pathHint": "atlas.png"
+          },
+          {
+            "kind": "json",
+            "pathHint": "atlas.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/slice",
+    "aliases": [
+      "/sprite-slice",
+      "/atlas"
+    ],
+    "intakeCard": {
+      "title": "单图切图与 9-Slice 自动拆件",
+      "description": "切分 UI/道具拼合图并生成 Unity Sprite 元数据脚本",
+      "maxQuestions": 3,
+      "fields": [
+        {
+          "name": "input",
+          "label": "PNG 路径（留空跑示例）",
+          "type": "path",
+          "required": false,
+          "defaultValue": ""
+        },
+        {
+          "name": "mode",
+          "label": "切图算法",
+          "type": "enum",
+          "required": true,
+          "defaultValue": "island",
+          "options": [
+            "island",
+            "grid",
+            "bbox"
+          ]
+        }
+      ]
+    },
+    "approvalCards": [
+      "key_pose"
+    ]
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "sprite_slicer",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "单图连通域/网格/BBox/9-Slice 切图、合图与 Unity 元数据脚本",
+    "l1ContractPath": "SKILL.md",
+    "l2References": []
+  },
+  "externalTools": [
+    {
+      "id": "rembg",
+      "name": "rembg 智能去背抠图（可选）",
+      "kind": "cli",
+      "optional": true,
+      "binary": "rembg",
+      "envVars": [],
+      "setupHint": "在外置盘 Python venv 安装 rembg 可对实拍/生图执行软抠图。",
+      "fallbackHint": "未安装时内置纯 Node PNG Alpha 连通域与透明边缘切图工具立即可用。"
+    },
+    {
+      "id": "sprite-dicing",
+      "name": "sprite-dicing 无损切块（可选）",
+      "kind": "cli",
+      "optional": true,
+      "binary": "sprite-dicing",
+      "envVars": [],
+      "setupHint": "按需安装 elringus/sprite-dicing 对大尺寸透明立绘降显存 60-90%。",
+      "fallbackHint": "使用内置图集打包器与 Unity SpriteRects 切图。"
+    }
+  ]
+}

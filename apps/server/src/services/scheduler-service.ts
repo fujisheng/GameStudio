@@ -1,15 +1,22 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import {
+  AgentOverrideSchema,
   assertTaskTransition,
+  MemberKindSchema,
   type ProjectWorkspaceMode,
+  RoleDepartmentSchema,
+  RolePermissionsSchema,
+  RoleTierSchema,
   type Runner,
   type ServerToRunnerMessage,
+  type Skill,
   type SkillSyncItem,
   type Task,
   type TaskPriority,
   type TaskRun,
   type WorkspaceMode,
+  WorkspaceModeSchema,
 } from "@gamestudio/protocol";
 import { signTaskToken, type TaskTokenRevocationSet } from "../auth/tokens.js";
 import type { ServerConfig } from "../config.js";
@@ -18,6 +25,7 @@ import { ServiceError, assertFound, parseJson, stringifyJson } from "./json-help
 import { MemberService, type EffectiveMemberConfig } from "./member-service.js";
 import { ProjectService } from "./project-service.js";
 import { RunnerService } from "./runner-service.js";
+import { AUTO_WORKER_MEMBER_ID } from "./seed-presets.js";
 import { SkillService } from "./skill-service.js";
 import {
   TERMINAL_RUN_STATUSES,
@@ -111,10 +119,19 @@ function slugifyBranchSegment(value: string): string {
   return slug || "task";
 }
 
+const AUTO_CLI_PRIORITY = [
+  "claude",
+  "codex",
+  "antigravity",
+  "opencode",
+  "opencode2",
+] as const;
+
 function buildTaskBriefMd(
   task: Task,
   projectName: string,
   parentTitle: string | null,
+  capabilityPacks: ReadonlyArray<Skill> = [],
 ): string {
   const lines = [
     `# ${task.title}`,
@@ -126,11 +143,32 @@ function buildTaskBriefMd(
   if (parentTitle) {
     lines.push(`- Parent Task: ${parentTitle} (${task.parentTaskId})`);
   }
+  if (task.workflowStageKey) {
+    lines.push(`- Workflow Stage: ${task.workflowStageKey}`);
+  }
   if (task.description.trim()) {
     lines.push("", "## Description", "", task.description.trim());
   }
   if (task.acceptanceCriteria.trim()) {
     lines.push("", "## Acceptance Criteria", "", task.acceptanceCriteria.trim());
+  }
+  if (capabilityPacks.length > 0) {
+    lines.push("", "## Attached Capability Packs");
+    for (const cap of capabilityPacks) {
+      lines.push("", `### ${cap.name} (\`${cap.slug}\`)`);
+      if (cap.description) {
+        lines.push(cap.description);
+      }
+      if (cap.checklist && cap.checklist.length > 0) {
+        lines.push("Checklist:");
+        for (const item of cap.checklist) {
+          lines.push(`- [ ] ${item}`);
+        }
+      }
+      if (cap.expectedOutputs && cap.expectedOutputs.length > 0) {
+        lines.push(`Expected Outputs: ${cap.expectedOutputs.join(", ")}`);
+      }
+    }
   }
   return lines.join("\n");
 }
@@ -199,7 +237,7 @@ export class SchedulerService {
 
     const localityHits = this.computeUpstreamLocalityHits(task.id);
     return this.selectBestRunnerCandidate(
-      task.projectId,
+      task,
       effective,
       localityHits,
     );
@@ -292,7 +330,7 @@ export class SchedulerService {
       return null;
     }
 
-    if (!this.doesRunnerSatisfyMember(runner, effective)) {
+    if (!this.doesRunnerSatisfyTask(runner, run.agentId ? { ...effective, agentId: run.agentId } : effective, undefined)) {
       return null;
     }
 
@@ -651,14 +689,24 @@ export class SchedulerService {
             )
           : null;
 
-      const { skills, syncedSkillHashes } = this.resolveSkillsPayload(
-        effective.skillIds,
+      const combinedSkillIds = Array.from(
+        new Set([...effective.skillIds, ...(freshTask.capabilityIds ?? [])]),
       );
+      const { skills, syncedSkillHashes, capabilityPacks } = this.resolveSkillsPayload(
+        combinedSkillIds,
+      );
+      const resolvedAgentId = this.resolveTargetAgentIdForRunner(
+        freshTask,
+        effective,
+        capabilityPacks,
+        runner.installedAgents,
+      );
+      const effectiveForRun = { ...effective, agentId: resolvedAgentId };
       const taskToken = this.signFreshTaskToken(
         freshTask.projectId,
         freshTask.id,
         runId,
-        effective,
+        effectiveForRun,
         now,
       );
 
@@ -681,7 +729,7 @@ export class SchedulerService {
           attemptRow.next_attempt,
           runner.id,
           runner.adapterType,
-          effective.agentId,
+          resolvedAgentId,
           externalSessionId,
           branchName,
           baseCommitSha,
@@ -733,8 +781,9 @@ export class SchedulerService {
         workspaceMode,
         projectPriority,
         projectName,
-        effective,
+        effective: effectiveForRun,
         skills,
+        capabilityPacks,
         taskToken,
         branchName,
         baseCommitSha,
@@ -752,9 +801,10 @@ export class SchedulerService {
     return activeRow.count < maxConcurrentRuns;
   }
 
-  private doesRunnerSatisfyMember(
+  private doesRunnerSatisfyTask(
     runner: Runner,
     effective: EffectiveMemberConfig,
+    task: Task | undefined,
   ): boolean {
     if (
       effective.preferredRunnerId !== null &&
@@ -762,7 +812,16 @@ export class SchedulerService {
     ) {
       return false;
     }
-    if (!runner.installedAgents.includes(effective.agentId)) {
+    const capabilityPacks = task?.capabilityIds?.length
+      ? this.skillService.getSkillsByIds(task.capabilityIds)
+      : [];
+    const targetAgent = this.pickCandidateAgentId(
+      task,
+      effective,
+      capabilityPacks,
+      runner.installedAgents,
+    );
+    if (!targetAgent) {
       return false;
     }
     return effective.requiredCapabilities.every((cap) =>
@@ -770,16 +829,75 @@ export class SchedulerService {
     );
   }
 
+  private resolveTargetAgentIdForRunner(
+    task: Task,
+    effective: EffectiveMemberConfig,
+    capabilityPacks: ReadonlyArray<Skill>,
+    installedAgents: ReadonlyArray<string>,
+  ): string {
+    return (
+      this.pickCandidateAgentId(
+        task,
+        effective,
+        capabilityPacks,
+        installedAgents,
+      ) ?? effective.agentId
+    );
+  }
+
+  private pickCandidateAgentId(
+    task: Task | undefined,
+    effective: EffectiveMemberConfig,
+    capabilityPacks: ReadonlyArray<Skill>,
+    installedAgents: ReadonlyArray<string>,
+  ): string | null {
+    const explicitTaskAgent = task?.preferredAgentId?.trim() || null;
+    if (explicitTaskAgent) {
+      return installedAgents.includes(explicitTaskAgent)
+        ? explicitTaskAgent
+        : null;
+    }
+
+    if (effective.memberId !== AUTO_WORKER_MEMBER_ID) {
+      return installedAgents.includes(effective.agentId)
+        ? effective.agentId
+        : null;
+    }
+
+    for (const cap of capabilityPacks) {
+      if (
+        cap.preferredAgentId &&
+        installedAgents.includes(cap.preferredAgentId)
+      ) {
+        return cap.preferredAgentId;
+      }
+    }
+
+    if (installedAgents.includes(effective.agentId)) {
+      return effective.agentId;
+    }
+
+    for (const fallbackCli of AUTO_CLI_PRIORITY) {
+      if (installedAgents.includes(fallbackCli)) {
+        return fallbackCli;
+      }
+    }
+
+    return installedAgents[0] ?? null;
+  }
+
   private resolveSkillsPayload(skillIds: string[]): {
     skills: SkillSyncItem[];
     syncedSkillHashes: Record<string, string>;
+    capabilityPacks: Skill[];
   } {
+    const capabilityPacks = this.skillService.getSkillsByIds(skillIds);
     const skills = this.skillService.getSkillBundlePayload(skillIds);
     const syncedSkillHashes: Record<string, string> = {};
     for (const skill of skills) {
       syncedSkillHashes[skill.skillId] = skill.contentHash;
     }
-    return { skills, syncedSkillHashes };
+    return { skills, syncedSkillHashes, capabilityPacks };
   }
 
   private signFreshTaskToken(
@@ -813,6 +931,7 @@ export class SchedulerService {
     projectName: string;
     effective: EffectiveMemberConfig;
     skills: SkillSyncItem[];
+    capabilityPacks?: Skill[];
     taskToken: string;
     branchName: string | null;
     baseCommitSha: string | null;
@@ -826,10 +945,16 @@ export class SchedulerService {
             .get(updatedTask.parentTaskId) as { title: string } | undefined
         )?.title ?? null
       : null;
+    const capabilityPacks =
+      params.capabilityPacks ??
+      (updatedTask.capabilityIds?.length
+        ? this.skillService.getSkillsByIds(updatedTask.capabilityIds)
+        : []);
     const briefMd = buildTaskBriefMd(
       updatedTask,
       params.projectName,
       parentTitle,
+      capabilityPacks,
     );
 
     const runRow = assertFound(
@@ -881,12 +1006,97 @@ export class SchedulerService {
     } catch (err) {
       if (
         err instanceof ServiceError &&
+        err.code === "PROJECT_MEMBER_NOT_FOUND" &&
+        memberId === AUTO_WORKER_MEMBER_ID
+      ) {
+        return this.resolveGlobalAutoWorkerConfig(projectId);
+      }
+      if (
+        err instanceof ServiceError &&
         (err.code === "PROJECT_MEMBER_NOT_FOUND" || err.code === "MEMBER_NOT_FOUND")
       ) {
         return null;
       }
       throw err;
     }
+  }
+
+  private resolveGlobalAutoWorkerConfig(
+    projectId: string,
+  ): EffectiveMemberConfig | null {
+    const row = this.db
+      .prepare(
+        `SELECT m.id, m.kind, m.display_name, m.user_id, m.role_profile_id, m.preferred_runner_id,
+                m.agent_override_json, m.is_active,
+                rp.slug AS role_slug, rp.name AS role_name, rp.department, rp.tier,
+                rp.system_prompt, rp.skill_ids_json,
+                rp.default_agent_id, rp.default_model, rp.default_effort,
+                rp.required_capabilities_json, rp.default_workspace_mode, rp.permissions_json
+         FROM members m
+         INNER JOIN role_profiles rp ON rp.id = m.role_profile_id
+         WHERE m.id = ? LIMIT 1`,
+      )
+      .get(AUTO_WORKER_MEMBER_ID) as
+      | {
+          id: string;
+          kind: string;
+          display_name: string;
+          user_id: string | null;
+          role_profile_id: string;
+          preferred_runner_id: string | null;
+          agent_override_json: string;
+          is_active: number;
+          role_slug: string;
+          role_name: string;
+          department: string;
+          tier: string;
+          system_prompt: string;
+          skill_ids_json: string;
+          default_agent_id: string;
+          default_model: string | null;
+          default_effort: string | null;
+          required_capabilities_json: string;
+          default_workspace_mode: string;
+          permissions_json: string;
+        }
+      | undefined;
+
+    if (!row || row.is_active !== 1) {
+      return null;
+    }
+
+    const override = AgentOverrideSchema.parse(
+      parseJson<Record<string, unknown>>(row.agent_override_json, {}),
+    );
+    return {
+      projectId,
+      memberId: row.id,
+      kind: MemberKindSchema.parse(row.kind),
+      displayName: row.display_name,
+      userId: row.user_id,
+      roleProfileId: row.role_profile_id,
+      roleSlug: row.role_slug,
+      roleName: row.role_name,
+      department: RoleDepartmentSchema.parse(row.department),
+      tier: RoleTierSchema.parse(row.tier),
+      systemPrompt: row.system_prompt,
+      skillIds: Array.from(
+        new Set([
+          ...parseJson<string[]>(row.skill_ids_json, []),
+          ...(override.extraSkillIds ?? []),
+        ]),
+      ),
+      agentId: override.agentId ?? row.default_agent_id,
+      model: override.model ?? row.default_model,
+      effort: override.effort ?? row.default_effort,
+      requiredCapabilities: parseJson<string[]>(row.required_capabilities_json, []),
+      preferredRunnerId: row.preferred_runner_id,
+      defaultWorkspaceMode: WorkspaceModeSchema.parse(row.default_workspace_mode),
+      permissions: RolePermissionsSchema.parse(
+        parseJson<Record<string, unknown>>(row.permissions_json, {}),
+      ),
+      enabled: true,
+    };
   }
 
   private computeUpstreamLocalityHits(taskId: string): Map<string, number> {
@@ -916,7 +1126,7 @@ export class SchedulerService {
   }
 
   private selectBestRunnerCandidate(
-    projectId: string,
+    task: Task,
     effective: EffectiveMemberConfig,
     localityHits: Map<string, number>,
   ): SelectedRunner | null {
@@ -932,7 +1142,11 @@ export class SchedulerService {
            AND b.enabled = 1
            AND r.status = 'online'`,
       )
-      .all(projectId) as CandidateRunnerRow[];
+      .all(task.projectId) as CandidateRunnerRow[];
+
+    const capabilityPacks = task.capabilityIds?.length
+      ? this.skillService.getSkillsByIds(task.capabilityIds)
+      : [];
 
     const eligible = candidates
       .filter((candidate) => {
@@ -946,7 +1160,14 @@ export class SchedulerService {
           candidate.installed_agents_json,
           [],
         );
-        if (!installedAgents.includes(effective.agentId)) {
+        if (
+          !this.pickCandidateAgentId(
+            task,
+            effective,
+            capabilityPacks,
+            installedAgents,
+          )
+        ) {
           return false;
         }
         const capabilities = parseJson<string[]>(candidate.capabilities_json, []);

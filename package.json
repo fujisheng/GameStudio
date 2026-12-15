@@ -1,6 +1,6 @@
 {
   "name": "gamestudio",
-  "version": "0.1.0",
+  "version": "0.4.11",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -9,8 +9,18 @@
   ],
   "scripts": {
     "build": "tsc -b && npm run copy-assets -w @gamestudio/server && npm run build -w @gamestudio/web",
+    "gs-cap": "node scripts/capabilities/gs-cap.mjs",
+    "release:keys": "node scripts/init-release-keys.mjs",
+    "release:lan": "node scripts/release-lan.mjs",
+    "release:web": "node scripts/release-lan.mjs --web-only",
+    "server:install-agent": "node scripts/server-daemon.mjs install",
+    "server:restart": "node scripts/server-daemon.mjs restart",
+    "server:status": "node scripts/server-daemon.mjs status",
+    "server:stop": "node scripts/server-daemon.mjs stop",
     "test": "vitest run",
-    "typecheck": "tsc -b && npm run typecheck -w @gamestudio/web"
+    "typecheck": "tsc -b && npm run typecheck -w @gamestudio/web",
+    "verify:ui-real": "node scripts/verify-web-real.mjs",
+    "version:sync": "node scripts/sync-versions.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.2",

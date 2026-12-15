@@ -1,0 +1,239 @@
+export type SessionRole =
+  | "coordinator"
+  | "global_coordinator"
+  | "worker"
+  | "integrator"
+  | "peer";
+
+export const STUDIO_GLOBAL_COORD_KEY = "__studio_global__";
+
+export function resolveMcpServerName(role: SessionRole): string {
+  return role === "global_coordinator" ? "gsglobal" : `gs-${role}`;
+}
+
+export interface PromptImageInput {
+  attachmentId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  absPath: string;
+  dataBase64?: string;
+}
+
+export interface SandboxPolicy {
+  role: SessionRole;
+  allowedWorkspaceRoot?: string | null;
+  /** 仅允许 READ 工具访问的只读文件路径白名单（例如用户随消息附带的截图） */
+  allowedReadOnlyPaths?: string[];
+  allowedMcpPrefixes: string[];
+  allowFileReads: boolean;
+  allowFileWrites: boolean;
+  allowShell: boolean;
+  allowWeb: boolean;
+}
+
+export const COORDINATOR_SANDBOX_POLICY: SandboxPolicy = {
+  role: "coordinator",
+  allowedWorkspaceRoot: null,
+  allowedMcpPrefixes: ["gs-coord", "coord_"],
+  allowFileReads: false,
+  allowFileWrites: false,
+  allowShell: false,
+  allowWeb: false,
+};
+
+export const GLOBAL_COORDINATOR_SANDBOX_POLICY: SandboxPolicy = {
+  role: "global_coordinator",
+  allowedWorkspaceRoot: null,
+  allowedMcpPrefixes: [
+    "gsglobal",
+    "gs-global_coordinator",
+    "gs-global-coord",
+    "global_coord_",
+  ],
+  allowFileReads: false,
+  allowFileWrites: false,
+  allowShell: false,
+  allowWeb: false,
+};
+
+export const WORKER_SANDBOX_POLICY: SandboxPolicy = {
+  role: "worker",
+  allowedWorkspaceRoot: null,
+  allowedMcpPrefixes: ["gs-worker", "worker_"],
+  allowFileReads: true,
+  allowFileWrites: true,
+  allowShell: true,
+  allowWeb: false,
+};
+
+export const INTEGRATOR_SANDBOX_POLICY: SandboxPolicy = {
+  role: "integrator",
+  allowedWorkspaceRoot: null,
+  allowedMcpPrefixes: ["gs-integrator", "integrator_"],
+  allowFileReads: true,
+  allowFileWrites: true,
+  allowShell: true,
+  allowWeb: false,
+};
+
+/** 严格只读沙箱：用于跨 CLI 专家会诊（consult）与异构盲审（review），严禁写文件与执行命令 */
+export const PEER_READONLY_SANDBOX_POLICY: SandboxPolicy = {
+  role: "peer",
+  allowedWorkspaceRoot: null,
+  allowedMcpPrefixes: ["gs-peer", "worker_read_session", "worker_search_session"],
+  allowFileReads: true,
+  allowFileWrites: false,
+  allowShell: false,
+  allowWeb: false,
+};
+
+export interface DiscoveredProviderModel {
+  id: string;
+  name: string;
+}
+
+export interface DiscoveredProviderInfo {
+  id: string;
+  displayName: string;
+  available: boolean;
+  resolvedPath: string | null;
+  version: string | null;
+  supportsHttpMcp: boolean;
+  supportsStdioMcp: boolean;
+  modes?: string[];
+  defaultModelId?: string | null;
+  models?: DiscoveredProviderModel[];
+  error?: string | null;
+}
+
+export interface DriverStartSessionSpec {
+  projectId: string;
+  role: SessionRole;
+  providerId: string;
+  modelId?: string | null;
+  cwd: string;
+  ticketId?: string;
+  assignmentId?: string;
+  initialPrompt: string;
+  images?: PromptImageInput[];
+  resumeSessionId?: string | null;
+  resumePrompt?: string;
+  sandboxPolicy: SandboxPolicy;
+  mcpToken?: string;
+  mcpHttpUrl?: string;
+  onSessionCreated?: (sessionId: string, meta?: { resumed?: boolean }) => void;
+  onModelResolved?: (modelId: string) => void;
+  onUpdate?: (event: DriverUpdateEvent) => void;
+}
+
+export interface DriverSessionHandle {
+  sessionId: string;
+  providerId: string;
+  modelId?: string | null;
+  text: string;
+  stopReason?: string;
+}
+
+export interface DriverPromptResult {
+  sessionId: string;
+  text: string;
+  stopReason?: string;
+}
+
+export interface DriverUpdateEvent {
+  sessionId: string;
+  type: string;
+  text?: string;
+  raw?: unknown;
+}
+
+export interface RuntimeHealthStatus {
+  reachable: boolean;
+  driverName: string;
+  providers: DiscoveredProviderInfo[];
+  error?: string | null;
+}
+
+export interface RuntimeStatus {
+  available: boolean;
+  appRunning: boolean;
+  reachable: boolean;
+  driverName: string;
+  runtimeId: string;
+  appVersion: string | null;
+  hosts: Array<{
+    id: string;
+    name: string;
+    kind: string;
+    platform?: string;
+  }>;
+  agents: Array<{
+    id: string;
+    name: string;
+    default: boolean;
+  }>;
+  providers: DiscoveredProviderInfo[];
+  error?: string | null;
+}
+
+/**
+ * Pluggable agent runtime contract isolating SchedulingOrchestrator / Engine
+ * from any specific CLI host (self-hosted ACP vs legacy Orca).
+ */
+export interface AgentRuntimeDriver {
+  readonly driverName: string;
+  hasWarmCoordinator?(
+    projectId: string,
+    providerId: string,
+    modelId?: string | null,
+  ): boolean;
+  startCoordinatorTurn(spec: {
+    projectId: string;
+    role?: "coordinator" | "global_coordinator";
+    allowedProjectIds?: Set<string> | null;
+    authorUserId?: string | null;
+    canManageProjects?: boolean;
+    providerId: string;
+    modelId?: string | null;
+    prompt: string;
+    images?: PromptImageInput[];
+    mcpToken?: string;
+    mcpHttpUrl?: string;
+    onSessionCreated?: (sessionId: string) => void;
+    onModelResolved?: (modelId: string) => void;
+    onUpdate?: (event: DriverUpdateEvent) => void;
+  }): Promise<DriverSessionHandle>;
+  startSession(spec: DriverStartSessionSpec): Promise<DriverSessionHandle>;
+  sendPrompt(
+    sessionId: string,
+    text: string,
+    options?: {
+      onDispatched?: () => void;
+      shouldSkip?: () => boolean;
+      images?: PromptImageInput[];
+    },
+  ): Promise<DriverPromptResult>;
+  cancelTurn(sessionId: string): Promise<void>;
+  stopSession(sessionId: string): Promise<void>;
+  getProviderDescriptor?(providerId: string): {
+    id: string;
+    failoverProfile?: import("./acp-provider-registry.js").ProviderFailoverProfile;
+  } | null;
+  switchSessionModel?(sessionId: string, modelId: string): Promise<boolean>;
+  invalidateCoordinator?(projectId: string): Promise<void>;
+  invalidateAllCoordinators?(): Promise<void>;
+  getCachedProviders?(): DiscoveredProviderInfo[] | null;
+  prewarmCoordinator?(spec: {
+    projectId: string;
+    role?: "coordinator" | "global_coordinator";
+    allowedProjectIds?: Set<string> | null;
+    authorUserId?: string | null;
+    canManageProjects?: boolean;
+    providerId: string;
+    modelId?: string | null;
+  }): Promise<void>;
+  listProviders(forceRefresh?: boolean): Promise<DiscoveredProviderInfo[]>;
+  checkHealth(): Promise<RuntimeHealthStatus>;
+  close(): Promise<void>;
+}

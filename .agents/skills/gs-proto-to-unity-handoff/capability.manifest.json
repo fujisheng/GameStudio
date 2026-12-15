@@ -1,0 +1,102 @@
+{
+  "slug": "gs-proto-to-unity-handoff",
+  "name": "Web 原型 → Unity 6 无损交接桥梁",
+  "category": "workflow",
+  "ownerRole": "engineer",
+  "engineRole": "proto_to_unity",
+  "engines": [
+    "unity",
+    "web"
+  ],
+  "taskTypes": [
+    "coding",
+    "integration",
+    "design"
+  ],
+  "license": "MIT",
+  "upstream": "GameStudio Dual-Engine Contract, Unity glTFast, Luban, Ink",
+  "description": "打通 Web 原型到 Unity 主力生产的共享契约：自动换算 3C 手感单位（px↔Unity meters）、生成 ScriptableObject DTO、glTFast 与音频导入清单。",
+  "tags": [
+    "builtin",
+    "v2",
+    "engineer",
+    "handoff",
+    "unity",
+    "web",
+    "bridge"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "3C 手感参数（输入缓冲/土狼时间/顿帧/速度）是否完成像素到 Unity 米制换算？",
+    "配表 Schema、Ink 剧本、GLB 模型与 48kHz 音频是否全部纳入交接清单？",
+    "生成的 FeelConfigDto.cs 在 Unity 工程内是否 0 编译报错？"
+  ],
+  "expectedOutputs": [
+    "HANDOFF_CONTRACT.md",
+    "FeelConfigDto.cs",
+    "handoff-manifest.json"
+  ],
+  "cliSpec": {
+    "namespace": "handoff",
+    "actions": [
+      {
+        "id": "export-bundle",
+        "label": "导出 Web→Unity 6 交接契约与 C# DTO",
+        "description": "计算 px↔Unity 单位换算并生成 HANDOFF_CONTRACT.md、FeelConfigDto.cs 与 glTFast 导入清单",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-proto-to-unity-handoff:export-bundle --pixelsPerMeter 64 --json",
+        "params": [
+          {
+            "name": "pixelsPerMeter",
+            "label": "PPU 换算基准 (px/m)",
+            "type": "number",
+            "required": false,
+            "defaultValue": 64
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "file",
+            "pathHint": "HANDOFF_CONTRACT.md"
+          },
+          {
+            "kind": "file",
+            "pathHint": "FeelConfigDto.cs"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/handoff-unity",
+    "aliases": [
+      "/to-unity"
+    ],
+    "intakeCard": {
+      "title": "Web 原型 → Unity 6 资产与手感交接",
+      "maxQuestions": 2,
+      "fields": [
+        {
+          "name": "pixelsPerMeter",
+          "label": "PPU 换算比例 (px/Unit)",
+          "type": "number",
+          "required": false,
+          "defaultValue": 64
+        }
+      ]
+    },
+    "approvalCards": []
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "decision_room",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "Web 原型到 Unity 6 的 3C/配表/叙事/GLB 无损交接打包",
+    "l1ContractPath": "SKILL.md",
+    "l2References": []
+  },
+  "externalTools": []
+}

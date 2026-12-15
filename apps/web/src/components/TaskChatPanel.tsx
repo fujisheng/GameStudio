@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ChevronDown,
-  ChevronRight,
-  OctagonX,
-  Send,
-  Wrench,
-  Zap,
-} from "lucide-react";
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { StudioIcon } from "./icons";
 import type { ConversationKind, Message, TaskStatus } from "@gamestudio/protocol";
 import { api } from "../lib/api";
 import { TASK_STATUS_LABELS, formatTimeShort } from "../lib/format";
 import { useStudio, type TranscriptDeltaEntry } from "../lib/store";
+import { MarkdownContent } from "./MarkdownContent";
 
 interface TaskChatPanelProps {
   taskId: string;
@@ -78,6 +79,7 @@ export function TaskChatPanel({
   compact = false,
 }: TaskChatPanelProps) {
   const {
+    selectedProjectId,
     producerMemberId,
     transcriptDeltasByRun,
     taskVersionById,
@@ -126,6 +128,12 @@ export function TaskChatPanel({
   const lastSyncedVersionRef = useRef<number>(taskVersion);
   const settledRunIdsRef = useRef(settledRunIds);
   settledRunIdsRef.current = settledRunIds;
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const pendingBottomPinRef = useRef(true);
+  const pendingPrependScrollRef = useRef<{
+    prevScrollHeight: number;
+    prevScrollTop: number;
+  } | null>(null);
 
   // Collect live WS transcript deltas matching this taskId (for task_session)
   const liveDeltas = useMemo<TranscriptDeltaEntry[]>(() => {
@@ -209,6 +217,8 @@ export function TaskChatPanel({
     setReplyErrors({});
     setReplyingMessageId(null);
     setLoading(true);
+    pendingBottomPinRef.current = true;
+    pendingPrependScrollRef.current = null;
 
     void (async () => {
       try {
@@ -295,7 +305,16 @@ export function TaskChatPanel({
   }, [taskId, threadKind, taskVersion, clearSettledLiveDeltas]);
 
   const handleLoadMore = async () => {
+    const scrollEl = scrollContainerRef.current;
+    const snapshot = scrollEl
+      ? {
+          prevScrollHeight: scrollEl.scrollHeight,
+          prevScrollTop: scrollEl.scrollTop,
+        }
+      : null;
+
     if (msgState.items.length > msgState.visibleCount) {
+      pendingPrependScrollRef.current = snapshot;
       setMsgState((prev) => ({
         ...prev,
         visibleCount: prev.visibleCount + WINDOW_STEP,
@@ -317,6 +336,12 @@ export function TaskChatPanel({
       if (reqSeqRef.current !== reqSeq) {
         return;
       }
+      pendingPrependScrollRef.current = scrollContainerRef.current
+        ? {
+            prevScrollHeight: scrollContainerRef.current.scrollHeight,
+            prevScrollTop: scrollContainerRef.current.scrollTop,
+          }
+        : snapshot;
       setMsgState((prev) => {
         const seen = new Set(prev.items.map((m) => m.id));
         const added = res.items.filter((m) => !seen.has(m.id));
@@ -334,6 +359,25 @@ export function TaskChatPanel({
       setLoadingMore(false);
     }
   };
+
+  useLayoutEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) {
+      return;
+    }
+    if (pendingPrependScrollRef.current) {
+      const { prevScrollHeight, prevScrollTop } =
+        pendingPrependScrollRef.current;
+      pendingPrependScrollRef.current = null;
+      const delta = el.scrollHeight - prevScrollHeight;
+      el.scrollTop = prevScrollTop + Math.max(0, delta);
+      return;
+    }
+    if (pendingBottomPinRef.current && !loading) {
+      pendingBottomPinRef.current = false;
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [taskId, threadKind, loading, msgState.items.length, msgState.visibleCount]);
 
   const messages = msgState.items;
   const visibleCount = msgState.visibleCount;
@@ -437,6 +481,7 @@ export function TaskChatPanel({
         memberId: producerMemberId ?? undefined,
       });
       setComposerText("");
+      pendingBottomPinRef.current = true;
       setMsgState((prev) =>
         prev.items.some((m) => m.id === res.message.id)
           ? prev
@@ -506,6 +551,7 @@ export function TaskChatPanel({
         memberId: producerMemberId ?? undefined,
       });
       setReplyDrafts((prev) => ({ ...prev, [questionMsgId]: "" }));
+      pendingBottomPinRef.current = true;
       setMsgState((prev) =>
         prev.items.some((m) => m.id === res.replyMessage.id)
           ? prev
@@ -532,23 +578,26 @@ export function TaskChatPanel({
 
   return (
     <div
-      className={`flex flex-col rounded-2xl border border-slate-800 bg-slate-900/80 ${
+      className={`gs-card flex flex-col rounded-2xl border ${
         compact ? "h-[520px]" : "h-[calc(100vh-11rem)] min-h-[420px]"
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-hairline)] px-3.5 py-2.5">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h3 className="truncate text-sm font-semibold text-slate-100">
+          <div className="flex items-center gap-2 min-w-0">
+            <h3
+              title={taskTitle ?? `任务 ${taskId}`}
+              className="min-w-0 flex-1 truncate text-sm font-semibold tracking-[-0.01em] text-[var(--gs-text)]"
+            >
               {taskTitle ?? `任务 ${taskId}`}
             </h3>
             {taskStatus && (
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+              <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0.5 text-[10px]">
                 {TASK_STATUS_LABELS[taskStatus]}
               </span>
             )}
           </div>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] gs-text-muted">
             {agentLabel ? `CLI: ${agentLabel}` : "Agent 会话"}
             {activeRunId ? ` · Run ${activeRunId.slice(0, 8)}` : ""}
           </p>
@@ -558,9 +607,9 @@ export function TaskChatPanel({
           type="button"
           disabled={cancelling || isTerminalTask}
           onClick={() => void handleCancelTask()}
-          className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-40"
+          className="gs-callout gs-callout-danger inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium hover:opacity-90 disabled:opacity-40"
         >
-          <OctagonX className="h-3.5 w-3.5" />
+          <StudioIcon name="stop-alert" size="sm" />
           <span>强制停止/取消任务</span>
         </button>
       </div>
@@ -568,7 +617,7 @@ export function TaskChatPanel({
       <div
         role="tablist"
         aria-label="会话线程切换"
-        className="flex items-center gap-1.5 border-b border-slate-800 bg-slate-950/50 px-3.5 py-1.5 text-xs"
+        className="flex items-center gap-1.5 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)]/65 px-3.5 py-1.5 text-xs"
       >
         <button
           type="button"
@@ -577,8 +626,8 @@ export function TaskChatPanel({
           onClick={() => setThreadKind("task_session")}
           className={`rounded-lg px-2.5 py-1 font-medium transition ${
             threadKind === "task_session"
-              ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/30"
-              : "text-slate-400 hover:text-slate-200"
+              ? "gs-segmented-item-active"
+              : "gs-text-muted hover:text-[var(--gs-text)]"
           }`}
         >
           执行对话 (task_session)
@@ -590,22 +639,27 @@ export function TaskChatPanel({
           onClick={() => setThreadKind("structured_thread")}
           className={`rounded-lg px-2.5 py-1 font-medium transition ${
             threadKind === "structured_thread"
-              ? "bg-cyan-500/20 text-cyan-200 border border-cyan-500/30"
-              : "text-slate-400 hover:text-slate-200"
+              ? "gs-segmented-item-active"
+              : "gs-text-muted hover:text-[var(--gs-text)]"
           }`}
         >
           跨成员协商 (structured_thread)
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+      <div
+        ref={scrollContainerRef}
+        data-testid="task-chat-scroll-container"
+        className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden gs-scroll-pane p-3.5"
+      >
+        <div className="gs-stack-list">
         {(hiddenEarlierCount > 0 || nextCursor) && (
           <div className="flex justify-center pb-1">
             <button
               type="button"
               disabled={loadingMore}
               onClick={() => void handleLoadMore()}
-              className="rounded-full border border-slate-700 bg-slate-800/80 px-3 py-1 text-[11px] text-slate-300 hover:bg-slate-700 disabled:opacity-50"
+              className="gs-btn-ghost rounded-full border px-3 py-1 text-[11px] disabled:opacity-50"
             >
               {loadingMore
                 ? "加载中..."
@@ -617,11 +671,11 @@ export function TaskChatPanel({
         )}
 
         {loading && messages.length === 0 ? (
-          <p className="text-center text-xs text-slate-500 py-6">
+          <p className="text-center text-xs gs-text-muted py-6">
             正在加载对话记录...
           </p>
         ) : visibleMessages.length === 0 && groupedLiveBlocks.length === 0 ? (
-          <p className="text-center text-xs text-slate-500 py-6">
+          <p className="text-center text-xs gs-text-muted py-6">
             {threadKind === "structured_thread"
               ? "暂无跨成员协商与问答记录。"
               : "暂无消息记录，可在下方直接向 Agent 发送指令。"}
@@ -643,37 +697,38 @@ export function TaskChatPanel({
             return (
               <div
                 key={msg.id}
+                data-task-message-id={msg.id}
                 data-testid={`tool-block-${msg.id}`}
-                className="rounded-xl border border-slate-800 bg-slate-950/90 text-xs"
+                className="gs-surface-subtle rounded-xl border text-xs"
               >
                 <button
                   type="button"
                   aria-expanded={expanded}
                   onClick={() => toggleToolExpand(msg.id)}
-                  className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-slate-300 hover:text-cyan-200"
+                  className="flex w-full min-w-0 items-center justify-between gap-2 px-3 py-1.5 text-left text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
                 >
-                  <span className="inline-flex items-center gap-1.5 truncate font-mono text-[11px]">
-                    <Wrench className="h-3 w-3 text-cyan-400 shrink-0" />
-                    <span className="truncate">
+                  <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-1.5 font-mono text-[11px]">
+                    <StudioIcon name="wrench" size="xs" tone="accent" className="shrink-0" />
+                    <span className="min-w-0 truncate">
                       {getToolHeaderLabel(eventKind, toolName)}
                     </span>
                   </span>
-                  <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 shrink-0">
+                  <span className="inline-flex items-center gap-1 text-[10px] gs-text-muted shrink-0">
                     <span>{expanded ? "收起" : "展开"}</span>
                     {expanded ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
+                      <StudioIcon name="chevron-down" size="sm" />
                     ) : (
-                      <ChevronRight className="h-3.5 w-3.5" />
+                      <StudioIcon name="chevron-right" size="sm" />
                     )}
                   </span>
                 </button>
                 {expanded && (
-                  <div className="border-t border-slate-800 px-3 py-2 text-[11px] text-slate-300 space-y-1">
+                  <div className="border-t border-[var(--gs-border)] px-3 py-2 text-[11px] text-[var(--gs-text-secondary)] space-y-1">
                     <pre className="whitespace-pre-wrap font-mono break-words">
                       {msg.bodyMd}
                     </pre>
                     {Object.keys(msg.payload).length > 0 && (
-                      <pre className="whitespace-pre-wrap font-mono text-[10px] text-slate-400 break-all">
+                      <pre className="whitespace-pre-wrap font-mono text-[10px] gs-text-muted break-all">
                         {JSON.stringify(msg.payload, null, 2)}
                       </pre>
                     )}
@@ -693,16 +748,17 @@ export function TaskChatPanel({
           return (
             <div
               key={msg.id}
+              data-task-message-id={msg.id}
               className={`flex flex-col ${isHuman ? "items-end" : "items-start"}`}
             >
               <div
-                className={`max-w-[88%] rounded-2xl px-3.5 py-2 text-xs space-y-1.5 ${
+                className={`max-w-[88%] rounded-2xl px-3.5 py-2 space-y-1.5 ${
                   isHuman
-                    ? "bg-cyan-500/20 border border-cyan-500/30 text-slate-100"
-                    : "bg-slate-800/80 border border-slate-700/70 text-slate-200"
+                    ? "gs-user-bubble"
+                    : "gs-surface-subtle border text-[var(--gs-text)]"
                 }`}
               >
-                <div className="flex items-center justify-between gap-3 text-[10px] text-slate-400">
+                <div className="flex items-center justify-between gap-3 text-[10px] gs-text-muted">
                   <span>
                     {isHuman ? "制作人" : "Agent"} · {msg.msgType}
                   </span>
@@ -710,12 +766,17 @@ export function TaskChatPanel({
                     {formatTimeShort(msg.createdAt)}
                   </span>
                 </div>
-                <div className="whitespace-pre-wrap break-words leading-relaxed">
-                  {msg.bodyMd}
-                </div>
+                <MarkdownContent
+                  content={msg.bodyMd}
+                  className="gs-chat-prose-compact"
+                  context={{
+                    surface: "chat",
+                    projectId: selectedProjectId !== "all" ? selectedProjectId : null,
+                  }}
+                />
 
                 {needsInlineReply && (
-                  <div className="pt-1.5 border-t border-slate-700/60 space-y-1.5">
+                  <div className="pt-1.5 border-t border-[var(--gs-border)] space-y-1.5">
                     <div className="flex gap-1.5">
                       <input
                         type="text"
@@ -729,13 +790,13 @@ export function TaskChatPanel({
                           }))
                         }
                         placeholder="回复 Agent 提问..."
-                        className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100 disabled:opacity-50"
+                        className="gs-input flex-1 rounded-lg border px-2 py-1 text-[11px] disabled:opacity-50"
                       />
                       <button
                         type="button"
                         disabled={isReplying || !(replyDrafts[msg.id] ?? "").trim()}
                         onClick={() => void handleReplyQuestion(msg.id)}
-                        className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                        className="gs-btn-primary rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
                       >
                         {isReplying ? "回复中..." : "回复"}
                       </button>
@@ -743,7 +804,7 @@ export function TaskChatPanel({
                     {replyErr && (
                       <div
                         role="alert"
-                        className="rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-300"
+                        className="gs-callout gs-callout-danger rounded px-2 py-1 text-[11px]"
                       >
                         {replyErr}
                       </div>
@@ -758,14 +819,14 @@ export function TaskChatPanel({
         {groupedLiveBlocks.length > 0 && (
           <div
             data-testid="live-transcript-stream"
-            className="space-y-2 pt-2 border-t border-slate-800/80"
+            className="gs-stack-tight pt-2 border-t border-[var(--gs-hairline)]"
           >
             {groupedLiveBlocks.map((block) => {
               if (block.kind === "thinking") {
                 return (
                   <div
                     key={block.key}
-                    className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-[11px] italic text-slate-400 whitespace-pre-wrap"
+                    className="gs-surface-subtle rounded-xl border px-3 py-2 text-[11px] italic gs-text-muted whitespace-pre-wrap"
                   >
                     思考摘要：{block.text}
                   </div>
@@ -775,13 +836,20 @@ export function TaskChatPanel({
                 return (
                   <div
                     key={block.key}
-                    className="rounded-2xl border border-cyan-500/30 bg-slate-800/90 px-3.5 py-2 text-xs text-slate-100 whitespace-pre-wrap"
+                    className="gs-editorial-card gs-editorial-card-info rounded-2xl px-3.5 py-2 pl-4 text-[var(--gs-text)] whitespace-pre-wrap"
                   >
-                    <div className="mb-1 flex items-center gap-1.5 text-[10px] text-cyan-300">
-                      <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                    <div className="mb-1 flex items-center gap-1.5 text-[10px] gs-status-text-success font-medium">
+                      <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
                       <span>实时输出</span>
                     </div>
-                    {block.text}
+                    <MarkdownContent
+                      content={block.text}
+                      className="gs-chat-prose-compact"
+                      context={{
+                        surface: "chat",
+                        projectId: selectedProjectId !== "all" ? selectedProjectId : null,
+                      }}
+                    />
                   </div>
                 );
               }
@@ -791,29 +859,29 @@ export function TaskChatPanel({
                   <div
                     key={block.key}
                     data-testid={`live-tool-block-${block.entry.seq}`}
-                    className="rounded-xl border border-slate-800 bg-slate-950/90 text-xs"
+                    className="gs-surface-subtle rounded-xl border text-xs"
                   >
                     <button
                       type="button"
                       aria-expanded={expanded}
                       onClick={() => toggleToolExpand(block.key)}
-                      className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-slate-300 hover:text-cyan-200"
+                      className="flex w-full min-w-0 items-center justify-between gap-2 px-3 py-1.5 text-left text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
                     >
-                      <span className="inline-flex items-center gap-1.5 truncate font-mono text-[11px]">
-                        <Wrench className="h-3 w-3 text-cyan-400 shrink-0" />
-                        <span>
+                      <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-1.5 font-mono text-[11px]">
+                        <StudioIcon name="wrench" size="xs" tone="accent" className="shrink-0" />
+                        <span className="min-w-0 truncate">
                           {getToolHeaderLabel(
                             block.entry.eventKind,
                             block.entry.toolName,
                           )}
                         </span>
                       </span>
-                      <span className="text-[10px] text-slate-500">
+                      <span className="text-[10px] gs-text-muted shrink-0">
                         {expanded ? "收起" : "展开"}
                       </span>
                     </button>
                     {expanded && (
-                      <div className="border-t border-slate-800 px-3 py-2 font-mono text-[11px] text-slate-300 whitespace-pre-wrap">
+                      <div className="border-t border-[var(--gs-border)] px-3 py-2 font-mono text-[11px] text-[var(--gs-text-secondary)] whitespace-pre-wrap">
                         {block.entry.text ??
                           JSON.stringify(block.entry.payload ?? {}, null, 2)}
                       </div>
@@ -824,7 +892,7 @@ export function TaskChatPanel({
               return (
                 <div
                   key={block.key}
-                  className="text-center text-[10px] text-slate-500 py-1"
+                  className="text-center text-[10px] gs-text-muted py-1"
                 >
                   — 回合结束 ({formatTimeShort(block.ts)}) —
                 </div>
@@ -832,50 +900,54 @@ export function TaskChatPanel({
             })}
           </div>
         )}
+        </div>
       </div>
 
-      <div className="border-t border-slate-800 p-3 space-y-2">
+      <div className="shrink-0 bg-[var(--gs-bg)] px-2.5 pb-2.5 pt-1.5 space-y-2">
         {feedbackBanner && (
           <div
             role="status"
-            className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] text-cyan-200"
+            className="gs-callout gs-callout-info rounded-lg px-2.5 py-1 text-[11px]"
           >
             {feedbackBanner}
           </div>
         )}
         {threadKind === "task_session" ? (
-          <>
+          <div
+            data-testid="task-chat-composer-shell"
+            className="gs-composer w-full rounded-[16px] border px-3 pt-2 pb-2 transition"
+          >
             <textarea
               rows={2}
               aria-label="发送指令给 Agent"
               value={composerText}
               onChange={(e) => setComposerText(e.target.value)}
-              placeholder="输入指导意见、纠偏命令或追问内容..."
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+              placeholder="输入指导意见、纠偏命令或追问内容…"
+              className="gs-chat-input gs-chat-prose-compact w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)]"
             />
-            <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5 pt-1">
               <button
                 type="button"
                 disabled={sending || !composerText.trim()}
                 onClick={() => void handleSendChat("interrupt")}
-                className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
+                className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium disabled:opacity-40 transition"
               >
-                <Zap className="h-3.5 w-3.5" />
+                <StudioIcon name="zap" size="xs" />
                 <span>立即中断转向</span>
               </button>
               <button
                 type="button"
                 disabled={sending || !composerText.trim()}
                 onClick={() => void handleSendChat("queue")}
-                className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-40"
+                className="gs-btn-primary inline-flex h-7 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold disabled:opacity-40 transition"
               >
-                <Send className="h-3.5 w-3.5" />
+                <StudioIcon name="send" size="xs" weight="fill" />
                 <span>排队发送</span>
               </button>
             </div>
-          </>
+          </div>
         ) : (
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] gs-text-muted">
             跨成员协商线程展示结构化提问与交接记录；如有待回复提问，请直接在消息卡片内填写并提交回复。
           </p>
         )}

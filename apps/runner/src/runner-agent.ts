@@ -40,6 +40,7 @@ import {
   type CleanupStaleSandboxesResult,
 } from "./sandbox/cleanup.js";
 import { syncSkillCache } from "./sandbox/run-sandbox.js";
+import { inspectLocalProjectPath } from "./local-path-inspector.js";
 
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
 const DEFAULT_CLEANUP_INTERVAL_MS = 6 * 3600 * 1000;
@@ -722,7 +723,104 @@ export class RunnerAgent {
       case "lock.revoked":
         this.handleLockRevoked(msg);
         return;
+
+      case "runner.inspect_path":
+        this.handleInspectPath(msg);
+        return;
     }
+  }
+
+  private handleInspectPath(
+    msg: Extract<ServerToRunnerMessage, { type: "runner.inspect_path" }>,
+  ): void {
+    try {
+      const inspected = inspectLocalProjectPath(msg.localPath, msg.scanSkills);
+      this.sendWs({
+        type: "runner.inspect_path_result",
+        requestId: msg.requestId,
+        ok: true,
+        localPath: inspected.localPath,
+        exists: inspected.exists,
+        isDirectory: inspected.isDirectory,
+        isGitRepo: inspected.isGitRepo,
+        detectedEngine: inspected.detectedEngine,
+        hasAgentsMd: inspected.hasAgentsMd,
+        agentsMdPreview: inspected.agentsMdPreview,
+        discoveredSkills: inspected.discoveredSkills,
+      });
+    } catch (err) {
+      this.sendWs({
+        type: "runner.inspect_path_result",
+        requestId: msg.requestId,
+        ok: false,
+        localPath: msg.localPath,
+        exists: false,
+        isDirectory: false,
+        isGitRepo: false,
+        detectedEngine: "custom",
+        hasAgentsMd: false,
+        discoveredSkills: [],
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private async downloadRunAttachments(
+    runId: string,
+    attachments: ReadonlyArray<{
+      id: string;
+      name: string;
+      mimeType: string;
+      downloadPath: string;
+    }>,
+  ): Promise<Array<{ name: string; localFilePath: string; mimeType: string }>> {
+    if (attachments.length === 0) {
+      return [];
+    }
+    const attachDir = path.join(
+      path.resolve(this.config.artifactsRoot),
+      "runs",
+      runId,
+      "attachments",
+    );
+    fs.mkdirSync(attachDir, { recursive: true });
+
+    const saved: Array<{ name: string; localFilePath: string; mimeType: string }> =
+      [];
+
+    for (const att of attachments) {
+      try {
+        const safeBase =
+          path.basename(att.name).replace(/[^\w.\-\u4e00-\u9fff]+/g, "_") ||
+          "attachment";
+        const destPath = path.join(attachDir, `${att.id.slice(0, 8)}-${safeBase}`);
+        const targetUrl = att.downloadPath.startsWith("http")
+          ? att.downloadPath
+          : `${this.httpBaseUrl}${att.downloadPath.startsWith("/") ? "" : "/"}${att.downloadPath}`;
+        const runnerToken = this.config.runnerToken?.trim() ?? "";
+        const res = await fetch(targetUrl, {
+          headers: runnerToken
+            ? {
+                Authorization: `Bearer ${runnerToken}`,
+              }
+            : undefined,
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!res.ok) {
+          continue;
+        }
+        const buf = Buffer.from(await res.arrayBuffer());
+        fs.writeFileSync(destPath, buf);
+        saved.push({
+          name: att.name,
+          localFilePath: destPath,
+          mimeType: att.mimeType,
+        });
+      } catch {
+        // 单个附件拉取失败不阻断主体会话执行
+      }
+    }
+    return saved;
   }
 
   private async handleRunStart(
@@ -732,7 +830,19 @@ export class RunnerAgent {
       return;
     }
 
-    const resolvedLocalPath = path.resolve(msg.localPath);
+    const effectiveLocalPath =
+      msg.localPath === "__STUDIO_SANDBOX__"
+        ? path.join(
+            path.resolve(this.config.cacheRoot),
+            "discussion-workspaces",
+            msg.runId,
+          )
+        : msg.localPath;
+    if (msg.localPath === "__STUDIO_SANDBOX__") {
+      fs.mkdirSync(effectiveLocalPath, { recursive: true });
+    }
+
+    const resolvedLocalPath = path.resolve(effectiveLocalPath);
     let effectiveBranchName =
       msg.workspaceMode === "git_worktree"
         ? msg.branchName?.trim() || `studio/task-${msg.taskId.slice(0, 8)}`
@@ -871,7 +981,7 @@ export class RunnerAgent {
           }
         }
 
-        const bridgeLocalPath = worktreePath ?? msg.localPath;
+        const bridgeLocalPath = worktreePath ?? resolvedLocalPath;
         this.bridge.registerRun({
           runId: msg.runId,
           taskToken: msg.taskToken,
@@ -887,16 +997,26 @@ export class RunnerAgent {
         });
         bridgeRegistered = true;
 
+        const downloadedAttachments = msg.attachments?.length
+          ? await this.downloadRunAttachments(msg.runId, msg.attachments)
+          : [];
+        const attachmentNote =
+          downloadedAttachments.length > 0
+            ? `\n\n## Attached Files (Downloaded to local disk for inspection)\n${downloadedAttachments
+                .map((a) => `- ${a.name} (${a.mimeType}): \`${a.localFilePath}\``)
+                .join("\n")}`
+            : "";
+
         const result = await this.getAdapter().startRun(
           {
             runId: msg.runId,
             projectId: msg.projectId,
             taskId: msg.taskId,
             agentId: msg.agentId,
-            localPath: msg.localPath,
+            localPath: resolvedLocalPath,
             worktreePath,
             workspaceMode: msg.workspaceMode,
-            briefMd: msg.briefMd,
+            briefMd: `${msg.briefMd}${attachmentNote}`,
             skills: msg.skills,
             model: msg.model,
             effort: msg.effort,
@@ -993,6 +1113,17 @@ export class RunnerAgent {
     }
 
     try {
+      const downloadedAttachments = msg.attachments?.length
+        ? await this.downloadRunAttachments(msg.runId, msg.attachments)
+        : [];
+      const attachmentSuffix =
+        downloadedAttachments.length > 0
+          ? `\n\n[附件已下载至本地供读取]\n${downloadedAttachments
+              .map((a) => `- ${a.name} (${a.mimeType}): ${a.localFilePath}`)
+              .join("\n")}`
+          : "";
+      const effectiveMessageMd = `${msg.messageMd}${attachmentSuffix}`;
+
       const inspection = await this.getAdapter().inspectRun({
         runId: msg.runId,
       });
@@ -1006,7 +1137,7 @@ export class RunnerAgent {
           msg.runId,
           {
             mode: msg.mode,
-            messageMd: msg.messageMd,
+            messageMd: effectiveMessageMd,
             messageId: msg.messageId,
             externalSessionId:
               msg.externalSessionId ?? tracked.externalSessionId,
@@ -1026,7 +1157,7 @@ export class RunnerAgent {
             agentId: tracked.agentId,
             localPath: tracked.localPath,
             worktreePath: tracked.worktreePath,
-            messageMd: msg.messageMd,
+            messageMd: effectiveMessageMd,
             externalSessionId:
               msg.externalSessionId ?? tracked.externalSessionId,
             artifactsRoot: this.config.artifactsRoot,

@@ -1,0 +1,139 @@
+{
+  "slug": "gs-eng-game-superpowers",
+  "name": "游戏工程方法论与可测试架构守卫",
+  "category": "engineering",
+  "ownerRole": "engineer",
+  "engineRole": "dual_engine",
+  "engines": [
+    "unity",
+    "web",
+    "godot",
+    "custom"
+  ],
+  "taskTypes": [
+    "coding",
+    "integration"
+  ],
+  "license": "MIT",
+  "upstream": "obra/superpowers, unclebob/ub-mode, affaan-m/ECC (game-adapted)",
+  "description": "借鉴 Superpowers 纪律并深度适配游戏研发：Pure Core / Engine Shell 物理隔离、确定性时钟与随机源、先验证规格再红绿 TDD。",
+  "tags": [
+    "builtin",
+    "v2",
+    "engineer",
+    "superpowers",
+    "architecture",
+    "tdd",
+    "unity",
+    "web"
+  ],
+  "requiredLocks": [],
+  "requiredTools": [],
+  "checklist": [
+    "Pure Core 与 Engine Shell 是否物理隔离（零 UnityEngine / DOM 引用）？",
+    "核心逻辑是否注入确定性 IClock / IRng（零裸 Random / DateTime.Now）？",
+    "编码前是否落盘 L0-L3 验证矩阵并遵循 Red -> Green -> Refactor TDD？"
+  ],
+  "expectedOutputs": [
+    "docs/tech/arch-plan.md",
+    "Pure Core 隔离代码",
+    "arch-check.json"
+  ],
+  "cliSpec": {
+    "namespace": "eng",
+    "actions": [
+      {
+        "id": "check-arch",
+        "label": "Pure Core 架构隔离与确定性扫描",
+        "description": "扫描 Unity Assets/Scripts/Core 或 Web src/core 中的引擎耦合与非确定性随机源违规",
+        "command": "node scripts/capabilities/gs-cap.mjs run gs-eng-game-superpowers:check-arch --engine unity --json",
+        "params": [
+          {
+            "name": "target",
+            "label": "项目根目录",
+            "type": "path",
+            "required": false,
+            "defaultValue": "."
+          },
+          {
+            "name": "engine",
+            "label": "目标引擎",
+            "type": "enum",
+            "required": false,
+            "defaultValue": "dual",
+            "options": [
+              "unity",
+              "web",
+              "dual"
+            ]
+          }
+        ],
+        "outputs": [
+          {
+            "kind": "json",
+            "pathHint": "arch-check.json"
+          }
+        ],
+        "requiresApproval": null
+      }
+    ]
+  },
+  "cuiSpec": {
+    "slashCommand": "/eng-plan",
+    "aliases": [
+      "/arch",
+      "/superpowers"
+    ],
+    "intakeCard": {
+      "title": "工程架构与前置验证计划",
+      "description": "锁定 Pure Core 边界、确定性随机源与 L0-L3 验证矩阵",
+      "maxQuestions": 3,
+      "fields": [
+        {
+          "name": "engine",
+          "label": "目标引擎",
+          "type": "enum",
+          "required": true,
+          "defaultValue": "unity",
+          "options": [
+            "unity",
+            "web",
+            "dual"
+          ]
+        },
+        {
+          "name": "target",
+          "label": "扫描路径",
+          "type": "path",
+          "required": false,
+          "defaultValue": "."
+        }
+      ]
+    },
+    "approvalCards": []
+  },
+  "uiSpec": {
+    "workshopPanel": "runner_and_doctor",
+    "inspectorViewer": "unity_console",
+    "mcpAppEntry": null
+  },
+  "promptLayers": {
+    "l0Summary": "游戏版 Superpowers 6 步工程纪律与 Pure Core 隔离守卫",
+    "l1ContractPath": "SKILL.md",
+    "l2References": [
+      "references/game-superpowers-checklist.md"
+    ]
+  },
+  "externalTools": [
+    {
+      "id": "dotnet",
+      "name": ".NET SDK (C# 单测与 NetArchTest)",
+      "kind": "cli",
+      "optional": true,
+      "binary": "dotnet",
+      "envVars": [],
+      "setupHint": "安装 .NET 8/10 SDK 可执行纯 C# 1 秒千局单测与架构测试。",
+      "fallbackHint": "无 .NET 时使用内置纯 Node 静态架构隔离扫描器。"
+    }
+  ]
+}

@@ -6,25 +6,39 @@ import type {
   preHandlerHookHandler,
 } from "fastify";
 import { ZodError, type ZodType, type ZodTypeDef } from "zod";
+import type { UserPermission } from "@gamestudio/protocol";
 import type { AuthService, AuthUser } from "../auth/auth-service.js";
 import { AuthError, type TaskTokenRevocationSet } from "../auth/tokens.js";
 import type { ServerConfig } from "../config.js";
 import type { TranscriptCoalescer } from "../realtime/transcript-buffer.js";
 import type { WsHub } from "../realtime/ws-hub.js";
+import type { RelayService } from "../relay/relay-service.js";
 import type { ArtifactService } from "../services/artifact-service.js";
 import type { BlockerService } from "../services/blocker-service.js";
+import type { BlueprintService } from "../services/blueprint-service.js";
 import type { ConversationService } from "../services/conversation-service.js";
 import type { DagService } from "../services/dag-service.js";
+import type { DiscussionService } from "../services/discussion-service.js";
+import type { DispatcherService } from "../services/dispatcher-service.js";
+import type { EvolutionService } from "../services/evolution-service.js";
 import type { GateService } from "../services/gate-service.js";
 import { ServiceError } from "../services/json-helpers.js";
 import type { LockService } from "../services/lock-service.js";
 import type { McpDispatcher } from "../services/mcp-dispatcher.js";
 import type { MemberService } from "../services/member-service.js";
+import type { SchedulingOrchestrator } from "../scheduling/scheduling-orchestrator.js";
 import type { ProjectService } from "../services/project-service.js";
 import type { RunnerService } from "../services/runner-service.js";
 import type { SchedulerService } from "../services/scheduler-service.js";
 import type { SkillService } from "../services/skill-service.js";
+import type { CapabilityRunnerService } from "../services/capability-runner-service.js";
+import type { SubscriptionUsageService } from "../services/subscription-usage-service.js";
+import type { LanPairingService } from "../services/lan-pairing-service.js";
 import type { TaskService } from "../services/task-service.js";
+import type { StudioPluginService } from "../services/studio-plugin-service.js";
+import type { UnityPreviewService } from "../services/unity-preview-service.js";
+import type { UpdateDistributionService } from "../services/update-distribution-service.js";
+import type { WorkflowService } from "../services/workflow-service.js";
 
 export interface RunnerAuthInfo {
   tokenId: string;
@@ -42,6 +56,140 @@ declare module "fastify" {
 export const SANDBOX_CSP_HEADER =
   "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; frame-ancestors 'self'";
 
+/** 原生桌面 / 手机壳（Tauri / Capacitor）与本地开发显式允许的跨源列表 */
+export const ALLOWED_NATIVE_APP_ORIGINS: ReadonlySet<string> = new Set([
+  "tauri://localhost",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
+  "capacitor://localhost",
+  "http://localhost",
+  "https://localhost",
+]);
+
+function extractOriginFromHeader(value: string | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  try {
+    const parsed = new URL(value);
+    if (!parsed.protocol || !parsed.host) {
+      return null;
+    }
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveAllowedCorsOrigin(
+  originHeader: string | undefined,
+  extraOriginsCsv?: string,
+): string | null {
+  if (!originHeader) {
+    return null;
+  }
+  const normalized = originHeader.trim();
+  if (ALLOWED_NATIVE_APP_ORIGINS.has(normalized)) {
+    return normalized;
+  }
+  if (/^http:\/\/localhost:\d+$/i.test(normalized) || /^http:\/\/127\.0\.0\.1:\d+$/i.test(normalized)) {
+    return normalized;
+  }
+  if (extraOriginsCsv) {
+    const extra = extraOriginsCsv
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (extra.includes(normalized)) {
+      return normalized;
+    }
+  }
+  return null;
+}
+
+export function resolveSandboxCspHeader(req?: FastifyRequest): string {
+  if (!req) {
+    return SANDBOX_CSP_HEADER;
+  }
+  const originHeader =
+    typeof req.headers.origin === "string"
+      ? req.headers.origin
+      : extractOriginFromHeader(
+          typeof req.headers.referer === "string"
+            ? req.headers.referer
+            : undefined,
+        );
+  const allowedOrigin = resolveAllowedCorsOrigin(
+    originHeader ?? undefined,
+    process.env.STUDIO_ALLOWED_ORIGINS,
+  );
+  if (!allowedOrigin) {
+    return SANDBOX_CSP_HEADER;
+  }
+  return SANDBOX_CSP_HEADER.replace(
+    "frame-ancestors 'self'",
+    `frame-ancestors 'self' ${allowedOrigin}`,
+  );
+}
+
+/** 构造适用于 WebGL/WASM 游戏沙箱的路径隔离 CSP 响应头（不放开无关接口与 Cookie） */
+export function resolveWebGlSandboxCspHeader(
+  req: FastifyRequest | undefined,
+  sandboxPathPrefix: string,
+): string {
+  const cleanPrefix = sandboxPathPrefix.startsWith("/")
+    ? sandboxPathPrefix.endsWith("/")
+      ? sandboxPathPrefix
+      : `${sandboxPathPrefix}/`
+    : `/${sandboxPathPrefix.replace(/\/+$/, "")}/`;
+
+  let originPrefix = cleanPrefix;
+  if (req) {
+    const rawHost =
+      typeof req.headers.host === "string" ? req.headers.host.trim() : "";
+    const safeHost = /^[a-zA-Z0-9.:\[\]-]+$/.test(rawHost) ? rawHost : "";
+    const rawProto =
+      typeof req.headers["x-forwarded-proto"] === "string"
+        ? req.headers["x-forwarded-proto"].split(",")[0]?.trim()
+        : req.protocol;
+    const safeProto = rawProto === "https" ? "https" : "http";
+    if (safeHost) {
+      originPrefix = `${safeProto}://${safeHost}${cleanPrefix}`;
+    }
+  }
+
+  let frameAncestors = "frame-ancestors 'self'";
+  if (req) {
+    const originHeader =
+      typeof req.headers.origin === "string"
+        ? req.headers.origin
+        : extractOriginFromHeader(
+            typeof req.headers.referer === "string"
+              ? req.headers.referer
+              : undefined,
+          );
+    const allowedOrigin = resolveAllowedCorsOrigin(
+      originHeader ?? undefined,
+      process.env.STUDIO_ALLOWED_ORIGINS,
+    );
+    if (allowedOrigin) {
+      frameAncestors = `frame-ancestors 'self' ${allowedOrigin}`;
+    }
+  }
+
+  return [
+    `default-src 'self' ${originPrefix}`,
+    `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: ${originPrefix}`,
+    `style-src 'self' 'unsafe-inline' ${originPrefix}`,
+    `img-src 'self' data: blob: ${originPrefix}`,
+    `media-src 'self' data: blob: ${originPrefix}`,
+    `font-src 'self' data: blob: ${originPrefix}`,
+    `connect-src 'self' blob: data: ${originPrefix}`,
+    `worker-src 'self' blob: ${originPrefix}`,
+    frameAncestors,
+  ].join("; ");
+}
+
 /** 全量注入 HTTP 路由共享的应用依赖上下文 */
 export interface AppContext {
   config: ServerConfig;
@@ -52,6 +200,7 @@ export interface AppContext {
   projectService: ProjectService;
   runnerService: RunnerService;
   skillService: SkillService;
+  capabilityRunnerService: CapabilityRunnerService;
   memberService: MemberService;
   dagService: DagService;
   taskService: TaskService;
@@ -61,9 +210,21 @@ export interface AppContext {
   gateService: GateService;
   artifactService: ArtifactService;
   conversationService: ConversationService;
+  workflowService: WorkflowService;
+  discussionService: DiscussionService;
+  blueprintService: BlueprintService;
+  schedulingOrchestrator: SchedulingOrchestrator;
+  dispatcherService: DispatcherService;
+  evolutionService: EvolutionService;
   mcpDispatcher: McpDispatcher;
   transcriptCoalescer: TranscriptCoalescer;
   wsHub: WsHub;
+  relayService: RelayService;
+  subscriptionUsageService: SubscriptionUsageService;
+  lanPairingService: LanPairingService;
+  updateDistributionService: UpdateDistributionService;
+  studioPluginService: StudioPluginService;
+  unityPreviewService: UnityPreviewService;
 }
 
 /** 统一校验请求体或查询参数并抛出 400 ServiceError */
@@ -93,15 +254,159 @@ export function extractBearerToken(req: FastifyRequest): string {
   return header.slice(7).trim();
 }
 
-/** 人类制作人 / Web 客户端 Session Cookie 鉴权守卫 */
+export interface CandidateSessionToken {
+  token: string;
+  source: "cookie" | "bearer" | "query";
+}
+
+/** 按优先级提取请求中携带的所有候选会话令牌，避免过期 Cookie 遮蔽有效 Bearer Token */
+export function extractCandidateSessionTokens(
+  ctx: AppContext,
+  req: FastifyRequest,
+): CandidateSessionToken[] {
+  const candidates: CandidateSessionToken[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (token: string, source: CandidateSessionToken["source"]) => {
+    const clean = token.trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    candidates.push({ token: clean, source });
+  };
+
+  const cookieToken = req.cookies?.[ctx.config.cookieName];
+  if (typeof cookieToken === "string" && cookieToken.trim()) {
+    pushUnique(cookieToken, "cookie");
+  }
+  const bearer = extractBearerToken(req);
+  if (bearer) {
+    pushUnique(bearer, "bearer");
+  }
+  if (req.method === "GET") {
+    const pathname = (req.url ?? "").split("?")[0] ?? "";
+    if (
+      pathname.startsWith("/api/artifacts/") ||
+      pathname.startsWith("/api/capabilities/runs/") ||
+      /^\/api\/discussions\/[^/]+\/attachments\//.test(pathname) ||
+      /^\/api\/dispatch\/global\/attachments\/[^/]+$/.test(pathname) ||
+      /^\/api\/projects\/[^/]+\/dispatch\/attachments\/[^/]+$/.test(pathname) ||
+      /^\/api\/projects\/[^/]+\/knowledge\/raw$/.test(pathname) ||
+      /^\/api\/projects\/[^/]+\/task-reports\/[^/]+\/diff-raw$/.test(pathname)
+    ) {
+      const query = req.query as Record<string, unknown> | undefined;
+      const queryToken = query?.sessionToken;
+      if (typeof queryToken === "string" && queryToken.trim()) {
+        pushUnique(queryToken, "query");
+      }
+    }
+  }
+  return candidates;
+}
+
+/** 统一提取用户会话令牌：Cookie 优先，其次 Bearer Token，文件直链 GET 允许 ?sessionToken */
+export function extractUserSessionToken(
+  ctx: AppContext,
+  req: FastifyRequest,
+): string {
+  return extractCandidateSessionTokens(ctx, req)[0]?.token ?? "";
+}
+
+function resolveSessionUser(
+  ctx: AppContext,
+  req: FastifyRequest,
+  reply: FastifyReply,
+): AuthUser | null {
+  const candidates = extractCandidateSessionTokens(ctx, req);
+  for (const cand of candidates) {
+    const verified = ctx.authService.verifySessionTokenWithMeta(cand.token);
+    if (!verified) continue;
+    if (cand.source === "cookie" && verified.renewed) {
+      reply.setCookie(ctx.config.cookieName, cand.token, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        maxAge: ctx.config.sessionTtlSec,
+        secure: ctx.config.cookieSecure,
+      });
+    }
+    return verified.user;
+  }
+  return null;
+}
+
+/** 人类制作人 / Web 客户端 Session Cookie / Bearer 鉴权守卫 */
 export function requireUserSession(ctx: AppContext): preHandlerHookHandler {
-  return async (req: FastifyRequest) => {
-    const rawToken = req.cookies?.[ctx.config.cookieName] ?? "";
-    const user = ctx.authService.verifySessionToken(rawToken);
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    const user = resolveSessionUser(ctx, req, reply);
     if (!user) {
       throw new AuthError("Authentication required", 401, "UNAUTHORIZED");
     }
     req.authUser = user;
+  };
+}
+
+/** 校验当前登录用户是否具备目标权限及项目访问范围 */
+export function assertUserPermission(
+  ctx: AppContext,
+  user: AuthUser,
+  permission: UserPermission,
+  projectId?: string | null,
+): void {
+  const scopedProjectId = projectId ?? undefined;
+  if (!ctx.authService.hasPermission(user, permission, scopedProjectId)) {
+    throw new AuthError(
+      `Permission '${permission}' denied`,
+      403,
+      "FORBIDDEN",
+    );
+  }
+}
+
+/** 校验当前登录用户是否有权查看指定项目 */
+export function assertProjectVisible(
+  ctx: AppContext,
+  user: AuthUser,
+  projectId: string,
+): void {
+  if (!ctx.authService.canUserAccessProject(user, projectId)) {
+    throw new AuthError(
+      `Project '${projectId}' access denied`,
+      403,
+      "FORBIDDEN",
+    );
+  }
+}
+
+/** 按当前用户可见项目集合过滤列表 */
+export function filterVisibleByProject<T>(
+  ctx: AppContext,
+  user: AuthUser,
+  items: readonly T[],
+  getProjectId: (item: T) => string | null | undefined,
+): T[] {
+  const allowed = ctx.authService.getAccessibleProjectIds(user);
+  if (allowed === null) {
+    return [...items];
+  }
+  return items.filter((item) => {
+    const pid = getProjectId(item);
+    return !pid || allowed.has(pid);
+  });
+}
+
+/** 带权限校验的用户鉴权 preHandler 守卫 */
+export function requirePermission(
+  ctx: AppContext,
+  permission: UserPermission,
+  resolveProjectId?: (req: FastifyRequest) => string | undefined,
+): preHandlerHookHandler {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    const user = resolveSessionUser(ctx, req, reply);
+    if (!user) {
+      throw new AuthError("Authentication required", 401, "UNAUTHORIZED");
+    }
+    req.authUser = user;
+    const projectId = resolveProjectId ? resolveProjectId(req) : undefined;
+    assertUserPermission(ctx, user, permission, projectId);
   };
 }
 
@@ -121,9 +426,29 @@ export function requireRunnerAuth(ctx: AppContext): preHandlerHookHandler {
 }
 
 /** 统一输出沙箱页面安全响应头并禁止透传 Cookie */
-export function applySandboxSecurityHeaders(reply: FastifyReply): void {
+export function applySandboxSecurityHeaders(
+  reply: FastifyReply,
+  req?: FastifyRequest,
+): void {
   reply.removeHeader("set-cookie");
-  reply.header("Content-Security-Policy", SANDBOX_CSP_HEADER);
+  reply.header("Content-Security-Policy", resolveSandboxCspHeader(req));
+  reply.header("X-Content-Type-Options", "nosniff");
+  reply.header("Referrer-Policy", "no-referrer");
+}
+
+/** 输出 Unity WebGL / WASM 游戏沙箱专用安全响应头（严格限定前缀来源 + 剥离 Cookie） */
+export function applyWebGlSandboxSecurityHeaders(
+  reply: FastifyReply,
+  req: FastifyRequest | undefined,
+  sandboxPathPrefix: string,
+): void {
+  reply.removeHeader("set-cookie");
+  reply.header(
+    "Content-Security-Policy",
+    resolveWebGlSandboxCspHeader(req, sandboxPathPrefix),
+  );
+  reply.header("Access-Control-Allow-Origin", "*");
+  reply.header("Cross-Origin-Resource-Policy", "cross-origin");
   reply.header("X-Content-Type-Options", "nosniff");
   reply.header("Referrer-Policy", "no-referrer");
 }

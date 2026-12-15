@@ -1,0 +1,309 @@
+import type { WorkerLiveActivity, WorkerLivePhase } from "./types.js";
+
+export interface ToolLoopWarning {
+  toolTitle: string;
+  streak: number;
+  fingerprint: string;
+}
+
+export interface ActivityUpdateResult {
+  activity: WorkerLiveActivity;
+  changed: boolean;
+  loopDetected?: ToolLoopWarning;
+}
+
+interface InternalTrackerState extends WorkerLiveActivity {
+  lastFailureFingerprint: string | null;
+  loopWarningIssued: boolean;
+}
+
+export interface WorkerActivityTrackerOptions {
+  loopThreshold?: number;
+}
+
+function extractRawUpdate(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object") return {};
+  const obj = raw as Record<string, unknown>;
+  if (obj.update && typeof obj.update === "object") {
+    return obj.update as Record<string, unknown>;
+  }
+  return obj;
+}
+
+function stripWorktreePrefix(rawPath: string): string {
+  const clean = rawPath.trim().replace(/\\/g, "/");
+  const wtMatch = /^.*?\/\.gamestudio\/worktrees\/[^/]+\/(.+)$/.exec(clean);
+  if (wtMatch?.[1]) return wtMatch[1];
+  return clean;
+}
+
+function extractTargetFromRawInput(rawUpdate: Record<string, unknown>): string {
+  const rawInput = rawUpdate.rawInput;
+  if (rawInput && typeof rawInput === "object") {
+    const inp = rawInput as Record<string, unknown>;
+    const pathKeys = ["Path", "path", "filePath", "file_path", "targetPath", "TargetFile"];
+    for (const key of pathKeys) {
+      const val = inp[key];
+      if (typeof val === "string" && val.trim()) {
+        return stripWorktreePrefix(val);
+      }
+    }
+    const cmdKeys = ["CommandLine", "commandLine", "command", "cmd", "script"];
+    for (const key of cmdKeys) {
+      const val = inp[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim().replace(/\s+/g, " ").slice(0, 72);
+      }
+    }
+    const searchKeys = ["pattern", "Pattern", "query", "Query"];
+    for (const key of searchKeys) {
+      const val = inp[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim().slice(0, 60);
+      }
+    }
+  }
+  if (Array.isArray(rawUpdate.locations) && rawUpdate.locations.length > 0) {
+    const first = rawUpdate.locations[0] as { path?: unknown } | undefined;
+    if (first && typeof first.path === "string" && first.path.trim()) {
+      return stripWorktreePrefix(first.path);
+    }
+  }
+  return "";
+}
+
+function extractToolTitle(
+  rawUpdate: Record<string, unknown>,
+  fallbackText?: string,
+): string {
+  const target = extractTargetFromRawInput(rawUpdate);
+  const rawTitle =
+    typeof rawUpdate.title === "string" && rawUpdate.title.trim()
+      ? rawUpdate.title.trim()
+      : typeof rawUpdate.name === "string" && rawUpdate.name.trim()
+        ? rawUpdate.name.trim()
+        : typeof rawUpdate.kind === "string" && rawUpdate.kind.trim()
+          ? rawUpdate.kind.trim()
+          : (fallbackText ?? "").trim();
+  if (rawTitle && target && !rawTitle.includes(target)) {
+    const strippedTarget = target.includes("/") ? target.split("/").pop() || target : target;
+    if (!rawTitle.includes(strippedTarget)) {
+      return `${rawTitle} ${target}`.slice(0, 96);
+    }
+  }
+  return rawTitle;
+}
+
+function extractErrorSnippet(rawUpdate: Record<string, unknown>): string {
+  const candidates = [rawUpdate.rawOutput, rawUpdate.error, rawUpdate.content];
+  for (const cand of candidates) {
+    if (typeof cand === "string" && cand.trim()) {
+      return cand.trim();
+    }
+    if (cand && typeof cand === "object") {
+      try {
+        return JSON.stringify(cand);
+      } catch {
+        // Ignore circular objects
+      }
+    }
+  }
+  return "";
+}
+
+/** Builds a normalized deterministic fingerprint for consecutive identical tool failures. */
+export function buildToolFailureFingerprint(
+  toolTitle: string,
+  errorSnippet: string,
+): string {
+  const normTitle = toolTitle.trim().toLowerCase().replace(/\s+/g, " ");
+  const normErr = errorSnippet
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .slice(0, 160);
+  return `${normTitle}::${normErr}`;
+}
+
+function toPublicActivity(state: InternalTrackerState): WorkerLiveActivity {
+  return {
+    phase: state.phase,
+    currentToolTitle: state.currentToolTitle,
+    lastEventAt: state.lastEventAt,
+    phaseStartedAt: state.phaseStartedAt,
+    toolCallCount: state.toolCallCount,
+    consecutiveFailureStreak: state.consecutiveFailureStreak,
+  };
+}
+
+/**
+ * Tracks real-time ACP protocol execution phases for running Workers and detects
+ * exact consecutive identical tool-failure loops without timer-based killing.
+ */
+export class WorkerActivityTracker {
+  private readonly loopThreshold: number;
+  private readonly entries = new Map<string, InternalTrackerState>();
+
+  constructor(options: WorkerActivityTrackerOptions = {}) {
+    this.loopThreshold = Math.max(2, options.loopThreshold ?? 5);
+  }
+
+  start(ticketId: string, now = Date.now()): WorkerLiveActivity {
+    const state: InternalTrackerState = {
+      phase: "initializing",
+      currentToolTitle: null,
+      lastEventAt: now,
+      phaseStartedAt: now,
+      toolCallCount: 0,
+      consecutiveFailureStreak: 0,
+      lastFailureFingerprint: null,
+      loopWarningIssued: false,
+    };
+    this.entries.set(ticketId, state);
+    return toPublicActivity(state);
+  }
+
+  onEvent(
+    ticketId: string,
+    ev: { type: string; text?: string; raw?: unknown },
+    now = Date.now(),
+  ): ActivityUpdateResult {
+    let state = this.entries.get(ticketId);
+    if (!state) {
+      this.start(ticketId, now);
+      state = this.entries.get(ticketId)!;
+    }
+
+    const prevPhase = state.phase;
+    const prevTool = state.currentToolTitle;
+    state.lastEventAt = now;
+
+    let loopDetected: ToolLoopWarning | undefined;
+
+    const setPhase = (phase: WorkerLivePhase, toolTitle: string | null) => {
+      if (state!.phase !== phase || state!.currentToolTitle !== toolTitle) {
+        state!.phase = phase;
+        state!.currentToolTitle = toolTitle;
+        state!.phaseStartedAt = now;
+      }
+    };
+
+    // Preserve waiting_human phase across trailing text/thought chunks emitted after blocked report
+    if (
+      state.phase === "waiting_human" &&
+      (ev.type === "agent_message_chunk" || ev.type === "agent_thought_chunk")
+    ) {
+      return {
+        activity: toPublicActivity(state),
+        changed: false,
+      };
+    }
+
+    if (ev.type === "agent_thought_chunk") {
+      setPhase("thinking", null);
+    } else if (ev.type === "agent_message_chunk") {
+      setPhase("responding", null);
+    } else if (ev.type === "tool_call") {
+      const rawUpdate = extractRawUpdate(ev.raw);
+      const title = extractToolTitle(rawUpdate, ev.text) || "tool";
+      const status =
+        typeof rawUpdate.status === "string" ? rawUpdate.status.toLowerCase() : "";
+      state.toolCallCount += 1;
+      if (status === "completed") {
+        state.consecutiveFailureStreak = 0;
+        state.lastFailureFingerprint = null;
+        setPhase("thinking", null);
+      } else {
+        setPhase("tool_running", title);
+      }
+    } else if (ev.type === "tool_call_update") {
+      const rawUpdate = extractRawUpdate(ev.raw);
+      const title = extractToolTitle(rawUpdate, ev.text) || state.currentToolTitle || "tool";
+      const status =
+        typeof rawUpdate.status === "string" ? rawUpdate.status.toLowerCase() : "";
+
+      if (status === "failed" || status === "error") {
+        const errSnippet = extractErrorSnippet(rawUpdate);
+        const fp = buildToolFailureFingerprint(title, errSnippet);
+        if (state.lastFailureFingerprint === fp) {
+          state.consecutiveFailureStreak += 1;
+        } else {
+          state.lastFailureFingerprint = fp;
+          state.consecutiveFailureStreak = 1;
+          state.loopWarningIssued = false;
+        }
+        setPhase("thinking", null);
+        if (
+          state.consecutiveFailureStreak >= this.loopThreshold &&
+          !state.loopWarningIssued
+        ) {
+          state.loopWarningIssued = true;
+          loopDetected = {
+            toolTitle: title,
+            streak: state.consecutiveFailureStreak,
+            fingerprint: fp,
+          };
+        }
+      } else if (status === "completed") {
+        state.consecutiveFailureStreak = 0;
+        state.lastFailureFingerprint = null;
+        state.loopWarningIssued = false;
+        setPhase("thinking", null);
+      } else {
+        setPhase("tool_running", title);
+      }
+    }
+
+    const changed = prevPhase !== state.phase || prevTool !== state.currentToolTitle;
+    return {
+      activity: toPublicActivity(state),
+      changed,
+      loopDetected,
+    };
+  }
+
+  onWaitingHuman(ticketId: string, now = Date.now()): void {
+    const state = this.entries.get(ticketId);
+    if (!state) return;
+    state.lastEventAt = now;
+    state.phase = "waiting_human";
+    state.currentToolTitle = null;
+    state.phaseStartedAt = now;
+    state.consecutiveFailureStreak = 0;
+    state.lastFailureFingerprint = null;
+    state.loopWarningIssued = false;
+  }
+
+  /** Sets stage-level activity (e.g. L0/L1 merge & gate progress) while preserving accumulated toolCount. */
+  setStageActivity(
+    ticketId: string,
+    phase: WorkerLivePhase,
+    currentToolTitle: string | null,
+    now = Date.now(),
+  ): WorkerLiveActivity {
+    let state = this.entries.get(ticketId);
+    if (!state) {
+      this.start(ticketId, now);
+      state = this.entries.get(ticketId)!;
+    }
+    state.lastEventAt = now;
+    if (state.phase !== phase || state.currentToolTitle !== currentToolTitle) {
+      state.phase = phase;
+      state.currentToolTitle = currentToolTitle;
+      state.phaseStartedAt = now;
+    }
+    state.consecutiveFailureStreak = 0;
+    state.lastFailureFingerprint = null;
+    state.loopWarningIssued = false;
+    return toPublicActivity(state);
+  }
+
+  get(ticketId: string): WorkerLiveActivity | null {
+    const state = this.entries.get(ticketId);
+    return state ? toPublicActivity(state) : null;
+  }
+
+  clear(ticketId: string): void {
+    this.entries.delete(ticketId);
+  }
+}

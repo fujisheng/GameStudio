@@ -1,4 +1,5 @@
 import { ServerToWebEventSchema, type ServerToWebEvent } from "@gamestudio/protocol";
+import { resolveWsUrl } from "./runtime";
 
 export type WsConnectionStatus = "connecting" | "connected" | "disconnected";
 
@@ -6,15 +7,19 @@ const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 15000];
 
 export type WsEventListener = (event: ServerToWebEvent) => void;
 export type WsStatusListener = (status: WsConnectionStatus) => void;
+export type WsRevokedListener = (reason: string) => void;
 
 /**
  * `/ws/client` 响应式 WebSocket 客户端：
  * - 自动在断线后按 `1s -> 2s -> 5s -> 15s` 退避重连
  * - 基于 `ServerToWebEventSchema` 校验下发事件并广播给 Store
+ * - 当收到设备授权撤销关闭码 `4401` 时停止无意义重连并通知上层立即退出登录
  */
 export class StudioWsClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private pongTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectStartedAt = 0;
   private attempt = 0;
   private closedExplicitly = false;
   private status: WsConnectionStatus = "disconnected";
@@ -22,6 +27,14 @@ export class StudioWsClient {
 
   private readonly eventListeners = new Set<WsEventListener>();
   private readonly statusListeners = new Set<WsStatusListener>();
+  private readonly revokedListeners = new Set<WsRevokedListener>();
+
+  onRevoked(listener: WsRevokedListener): () => void {
+    this.revokedListeners.add(listener);
+    return () => {
+      this.revokedListeners.delete(listener);
+    };
+  }
 
   onEvent(listener: WsEventListener): () => void {
     this.eventListeners.add(listener);
@@ -63,8 +76,8 @@ export class StudioWsClient {
     }
 
     this.updateStatus("connecting");
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${protocol}//${window.location.host}/ws/client`;
+    this.connectStartedAt = Date.now();
+    const url = resolveWsUrl();
 
     let socket: WebSocket;
     try {
@@ -81,6 +94,7 @@ export class StudioWsClient {
         return;
       }
       this.attempt = 0;
+      this.clearPongTimer();
       this.updateStatus("connected");
       this.sendSubscribe();
     };
@@ -93,6 +107,14 @@ export class StudioWsClient {
       try {
         raw = JSON.parse(msgEvent.data);
       } catch {
+        return;
+      }
+      if (
+        raw &&
+        typeof raw === "object" &&
+        (raw as { type?: unknown }).type === "pong"
+      ) {
+        this.clearPongTimer();
         return;
       }
       const parsed = ServerToWebEventSchema.safeParse(raw);
@@ -108,9 +130,19 @@ export class StudioWsClient {
       // Close event handles reconnect cleanly
     };
 
-    socket.onclose = () => {
+    socket.onclose = (closeEvent) => {
       if (this.ws === socket) {
         this.ws = null;
+        this.clearPongTimer();
+      }
+      if (closeEvent?.code === 4401) {
+        this.closedExplicitly = true;
+        this.updateStatus("disconnected");
+        const reason = closeEvent.reason || "DEVICE_REVOKED";
+        for (const listener of this.revokedListeners) {
+          listener(reason);
+        }
+        return;
       }
       if (this.closedExplicitly) {
         this.updateStatus("disconnected");
@@ -120,8 +152,83 @@ export class StudioWsClient {
     };
   }
 
+  /**
+   * 切回前台或网络恢复时立即恢复连接：
+   * - 取消退避倒计时并重置 attempt，立刻重连；
+   * - 若处于长时间卡死的 CONNECTING 状态则强制替换；
+   * - 若表面仍为 OPEN 且 verifyOpenSocket=true，发送应用层 ping 探测半开僵尸连接，超时即重建。
+   */
+  reconnectNow(options?: {
+    verifyOpenSocket?: boolean;
+    pongTimeoutMs?: number;
+  }): void {
+    if (this.closedExplicitly) {
+      return;
+    }
+    this.attempt = 0;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+
+    if (!this.ws || this.ws.readyState === 2 || this.ws.readyState === 3) {
+      this.ws = null;
+      this.clearPongTimer();
+      this.connect();
+      return;
+    }
+
+    if (this.ws.readyState === 0) {
+      if (Date.now() - this.connectStartedAt > 4000) {
+        const stale = this.ws;
+        this.ws = null;
+        this.clearPongTimer();
+        try {
+          stale.close();
+        } catch {
+          // ignore
+        }
+        this.connect();
+      }
+      return;
+    }
+
+    if (this.ws.readyState === 1 && options?.verifyOpenSocket) {
+      const targetSocket = this.ws;
+      this.clearPongTimer();
+      try {
+        targetSocket.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+      } catch {
+        this.ws = null;
+        try {
+          targetSocket.close();
+        } catch {
+          // ignore
+        }
+        this.connect();
+        return;
+      }
+      const timeoutMs = options.pongTimeoutMs ?? 3000;
+      this.pongTimer = setTimeout(() => {
+        this.pongTimer = null;
+        if (this.closedExplicitly || this.ws !== targetSocket) {
+          return;
+        }
+        this.ws = null;
+        try {
+          targetSocket.close();
+        } catch {
+          // ignore
+        }
+        this.updateStatus("disconnected");
+        this.connect();
+      }, timeoutMs);
+    }
+  }
+
   disconnect(): void {
     this.closedExplicitly = true;
+    this.clearPongTimer();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -135,6 +242,13 @@ export class StudioWsClient {
       this.ws = null;
     }
     this.updateStatus("disconnected");
+  }
+
+  private clearPongTimer(): void {
+    if (this.pongTimer) {
+      clearTimeout(this.pongTimer);
+      this.pongTimer = null;
+    }
   }
 
   private sendSubscribe(): void {

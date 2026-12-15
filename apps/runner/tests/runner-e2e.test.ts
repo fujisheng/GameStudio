@@ -2584,4 +2584,118 @@ console.log(JSON.stringify({ type: "turn.completed" }));
     });
     expect(wtList.match(/^worktree /gm)?.length ?? 0).toBe(1);
   }, 20000);
+
+  it("inspects local game repo paths, scans .agents/skills, and syncs them into project capabilities", async () => {
+    const { httpBase, cookie } = await startRealServer();
+
+    const localGameDir = makeTempDir("gamestudio-inspect-repo-");
+    fs.mkdirSync(path.join(localGameDir, ".git"), { recursive: true });
+    fs.mkdirSync(path.join(localGameDir, "ProjectSettings"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(localGameDir, "ProjectSettings", "ProjectVersion.txt"),
+      "m_EditorVersion: 2022.3.10f1\n",
+    );
+    fs.writeFileSync(
+      path.join(localGameDir, "AGENTS.md"),
+      "# MyTD Rules\nUse unitycli verify.",
+    );
+
+    const skill1Dir = path.join(localGameDir, ".agents", "skills", "fui-cli");
+    const skill2Dir = path.join(
+      localGameDir,
+      ".agents",
+      "skills",
+      "combat-sim-report",
+    );
+    fs.mkdirSync(skill1Dir, { recursive: true });
+    fs.mkdirSync(skill2Dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skill1Dir, "SKILL.md"),
+      `---\nname: fui-cli\ndescription: UI 界面原型到 UGUI Prefab 自动化\n---\n# FUI\n使用 unitycli 执行 ui.web_to_ugui_prefab。`,
+    );
+    fs.writeFileSync(
+      path.join(skill2Dir, "SKILL.md"),
+      `---\nname: combat-sim-report\ndescription: 战斗心流模拟回归\n---\n# Sim\n调用 battle_sim 并校验 excel-config 数据。`,
+    );
+
+    const runner = await createRunnerWithToken(httpBase, cookie, {
+      name: "InspectRunner",
+      cliPaths: { codex: process.execPath },
+      projects: [],
+    });
+
+    const runnersList = await apiJson<{
+      runners: Array<{ id: string; name: string }>;
+    }>(httpBase, cookie, "/api/runners");
+    const runnerId = runnersList.body.runners.find(
+      (r) => r.name === "InspectRunner",
+    )!.id;
+
+    // 1. 直接调用路径探测接口验证识别 Unity + Git + AGENTS.md + 2 个本地 Skill
+    const inspectRes = await apiJson<{
+      inspection: {
+        exists: boolean;
+        isDirectory: boolean;
+        isGitRepo: boolean;
+        detectedEngine: string;
+        hasAgentsMd: boolean;
+        discoveredSkills: Array<{
+          slug: string;
+          category: string;
+          requiredLocks: string[];
+        }>;
+      };
+    }>(httpBase, cookie, `/api/runners/${runnerId}/inspect-path`, {
+      method: "POST",
+      body: JSON.stringify({ localPath: localGameDir, scanSkills: true }),
+    });
+    expect(inspectRes.status).toBe(200);
+    expect(inspectRes.body.inspection.exists).toBe(true);
+    expect(inspectRes.body.inspection.isGitRepo).toBe(true);
+    expect(inspectRes.body.inspection.detectedEngine).toBe("unity");
+    expect(inspectRes.body.inspection.hasAgentsMd).toBe(true);
+    expect(inspectRes.body.inspection.discoveredSkills).toHaveLength(2);
+    const fuiSkill = inspectRes.body.inspection.discoveredSkills.find(
+      (s) => s.slug === "fui-cli",
+    )!;
+    expect(fuiSkill.category).toBe("art");
+    expect(fuiSkill.requiredLocks).toContain("unity-editor");
+
+    // 2. 通过 quick-setup 一步建项目 + 绑目录 + 导入能力包
+    const quickRes = await apiJson<{
+      project: { id: string; slug: string };
+      syncedSkills: Array<{ slug: string; sourceKind: string }>;
+    }>(httpBase, cookie, "/api/projects/quick-setup", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "MyUnityTD",
+        slug: "my-unity-td",
+        engineType: "unity",
+        runnerId,
+        localPath: localGameDir,
+        syncLocalSkills: true,
+      }),
+    });
+    expect(quickRes.status).toBe(201);
+    expect(quickRes.body.syncedSkills).toHaveLength(2);
+    expect(quickRes.body.syncedSkills.every((s) => s.sourceKind === "local_sync")).toBe(true);
+
+    // 3. 幂等再次触发项目级 sync-local-skills 不重复新增
+    const resyncRes = await apiJson<{
+      createdCount: number;
+      updatedCount: number;
+    }>(
+      httpBase,
+      cookie,
+      `/api/projects/${quickRes.body.project.id}/sync-local-skills`,
+      { method: "POST", body: "{}" },
+    );
+    expect(resyncRes.status).toBe(200);
+    expect(resyncRes.body.createdCount).toBe(0);
+    expect(resyncRes.body.updatedCount).toBe(2);
+
+    await runner.stop();
+  }, 20000);
 });

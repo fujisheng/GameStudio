@@ -1,0 +1,169 @@
+import { useEffect, useState } from "react";
+import { StudioIcon } from "./icons";
+import { isNativeAppRuntime } from "../lib/runtime";
+import {
+  applyAndroidApkUpdate,
+  applyDesktopUpdate,
+  applyMobileWebOtaUpdate,
+  checkForUpdates,
+  loadUpdatePreferences,
+  openAndroidUnknownSourcesSettings,
+  type UpdateCheckOutcome,
+} from "../lib/update-manager";
+
+interface NativeUpdateToastProps {
+  serverVersion: string | null;
+}
+
+/**
+ * 原生端（桌面 Tauri / 手机 Capacitor）非阻塞更新提示条：
+ * - 替代原 `frontend-update-toast` 在原生壳内的失效浏览器重载，真正执行签名校验 + 一键应用/重启/安装；
+ * - 严格复用 `--gs-*` 令牌与右下角浮层槽位，绝不遮挡主会话输入区。
+ */
+export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
+  const isNative = isNativeAppRuntime();
+  const [outcome, setOutcome] = useState<UpdateCheckOutcome | null>(null);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [needsUnknownSourcesPerm, setNeedsUnknownSourcesPerm] = useState(false);
+
+  useEffect(() => {
+    if (!isNative) return;
+    const prefs = loadUpdatePreferences();
+    if (!prefs.autoCheck) return;
+
+    let cancelled = false;
+    const runCheck = () => {
+      void checkForUpdates({ serverVersion })
+        .then((res) => {
+          if (!cancelled) {
+            setOutcome(res);
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    const initialTimer = window.setTimeout(runCheck, 2500);
+    const interval = window.setInterval(runCheck, 10 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+    };
+  }, [isNative, serverVersion]);
+
+  if (!isNative || !outcome || outcome.status !== "update_available") {
+    return null;
+  }
+
+  const updateKey =
+    outcome.desktopUpdate?.version ??
+    outcome.mobilePlan?.webBundle?.buildId ??
+    outcome.mobilePlan?.androidApk?.version ??
+    null;
+
+  if (!updateKey || dismissedKey === updateKey) {
+    return null;
+  }
+
+  const isDesktopUpdate = outcome.platform === "desktop" && Boolean(outcome.desktopUpdate?.available);
+  const isMobileWebOta =
+    outcome.platform === "mobile" && outcome.mobilePlan?.action === "web_ota";
+  const isMobileApk =
+    outcome.platform === "mobile" &&
+    (outcome.mobilePlan?.action === "native_apk_required" ||
+      outcome.mobilePlan?.action === "native_apk_available");
+
+  if (!isDesktopUpdate && !isMobileWebOta && !isMobileApk) {
+    return null;
+  }
+
+  const titleText = isDesktopUpdate
+    ? `发现桌面端 v${outcome.desktopUpdate?.version}（重启更新，后台任务不断线）`
+    : isMobileWebOta
+      ? `发现新版界面 v${outcome.mobilePlan?.webBundle?.version}（无需重装）`
+      : `发现新版 Android 壳 v${outcome.mobilePlan?.androidApk?.version}`;
+
+  const actionLabel = isDesktopUpdate
+    ? "更新并重启"
+    : isMobileWebOta
+      ? "立即应用"
+      : "一键安装";
+
+  const handleApply = async () => {
+    setApplying(true);
+    setErrorMsg(null);
+    setNeedsUnknownSourcesPerm(false);
+    try {
+      if (isDesktopUpdate) {
+        await applyDesktopUpdate({ relaunch: true });
+      } else if (isMobileWebOta && outcome.mobilePlan?.webBundle) {
+        await applyMobileWebOtaUpdate(outcome.mobilePlan.webBundle, {
+          applyImmediately: true,
+        });
+      } else if (isMobileApk && outcome.mobilePlan?.androidApk) {
+        await applyAndroidApkUpdate(outcome.mobilePlan.androidApk);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "更新失败，当前版本未受损";
+      if (/INSTALL_PERMISSION_REQUIRED|安装未知应用/i.test(msg)) {
+        setNeedsUnknownSourcesPerm(true);
+      }
+      setErrorMsg(msg);
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  return (
+    <div
+      data-testid="native-update-toast"
+      role="status"
+      aria-live="polite"
+      className="gs-surface-elevated gs-floating fixed bottom-4 right-4 z-40 flex max-w-sm flex-col gap-1.5 rounded-xl border border-[var(--gs-border-strong)] px-3 py-2.5 text-xs"
+    >
+      <div className="flex items-center gap-2">
+        <StudioIcon name="sparkles" size="sm" tone="accent" />
+        <span className="min-w-0 flex-1 text-[var(--gs-text)]">{titleText}</span>
+        {needsUnknownSourcesPerm ? (
+          <button
+            type="button"
+            data-testid="native-update-perm-btn"
+            onClick={() => void openAndroidUnknownSourcesSettings()}
+            className="gs-btn-primary shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium"
+          >
+            去授权
+          </button>
+        ) : (
+          <button
+            type="button"
+            data-testid="native-update-apply-btn"
+            disabled={applying}
+            onClick={() => void handleApply()}
+            className="gs-btn-primary inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-60"
+          >
+            <StudioIcon name="refresh" size="xs" spin={applying} />
+            <span>{applying ? "处理中..." : actionLabel}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label="稍后提醒"
+          onClick={() => setDismissedKey(updateKey)}
+          className="gs-icon-btn rounded-md p-1 text-[var(--gs-text-muted)]"
+        >
+          <StudioIcon name="close" size="xs" />
+        </button>
+      </div>
+      {outcome.requiresMeteredConfirm && (
+        <div className="text-[11px] gs-text-muted">
+          当前为移动网络，点击上方按钮即确认使用流量下载
+        </div>
+      )}
+      {errorMsg && (
+        <div className="text-[11px] text-[var(--gs-danger)]">{errorMsg}</div>
+      )}
+    </div>
+  );
+}
