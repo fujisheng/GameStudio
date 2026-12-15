@@ -178,20 +178,10 @@ jobs:
           path: dist-release/*
 
   build-desktop-macos:
-    name: Build Signed macOS Desktop (${{ matrix.arch }})
+    name: Build Signed macOS Desktop (aarch64 + x64)
     needs: plan
     if: ${{ needs.plan.outputs.release_mode == 'full' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-latest
-            arch: aarch64
-            target: aarch64-apple-darwin
-          - runner: macos-latest
-            arch: x64
-            target: x86_64-apple-darwin
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -200,14 +190,14 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "apps/desktop/src-tauri -> target"
-          key: macos-${{ matrix.arch }}
+          key: macos-universal-targets
       - run: npm ci
       - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/web
-      - name: Build Tauri macOS app (${{ matrix.target }}) with strict HTTPS GitHub profile & Minisign
+      - name: Build Tauri macOS apps (aarch64 + x64) with strict HTTPS GitHub profile & Minisign
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -225,24 +215,29 @@ jobs:
           [ -z "$APPLE_PASSWORD" ] && unset APPLE_PASSWORD
           [ -z "$APPLE_TEAM_ID" ] && unset APPLE_TEAM_ID
           cd apps/desktop
-          npx tauri build --config src-tauri/tauri.github.conf.json --target ${{ matrix.target }} --bundles app
           VERSION=$(node -p "require('./package.json').version")
-          BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/macos"
-          mkdir -p "$GITHUB_WORKSPACE/dist-desktop-macos-${{ matrix.arch }}"
-          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz" "$GITHUB_WORKSPACE/dist-desktop-macos-${{ matrix.arch }}/GameStudio_${VERSION}_${{ matrix.arch }}.app.tar.gz"
-          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz.sig" "$GITHUB_WORKSPACE/dist-desktop-macos-${{ matrix.arch }}/GameStudio_${VERSION}_${{ matrix.arch }}.app.tar.gz.sig"
-          # Build deterministic DMG via hdiutil (avoids headless Finder AppleScript flakiness)
-          DMG_STAGE="$RUNNER_TEMP/dmg-stage-${{ matrix.arch }}"
-          rm -rf "$DMG_STAGE"
-          mkdir -p "$DMG_STAGE"
-          cp -R "${BUNDLE_DIR}/GameStudio.app" "$DMG_STAGE/GameStudio.app"
-          ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create -volname "GameStudio ${VERSION} (${{ matrix.arch }})" -srcfolder "$DMG_STAGE" -ov -format UDZO "$GITHUB_WORKSPACE/dist-desktop-macos-${{ matrix.arch }}/GameStudio_${VERSION}_${{ matrix.arch }}.dmg"
-          rm -rf "$DMG_STAGE"
+          mkdir -p "$GITHUB_WORKSPACE/dist-desktop-macos"
+
+          for ENTRY in "aarch64:aarch64-apple-darwin" "x64:x86_64-apple-darwin"; do
+            ARCH="${ENTRY%%:*}"
+            TARGET="${ENTRY##*:}"
+            echo "=== Building macOS ${ARCH} (${TARGET}) ==="
+            npx tauri build --config src-tauri/tauri.github.conf.json --target "${TARGET}" --bundles app
+            BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle/macos"
+            cp "${BUNDLE_DIR}/GameStudio.app.tar.gz" "$GITHUB_WORKSPACE/dist-desktop-macos/GameStudio_${VERSION}_${ARCH}.app.tar.gz"
+            cp "${BUNDLE_DIR}/GameStudio.app.tar.gz.sig" "$GITHUB_WORKSPACE/dist-desktop-macos/GameStudio_${VERSION}_${ARCH}.app.tar.gz.sig"
+            DMG_STAGE="$RUNNER_TEMP/dmg-stage-${ARCH}"
+            rm -rf "$DMG_STAGE"
+            mkdir -p "$DMG_STAGE"
+            cp -R "${BUNDLE_DIR}/GameStudio.app" "$DMG_STAGE/GameStudio.app"
+            ln -s /Applications "$DMG_STAGE/Applications"
+            hdiutil create -volname "GameStudio ${VERSION} (${ARCH})" -srcfolder "$DMG_STAGE" -ov -format UDZO "$GITHUB_WORKSPACE/dist-desktop-macos/GameStudio_${VERSION}_${ARCH}.dmg"
+            rm -rf "$DMG_STAGE"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-macos-${{ matrix.arch }}
-          path: dist-desktop-macos-${{ matrix.arch }}/*
+          name: desktop-macos-all
+          path: dist-desktop-macos/*
 
   build-desktop-windows:
     name: Build Signed Windows Desktop (${{ matrix.arch }})
