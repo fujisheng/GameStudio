@@ -17,8 +17,6 @@ jobs:
   verify:
     name: Migrations, Versions, Build, Typecheck & Tests
     runs-on: ubuntu-latest
-    env:
-      TMPDIR: ${{ runner.temp }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -30,4 +28,7 @@ jobs:
       - run: node scripts/sync-versions.mjs --check
       - run: npm run build
       - run: npm run typecheck
-      - run: npm test
+      - name: Run unit & integration tests
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: npm test
