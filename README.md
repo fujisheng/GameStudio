@@ -185,8 +185,30 @@ npm run dev -w @gamestudio/web
 - **macOS `launchd` 服务管理**：`npm run server:install-agent` / `server:status` / `server:restart` / `server:stop`
 - **Tauri 桌面端打包**：`npm run build:mac -w @gamestudio/desktop`（详见 [gamestudio-desktop-release](.agents/skills/gamestudio-desktop-release/SKILL.md)）
 - **Capacitor 移动端构建**：`npm run sync -w @gamestudio/mobile`、`npm run build:android -w @gamestudio/mobile`
+- **局域网手工发包与热更**：`npm run release:web`（快车道 Web OTA）、`npm run release:lan -- --full`（全端构建并发布至本机局域网热更槽位）
+- **从 GitHub 同步最新热更**：`npm run release:sync-github`（将 GitHub Releases 已签名产物验签后同步至本机热更槽位，兼容私有仓库）
 - **Docker 部署控制面**：参考根 `Dockerfile` 与 `docker-compose.yml`
 - **自建外网 Relay 部署**：参考 `deploy/relay/deploy-relay.sh` 与 [self-hosted-relay-deploy-runbook.md](docs/tech/self-hosted-relay-deploy-runbook.md)
+
+### GitHub 自动化发包与热更新接入
+
+仓库已接入两套 GitHub Actions 工作流（`.github/workflows/ci.yml` 与 `.github/workflows/release.yml`），并与本机热更通道（`/api/updates/*`）及直连更新源同构衔接：
+
+1. **自动化触发方式**：
+   - **主干 CI 门禁（`ci.yml`）**：每次推送 `main` 或发起 PR 自动执行迁移前缀校验、版本号一致性校验、`npm run build`、`npm run typecheck` 与全量 `npm test`。
+   - **全端正式发包（`release.yml` · `full` 模式）**：先通过 `node scripts/sync-versions.mjs --bump patch` 同步单源版本号并提交，推送 `v*.*.*` Tag（或手动在 Actions 运行 `workflow_dispatch` 选择 `release_mode=full`），自动产出并发布：
+     - macOS Apple Silicon 桌面更新包（`GameStudio_<ver>_aarch64.app.tar.gz` + `.sig` + `.dmg`）
+     - Android Release 签名安装包（`GameStudio-android-v<ver>-b<code >.apk` 直装版 + `play` 商店版）
+     - Web OTA 热更包（`gamestudio-web-<ver>-<buildId>.zip`）
+     - 同构验签清单（`latest.json`、`mobile-manifest.json`、`SHA256SUMS.txt`）
+   - **纯前端极速热更（`release.yml` · `web-only` 模式）**：推送 `ota-*` Tag 或手动触发 `workflow_dispatch`（`release_mode=web-only`），仅在 Linux Runner 构建 Web OTA 包并自动继承上一版 Android APK 元数据发布至 GitHub Releases（不消耗 macOS Runner 配额）。
+2. **热更拉取与生效方式**：
+   - **私有仓库模式（当前默认 `fujisheng/gamestudio`）**：在 GameStudio 设置中心 **「多端与远程 → 版本与自动更新」** 点击 **「从 GitHub 同步」**（或终端运行 `npm run release:sync-github`），控制面服务端通过本机 `gh auth` / `STUDIO_GITHUB_TOKEN` 从 GitHub Releases 拉取资产，完成 **Ed25519 验签 + 全文件 SHA-256 校验**后原子写入 `$STUDIO_DATA_DIR/releases/<channel>/`；桌面端（Tauri）与手机端（L1 Web OTA / L2 APK）即刻通过既有 `/api/updates/*` 通道感知并一键更新，且全程不向客户端下发任何 GitHub Token。
+   - **公开仓库直连模式**：若仓库转为公开，桌面端（`tauri.github.conf.json`）与手机端在「设置 → 多端与远程」填写 `fujisheng/gamestudio` 后即可直接通过 HTTPS 拉取 `releases/latest/download/{latest.json,mobile-manifest.json}`。
+3. **凭据、产物位置与平台限制**：
+   - **安全凭据**：全部签名私钥均托管于 GitHub Actions Repository Secrets（`UPDATE_MANIFEST_ED25519_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY`、`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`），与本地外置盘受控签名目录保持指纹一致，严禁明文入库。
+   - **已知限制**：① 私有仓库无法被未鉴权客户端匿名直连下载，需经控制面服务端同步热更槽位；② 未配置 Apple Developer ID 公证 Secrets（`APPLE_SIGNING_IDENTITY` / `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID`）时，macOS 产物使用 Ad-hoc + Minisign 签名，首次从浏览器下载打开可能触发 Gatekeeper 提示（更新包本身受 Minisign Ed25519 强制验签保护，安装至 `~/Applications/GameStudio.app` 即可原地自更新）；③ iOS 原生壳仍受 Apple 签名限制，仅支持 L1 Web OTA，不支持应用内原生二进制覆盖安装。
+   - 详见 [developer-guide.md](docs/tech/developer-guide.md#4-版本号同步与自动化发包热更流程) 与 [update-distribution-architecture.md](docs/tech/update-distribution-architecture.md)。
 
 ---
 

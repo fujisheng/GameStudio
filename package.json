@@ -1,6 +1,6 @@
 {
   "name": "gamestudio",
-  "version": "0.4.11",
+  "version": "0.4.12",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -12,6 +12,7 @@
     "gs-cap": "node scripts/capabilities/gs-cap.mjs",
     "release:keys": "node scripts/init-release-keys.mjs",
     "release:lan": "node scripts/release-lan.mjs",
+    "release:sync-github": "node scripts/sync-github-release.mjs",
     "release:web": "node scripts/release-lan.mjs --web-only",
     "server:install-agent": "node scripts/server-daemon.mjs install",
     "server:restart": "node scripts/server-daemon.mjs restart",

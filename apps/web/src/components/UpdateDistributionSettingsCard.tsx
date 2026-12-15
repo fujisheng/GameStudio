@@ -56,6 +56,7 @@ export function UpdateDistributionSettingsCard({
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
   const [rollingBack, setRollingBack] = useState(false);
+  const [syncingGithub, setSyncingGithub] = useState(false);
   const [selectedHistoryId, setSelectedHistoryId] = useState("");
   const [blacklisted, setBlacklisted] = useState<string[]>(() =>
     getBlacklistedUpdateVersions(),
@@ -193,6 +194,26 @@ export function UpdateDistributionSettingsCard({
       onError?.(err instanceof Error ? err.message : "槽位回滚失败");
     } finally {
       setRollingBack(false);
+    }
+  };
+
+  const handleSyncFromGithub = async () => {
+    setSyncingGithub(true);
+    try {
+      const saved = saveUpdatePreferences(prefs);
+      setPrefs(saved);
+      const res = await api.syncUpdatesFromGithub({
+        repo: saved.githubRepo || undefined,
+        channel: saved.channel,
+      });
+      setServerStatus(res.status);
+      onNotice?.(
+        `已从 GitHub (${res.sync.repo}) 同步 ${res.sync.tag}（v${res.sync.version}）至本机热更槽位`,
+      );
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : "从 GitHub 同步热更失败");
+    } finally {
+      setSyncingGithub(false);
     }
   };
 
@@ -370,7 +391,17 @@ export function UpdateDistributionSettingsCard({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <span className="text-[var(--gs-text)]">GitHub Releases 仓库</span>
+          <div className="flex flex-col gap-0.5">
+            <span className="text-[var(--gs-text)]">GitHub Releases 仓库</span>
+            {serverStatus?.githubSync && (
+              <span
+                data-testid="update-github-sync-badge"
+                className="font-mono text-[11px] gs-text-muted"
+              >
+                已同步 {serverStatus.githubSync.tag}（{serverStatus.githubSync.repo}）
+              </span>
+            )}
+          </div>
           <input
             type="text"
             aria-label="GitHub Releases 仓库"
@@ -379,7 +410,7 @@ export function UpdateDistributionSettingsCard({
             onChange={(e) =>
               setPrefs((prev) => ({ ...prev, githubRepo: e.target.value }))
             }
-            placeholder="owner/gamestudio"
+            placeholder="fujisheng/gamestudio"
             className="gs-input h-8 w-56 max-w-full rounded-lg border px-2.5 text-xs font-mono"
           />
         </div>
@@ -395,6 +426,18 @@ export function UpdateDistributionSettingsCard({
               <StudioIcon name="save" size="xs" />
               <span>保存更新源</span>
             </button>
+            {canManage && (
+              <button
+                type="button"
+                data-testid="update-sync-github-button"
+                disabled={syncingGithub}
+                onClick={() => void handleSyncFromGithub()}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium disabled:opacity-50"
+              >
+                <StudioIcon name="refresh" size="xs" spin={syncingGithub} />
+                <span>{syncingGithub ? "同步中..." : "从 GitHub 同步"}</span>
+              </button>
+            )}
             {isMobile && (
               <button
                 type="button"

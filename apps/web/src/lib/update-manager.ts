@@ -1,5 +1,6 @@
 import {
   MobileUpdateManifestSchema,
+  UPDATE_MANIFEST_PUBLIC_KEY_B64,
   buildAndroidApkSigningPayload,
   buildWebBundleSigningPayload,
   evaluateMobileUpdatePlan,
@@ -22,12 +23,7 @@ import {
 } from "./runtime";
 import { getClientWebBuildId } from "./web-build";
 
-/**
- * 固化于客户端的 Ed25519 公钥（对应 Phase 0 `update-manifest-ed25519.pub.b64`，绝非私钥）。
- * 用于在局域网 HTTP / 自有镜像 / GitHub 下载前强校验 `webBundle` 与 `androidApk` 清单签名（红线 1）。
- */
-export const UPDATE_MANIFEST_PUBLIC_KEY_B64 =
-  "h4uM4wAS2eQrTJ8354nsxWNAvWGHJShW5wEsqiIE7cA=";
+export { UPDATE_MANIFEST_PUBLIC_KEY_B64 };
 
 const UPDATE_PREFS_STORAGE_KEY = "gamestudio_update_prefs_v1";
 const UPDATE_BLACKLIST_STORAGE_KEY = "gamestudio_update_blacklist_v1";

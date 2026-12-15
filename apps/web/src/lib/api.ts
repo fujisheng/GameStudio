@@ -123,6 +123,8 @@ import type {
   TaskRun,
   TaskStatus,
   TaskType,
+  GithubReleaseSyncInput,
+  GithubReleaseSyncResult,
   UpdateChannel,
   UpdateDistributionStatus,
   UpdateRelayConfigInput,
@@ -1573,6 +1575,8 @@ export type {
   RelayPairingCodeResponse,
   RelayPublicConfig,
   RelayRuntimeStatus,
+  GithubReleaseSyncInput,
+  GithubReleaseSyncResult,
   UpdateChannel,
   UpdateDistributionStatus,
   UpdateRelayConfigInput,
@@ -2692,6 +2696,16 @@ export const api = {
 
   rollbackUpdateSlot(payload: { channel: UpdateChannel; releaseId: string }) {
     return requestJson<UpdateDistributionStatus>("/api/updates/rollback", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  syncUpdatesFromGithub(payload: Partial<GithubReleaseSyncInput> = {}) {
+    return requestJson<{
+      sync: GithubReleaseSyncResult;
+      status: UpdateDistributionStatus;
+    }>("/api/updates/sync-github", {
       method: "POST",
       body: JSON.stringify(payload),
     });

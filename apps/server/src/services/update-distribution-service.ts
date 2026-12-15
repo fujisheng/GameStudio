@@ -4,17 +4,22 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   DesktopUpdateManifestSchema,
+  GithubReleaseSyncMetaSchema,
   MobileUpdateManifestSchema,
   UpdateChannelSchema,
   UpdateReleaseHistoryEntrySchema,
   isSemverGreater,
   type DesktopUpdateManifest,
+  type GithubReleaseSyncInput,
+  type GithubReleaseSyncMeta,
+  type GithubReleaseSyncResult,
   type MobileUpdateManifest,
   type TauriDynamicUpdateResponse,
   type UpdateChannel,
   type UpdateDistributionStatus,
   type UpdateReleaseHistoryEntry,
 } from "@gamestudio/protocol";
+import { syncReleaseFromGitHub } from "./github-release-sync.js";
 import { ServiceError } from "./json-helpers.js";
 
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,160}$/;
@@ -289,11 +294,26 @@ export class UpdateDistributionService {
     return entries.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
   }
 
+  private readGithubSyncMeta(channel: UpdateChannel): GithubReleaseSyncMeta | null {
+    const metaPath = path.join(this.getChannelDir(channel), "github-sync-meta.json");
+    if (!fs.existsSync(metaPath)) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+      const checked = GithubReleaseSyncMetaSchema.safeParse(parsed);
+      return checked.success ? checked.data : null;
+    } catch {
+      return null;
+    }
+  }
+
   getStatus(rawChannel: unknown, baseOrigin: string | null): UpdateDistributionStatus {
     const channel = parseChannel(rawChannel);
     const desktopLatest = this.getDesktopLatestManifest(channel, baseOrigin);
     const mobileManifest = this.getMobileManifest(channel, baseOrigin);
     const history = this.listHistory(channel);
+    const githubSync = this.readGithubSyncMeta(channel);
     return {
       serverVersion: this.serverVersion,
       channel,
@@ -302,7 +322,23 @@ export class UpdateDistributionService {
       desktopLatest,
       mobileManifest,
       history,
+      githubSync,
     };
+  }
+
+  async syncFromGitHub(
+    input: Partial<GithubReleaseSyncInput>,
+    baseOrigin: string | null,
+  ): Promise<{ sync: GithubReleaseSyncResult; status: UpdateDistributionStatus }> {
+    const channel = parseChannel(input.channel);
+    const sync = await syncReleaseFromGitHub({
+      repo: input.repo,
+      tag: input.tag,
+      channel,
+      releasesDir: this.releasesRoot,
+    });
+    const status = this.getStatus(channel, baseOrigin);
+    return { sync, status };
   }
 
   resolveArtifactFile(

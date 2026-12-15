@@ -310,6 +310,97 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
     expect(notices.some((n) => n.includes("回滚"))).toBe(true);
   });
 
+  it("triggers POST /api/updates/sync-github from UpdateDistributionSettingsCard and displays synced GitHub tag", async () => {
+    const syncPayloads: Array<{ repo?: string; channel?: string }> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/updates/status")) {
+        return new Response(
+          JSON.stringify({
+            serverVersion: "0.4.12",
+            channel: "stable",
+            hasDesktopLatest: true,
+            hasMobileManifest: true,
+            desktopLatest: null,
+            mobileManifest: null,
+            history: [],
+            githubSync:
+              syncPayloads.length > 0
+                ? {
+                    repo: "fujisheng/gamestudio",
+                    tag: "v0.4.12",
+                    version: "0.4.12",
+                    syncedAt: "2026-12-15T16:00:00Z",
+                    releaseUrl: "https://github.com/fujisheng/gamestudio/releases/tag/v0.4.12",
+                  }
+                : null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/updates/sync-github") && init?.method === "POST") {
+        syncPayloads.push(JSON.parse(String(init.body)));
+        return new Response(
+          JSON.stringify({
+            sync: {
+              ok: true,
+              repo: "fujisheng/gamestudio",
+              tag: "v0.4.12",
+              releaseUrl: "https://github.com/fujisheng/gamestudio/releases/tag/v0.4.12",
+              channel: "stable",
+              version: "0.4.12",
+              versionCode: 18,
+              webBuildId: "gh0412",
+              syncedAssets: ["gamestudio-web-0.4.12-gh0412.zip"],
+              releaseId: "rel-v0.4.12-github-sync",
+              syncedAt: "2026-12-15T16:00:00Z",
+            },
+            status: {
+              serverVersion: "0.4.12",
+              channel: "stable",
+              hasDesktopLatest: true,
+              hasMobileManifest: true,
+              desktopLatest: null,
+              mobileManifest: null,
+              history: [],
+              githubSync: {
+                repo: "fujisheng/gamestudio",
+                tag: "v0.4.12",
+                version: "0.4.12",
+                syncedAt: "2026-12-15T16:00:00Z",
+                releaseUrl: "https://github.com/fujisheng/gamestudio/releases/tag/v0.4.12",
+              },
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    const notices: string[] = [];
+    render(
+      <UpdateDistributionSettingsCard
+        canManage={true}
+        onNotice={(m) => notices.push(m)}
+      />,
+    );
+
+    const card = await screen.findByTestId("update-settings-card");
+    const syncBtn = within(card).getByTestId("update-sync-github-button");
+    await user.click(syncBtn);
+
+    await waitFor(() => {
+      expect(syncPayloads.length).toBe(1);
+    });
+    expect(syncPayloads[0]?.channel).toBe("stable");
+    expect(await within(card).findByTestId("update-github-sync-badge")).toHaveTextContent(
+      "v0.4.12",
+    );
+    expect(notices.some((n) => n.includes("v0.4.12"))).toBe(true);
+  });
+
   it("renders NativeUpdateToast for Desktop Tauri update and calls install_desktop_update on click", async () => {
     window.localStorage.setItem("gamestudio_server_url", "http://192.168.1.25:3900");
     const invokeSpy = vi.fn(async (cmd: string) => {

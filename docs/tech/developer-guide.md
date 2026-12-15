@@ -59,8 +59,29 @@ npm test
   npm run gs-cap -- doctor
   ```
 
-## 4. 版本号同步与发版流程
+## 4. 版本号同步与自动化发包热更流程
 
-- **单源版本号管理**：`scripts/sync-versions.mjs` 统一维护并校验根 `package.json`、`apps/server`、`apps/web`、`apps/desktop`（`package.json`、`tauri.conf.json`、`Cargo.toml`）与 `apps/mobile`（`package.json` 的 `version` 与 `androidVersionCode`、iOS `project.pbxproj`）的版本一致性。
-- **CI/CD 流水线**：`.github/workflows/release.yml` 在推送 `v*.*.*` Tag 或手动触发 `workflow_dispatch` 时，自动执行门禁检查、Web OTA Zip 打包、Android Release APK 构建、macOS Tauri 更新包签名与同构更新清单发布。
+- **单源版本号管理**：`scripts/sync-versions.mjs` 统一维护并校验根 `package.json`、`apps/server`、`apps/web`、`apps/desktop`（`package.json`、`tauri.conf.json`、`Cargo.toml`）与 `apps/mobile`（`package.json` 的 `version` 与 `androidVersionCode`、iOS `project.pbxproj`）的版本一致性。发版前执行：
+  ```bash
+  node scripts/sync-versions.mjs --bump patch
+  ```
+- **GitHub Actions 双工作流**：
+  - `.github/workflows/ci.yml`：监听 `main` 分支推送与 PR，运行迁移前缀检查、版本号同步检查、`npm run build`、`npm run typecheck` 与 `npm test`。
+  - `.github/workflows/release.yml`：
+    - 推送 `v*.*.*` Tag 或 `workflow_dispatch (release_mode=full)`：完整构建并发布 macOS（`macos-14`，`.app.tar.gz` + `.sig` + `.dmg`）、Android Release 签名 APK（`direct` + `play`）、Web OTA Zip，并调用 `scripts/assemble-github-release.mjs` 生成且 Ed25519 自验签 `latest.json`、`mobile-manifest.json`、`SHA256SUMS.txt` 后发布至 GitHub Releases。
+    - 推送 `ota-*` Tag 或 `workflow_dispatch (release_mode=web-only)`：仅在 `ubuntu-latest` 构建 Web OTA Zip，自动继承上一版 Release 的 `androidApk` 元数据并发布新 `mobile-manifest.json`，零 macOS Runner 配额消耗。
+- **必需的 GitHub Actions Secrets（绝不入库）**：
+  - `UPDATE_MANIFEST_ED25519_PRIVATE_KEY`（对应客户端固化公钥 `UPDATE_MANIFEST_PUBLIC_KEY_B64`）
+  - `TAURI_SIGNING_PRIVATE_KEY`（对应 `tauri.conf.json` 内 `pubkey`；如设置了私钥口令则额外配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）
+  - `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`
+  - 可选 Apple 公证 Secrets：`APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`（未配置时自动降级为 Ad-hoc + Minisign 签名）
+- **GitHub 热更同步至本机分发通道（兼容私有仓库与既有局域网热更）**：
+  - 命令行同步（使用外置盘 `TMPDIR` 与 `STUDIO_DATA_DIR`）：
+    ```bash
+    TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio \
+    STUDIO_DATA_DIR=/Volumes/FData/MacStorage/GameStudioData \
+    npm run release:sync-github -- --repo fujisheng/gamestudio --channel stable
+    ```
+  - 界面同步：在工作台 **「设置 → 多端与远程 → 版本与自动更新」** 点击 **「从 GitHub 同步」**（调用管理员接口 `POST /api/updates/sync-github`）。
+  - 验证生效：同步完成后，控制面 `/api/updates/status`、`/api/updates/desktop/darwin/aarch64/<old_ver>` 与 `/api/updates/mobile/manifest.json` 会立即返回新版本；同时保留 `npm run release:lan` / `npm run release:web` 手工发包与历史槽位一键回滚能力。
 - **敏感文件忽略**：仓库 `.gitignore` 已屏蔽 `node_modules/`、`dist/`、`.gamestudio/`、`data/`、`artifacts/`、原生构建目录、`*.db*`、`.env` / `.env.*`（保留 `.env*.example` 模板）以及各类签名私钥与证书。提交前务必确认不包含任何本地环境配置与凭据。

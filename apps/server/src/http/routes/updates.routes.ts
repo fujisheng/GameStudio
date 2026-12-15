@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { RollbackReleaseInputSchema } from "@gamestudio/protocol";
+import {
+  GithubReleaseSyncInputSchema,
+  RollbackReleaseInputSchema,
+} from "@gamestudio/protocol";
 import {
   requirePermission,
   validateInput,
@@ -136,6 +139,23 @@ export async function registerUpdateRoutes(
       return ctx.updateDistributionService.rollbackReleaseSlot(
         body.channel,
         body.releaseId,
+        resolveRequestBaseOrigin(req),
+      );
+    },
+  );
+
+  app.post(
+    "/api/updates/sync-github",
+    { preHandler: manageGuard },
+    async (req, reply) => {
+      const body = validateInput(
+        GithubReleaseSyncInputSchema,
+        req.body ?? {},
+        "INVALID_GITHUB_SYNC_REQUEST",
+      );
+      reply.header("Cache-Control", "no-store, no-cache, must-revalidate");
+      return ctx.updateDistributionService.syncFromGitHub(
+        body,
         resolveRequestBaseOrigin(req),
       );
     },

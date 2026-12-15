@@ -4,8 +4,17 @@ on:
   push:
     tags:
       - "v*.*.*"
+      - "ota-*"
   workflow_dispatch:
     inputs:
+      release_mode:
+        description: "Release mode: full (macOS + Android + Web OTA) or web-only (fast Web OTA)"
+        required: true
+        default: "full"
+        type: choice
+        options:
+          - full
+          - web-only
       channel:
         description: "Release channel (stable or lan-dev)"
         required: true
@@ -14,8 +23,13 @@ on:
         options:
           - stable
           - lan-dev
+      tag:
+        description: "Optional explicit GitHub Release tag (defaults to v<version> for full or ota-<version>-r<run> for web-only)"
+        required: false
+        default: ""
+        type: string
       dry_run:
-        description: "Build & verify artifacts without creating a GitHub Release"
+        description: "Build & verify artifacts without publishing a GitHub Release"
         required: false
         default: false
         type: boolean
@@ -23,10 +37,20 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  verify:
-    name: Verify Gate, Versions & Unit Tests
+  plan:
+    name: Resolve Release Plan & Run Gate
     runs-on: ubuntu-latest
+    outputs:
+      release_mode: ${{ steps.meta.outputs.release_mode }}
+      release_channel: ${{ steps.meta.outputs.release_channel }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      version: ${{ steps.meta.outputs.version }}
+      version_code: ${{ steps.meta.outputs.version_code }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,10 +63,34 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
+      - name: Compute release metadata
+        id: meta
+        env:
+          INPUT_MODE: ${{ inputs.release_mode }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [[ "${GITHUB_REF_NAME}" == ota-* ]]; then
+            MODE="web-only"
+          elif [ -n "${INPUT_MODE}" ]; then
+            MODE="${INPUT_MODE}"
+          else
+            MODE="full"
+          fi
+          CHANNEL="${INPUT_CHANNEL:-stable}"
+          VERSION=$(node -p "require('./apps/mobile/package.json').version")
+          VERSION_CODE=$(node -p "require('./apps/mobile/package.json').androidVersionCode")
+          TAG=$(RELEASE_MODE="${MODE}" RELEASE_TAG="${INPUT_TAG}" node scripts/assemble-github-release.mjs --resolve-tag)
+          echo "release_mode=${MODE}" >> "$GITHUB_OUTPUT"
+          echo "release_channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Planned release: mode=${MODE}, channel=${CHANNEL}, tag=${TAG}, version=${VERSION} (b${VERSION_CODE})"
 
   build-web-and-android:
-    name: Build Web OTA Bundle & Signed Android APK
-    needs: verify
+    name: Build Web OTA Bundle & Signed Android APKs
+    needs: plan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -50,14 +98,19 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/setup-java@v4
+      - name: Setup JDK 21 (full mode)
+        if: ${{ needs.plan.outputs.release_mode == 'full' }}
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
+      - name: Setup Android SDK (full mode)
+        if: ${{ needs.plan.outputs.release_mode == 'full' }}
+        uses: android-actions/setup-android@v3
       - run: npm ci
-      - name: Build Web dist & package OTA zip
+      - name: Build @gamestudio/protocol & Web dist and package Web OTA zip
         run: |
+          npm run build -w @gamestudio/protocol
           npm run build -w @gamestudio/web
           VERSION=$(node -p "require('./apps/mobile/package.json').version")
           BUILD_ID=$(node -p "require('./apps/web/dist/build-meta.json').buildId")
@@ -67,21 +120,33 @@ jobs:
           echo "BUILD_ID=${BUILD_ID}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$(node -p "require('./apps/mobile/package.json').androidVersionCode")" >> "$GITHUB_ENV"
       - name: Sync Capacitor & Build Signed Android Release APKs (direct + play)
+        if: ${{ needs.plan.outputs.release_mode == 'full' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           GS_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           GS_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           GS_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          npm run sync -w @gamestudio/mobile
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/gamestudio-release.jks"
-            export GS_ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/gamestudio-release.jks"
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$GS_ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$GS_ANDROID_KEY_ALIAS" ] || [ -z "$GS_ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Missing Android Release Keystore Secrets (ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD)"
+            exit 1
           fi
+          npm run sync -w @gamestudio/mobile
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/gamestudio-release.jks"
+          chmod 600 "$RUNNER_TEMP/gamestudio-release.jks"
+          export GS_ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/gamestudio-release.jks"
           cd apps/mobile/android
-          ./gradlew assembleDirectRelease assemblePlayRelease
-          cp app/build/outputs/apk/direct/release/app-direct-release*.apk "$GITHUB_WORKSPACE/dist-release/GameStudio-android-v${VERSION}-b${VERSION_CODE}.apk"
-          cp app/build/outputs/apk/play/release/app-play-release*.apk "$GITHUB_WORKSPACE/dist-release/GameStudio-android-play-v${VERSION}-b${VERSION_CODE}.apk"
+          ./gradlew assembleDirectRelease assemblePlayRelease --no-daemon
+          DIRECT_APK="app/build/outputs/apk/direct/release/app-direct-release.apk"
+          PLAY_APK="app/build/outputs/apk/play/release/app-play-release.apk"
+          if [ ! -f "$DIRECT_APK" ] || [ ! -f "$PLAY_APK" ]; then
+            echo "::error::Expected signed release APKs not found (unsigned APKs are rejected)"
+            ls -la app/build/outputs/apk/direct/release app/build/outputs/apk/play/release || true
+            exit 1
+          fi
+          cp "$DIRECT_APK" "$GITHUB_WORKSPACE/dist-release/GameStudio-android-v${VERSION}-b${VERSION_CODE}.apk"
+          cp "$PLAY_APK" "$GITHUB_WORKSPACE/dist-release/GameStudio-android-play-v${VERSION}-b${VERSION_CODE}.apk"
+          rm -f "$RUNNER_TEMP/gamestudio-release.jks"
       - uses: actions/upload-artifact@v4
         with:
           name: web-and-android-assets
@@ -89,7 +154,8 @@ jobs:
 
   build-desktop-macos:
     name: Build Signed macOS Desktop Updater Bundle
-    needs: verify
+    needs: plan
+    if: ${{ needs.plan.outputs.release_mode == 'full' }}
     strategy:
       fail-fast: false
       matrix:
@@ -107,9 +173,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
       - run: npm ci
-      - run: npm run build -w @gamestudio/web
-      - name: Build Tauri app with strict HTTPS GitHub profile & Minisign signature
+      - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/web
+      - name: Build Tauri macOS app with strict HTTPS GitHub profile & Minisign signature
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -118,13 +187,30 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::Missing TAURI_SIGNING_PRIVATE_KEY Secret"
+            exit 1
+          fi
+          # Unset optional Apple signing vars when not configured so Tauri uses clean ad-hoc + Minisign signing
+          [ -z "$APPLE_SIGNING_IDENTITY" ] && unset APPLE_SIGNING_IDENTITY
+          [ -z "$APPLE_ID" ] && unset APPLE_ID
+          [ -z "$APPLE_PASSWORD" ] && unset APPLE_PASSWORD
+          [ -z "$APPLE_TEAM_ID" ] && unset APPLE_TEAM_ID
           cd apps/desktop
-          npx tauri build --config src-tauri/tauri.github.conf.json --target ${{ matrix.target }} --bundles app,dmg
+          npx tauri build --config src-tauri/tauri.github.conf.json --target ${{ matrix.target }} --bundles app
           VERSION=$(node -p "require('./package.json').version")
+          BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/macos"
           mkdir -p "$GITHUB_WORKSPACE/dist-desktop"
-          cp "src-tauri/target/${{ matrix.target }}/release/bundle/macos/GameStudio.app.tar.gz" "$GITHUB_WORKSPACE/dist-desktop/GameStudio_${VERSION}_${{ matrix.arch }}.app.tar.gz"
-          cp "src-tauri/target/${{ matrix.target }}/release/bundle/macos/GameStudio.app.tar.gz.sig" "$GITHUB_WORKSPACE/dist-desktop/GameStudio_${VERSION}_${{ matrix.arch }}.app.tar.gz.sig"
-          cp src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg "$GITHUB_WORKSPACE/dist-desktop/" || true
+          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz" "$GITHUB_WORKSPACE/dist-desktop/GameStudio_${VERSION}_${{ matrix.arch }}.app.tar.gz"
+          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz.sig" "$GITHUB_WORKSPACE/dist-desktop/GameStudio_${VERSION}_${{ matrix.arch }}.app.tar.gz.sig"
+          # Build deterministic DMG via hdiutil (avoids headless Finder AppleScript flakiness on macOS runners)
+          DMG_STAGE="$RUNNER_TEMP/dmg-stage"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          cp -R "${BUNDLE_DIR}/GameStudio.app" "$DMG_STAGE/GameStudio.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "GameStudio ${VERSION}" -srcfolder "$DMG_STAGE" -ov -format UDZO "$GITHUB_WORKSPACE/dist-desktop/GameStudio_${VERSION}_${{ matrix.arch }}.dmg"
+          rm -rf "$DMG_STAGE"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-macos-${{ matrix.arch }}
@@ -132,8 +218,8 @@ jobs:
 
   publish-release:
     name: Assemble Isomorphic Manifests & Publish GitHub Release
-    needs: [build-web-and-android, build-desktop-macos]
-    if: ${{ !inputs.dry_run }}
+    needs: [plan, build-web-and-android, build-desktop-macos]
+    if: ${{ always() && needs.plan.result == 'success' && needs.build-web-and-android.result == 'success' && (needs.build-desktop-macos.result == 'success' || needs.build-desktop-macos.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -145,61 +231,58 @@ jobs:
         with:
           path: assembled
           merge-multiple: true
-      - name: Generate signed latest.json, mobile-manifest.json & SHA256SUMS.txt
+      - name: Fetch previous mobile-manifest.json for web-only OTA continuity
+        if: ${{ needs.plan.outputs.release_mode == 'web-only' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo "${GITHUB_REPOSITORY}" --pattern "mobile-manifest.json" --dir "$RUNNER_TEMP/prev-release" || true
+      - name: Generate & self-verify signed latest.json, mobile-manifest.json & SHA256SUMS.txt
         env:
           UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
-          RELEASE_TAG: ${{ github.ref_name }}
-          GITHUB_REPO: ${{ github.repository }}
-          RELEASE_CHANNEL: ${{ inputs.channel || 'stable' }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          RELEASE_CHANNEL: ${{ needs.plan.outputs.release_channel }}
+          RELEASE_MODE: ${{ needs.plan.outputs.release_mode }}
+          PREVIOUS_MOBILE_MANIFEST_PATH: ${{ runner.temp }}/prev-release/mobile-manifest.json
         run: |
-          node - <<'EOF'
-          import fs from "node:fs";
-          import path from "node:path";
-          import { publishReleaseArtifactsToSlot } from "./scripts/release-lan.mjs";
-
-          const assembledDir = path.resolve("assembled");
-          const files = fs.readdirSync(assembledDir);
-          const pkg = JSON.parse(fs.readFileSync("apps/mobile/package.json", "utf8"));
-          const version = pkg.version;
-          const versionCode = pkg.androidVersionCode;
-          const tag = process.env.RELEASE_TAG || `v${version}`;
-          const baseUrl = `https://github.com/${process.env.GITHUB_REPO}/releases/download/${tag}`;
-
-          const keyPath = path.join(process.env.RUNNER_TEMP || "/tmp", "ed25519.pem");
-          fs.writeFileSync(keyPath, process.env.UPDATE_MANIFEST_ED25519_PRIVATE_KEY, { mode: 0o600 });
-
-          const webZip = files.find((f) => f.startsWith("gamestudio-web-") && f.endsWith(".zip"));
-          const buildId = webZip.replace(`gamestudio-web-${version}-`, "").replace(/\.zip$/, "");
-          const apkFile = files.find((f) => f === `GameStudio-android-v${version}-b${versionCode}.apk`);
-          const tarFile = files.find((f) => f.endsWith("_aarch64.app.tar.gz"));
-          const sigFile = files.find((f) => f.endsWith("_aarch64.app.tar.gz.sig"));
-
-          const out = publishReleaseArtifactsToSlot({
-            releasesDir: path.resolve("release-output"),
-            channel: process.env.RELEASE_CHANNEL === "lan-dev" ? "lan-dev" : "stable",
-            version,
-            versionCode,
-            gitCommit: (process.env.GITHUB_SHA || "unknown").slice(0, 7),
-            notes: `GameStudio ${tag}`,
-            ed25519PrivateKeyPath: keyPath,
-            baseUrl,
-            webBundle: { zipPath: path.join(assembledDir, webZip), buildId, minNativeVersion: version, minServerApiVersion: version },
-            androidApk: apkFile ? { apkPath: path.join(assembledDir, apkFile), minSdkVersion: 23 } : undefined,
-            desktopArtifact: tarFile && sigFile ? {
-              platformKey: "darwin-aarch64",
-              tarGzPath: path.join(assembledDir, tarFile),
-              signature: fs.readFileSync(path.join(assembledDir, sigFile), "utf8").trim(),
-            } : undefined,
-          });
-
-          fs.copyFileSync(out.mobileManifestPath, path.join(assembledDir, "mobile-manifest.json"));
-          if (out.desktopManifestPath) {
-            fs.copyFileSync(out.desktopManifestPath, path.join(assembledDir, "latest.json"));
-          }
-          fs.copyFileSync(out.checksumPath, path.join(assembledDir, "SHA256SUMS.txt"));
-          EOF
+          if [ -z "$UPDATE_MANIFEST_ED25519_PRIVATE_KEY" ]; then
+            echo "::error::Missing UPDATE_MANIFEST_ED25519_PRIVATE_KEY Secret"
+            exit 1
+          fi
+          node scripts/assemble-github-release.mjs \
+            --assembled-dir assembled \
+            --work-dir "$RUNNER_TEMP/release-work" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --tag "${RELEASE_TAG}" \
+            --channel "${RELEASE_CHANNEL}" \
+            --mode "${RELEASE_MODE}"
+      - name: Upload assembled manifests & checksums artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: assembled-release-${{ needs.plan.outputs.release_tag }}
+          path: assembled/*
       - name: Publish GitHub Release
+        if: ${{ !inputs.dry_run }}
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.plan.outputs.release_tag }}
+          name: GameStudio ${{ needs.plan.outputs.release_tag }} (${{ needs.plan.outputs.release_mode }})
           files: assembled/*
           generate_release_notes: true
+          make_latest: ${{ needs.plan.outputs.release_channel == 'stable' }}
+          prerelease: ${{ needs.plan.outputs.release_channel == 'lan-dev' }}
+      - name: Write Release Summary
+        run: |
+          {
+            echo "## GameStudio Release Pipeline Summary"
+            echo ""
+            echo "- **Tag**: \`${{ needs.plan.outputs.release_tag }}\`"
+            echo "- **Version**: \`${{ needs.plan.outputs.version }}\` (Android \`versionCode=${{ needs.plan.outputs.version_code }}\`)"
+            echo "- **Mode**: \`${{ needs.plan.outputs.release_mode }}\` · **Channel**: \`${{ needs.plan.outputs.release_channel }}\`"
+            echo "- **Dry Run**: \`${{ inputs.dry_run || false }}\`"
+            echo ""
+            echo "### Artifacts & SHA-256 Checksums"
+            echo '```text'
+            cat assembled/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

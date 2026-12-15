@@ -3,6 +3,13 @@ import { isSafeLanDiscoveryUrl } from "./lan-discovery.js";
 
 export const UPDATE_MANIFEST_SCHEMA_VERSION = 1 as const;
 export const DEFAULT_UPDATE_CHANNEL = "stable" as const;
+export const DEFAULT_GITHUB_UPDATE_REPO = "fujisheng/gamestudio" as const;
+/**
+ * 固化于协议层的 Ed25519 公钥（对应 `update-manifest-ed25519.pub.b64`，绝非私钥）。
+ * 供客户端与服务端同步 GitHub Release 时统一强制验签（红线 1）。
+ */
+export const UPDATE_MANIFEST_PUBLIC_KEY_B64 =
+  "h4uM4wAS2eQrTJ8354nsxWNAvWGHJShW5wEsqiIE7cA=";
 
 export const UpdateChannelSchema = z.enum(["stable", "lan-dev"]);
 export type UpdateChannel = z.infer<typeof UpdateChannelSchema>;
@@ -112,6 +119,16 @@ export type UpdateReleaseHistoryEntry = z.infer<
   typeof UpdateReleaseHistoryEntrySchema
 >;
 
+/** 最近一次从 GitHub Releases 同步至本机分发槽位的元信息 */
+export const GithubReleaseSyncMetaSchema = z.object({
+  repo: z.string().trim().min(1),
+  tag: z.string().trim().min(1),
+  version: z.string().trim().min(1),
+  syncedAt: z.string().trim().min(1),
+  releaseUrl: z.string().trim().default(""),
+});
+export type GithubReleaseSyncMeta = z.infer<typeof GithubReleaseSyncMetaSchema>;
+
 /** 服务端 `GET /api/updates/status` 返回的当前分发槽位总览 */
 export const UpdateDistributionStatusSchema = z.object({
   serverVersion: z.string().trim().min(1),
@@ -121,6 +138,7 @@ export const UpdateDistributionStatusSchema = z.object({
   desktopLatest: DesktopUpdateManifestSchema.nullable(),
   mobileManifest: MobileUpdateManifestSchema.nullable(),
   history: z.array(UpdateReleaseHistoryEntrySchema),
+  githubSync: GithubReleaseSyncMetaSchema.nullable().optional(),
 });
 export type UpdateDistributionStatus = z.infer<
   typeof UpdateDistributionStatusSchema
@@ -132,6 +150,34 @@ export const RollbackReleaseInputSchema = z.object({
   releaseId: z.string().trim().min(1).max(128),
 });
 export type RollbackReleaseInput = z.infer<typeof RollbackReleaseInputSchema>;
+
+/** 服务端从 GitHub Releases 拉取同步热更请求体 */
+export const GithubReleaseSyncInputSchema = z.object({
+  repo: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "GitHub 仓库格式必须为 owner/repo")
+    .optional(),
+  tag: z.string().trim().min(1).max(128).optional(),
+  channel: UpdateChannelSchema.default("stable"),
+});
+export type GithubReleaseSyncInput = z.infer<typeof GithubReleaseSyncInputSchema>;
+
+/** 服务端从 GitHub Releases 同步完成返回体 */
+export const GithubReleaseSyncResultSchema = z.object({
+  ok: z.literal(true),
+  repo: z.string().trim().min(1),
+  tag: z.string().trim().min(1),
+  releaseUrl: z.string().trim(),
+  channel: UpdateChannelSchema,
+  version: z.string().trim().min(1),
+  versionCode: z.number().int().positive().nullable(),
+  webBuildId: z.string().trim().nullable(),
+  syncedAssets: z.array(z.string()),
+  releaseId: z.string().trim().min(1),
+  syncedAt: z.string().trim().min(1),
+});
+export type GithubReleaseSyncResult = z.infer<typeof GithubReleaseSyncResultSchema>;
 
 interface ParsedSemver {
   major: number;
