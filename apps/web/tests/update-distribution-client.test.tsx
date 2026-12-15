@@ -327,11 +327,11 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
             githubSync:
               syncPayloads.length > 0
                 ? {
-                    repo: "fujisheng/gamestudio",
+                    repo: "fujisheng/GameStudio",
                     tag: "v0.4.12",
                     version: "0.4.12",
                     syncedAt: "2026-12-15T16:00:00Z",
-                    releaseUrl: "https://github.com/fujisheng/gamestudio/releases/tag/v0.4.12",
+                    releaseUrl: "https://github.com/fujisheng/GameStudio/releases/tag/v0.4.12",
                   }
                 : null,
           }),
@@ -344,9 +344,9 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
           JSON.stringify({
             sync: {
               ok: true,
-              repo: "fujisheng/gamestudio",
+              repo: "fujisheng/GameStudio",
               tag: "v0.4.12",
-              releaseUrl: "https://github.com/fujisheng/gamestudio/releases/tag/v0.4.12",
+              releaseUrl: "https://github.com/fujisheng/GameStudio/releases/tag/v0.4.12",
               channel: "stable",
               version: "0.4.12",
               versionCode: 18,
@@ -364,11 +364,11 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
               mobileManifest: null,
               history: [],
               githubSync: {
-                repo: "fujisheng/gamestudio",
+                repo: "fujisheng/GameStudio",
                 tag: "v0.4.12",
                 version: "0.4.12",
                 syncedAt: "2026-12-15T16:00:00Z",
-                releaseUrl: "https://github.com/fujisheng/gamestudio/releases/tag/v0.4.12",
+                releaseUrl: "https://github.com/fujisheng/GameStudio/releases/tag/v0.4.12",
               },
             },
           }),

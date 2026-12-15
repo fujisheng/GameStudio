@@ -23,8 +23,17 @@ export function publishReleaseArtifactsToSlot(options: {
   desktopArtifact?: {
     platformKey: string;
     tarGzPath: string;
+    filePath?: string;
+    fileName?: string;
     signature: string;
   };
+  desktopArtifacts?: Array<{
+    platformKey: string;
+    tarGzPath?: string;
+    filePath?: string;
+    fileName?: string;
+    signature: string;
+  }>;
   now?: Date;
 }): {
   releaseId: string;

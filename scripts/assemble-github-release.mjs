@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /**
- * GitHub Actions 发版清单组装与签名自检脚本
+ * GitHub Actions 多平台/多架构发版清单组装与签名自检脚本
  *
- * 职责：
- * 1. 为 tag push（v*.*.* / ota-*）与 workflow_dispatch（branch=main）解析确定性合法 Release Tag；
- * 2. 校验 full / web-only 所需产物完整性，严禁发布未签名 APK；
- * 3. 在 web-only 模式下支持继承上一版本的 androidApk 元数据；
- * 4. 复用 scripts/release-lan.mjs 的同构签名逻辑产出 latest.json、mobile-manifest.json 与 SHA256SUMS.txt，
- *    并就地用 Ed25519 公钥自验签，确保发往 GitHub Releases 的清单 100% 可被客户端校验通过。
+ * 支持平台与架构矩阵：
+ * - macOS: darwin-aarch64 (Apple Silicon) + darwin-x86_64 (Intel) -> .app.tar.gz + .sig + .dmg
+ * - Windows: windows-x86_64 (+ 可选 windows-aarch64) -> NSIS -setup.exe + .sig
+ * - Android: Universal + arm64-v8a / armeabi-v7a / x86_64 + play flavor -> .apk
+ * - Web OTA: gamestudio-web-<ver>-<buildId>.zip
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -16,6 +15,29 @@ import { fileURLToPath } from "node:url";
 import { publishReleaseArtifactsToSlot } from "./release-lan.mjs";
 
 const DEFAULT_PUBLIC_KEY_B64 = "h4uM4wAS2eQrTJ8354nsxWNAvWGHJShW5wEsqiIE7cA=";
+
+const DESKTOP_PLATFORM_PATTERNS = [
+  {
+    platformKey: "darwin-aarch64",
+    matchFile: (f) => f.endsWith("_aarch64.app.tar.gz"),
+  },
+  {
+    platformKey: "darwin-x86_64",
+    matchFile: (f) => f.endsWith("_x64.app.tar.gz") || f.endsWith("_x86_64.app.tar.gz"),
+  },
+  {
+    platformKey: "windows-x86_64",
+    matchFile: (f) => f.endsWith("_x64-setup.exe") || f.endsWith("_x86_64-setup.exe"),
+  },
+  {
+    platformKey: "windows-aarch64",
+    matchFile: (f) => f.endsWith("_arm64-setup.exe") || f.endsWith("_aarch64-setup.exe"),
+  },
+];
+
+function computeSha256(filePath) {
+  return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
+}
 
 function buildWebSigningPayload(bundle) {
   return [
@@ -83,14 +105,14 @@ export function resolveReleaseTag(input) {
 }
 
 /**
- * 组装 GitHub Release 产物清单（latest.json / mobile-manifest.json / SHA256SUMS.txt）并执行 Ed25519 自验签。
+ * 组装多平台 GitHub Release 产物清单（latest.json / mobile-manifest.json / SHA256SUMS.txt）并执行 Ed25519 自验签。
  */
 export async function assembleGithubRelease(options) {
   const assembledDir = path.resolve(options.assembledDir);
   if (!fs.existsSync(assembledDir)) {
     throw new Error(`assembledDir 不存在: ${assembledDir}`);
   }
-  const files = fs.readdirSync(assembledDir);
+  const files = fs.readdirSync(assembledDir).sort();
 
   const unsignedApks = files.filter((f) => /unsigned.*\.apk$/i.test(f));
   if (unsignedApks.length > 0) {
@@ -129,17 +151,32 @@ export async function assembleGithubRelease(options) {
     .replace(/\.zip$/, "");
 
   const apkFile = files.find((f) => f === `GameStudio-android-v${version}-b${versionCode}.apk`);
-  const tarFile = files.find((f) => f.endsWith("_aarch64.app.tar.gz"));
-  const sigFile = files.find((f) => f.endsWith("_aarch64.app.tar.gz.sig"));
+
+  // 自动收集所有桌面平台/架构的 Tauri 更新包 + Minisign .sig
+  const desktopArtifacts = [];
+  for (const spec of DESKTOP_PLATFORM_PATTERNS) {
+    const bundleFile = files.find((f) => spec.matchFile(f));
+    if (!bundleFile) continue;
+    const sigFile = `${bundleFile}.sig`;
+    if (!files.includes(sigFile)) {
+      throw new Error(`桌面端更新包 ${bundleFile} 缺少对应的 Minisign 签名文件 ${sigFile}`);
+    }
+    desktopArtifacts.push({
+      platformKey: spec.platformKey,
+      filePath: path.join(assembledDir, bundleFile),
+      fileName: bundleFile,
+      signature: fs.readFileSync(path.join(assembledDir, sigFile), "utf8").trim(),
+    });
+  }
 
   if (mode === "full" && !apkFile) {
     throw new Error(
-      `full 模式缺少已签名 Android Direct APK: GameStudio-android-v${version}-b${versionCode}.apk`,
+      `full 模式缺少已签名 Android Universal Direct APK: GameStudio-android-v${version}-b${versionCode}.apk`,
     );
   }
-  if (mode === "full" && (!tarFile || !sigFile)) {
+  if (mode === "full" && desktopArtifacts.length === 0) {
     throw new Error(
-      `full 模式缺少已签名 macOS Tauri 更新包 (.app.tar.gz 与 .sig)`,
+      "full 模式缺少已签名桌面端更新包（macOS .app.tar.gz+.sig / Windows -setup.exe+.sig）",
     );
   }
 
@@ -148,7 +185,6 @@ export async function assembleGithubRelease(options) {
   );
   fs.mkdirSync(workDir, { recursive: true });
 
-  // 在 web-only 模式下，如提供了上一版本 mobile-manifest.json，则预填到槽位以保留其 androidApk 元数据
   const releasesDir = path.join(workDir, "release-output");
   if (
     mode === "web-only" &&
@@ -190,14 +226,7 @@ export async function assembleGithubRelease(options) {
       androidApk: apkFile
         ? { apkPath: path.join(assembledDir, apkFile), minSdkVersion: 23 }
         : undefined,
-      desktopArtifact:
-        tarFile && sigFile
-          ? {
-              platformKey: "darwin-aarch64",
-              tarGzPath: path.join(assembledDir, tarFile),
-              signature: fs.readFileSync(path.join(assembledDir, sigFile), "utf8").trim(),
-            }
-          : undefined,
+      desktopArtifacts: desktopArtifacts.length > 0 ? desktopArtifacts : undefined,
     });
   } finally {
     if (fs.existsSync(keyPath)) {
@@ -205,7 +234,6 @@ export async function assembleGithubRelease(options) {
     }
   }
 
-  // 自验签检查：确保发往 GitHub Releases 的签名与固化公钥 100% 匹配
   const pubKeyB64 = String(options.ed25519PublicKeyBase64 || DEFAULT_PUBLIC_KEY_B64).trim();
   const mobileManifest = out.mobileManifest;
   if (mobileManifest.webBundle) {
@@ -237,7 +265,28 @@ export async function assembleGithubRelease(options) {
   if (out.desktopManifestPath) {
     fs.copyFileSync(out.desktopManifestPath, path.join(assembledDir, "latest.json"));
   }
-  fs.copyFileSync(out.checksumPath, path.join(assembledDir, "SHA256SUMS.txt"));
+
+  // 生成覆盖全部可分发二进制产物（含 .dmg、各 ABI .apk、.exe、.app.tar.gz、.zip）的完整 SHA256SUMS.txt
+  const checksumMap = new Map();
+  for (const file of files) {
+    if (
+      file === "SHA256SUMS.txt" ||
+      file === "latest.json" ||
+      file === "mobile-manifest.json" ||
+      file.endsWith(".sig")
+    ) {
+      continue;
+    }
+    const fullPath = path.join(assembledDir, file);
+    if (fs.statSync(fullPath).isFile()) {
+      checksumMap.set(file, computeSha256(fullPath));
+    }
+  }
+  const fullChecksums = Array.from(checksumMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([file, sha]) => `${sha}  ${file}`)
+    .join("\n") + "\n";
+  fs.writeFileSync(path.join(assembledDir, "SHA256SUMS.txt"), fullChecksums, "utf8");
 
   return {
     tag,
@@ -251,6 +300,7 @@ export async function assembleGithubRelease(options) {
     hasWebBundle: Boolean(mobileManifest.webBundle),
     hasAndroidApk: Boolean(apkFile),
     hasDesktop: Boolean(out.desktopManifestPath),
+    desktopPlatforms: desktopArtifacts.map((d) => d.platformKey),
     mobileManifestPath: path.join(assembledDir, "mobile-manifest.json"),
     desktopManifestPath: out.desktopManifestPath
       ? path.join(assembledDir, "latest.json")

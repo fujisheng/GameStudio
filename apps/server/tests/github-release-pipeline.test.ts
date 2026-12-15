@@ -101,18 +101,40 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     );
     fs.writeFileSync(
       path.join(assembledDir, "GameStudio_0.4.12_aarch64.app.tar.gz"),
-      Buffer.from("fake-macos-tar-0412"),
+      Buffer.from("fake-macos-arm64-tar-0412"),
     );
     fs.writeFileSync(
       path.join(assembledDir, "GameStudio_0.4.12_aarch64.app.tar.gz.sig"),
-      "dW50cnVzdGVkIGNvbW1lbnQ6IGZha2Utc2lnCg==",
+      "dW50cnVzdGVkIGNvbW1lbnQ6IGZha2Utc2lnLWFybTY0Cg==",
       "utf8",
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio_0.4.12_x64.app.tar.gz"),
+      Buffer.from("fake-macos-x64-tar-0412"),
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio_0.4.12_x64.app.tar.gz.sig"),
+      "dW50cnVzdGVkIGNvbW1lbnQ6IGZha2Utc2lnLXg2NAo==",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio_0.4.12_x64-setup.exe"),
+      Buffer.from("MZfake-windows-x64-nsis-0412"),
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio_0.4.12_x64-setup.exe.sig"),
+      "dW50cnVzdGVkIGNvbW1lbnQ6IGZha2Utc2lnLXdpbjY0Cg==",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio-android-v0.4.12-b18-arm64-v8a.apk"),
+      Buffer.from("PK\x03\x04signed-apk-arm64-0412"),
     );
 
     const result = await assembleGithubRelease({
       assembledDir,
       workDir: outputDir,
-      repo: "fujisheng/gamestudio",
+      repo: "fujisheng/GameStudio",
       tag: "v0.4.12",
       channel: "stable",
       mode: "full",
@@ -129,13 +151,24 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     expect(result.hasDesktop).toBe(true);
     expect(result.hasAndroidApk).toBe(true);
     expect(result.hasWebBundle).toBe(true);
+    expect(result.desktopPlatforms).toEqual([
+      "darwin-aarch64",
+      "darwin-x86_64",
+      "windows-x86_64",
+    ]);
 
     const desktopManifest = DesktopUpdateManifestSchema.parse(
       JSON.parse(fs.readFileSync(path.join(assembledDir, "latest.json"), "utf8")),
     );
     expect(desktopManifest.version).toBe("0.4.12");
     expect(desktopManifest.platforms["darwin-aarch64"]?.url).toBe(
-      "https://github.com/fujisheng/gamestudio/releases/download/v0.4.12/GameStudio_0.4.12_aarch64.app.tar.gz",
+      "https://github.com/fujisheng/GameStudio/releases/download/v0.4.12/GameStudio_0.4.12_aarch64.app.tar.gz",
+    );
+    expect(desktopManifest.platforms["darwin-x86_64"]?.url).toBe(
+      "https://github.com/fujisheng/GameStudio/releases/download/v0.4.12/GameStudio_0.4.12_x64.app.tar.gz",
+    );
+    expect(desktopManifest.platforms["windows-x86_64"]?.url).toBe(
+      "https://github.com/fujisheng/GameStudio/releases/download/v0.4.12/GameStudio_0.4.12_x64-setup.exe",
     );
 
     const mobileManifest = MobileUpdateManifestSchema.parse(
@@ -162,7 +195,10 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     const checksums = fs.readFileSync(path.join(assembledDir, "SHA256SUMS.txt"), "utf8");
     expect(checksums).toContain("gamestudio-web-0.4.12-build0412.zip");
     expect(checksums).toContain("GameStudio-android-v0.4.12-b18.apk");
+    expect(checksums).toContain("GameStudio-android-v0.4.12-b18-arm64-v8a.apk");
     expect(checksums).toContain("GameStudio_0.4.12_aarch64.app.tar.gz");
+    expect(checksums).toContain("GameStudio_0.4.12_x64.app.tar.gz");
+    expect(checksums).toContain("GameStudio_0.4.12_x64-setup.exe");
 
     // Rejects unsigned APK presence in full mode
     fs.writeFileSync(
@@ -173,7 +209,7 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
       assembleGithubRelease({
         assembledDir,
         workDir: outputDir,
-        repo: "fujisheng/gamestudio",
+        repo: "fujisheng/GameStudio",
         tag: "v0.4.12",
         channel: "stable",
         mode: "full",
@@ -213,7 +249,7 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
         androidApk: {
           version: "0.4.12",
           versionCode: 18,
-          url: "https://github.com/fujisheng/gamestudio/releases/download/v0.4.12/GameStudio-android-v0.4.12-b18.apk",
+          url: "https://github.com/fujisheng/GameStudio/releases/download/v0.4.12/GameStudio-android-v0.4.12-b18.apk",
           sha256: "a".repeat(64),
           signature: "prev-sig",
           sizeBytes: 5000000,
@@ -226,7 +262,7 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     const res = await assembleGithubRelease({
       assembledDir,
       workDir: outputDir,
-      repo: "fujisheng/gamestudio",
+      repo: "fujisheng/GameStudio",
       tag: "ota-0.4.12-r7",
       channel: "stable",
       mode: "web-only",
@@ -264,7 +300,7 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     };
     expect(tauriGithub.plugins?.updater?.dangerousInsecureTransportProtocol).toBe(false);
     expect(tauriGithub.plugins?.updater?.endpoints?.[0]).toBe(
-      "https://github.com/fujisheng/gamestudio/releases/latest/download/latest.json",
+      "https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json",
     );
 
     const releaseYml = fs.readFileSync(
@@ -275,6 +311,10 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     expect(releaseYml).toContain("scripts/assemble-github-release.mjs");
     expect(releaseYml).toContain("tag_name:");
     expect(releaseYml).toContain("release_mode:");
+    expect(releaseYml).toContain("aarch64-apple-darwin");
+    expect(releaseYml).toContain("x86_64-apple-darwin");
+    expect(releaseYml).toContain("x86_64-pc-windows-msvc");
+    expect(releaseYml).toContain("-PgsAbiSplits=true");
     expect(releaseYml).not.toContain("GameStudio/GameStudio");
 
     const ciYmlPath = path.join(REPO_ROOT, ".github/workflows/ci.yml");

@@ -73,7 +73,7 @@ async function startFakeGitHubServers(options: {
   const unsignedWeb = {
     version: "0.4.12",
     buildId: "gh0412",
-    url: `https://github.com/fujisheng/gamestudio/releases/download/v0.4.12/${webZipName}`,
+    url: `https://github.com/fujisheng/GameStudio/releases/download/v0.4.12/${webZipName}`,
     sha256: webSha,
     sizeBytes: webZipBytes.length,
     minNativeVersion: "0.4.0",
@@ -89,7 +89,7 @@ async function startFakeGitHubServers(options: {
   const unsignedApk = {
     version: "0.4.12",
     versionCode: 18,
-    url: `https://github.com/fujisheng/gamestudio/releases/download/v0.4.12/${apkName}`,
+    url: `https://github.com/fujisheng/GameStudio/releases/download/v0.4.12/${apkName}`,
     sha256: apkSha,
     sizeBytes: apkBytes.length,
     minSdkVersion: 23,
@@ -124,7 +124,7 @@ async function startFakeGitHubServers(options: {
         platforms: {
           "darwin-aarch64": {
             signature: "minisign-sig-v0412",
-            url: `https://github.com/fujisheng/gamestudio/releases/download/v0.4.12/${tarName}`,
+            url: `https://github.com/fujisheng/GameStudio/releases/download/v0.4.12/${tarName}`,
           },
         },
       },
@@ -189,21 +189,21 @@ async function startFakeGitHubServers(options: {
     const apiBase = `http://127.0.0.1:${apiAddr.port}`;
 
     if (
-      url === "/repos/fujisheng/gamestudio/releases/latest" ||
-      url === "/repos/fujisheng/gamestudio/releases/tags/v0.4.12"
+      url === "/repos/fujisheng/GameStudio/releases/latest" ||
+      url === "/repos/fujisheng/GameStudio/releases/tags/v0.4.12"
     ) {
       const assets = Object.keys(assetPayloads).map((name, idx) => ({
         id: idx + 1,
         name,
-        url: `${apiBase}/repos/fujisheng/gamestudio/releases/assets/${idx + 1}`,
-        browser_download_url: `https://github.com/fujisheng/gamestudio/releases/download/v0.4.12/${name}`,
+        url: `${apiBase}/repos/fujisheng/GameStudio/releases/assets/${idx + 1}`,
+        browser_download_url: `https://github.com/fujisheng/GameStudio/releases/download/v0.4.12/${name}`,
         size: assetPayloads[name]!.length,
       }));
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           tag_name: "v0.4.12",
-          html_url: "https://github.com/fujisheng/gamestudio/releases/tag/v0.4.12",
+          html_url: "https://github.com/fujisheng/GameStudio/releases/tag/v0.4.12",
           published_at: "2026-12-15T15:30:00Z",
           assets,
         }),
@@ -211,7 +211,7 @@ async function startFakeGitHubServers(options: {
       return;
     }
 
-    const assetMatch = /^\/repos\/fujisheng\/gamestudio\/releases\/assets\/(\d+)$/.exec(url);
+    const assetMatch = /^\/repos\/fujisheng\/GameStudio\/releases\/assets\/(\d+)$/.exec(url);
     if (assetMatch) {
       const idx = Number.parseInt(assetMatch[1]!, 10) - 1;
       const name = Object.keys(assetPayloads)[idx];
@@ -261,7 +261,7 @@ describe("GitHub Release Sync -> Local Hot-Update Distribution Channel", () => {
     const { config, dataDir } = createTestConfig();
 
     const syncResult = await syncReleaseFromGitHub({
-      repo: "fujisheng/gamestudio",
+      repo: "fujisheng/GameStudio",
       channel: "stable",
       releasesDir: path.join(dataDir, "releases"),
       token: "test-gh-token",
@@ -323,7 +323,7 @@ describe("GitHub Release Sync -> Local Hot-Update Distribution Channel", () => {
         githubSync?: { repo: string; tag: string };
         history: Array<{ releaseId: string }>;
       };
-      expect(statusBody.githubSync?.repo).toBe("fujisheng/gamestudio");
+      expect(statusBody.githubSync?.repo).toBe("fujisheng/GameStudio");
       expect(statusBody.githubSync?.tag).toBe("v0.4.12");
       expect(statusBody.history.length).toBeGreaterThanOrEqual(1);
     } finally {
@@ -340,7 +340,7 @@ describe("GitHub Release Sync -> Local Hot-Update Distribution Channel", () => {
     const releasesDir1 = path.join(createTempDir("gs-gh-badsha-"), "releases");
     await expect(
       syncReleaseFromGitHub({
-        repo: "fujisheng/gamestudio",
+        repo: "fujisheng/GameStudio",
         channel: "stable",
         releasesDir: releasesDir1,
         token: "test-gh-token",
@@ -354,7 +354,7 @@ describe("GitHub Release Sync -> Local Hot-Update Distribution Channel", () => {
     const releasesDir2 = path.join(createTempDir("gs-gh-badsig-"), "releases");
     await expect(
       syncReleaseFromGitHub({
-        repo: "fujisheng/gamestudio",
+        repo: "fujisheng/GameStudio",
         channel: "stable",
         releasesDir: releasesDir2,
         token: "test-gh-token",
@@ -372,7 +372,7 @@ describe("GitHub Release Sync -> Local Hot-Update Distribution Channel", () => {
       const unauth = await server.app.inject({
         method: "POST",
         url: "/api/updates/sync-github",
-        payload: { repo: "fujisheng/gamestudio", channel: "stable" },
+        payload: { repo: "fujisheng/GameStudio", channel: "stable" },
       });
       expect(unauth.statusCode).toBe(401);
     } finally {

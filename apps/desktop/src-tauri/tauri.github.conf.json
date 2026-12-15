@@ -4,7 +4,7 @@
     "updater": {
       "dangerousInsecureTransportProtocol": false,
       "endpoints": [
-        "https://github.com/fujisheng/gamestudio/releases/latest/download/latest.json"
+        "https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json"
       ]
     }
   }

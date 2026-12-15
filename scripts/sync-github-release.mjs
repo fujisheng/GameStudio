@@ -18,7 +18,7 @@ const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
 
 function parseArgs(argv) {
   const opts = {
-    repo: process.env.STUDIO_GITHUB_UPDATE_REPO || "fujisheng/gamestudio",
+    repo: process.env.STUDIO_GITHUB_UPDATE_REPO || "fujisheng/GameStudio",
     tag: "",
     channel: "stable",
     releasesDir: "",
@@ -40,7 +40,7 @@ if (opts.help) {
   console.log(
     [
       "Usage: node scripts/sync-github-release.mjs [options]",
-      "  --repo <owner/repo>          GitHub 仓库（默认 fujisheng/gamestudio）",
+      "  --repo <owner/repo>          GitHub 仓库（默认 fujisheng/GameStudio）",
       "  --tag <tag>                  指定 Release Tag（默认拉取最新 Release）",
       "  --channel <stable|lan-dev>   写入本机热更通道（默认 stable）",
       "  --releases-dir <path>        覆盖发布槽位目录（默认 $STUDIO_DATA_DIR/releases）",

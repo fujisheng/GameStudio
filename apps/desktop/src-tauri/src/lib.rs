@@ -285,8 +285,9 @@ fn find_node_binary() -> Option<PathBuf> {
         }
     }
     if let Ok(path_env) = std::env::var("PATH") {
+        let bin_name = if cfg!(windows) { "node.exe" } else { "node" };
         for dir in std::env::split_paths(&path_env) {
-            let candidate = dir.join("node");
+            let candidate = dir.join(bin_name);
             if candidate.is_file() {
                 return Some(candidate);
             }

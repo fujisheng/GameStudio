@@ -3,7 +3,7 @@ import { isSafeLanDiscoveryUrl } from "./lan-discovery.js";
 
 export const UPDATE_MANIFEST_SCHEMA_VERSION = 1 as const;
 export const DEFAULT_UPDATE_CHANNEL = "stable" as const;
-export const DEFAULT_GITHUB_UPDATE_REPO = "fujisheng/gamestudio" as const;
+export const DEFAULT_GITHUB_UPDATE_REPO = "fujisheng/GameStudio" as const;
 /**
  * 固化于协议层的 Ed25519 公钥（对应 `update-manifest-ed25519.pub.b64`，绝非私钥）。
  * 供客户端与服务端同步 GitHub Release 时统一强制验签（红线 1）。

@@ -35,6 +35,7 @@ export function assembleGithubRelease(options: {
   hasWebBundle: boolean;
   hasAndroidApk: boolean;
   hasDesktop: boolean;
+  desktopPlatforms: string[];
   mobileManifestPath: string;
   desktopManifestPath: string | null;
   checksumPath: string;

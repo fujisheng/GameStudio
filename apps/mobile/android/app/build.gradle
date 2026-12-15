@@ -50,6 +50,18 @@ android {
         }
     }
 
+    def enableAbiSplits = project.findProperty("gsAbiSplits")?.toString()?.toBoolean() ?: false
+    if (enableAbiSplits) {
+        splits {
+            abi {
+                enable true
+                reset()
+                include "arm64-v8a", "armeabi-v7a", "x86_64"
+                universalApk true
+            }
+        }
+    }
+
     signingConfigs {
         if (hasReleaseKeystore) {
             release {

@@ -68,7 +68,7 @@ npm test
 - **GitHub Actions 双工作流**：
   - `.github/workflows/ci.yml`：监听 `main` 分支推送与 PR，运行迁移前缀检查、版本号同步检查、`npm run build`、`npm run typecheck` 与 `npm test`。
   - `.github/workflows/release.yml`：
-    - 推送 `v*.*.*` Tag 或 `workflow_dispatch (release_mode=full)`：完整构建并发布 macOS（`macos-14`，`.app.tar.gz` + `.sig` + `.dmg`）、Android Release 签名 APK（`direct` + `play`）、Web OTA Zip，并调用 `scripts/assemble-github-release.mjs` 生成且 Ed25519 自验签 `latest.json`、`mobile-manifest.json`、`SHA256SUMS.txt` 后发布至 GitHub Releases。
+    - 推送 `v*.*.*` Tag 或 `workflow_dispatch (release_mode=full)`：完整构建并发布 **macOS**（Apple Silicon `aarch64` + Intel `x64`，产出 `.app.tar.gz` + `.sig` + `.dmg`）、**Windows**（`x64` NSIS 安装包 `-setup.exe` + `.sig`）、**Android** Release 签名 APK（`universal` + `arm64-v8a` / `armeabi-v7a` / `x86_64` + `play` 商店版）与 Web OTA Zip，并调用 `scripts/assemble-github-release.mjs` 生成且 Ed25519 自验签多平台 `latest.json`、`mobile-manifest.json`、`SHA256SUMS.txt` 后发布至 GitHub Releases。
     - 推送 `ota-*` Tag 或 `workflow_dispatch (release_mode=web-only)`：仅在 `ubuntu-latest` 构建 Web OTA Zip，自动继承上一版 Release 的 `androidApk` 元数据并发布新 `mobile-manifest.json`，零 macOS Runner 配额消耗。
 - **必需的 GitHub Actions Secrets（绝不入库）**：
   - `UPDATE_MANIFEST_ED25519_PRIVATE_KEY`（对应客户端固化公钥 `UPDATE_MANIFEST_PUBLIC_KEY_B64`）
@@ -80,7 +80,7 @@ npm test
     ```bash
     TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio \
     STUDIO_DATA_DIR=/Volumes/FData/MacStorage/GameStudioData \
-    npm run release:sync-github -- --repo fujisheng/gamestudio --channel stable
+    npm run release:sync-github -- --repo fujisheng/GameStudio --channel stable
     ```
   - 界面同步：在工作台 **「设置 → 多端与远程 → 版本与自动更新」** 点击 **「从 GitHub 同步」**（调用管理员接口 `POST /api/updates/sync-github`）。
   - 验证生效：同步完成后，控制面 `/api/updates/status`、`/api/updates/desktop/darwin/aarch64/<old_ver>` 与 `/api/updates/mobile/manifest.json` 会立即返回新版本；同时保留 `npm run release:lan` / `npm run release:web` 手工发包与历史槽位一键回滚能力。

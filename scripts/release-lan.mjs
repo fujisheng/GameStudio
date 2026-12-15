@@ -198,22 +198,33 @@ export function publishReleaseArtifactsToSlot(options) {
   }
 
   let desktopManifestPath = null;
-  if (options.desktopArtifact) {
-    const srcTar = path.resolve(options.desktopArtifact.tarGzPath);
-    const archSuffix = options.desktopArtifact.platformKey.replace(/^darwin-/, "");
-    const tarFileName = `GameStudio_${options.version}_${archSuffix}.app.tar.gz`;
-    const destTar = path.join(artifactsDir, tarFileName);
-    fs.copyFileSync(srcTar, destTar);
-    const sha256 = computeSha256(destTar);
-    checksumLines.push(`${sha256}  ${tarFileName}`);
+  const desktopEntries = Array.isArray(options.desktopArtifacts) && options.desktopArtifacts.length > 0
+    ? options.desktopArtifacts
+    : options.desktopArtifact
+      ? [options.desktopArtifact]
+      : [];
 
+  if (desktopEntries.length > 0) {
     const platforms = {
       ...(prevDesktop?.version === options.version ? prevDesktop.platforms : {}),
-      [options.desktopArtifact.platformKey]: {
-        signature: options.desktopArtifact.signature.trim(),
-        url: `${baseUrlPrefix}${tarFileName}`,
-      },
     };
+    for (const item of desktopEntries) {
+      const srcPath = path.resolve(item.filePath || item.tarGzPath);
+      const archSuffix = item.platformKey.replace(/^darwin-/, "");
+      const fileName =
+        item.fileName ||
+        (item.platformKey.startsWith("darwin-")
+          ? `GameStudio_${options.version}_${archSuffix}.app.tar.gz`
+          : path.basename(srcPath));
+      const destFile = path.join(artifactsDir, fileName);
+      fs.copyFileSync(srcPath, destFile);
+      const sha256 = computeSha256(destFile);
+      checksumLines.push(`${sha256}  ${fileName}`);
+      platforms[item.platformKey] = {
+        signature: item.signature.trim(),
+        url: `${baseUrlPrefix}${fileName}`,
+      };
+    }
     desktopManifest = {
       version: options.version,
       notes: options.notes || `GameStudio v${options.version}`,
@@ -244,10 +255,11 @@ export function publishReleaseArtifactsToSlot(options) {
     atomicWrite(checksumPath, `${checksumLines.join("\n")}\n`);
   }
 
+  const hasDesktopEntry = desktopEntries.length > 0;
   const kind =
-    options.desktopArtifact && options.androidApk
+    hasDesktopEntry && options.androidApk
       ? "full"
-      : options.desktopArtifact
+      : hasDesktopEntry
         ? "desktop"
         : options.androidApk
           ? "android"

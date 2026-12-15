@@ -410,7 +410,7 @@ export function UpdateDistributionSettingsCard({
             onChange={(e) =>
               setPrefs((prev) => ({ ...prev, githubRepo: e.target.value }))
             }
-            placeholder="fujisheng/gamestudio"
+            placeholder="fujisheng/GameStudio"
             className="gs-input h-8 w-56 max-w-full rounded-lg border px-2.5 text-xs font-mono"
           />
         </div>

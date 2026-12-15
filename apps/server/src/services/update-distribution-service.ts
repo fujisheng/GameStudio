@@ -30,6 +30,8 @@ const ARTIFACT_MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".gz": "application/gzip",
   ".tgz": "application/gzip",
   ".dmg": "application/x-apple-diskimage",
+  ".exe": "application/vnd.microsoft.portable-executable",
+  ".msi": "application/x-msi",
   ".sig": "text/plain; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",

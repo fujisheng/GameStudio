@@ -1,4 +1,4 @@
-name: Release GameStudio (Desktop + Mobile + Web OTA)
+name: Release GameStudio (macOS + Windows + Android + Web OTA)
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       release_mode:
-        description: "Release mode: full (macOS + Android + Web OTA) or web-only (fast Web OTA)"
+        description: "Release mode: full (macOS + Windows + Android + Web OTA) or web-only (fast Web OTA)"
         required: true
         default: "full"
         type: choice
@@ -92,7 +92,7 @@ jobs:
           echo "Planned release: mode=${MODE}, channel=${CHANNEL}, tag=${TAG}, version=${VERSION} (b${VERSION_CODE})"
 
   build-web-and-android:
-    name: Build Web OTA Bundle & Signed Android APKs
+    name: Build Web OTA & Signed Android APKs (Universal + arm64-v8a / armeabi-v7a / x86_64)
     needs: plan
     runs-on: ubuntu-latest
     steps:
@@ -122,7 +122,7 @@ jobs:
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
           echo "BUILD_ID=${BUILD_ID}" >> "$GITHUB_ENV"
           echo "VERSION_CODE=$(node -p "require('./apps/mobile/package.json').androidVersionCode")" >> "$GITHUB_ENV"
-      - name: Sync Capacitor & Build Signed Android Release APKs (direct + play)
+      - name: Sync Capacitor & Build Signed Android Release APKs (Multi-ABI + Universal + Play)
         if: ${{ needs.plan.outputs.release_mode == 'full' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -139,15 +139,30 @@ jobs:
           chmod 600 "$RUNNER_TEMP/gamestudio-release.jks"
           export GS_ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/gamestudio-release.jks"
           cd apps/mobile/android
-          ./gradlew assembleDirectRelease assemblePlayRelease --no-daemon
-          DIRECT_APK="app/build/outputs/apk/direct/release/app-direct-release.apk"
-          PLAY_APK="app/build/outputs/apk/play/release/app-play-release.apk"
-          if [ ! -f "$DIRECT_APK" ] || [ ! -f "$PLAY_APK" ]; then
+          ./gradlew assembleDirectRelease -PgsAbiSplits=true --no-daemon
+          ./gradlew assemblePlayRelease --no-daemon
+
+          DIRECT_OUT="app/build/outputs/apk/direct/release"
+          PLAY_OUT="app/build/outputs/apk/play/release"
+          ls -la "$DIRECT_OUT" "$PLAY_OUT"
+
+          UNIVERSAL_APK="${DIRECT_OUT}/app-direct-universal-release.apk"
+          PLAY_APK="${PLAY_OUT}/app-play-release.apk"
+          if [ ! -f "$UNIVERSAL_APK" ] || [ ! -f "$PLAY_APK" ]; then
             echo "::error::Expected signed release APKs not found (unsigned APKs are rejected)"
-            ls -la app/build/outputs/apk/direct/release app/build/outputs/apk/play/release || true
             exit 1
           fi
-          cp "$DIRECT_APK" "$GITHUB_WORKSPACE/dist-release/GameStudio-android-v${VERSION}-b${VERSION_CODE}.apk"
+
+          # Primary universal direct APK (referenced by mobile-manifest.json for seamless in-app L2 upgrade)
+          cp "$UNIVERSAL_APK" "$GITHUB_WORKSPACE/dist-release/GameStudio-android-v${VERSION}-b${VERSION_CODE}.apk"
+          # Per-ABI signed direct APKs
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            ABI_APK="${DIRECT_OUT}/app-direct-${ABI}-release.apk"
+            if [ -f "$ABI_APK" ]; then
+              cp "$ABI_APK" "$GITHUB_WORKSPACE/dist-release/GameStudio-android-v${VERSION}-b${VERSION_CODE}-${ABI}.apk"
+            fi
+          done
+          # Play Store compliant flavor APK (no REQUEST_INSTALL_PACKAGES)
           cp "$PLAY_APK" "$GITHUB_WORKSPACE/dist-release/GameStudio-android-play-v${VERSION}-b${VERSION_CODE}.apk"
           rm -f "$RUNNER_TEMP/gamestudio-release.jks"
       - uses: actions/upload-artifact@v4
@@ -156,7 +171,7 @@ jobs:
           path: dist-release/*
 
   build-desktop-macos:
-    name: Build Signed macOS Desktop Updater Bundle
+    name: Build Signed macOS Desktop (${{ matrix.arch }})
     needs: plan
     if: ${{ needs.plan.outputs.release_mode == 'full' }}
     strategy:
@@ -166,6 +181,9 @@ jobs:
           - runner: macos-14
             arch: aarch64
             target: aarch64-apple-darwin
+          - runner: macos-14
+            arch: x64
+            target: x86_64-apple-darwin
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -179,9 +197,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "apps/desktop/src-tauri -> target"
+          key: macos-${{ matrix.arch }}
       - run: npm ci
       - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/web
-      - name: Build Tauri macOS app with strict HTTPS GitHub profile & Minisign signature
+      - name: Build Tauri macOS app (${{ matrix.target }}) with strict HTTPS GitHub profile & Minisign
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -194,7 +213,6 @@ jobs:
             echo "::error::Missing TAURI_SIGNING_PRIVATE_KEY Secret"
             exit 1
           fi
-          # Unset optional Apple signing vars when not configured so Tauri uses clean ad-hoc + Minisign signing
           [ -z "$APPLE_SIGNING_IDENTITY" ] && unset APPLE_SIGNING_IDENTITY
           [ -z "$APPLE_ID" ] && unset APPLE_ID
           [ -z "$APPLE_PASSWORD" ] && unset APPLE_PASSWORD
@@ -203,26 +221,84 @@ jobs:
           npx tauri build --config src-tauri/tauri.github.conf.json --target ${{ matrix.target }} --bundles app
           VERSION=$(node -p "require('./package.json').version")
           BUNDLE_DIR="src-tauri/target/${{ matrix.target }}/release/bundle/macos"
-          mkdir -p "$GITHUB_WORKSPACE/dist-desktop"
-          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz" "$GITHUB_WORKSPACE/dist-desktop/GameStudio_${VERSION}_${{ matrix.arch }}.app.tar.gz"
-          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz.sig" "$GITHUB_WORKSPACE/dist-desktop/GameStudio_${VERSION}_${{ matrix.arch }}.app.tar.gz.sig"
-          # Build deterministic DMG via hdiutil (avoids headless Finder AppleScript flakiness on macOS runners)
-          DMG_STAGE="$RUNNER_TEMP/dmg-stage"
+          mkdir -p "$GITHUB_WORKSPACE/dist-desktop-macos-${{ matrix.arch }}"
+          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz" "$GITHUB_WORKSPACE/dist-desktop-macos-${{ matrix.arch }}/GameStudio_${VERSION}_${{ matrix.arch }}.app.tar.gz"
+          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz.sig" "$GITHUB_WORKSPACE/dist-desktop-macos-${{ matrix.arch }}/GameStudio_${VERSION}_${{ matrix.arch }}.app.tar.gz.sig"
+          # Build deterministic DMG via hdiutil (avoids headless Finder AppleScript flakiness)
+          DMG_STAGE="$RUNNER_TEMP/dmg-stage-${{ matrix.arch }}"
           rm -rf "$DMG_STAGE"
           mkdir -p "$DMG_STAGE"
           cp -R "${BUNDLE_DIR}/GameStudio.app" "$DMG_STAGE/GameStudio.app"
           ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create -volname "GameStudio ${VERSION}" -srcfolder "$DMG_STAGE" -ov -format UDZO "$GITHUB_WORKSPACE/dist-desktop/GameStudio_${VERSION}_${{ matrix.arch }}.dmg"
+          hdiutil create -volname "GameStudio ${VERSION} (${{ matrix.arch }})" -srcfolder "$DMG_STAGE" -ov -format UDZO "$GITHUB_WORKSPACE/dist-desktop-macos-${{ matrix.arch }}/GameStudio_${VERSION}_${{ matrix.arch }}.dmg"
           rm -rf "$DMG_STAGE"
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-macos-${{ matrix.arch }}
-          path: dist-desktop/*
+          path: dist-desktop-macos-${{ matrix.arch }}/*
+
+  build-desktop-windows:
+    name: Build Signed Windows Desktop (${{ matrix.arch }})
+    needs: plan
+    if: ${{ needs.plan.outputs.release_mode == 'full' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
+          key: windows-${{ matrix.arch }}
+      - run: npm ci
+      - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/web
+      - name: Build Tauri Windows NSIS installer (${{ matrix.target }}) with Minisign signature
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Error "Missing TAURI_SIGNING_PRIVATE_KEY Secret"
+            exit 1
+          }
+          Set-Location apps/desktop
+          npx tauri build --config src-tauri/tauri.github.conf.json --target ${{ matrix.target }} --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = (node -p "require('./package.json').version").Trim()
+          $nsisDir = "src-tauri/target/${{ matrix.target }}/release/bundle/nsis"
+          $outDir = Join-Path $env:GITHUB_WORKSPACE "dist-desktop-windows-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $exe = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | Select-Object -First 1
+          $sig = Get-ChildItem -Path $nsisDir -Filter "*-setup.exe.sig" | Select-Object -First 1
+          if (-not $exe -or -not $sig) {
+            Get-ChildItem -Path $nsisDir | Format-Table Name, Length
+            Write-Error "Expected Windows NSIS installer and .sig not found"
+            exit 1
+          }
+          Copy-Item $exe.FullName (Join-Path $outDir "GameStudio_${version}_${{ matrix.arch }}-setup.exe")
+          Copy-Item $sig.FullName (Join-Path $outDir "GameStudio_${version}_${{ matrix.arch }}-setup.exe.sig")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows-${{ matrix.arch }}
+          path: dist-desktop-windows-${{ matrix.arch }}/*
 
   publish-release:
-    name: Assemble Isomorphic Manifests & Publish GitHub Release
-    needs: [plan, build-web-and-android, build-desktop-macos]
-    if: ${{ always() && needs.plan.result == 'success' && needs.build-web-and-android.result == 'success' && (needs.build-desktop-macos.result == 'success' || needs.build-desktop-macos.result == 'skipped') }}
+    name: Assemble Multi-Platform Manifests & Publish GitHub Release
+    needs: [plan, build-web-and-android, build-desktop-macos, build-desktop-windows]
+    if: ${{ always() && needs.plan.result == 'success' && needs.build-web-and-android.result == 'success' && (needs.build-desktop-macos.result == 'success' || needs.build-desktop-macos.result == 'skipped') && (needs.build-desktop-windows.result == 'success' || needs.build-desktop-windows.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -277,12 +353,12 @@ jobs:
       - name: Write Release Summary
         run: |
           {
-            echo "## GameStudio Release Pipeline Summary"
+            echo "## GameStudio Multi-Platform Release Summary"
             echo ""
             echo "- **Tag**: \`${{ needs.plan.outputs.release_tag }}\`"
             echo "- **Version**: \`${{ needs.plan.outputs.version }}\` (Android \`versionCode=${{ needs.plan.outputs.version_code }}\`)"
             echo "- **Mode**: \`${{ needs.plan.outputs.release_mode }}\` · **Channel**: \`${{ needs.plan.outputs.release_channel }}\`"
-            echo "- **Dry Run**: \`${{ inputs.dry_run || false }}\`"
+            echo "- **Platforms**: macOS (\`aarch64\` + \`x64\`), Windows (\`x64\`), Android (\`universal\` + \`arm64-v8a\` + \`armeabi-v7a\` + \`x86_64\` + \`play\`), Web OTA"
             echo ""
             echo "### Artifacts & SHA-256 Checksums"
             echo '```text'
