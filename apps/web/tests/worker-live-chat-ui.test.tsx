@@ -815,12 +815,27 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
       await screen.findByTestId("project-task-kanban-board"),
     ).toBeInTheDocument();
 
-    // 9. Switch back to Chat view -> TurnExecutionStatusCard live Worker chip opens live canvas AND progress capsule opens Worker (2)
+    // 9. Switch back to Chat view -> TurnExecutionStatusCard task chip opens report drawer, chat button opens live canvas, AND progress capsule opens Worker (2)
     await user.click(screen.getByTestId("project-view-tab-chat"));
     const turnWorkerChip = await screen.findByTestId(
       "turn-status-worker-chip-tkt-combat",
     );
     await user.click(turnWorkerChip);
+    const statusReportDrawer = await screen.findByTestId(
+      "execution-inspector-drawer",
+    );
+    expect(
+      await within(statusReportDrawer).findByTestId("drawer-task-report-view"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId("open-execution-drawer-button"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    });
+
+    const turnWorkerChatBtn = await screen.findByTestId(
+      "turn-status-worker-chat-tkt-combat",
+    );
+    await user.click(turnWorkerChatBtn);
     await screen.findByTestId("worker-live-session-canvas");
     expect(screen.getByTestId("worker-session-breadcrumb")).toHaveTextContent(
       "重构战斗受击顿帧与镜头微震",

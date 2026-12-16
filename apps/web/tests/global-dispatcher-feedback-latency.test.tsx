@@ -529,7 +529,7 @@ describe("StudioGlobalDispatcherChatView 0ms feedback & live planning status (TD
     );
     expect(screen.getByTestId("retry-send-message-button")).toBeInTheDocument();
     expect(screen.getByTestId("restore-failed-draft-button")).toBeInTheDocument();
-    expect(screen.getByTestId("refresh-dispatch-status-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("refresh-dispatch-status-button")).toBeNull();
 
     // Restore draft check -> puts failed text back in composer
     await user.click(screen.getByTestId("restore-failed-draft-button"));

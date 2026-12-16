@@ -272,7 +272,6 @@ export function ProjectDispatcherChatView({
   const [emptyDirPickerOpen, setEmptyDirPickerOpen] = useState(false);
   const [creatingGame, setCreatingGame] = useState(false);
   const [recoveringTurn, setRecoveringTurn] = useState(false);
-  const [manualRefreshing, setManualRefreshing] = useState(false);
   const [pendingTurnByProject, setPendingTurnByProject] = useState<
     Record<string, PendingTurnRecord>
   >({});
@@ -1488,6 +1487,7 @@ export function ProjectDispatcherChatView({
         )
         .map((j) => ({
           id: j.id,
+          dispatchMessageId: j.dispatchMessageId ?? null,
           roleLabel: j.roleLabel,
           taskTitle: j.taskTitle,
           status: j.status,
@@ -2312,15 +2312,6 @@ export function ProjectDispatcherChatView({
     }
   };
 
-  const handleManualRefresh = async () => {
-    setManualRefreshing(true);
-    try {
-      await loadDispatch();
-    } finally {
-      setManualRefreshing(false);
-    }
-  };
-
   const handleRetryTurn = async () => {
     if (!projectId || !derivedStatus?.canRetry) {
       return;
@@ -2914,66 +2905,93 @@ export function ProjectDispatcherChatView({
                                   },
                                 );
                                 return (
-                                  <button
+                                  <div
                                     key={j.id ?? i}
-                                    type="button"
-                                    data-testid={
-                                      j.id ? `capsule-job-chip-${j.id}` : undefined
-                                    }
-                                    title={j.lastError ?? liveJob?.lastError ?? undefined}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      if (j.id) {
-                                        markCompletedJobSeen?.(activeProject.id, {
-                                          id: j.id,
-                                          status: effectiveStatus,
-                                          finishedAt: liveJob?.finishedAt ?? null,
-                                          updatedAt: liveJob?.updatedAt ?? null,
-                                        });
-                                      }
-                                      openExecutionDrawer(
-                                        !j.id || isChipLive ? "workers" : "report",
-                                        j.id ?? null,
-                                        msg.id,
-                                      );
-                                    }}
-                                    className="inline-flex flex-wrap items-center gap-1.5 rounded-lg bg-[var(--gs-surface-subtle)]/85 px-2.5 py-1 text-[11px] gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex max-w-full items-stretch overflow-hidden rounded-lg bg-[var(--gs-surface-subtle)]/85 text-[11px] gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
                                   >
-                                    <StatusSignalIndicator
-                                      signal={jobSignal}
-                                      showQuietIcon
-                                    />
-                                    <span className="font-semibold text-[var(--gs-text)]">
-                                      {j.roleLabel}
-                                    </span>
-                                    <span
-                                      title={j.taskTitle}
-                                      className="truncate max-w-[160px] text-[var(--gs-text-secondary)]"
-                                    >
-                                      {j.taskTitle}
-                                    </span>
-                                    <span
-                                      className={`text-[10px] font-medium ${jobStatusMeta.textClass}`}
-                                    >
-                                      {chipPhaseText ?? jobStatusMeta.label}
-                                    </span>
-                                    <span
+                                    <button
+                                      type="button"
                                       data-testid={
-                                        j.id
-                                          ? `capsule-job-runtime-${j.id}`
-                                          : undefined
+                                        j.id ? `capsule-job-chip-${j.id}` : undefined
                                       }
-                                      className="font-mono text-[9.5px] gs-text-muted opacity-65"
+                                      title={
+                                        j.lastError ??
+                                        liveJob?.lastError ??
+                                        "点击查看任务状态与报告"
+                                      }
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        if (j.id) {
+                                          markCompletedJobSeen?.(activeProject.id, {
+                                            id: j.id,
+                                            status: effectiveStatus,
+                                            finishedAt: liveJob?.finishedAt ?? null,
+                                            updatedAt: liveJob?.updatedAt ?? null,
+                                          });
+                                        }
+                                        openExecutionDrawer(
+                                          "report",
+                                          j.id ?? null,
+                                          msg.id,
+                                        );
+                                      }}
+                                      className="inline-flex min-w-0 flex-wrap items-center gap-1.5 px-2.5 py-1 text-left"
                                     >
-                                      · {jobAgent} / {jobModelLabel}
-                                      {jobTier ? ` (${jobTier.toUpperCase()})` : ""}
-                                    </span>
-                                    {j.attemptNo && j.attemptNo > 1 && (
-                                      <span className="gs-status-text-warning font-medium">
-                                        · 自愈#{j.attemptNo}
+                                      <StatusSignalIndicator
+                                        signal={jobSignal}
+                                        showQuietIcon
+                                      />
+                                      <span className="font-semibold text-[var(--gs-text)]">
+                                        {j.roleLabel}
                                       </span>
+                                      <span
+                                        title={j.taskTitle}
+                                        className="truncate max-w-[160px] text-[var(--gs-text-secondary)]"
+                                      >
+                                        {j.taskTitle}
+                                      </span>
+                                      <span
+                                        className={`text-[10px] font-medium ${jobStatusMeta.textClass}`}
+                                      >
+                                        {chipPhaseText ?? jobStatusMeta.label}
+                                      </span>
+                                      <span
+                                        data-testid={
+                                          j.id
+                                            ? `capsule-job-runtime-${j.id}`
+                                            : undefined
+                                        }
+                                        className="font-mono text-[9.5px] gs-text-muted opacity-65"
+                                      >
+                                        · {jobAgent} / {jobModelLabel}
+                                        {jobTier ? ` (${jobTier.toUpperCase()})` : ""}
+                                      </span>
+                                      {j.attemptNo && j.attemptNo > 1 && (
+                                        <span className="gs-status-text-warning font-medium">
+                                          · 自愈#{j.attemptNo}
+                                        </span>
+                                      )}
+                                    </button>
+                                    {j.id && (
+                                      <button
+                                        type="button"
+                                        data-testid={`capsule-job-chat-${j.id}`}
+                                        aria-label={`查看 ${j.taskTitle} 对话详情`}
+                                        title="查看对话详情（进入子 Worker 实时会话）"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          openWorkerLiveSession(j.id!, {
+                                            projectId: activeProject.id,
+                                            returnView: "chat",
+                                          });
+                                        }}
+                                        className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 gs-text-muted transition hover:text-[var(--gs-text)]"
+                                      >
+                                        <StudioIcon name="message" size="xs" />
+                                      </button>
                                     )}
-                                  </button>
+                                  </div>
                                 );
                               })}
                             </div>
@@ -3343,13 +3361,14 @@ export function ProjectDispatcherChatView({
                   )}
                   activeAgent={activeAgent}
                   effectiveModelLabel={effectiveDispatcherModelLabel}
+                  pendingSwitch={thread?.pendingCoordinatorSwitch ?? null}
                   activeWorkers={activeTurnWorkers}
                   retrying={sending || recoveringTurn}
-                  refreshing={manualRefreshing}
                   onRetry={() => void handleRetryTurn()}
                   onRestoreDraft={handleRestoreFailedDraft}
-                  onRefresh={() => void handleManualRefresh()}
-                  onOpenWorkers={() => openExecutionDrawer("workers", null, null)}
+                  onInspectTask={(jobId, dispatchMessageId) =>
+                    openExecutionDrawer("report", jobId, dispatchMessageId ?? null)
+                  }
                   onOpenWorker={(jobId) =>
                     openWorkerLiveSession(jobId, {
                       projectId: activeProject.id,

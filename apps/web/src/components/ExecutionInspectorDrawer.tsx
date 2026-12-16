@@ -1822,22 +1822,34 @@ export function ExecutionInspectorDrawer() {
                       {globalQueueBoard!.tasks.map((task) => {
                         const tone = getWorkerStatusTone(task.status);
                         return (
-                          <button
+                          <div
                             key={`${task.projectId}:${task.id}`}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
                             data-testid={`drawer-global-task-${task.id}`}
+                            title="点击查看任务状态与报告"
                             onClick={() =>
                               openExecutionDrawer(
-                                task.hasReport && task.status === "done"
-                                  ? "report"
-                                  : "workers",
+                                "report",
                                 task.id,
                                 null,
                                 task.projectId,
                                 "project",
                               )
                             }
-                            className="gs-list-item w-full min-w-0 overflow-hidden rounded-xl border border-[var(--gs-border)] p-3 text-left space-y-1.5 hover:border-[var(--gs-border-strong)] transition"
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                openExecutionDrawer(
+                                  "report",
+                                  task.id,
+                                  null,
+                                  task.projectId,
+                                  "project",
+                                );
+                              }
+                            }}
+                            className="gs-list-item w-full min-w-0 cursor-pointer overflow-hidden rounded-xl border border-[var(--gs-border)] p-3 text-left space-y-1.5 hover:border-[var(--gs-border-strong)] transition"
                           >
                             <div className="flex items-center justify-between gap-2 min-w-0">
                               <span
@@ -1846,11 +1858,28 @@ export function ExecutionInspectorDrawer() {
                               >
                                 {task.projectName}
                               </span>
-                              <span
-                                className={`${getStatusBadgeClass(tone)} shrink-0 px-1.5 py-0 text-[10px]`}
-                              >
-                                {getWorkerStatusLabel(task.status)}
-                              </span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span
+                                  className={`${getStatusBadgeClass(tone)} shrink-0 px-1.5 py-0 text-[10px]`}
+                                >
+                                  {getWorkerStatusLabel(task.status)}
+                                </span>
+                                <button
+                                  type="button"
+                                  data-testid={`drawer-global-task-chat-${task.id}`}
+                                  aria-label={`查看 ${task.title} 对话详情`}
+                                  title="查看对话详情（进入子 Worker 实时会话）"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openWorkerLiveSession(task.id, {
+                                      projectId: task.projectId,
+                                    });
+                                  }}
+                                  className="gs-btn-ghost inline-flex h-5 w-5 items-center justify-center rounded-md border gs-text-muted transition hover:text-[var(--gs-text)]"
+                                >
+                                  <StudioIcon name="message" size="xs" />
+                                </button>
+                              </div>
                             </div>
                             <div className="text-xs font-semibold text-[var(--gs-text)] line-clamp-2 break-words [overflow-wrap:anywhere]">
                               {task.title}
@@ -1866,7 +1895,7 @@ export function ExecutionInspectorDrawer() {
                                   task.resultSummary}
                               </div>
                             )}
-                          </button>
+                          </div>
                         );
                       })}
                     </div>

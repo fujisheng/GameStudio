@@ -81,6 +81,12 @@ const STEP_KIND_META: Readonly<
     badgeClass: "gs-badge gs-badge-neutral",
     dotClass: "gs-dot-neutral",
   },
+  coordinator_handoff: {
+    label: "总控交接",
+    category: "collab",
+    badgeClass: "gs-badge gs-badge-neutral",
+    dotClass: "gs-dot-neutral",
+  },
   worker_queued: {
     label: "入队等待",
     category: "dispatch",

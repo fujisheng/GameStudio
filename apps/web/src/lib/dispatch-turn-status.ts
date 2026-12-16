@@ -69,6 +69,7 @@ export interface DerivedTurnExecutionStatus {
   steps: TurnStepItem[];
   activeWorkersCount: number;
   queuedWorkersCount: number;
+  needsInputWorkersCount: number;
   doneWorkersCount: number;
   failedWorkersCount: number;
   totalWorkersCount: number;
@@ -215,17 +216,19 @@ function resolveBatchJobs(
     ["queued", "starting", "running", "needs_input"].includes(j.status),
   );
   if (activeJobs.length > 0) {
-    const activeIds = new Set(activeJobs.map((j) => j.dispatchMessageId).filter(Boolean));
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const m = messages[i];
-      if (m.kind === "progress_capsule" && activeIds.has(m.id)) {
-        const linked = jobs.filter((j) => j.dispatchMessageId === m.id);
-        if (linked.length > 0) {
-          return linked;
-        }
+    const activeJobIds = new Set(activeJobs.map((j) => j.id));
+    const activeCapsuleIds = new Set(
+      activeJobs
+        .map((j) => j.dispatchMessageId?.trim() || "")
+        .filter((id) => id.length > 0),
+    );
+    return jobs.filter((j) => {
+      if (activeJobIds.has(j.id)) {
+        return true;
       }
-    }
-    return [...jobs];
+      const cap = j.dispatchMessageId?.trim() || "";
+      return cap.length > 0 && activeCapsuleIds.has(cap);
+    });
   }
 
   for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -246,6 +249,21 @@ function resolveBatchJobs(
         if (byPayload.length > 0) {
           return byPayload;
         }
+      }
+    }
+  }
+  if (jobs.length > 0) {
+    const newest = [...jobs].sort(
+      (a, b) =>
+        (b.createdAt ?? b.updatedAt ?? 0) - (a.createdAt ?? a.updatedAt ?? 0),
+    )[0]!;
+    const latestCapsule = newest.dispatchMessageId?.trim() || "";
+    if (latestCapsule) {
+      const sameBatch = jobs.filter(
+        (j) => (j.dispatchMessageId?.trim() || "") === latestCapsule,
+      );
+      if (sameBatch.length > 0) {
+        return sameBatch;
       }
     }
   }
@@ -349,7 +367,7 @@ function resolvePlanningDetail(
       : "总控正在分析需求与规划任务";
 
   if (elapsedMs >= 45_000) {
-    return `${base} · 深度规划耗时较长，可随时刷新状态…`;
+    return `${base} · 深度规划耗时较长，状态将实时同步，请稍候…`;
   }
   if (elapsedMs >= 18_000) {
     return `${base} · 拆解执行步骤与依赖关系…`;
@@ -431,6 +449,7 @@ export function deriveTurnExecutionStatus(
   const baseCounts = {
     activeWorkersCount: activeWorkers.length,
     queuedWorkersCount: queuedWorkers.length,
+    needsInputWorkersCount: needsInputWorkers.length,
     doneWorkersCount: doneWorkers.length,
     failedWorkersCount: failedWorkers.length,
     totalWorkersCount,
@@ -452,6 +471,7 @@ export function deriveTurnExecutionStatus(
       ...baseCounts,
       activeWorkersCount: 0,
       queuedWorkersCount: 0,
+      needsInputWorkersCount: 0,
       doneWorkersCount: 0,
       failedWorkersCount: 0,
       totalWorkersCount: 0,
@@ -473,7 +493,7 @@ export function deriveTurnExecutionStatus(
       headline: "消息发送超时",
       detail:
         pendingTurn.errorMessage ||
-        "控制面暂未响应，可重试发送或刷新状态。",
+        "控制面暂未响应，可重试发送或恢复草稿。",
       elapsedMs: Math.max(0, (pendingTurn.completedAt ?? nowMs) - pendingTurn.sentAt),
       steps: buildStageSteps("timeout", { hasSendFailure: true }),
       ...baseCounts,
@@ -481,7 +501,7 @@ export function deriveTurnExecutionStatus(
       retryKind: "resend",
       retryText: pendingTurn.text,
       canRestoreDraft: true,
-      canRefresh: true,
+      canRefresh: false,
       isPlanningCompat: false,
     };
   }
@@ -501,7 +521,7 @@ export function deriveTurnExecutionStatus(
       retryKind: "resend",
       retryText: pendingTurn.text,
       canRestoreDraft: true,
-      canRefresh: true,
+      canRefresh: false,
       isPlanningCompat: false,
     };
   }
@@ -552,7 +572,7 @@ export function deriveTurnExecutionStatus(
       retryKind,
       retryText,
       canRestoreDraft: false,
-      canRefresh: true,
+      canRefresh: false,
       isPlanningCompat: false,
     };
   }
@@ -589,7 +609,7 @@ export function deriveTurnExecutionStatus(
         retryKind: null,
         retryText: null,
         canRestoreDraft: false,
-        canRefresh: true,
+        canRefresh: false,
         isPlanningCompat: false,
       };
     }
@@ -610,7 +630,7 @@ export function deriveTurnExecutionStatus(
         stageLabel: "超时",
         headline: "等待总控回复超时",
         detail:
-          "分析等待超时，后台可能仍在处理，可刷新状态或重新发起。",
+          "分析等待超时，后台可能仍在处理，可稍候或重新发起。",
         elapsedMs,
         steps: buildStageSteps("timeout"),
         ...baseCounts,
@@ -618,7 +638,7 @@ export function deriveTurnExecutionStatus(
         retryKind,
         retryText,
         canRestoreDraft: false,
-        canRefresh: true,
+        canRefresh: false,
         isPlanningCompat: true,
       };
     }
@@ -637,7 +657,7 @@ export function deriveTurnExecutionStatus(
       retryKind: null,
       retryText: null,
       canRestoreDraft: false,
-      canRefresh: true,
+      canRefresh: false,
       isPlanningCompat: true,
     };
   }
@@ -652,9 +672,29 @@ export function deriveTurnExecutionStatus(
       firstActiveWorker?.createdAt ??
       thread?.updatedAt ??
       nowMs;
+    const countParts = [
+      `${activeWorkers.length} 执行中`,
+      `${queuedWorkers.length} 排队中`,
+      ...(needsInputWorkers.length > 0
+        ? [`${needsInputWorkers.length} 待确认`]
+        : []),
+      `${doneWorkers.length} 已完成`,
+      ...(failedWorkers.length > 0 ? [`${failedWorkers.length} 异常`] : []),
+    ];
+    const liveFocusCount =
+      activeWorkers.length > 0
+        ? activeWorkers.length
+        : needsInputWorkers.length > 0
+          ? needsInputWorkers.length
+          : queuedWorkers.length;
+    const activeSuffix = activeWorkerLabel
+      ? liveFocusCount > 1
+        ? `（当前：${activeWorkerLabel} 等 ${liveFocusCount} 项）`
+        : `（当前：${activeWorkerLabel}）`
+      : "";
     const progressDetail =
       totalWorkersCount > 0
-        ? `共 ${totalWorkersCount} 项任务：${activeWorkers.length} 执行中、${queuedWorkers.length} 排队中、${doneWorkers.length} 已完成${activeWorkerLabel ? `（当前：${activeWorkerLabel}）` : ""}`
+        ? `共 ${totalWorkersCount} 项任务：${countParts.join("、")}${activeSuffix}`
         : thread?.latestDigest?.trim() ||
           "后台子代理正在协同执行当前需求…";
 
@@ -670,7 +710,7 @@ export function deriveTurnExecutionStatus(
       retryKind: null,
       retryText: null,
       canRestoreDraft: false,
-      canRefresh: true,
+      canRefresh: false,
       isPlanningCompat: false,
     };
   }
@@ -693,7 +733,7 @@ export function deriveTurnExecutionStatus(
       retryKind: null,
       retryText: null,
       canRestoreDraft: false,
-      canRefresh: true,
+      canRefresh: false,
       isPlanningCompat: false,
     };
   }

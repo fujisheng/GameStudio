@@ -644,7 +644,13 @@ export function StudioSettingsView() {
         setIsSettingsDirty(false);
       }
       await refreshRuntimeAndDispatch();
-      setNotice("设置已保存并立即生效（总控与按任务类型调度配置已同步）。");
+      if ((res?.pendingCoordinatorSwitches?.length ?? 0) > 0) {
+        setNotice(
+          "设置已保存；当前正在进行的总控轮次将继续使用原模型完成，新模型将从下一轮自动生效。",
+        );
+      } else {
+        setNotice("设置已保存并立即生效（总控与按任务类型调度配置已同步）。");
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存设置失败");
     } finally {

@@ -36,6 +36,7 @@ import type {
   ListTaskReportsQuery,
   LockScope,
   LockWaitQueueItem,
+  MandateFidelityMetadata,
   Member,
   MemberKind,
   Message,
@@ -70,6 +71,8 @@ import type {
   ManualHandoffRequest,
   ModelFallbackPolicy,
   ModelFallbackTarget,
+  ModelSwitchMode,
+  PendingCoordinatorSwitch,
   QuotaPoolCooldown,
   SchedulingInteraction,
   SenderKind,
@@ -179,9 +182,12 @@ export type {
   BlindReviewResult,
   ExecutionModelSource,
   ExecutionTraceBatchSummary,
+  MandateFidelityMetadata,
   ManualHandoffRequest,
   ModelFallbackPolicy,
   ModelFallbackTarget,
+  ModelSwitchMode,
+  PendingCoordinatorSwitch,
   QuotaPoolCooldown,
   SchedulingInteraction,
   ExecutionTraceCoordinatorMeta,
@@ -504,6 +510,9 @@ export interface SchedulingTicket {
   projectId: string;
   title: string;
   mandate: string;
+  producerVerbatim?: string | null;
+  coordinatorSummary?: string | null;
+  mandateFidelity?: MandateFidelityMetadata | null;
   roleLabel: string;
   taskType?: SchedulingTaskType;
   status:
@@ -700,6 +709,7 @@ export interface ProjectDispatchThread {
   effectiveDispatcherModel?: string | null;
   effectiveDispatcherModelLabel?: string;
   dispatcherModelSource?: ExecutionModelSource;
+  pendingCoordinatorSwitch?: PendingCoordinatorSwitch | null;
   status: DispatchThreadStatus;
   activeGoal: string;
   latestDigest: string;
@@ -742,6 +752,9 @@ export interface WorkerJob {
   worktreeMode: string;
   skillIds: string[];
   specMd: string;
+  producerVerbatim?: string | null;
+  coordinatorSummary?: string | null;
+  mandateFidelity?: MandateFidelityMetadata | null;
   dependsOnJobIds: string[];
   attemptNo: number;
   maxAutoHealRounds: number;
@@ -1068,6 +1081,7 @@ export interface StudioGlobalThread {
   effectiveDispatcherModel?: string | null;
   effectiveDispatcherModelLabel?: string;
   status: StudioGlobalThreadStatus;
+  pendingCoordinatorSwitch?: PendingCoordinatorSwitch | null;
   activeGoal: string;
   latestDigest: string;
   lastError: string | null;
@@ -2897,7 +2911,10 @@ export const api = {
       modelFallbackPolicy: Partial<ModelFallbackPolicy>;
     }>,
   ) {
-    return requestJson<{ settings: StudioSettings }>("/api/studio/settings", {
+    return requestJson<{
+      settings: StudioSettings;
+      pendingCoordinatorSwitches?: PendingCoordinatorSwitch[];
+    }>("/api/studio/settings", {
       method: "PATCH",
       body: JSON.stringify(patch),
     });
@@ -3275,7 +3292,10 @@ export const api = {
       status: DispatchThreadStatus;
     }>,
   ) {
-    return requestJson<{ thread: ProjectDispatchThread }>(
+    return requestJson<{
+      thread: ProjectDispatchThread;
+      pendingCoordinatorSwitch?: PendingCoordinatorSwitch | null;
+    }>(
       `/api/projects/${encodeURIComponent(projectId)}/dispatch/settings`,
       {
         method: "PATCH",

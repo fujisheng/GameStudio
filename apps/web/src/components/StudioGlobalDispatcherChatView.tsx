@@ -106,6 +106,7 @@ export function StudioGlobalDispatcherChatView({
     setPendingGlobalMentionProjectIds,
     executionDrawerOpen,
     openExecutionDrawer,
+    openWorkerLiveSession,
     openProjectChat,
     openCreateProjectModal,
     can,
@@ -135,7 +136,6 @@ export function StudioGlobalDispatcherChatView({
   const [pendingTurn, setPendingTurn] = useState<PendingTurnRecord | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [justSentPulse, setJustSentPulse] = useState(false);
-  const [manualRefreshing, setManualRefreshing] = useState(false);
 
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [decisionSubmittingId, setDecisionSubmittingId] = useState<string | null>(
@@ -387,16 +387,6 @@ export function StudioGlobalDispatcherChatView({
         sendControllerRef.current = null;
       }
       setSending(false);
-    }
-  };
-
-  const handleManualRefresh = async () => {
-    if (manualRefreshing) return;
-    setManualRefreshing(true);
-    try {
-      await loadState();
-    } finally {
-      setManualRefreshing(false);
     }
   };
 
@@ -829,11 +819,10 @@ export function StudioGlobalDispatcherChatView({
                                 <button
                                   type="button"
                                   data-testid={`global-capsule-job-${job.id}`}
+                                  title="点击查看任务状态与报告"
                                   onClick={() =>
                                     openExecutionDrawer(
-                                      job.hasReport && job.status === "done"
-                                        ? "report"
-                                        : "workers",
+                                      "report",
                                       job.id,
                                       msg.id,
                                       job.projectId,
@@ -868,6 +857,21 @@ export function StudioGlobalDispatcherChatView({
                                   >
                                     {label}
                                   </span>
+                                  <button
+                                    type="button"
+                                    data-testid={`global-capsule-job-chat-${job.id}`}
+                                    aria-label={`查看 ${job.taskTitle} 对话详情`}
+                                    title="查看对话详情（进入子 Worker 实时会话）"
+                                    onClick={() =>
+                                      openWorkerLiveSession(job.id, {
+                                        projectId: job.projectId,
+                                        returnView: "chat",
+                                      })
+                                    }
+                                    className="gs-btn-ghost inline-flex h-6 w-6 items-center justify-center rounded-md border gs-text-muted transition hover:text-[var(--gs-text)]"
+                                  >
+                                    <StudioIcon name="message" size="xs" />
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => openProjectChat(job.projectId)}
@@ -1121,11 +1125,10 @@ export function StudioGlobalDispatcherChatView({
                 status={derivedStatus}
                 activeAgent={activeAgent}
                 effectiveModelLabel={effectiveDispatcherModelLabel}
+                pendingSwitch={thread?.pendingCoordinatorSwitch ?? null}
                 retrying={sending}
-                refreshing={manualRefreshing}
                 onRetry={() => void handleRetryTurn()}
                 onRestoreDraft={handleRestoreFailedDraft}
-                onRefresh={() => void handleManualRefresh()}
               />
             )}
           </div>

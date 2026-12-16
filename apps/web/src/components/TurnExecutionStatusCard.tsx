@@ -7,6 +7,7 @@ import {
   type TurnReceiptState,
 } from "../lib/dispatch-turn-status";
 import type { ChatSpacingTier } from "../lib/chat-spacing";
+import type { PendingCoordinatorSwitch } from "../lib/api";
 import "../styles/message-feedback.css";
 
 interface MessageReceiptBadgeProps {
@@ -67,6 +68,7 @@ export function MessageReceiptBadge({ state }: MessageReceiptBadgeProps) {
 
 export interface TurnActiveWorkerChip {
   id: string;
+  dispatchMessageId?: string | null;
   roleLabel: string;
   taskTitle: string;
   status?: string;
@@ -78,13 +80,12 @@ interface TurnExecutionStatusCardProps {
   spacingTier?: ChatSpacingTier;
   activeAgent: string;
   effectiveModelLabel: string;
+  pendingSwitch?: PendingCoordinatorSwitch | null;
   activeWorkers?: TurnActiveWorkerChip[];
   retrying?: boolean;
-  refreshing?: boolean;
   onRetry?: () => void;
   onRestoreDraft?: () => void;
-  onRefresh?: () => void;
-  onOpenWorkers?: () => void;
+  onInspectTask?: (jobId: string, dispatchMessageId?: string | null) => void;
   onOpenWorker?: (jobId: string) => void;
 }
 
@@ -93,13 +94,12 @@ export function TurnExecutionStatusCard({
   spacingTier = "turn",
   activeAgent,
   effectiveModelLabel,
+  pendingSwitch = null,
   activeWorkers = [],
   retrying = false,
-  refreshing = false,
   onRetry,
   onRestoreDraft,
-  onRefresh,
-  onOpenWorkers,
+  onInspectTask,
   onOpenWorker,
 }: TurnExecutionStatusCardProps) {
   const isActive =
@@ -258,51 +258,83 @@ export function TurnExecutionStatusCard({
             {status.detail}
           </p>
 
-          {activeWorkers.length > 0 && onOpenWorker && (
+          {isActive && pendingSwitch && (
+            <div
+              data-testid="coordinator-pending-model-switch"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px] gs-text-muted"
+            >
+              <StudioIcon name="clock" size="xs" tone="muted" />
+              <span>
+                本轮沿用原模型完成，下一轮自动切至 {pendingSwitch.toProviderId}
+                {pendingSwitch.toModelId ? ` · ${pendingSwitch.toModelId}` : " · 默认模型"}
+              </span>
+            </div>
+          )}
+
+          {activeWorkers.length > 0 && (onInspectTask || onOpenWorker) && (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {activeWorkers.map((w) => (
-                <button
+                <div
                   key={w.id}
-                  type="button"
-                  data-testid={`turn-status-worker-chip-${w.id}`}
-                  onClick={() => onOpenWorker(w.id)}
-                  title="点击进入该 Worker 实时对话流"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[11px] text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)] transition"
+                  data-testid={`turn-status-worker-item-${w.id}`}
+                  className="inline-flex max-w-full items-stretch overflow-hidden rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] text-[var(--gs-text)] transition hover:border-[var(--gs-border-strong)]"
                 >
-                  <StatusSignalIndicator
-                    signal={resolveWorkerJobSignal(w.status ?? "running")}
-                    showQuietIcon
-                  />
-                  <span
-                    title={w.roleLabel}
-                    className="font-semibold shrink-0 max-w-[100px] truncate"
+                  <button
+                    type="button"
+                    data-testid={`turn-status-worker-chip-${w.id}`}
+                    onClick={() =>
+                      (onInspectTask ?? onOpenWorker)?.(
+                        w.id,
+                        w.dispatchMessageId ?? null,
+                      )
+                    }
+                    title="点击查看任务状态与报告"
+                    className="inline-flex min-w-0 items-center gap-1.5 px-2 py-1 text-left transition hover:bg-[var(--gs-surface-hover)]"
                   >
-                    {w.roleLabel}
-                  </span>
-                  <span
-                    title={w.taskTitle}
-                    className="truncate max-w-[140px] gs-text-secondary"
-                  >
-                    {w.taskTitle}
-                  </span>
-                  {w.livePhaseText && (
+                    <StatusSignalIndicator
+                      signal={resolveWorkerJobSignal(w.status ?? "running")}
+                      showQuietIcon
+                    />
                     <span
-                      title={w.livePhaseText}
-                      className="truncate max-w-[140px] gs-text-muted"
+                      title={w.roleLabel}
+                      className="font-semibold shrink-0 max-w-[100px] truncate"
                     >
-                      · {w.livePhaseText}
+                      {w.roleLabel}
                     </span>
+                    <span
+                      title={w.taskTitle}
+                      className="truncate max-w-[140px] gs-text-secondary"
+                    >
+                      {w.taskTitle}
+                    </span>
+                    {w.livePhaseText && (
+                      <span
+                        title={w.livePhaseText}
+                        className="truncate max-w-[140px] gs-text-muted"
+                      >
+                        · {w.livePhaseText}
+                      </span>
+                    )}
+                  </button>
+                  {onOpenWorker && (
+                    <button
+                      type="button"
+                      data-testid={`turn-status-worker-chat-${w.id}`}
+                      aria-label={`查看 ${w.taskTitle} 对话详情`}
+                      title="查看对话详情（进入子 Worker 实时会话）"
+                      onClick={() => onOpenWorker(w.id)}
+                      className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                    >
+                      <StudioIcon name="message" size="xs" />
+                    </button>
                   )}
-                  <StudioIcon name="message" size="xs" tone="muted" />
-                </button>
+                </div>
               ))}
             </div>
           )}
 
-          {(status.canRetry ||
-            status.canRestoreDraft ||
-            status.canRefresh ||
-            (status.totalWorkersCount > 0 && onOpenWorkers)) && (
+          {((status.canRetry && onRetry) ||
+            (status.canRestoreDraft && onRestoreDraft)) && (
             <div className="flex flex-wrap items-center gap-2 pt-0.5">
               {status.canRetry && onRetry && (
                 <button
@@ -331,30 +363,6 @@ export function TurnExecutionStatusCard({
                   className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium"
                 >
                   <span>恢复到输入框</span>
-                </button>
-              )}
-
-              {status.canRefresh && onRefresh && (
-                <button
-                  type="button"
-                  data-testid="refresh-dispatch-status-button"
-                  disabled={refreshing}
-                  onClick={onRefresh}
-                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 py-1 text-[11px] font-medium disabled:opacity-50"
-                >
-                  <StudioIcon name="refresh" size="xs" spin={refreshing} />
-                  <span>刷新状态</span>
-                </button>
-              )}
-
-              {status.totalWorkersCount > 0 && onOpenWorkers && (
-                <button
-                  type="button"
-                  data-testid="status-card-open-workers-button"
-                  onClick={onOpenWorkers}
-                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2 py-1 text-[11px] font-medium"
-                >
-                  <span>查看执行详情 ▸</span>
                 </button>
               )}
             </div>

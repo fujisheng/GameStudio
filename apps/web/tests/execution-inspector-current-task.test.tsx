@@ -884,11 +884,11 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const user = userEvent.setup();
     render(<App />);
 
-    // Open via TurnExecutionStatusCard "查看执行详情 ▸" button
-    const statusOpenBtn = await screen.findByTestId(
-      "status-card-open-workers-button",
-    );
-    await user.click(statusOpenBtn);
+    // Redundant buttons on TurnExecutionStatusCard are removed; open overview via topbar progress pill
+    await screen.findByTestId("message-execution-status");
+    expect(screen.queryByTestId("status-card-open-workers-button")).toBeNull();
+    expect(screen.queryByTestId("refresh-dispatch-status-button")).toBeNull();
+    await user.click(await screen.findByTestId("topbar-progress-pill"));
 
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
@@ -1154,12 +1154,14 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const user = userEvent.setup();
     render(<App />);
 
-    // Open single-task focus on job-multi-sess via capsule chip (running -> opens workers tab)
+    // Open single-task focus on job-multi-sess via capsule chip (opens report tab first, then switch to workers tab)
     await user.click(
       await screen.findByTestId("capsule-job-chip-job-multi-sess"),
     );
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-inspector-scope", "task");
+    await within(drawer).findByTestId("drawer-task-report-view");
+    await user.click(within(drawer).getByTestId("drawer-tab-workers"));
 
     const focusedView = await within(drawer).findByTestId(
       "drawer-focused-worker-view",

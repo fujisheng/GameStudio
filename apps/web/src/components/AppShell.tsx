@@ -680,7 +680,7 @@ export function AppShell() {
             onInspectTask={(task) => {
               markProjectOutcomeSeen?.(task.projectId);
               openExecutionDrawer(
-                task.hasReport && task.status === "done" ? "report" : "workers",
+                "report",
                 task.id,
                 null,
                 task.projectId,

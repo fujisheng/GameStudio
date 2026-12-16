@@ -1362,14 +1362,18 @@ export function ProjectTaskKanbanBoard({
                 job.activeWorkersCount ?? job.workerSessions?.length ?? 1,
               );
               return (
-                <button
+                <div
                   key={job.id}
-                  type="button"
                   data-testid={`kanban-active-worker-item-${job.id}`}
-                  onClick={() => (onOpenWorkerChat ?? onSelectJob)(job.id)}
-                  className="gs-card gs-card-interactive flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition"
+                  className="gs-card flex items-stretch justify-between gap-2 overflow-hidden rounded-xl border transition hover:border-[var(--gs-border-strong)]"
                 >
-                  <div className="min-w-0 flex-1 space-y-0.5">
+                  <button
+                    type="button"
+                    data-testid={`kanban-active-worker-inspect-${job.id}`}
+                    title="点击查看任务状态与报告"
+                    onClick={() => onSelectJob(job.id)}
+                    className="min-w-0 flex-1 space-y-0.5 px-3 py-2 text-left transition hover:bg-[var(--gs-surface-hover)]/45"
+                  >
                     <div className="flex items-center gap-1.5 min-w-0">
                       <StatusSignalIndicator
                         signal={resolveWorkerJobSignal(job.status)}
@@ -1398,12 +1402,20 @@ export function ProjectTaskKanbanBoard({
                         {job.effectiveModelLabel ?? job.modelId ?? "默认模型"}
                       </span>
                     </div>
+                  </button>
+                  <div className="flex shrink-0 items-center pr-2.5">
+                    <button
+                      type="button"
+                      data-testid={`kanban-active-worker-chat-${job.id}`}
+                      title="查看对话详情（进入子 Worker 实时会话）"
+                      onClick={() => (onOpenWorkerChat ?? onSelectJob)(job.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[10.5px] font-medium text-[var(--gs-text)] transition hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]"
+                    >
+                      <StudioIcon name="message" size="xs" />
+                      <span>实时对话</span>
+                    </button>
                   </div>
-                  <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-1 text-[10.5px] font-medium text-[var(--gs-text)] shrink-0">
-                    <StudioIcon name="message" size="xs" />
-                    <span>实时对话</span>
-                  </span>
-                </button>
+                </div>
               );
             })}
           </div>

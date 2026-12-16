@@ -44,6 +44,7 @@ export function StudioGlobalBoardView() {
     globalBoardVersion,
     openProjectChat,
     openExecutionDrawer,
+    openWorkerLiveSession,
     openTaskReport,
     openGlobalChatWithProjects,
     openCreateProjectModal,
@@ -180,7 +181,7 @@ export function StudioGlobalBoardView() {
     markCompletedJobSeen?.(task.projectId, task);
     markProjectOutcomeSeen?.(task.projectId);
     openExecutionDrawer(
-      task.hasReport && task.status === "done" ? "report" : "workers",
+      "report",
       task.id,
       null,
       task.projectId,
@@ -528,59 +529,79 @@ export function StudioGlobalBoardView() {
                           });
                           const statusLabel = getWorkerStatusLabel(task.status);
                           return (
-                            <button
+                            <div
                               key={task.id}
-                              type="button"
-                              data-testid={`global-board-task-${task.id}`}
-                              onClick={() => inspectTask(task)}
-                              className="gs-list-item w-full min-w-0 overflow-hidden flex items-start justify-between gap-2 rounded-xl border border-[var(--gs-border)] px-2.5 py-2 text-left hover:border-[var(--gs-border-strong)] transition"
+                              className="gs-list-item w-full min-w-0 overflow-hidden flex items-center gap-1.5 rounded-xl border border-[var(--gs-border)] px-2.5 py-2 hover:border-[var(--gs-border-strong)] transition"
                             >
-                              <div className="min-w-0 flex-1 space-y-0.5">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  <StatusSignalIndicator
-                                    signal={taskSignal}
-                                    showQuietIcon
-                                  />
-                                  <span className="text-xs font-medium text-[var(--gs-text)] truncate">
-                                    {task.title}
-                                  </span>
-                                  {task.originScope === "studio_global" && (
-                                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] shrink-0">
-                                      通用调度
+                              <button
+                                type="button"
+                                data-testid={`global-board-task-${task.id}`}
+                                title="点击查看任务状态与报告"
+                                onClick={() => inspectTask(task)}
+                                className="min-w-0 flex-1 flex items-start justify-between gap-2 text-left"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <StatusSignalIndicator
+                                      signal={taskSignal}
+                                      showQuietIcon
+                                    />
+                                    <span className="text-xs font-medium text-[var(--gs-text)] truncate">
+                                      {task.title}
                                     </span>
-                                  )}
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] gs-text-muted min-w-0 max-w-full">
-                                  <span
-                                    title={task.roleLabel}
-                                    className="min-w-0 max-w-[140px] truncate"
-                                  >
-                                    {task.roleLabel}
-                                  </span>
-                                  <span>·</span>
-                                  <span className="shrink-0">{statusLabel}</span>
-                                  {task.reportSummary && (
-                                    <span className="min-w-0 max-w-full truncate text-[var(--gs-text-secondary)]">
-                                      · {task.reportSummary}
-                                    </span>
-                                  )}
-                                  {!task.reportSummary &&
-                                    (task.blockedReason ||
-                                      task.liveToolTitle ||
-                                      task.resultSummary) && (
-                                      <span className="min-w-0 max-w-full truncate">
-                                        ·{" "}
-                                        {task.blockedReason ||
-                                          task.liveToolTitle ||
-                                          task.resultSummary}
+                                    {task.originScope === "studio_global" && (
+                                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] shrink-0">
+                                        通用调度
                                       </span>
                                     )}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] gs-text-muted min-w-0 max-w-full">
+                                    <span
+                                      title={task.roleLabel}
+                                      className="min-w-0 max-w-[140px] truncate"
+                                    >
+                                      {task.roleLabel}
+                                    </span>
+                                    <span>·</span>
+                                    <span className="shrink-0">{statusLabel}</span>
+                                    {task.reportSummary && (
+                                      <span className="min-w-0 max-w-full truncate text-[var(--gs-text-secondary)]">
+                                        · {task.reportSummary}
+                                      </span>
+                                    )}
+                                    {!task.reportSummary &&
+                                      (task.blockedReason ||
+                                        task.liveToolTitle ||
+                                        task.resultSummary) && (
+                                        <span className="min-w-0 max-w-full truncate">
+                                          ·{" "}
+                                          {task.blockedReason ||
+                                            task.liveToolTitle ||
+                                            task.resultSummary}
+                                        </span>
+                                      )}
+                                  </div>
                                 </div>
-                              </div>
-                              <span className="text-[11px] text-[var(--gs-text-secondary)] shrink-0 pt-0.5">
-                                {task.hasReport ? "报告" : "详情"}
-                              </span>
-                            </button>
+                                <span className="text-[11px] text-[var(--gs-text-secondary)] shrink-0 pt-0.5">
+                                  {task.hasReport ? "报告" : "状态"}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                data-testid={`global-board-task-chat-${task.id}`}
+                                aria-label={`查看 ${task.title} 对话详情`}
+                                title="查看对话详情（进入子 Worker 实时会话）"
+                                onClick={() =>
+                                  openWorkerLiveSession(task.id, {
+                                    projectId: task.projectId,
+                                    returnView: "board",
+                                  })
+                                }
+                                className="gs-btn-ghost inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border gs-text-muted transition hover:text-[var(--gs-text)]"
+                              >
+                                <StudioIcon name="message" size="xs" />
+                              </button>
+                            </div>
                           );
                         })}
                       </div>
@@ -717,18 +738,26 @@ export function StudioGlobalBoardView() {
                           isCompletedJobUnread?.(task.projectId, task) ?? false,
                       });
                       return (
-                        <button
+                        <div
                           key={task.id}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           data-testid={`global-kanban-card-${task.id}`}
+                          title="点击查看任务状态与报告"
                           onClick={() => inspectTask(task)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              inspectTask(task);
+                            }
+                          }}
                           style={{
                             background: lane.isDoneLane
                               ? "var(--gs-board-card-done-bg)"
                               : "var(--gs-board-card-bg)",
                             borderColor: "var(--gs-board-card-border)",
                           }}
-                          className="w-full min-w-0 overflow-hidden rounded-xl border p-3 text-left space-y-1.5 hover:border-[var(--gs-border-strong)] transition"
+                          className="w-full min-w-0 cursor-pointer overflow-hidden rounded-xl border p-3 text-left space-y-1.5 hover:border-[var(--gs-border-strong)] transition"
                         >
                           <div className="flex items-center justify-between gap-1.5 min-w-0">
                             <span
@@ -764,13 +793,31 @@ export function StudioGlobalBoardView() {
                           )}
                           <div className="flex items-center justify-between gap-2 text-[10.5px] gs-text-muted pt-0.5 min-w-0">
                             <span className="min-w-0 truncate">{task.effectiveModelLabel || task.agentId}</span>
-                            {task.hasReport && (
-                              <span className="text-[var(--gs-text-secondary)] font-medium shrink-0">
-                                含任务报告
-                              </span>
-                            )}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {task.hasReport && (
+                                <span className="text-[var(--gs-text-secondary)] font-medium shrink-0">
+                                  含任务报告
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                data-testid={`global-kanban-card-chat-${task.id}`}
+                                aria-label={`查看 ${task.title} 对话详情`}
+                                title="查看对话详情（进入子 Worker 实时会话）"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openWorkerLiveSession(task.id, {
+                                    projectId: task.projectId,
+                                    returnView: "board",
+                                  });
+                                }}
+                                className="gs-btn-ghost inline-flex h-6 w-6 items-center justify-center rounded-md border gs-text-muted transition hover:text-[var(--gs-text)]"
+                              >
+                                <StudioIcon name="message" size="xs" />
+                              </button>
+                            </div>
                           </div>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>

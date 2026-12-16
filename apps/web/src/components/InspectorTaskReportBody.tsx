@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { parseFidelityMandate } from "@gamestudio/protocol";
+import { FidelityMandateView } from "./FidelityMandateView";
 import { StudioIcon } from "./icons";
 import {
   api,
@@ -271,6 +273,13 @@ export function InspectorTaskReportBody({
     mergedDeliverables.imageDocs.length;
 
   const referencedDocs = job?.referencedDocs ?? [];
+  const parsedJobSpec = useMemo(
+    () => (job?.specMd ? parseFidelityMandate(job.specMd) : null),
+    [job?.specMd],
+  );
+  const hasAnchoredVerbatim = Boolean(
+    job?.producerVerbatim?.trim() || parsedJobSpec?.producerVerbatim,
+  );
   const hasSpecSection = referencedDocs.length > 0 || Boolean(job?.specMd?.trim());
 
   const status = job?.status ?? structuredReport?.status ?? "done";
@@ -1043,6 +1052,11 @@ export function InspectorTaskReportBody({
                   data-open={specExpanded ? "true" : "false"}
                 />
                 <span>派单任务书</span>
+                {hasAnchoredVerbatim && (
+                  <span className="rounded border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] font-normal text-[var(--gs-text-muted)]">
+                    原话已锚定
+                  </span>
+                )}
               </button>
 
               <div
@@ -1052,10 +1066,13 @@ export function InspectorTaskReportBody({
                 <div className="gs-collapse-inner">
                   {specExpanded && (
                     <div className="gs-doc-entry mt-2 max-h-72 overflow-y-auto gs-scroll-pane">
-                      <MarkdownContent
-                        content={job.specMd}
-                        className="gs-wiki-prose text-xs"
-                        context={{ surface: "report", projectId }}
+                      <FidelityMandateView
+                        rawText={job.specMd}
+                        producerVerbatim={job.producerVerbatim}
+                        coordinatorSummary={job.coordinatorSummary}
+                        mandateFidelity={job.mandateFidelity}
+                        variant="inspector"
+                        projectId={projectId}
                       />
                     </div>
                   )}

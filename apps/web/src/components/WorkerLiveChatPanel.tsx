@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { parseFidelityMandate } from "@gamestudio/protocol";
+import { FidelityMandateView } from "./FidelityMandateView";
 import { StudioIcon } from "./icons";
 import { MarkdownContent } from "./MarkdownContent";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
@@ -740,7 +742,11 @@ export function WorkerLiveChatPanel({
                   if (block.type === "origin_prompt") {
                     const entry = block.entry;
                     const expanded = Boolean(expandedItems[entry.id]);
-                    const firstLine = extractThinkingPreview(entry.body, false);
+                    const parsedOrigin = parseFidelityMandate(entry.body);
+                    const firstLine = extractThinkingPreview(
+                      parsedOrigin.producerVerbatim || entry.body,
+                      false,
+                    );
                     return (
                       <div
                         key={entry.id}
@@ -765,11 +771,10 @@ export function WorkerLiveChatPanel({
                         </button>
                         {expanded && (
                           <div className="gs-stream-reveal gs-worker-plain-prose pl-3 border-l border-[var(--gs-hairline)] text-[12.5px] text-[var(--gs-text-secondary)] break-words">
-                            {splitPlainProseParagraphs(entry.body).map((para, idx) => (
-                              <p key={idx} className="whitespace-pre-wrap">
-                                {para}
-                              </p>
-                            ))}
+                            <FidelityMandateView
+                              rawText={entry.body}
+                              variant="stream"
+                            />
                           </div>
                         )}
                       </div>
@@ -780,6 +785,10 @@ export function WorkerLiveChatPanel({
                   if (block.type === "user_message") {
                     const entry = block.entry;
                     const delivery = formatDeliveryLabel(entry.deliveryStatus);
+                    const parsedAttach =
+                      entry.subject === "attach"
+                        ? parseFidelityMandate(entry.body)
+                        : null;
                     return (
                       <div
                         key={entry.id}
@@ -793,11 +802,18 @@ export function WorkerLiveChatPanel({
                               : "gs-chat-prose-compact max-w-[88%] px-3.5 py-2"
                           }`}
                         >
-                          {splitPlainProseParagraphs(entry.body).map((para, idx) => (
-                            <p key={idx} className="whitespace-pre-wrap">
-                              {para}
-                            </p>
-                          ))}
+                          {parsedAttach?.isStructured ? (
+                            <FidelityMandateView
+                              rawText={entry.body}
+                              variant="stream"
+                            />
+                          ) : (
+                            splitPlainProseParagraphs(entry.body).map((para, idx) => (
+                              <p key={idx} className="whitespace-pre-wrap">
+                                {para}
+                              </p>
+                            ))
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5 px-1 text-[10px] tabular-nums">
                           {delivery && (
