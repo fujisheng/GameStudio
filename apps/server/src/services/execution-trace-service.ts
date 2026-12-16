@@ -136,6 +136,7 @@ const STEP_KIND_RANK: Readonly<Record<ExecutionTraceStepKind, number>> = {
   user_request: 1,
   coordinator_plan_start: 2,
   coordinator_plan_done: 3,
+  coordinator_handoff: 3,
   worker_queued: 4,
   worker_started: 5,
   worker_question: 6,
@@ -331,6 +332,8 @@ function mapStepKindToEdgeMeta(
       return { edgeKind: "steer", label: "纠偏与确认", from: fromNodeId, to: toNodeId };
     case "worker_handoff":
       return { edgeKind: "handoff", label: "跨 CLI 交接", from: fromNodeId, to: toNodeId };
+    case "coordinator_handoff":
+      return { edgeKind: "handoff", label: "总控切换/交接", from: fromNodeId, to: toNodeId };
     case "worker_consult":
       return { edgeKind: "consult", label: "专家会诊", from: fromNodeId, to: toNodeId };
     case "worker_review":

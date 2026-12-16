@@ -14,9 +14,11 @@ import {
   type GetTaskReportDiffRawQuery,
   type GetTaskReportFileDiffQuery,
   type ListTaskReportsQuery,
+  type MandateFidelityMetadata,
   type MergeConflictBrief,
   type ModelFallbackPolicy,
   type OutputLanguage,
+  type PendingCoordinatorSwitch,
   type ProjectEngineType,
   type ProjectExecutionTrace,
   type ProjectStructureAudit,
@@ -172,6 +174,7 @@ export interface ProjectDispatchThread {
   effectiveDispatcherModel?: string | null;
   effectiveDispatcherModelLabel?: string;
   dispatcherModelSource?: ExecutionModelSource;
+  pendingCoordinatorSwitch?: PendingCoordinatorSwitch | null;
   status: DispatchThreadStatus;
   activeGoal: string;
   latestDigest: string;
@@ -213,6 +216,9 @@ export interface OrcaWorkerJob {
   worktreeMode: string;
   skillIds: string[];
   specMd: string;
+  producerVerbatim?: string | null;
+  coordinatorSummary?: string | null;
+  mandateFidelity?: MandateFidelityMetadata | null;
   dependsOnJobIds: string[];
   attemptNo: number;
   maxAutoHealRounds: number;
@@ -308,6 +314,7 @@ export interface StudioGlobalDispatchThread {
   effectiveDispatcherModel?: string | null;
   effectiveDispatcherModelLabel?: string;
   dispatcherModelSource?: ExecutionModelSource;
+  pendingCoordinatorSwitch?: PendingCoordinatorSwitch | null;
   status: StudioGlobalThreadStatus;
   activeGoal: string;
   latestDigest: string;
@@ -875,8 +882,28 @@ export class DispatcherService {
         )
         .run(previous.dispatcherAgent, previous.dispatcherModel);
     }
-    this.schedulingOrchestrator.onSettingsUpdated();
-    return this.getSettings();
+    const next = this.getSettings();
+    const coordinatorTargetChanged =
+      previous.dispatcherAgent.trim() !== next.dispatcherAgent.trim() ||
+      previous.dispatcherModel.trim() !== next.dispatcherModel.trim();
+    const outputLanguageChanged =
+      previous.outputLanguage !== next.outputLanguage;
+    this.schedulingOrchestrator.onSettingsUpdated({
+      coordinatorTargetChanged,
+      outputLanguageChanged,
+    });
+    return next;
+  }
+
+  getPendingCoordinatorSwitches(): PendingCoordinatorSwitch[] {
+    return this.schedulingOrchestrator.listPendingCoordinatorSwitches();
+  }
+
+  getPendingCoordinatorSwitch(
+    projectId: string,
+  ): PendingCoordinatorSwitch | null {
+    return this.schedulingOrchestrator.getCoordinatorRuntimeStatus(projectId)
+      .pendingSwitch;
   }
 
   async getRuntimeStatus(forceRefresh = false): Promise<RuntimeStatus> {
@@ -927,6 +954,36 @@ export class DispatcherService {
     return this.ensureThread(projectId);
   }
 
+  private enrichProjectThread(
+    thread: ProjectDispatchThread,
+    settings: StudioSettings,
+  ): ProjectDispatchThread {
+    const coordRuntime = resolveCoordinatorRuntime(thread, settings);
+    const runtimeStatus =
+      this.schedulingOrchestrator.getCoordinatorRuntimeStatus(thread.projectId);
+    const activeRun = runtimeStatus.activeRun;
+    const pendingSwitch = runtimeStatus.pendingSwitch;
+    if (activeRun) {
+      const runningModel = activeRun.modelId ?? activeRun.resolvedModelId;
+      return {
+        ...thread,
+        effectiveDispatcherAgent: activeRun.providerId,
+        effectiveDispatcherModel: runningModel,
+        effectiveDispatcherModelLabel: runningModel || "默认模型",
+        dispatcherModelSource: coordRuntime.modelSource,
+        pendingCoordinatorSwitch: pendingSwitch,
+      };
+    }
+    return {
+      ...thread,
+      effectiveDispatcherAgent: coordRuntime.agentId,
+      effectiveDispatcherModel: coordRuntime.modelId,
+      effectiveDispatcherModelLabel: coordRuntime.effectiveModelLabel,
+      dispatcherModelSource: coordRuntime.modelSource,
+      pendingCoordinatorSwitch: pendingSwitch,
+    };
+  }
+
   updateProjectThreadSettings(
     projectId: string,
     patch: Partial<{
@@ -935,7 +992,9 @@ export class DispatcherService {
       status: DispatchThreadStatus;
     }>,
   ): ProjectDispatchThread {
-    this.ensureThread(projectId);
+    const settings = this.getSettings();
+    const prevThread = this.ensureThread(projectId);
+    const prevRuntime = resolveCoordinatorRuntime(prevThread, settings);
     const { clauses, values } = buildUpdateSet([
       ["dispatcher_agent", patch.dispatcherAgent],
       ["dispatcher_model", patch.dispatcherModel],
@@ -948,9 +1007,27 @@ export class DispatcherService {
           `UPDATE project_dispatch_threads SET ${clauses.join(", ")} WHERE project_id = ?`,
         )
         .run(...values, projectId);
+      const updated = this.ensureThread(projectId);
+      if (
+        patch.dispatcherAgent !== undefined ||
+        patch.dispatcherModel !== undefined
+      ) {
+        const nextRuntime = resolveCoordinatorRuntime(updated, settings);
+        this.schedulingOrchestrator.onProjectThreadSettingsUpdated(projectId, {
+          previousCoordinator: {
+            providerId: prevRuntime.agentId,
+            modelId: prevRuntime.modelId,
+          },
+          nextCoordinator: {
+            providerId: nextRuntime.agentId,
+            modelId: nextRuntime.modelId,
+          },
+        });
+      }
       this.broadcastUpdate(projectId);
+      return this.enrichProjectThread(updated, settings);
     }
-    return this.ensureThread(projectId);
+    return this.enrichProjectThread(prevThread, settings);
   }
 
   async createCraftProject(
@@ -1400,14 +1477,27 @@ export class DispatcherService {
       },
       resolvedSettings,
     );
+    const runtimeStatus =
+      this.schedulingOrchestrator.getCoordinatorRuntimeStatus("__studio_global__");
+    const activeRun = runtimeStatus.activeRun;
+    const runningModel = activeRun
+      ? activeRun.modelId ?? activeRun.resolvedModelId
+      : null;
     return {
       id: "global",
       dispatcherAgent: row.dispatcher_agent,
       dispatcherModel: row.dispatcher_model,
-      effectiveDispatcherAgent: coordRuntime.agentId,
-      effectiveDispatcherModel: coordRuntime.modelId,
-      effectiveDispatcherModelLabel: coordRuntime.effectiveModelLabel,
+      effectiveDispatcherAgent: activeRun
+        ? activeRun.providerId
+        : coordRuntime.agentId,
+      effectiveDispatcherModel: activeRun
+        ? runningModel
+        : coordRuntime.modelId,
+      effectiveDispatcherModelLabel: activeRun
+        ? runningModel || "默认模型"
+        : coordRuntime.effectiveModelLabel,
       dispatcherModelSource: coordRuntime.modelSource,
+      pendingCoordinatorSwitch: runtimeStatus.pendingSwitch,
       status: row.status,
       activeGoal: row.active_goal,
       latestDigest: row.latest_digest,
@@ -2149,7 +2239,7 @@ export class DispatcherService {
       const liveActivity = this.schedulingOrchestrator.getWorkerLiveActivity(
         job.id,
       );
-      return {
+      return this.enrichJobWithTicketFidelity({
         ...job,
         ...(refs
           ? { deliverables: refs.deliverables, referencedDocs: refs.referencedDocs }
@@ -2157,7 +2247,7 @@ export class DispatcherService {
         liveActivity,
         activeWorkersCount,
         workerSessions,
-      };
+      });
     });
 
     const latestCompaction = getLatestCompaction(this.db, projectId);
@@ -2192,14 +2282,7 @@ export class DispatcherService {
       }
     } catch {}
 
-    const coordRuntime = resolveCoordinatorRuntime(thread, settings);
-    const enrichedThread: ProjectDispatchThread = {
-      ...thread,
-      effectiveDispatcherAgent: coordRuntime.agentId,
-      effectiveDispatcherModel: coordRuntime.modelId,
-      effectiveDispatcherModelLabel: coordRuntime.effectiveModelLabel,
-      dispatcherModelSource: coordRuntime.modelSource,
-    };
+    const enrichedThread = this.enrichProjectThread(thread, settings);
     const hydratedMessages = this.hydrateMessages(projectId, messages, {
       jobs: enrichedJobs,
       thread: enrichedThread,
@@ -3185,6 +3268,27 @@ export class DispatcherService {
     };
   }
 
+  private enrichJobWithTicketFidelity(
+    job: OrcaWorkerJob,
+    preloadedTicket?: {
+      producerVerbatim?: string | null;
+      coordinatorSummary?: string | null;
+      mandateFidelity?: MandateFidelityMetadata | null;
+    } | null,
+  ): OrcaWorkerJob {
+    const ticket =
+      preloadedTicket !== undefined
+        ? preloadedTicket
+        : this.schedulingOrchestrator.engine.getTicket(job.id);
+    if (!ticket) return job;
+    return {
+      ...job,
+      producerVerbatim: ticket.producerVerbatim ?? null,
+      coordinatorSummary: ticket.coordinatorSummary ?? null,
+      mandateFidelity: ticket.mandateFidelity ?? null,
+    };
+  }
+
   async getWorkerLogs(
     projectId: string,
     jobId: string,
@@ -3211,12 +3315,15 @@ export class DispatcherService {
     const activeWorkersCount = workers.filter((w) => w.isActive).length;
     const liveActivity = this.schedulingOrchestrator.getWorkerLiveActivity(jobId);
     const sendCap = this.schedulingOrchestrator.getWorkerSendCapability(ticket);
-    const job: OrcaWorkerJob = {
-      ...mapJobRow(row),
-      liveActivity,
-      activeWorkersCount,
-      workerSessions: workers,
-    };
+    const job: OrcaWorkerJob = this.enrichJobWithTicketFidelity(
+      {
+        ...mapJobRow(row),
+        liveActivity,
+        activeWorkersCount,
+        workerSessions: workers,
+      },
+      ticket,
+    );
 
     const inputs = this.schedulingOrchestrator.engine.listInputs(jobId);
     const terminalJobStatus =

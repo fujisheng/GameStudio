@@ -1,5 +1,7 @@
 import type {
   AgentRuntimeDriver,
+  CoordinatorSwitchRequest,
+  CoordinatorSwitchResult,
   DiscoveredProviderInfo,
   DriverPromptResult,
   DriverSessionHandle,
@@ -8,6 +10,7 @@ import type {
   PromptImageInput,
   RuntimeHealthStatus,
   SandboxPolicy,
+  WarmCoordinatorInfo,
 } from "../../src/scheduling/runtime-driver.js";
 
 export async function callMcpTool(
@@ -49,6 +52,9 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
     string,
     { providerId: string; modelId: string | null; count: number }
   >();
+  activeCoordinatorTurns = new Map<string, number>();
+  pendingCoordinatorSwitches = new Map<string, { providerId: string; modelId: string | null }>();
+  pendingCoordinatorInvalidations = new Set<string>();
   coordinatorTurnCalls = 0;
   lastCoordinatorPrompt = "";
   coordinatorTurns: Array<{
@@ -152,11 +158,92 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
     const entry = this.warmCoordinatorTurns.get(projectId);
     return Boolean(
       entry &&
+        !this.pendingCoordinatorInvalidations.has(projectId) &&
         entry.providerId === providerId &&
         entry.modelId === normalizedModel &&
         entry.count > 0 &&
         entry.count < this.maxWarmCoordinatorTurns,
     );
+  }
+
+  getWarmCoordinatorInfo(projectId: string): WarmCoordinatorInfo | null {
+    const entry = this.warmCoordinatorTurns.get(projectId);
+    if (!entry) return null;
+    return {
+      providerId: entry.providerId,
+      modelId: entry.modelId,
+      resolvedModelId: entry.modelId,
+      sessionId: `coord-${projectId}`,
+      activeTurns: this.activeCoordinatorTurns.get(projectId) ?? 0,
+    };
+  }
+
+  listWarmCoordinatorKeys(): string[] {
+    return Array.from(this.warmCoordinatorTurns.keys());
+  }
+
+  async requestCoordinatorSwitch(
+    projectId: string,
+    spec: CoordinatorSwitchRequest,
+  ): Promise<CoordinatorSwitchResult> {
+    const normalizedModel = spec.modelId?.trim() || null;
+    const entry = this.warmCoordinatorTurns.get(projectId);
+    if (!entry) {
+      return { status: "noop", mode: null, sessionPreserved: false };
+    }
+    const mode =
+      entry.providerId !== spec.providerId
+        ? "cross_cli_handoff"
+        : normalizedModel
+          ? "same_cli_hot_switch"
+          : "same_cli_restart";
+    const active = this.activeCoordinatorTurns.get(projectId) ?? 0;
+    if (active > 0) {
+      if (entry.providerId === spec.providerId && entry.modelId === normalizedModel) {
+        this.pendingCoordinatorSwitches.delete(projectId);
+        return {
+          status: "noop",
+          mode: null,
+          activeProviderId: entry.providerId,
+          activeModelId: entry.modelId,
+          sessionPreserved: true,
+        };
+      }
+      this.pendingCoordinatorSwitches.set(projectId, {
+        providerId: spec.providerId,
+        modelId: normalizedModel,
+      });
+      return {
+        status: "deferred",
+        mode,
+        activeProviderId: entry.providerId,
+        activeModelId: entry.modelId,
+        sessionPreserved: mode === "same_cli_hot_switch",
+      };
+    }
+    if (mode === "same_cli_hot_switch" && normalizedModel) {
+      entry.modelId = normalizedModel;
+      this.switchedModels.push({ sessionId: `coord-${projectId}`, modelId: normalizedModel });
+      return {
+        status: "applied",
+        mode,
+        activeProviderId: entry.providerId,
+        activeModelId: normalizedModel,
+        sessionPreserved: true,
+      };
+    }
+    this.warmCoordinatorTurns.delete(projectId);
+    return {
+      status: "applied",
+      mode,
+      activeProviderId: spec.providerId,
+      activeModelId: normalizedModel,
+      sessionPreserved: false,
+    };
+  }
+
+  cancelPendingCoordinatorSwitch(projectId: string): void {
+    this.pendingCoordinatorSwitches.delete(projectId);
   }
 
   async startCoordinatorTurn(spec: {
@@ -188,42 +275,75 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
       providerId: spec.providerId,
       modelId: normalizedModel,
     });
-    let replyText = "Coordinator turn processed";
-    if (this.onCoordinatorTurn) {
-      const custom = await this.onCoordinatorTurn({
-        projectId: spec.projectId,
-        role: spec.role,
-        allowedProjectIds: spec.allowedProjectIds,
-        providerId: spec.providerId,
-        modelId: normalizedModel,
-        prompt: spec.prompt,
-        images: spec.images,
-        mcpHttpUrl: spec.mcpHttpUrl,
-        turnNo: this.coordinatorTurnCalls,
-        onUpdate: spec.onUpdate,
-      });
-      if (typeof custom === "string") {
-        replyText = custom;
-      }
-    }
     const existing = this.warmCoordinatorTurns.get(spec.projectId);
     const shouldRotate =
       !existing ||
+      this.pendingCoordinatorInvalidations.has(spec.projectId) ||
       existing.providerId !== spec.providerId ||
       existing.modelId !== normalizedModel ||
       existing.count >= this.maxWarmCoordinatorTurns;
+    this.pendingCoordinatorInvalidations.delete(spec.projectId);
     this.warmCoordinatorTurns.set(spec.projectId, {
       providerId: spec.providerId,
       modelId: normalizedModel,
       count: shouldRotate ? 1 : existing.count + 1,
     });
-    return {
-      sessionId: `coord-${spec.projectId}`,
-      providerId: spec.providerId,
-      modelId: spec.modelId ?? null,
-      text: replyText,
-      stopReason: "end_turn",
-    };
+    this.activeCoordinatorTurns.set(
+      spec.projectId,
+      (this.activeCoordinatorTurns.get(spec.projectId) ?? 0) + 1,
+    );
+
+    let replyText = "Coordinator turn processed";
+    try {
+      if (this.onCoordinatorTurn) {
+        const custom = await this.onCoordinatorTurn({
+          projectId: spec.projectId,
+          role: spec.role,
+          allowedProjectIds: spec.allowedProjectIds,
+          providerId: spec.providerId,
+          modelId: normalizedModel,
+          prompt: spec.prompt,
+          images: spec.images,
+          mcpHttpUrl: spec.mcpHttpUrl,
+          turnNo: this.coordinatorTurnCalls,
+          onUpdate: spec.onUpdate,
+        });
+        if (typeof custom === "string") {
+          replyText = custom;
+        }
+      }
+      return {
+        sessionId: `coord-${spec.projectId}`,
+        providerId: spec.providerId,
+        modelId: spec.modelId ?? null,
+        text: replyText,
+        stopReason: "end_turn",
+      };
+    } catch (err) {
+      this.warmCoordinatorTurns.delete(spec.projectId);
+      throw err;
+    } finally {
+      const nextActive = Math.max(
+        0,
+        (this.activeCoordinatorTurns.get(spec.projectId) ?? 1) - 1,
+      );
+      if (nextActive === 0) {
+        this.activeCoordinatorTurns.delete(spec.projectId);
+        if (this.pendingCoordinatorInvalidations.delete(spec.projectId)) {
+          this.pendingCoordinatorSwitches.delete(spec.projectId);
+          this.invalidatedCoordinators.push(spec.projectId);
+          this.warmCoordinatorTurns.delete(spec.projectId);
+        } else {
+          const pending = this.pendingCoordinatorSwitches.get(spec.projectId);
+          if (pending) {
+            this.pendingCoordinatorSwitches.delete(spec.projectId);
+            await this.requestCoordinatorSwitch(spec.projectId, pending);
+          }
+        }
+      } else {
+        this.activeCoordinatorTurns.set(spec.projectId, nextActive);
+      }
+    }
   }
 
   async startSession(
@@ -391,16 +511,25 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
     return true;
   }
 
-  async invalidateCoordinator(projectId: string): Promise<void> {
+  async invalidateCoordinator(
+    projectId: string,
+    options?: { force?: boolean },
+  ): Promise<void> {
+    if ((this.activeCoordinatorTurns.get(projectId) ?? 0) > 0 && !options?.force) {
+      this.pendingCoordinatorInvalidations.add(projectId);
+      return;
+    }
+    this.pendingCoordinatorInvalidations.delete(projectId);
     this.invalidatedCoordinators.push(projectId);
     this.warmCoordinatorTurns.delete(projectId);
   }
 
-  async invalidateAllCoordinators(): Promise<void> {
-    for (const pid of this.warmCoordinatorTurns.keys()) {
-      this.invalidatedCoordinators.push(pid);
+  async invalidateAllCoordinators(
+    options?: { force?: boolean },
+  ): Promise<void> {
+    for (const pid of Array.from(this.warmCoordinatorTurns.keys())) {
+      await this.invalidateCoordinator(pid, options);
     }
-    this.warmCoordinatorTurns.clear();
   }
 
   async close(): Promise<void> {

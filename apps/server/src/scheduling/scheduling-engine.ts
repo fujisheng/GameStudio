@@ -2,10 +2,16 @@ import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import {
   ExecutionModelSourceSchema,
+  MandateFidelityMetadataSchema,
   SchedulingTaskTypeSchema,
   auditCoordinatorBoundary,
+  composeFidelityAttachmentNote,
+  composeFidelityMandate,
   formatCoordinatorBoundaryRejection,
+  formatProducerUtterancesVerbatim,
   type ExecutionModelSource,
+  type MandateFidelityMetadata,
+  type ProducerUtterance,
   type SchedulingTaskType,
 } from "@gamestudio/protocol";
 import {
@@ -34,6 +40,9 @@ interface TicketRow {
   project_id: string;
   title: string;
   mandate: string;
+  producer_verbatim?: string | null;
+  coordinator_summary?: string | null;
+  mandate_fidelity_json?: string | null;
   role_label: string;
   task_type?: string | null;
   status: TicketStatus;
@@ -129,11 +138,18 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
     row.model_tier === "t1" || row.model_tier === "t2" || row.model_tier === "t3"
       ? row.model_tier
       : "t2";
+  const parsedFidelityRaw = parseJsonSafe<unknown>(row.mandate_fidelity_json, null);
+  const parsedFidelity = parsedFidelityRaw
+    ? MandateFidelityMetadataSchema.safeParse(parsedFidelityRaw)
+    : null;
   return {
     id: row.id,
     projectId: row.project_id,
     title: row.title,
     mandate: row.mandate,
+    producerVerbatim: row.producer_verbatim ?? null,
+    coordinatorSummary: row.coordinator_summary ?? null,
+    mandateFidelity: parsedFidelity?.success ? parsedFidelity.data : null,
     roleLabel: row.role_label,
     taskType: parsedTaskType?.success ? parsedTaskType.data : "coding",
     status: row.status,
@@ -674,25 +690,184 @@ export class SchedulingEngine {
   }
 
   /**
-   * Reads the originating human message text (if present) so verbatim producer quotes
-   * relayed inside mandate/attach do not trigger false-positive boundary rejections.
+   * Reads the originating human utterance(s) for a triggerId (supporting both direct user messages
+   * and multi-turn coordinator `coord_ask_user` decision-card clarification chains) so verbatim
+   * producer quotes are deterministically anchored and exempted from false-positive boundary checks.
    */
-  private readProducerContextForTrigger(
+  readProducerUtterancesForTrigger(
     projectId: string,
     triggerId: string,
-  ): string[] {
+  ): ProducerUtterance[] {
     try {
       const row = this.db
         .prepare(
-          `SELECT content_md FROM dispatch_messages
-           WHERE id = ? AND project_id = ? AND role = 'user'
+          `SELECT id, role, kind, content_md, payload_json, decision_choice, created_at
+           FROM dispatch_messages
+           WHERE id = ? AND project_id = ?
            LIMIT 1`,
         )
-        .get(triggerId, projectId) as { content_md?: string } | undefined;
-      return row?.content_md?.trim() ? [row.content_md.trim()] : [];
+        .get(triggerId, projectId) as
+        | {
+            id: string;
+            role: string;
+            kind: string;
+            content_md?: string;
+            payload_json?: string;
+            decision_choice?: string | null;
+            created_at: number;
+          }
+        | undefined;
+      if (!row) return [];
+
+      if (row.role === "user") {
+        const text = row.content_md?.trim() ?? "";
+        return text
+          ? [
+              {
+                triggerId: row.id,
+                source: "user_message",
+                text,
+                createdAt: row.created_at,
+              },
+            ]
+          : [];
+      }
+
+      if (row.kind === "decision_card") {
+        const extractDecisionReply = (r: {
+          payload_json?: string;
+          decision_choice?: string | null;
+          content_md?: string;
+        }): { replyText: string; questionContext?: string; ticketId?: string } => {
+          const payload = parseJsonSafe<Record<string, unknown>>(r.payload_json, {});
+          const ticketId =
+            typeof payload.ticketId === "string" && payload.ticketId.trim()
+              ? payload.ticketId.trim()
+              : undefined;
+          const resObj =
+            payload.resolution && typeof payload.resolution === "object"
+              ? (payload.resolution as Record<string, unknown>)
+              : null;
+          const choice =
+            typeof resObj?.choice === "string" ? resObj.choice.trim() : "";
+          const freeText =
+            typeof resObj?.freeText === "string" ? resObj.freeText.trim() : "";
+          const combinedFromPayload =
+            choice && freeText
+              ? `${choice}（${freeText}）`
+              : choice || freeText;
+          const replyText =
+            r.decision_choice?.trim() || combinedFromPayload || "";
+          const questionContext =
+            (typeof payload.question === "string" && payload.question.trim()) ||
+            r.content_md?.trim() ||
+            undefined;
+          return {
+            replyText,
+            ...(questionContext ? { questionContext } : {}),
+            ...(ticketId ? { ticketId } : {}),
+          };
+        };
+
+        const currentReply = extractDecisionReply(row);
+        if (!currentReply.replyText) return [];
+
+        const utterances: ProducerUtterance[] = [];
+        const latestUser = this.db
+          .prepare(
+            `SELECT id, content_md, created_at FROM dispatch_messages
+             WHERE project_id = ? AND role = 'user' AND created_at <= ?
+             ORDER BY created_at DESC LIMIT 1`,
+          )
+          .get(projectId, row.created_at) as
+          | { id: string; content_md?: string; created_at: number }
+          | undefined;
+
+        if (latestUser?.content_md?.trim()) {
+          utterances.push({
+            triggerId: latestUser.id,
+            source: "user_message",
+            text: latestUser.content_md.trim(),
+            createdAt: latestUser.created_at,
+          });
+        }
+
+        const minCreatedAt = latestUser?.created_at ?? 0;
+        const intermediateCards = this.db
+          .prepare(
+            `SELECT id, content_md, payload_json, decision_choice, created_at
+             FROM dispatch_messages
+             WHERE project_id = ? AND kind = 'decision_card' AND status = 'resolved'
+               AND created_at > ? AND created_at < ?
+             ORDER BY created_at ASC LIMIT 4`,
+          )
+          .all(projectId, minCreatedAt, row.created_at) as Array<{
+          id: string;
+          content_md?: string;
+          payload_json?: string;
+          decision_choice?: string | null;
+          created_at: number;
+        }>;
+        for (const card of intermediateCards) {
+          const parsed = extractDecisionReply(card);
+          if (parsed.ticketId || !parsed.replyText) continue;
+          utterances.push({
+            triggerId: card.id,
+            source: "decision_reply",
+            text: parsed.replyText,
+            ...(parsed.questionContext
+              ? { questionContext: parsed.questionContext }
+              : {}),
+            createdAt: card.created_at,
+          });
+        }
+
+        utterances.push({
+          triggerId: row.id,
+          source: "decision_reply",
+          text: currentReply.replyText,
+          ...(currentReply.questionContext
+            ? { questionContext: currentReply.questionContext }
+            : {}),
+          createdAt: row.created_at,
+        });
+        return utterances;
+      }
+
+      return [];
     } catch {
       return [];
     }
+  }
+
+  private resolveProducerUtterances(
+    projectId: string,
+    triggerId: string,
+    options?: {
+      producerTexts?: string[];
+      producerUtterances?: ProducerUtterance[];
+    },
+  ): { utterances: ProducerUtterance[]; producerTexts: string[] } {
+    const utterances =
+      options?.producerUtterances !== undefined
+        ? options.producerUtterances
+        : options?.producerTexts !== undefined
+          ? options.producerTexts
+              .map((t) => t.trim())
+              .filter(Boolean)
+              .map((text) => ({
+                triggerId,
+                source: "user_message" as const,
+                text,
+              }))
+          : this.readProducerUtterancesForTrigger(projectId, triggerId);
+    const mergedTexts = Array.from(
+      new Set([
+        ...(options?.producerTexts ?? []),
+        ...utterances.map((u) => u.text),
+      ].map((s) => s.trim()).filter(Boolean)),
+    );
+    return { utterances, producerTexts: mergedTexts };
   }
 
   /**
@@ -706,6 +881,7 @@ export class SchedulingEngine {
       originScope?: "project" | "studio_global";
       originGlobalMessageId?: string | null;
       producerTexts?: string[];
+      producerUtterances?: ProducerUtterance[];
     },
   ): RouteDecisionResult[] {
     return decisions.map((item) => this.routeOne(projectId, item, options));
@@ -718,14 +894,14 @@ export class SchedulingEngine {
       originScope?: "project" | "studio_global";
       originGlobalMessageId?: string | null;
       producerTexts?: string[];
+      producerUtterances?: ProducerUtterance[];
     },
   ): RouteDecisionResult {
     const originScope = options?.originScope ?? "project";
     const originGlobalMessageId = options?.originGlobalMessageId ?? null;
     const isGlobal = originScope === "studio_global";
-    const producerTexts =
-      options?.producerTexts ??
-      this.readProducerContextForTrigger(projectId, item.triggerId);
+    const { utterances: producerUtterances, producerTexts } =
+      this.resolveProducerUtterances(projectId, item.triggerId, options);
     switch (item.kind) {
       case "accept": {
         if (!item.title?.trim() || !item.mandate?.trim()) {
@@ -750,6 +926,20 @@ export class SchedulingEngine {
           };
         }
         const now = Date.now();
+        const composed = composeFidelityMandate({
+          coordinatorText: item.mandate,
+          producerUtterances,
+          now,
+        });
+        if (!composed.allowed) {
+          return {
+            kind: "accept",
+            triggerId: item.triggerId,
+            accepted: false,
+            refusedReason: composed.rejectionReason,
+          };
+        }
+        const finalMandate = composed.mandate;
         const ticketId = shortId("tkt");
         const assignmentId = shortId("asg");
         const inputId = shortId("inp");
@@ -760,7 +950,7 @@ export class SchedulingEngine {
           explicitTaskType: item.taskType,
           roleLabel,
           taskTitle: item.title.trim(),
-          goalMd: item.mandate.trim(),
+          goalMd: finalMandate,
           attemptNo: 1,
           explicitProviderId: item.providerId,
           explicitModelId: item.modelId,
@@ -771,22 +961,29 @@ export class SchedulingEngine {
         const taskType: SchedulingTaskType = liveRouting.taskType;
         const modelTier: ModelTier = liveRouting.modelTier;
         const modelSource: ExecutionModelSource = liveRouting.modelSource;
+        const fidelityJson = composed.metadata
+          ? JSON.stringify(composed.metadata)
+          : null;
 
         this.db.transaction(() => {
           this.db
             .prepare(
               `INSERT INTO scheduling_tickets (
-                 id, project_id, title, mandate, role_label, task_type, status, workspace_mode,
+                 id, project_id, title, mandate, producer_verbatim, coordinator_summary, mandate_fidelity_json,
+                 role_label, task_type, status, workspace_mode,
                  depends_on_json, origin_message_id, origin_scope, origin_global_message_id,
                  active_assignment_id, provider_id, model_id,
                  model_tier, model_source, created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               ticketId,
               projectId,
               item.title.trim(),
-              item.mandate.trim(),
+              finalMandate,
+              composed.producerVerbatim,
+              composed.coordinatorSummary,
+              fidelityJson,
               roleLabel,
               taskType,
               workspaceMode,
@@ -817,7 +1014,7 @@ export class SchedulingEngine {
                  id, ticket_id, trigger_id, kind, from_human, text, created_at
                ) VALUES (?, ?, ?, 'origin', 1, ?, ?)`,
             )
-            .run(inputId, ticketId, item.triggerId, item.mandate.trim(), now);
+            .run(inputId, ticketId, item.triggerId, finalMandate, now);
 
           this.effects.enqueue("launch_assignment", ticketId, {
             projectId,
@@ -828,12 +1025,17 @@ export class SchedulingEngine {
           this.onTicketChanged?.(ticketId);
         })();
 
+        const warnReasons = composed.audit.issues
+          .filter((i) => i.severity === "warn")
+          .map((i) => i.reason);
+
         return {
           kind: "accept",
           triggerId: item.triggerId,
           accepted: true,
           ticketId,
           reason: "Accepted as new ticket",
+          ...(warnReasons.length > 0 ? { fidelityWarnings: warnReasons } : {}),
         };
       }
 
@@ -859,6 +1061,25 @@ export class SchedulingEngine {
             refusedReason: formatCoordinatorBoundaryRejection(attachAudit),
           };
         }
+        const now = Date.now();
+        const composedAttach = composeFidelityAttachmentNote({
+          coordinatorNote: item.note,
+          producerUtterances,
+          now,
+        });
+        if (!composedAttach.allowed) {
+          return {
+            kind: "attach",
+            triggerId: item.triggerId,
+            accepted: false,
+            refusedReason: composedAttach.rejectionReason,
+          };
+        }
+        const finalNoteText = composedAttach.text;
+        const warnReasons = composedAttach.audit.issues
+          .filter((i) => i.severity === "warn")
+          .map((i) => i.reason);
+
         return this.db.transaction((): RouteDecisionResult => {
           const ticket = this.getTicket(item.ticketId);
           if (!ticket || ticket.projectId !== projectId) {
@@ -886,7 +1107,6 @@ export class SchedulingEngine {
             };
           }
 
-          const now = Date.now();
           const inputId = shortId("inp");
           this.db
             .prepare(
@@ -894,7 +1114,7 @@ export class SchedulingEngine {
                  id, ticket_id, trigger_id, kind, from_human, text, created_at
                ) VALUES (?, ?, ?, 'attach', 1, ?, ?)`,
             )
-            .run(inputId, ticket.id, item.triggerId, item.note.trim(), now);
+            .run(inputId, ticket.id, item.triggerId, finalNoteText, now);
 
           const nextStatus: TicketStatus =
             ticket.status === "waiting_human" ? "running" : ticket.status;
@@ -921,6 +1141,7 @@ export class SchedulingEngine {
             accepted: true,
             ticketId: ticket.id,
             reason: `Attached to ticket '${ticket.id}'`,
+            ...(warnReasons.length > 0 ? { fidelityWarnings: warnReasons } : {}),
           };
         })();
       }
@@ -1682,6 +1903,15 @@ export class SchedulingEngine {
           .run(now, inputRow.id);
       }
 
+      const originUtterances = this.readProducerUtterancesForTrigger(
+        ticket.projectId,
+        triggerId,
+      );
+      const handbackText =
+        formatProducerUtterancesVerbatim(originUtterances) ||
+        inputRow?.text ||
+        reason.trim();
+
       this.effects.enqueue(
         "route_turn",
         `${ticket.projectId}:handback:${triggerId}`,
@@ -1690,7 +1920,7 @@ export class SchedulingEngine {
           triggerId,
           fromTicketId: ticketId,
           reason: reason.trim(),
-          text: inputRow?.text ?? reason.trim(),
+          text: handbackText,
           isHandback: true,
         },
       );

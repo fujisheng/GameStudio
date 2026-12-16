@@ -5,6 +5,7 @@ import type Database from "better-sqlite3";
 import {
   buildOutputLanguageReminder,
   normalizeOutputLanguage,
+  type ModelSwitchMode,
   type OutputLanguage,
   type SchedulingInteraction,
   type SchedulingInteractionKind,
@@ -12,6 +13,8 @@ import {
 } from "@gamestudio/protocol";
 import type { SchedulingInput } from "./types.js";
 import type { WorkerStreamStore } from "./worker-stream-store.js";
+
+export const COORDINATOR_INTERACTION_TICKET_ID = "__coordinator__";
 
 const SHORT_CONVERSATION_VERBATIM_CHARS = 14_000;
 const MAX_HANDOFF_CONVERSATION_CHARS = 18_000;
@@ -215,6 +218,76 @@ function formatConversationEntryLine(entry: WorkerStreamEntry): string {
   return `[seq=#${entry.seq} ${roleLabel}]\n${entry.body.trim()}`;
 }
 
+interface HandoffConversationItem {
+  seq: number;
+  isHuman: boolean;
+  formatted: string;
+}
+
+/**
+ * Shared Orca-style high-fidelity conversation window selector: keeps short conversations
+ * verbatim and preserves earliest 2 turns + all human messages + last 8 turns when long.
+ */
+function selectHighFidelityConversationChunks(
+  items: HandoffConversationItem[],
+  buildOmittedDetailHint?: (seq: number) => string,
+  buildMiddleSummary?: (omittedCount: number, omitFrom: number, omitTo: number) => string,
+): string[] {
+  const totalConvChars = items.reduce((sum, item) => sum + item.formatted.length, 0);
+  if (totalConvChars <= SHORT_CONVERSATION_VERBATIM_CHARS) {
+    return items.map((item) => item.formatted);
+  }
+
+  const total = items.length;
+  const headCutoff = Math.min(2, total);
+  const tailStart = Math.max(headCutoff, total - 8);
+  const selectedTurnLines: string[] = [];
+  let currentChars = 0;
+
+  for (let i = 0; i < total; i++) {
+    const item = items[i]!;
+    const isHead = i < headCutoff;
+    const isTail = i >= tailStart;
+    if (!isHead && !isTail && !item.isHuman) {
+      continue;
+    }
+    let chunk = item.formatted;
+    if (!isTail && chunk.length > 2_000) {
+      const hint = buildOmittedDetailHint ? buildOmittedDetailHint(item.seq) : "…";
+      chunk = `${chunk.slice(0, 2_000)}${hint}`;
+    }
+    if (
+      currentChars + chunk.length > MAX_HANDOFF_CONVERSATION_CHARS &&
+      isTail &&
+      selectedTurnLines.length > 0
+    ) {
+      chunk = chunk.slice(0, Math.max(400, MAX_HANDOFF_CONVERSATION_CHARS - currentChars));
+    }
+    selectedTurnLines.push(chunk);
+    currentChars += chunk.length;
+  }
+
+  if (tailStart > headCutoff) {
+    const omittedCount = items
+      .slice(headCutoff, tailStart)
+      .filter((item) => !item.isHuman).length;
+    if (omittedCount > 0) {
+      const omitFrom = items[headCutoff]!.seq;
+      const omitTo = items[tailStart - 1]!.seq;
+      const summary = buildMiddleSummary
+        ? buildMiddleSummary(omittedCount, omitFrom, omitTo)
+        : `[已省略中间 ${omittedCount} 条记录]`;
+      selectedTurnLines.splice(
+        Math.min(headCutoff, selectedTurnLines.length),
+        0,
+        summary,
+      );
+    }
+  }
+
+  return selectedTurnLines;
+}
+
 /**
  * Builds an Orca-inspired high-fidelity handoff block strictly from SQLite stream turns +
  * live Git state, keeping short/medium conversations verbatim, preserving all human prompts,
@@ -266,54 +339,17 @@ export function buildHighFidelityHandoffContext(input: {
     allEntries.length > 0 ? allEntries[allEntries.length - 1]!.seq : 0;
   const minSeq = allEntries.length > 0 ? allEntries[0]!.seq : 0;
 
-  // Format conversation turns cleanly
-  const formattedTurns = conversationEntries.map(formatConversationEntryLine);
-  const totalConvChars = formattedTurns.reduce((sum, s) => sum + s.length, 0);
-
-  const selectedTurnLines: string[] = [];
-  if (totalConvChars <= SHORT_CONVERSATION_VERBATIM_CHARS) {
-    selectedTurnLines.push(...formattedTurns);
-  } else {
-    // Long conversation: preserve earliest 2 assistant turns + ALL human prompts + middle compressed notice + last 8 turns
-    const total = conversationEntries.length;
-    const headCutoff = Math.min(2, total);
-    const tailStart = Math.max(headCutoff, total - 8);
-    let currentChars = 0;
-
-    for (let i = 0; i < total; i++) {
-      const entry = conversationEntries[i]!;
-      const isHead = i < headCutoff;
-      const isTail = i >= tailStart;
-      const isHuman = entry.role === "user";
-      if (!isHead && !isTail && !isHuman) {
-        continue;
-      }
-      let chunk = formattedTurns[i]!;
-      if (!isTail && chunk.length > 2_000) {
-        chunk = `${chunk.slice(0, 2_000)}…（可通过 worker_read_session(afterSeq=${Math.max(0, entry.seq - 1)}) 查看完整记录）`;
-      }
-      if (currentChars + chunk.length > MAX_HANDOFF_CONVERSATION_CHARS && isTail && selectedTurnLines.length > 0) {
-        chunk = chunk.slice(0, Math.max(400, MAX_HANDOFF_CONVERSATION_CHARS - currentChars));
-      }
-      selectedTurnLines.push(chunk);
-      currentChars += chunk.length;
-    }
-
-    if (tailStart > headCutoff) {
-      const omittedCount = conversationEntries
-        .slice(headCutoff, tailStart)
-        .filter((e) => e.role !== "user").length;
-      if (omittedCount > 0) {
-        const omitFrom = conversationEntries[headCutoff]!.seq;
-        const omitTo = conversationEntries[tailStart - 1]!.seq;
-        selectedTurnLines.splice(
-          Math.min(headCutoff, selectedTurnLines.length),
-          0,
-          `[已压缩中间 ${omittedCount} 轮助手输出（seq ${omitFrom}..${omitTo}），需要回看请调用 worker_read_session(afterSeq=${omitFrom - 1}) 或 worker_search_session]`,
-        );
-      }
-    }
-  }
+  const selectedTurnLines = selectHighFidelityConversationChunks(
+    conversationEntries.map((entry) => ({
+      seq: entry.seq,
+      isHuman: entry.role === "user",
+      formatted: formatConversationEntryLine(entry),
+    })),
+    (seq) =>
+      `…（可通过 worker_read_session(afterSeq=${Math.max(0, seq - 1)}) 查看完整记录）`,
+    (omittedCount, omitFrom, omitTo) =>
+      `[已压缩中间 ${omittedCount} 轮助手输出（seq ${omitFrom}..${omitTo}），需要回看请调用 worker_read_session(afterSeq=${omitFrom - 1}) 或 worker_search_session]`,
+  );
 
   // Tool digest: titles + status only (zero bulky read_file/build stdout)
   const toolLines: string[] = [];
@@ -404,5 +440,123 @@ export function buildHighFidelityHandoffContext(input: {
       dirtyFilesCount: gitSnap.statusShort.length,
       commitsCount: gitSnap.commitLog.length,
     },
+  };
+}
+
+export interface CoordinatorHandoffMessage {
+  id: string;
+  role: string;
+  kind: string;
+  contentMd: string;
+  payload?: Record<string, unknown>;
+  decisionChoice?: string | null;
+  createdAt: number;
+}
+
+function formatCoordinatorHandoffMessage(
+  msg: CoordinatorHandoffMessage,
+  idx: number,
+): string {
+  const body = msg.contentMd.trim();
+  if (msg.role === "user") {
+    return `[#${idx + 1} USER]\n${body || "（附件消息）"}`;
+  }
+  if (msg.kind === "progress_capsule") {
+    const rawJobs = Array.isArray(msg.payload?.jobs)
+      ? (msg.payload!.jobs as Array<Record<string, unknown>>)
+      : [];
+    const jobTitles = rawJobs
+      .slice(0, 6)
+      .map((j) => {
+        const title = typeof j.taskTitle === "string" ? j.taskTitle.trim() : "";
+        const status = typeof j.status === "string" ? j.status.trim() : "";
+        return title ? `${title}${status ? `(${status})` : ""}` : "";
+      })
+      .filter(Boolean);
+    const summaryText =
+      jobTitles.length > 0
+        ? `已派发/推进工单：${jobTitles.join("、")}`
+        : body.slice(0, 240);
+    return `[#${idx + 1} PROGRESS_CAPSULE]\n${summaryText || "调度进度胶囊"}`;
+  }
+  if (msg.kind === "decision_card") {
+    const choiceSuffix = msg.decisionChoice
+      ? `\n（制作人已选择：${msg.decisionChoice}）`
+      : "";
+    return `[#${idx + 1} DECISION_CARD]\n${body}${choiceSuffix}`;
+  }
+  if (msg.kind === "outcome_card") {
+    return `[#${idx + 1} OUTCOME_CARD]\n${body}`;
+  }
+  return `[#${idx + 1} COORDINATOR]\n${body}`;
+}
+
+/**
+ * Builds a unified high-fidelity handoff context for Coordinator model/CLI switches
+ * (cross-CLI or session restart), sharing the same conversation compaction budget
+ * as Worker handoffs while preserving role boundary discipline.
+ */
+export function buildCoordinatorHandoffContext(input: {
+  scope: "project" | "global";
+  messages: CoordinatorHandoffMessage[];
+  fromProviderId: string;
+  fromModelId: string | null;
+  toProviderId: string;
+  toModelId: string | null;
+  mode: ModelSwitchMode;
+  reason: string;
+  excludeMessageId?: string | null;
+  outputLanguage?: OutputLanguage;
+}): {
+  markdown: string;
+  messageCount: number;
+} {
+  const filtered = input.messages.filter(
+    (m) => m.id !== input.excludeMessageId && m.kind !== "error",
+  );
+  const items: HandoffConversationItem[] = filtered.map((m, idx) => ({
+    seq: idx + 1,
+    isHuman: m.role === "user",
+    formatted: formatCoordinatorHandoffMessage(m, idx),
+  }));
+  const selectedTurnLines = selectHighFidelityConversationChunks(
+    items,
+    () => "…（较长历史记录已截断）",
+    (omittedCount) => `[已压缩中间 ${omittedCount} 条总控历史消息]`,
+  );
+
+  const scopeLabel =
+    input.scope === "global" ? "工作室通用总控" : "项目总控";
+  const fromLabel = `${input.fromProviderId}${input.fromModelId ? ` / ${input.fromModelId}` : ""}`;
+  const toLabel = `${input.toProviderId}${input.toModelId ? ` / ${input.toModelId}` : " / 默认模型"}`;
+
+  const sections: string[] = [
+    "## 总控模型 / CLI 交接高保真上下文（统一交接协议）",
+    `- 交接范围：${scopeLabel}`,
+    `- 上一执行器：\`${fromLabel}\` -> 当前接管：\`${toLabel}\` (${input.mode})`,
+    `- 交接原因：${input.reason}`,
+    "- 角色边界提醒：仅负责调度分配与信息中转，请在既定上下文基础上继续衔接后续轮次，严禁推翻前序决策或越界产出技术方案。",
+  ];
+
+  if (selectedTurnLines.length > 0) {
+    sections.push(
+      "",
+      `### 最近总控会话上下文（共 ${filtered.length} 条记录）`,
+      selectedTurnLines.join("\n\n---\n\n"),
+    );
+  }
+
+  if (input.outputLanguage) {
+    sections.push(
+      "",
+      buildOutputLanguageReminder(
+        normalizeOutputLanguage(input.outputLanguage),
+      ),
+    );
+  }
+
+  return {
+    markdown: sections.join("\n"),
+    messageCount: filtered.length,
   };
 }

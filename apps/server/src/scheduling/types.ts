@@ -1,5 +1,6 @@
 import type {
   ExecutionModelSource,
+  MandateFidelityMetadata,
   SchedulingTaskType,
   TaskReportPayload,
 } from "@gamestudio/protocol";
@@ -94,6 +95,9 @@ export interface SchedulingTicket {
   projectId: string;
   title: string;
   mandate: string;
+  producerVerbatim?: string | null;
+  coordinatorSummary?: string | null;
+  mandateFidelity?: MandateFidelityMetadata | null;
   roleLabel: string;
   taskType?: SchedulingTaskType;
   status: TicketStatus;
@@ -212,6 +216,7 @@ export interface RouteDecisionResult {
   ticketId?: string;
   refusedReason?: string;
   reason?: string;
+  fidelityWarnings?: string[];
 }
 
 export type GlobalRouteDecisionItem =

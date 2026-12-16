@@ -197,7 +197,11 @@ export async function registerDispatchRoutes(
     async (req) => {
       const body = validateInput(UpdateStudioSettingsSchema, req.body);
       ctx.dispatcherService.updateSettings(body);
-      return { settings: ctx.dispatcherService.getPublicSettings() };
+      return {
+        settings: ctx.dispatcherService.getPublicSettings(),
+        pendingCoordinatorSwitches:
+          ctx.dispatcherService.getPendingCoordinatorSwitches(),
+      };
     },
   );
 
@@ -560,7 +564,11 @@ export async function registerDispatchRoutes(
         projectId,
         body,
       );
-      return { thread };
+      return {
+        thread,
+        pendingCoordinatorSwitch:
+          ctx.dispatcherService.getPendingCoordinatorSwitch(projectId),
+      };
     },
   );
 

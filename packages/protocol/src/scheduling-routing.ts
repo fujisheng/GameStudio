@@ -139,6 +139,30 @@ export type SchedulingInteractionKind = z.infer<
   typeof SchedulingInteractionKindSchema
 >;
 
+/** 统一模型/CLI 切换模式（Worker 与总控共用） */
+export const ModelSwitchModeSchema = z.enum([
+  "same_cli_hot_switch",
+  "same_cli_restart",
+  "cross_cli_handoff",
+]);
+export type ModelSwitchMode = z.infer<typeof ModelSwitchModeSchema>;
+
+/** 运行中总控挂起等待本轮结束后生效的模型/CLI 切换意图 */
+export const PendingCoordinatorSwitchSchema = z.object({
+  scope: z.enum(["project", "global"]),
+  projectId: z.string().min(1).nullable(),
+  fromProviderId: z.string().min(1),
+  fromModelId: z.string().nullable(),
+  toProviderId: z.string().min(1),
+  toModelId: z.string().nullable(),
+  mode: ModelSwitchModeSchema,
+  reason: z.string().min(1),
+  requestedAt: z.number().int(),
+});
+export type PendingCoordinatorSwitch = z.infer<
+  typeof PendingCoordinatorSwitchSchema
+>;
+
 /** 跨 CLI / 同 CLI 模型切换与协作成交记录 */
 export const SchedulingInteractionSchema = z.object({
   id: z.string().min(1),

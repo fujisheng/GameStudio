@@ -4,6 +4,7 @@ import type Database from "better-sqlite3";
 import {
   TaskReportPayloadSchema,
   computeTaskReportCompleteness,
+  parseFidelityMandate,
   parseTaskReportPayloadLenient,
   type ListTaskReportsQuery,
   type TaskReportArchitecture,
@@ -624,6 +625,15 @@ function synthesizePayloadFromJob(input: {
     ]),
   ).slice(0, 60);
 
+  const parsedSpec = parseFidelityMandate(input.job.spec_md);
+  const specFallbackText = (
+    parsedSpec.producerVerbatim ||
+    parsedSpec.coordinatorSummary ||
+    input.job.spec_md
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 320);
   const executiveSummary =
     summaryText
       .replace(/^#+\s+.*$/gm, " ")
@@ -632,7 +642,7 @@ function synthesizePayloadFromJob(input: {
       .slice(0, 420) ||
     (input.job.status === "running" || input.job.status === "starting"
       ? "任务正在执行中，完成后将自动生成完整结构化报告。"
-      : input.job.spec_md.replace(/\s+/g, " ").trim().slice(0, 320));
+      : specFallbackText);
 
   return parseTaskReportPayloadLenient({
     executiveSummary,

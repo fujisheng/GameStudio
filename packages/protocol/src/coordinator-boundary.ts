@@ -76,7 +76,7 @@ export type CoordinatorBoundaryAuditResult = z.infer<
 export const COORDINATOR_ROLE_BOUNDARY_RULES = {
   allowed: [
     "接收制作人消息并判定调度动作（accept / attach / stop / ignore）",
-    "撰写工单 mandate：仅复述制作人诉求、已拍板的硬性选择、项目硬约束与验收要求，并明确授权方案由 Worker 自主设计",
+    "撰写工单 mandate：必须锚定制作人原话（逐字原文）并仅在此基础上整理调度理解、已拍板硬性选择、项目硬约束与验收要求，明确授权方案由 Worker 自主设计",
     "状态与信息中转：回报工单状态、转呈 Worker 已产出的进度/结果，或就缺失业务信息/模糊约束向制作人提问（coord_ask_user）",
   ],
   forbidden: [

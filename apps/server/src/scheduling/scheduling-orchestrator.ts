@@ -4,6 +4,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import {
   COORDINATOR_ROLE_BOUNDARY_RULES,
+  MANDATE_FIDELITY_PROMPT_RULES,
   ManualHandoffRequestSchema,
   SchedulingInteractionKindSchema,
   auditCoordinatorBoundary,
@@ -20,7 +21,10 @@ import {
   type GlobalRouteDecisionItem,
   type ManualHandoffRequest,
   type ModelFallbackPolicy,
+  type ModelSwitchMode,
   type OutputLanguage,
+  type PendingCoordinatorSwitch,
+  type ProducerUtterance,
   type ProjectEngineType,
   type QuotaPoolCooldown,
   type ResolveDispatchDecisionInput,
@@ -78,16 +82,20 @@ import {
   type ConnectivityProbe,
 } from "./failure-recovery.js";
 import {
+  COORDINATOR_INTERACTION_TICKET_ID,
+  buildCoordinatorHandoffContext,
   collectWorktreeGitSnapshot,
   attachTargetAssignmentToInteraction,
   buildHighFidelityHandoffContext,
   listTicketInteractions,
   recordSchedulingInteraction,
+  type CoordinatorHandoffMessage,
 } from "./handoff-context.js";
 import {
   DEFAULT_MAX_HANDOFF_HOPS,
   ModelFailoverResolver,
   QuotaCooldownRegistry,
+  resolveModelSwitchMode,
   type FailoverResolutionResult,
 } from "./model-failover.js";
 import {
@@ -179,6 +187,27 @@ interface StudioSettingsSnapshot {
   maxAutoHealRounds: number;
   mergeAutoL0: boolean;
   mergeStrategy: "no_ff" | "squash";
+}
+
+export interface ActiveCoordinatorRunState {
+  providerId: string;
+  modelId: string | null;
+  resolvedModelId: string | null;
+  startedAt: number;
+}
+
+interface CoordinatorHandoffBriefRecord {
+  fromProviderId: string;
+  fromModelId: string | null;
+  toProviderId: string;
+  toModelId: string | null;
+  mode: ModelSwitchMode;
+  reason: string;
+}
+
+export interface SettingsUpdateSummary {
+  coordinatorTargetChanged?: boolean;
+  outputLanguageChanged?: boolean;
 }
 
 function mapTicketStatusToJobStatus(
@@ -326,6 +355,22 @@ export class SchedulingOrchestrator {
 
   private readonly activeCoordTurns = new Set<string>();
   private readonly coordTurnActedProjects = new Set<string>();
+  private readonly activeCoordinatorRuns = new Map<
+    string,
+    ActiveCoordinatorRunState
+  >();
+  private readonly pendingCoordinatorSwitches = new Map<
+    string,
+    PendingCoordinatorSwitch
+  >();
+  private readonly pendingCoordinatorHandoffContext = new Map<
+    string,
+    CoordinatorHandoffBriefRecord
+  >();
+  private readonly lastCoordinatorRuntime = new Map<
+    string,
+    { providerId: string; modelId: string | null }
+  >();
   private readonly turnCreatedDecisionIds = new Map<string, Set<string>>();
   private isGlobalCoordTurnRunning = false;
   private globalCoordTurnActed = false;
@@ -479,7 +524,7 @@ export class SchedulingOrchestrator {
                 effectiveModelLabel: t.modelId || "默认模型",
                 modelTier: t.modelTier ?? "t2",
                 title: `派发工单：${t.title}`,
-                detailMd: t.mandate.slice(0, 320),
+                detailMd: (t.producerVerbatim || t.mandate).slice(0, 320),
                 status: "queued",
               });
             }
@@ -588,12 +633,12 @@ export class SchedulingOrchestrator {
           return Boolean(this.deps.projectService.getProjectById(projectId));
         },
         onGlobalCoordReadProducerContext: (triggerId) => {
-          const row = this.deps.db
-            .prepare(
-              `SELECT content_md FROM studio_dispatch_messages WHERE id = ? AND role = 'user' LIMIT 1`,
-            )
-            .get(triggerId) as { content_md?: string } | undefined;
-          return row?.content_md?.trim() ? [row.content_md.trim()] : [];
+          return this.readGlobalProducerUtterancesForTrigger(triggerId).map(
+            (u) => u.text,
+          );
+        },
+        onGlobalCoordReadProducerUtterances: (triggerId) => {
+          return this.readGlobalProducerUtterancesForTrigger(triggerId);
         },
         onGlobalCoordRoute: ({ decisions, results, replyText }) => {
           this.globalCoordTurnActed = true;
@@ -665,7 +710,7 @@ export class SchedulingOrchestrator {
                   effectiveModelLabel: t.modelId || "默认模型",
                   modelTier: t.modelTier ?? "t2",
                   title: `通用调度派单：${t.title}`,
-                  detailMd: t.mandate.slice(0, 320),
+                  detailMd: (t.producerVerbatim || t.mandate).slice(0, 320),
                   status: "queued",
                 });
                 this.syncTicketProjection(t.id);
@@ -2485,10 +2530,492 @@ export class SchedulingOrchestrator {
     this.slots.setMaxSlots(snap.maxConcurrentWorkers);
   }
 
-  onSettingsUpdated(): void {
+  getCoordinatorRuntimeStatus(coordKey: string): {
+    activeRun: ActiveCoordinatorRunState | null;
+    pendingSwitch: PendingCoordinatorSwitch | null;
+  } {
+    return {
+      activeRun: this.activeCoordinatorRuns.get(coordKey) ?? null,
+      pendingSwitch: this.pendingCoordinatorSwitches.get(coordKey) ?? null,
+    };
+  }
+
+  listPendingCoordinatorSwitches(): PendingCoordinatorSwitch[] {
+    return Array.from(this.pendingCoordinatorSwitches.values());
+  }
+
+  private resolveModeForCoordinator(
+    fromProviderId: string,
+    toProviderId: string,
+    toModelId: string | null,
+  ): ModelSwitchMode {
+    const desc = this.driver.getProviderDescriptor?.(toProviderId) ?? null;
+    const profile = resolveProviderFailoverProfile(desc, toProviderId);
+    return resolveModelSwitchMode({
+      fromProviderId,
+      toProviderId,
+      toModelId,
+      profile,
+    });
+  }
+
+  private resolveEffectiveCoordinatorTarget(coordKey: string): {
+    providerId: string;
+    modelId: string | null;
+  } {
+    const settings = this.readSettingsSnapshot();
+    if (coordKey === STUDIO_GLOBAL_COORD_KEY) {
+      const row = this.deps.db
+        .prepare(
+          "SELECT dispatcher_agent, dispatcher_model FROM studio_dispatch_threads WHERE id = 'global'",
+        )
+        .get() as
+        | { dispatcher_agent: string | null; dispatcher_model: string | null }
+        | undefined;
+      return {
+        providerId: row?.dispatcher_agent?.trim() || settings.dispatcherAgent,
+        modelId:
+          row?.dispatcher_model?.trim() || settings.dispatcherModel || null,
+      };
+    }
+    const row = this.deps.db
+      .prepare(
+        "SELECT dispatcher_agent, dispatcher_model FROM project_dispatch_threads WHERE project_id = ?",
+      )
+      .get(coordKey) as
+      | { dispatcher_agent: string | null; dispatcher_model: string | null }
+      | undefined;
+    return {
+      providerId: row?.dispatcher_agent?.trim() || settings.dispatcherAgent,
+      modelId: row?.dispatcher_model?.trim() || settings.dispatcherModel || null,
+    };
+  }
+
+  private loadRecentCoordinatorMessages(
+    scope: "project" | "global",
+    projectId: string | null,
+    limit = 30,
+  ): CoordinatorHandoffMessage[] {
+    if (scope === "global") {
+      const rows = this.deps.db
+        .prepare(
+          `SELECT id, role, kind, content_md, payload_json, decision_choice, created_at
+           FROM studio_dispatch_messages
+           ORDER BY created_at DESC, rowid DESC
+           LIMIT ?`,
+        )
+        .all(limit) as Array<{
+        id: string;
+        role: string;
+        kind: string;
+        content_md: string;
+        payload_json: string;
+        decision_choice: string | null;
+        created_at: number;
+      }>;
+      return rows.reverse().map((r) => {
+        let payload: Record<string, unknown> = {};
+        try {
+          payload = JSON.parse(r.payload_json || "{}") as Record<
+            string,
+            unknown
+          >;
+        } catch {}
+        return {
+          id: r.id,
+          role: r.role,
+          kind: r.kind,
+          contentMd: r.content_md,
+          payload,
+          decisionChoice: r.decision_choice,
+          createdAt: r.created_at,
+        };
+      });
+    }
+    if (!projectId) return [];
+    const rows = this.deps.db
+      .prepare(
+        `SELECT id, role, kind, content_md, payload_json, decision_choice, created_at
+         FROM dispatch_messages
+         WHERE project_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`,
+      )
+      .all(projectId, limit) as Array<{
+      id: string;
+      role: string;
+      kind: string;
+      content_md: string;
+      payload_json: string;
+      decision_choice: string | null;
+      created_at: number;
+    }>;
+    return rows.reverse().map((r) => {
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = JSON.parse(r.payload_json || "{}") as Record<
+          string,
+          unknown
+        >;
+      } catch {}
+      return {
+        id: r.id,
+        role: r.role,
+        kind: r.kind,
+        contentMd: r.content_md,
+        payload,
+        decisionChoice: r.decision_choice,
+        createdAt: r.created_at,
+      };
+    });
+  }
+
+  private recordCoordinatorHandoffAudit(input: {
+    coordKey: string;
+    fromProviderId: string;
+    fromModelId: string | null;
+    toProviderId: string;
+    toModelId: string | null;
+    mode: ModelSwitchMode;
+    reason: string;
+    capsuleMessageId?: string | null;
+  }): void {
+    if (input.coordKey === STUDIO_GLOBAL_COORD_KEY) {
+      return;
+    }
+    const projectId = input.coordKey;
+    const fromLabel = `${input.fromProviderId}${input.fromModelId ? ` / ${input.fromModelId}` : ""}`;
+    const toLabel = `${input.toProviderId}${input.toModelId ? ` / ${input.toModelId}` : " / 默认模型"}`;
+    const modeLabel =
+      input.mode === "same_cli_hot_switch"
+        ? "同会话热切换"
+        : input.mode === "cross_cli_handoff"
+          ? "跨 CLI 高保真交接"
+          : "会话重建交接";
+    try {
+      recordSchedulingInteraction(this.deps.db, {
+        projectId,
+        ticketId: COORDINATOR_INTERACTION_TICKET_ID,
+        kind: "handoff",
+        fromProviderId: input.fromProviderId,
+        fromModelId: input.fromModelId,
+        toProviderId: input.toProviderId,
+        toModelId: input.toModelId,
+        reason: input.reason,
+        summary: {
+          scope: "coordinator",
+          mode: input.mode,
+        },
+      });
+      recordExecutionEvent(this.deps.db, {
+        projectId,
+        capsuleMessageId: input.capsuleMessageId ?? null,
+        jobId: null,
+        kind: "coordinator_handoff",
+        fromNodeId: "coordinator",
+        toNodeId: "coordinator",
+        actorRole: "总控",
+        agentId: input.toProviderId,
+        modelId: input.toModelId,
+        effectiveModelLabel: input.toModelId || "默认模型",
+        title: `总控${modeLabel}`,
+        detailMd: `${fromLabel} -> ${toLabel}（${input.reason}）`,
+        status: "done",
+      });
+    } catch {
+      // 审计写入失败不得中断总控主链路
+    }
+  }
+
+  private broadcastCoordinatorKeyUpdate(coordKey: string): void {
+    if (this.closed) return;
+    if (coordKey === STUDIO_GLOBAL_COORD_KEY) {
+      this.syncGlobalThreadState();
+      this.deps.onBroadcastStudioDispatchUpdated?.([]);
+      return;
+    }
+    this.syncProjectThreadState(coordKey);
+    this.deps.onBroadcastDispatchUpdated?.(coordKey);
+  }
+
+  private requestCoordinatorModelSwitch(
+    coordKey: string,
+    input: {
+      toProviderId: string;
+      toModelId: string | null;
+      reason: string;
+      fallbackFrom?: { providerId: string; modelId: string | null };
+    },
+  ): PendingCoordinatorSwitch | null {
+    const toProviderId = input.toProviderId.trim();
+    const toModelId = input.toModelId?.trim() || null;
+    const activeRun = this.activeCoordinatorRuns.get(coordKey);
+
+    if (activeRun) {
+      const activeModelNorm = activeRun.modelId?.trim() || null;
+      if (
+        activeRun.providerId === toProviderId &&
+        activeModelNorm === toModelId
+      ) {
+        this.pendingCoordinatorSwitches.delete(coordKey);
+        this.driver.cancelPendingCoordinatorSwitch?.(coordKey);
+        this.broadcastCoordinatorKeyUpdate(coordKey);
+        return null;
+      }
+      const fromProviderId = activeRun.providerId;
+      const fromModelId = activeModelNorm ?? activeRun.resolvedModelId;
+      const mode = this.resolveModeForCoordinator(
+        fromProviderId,
+        toProviderId,
+        toModelId,
+      );
+      const pending: PendingCoordinatorSwitch = {
+        scope: coordKey === STUDIO_GLOBAL_COORD_KEY ? "global" : "project",
+        projectId: coordKey === STUDIO_GLOBAL_COORD_KEY ? null : coordKey,
+        fromProviderId,
+        fromModelId,
+        toProviderId,
+        toModelId,
+        mode,
+        reason: input.reason,
+        requestedAt: Date.now(),
+      };
+      this.pendingCoordinatorSwitches.set(coordKey, pending);
+      void this.driver
+        .requestCoordinatorSwitch?.(coordKey, {
+          providerId: toProviderId,
+          modelId: toModelId,
+          mode,
+          reason: input.reason,
+        })
+        ?.catch(() => undefined);
+      this.broadcastCoordinatorKeyUpdate(coordKey);
+      return pending;
+    }
+
+    const warmInfo = this.driver.getWarmCoordinatorInfo?.(coordKey) ?? null;
+    const prev =
+      warmInfo ?? this.lastCoordinatorRuntime.get(coordKey) ?? input.fallbackFrom ?? null;
+    if (!prev) {
+      this.pendingCoordinatorSwitches.delete(coordKey);
+      this.driver.cancelPendingCoordinatorSwitch?.(coordKey);
+      return null;
+    }
+    const prevModelNorm = prev.modelId?.trim() || null;
+    if (prev.providerId === toProviderId && prevModelNorm === toModelId) {
+      return null;
+    }
+
+    const mode = this.resolveModeForCoordinator(
+      prev.providerId,
+      toProviderId,
+      toModelId,
+    );
+
+    if (warmInfo && this.driver.requestCoordinatorSwitch) {
+      void this.driver
+        .requestCoordinatorSwitch(coordKey, {
+          providerId: toProviderId,
+          modelId: toModelId,
+          mode,
+          reason: input.reason,
+        })
+        .then((res) => {
+          if (!res.sessionPreserved && res.mode !== "same_cli_hot_switch") {
+            this.pendingCoordinatorHandoffContext.set(coordKey, {
+              fromProviderId: prev.providerId,
+              fromModelId: prevModelNorm,
+              toProviderId,
+              toModelId,
+              mode: res.mode ?? mode,
+              reason: input.reason,
+            });
+            if (coordKey === STUDIO_GLOBAL_COORD_KEY) {
+              this.globalWarmInjectedProjectIds.clear();
+            }
+          }
+        })
+        .catch(() => undefined);
+    } else if (mode !== "same_cli_hot_switch") {
+      if (coordKey === STUDIO_GLOBAL_COORD_KEY) {
+        this.globalWarmInjectedProjectIds.clear();
+      }
+      void this.driver.invalidateCoordinator?.(coordKey).catch(() => undefined);
+    }
+
+    if (mode !== "same_cli_hot_switch") {
+      this.pendingCoordinatorHandoffContext.set(coordKey, {
+        fromProviderId: prev.providerId,
+        fromModelId: prevModelNorm,
+        toProviderId,
+        toModelId,
+        mode,
+        reason: input.reason,
+      });
+      if (coordKey === STUDIO_GLOBAL_COORD_KEY) {
+        this.globalWarmInjectedProjectIds.clear();
+      }
+    }
+
+    this.lastCoordinatorRuntime.set(coordKey, {
+      providerId: toProviderId,
+      modelId: toModelId,
+    });
+    this.recordCoordinatorHandoffAudit({
+      coordKey,
+      fromProviderId: prev.providerId,
+      fromModelId: prevModelNorm,
+      toProviderId,
+      toModelId,
+      mode,
+      reason: input.reason,
+    });
+    return null;
+  }
+
+  private async finalizePendingCoordinatorSwitch(
+    coordKey: string,
+    pending: PendingCoordinatorSwitch,
+    capsuleMessageId?: string | null,
+  ): Promise<void> {
+    let effectiveMode = pending.mode;
+    let sessionPreserved =
+      effectiveMode === "same_cli_hot_switch" &&
+      (this.driver.hasWarmCoordinator?.(
+        coordKey,
+        pending.toProviderId,
+        pending.toModelId,
+      ) ??
+        false);
+
+    if (effectiveMode === "same_cli_hot_switch" && !sessionPreserved) {
+      if (this.driver.requestCoordinatorSwitch) {
+        const res = await this.driver
+          .requestCoordinatorSwitch(coordKey, {
+            providerId: pending.toProviderId,
+            modelId: pending.toModelId,
+            mode: pending.mode,
+            reason: pending.reason,
+          })
+          .catch(() => ({
+            status: "applied" as const,
+            mode: "same_cli_restart" as const,
+            sessionPreserved: false,
+          }));
+        effectiveMode = res.mode ?? effectiveMode;
+        sessionPreserved = Boolean(
+          res.sessionPreserved &&
+            (this.driver.hasWarmCoordinator?.(
+              coordKey,
+              pending.toProviderId,
+              pending.toModelId,
+            ) ??
+              true),
+        );
+      } else {
+        await this.driver.invalidateCoordinator?.(coordKey).catch(() => undefined);
+        effectiveMode = "same_cli_restart";
+        sessionPreserved = false;
+      }
+    } else if (effectiveMode !== "same_cli_hot_switch") {
+      const stillWarmOld =
+        this.driver.hasWarmCoordinator?.(
+          coordKey,
+          pending.fromProviderId,
+          pending.fromModelId,
+        ) ?? false;
+      if (stillWarmOld) {
+        await this.driver.invalidateCoordinator?.(coordKey).catch(() => undefined);
+      }
+    }
+
+    if (!sessionPreserved) {
+      this.pendingCoordinatorHandoffContext.set(coordKey, {
+        fromProviderId: pending.fromProviderId,
+        fromModelId: pending.fromModelId,
+        toProviderId: pending.toProviderId,
+        toModelId: pending.toModelId,
+        mode: effectiveMode,
+        reason: pending.reason,
+      });
+      if (coordKey === STUDIO_GLOBAL_COORD_KEY) {
+        this.globalWarmInjectedProjectIds.clear();
+      }
+    }
+
+    this.lastCoordinatorRuntime.set(coordKey, {
+      providerId: pending.toProviderId,
+      modelId: pending.toModelId,
+    });
+    this.recordCoordinatorHandoffAudit({
+      coordKey,
+      fromProviderId: pending.fromProviderId,
+      fromModelId: pending.fromModelId,
+      toProviderId: pending.toProviderId,
+      toModelId: pending.toModelId,
+      mode: effectiveMode,
+      reason: pending.reason,
+      capsuleMessageId,
+    });
+  }
+
+  onSettingsUpdated(change?: SettingsUpdateSummary): PendingCoordinatorSwitch[] {
     this.refreshSlotLimit();
-    this.globalWarmInjectedProjectIds.clear();
-    void this.driver.invalidateAllCoordinators?.().catch(() => undefined);
+    if (!change) {
+      this.globalWarmInjectedProjectIds.clear();
+      void this.driver.invalidateAllCoordinators?.().catch(() => undefined);
+      return this.listPendingCoordinatorSwitches();
+    }
+
+    const candidateKeys = new Set<string>([
+      STUDIO_GLOBAL_COORD_KEY,
+      ...this.activeCoordinatorRuns.keys(),
+      ...this.lastCoordinatorRuntime.keys(),
+      ...(this.driver.listWarmCoordinatorKeys?.() ?? []),
+    ]);
+
+    if (change.coordinatorTargetChanged) {
+      for (const key of candidateKeys) {
+        const target = this.resolveEffectiveCoordinatorTarget(key);
+        this.requestCoordinatorModelSwitch(key, {
+          toProviderId: target.providerId,
+          toModelId: target.modelId,
+          reason: "studio_settings_updated",
+        });
+      }
+    } else if (change.outputLanguageChanged) {
+      this.globalWarmInjectedProjectIds.clear();
+      void this.driver.invalidateAllCoordinators?.().catch(() => undefined);
+    }
+    return this.listPendingCoordinatorSwitches();
+  }
+
+  onProjectThreadSettingsUpdated(
+    projectId: string,
+    change: {
+      previousCoordinator: { providerId: string; modelId: string | null };
+      nextCoordinator: { providerId: string; modelId: string | null };
+    },
+  ): PendingCoordinatorSwitch | null {
+    const prevModel = change.previousCoordinator.modelId?.trim() || null;
+    const nextModel = change.nextCoordinator.modelId?.trim() || null;
+    if (
+      change.previousCoordinator.providerId.trim() ===
+        change.nextCoordinator.providerId.trim() &&
+      prevModel === nextModel &&
+      !this.pendingCoordinatorSwitches.has(projectId)
+    ) {
+      return null;
+    }
+    return this.requestCoordinatorModelSwitch(projectId, {
+      toProviderId: change.nextCoordinator.providerId,
+      toModelId: nextModel,
+      reason: "thread_settings_updated",
+      fallbackFrom: {
+        providerId: change.previousCoordinator.providerId,
+        modelId: prevModel,
+      },
+    });
   }
 
   async listProviders(forceRefresh = false): Promise<{
@@ -3695,6 +4222,154 @@ export class SchedulingOrchestrator {
     this.deps.onBroadcastStudioDispatchUpdated?.([]);
   }
 
+  private readGlobalProducerUtterancesForTrigger(
+    triggerId: string,
+  ): ProducerUtterance[] {
+    try {
+      const row = this.deps.db
+        .prepare(
+          `SELECT id, role, kind, content_md, payload_json, decision_choice, created_at
+           FROM studio_dispatch_messages
+           WHERE id = ?
+           LIMIT 1`,
+        )
+        .get(triggerId) as
+        | {
+            id: string;
+            role: string;
+            kind: string;
+            content_md?: string;
+            payload_json?: string;
+            decision_choice?: string | null;
+            created_at: number;
+          }
+        | undefined;
+      if (!row) return [];
+
+      if (row.role === "user") {
+        const text = row.content_md?.trim() ?? "";
+        return text
+          ? [
+              {
+                triggerId: row.id,
+                source: "user_message",
+                text,
+                createdAt: row.created_at,
+              },
+            ]
+          : [];
+      }
+
+      if (row.kind === "decision_card") {
+        const extractDecisionReply = (r: {
+          payload_json?: string;
+          decision_choice?: string | null;
+          content_md?: string;
+        }): { replyText: string; questionContext?: string; ticketId?: string } => {
+          let payload: Record<string, unknown> = {};
+          try {
+            if (r.payload_json) {
+              payload = JSON.parse(r.payload_json) as Record<string, unknown>;
+            }
+          } catch {}
+          const ticketId =
+            typeof payload.ticketId === "string" && payload.ticketId.trim()
+              ? payload.ticketId.trim()
+              : undefined;
+          const resObj =
+            payload.resolution && typeof payload.resolution === "object"
+              ? (payload.resolution as Record<string, unknown>)
+              : null;
+          const choice =
+            typeof resObj?.choice === "string" ? resObj.choice.trim() : "";
+          const freeText =
+            typeof resObj?.freeText === "string" ? resObj.freeText.trim() : "";
+          const combined =
+            choice && freeText
+              ? `${choice}（${freeText}）`
+              : choice || freeText;
+          const replyText = r.decision_choice?.trim() || combined || "";
+          const questionContext =
+            (typeof payload.question === "string" && payload.question.trim()) ||
+            r.content_md?.trim() ||
+            undefined;
+          return {
+            replyText,
+            ...(questionContext ? { questionContext } : {}),
+            ...(ticketId ? { ticketId } : {}),
+          };
+        };
+
+        const current = extractDecisionReply(row);
+        if (!current.replyText) return [];
+
+        const utterances: ProducerUtterance[] = [];
+        const latestUser = this.deps.db
+          .prepare(
+            `SELECT id, content_md, created_at FROM studio_dispatch_messages
+             WHERE role = 'user' AND created_at <= ?
+             ORDER BY created_at DESC LIMIT 1`,
+          )
+          .get(row.created_at) as
+          | { id: string; content_md?: string; created_at: number }
+          | undefined;
+        if (latestUser?.content_md?.trim()) {
+          utterances.push({
+            triggerId: latestUser.id,
+            source: "user_message",
+            text: latestUser.content_md.trim(),
+            createdAt: latestUser.created_at,
+          });
+        }
+
+        const minCreatedAt = latestUser?.created_at ?? 0;
+        const intermediateCards = this.deps.db
+          .prepare(
+            `SELECT id, content_md, payload_json, decision_choice, created_at
+             FROM studio_dispatch_messages
+             WHERE kind = 'decision_card' AND status = 'resolved'
+               AND created_at > ? AND created_at < ?
+             ORDER BY created_at ASC LIMIT 4`,
+          )
+          .all(minCreatedAt, row.created_at) as Array<{
+          id: string;
+          content_md?: string;
+          payload_json?: string;
+          decision_choice?: string | null;
+          created_at: number;
+        }>;
+        for (const card of intermediateCards) {
+          const parsed = extractDecisionReply(card);
+          if (parsed.ticketId || !parsed.replyText) continue;
+          utterances.push({
+            triggerId: card.id,
+            source: "decision_reply",
+            text: parsed.replyText,
+            ...(parsed.questionContext
+              ? { questionContext: parsed.questionContext }
+              : {}),
+            createdAt: card.created_at,
+          });
+        }
+
+        utterances.push({
+          triggerId: row.id,
+          source: "decision_reply",
+          text: current.replyText,
+          ...(current.questionContext
+            ? { questionContext: current.questionContext }
+            : {}),
+          createdAt: row.created_at,
+        });
+        return utterances;
+      }
+
+      return [];
+    } catch {
+      return [];
+    }
+  }
+
   private async handleRouteGlobalTurnEffect(payload: {
     triggerId: string;
     text: string;
@@ -3880,7 +4555,7 @@ export class SchedulingOrchestrator {
             "当前跨项目活动工单摘要：",
             activeTicketSummary,
             "",
-            `OpenCode \`execute\` 请直接调用 \`tools.${mcpNs}.<tool>\`（无需 \`tools.search\`）：常用 \`global_coord_route\`（可带 \`replyText\` 一步回复）、\`global_coord_create_project\`、\`global_coord_update_project_status\`、\`global_coord_get_studio_health\`、\`global_coord_list_capabilities\`、\`global_coord_get_ticket_report\`、\`global_coord_retry_ticket\`、\`global_coord_request_status\`、\`global_coord_ask_user\`、\`global_coord_reply\`；调用回复/确认工具后请立即结束回合。严禁盲猜项目或在正文产出技术方案/竞品分析/复刻方案（即使工具异常也严禁直接输出方案长文）。`,
+            `OpenCode \`execute\` 请直接调用 \`tools.${mcpNs}.<tool>\`（无需 \`tools.search\`）：常用 \`global_coord_route\`（可带 \`replyText\` 一步回复）、\`global_coord_create_project\`、\`global_coord_update_project_status\`、\`global_coord_get_studio_health\`、\`global_coord_list_capabilities\`、\`global_coord_get_ticket_report\`、\`global_coord_retry_ticket\`、\`global_coord_request_status\`、\`global_coord_ask_user\`、\`global_coord_reply\`；调用回复/确认工具后请立即结束回合。严禁盲猜项目或在正文产出技术方案/竞品分析/复刻方案（即使工具异常也严禁直接输出方案长文）。系统会自动锚定制作人原话逐字原文并拦截 \`verbatim_tampered\` / \`contradictory_negation\` 偏差。`,
             "",
             buildOutputLanguageReminder(liveOutputLanguage),
           ]
@@ -3888,6 +4563,24 @@ export class SchedulingOrchestrator {
             .join("\n"),
         };
       }
+
+      const handoffBrief = this.pendingCoordinatorHandoffContext.get(
+        STUDIO_GLOBAL_COORD_KEY,
+      );
+      const handoffBlock = handoffBrief
+        ? buildCoordinatorHandoffContext({
+            scope: "global",
+            messages: this.loadRecentCoordinatorMessages("global", null, 30),
+            fromProviderId: handoffBrief.fromProviderId,
+            fromModelId: handoffBrief.fromModelId,
+            toProviderId: effectiveDispatcherAgent,
+            toModelId: effectiveDispatcherModel || null,
+            mode: handoffBrief.mode,
+            reason: handoffBrief.reason,
+            excludeMessageId: payload.triggerId,
+            outputLanguage: liveOutputLanguage,
+          }).markdown
+        : "";
 
       return {
         injectedProjectIds,
@@ -3902,6 +4595,7 @@ export class SchedulingOrchestrator {
           "制作人指令：",
           messageBodyForPrompt,
           attachmentContextBlock,
+          handoffBlock,
           preloadedDetails,
           "",
           "权限内项目清单：",
@@ -3914,6 +4608,9 @@ export class SchedulingOrchestrator {
           ...COORDINATOR_ROLE_BOUNDARY_RULES.allowed.map((l) => `- [允许] ${l}`),
           ...COORDINATOR_ROLE_BOUNDARY_RULES.forbidden.map((l) => `- [严禁] ${l}`),
           `- [例外澄清] ${COORDINATOR_ROLE_BOUNDARY_RULES.exceptionClarification}`,
+          "",
+          "工单目标保真规范（系统自动锚定逐字原文，并执行 `verbatim_tampered` / `contradictory_negation` 结构性拦截）：",
+          ...MANDATE_FIDELITY_PROMPT_RULES.map((l) => `- [保真] ${l}`),
           "",
           `OpenCode Code-Mode (\`execute\`) 直调速查（请直接调用 \`tools.${mcpNs}.<tool>\`，禁止先执行 \`tools.search\` 摸索工具名）：`,
           `[只读态势与查询]`,
@@ -3958,6 +4655,12 @@ export class SchedulingOrchestrator {
     const mcpHttpUrl = this.mcpGateway.getHttpMcpUrl(globalCoordToken);
 
     this.isGlobalCoordTurnRunning = true;
+    this.activeCoordinatorRuns.set(STUDIO_GLOBAL_COORD_KEY, {
+      providerId: effectiveDispatcherAgent,
+      modelId: effectiveDispatcherModel || null,
+      resolvedModelId: null,
+      startedAt: Date.now(),
+    });
     this.globalCoordTurnActed = false;
     this.globalCoordLiveDigest = "通用总控已接管，正在准备跨项目调度上下文…";
     this.globalTurnCreatedDecisionIds = new Set();
@@ -4034,6 +4737,12 @@ export class SchedulingOrchestrator {
             mcpHttpUrl,
             onModelResolved: (m) => {
               runtimeResolvedModel = m;
+              const runState = this.activeCoordinatorRuns.get(
+                STUDIO_GLOBAL_COORD_KEY,
+              );
+              if (runState) {
+                runState.resolvedModelId = m;
+              }
             },
             onUpdate: (ev) => {
               if (isCoordinatorToolErrorUpdate(ev)) {
@@ -4053,6 +4762,7 @@ export class SchedulingOrchestrator {
           for (const pid of injectedProjectIds) {
             this.globalWarmInjectedProjectIds.add(pid);
           }
+          this.pendingCoordinatorHandoffContext.delete(STUDIO_GLOBAL_COORD_KEY);
           this.recoveryTracker.clear(coordRecoveryKey);
 
           if (!this.globalCoordTurnActed && sawToolError && !retriedAfterToolError) {
@@ -4178,8 +4888,27 @@ export class SchedulingOrchestrator {
               handoffCount: coordHop,
             });
             if (fo.switched) {
+              const foMode = this.resolveModeForCoordinator(
+                effectiveDispatcherAgent,
+                fo.providerId,
+                fo.modelId,
+              );
+              this.pendingCoordinatorHandoffContext.set(STUDIO_GLOBAL_COORD_KEY, {
+                fromProviderId: effectiveDispatcherAgent,
+                fromModelId: failedModelId,
+                toProviderId: fo.providerId,
+                toModelId: fo.modelId,
+                mode: foMode,
+                reason: "quota_failover",
+              });
               effectiveDispatcherAgent = fo.providerId;
               effectiveDispatcherModel = fo.modelId;
+              this.activeCoordinatorRuns.set(STUDIO_GLOBAL_COORD_KEY, {
+                providerId: fo.providerId,
+                modelId: fo.modelId,
+                resolvedModelId: null,
+                startedAt: Date.now(),
+              });
               continue;
             }
           }
@@ -4204,6 +4933,26 @@ export class SchedulingOrchestrator {
       }
     } finally {
       this.mcpGateway.revokeToken(globalCoordToken);
+      const finishedRun = this.activeCoordinatorRuns.get(
+        STUDIO_GLOBAL_COORD_KEY,
+      );
+      this.activeCoordinatorRuns.delete(STUDIO_GLOBAL_COORD_KEY);
+      if (finishedRun) {
+        this.lastCoordinatorRuntime.set(STUDIO_GLOBAL_COORD_KEY, {
+          providerId: finishedRun.providerId,
+          modelId: finishedRun.modelId,
+        });
+      }
+      const pendingSwitch = this.pendingCoordinatorSwitches.get(
+        STUDIO_GLOBAL_COORD_KEY,
+      );
+      if (pendingSwitch) {
+        this.pendingCoordinatorSwitches.delete(STUDIO_GLOBAL_COORD_KEY);
+        await this.finalizePendingCoordinatorSwitch(
+          STUDIO_GLOBAL_COORD_KEY,
+          pendingSwitch,
+        ).catch(() => undefined);
+      }
       this.globalCoordTurnActed = false;
       this.globalCoordLiveDigest = null;
       this.globalTurnCreatedDecisionIds = new Set();
@@ -4252,8 +5001,11 @@ export class SchedulingOrchestrator {
     const completedTickets = ticketsBefore.filter((t) => isCompletedStatus(t.status));
 
     const activeSummaryLines = activeTickets.map((t) => {
+      const previewSource = t.producerVerbatim || t.mandate;
       const mandatePreview =
-        t.mandate.length > 200 ? `${t.mandate.slice(0, 200)}…` : t.mandate;
+        previewSource.length > 200
+          ? `${previewSource.slice(0, 200)}…`
+          : previewSource;
       return `- ${t.id} | status=${t.status} | role=${t.roleLabel} | title=${t.title} | mandate=${mandatePreview}`;
     });
     const recentCompletedLines = completedTickets
@@ -4316,7 +5068,7 @@ export class SchedulingOrchestrator {
           "当前项目工单摘要：",
           activeTicketSummary,
           "",
-          "请直接调用 `coord_route`（可附带 `replyText` 一步回复） / `coord_ask_user` / `coord_reply`（在 OpenCode `execute` 中直接调用 `tools[\"gs-coordinator\"].<tool>`，无需先 `tools.search`；调用回复类工具后请立即结束回合）；遵守既有角色边界红线（严禁产出技术方案，方案交由 Worker 自主设计）。",
+          "请直接调用 `coord_route`（可附带 `replyText` 一步回复） / `coord_ask_user` / `coord_reply`（在 OpenCode `execute` 中直接调用 `tools[\"gs-coordinator\"].<tool>`，无需先 `tools.search`；调用回复类工具后请立即结束回合）；遵守既有角色边界红线（严禁产出技术方案，方案交由 Worker 自主设计）与工单目标保真规范（系统自动锚定制作人原话逐字原文，严禁 `verbatim_tampered` 或 `contradictory_negation`）。",
           "",
           buildOutputLanguageReminder(liveOutputLanguage),
         ]
@@ -4330,6 +5082,27 @@ export class SchedulingOrchestrator {
         "STATE_DIGEST.md",
         1200,
       );
+      const handoffBrief = this.pendingCoordinatorHandoffContext.get(
+        payload.projectId,
+      );
+      const handoffBlock = handoffBrief
+        ? buildCoordinatorHandoffContext({
+            scope: "project",
+            messages: this.loadRecentCoordinatorMessages(
+              "project",
+              payload.projectId,
+              30,
+            ),
+            fromProviderId: handoffBrief.fromProviderId,
+            fromModelId: handoffBrief.fromModelId,
+            toProviderId: effectiveDispatcherAgent,
+            toModelId: effectiveDispatcherModel || null,
+            mode: handoffBrief.mode,
+            reason: handoffBrief.reason,
+            excludeMessageId: payload.triggerId,
+            outputLanguage: liveOutputLanguage,
+          }).markdown
+        : "";
       return [
         `你是项目「${project.name}」（engine=${project.engineType}）的 Superintend 任务总控调度器。`,
         `你的唯一职责是「调度分配与信息中转」：不产出任何技术方案、架构设计或实现决策；所有方案与技术决策完全归属下游 Worker 工单内部解决。`,
@@ -4342,6 +5115,7 @@ export class SchedulingOrchestrator {
         messageBodyForPrompt,
         attachmentContextBlock,
         handbackNotice,
+        handoffBlock,
         "",
         "当前项目工单摘要：",
         activeTicketSummary,
@@ -4360,6 +5134,9 @@ export class SchedulingOrchestrator {
           (line) => `- [严禁] ${line}`,
         ),
         `- [例外澄清] ${COORDINATOR_ROLE_BOUNDARY_RULES.exceptionClarification}`,
+        "",
+        "工单目标保真规范（系统自动锚定制作人逐字原文，并执行 `verbatim_tampered` / `contradictory_negation` 结构性拦截）：",
+        ...MANDATE_FIDELITY_PROMPT_RULES.map((line) => `- [保真] ${line}`),
         "",
         "OpenCode Code-Mode (`execute`) 直调速查（请直接调用，禁止先 `tools.search`）：",
         '- 派单/并入/终止并一步回复：`await tools["gs-coordinator"].coord_route({ decisions: [{ kind: "accept"|"attach"|"stop"|"ignore", triggerId, title?, mandate?, roleLabel?, taskType?, ticketId?, note?, reason? }], replyText? })`',
@@ -4385,6 +5162,12 @@ export class SchedulingOrchestrator {
     const mcpHttpUrl = this.mcpGateway.getHttpMcpUrl(coordToken);
 
     this.activeCoordTurns.add(payload.projectId);
+    this.activeCoordinatorRuns.set(payload.projectId, {
+      providerId: effectiveDispatcherAgent,
+      modelId: effectiveDispatcherModel || null,
+      resolvedModelId: null,
+      startedAt: Date.now(),
+    });
     this.coordTurnActedProjects.delete(payload.projectId);
     this.projectCoordLiveDigest.set(payload.projectId, "总控已接管，正在分析需求与规划任务");
     this.turnCreatedDecisionIds.set(payload.projectId, new Set());
@@ -4497,6 +5280,12 @@ export class SchedulingOrchestrator {
             mcpHttpUrl,
             onModelResolved: (m) => {
               runtimeResolvedCoordModel = m;
+              const runState = this.activeCoordinatorRuns.get(
+                payload.projectId,
+              );
+              if (runState) {
+                runState.resolvedModelId = m;
+              }
             },
             onUpdate: (ev) => {
               if (isCoordinatorToolErrorUpdate(ev)) {
@@ -4516,6 +5305,7 @@ export class SchedulingOrchestrator {
               }
             },
           });
+          this.pendingCoordinatorHandoffContext.delete(payload.projectId);
           this.recoveryTracker.clear(coordRecoveryKey);
 
           if (
@@ -4694,9 +5484,22 @@ export class SchedulingOrchestrator {
               .run(decision.userMessage.slice(0, 240), planStartEventId);
 
             if (fo.switched) {
+              const foMode = this.resolveModeForCoordinator(
+                effectiveDispatcherAgent,
+                fo.providerId,
+                fo.modelId,
+              );
+              this.pendingCoordinatorHandoffContext.set(payload.projectId, {
+                fromProviderId: effectiveDispatcherAgent,
+                fromModelId: failedModelId,
+                toProviderId: fo.providerId,
+                toModelId: fo.modelId,
+                mode: foMode,
+                reason: "quota_failover",
+              });
               recordExecutionEvent(this.deps.db, {
                 projectId: payload.projectId,
-                kind: "worker_retry",
+                kind: "coordinator_handoff",
                 fromNodeId: "coordinator",
                 toNodeId: "coordinator",
                 actorRole: "总控",
@@ -4706,10 +5509,16 @@ export class SchedulingOrchestrator {
                 modelTier: fo.modelTier,
                 title: "总控额度上限自动切换",
                 detailMd: `${effectiveDispatcherAgent}${failedModelId ? ` / ${failedModelId}` : ""} -> ${fo.providerId} / ${fo.modelId}`,
-                status: "running",
+                status: "done",
               });
               effectiveDispatcherAgent = fo.providerId;
               effectiveDispatcherModel = fo.modelId;
+              this.activeCoordinatorRuns.set(payload.projectId, {
+                providerId: fo.providerId,
+                modelId: fo.modelId,
+                resolvedModelId: null,
+                startedAt: Date.now(),
+              });
               continue;
             }
 
@@ -4757,6 +5566,27 @@ export class SchedulingOrchestrator {
       }
     } finally {
       this.mcpGateway.revokeToken(coordToken);
+      const finishedRun = this.activeCoordinatorRuns.get(payload.projectId);
+      this.activeCoordinatorRuns.delete(payload.projectId);
+      if (finishedRun) {
+        this.lastCoordinatorRuntime.set(payload.projectId, {
+          providerId: finishedRun.providerId,
+          modelId: finishedRun.modelId,
+        });
+      }
+      const capsuleForAudit =
+        this.activeCapsuleByProject.get(payload.projectId) ?? null;
+      const pendingSwitch = this.pendingCoordinatorSwitches.get(
+        payload.projectId,
+      );
+      if (pendingSwitch) {
+        this.pendingCoordinatorSwitches.delete(payload.projectId);
+        await this.finalizePendingCoordinatorSwitch(
+          payload.projectId,
+          pendingSwitch,
+          capsuleForAudit,
+        ).catch(() => undefined);
+      }
       this.coordTurnActedProjects.delete(payload.projectId);
       this.projectCoordLiveDigest.delete(payload.projectId);
       this.turnCreatedDecisionIds.delete(payload.projectId);
@@ -5147,7 +5977,12 @@ export class SchedulingOrchestrator {
             : []),
           "",
           "## 待处理输入",
-          ...pendingInputs.map((inp) => `- [triggerId=${inp.triggerId}] (${inp.kind}) ${inp.text}`),
+          ...pendingInputs.map((inp) =>
+            inp.kind === "origin" &&
+            inp.text.trim() === refreshedTicket.mandate.trim()
+              ? `- [triggerId=${inp.triggerId}] (origin) 见上方「授权范围（Mandate）」中的制作人原话与总控调度理解`
+              : `- [triggerId=${inp.triggerId}] (${inp.kind}) ${inp.text}`,
+          ),
           ...workerAttachmentLines,
           "",
           "## Wiki 准入边界与结构化任务报告规范",

@@ -8,6 +8,7 @@ import {
   stripModelVariantSuffix,
   type ModelCapabilityTier,
   type ModelFallbackPolicy,
+  type ModelSwitchMode,
   type QuotaPoolCooldown,
   type QuotaPoolCooldownSource,
   type SchedulingTaskType,
@@ -203,10 +204,29 @@ export type FailoverCandidateSource =
   | "task_fallback"
   | "global_fallback";
 
-export type FailoverSwitchMode =
-  | "same_cli_hot_switch"
-  | "same_cli_restart"
-  | "cross_cli_handoff";
+export type FailoverSwitchMode = ModelSwitchMode;
+
+/**
+ * Unified model/CLI switch mode resolver shared across Worker failover/handoff
+ * and Superintend Coordinator mid-turn/idle switching.
+ */
+export function resolveModelSwitchMode(input: {
+  fromProviderId: string;
+  toProviderId: string;
+  toModelId?: string | null;
+  profile: ProviderFailoverProfile;
+}): ModelSwitchMode {
+  if (input.fromProviderId.trim() !== input.toProviderId.trim()) {
+    return "cross_cli_handoff";
+  }
+  if (
+    input.profile.supportsInSessionModelSwitch &&
+    Boolean(input.toModelId?.trim())
+  ) {
+    return "same_cli_hot_switch";
+  }
+  return "same_cli_restart";
+}
 
 export interface SkippedFailoverCandidate {
   providerId: string;
@@ -491,13 +511,12 @@ export class ModelFailoverResolver {
       modelTier: "t1" | "t2" | "t3";
       source: FailoverCandidateSource;
     }): FailoverResolutionResult => {
-      const sameCli = picked.providerId === input.currentProviderId;
-      const supportsHot = getProfile(picked.providerId).supportsInSessionModelSwitch;
-      const mode: FailoverSwitchMode = sameCli
-        ? supportsHot
-          ? "same_cli_hot_switch"
-          : "same_cli_restart"
-        : "cross_cli_handoff";
+      const mode = resolveModelSwitchMode({
+        fromProviderId: input.currentProviderId,
+        toProviderId: picked.providerId,
+        toModelId: picked.modelId,
+        profile: getProfile(picked.providerId),
+      });
       return {
         switched: true,
         mode,

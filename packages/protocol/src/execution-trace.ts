@@ -42,6 +42,7 @@ export const ExecutionTraceStepKindSchema = z.enum([
   "user_request",
   "coordinator_plan_start",
   "coordinator_plan_done",
+  "coordinator_handoff",
   "worker_queued",
   "worker_started",
   "worker_question",

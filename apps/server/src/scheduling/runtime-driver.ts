@@ -1,3 +1,5 @@
+import type { ModelSwitchMode } from "@gamestudio/protocol";
+
 export type SessionRole =
   | "coordinator"
   | "global_coordinator"
@@ -177,6 +179,29 @@ export interface RuntimeStatus {
   error?: string | null;
 }
 
+export interface CoordinatorSwitchRequest {
+  providerId: string;
+  modelId?: string | null;
+  mode?: ModelSwitchMode;
+  reason?: string;
+}
+
+export interface CoordinatorSwitchResult {
+  status: "applied" | "deferred" | "noop";
+  mode: ModelSwitchMode | null;
+  activeProviderId?: string;
+  activeModelId?: string | null;
+  sessionPreserved?: boolean;
+}
+
+export interface WarmCoordinatorInfo {
+  providerId: string;
+  modelId: string | null;
+  resolvedModelId: string | null;
+  sessionId: string;
+  activeTurns: number;
+}
+
 /**
  * Pluggable agent runtime contract isolating SchedulingOrchestrator / Engine
  * from any specific CLI host (self-hosted ACP vs legacy Orca).
@@ -188,6 +213,13 @@ export interface AgentRuntimeDriver {
     providerId: string,
     modelId?: string | null,
   ): boolean;
+  getWarmCoordinatorInfo?(projectId: string): WarmCoordinatorInfo | null;
+  listWarmCoordinatorKeys?(): string[];
+  requestCoordinatorSwitch?(
+    projectId: string,
+    spec: CoordinatorSwitchRequest,
+  ): Promise<CoordinatorSwitchResult>;
+  cancelPendingCoordinatorSwitch?(projectId: string): void;
   startCoordinatorTurn(spec: {
     projectId: string;
     role?: "coordinator" | "global_coordinator";
@@ -221,8 +253,11 @@ export interface AgentRuntimeDriver {
     failoverProfile?: import("./acp-provider-registry.js").ProviderFailoverProfile;
   } | null;
   switchSessionModel?(sessionId: string, modelId: string): Promise<boolean>;
-  invalidateCoordinator?(projectId: string): Promise<void>;
-  invalidateAllCoordinators?(): Promise<void>;
+  invalidateCoordinator?(
+    projectId: string,
+    options?: { force?: boolean },
+  ): Promise<void>;
+  invalidateAllCoordinators?(options?: { force?: boolean }): Promise<void>;
   getCachedProviders?(): DiscoveredProviderInfo[] | null;
   prewarmCoordinator?(spec: {
     projectId: string;

@@ -9,6 +9,7 @@ export * from "./task-reports.js";
 export * from "./dispatch-decision.js";
 export * from "./relay.js";
 export * from "./coordinator-boundary.js";
+export * from "./mandate-fidelity.js";
 export * from "./task-board.js";
 export * from "./subscription-usage.js";
 export * from "./lan-discovery.js";

@@ -26,6 +26,7 @@ import {
   type GlobalCoordUpdateProjectStatusArgs,
   type GlobalRouteDecisionItem,
   type OutputLanguage,
+  type ProducerUtterance,
   type SchedulingTaskType,
   type TaskReportPayload,
 } from "@gamestudio/protocol";
@@ -90,6 +91,7 @@ export interface SchedulingMcpCallbacks {
   };
   onGlobalCoordProjectExists?: (projectId: string) => boolean;
   onGlobalCoordReadProducerContext?: (triggerId: string) => string[];
+  onGlobalCoordReadProducerUtterances?: (triggerId: string) => ProducerUtterance[];
   onGlobalCoordRoute?: (input: {
     decisions: GlobalRouteDecisionItem[];
     results: GlobalRouteDecisionResult[];
@@ -579,7 +581,7 @@ const COORDINATOR_TOOLS: McpToolDefinition[] = [
   {
     name: "coord_route",
     description:
-      "提交结构化调度决策数组（accept 新开独立/串行工单、attach 并入在跑同工单、stop 终止工单、ignore 忽略）。可选附带 `replyText` 在同一次工具调用中向制作人返回简短调度答复，省去额外一轮 `coord_reply`。mandate/note 仅可转述制作人诉求、已拍板硬约束、验收要求与「方案由 Worker 自主设计」授权，严禁附带总控自己的技术方案、架构拓扑或实现路径。",
+      "提交结构化调度决策数组（accept 新开独立/串行工单、attach 并入在跑同工单、stop 终止工单、ignore 忽略）。可选附带 `replyText` 在同一次工具调用中向制作人返回简短调度答复，省去额外一轮 `coord_reply`。系统会自动读取并锚定制作人逐字原文作为权威依据，总控撰写 mandate/note 时仅可整理调度理解、已拍板硬约束、验收要求与「方案由 Worker 自主设计」授权，严禁篡改原话、反向改写硬约束或附带总控自己的技术方案、架构拓扑或实现路径。",
     inputSchema: {
       type: "object",
       required: ["decisions"],
@@ -604,7 +606,7 @@ const COORDINATOR_TOOLS: McpToolDefinition[] = [
               mandate: {
                 type: "string",
                 description:
-                  "仅包含制作人诉求、已拍板决定、硬约束与验收要求；严禁写入技术方案、架构拓扑或实现步骤",
+                  "总控对制作人诉求、已拍板决定、硬约束与验收要求的调度理解（系统会自动附带制作人逐字原文作为权威锚点；严禁反向改写硬约束、篡改原话或写入技术方案/拓扑/实现步骤）",
               },
               roleLabel: { type: "string" },
               taskType: {
@@ -619,7 +621,8 @@ const COORDINATOR_TOOLS: McpToolDefinition[] = [
               modelId: { type: "string" },
               note: {
                 type: "string",
-                description: "仅转述制作人补充诉求或硬约束；严禁写入技术方案或实现设计",
+                description:
+                  "总控对制作人补充诉求或硬约束的调度备注（系统会自动附带制作人补充原话逐字原文；严禁反向改写或写入技术方案/实现设计）",
               },
               reason: { type: "string" },
             },
@@ -794,7 +797,7 @@ const GLOBAL_COORDINATOR_TOOLS: McpToolDefinition[] = [
   {
     name: "global_coord_route",
     description:
-      "提交跨项目调度决策数组（每条 accept/attach/stop 必须显式携带 projectId），可选附带 `replyText` 一步回复。严禁输出技术方案、架构思路、拓扑或分步实现计划；具体方案归属目标项目 Worker 自主设计。",
+      "提交跨项目调度决策数组（每条 accept/attach/stop 必须显式携带 projectId），可选附带 `replyText` 一步回复。系统会自动读取并锚定制作人逐字原文作为权威依据；严禁反向改写硬约束、篡改原话或输出技术方案、架构思路、拓扑或分步实现计划；具体方案归属目标项目 Worker 自主设计。",
     inputSchema: {
       type: "object",
       required: ["decisions"],
@@ -1954,8 +1957,22 @@ export class SchedulingMcpGateway {
             continue;
           }
 
-          const producerTexts =
-            this.callbacks.onGlobalCoordReadProducerContext?.(item.triggerId) ?? [];
+          const producerUtterances: ProducerUtterance[] = this.callbacks
+            .onGlobalCoordReadProducerUtterances
+            ? this.callbacks.onGlobalCoordReadProducerUtterances(item.triggerId)
+            : (
+                this.callbacks.onGlobalCoordReadProducerContext?.(
+                  item.triggerId,
+                ) ?? []
+              )
+                .map((t) => t.trim())
+                .filter(Boolean)
+                .map((text) => ({
+                  triggerId: item.triggerId,
+                  source: "user_message" as const,
+                  text,
+                }));
+          const producerTexts = producerUtterances.map((u) => u.text);
           const singleDecision: RouteDecisionItem =
             item.kind === "accept"
               ? {
@@ -1991,6 +2008,7 @@ export class SchedulingMcpGateway {
               originScope: "studio_global",
               originGlobalMessageId: item.triggerId,
               producerTexts,
+              producerUtterances,
             },
           );
           results.push({
@@ -2141,6 +2159,9 @@ export class SchedulingMcpGateway {
             id: ticket.id,
             title: ticket.title,
             mandate: ticket.mandate,
+            producerVerbatim: ticket.producerVerbatim ?? null,
+            coordinatorSummary: ticket.coordinatorSummary ?? null,
+            mandateFidelity: ticket.mandateFidelity ?? null,
             roleLabel: ticket.roleLabel,
             status: ticket.status,
             workspaceMode: ticket.workspaceMode,
