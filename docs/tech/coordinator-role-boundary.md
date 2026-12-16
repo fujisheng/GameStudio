@@ -1,6 +1,6 @@
 ---
 status: canonical
-version: 1.1
+version: 1.2
 ---
 
 # Superintend（总控调度器）角色边界与落地规范
@@ -100,3 +100,26 @@ version: 1.1
 ### 5.3 全局六通道审计一致性
 - `GlobalCoordinatorMessageChannelSchema` 完整保留 `global_coord_reply`、`global_coord_route_mandate`、`global_coord_route_attach`、`global_coord_ask_user`、`global_coord_note`、`global_coord_raw_fallback` 六通道契约，与项目级 `CoordinatorMessageChannelSchema` 对等。
 - 新项目创建（`global_coord_create_project`）及 `/projects` 确定性指令仅作为管理/查询动作，不豁免任何面向制作人输出或 `mandate` 中的技术方案禁令。
+
+---
+
+## 6. 工单目标保真机制（Mandate Fidelity）
+
+为防止总控在派单（`accept`）或追单（`attach`）时因转述、删减或跨语种翻译导致与制作人原意产生偏差，系统在角色边界之上建立与 `auditCoordinatorBoundary` 协同的四层结构性保真闭环：
+
+1. **服务端确定性原文锚定（Server-Side Verbatim Anchoring）**：
+   - `SchedulingEngine`（项目级）与 `SchedulingOrchestrator.readGlobalProducerUtterancesForTrigger`（工作室全局级）按 `triggerId` 直接从持久化消息库（`dispatch_messages` / `studio_dispatch_messages`）回溯制作人逐字原文序列（含单条直发消息、多轮 `coord_ask_user` 确认卡问答链路与 `worker_handback` 退回原始消息），不依赖总控 LLM 人工复制粘贴。
+   - `composeFidelityMandate` / `composeFidelityAttachmentNote`（`packages/protocol/src/mandate-fidelity.ts`）将工单目标确定性合成为双段结构：
+     - `### 制作人原话（权威原文 · 不可偏离）`（或追单 `### 制作人补充原话（权威原文）`）：原样保留制作人逐字原文，不加额外行前缀，保持多行连续文本与 `auditCoordinatorBoundary` 原文豁免完全兼容；
+     - `### 总控调度理解（辅助整理 · 冲突时以原话为准）`（或追单 `### 总控调度备注（辅助整理 · 冲突时以原话为准）`）：保留总控整理的调度理解与验收边界（与原话完全一致时不冗余重复）；
+     - `> 权威准则：... 一律以制作人原话为准。` 及可选 `> 保真提醒：...`。
+2. **确定性保真审计器（`auditMandateFidelity`）**：
+   - **阻断级拦截（`blocked`，抛出 `MANDATE_FIDELITY_VIOLATION` 促使总控同轮自纠）**：
+     - `verbatim_tampered`：总控显式标出「制作人原话 / 用户原话 / Producer verbatim」标签但内容与数据库逐字原文不一致或被篡改截断；
+     - `contradictory_negation`：总控对制作人原话中的明确禁止项（如「不用内网穿透」「不要删掉旧按钮」「do not delete...」）或保留项（如「必须保留左下角头像」「must keep...」）作出否定反转。
+   - **非阻断级提醒（`warn`，扣减保真分并附带 `保真提醒`，同时仍强制锚定原话）**：
+     - `missing_hard_constraint`（遗漏硬约束）、`missing_critical_identifier`（遗漏文件路径、API 路由、反引号符号或像素尺寸等关键标识符）、`language_translation_drift`（跨语种整段转译漂移）。
+3. **存储、API 与上下游透传**：
+   - 迁移 `025_mandate_fidelity.sql` 在 `scheduling_tickets` 增加 `producer_verbatim`、`coordinator_summary` 与 `mandate_fidelity_json`；`SchedulingTicket`、`OrcaWorkerJob` 与 `worker_read_context` 统一暴露结构化保真字段；提示词注入 `MANDATE_FIDELITY_PROMPT_RULES`。
+4. **前端静谧双层展示（`FidelityMandateView`）**：
+   - `WorkerLiveChatPanel`（`worker-origin-prompt` 与 `attach` 消息）及 `InspectorTaskReportBody`（`派单任务书`）使用 `--gs-*` 主题令牌清晰区分「制作人原话（权威原文）」与「总控调度理解（辅助整理 · 冲突时以原话为准）」，同时向下兼容无结构化段落的历史工单。
