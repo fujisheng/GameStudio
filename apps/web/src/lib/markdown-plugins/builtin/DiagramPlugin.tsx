@@ -730,7 +730,7 @@ function DiagramCard({
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)]/70 px-3 py-1.5 text-[11px]">
           <div className="flex items-center gap-2 min-w-0">
-            <StudioIcon name="network" size="xs" tone="accent" />
+            <StudioIcon name="network" size="xs" tone="muted" />
             <span className="font-semibold text-[var(--gs-text)]">
               {kindLabels[parsed.kind]}
             </span>
@@ -771,7 +771,7 @@ function DiagramCard({
                   type="button"
                   title="缩小"
                   onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-                  className="gs-btn-ghost rounded-md border px-1.5 py-0.5 text-[10.5px] tabular-nums"
+                  className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[10.5px] tabular-nums"
                 >
                   -
                 </button>
@@ -779,7 +779,7 @@ function DiagramCard({
                   type="button"
                   title="重置缩放"
                   onClick={() => setZoom(1)}
-                  className="gs-btn-ghost rounded-md border px-1.5 py-0.5 text-[10.5px] tabular-nums"
+                  className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[10.5px] tabular-nums"
                 >
                   {Math.round(zoom * 100)}%
                 </button>
@@ -787,7 +787,7 @@ function DiagramCard({
                   type="button"
                   title="放大"
                   onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
-                  className="gs-btn-ghost rounded-md border px-1.5 py-0.5 text-[10.5px] tabular-nums"
+                  className="gs-btn-ghost rounded-md px-1.5 py-0.5 text-[10.5px] tabular-nums"
                 >
                   +
                 </button>
@@ -795,7 +795,7 @@ function DiagramCard({
                   type="button"
                   title="全屏放大查看"
                   onClick={() => setFullscreen(true)}
-                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px]"
+                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px]"
                 >
                   <StudioIcon name="maximize" size="xs" />
                   <span>放大</span>
@@ -804,7 +804,7 @@ function DiagramCard({
                   type="button"
                   title="导出 SVG"
                   onClick={handleExportSvg}
-                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px]"
+                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px]"
                 >
                   <StudioIcon name="download" size="xs" />
                   <span>SVG</span>
@@ -815,9 +815,9 @@ function DiagramCard({
             <button
               type="button"
               onClick={handleCopy}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px]"
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px]"
             >
-              <StudioIcon name={copied ? "check" : "copy"} size="xs" tone={copied ? "success" : "inherit"} />
+              <StudioIcon name={copied ? "check" : "copy"} size="xs" />
               <span>{copied ? "已复制" : "复制"}</span>
             </button>
           </div>

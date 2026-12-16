@@ -84,8 +84,8 @@ function PlainCodeFallback({
         >
           {copied ? (
             <>
-              <StudioIcon name="check" size="xs" tone="success" />
-              <span className="gs-status-text-success">已复制</span>
+              <StudioIcon name="check" size="xs" />
+              <span className="text-[var(--gs-terminal-text)]">已复制</span>
             </>
           ) : (
             <>
@@ -263,7 +263,7 @@ function MarkdownBlockquote({
     );
   }
   return (
-    <blockquote className="my-2.5 border-l-2 border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)]/70 px-3.5 py-2 rounded-r-xl text-[var(--gs-text-secondary)]">
+    <blockquote className="my-3 border-l-2 border-[var(--gs-border-strong)] pl-3.5 py-0.5 text-[var(--gs-text-secondary)]">
       {children}
     </blockquote>
   );
@@ -363,7 +363,7 @@ function MarkdownAnchor({
       <a
         href={rawHref}
         title={title}
-        className="text-[var(--gs-accent)] underline underline-offset-2 decoration-[var(--gs-border-strong)] hover:opacity-80 transition break-all"
+        className="text-[var(--gs-text-strong)] underline underline-offset-[3px] decoration-[var(--gs-border-strong)] hover:decoration-[var(--gs-text-strong)] transition break-all"
       >
         {children}
       </a>
@@ -375,7 +375,7 @@ function MarkdownAnchor({
       title={title}
       target="_blank"
       rel="noopener noreferrer"
-      className="text-[var(--gs-accent)] underline underline-offset-2 decoration-[var(--gs-border-strong)] hover:opacity-80 transition break-all"
+      className="text-[var(--gs-text-strong)] underline underline-offset-[3px] decoration-[var(--gs-border-strong)] hover:decoration-[var(--gs-text-strong)] transition break-all"
     >
       {children}
     </a>
@@ -467,7 +467,7 @@ function MarkdownCode({
 
   return (
     <code
-      className={`${inlineBreakClass} rounded-[5px] bg-[var(--gs-code-bg,var(--gs-surface-subtle))] px-1.5 py-[1px] font-mono text-[0.89em] text-[var(--gs-code-text,var(--gs-text))] border border-[var(--gs-code-border,transparent)]`}
+      className={`${inlineBreakClass} rounded-[5px] bg-[var(--gs-surface-subtle)]/85 px-1.5 py-[1px] font-mono text-[0.89em] text-[var(--gs-text-strong)]`}
     >
       {children}
     </code>
@@ -478,7 +478,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h1: ({ id, children }) => (
     <h1
       id={id}
-      className="mt-4 mb-2 text-[1.18em] font-semibold tracking-[-0.015em] leading-[1.38] text-[var(--gs-text)] border-b border-[var(--gs-hairline)] pb-1.5 break-words [overflow-wrap:anywhere]"
+      className="mt-4 mb-2 text-[1.18em] font-semibold tracking-[-0.015em] leading-[1.38] text-[var(--gs-text-strong)] border-b border-[var(--gs-hairline)] pb-1.5 break-words [overflow-wrap:anywhere]"
     >
       {children}
     </h1>
@@ -486,7 +486,7 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
   h2: ({ id, children }) => (
     <h2
       id={id}
-      className="mt-3.5 mb-1.5 text-[1.07em] font-semibold tracking-[-0.01em] leading-[1.42] text-[var(--gs-text)] break-words [overflow-wrap:anywhere]"
+      className="mt-3.5 mb-1.5 text-[1.07em] font-semibold tracking-[-0.01em] leading-[1.42] text-[var(--gs-text-strong)] break-words [overflow-wrap:anywhere]"
     >
       {children}
     </h2>
@@ -564,14 +564,14 @@ const STATIC_MARKDOWN_COMPONENTS: Components = {
     ),
   blockquote: MarkdownBlockquote,
   table: ({ children }) => (
-    <div className="my-3 overflow-x-auto rounded-xl border border-[var(--gs-border)]">
+    <div className="my-3 overflow-x-auto border-y border-[var(--gs-hairline)]">
       <table className="min-w-full border-collapse text-left text-xs">
         {children}
       </table>
     </div>
   ),
   thead: ({ children }) => (
-    <thead className="bg-[var(--gs-surface-subtle)]/80 text-[var(--gs-text-secondary)] font-semibold">
+    <thead className="border-b border-[var(--gs-border)] text-[var(--gs-text-secondary)] font-semibold">
       {children}
     </thead>
   ),

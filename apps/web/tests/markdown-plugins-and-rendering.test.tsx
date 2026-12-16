@@ -6,6 +6,7 @@ import { MarkdownContent } from "../src/components/MarkdownContent";
 import { ProjectKnowledgeBaseView } from "../src/components/ProjectKnowledgeBaseView";
 import { StudioSettingsView } from "../src/components/StudioSettingsView";
 import { api, type ProjectKnowledgeItem } from "../src/lib/api";
+import type { SettingsSection } from "../src/lib/settings-catalog";
 import {
   createMarkdownPluginRegistry,
   defaultMarkdownPluginRegistry,
@@ -53,7 +54,7 @@ interface MockStudioContextValue {
   setStudioSettingsSnapshot: () => void;
   subscriptionUsage: null;
   setSubscriptionUsageSnapshot: () => void;
-  settingsSection: "general" | "dispatch" | "efficiency" | "network" | "account";
+  settingsSection: SettingsSection;
   setSettingsSection: () => void;
   settingsAnchorId: null;
   clearSettingsAnchorId: () => void;
@@ -755,7 +756,9 @@ describe("6. Wiki View & Settings Center Integration", () => {
 
     const user = userEvent.setup();
     render(
-      <MockStudioContext.Provider value={createBaseStudioValue()}>
+      <MockStudioContext.Provider
+        value={createBaseStudioValue({ settingsSection: "plugins" })}
+      >
         <StudioSettingsView />
       </MockStudioContext.Provider>,
     );

@@ -12,6 +12,17 @@ export const STUDIO_THEME_VERSION = "2";
 
 export type StatusTone = "neutral" | "info" | "success" | "warning" | "danger";
 
+export type TextHierarchyLevel =
+  | "strong"
+  | "primary"
+  | "secondary"
+  | "muted"
+  | "subtle";
+
+export function resolveTextHierarchyClass(level: TextHierarchyLevel): string {
+  return `gs-text-${level}`;
+}
+
 export type FlatButtonVariant =
   | "primary"
   | "ghost"

@@ -638,17 +638,25 @@ describe("Subscription usage UI helpers & SubscriptionQuotaEntry component", () 
       expect(screen.queryByTestId("subscription-quota-popover")).toBeNull();
     });
 
-    // Reopen quota popover and navigate to 5-category Settings -> Efficiency
+    // Reopen quota popover and navigate to 9-category Settings -> Quotas
     await user.click(quotaTrigger);
     const popover = await screen.findByTestId("subscription-quota-popover");
     await user.click(within(popover).getByTestId("quota-popover-settings-button"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
     expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-appearance")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-models")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-dispatch")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-efficiency")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-quotas")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-plugins")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-network")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-updates")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-account")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-quotas")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
 
     const quotaCard = await within(settingsView).findByTestId(
       "settings-subscription-quotas-card",

@@ -7,6 +7,7 @@ import {
   extractThinkingPreview,
   formatLiveActivityHeadline,
   groupWorkerStreamBlocks,
+  isTerminalWorkerJobStatus,
   sliceExpandedProcessEntries,
   upsertWorkerStreamEntry,
 } from "../src/lib/worker-stream-presenter";
@@ -384,5 +385,74 @@ describe("worker-stream-presenter (Orca-style collapsible event stream)", () => 
     const afterLaterStale = upsertWorkerStreamEntry(afterRead, staleHttpQueued);
     expect(afterLaterStale[0]?.deliveryStatus).toBe("read");
     expect(afterLaterStale[0]?.updatedAt).toBe(3_000);
+  });
+
+  it("settles lingering running tool calls and clears live states when jobStatus is terminal", () => {
+    expect(isTerminalWorkerJobStatus("done")).toBe(true);
+    expect(isTerminalWorkerJobStatus("failed")).toBe(true);
+    expect(isTerminalWorkerJobStatus("stopped")).toBe(true);
+    expect(isTerminalWorkerJobStatus("running")).toBe(false);
+
+    const entries: WorkerStreamEntry[] = [
+      makeEntry({
+        id: "th-live",
+        seq: 1,
+        kind: "thinking",
+        body: "收尾汇报检查",
+        streaming: true,
+      }),
+      makeEntry({
+        id: "t-exec",
+        seq: 2,
+        kind: "tool_call",
+        toolCallId: "tc-exec",
+        toolTitle: "run_command",
+        toolKind: "execute",
+        toolStatus: "running",
+        toolInputSummary: "npm test",
+      }),
+      makeEntry({
+        id: "t-report",
+        seq: 3,
+        kind: "tool_call",
+        toolCallId: "tc-report",
+        toolTitle: "mcp_gs-worker_worker_report",
+        toolKind: "other",
+        toolStatus: "running",
+        toolInputSummary: "已完成 Android 打包",
+      }),
+    ];
+
+    const doneBlocks = groupWorkerStreamBlocks(entries, { jobStatus: "done" });
+    expect(doneBlocks).toHaveLength(1);
+    const doneRun = doneBlocks[0]!;
+    expect(doneRun.type).toBe("process_run");
+    if (doneRun.type === "process_run") {
+      expect(doneRun.summary.isLive).toBe(false);
+      expect(doneRun.summary.runningCount).toBe(0);
+      expect(doneRun.summary.completedCount).toBe(2);
+      expect(doneRun.runningEntries).toHaveLength(0);
+      expect(doneRun.liveThinkingEntry).toBeNull();
+      expect(doneRun.summary.headline).toBe("已完成 3 步过程");
+      expect(describeToolCall(doneRun.entries[2]!, { jobStatus: "done" }).status).toBe("completed");
+    }
+
+    const failedBlocks = groupWorkerStreamBlocks(entries, { jobStatus: "failed" });
+    const failedRun = failedBlocks[0]!;
+    if (failedRun.type === "process_run") {
+      expect(failedRun.summary.isLive).toBe(false);
+      expect(failedRun.summary.runningCount).toBe(0);
+      expect(failedRun.summary.failedCount).toBe(1);
+      expect(failedRun.summary.completedCount).toBe(1);
+      expect(describeToolCall(failedRun.entries[1]!, { jobStatus: "failed" }).status).toBe("failed");
+      expect(describeToolCall(failedRun.entries[2]!, { jobStatus: "failed" }).status).toBe("completed");
+    }
+
+    const runningBlocks = groupWorkerStreamBlocks(entries, { jobStatus: "running" });
+    const runningRun = runningBlocks[0]!;
+    if (runningRun.type === "process_run") {
+      expect(runningRun.summary.isLive).toBe(true);
+      expect(runningRun.summary.runningCount).toBe(2);
+    }
   });
 });

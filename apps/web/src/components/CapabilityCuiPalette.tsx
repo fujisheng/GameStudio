@@ -7,7 +7,9 @@ import {
 } from "@gamestudio/protocol";
 import { api } from "../lib/api";
 import { StudioIcon } from "./icons";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
 
 const ROLE_LABEL_MAP = Object.fromEntries(
   CAPABILITY_OWNER_ROLE_META.map((r) => [r.id, r.shortLabel]),
@@ -230,8 +232,12 @@ export function CapabilityCuiPalette({
       className="mb-2.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2 space-y-1.5 text-xs"
     >
       <div className="flex items-center justify-between px-1.5">
-        <span className="text-[11px] font-semibold text-[var(--gs-text)]">
-          能力包斜杠指令（CUI 工具直达 · {slashSkills.length} 项）
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--gs-text-strong)]">
+          <span>能力指令 ({slashSkills.length})</span>
+          <StudioHelpTip
+            title={UI_HELP_COPY.cuiCommand.title}
+            content={UI_HELP_COPY.cuiCommand.body}
+          />
         </span>
         <button
           type="button"
@@ -256,7 +262,7 @@ export function CapabilityCuiPalette({
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="font-mono font-semibold text-[11px] text-[var(--gs-accent)] shrink-0 whitespace-nowrap">
+                  <span className="font-mono font-semibold text-[11px] text-[var(--gs-text-strong)] shrink-0 whitespace-nowrap">
                     {sk.cuiSpec?.slashCommand}
                   </span>
                   <span className="text-[11px] font-medium text-[var(--gs-text)] truncate">

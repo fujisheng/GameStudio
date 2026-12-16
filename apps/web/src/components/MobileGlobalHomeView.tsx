@@ -25,6 +25,7 @@ import {
   type MobileHomeTaskFilter,
 } from "../lib/mobile-home-presenter";
 import { triggerHapticFeedback } from "../lib/runtime";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 import type {
   ProjectViewMode,
   SettingsSection,
@@ -87,6 +88,7 @@ export function MobileGlobalHomeView({
     null,
   );
   const [triageError, setTriageError] = useState<string | null>(null);
+  const { scrollRef: hubScrollRef } = useScrollFeather<HTMLDivElement>();
 
   useEffect(() => {
     let cancelled = false;
@@ -256,7 +258,10 @@ export function MobileGlobalHomeView({
       className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--gs-bg)]"
     >
       {/* Scrollable Global Hub Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane">
+      <div
+        ref={hubScrollRef}
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather"
+      >
         <div className="mx-auto w-full max-w-2xl px-3.5 pt-3 pb-3 space-y-3">
           {/* Unified 3-Segment Pulse Strip */}
           <div

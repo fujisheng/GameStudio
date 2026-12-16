@@ -475,12 +475,12 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-binary"
             className="p-4 space-y-3 overflow-y-auto gs-scroll-pane"
           >
-            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-inspector-band-bg)] p-3.5 space-y-2.5 text-xs">
-              <div className="flex items-center gap-2 font-semibold text-[var(--gs-text)]">
+            <div className="gs-doc-entry space-y-2.5 text-xs">
+              <div className="flex items-center gap-2 font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon
                   name={diffData.isImage ? "image" : "file-text"}
                   size="sm"
-                  tone="accent"
+                  tone="muted"
                 />
                 <span>
                   {diffData.isImage ? "图片资产变更" : "二进制文件变更"}
@@ -489,8 +489,8 @@ export function TaskReportFileDiffPanel({
               <p className="text-[11.5px] gs-text-secondary leading-relaxed">
                 {diffData.message ??
                   (diffData.isImage
-                    ? "图片资源文件不支持逐行文本对比，可下方直接查看预览与体积变化。"
-                    : "二进制文件不支持文本逐行 Diff 展示。")}
+                    ? "不支持逐行文本对比，可下方查看图片预览。"
+                    : "二进制文件不支持逐行 Diff。")}
               </p>
               <div className="flex flex-wrap gap-2 font-mono text-[11px] gs-text-muted">
                 {diffData.oldSizeBytes !== null &&
@@ -572,9 +572,9 @@ export function TaskReportFileDiffPanel({
                 <StudioIcon name="lock" size="sm" tone="danger" />
                 <span>无权访问或路径受限</span>
               </div>
-              <p className="leading-relaxed">
+              <p className="leading-relaxed text-[var(--gs-text)]">
                 {diffData.message ??
-                  "当前用户或工作区进程无权读取该文件，或文件路径超出仓库安全边界。"}
+                  "当前进程无权读取该文件，或路径超出仓库边界。"}
               </p>
             </div>
           </div>
@@ -583,14 +583,14 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-unavailable"
             className="p-4 overflow-y-auto gs-scroll-pane"
           >
-            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-inspector-band-bg)] p-4 space-y-1.5 text-xs">
-              <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
+            <div className="gs-doc-entry space-y-1.5 text-xs">
+              <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon name="info" size="sm" tone="muted" />
                 <span>暂无可用 Git Diff</span>
               </div>
               <p className="leading-relaxed gs-text-secondary">
                 {diffData.message ??
-                  "该任务缺少关联提交、分支或工作树，无法计算逐行代码对比。"}
+                  "缺少关联提交、分支或工作树，无法生成逐行对比。"}
               </p>
             </div>
           </div>
@@ -604,8 +604,8 @@ export function TaskReportFileDiffPanel({
                 <StudioIcon name="alert-triangle" size="sm" tone="danger" />
                 <span>读取文件 Diff 失败</span>
               </div>
-              <p className="leading-relaxed break-words [overflow-wrap:anywhere]">
-                {diffData.message ?? "读取该文件 Diff 时发生异常，请重试。"}
+              <p className="leading-relaxed text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                {diffData.message ?? "读取文件 Diff 异常，请重试。"}
               </p>
               <button
                 type="button"
@@ -623,12 +623,12 @@ export function TaskReportFileDiffPanel({
             data-testid="diff-state-unchanged"
             className="p-4 overflow-y-auto gs-scroll-pane"
           >
-            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-inspector-band-bg)] p-4 space-y-1.5 text-xs">
-              <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
+            <div className="gs-doc-entry space-y-1.5 text-xs">
+              <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text-strong)]">
                 <StudioIcon
                   name={diffData.status === "renamed" ? "git-branch" : "info"}
                   size="sm"
-                  tone="accent"
+                  tone="muted"
                 />
                 <span>
                   {diffData.status === "renamed"

@@ -288,7 +288,8 @@ describe("Sub-worker session top bar relocation and redundant controls removal (
     expect(metaFooter).toHaveTextContent("2 步工具");
     expect(metaFooter).toHaveTextContent("进度 1/2");
     const failedSpan = within(metaFooter).getByText("1 项失败");
-    expect(failedSpan.className).toContain("gs-status-text-danger");
+    expect(failedSpan.className).not.toContain("gs-status-text-danger");
+    expect(failedSpan.className).toContain("gs-text-muted");
 
     // Round filter chip stays clickable inside bottom-left metadata
     const clearRoundBtn = within(metaFooter).getByRole("button", {
@@ -578,5 +579,239 @@ describe("Sub-worker session top bar relocation and redundant controls removal (
         true,
       );
     });
+  });
+
+  it("settles lingering running final report tool call without spinner when jobStatus is terminal", () => {
+    const now = 1_765_500_000_000;
+    const staleFinishedEntries: WorkerStreamEntry[] = [
+      {
+        id: "wse-read-1",
+        ticketId: "tkt-done",
+        assignmentId: "asg-1",
+        seq: 1,
+        role: "assistant",
+        kind: "tool_call",
+        subject: "tool_call_update",
+        body: "[tool_call_update:completed] read_file build.gradle",
+        toolCallId: "tc-1",
+        toolTitle: "read_file",
+        toolKind: "read",
+        toolStatus: "completed",
+        toolInputSummary: "build.gradle",
+        toolDurationMs: 120,
+        streaming: false,
+        createdAt: now,
+        updatedAt: now + 120,
+      },
+      {
+        id: "wse-report-stale",
+        ticketId: "tkt-done",
+        assignmentId: "asg-1",
+        seq: 2,
+        role: "assistant",
+        kind: "tool_call",
+        subject: "tool_call",
+        body: "[tool_call:running] mcp_gs-worker_worker_report",
+        toolCallId: "tc-report-stale",
+        toolTitle: "mcp_gs-worker_worker_report",
+        toolKind: "other",
+        toolStatus: "running",
+        toolInputSummary: "已完成最新 Android IL2CPP ARM64 安装包构建",
+        streaming: true,
+        createdAt: now + 500,
+        updatedAt: now + 500,
+      },
+      {
+        id: "wse-msg-final",
+        ticketId: "tkt-done",
+        assignmentId: "asg-1",
+        seq: 3,
+        role: "assistant",
+        kind: "assistant_message",
+        subject: "message",
+        body: "已完成构建并通知制作人。",
+        streaming: true,
+        createdAt: now + 800,
+        updatedAt: now + 800,
+      },
+    ];
+
+    const { rerender } = render(
+      <WorkerLiveChatPanel
+        projectId="proj-gs"
+        variant="canvas"
+        hideHeaderContext
+        taskTitle="打包完成任务"
+        roleLabel="开发"
+        jobStatus="done"
+        entries={staleFinishedEntries}
+        rawLogs={[]}
+        loading={false}
+        liveActivity={null}
+        canSendMessage={false}
+        cannotSendReason="任务已结束"
+        showComposer={true}
+        draftText=""
+        onDraftChange={vi.fn()}
+        sending={false}
+        onSend={vi.fn()}
+      />,
+    );
+
+    const panel = screen.getByTestId("worker-live-chat-panel");
+    expect(panel.querySelector('[data-studio-icon="loader"]')).toBeNull();
+    expect(within(panel).queryByText("运行中")).toBeNull();
+    expect(within(panel).queryByText("实时输出中")).toBeNull();
+    expect(panel).toHaveTextContent("已完成 2 步过程");
+
+    rerender(
+      <WorkerLiveChatPanel
+        projectId="proj-gs"
+        variant="canvas"
+        hideHeaderContext
+        taskTitle="已停止任务"
+        roleLabel="开发"
+        jobStatus="stopped"
+        entries={staleFinishedEntries}
+        rawLogs={[]}
+        loading={false}
+        liveActivity={null}
+        canSendMessage={false}
+        cannotSendReason="任务已停止"
+        showComposer={true}
+        draftText=""
+        onDraftChange={vi.fn()}
+        sending={false}
+        onSend={vi.fn()}
+      />,
+    );
+
+    expect(panel.querySelector('[data-studio-icon="loader"]')).toBeNull();
+    expect(within(panel).queryByText("运行中")).toBeNull();
+  });
+
+  it("renders failed tool calls and failure counts quietly without red danger styling while preserving jobErrorBanner and blocked/failed progress reports", async () => {
+    const user = userEvent.setup();
+    const now = 1_765_500_000_000;
+    const entriesWith4ToolFailures: WorkerStreamEntry[] = [
+      {
+        id: "wse-read-pre",
+        ticketId: "tkt-quiet",
+        assignmentId: "asg-1",
+        seq: 1,
+        role: "assistant",
+        kind: "tool_call",
+        subject: "tool_call_update",
+        body: "[tool_call_update:completed] read_file package.json",
+        toolCallId: "tc-pre-1",
+        toolTitle: "read_file",
+        toolKind: "read",
+        toolStatus: "completed",
+        toolInputSummary: "package.json",
+        toolDurationMs: 25,
+        streaming: false,
+        createdAt: now,
+        updatedAt: now + 25,
+      },
+      ...Array.from({ length: 4 }, (_, idx) => ({
+        id: `wse-fail-${idx + 1}`,
+        ticketId: "tkt-quiet",
+        assignmentId: "asg-1",
+        seq: idx + 2,
+        role: "assistant" as const,
+        kind: "tool_call" as const,
+        subject: "tool_call_update",
+        body: `[tool_call_update:failed] mcp_gs-worker_worker_report 第${idx + 1}次`,
+        toolCallId: `tc-fail-${idx + 1}`,
+        toolTitle: "mcp_gs-worker_worker_report",
+        toolKind: "other",
+        toolStatus: "failed" as const,
+        toolInputSummary: `汇报尝试 ${idx + 1}`,
+        toolDurationMs: 42,
+        toolOutputPreview: "validation failed",
+        streaming: false,
+        createdAt: now + (idx + 1) * 100,
+        updatedAt: now + (idx + 1) * 100 + 42,
+      })),
+      {
+        id: "wse-report-blocked",
+        ticketId: "tkt-quiet",
+        assignmentId: "asg-1",
+        seq: 6,
+        role: "assistant",
+        kind: "progress_report",
+        subject: "failed",
+        body: "工单最终状态为 failed（保留作业级告警）。",
+        streaming: false,
+        createdAt: now + 600,
+        updatedAt: now + 600,
+      },
+    ];
+
+    render(
+      <WorkerLiveChatPanel
+        projectId="proj-gs"
+        variant="canvas"
+        hideHeaderContext
+        taskTitle="工具去红验证"
+        roleLabel="开发"
+        jobStatus="failed"
+        jobErrorBanner="Worker 执行异常终止"
+        entries={entriesWith4ToolFailures}
+        rawLogs={[]}
+        loading={false}
+        liveActivity={null}
+        canSendMessage={false}
+        cannotSendReason="任务已失败"
+        showComposer={true}
+        draftText=""
+        onDraftChange={vi.fn()}
+        sending={false}
+        onSend={vi.fn()}
+      />,
+    );
+
+    const panel = screen.getByTestId("worker-live-chat-panel");
+    const processRun = within(panel).getByTestId(
+      "worker-process-run-pr-wse-read-pre",
+    );
+    const processToggle = within(processRun).getByTestId(
+      "worker-process-toggle-pr-wse-read-pre",
+    );
+    expect(processToggle.querySelector(".gs-icon-tone-danger")).toBeNull();
+    expect(processToggle.querySelector('[data-studio-icon="alert-triangle"]')).toBeNull();
+
+    const earlierFailuresBtn = within(processRun).getByText(/还有 2 项较早失败/);
+    expect(earlierFailuresBtn.className).not.toContain("gs-status-text-danger");
+
+    for (const tcId of ["tc-fail-3", "tc-fail-4"]) {
+      const row = within(processRun).getByTestId(`worker-tool-call-${tcId}`);
+      expect(row.className).not.toContain("--gs-danger");
+      expect(row.className).not.toContain("gs-danger-soft");
+      expect(row.querySelector(".gs-status-text-danger")).toBeNull();
+      expect(row.querySelector(".gs-icon-tone-danger")).toBeNull();
+    }
+
+    const metaFooter = within(panel).getByTestId("worker-session-meta-footer");
+    const footerFail = within(metaFooter).getByText("4 项失败");
+    expect(footerFail.className).not.toContain("gs-status-text-danger");
+
+    // Expand process run and verify expanded failed rows also have zero danger styling
+    await user.click(processToggle);
+    for (const tcId of ["tc-fail-1", "tc-fail-2", "tc-fail-3", "tc-fail-4"]) {
+      const row = within(processRun).getByTestId(`worker-tool-call-${tcId}`);
+      expect(row.className).not.toContain("--gs-danger");
+      expect(row.className).not.toContain("gs-danger-soft");
+      expect(row.querySelector(".gs-status-text-danger")).toBeNull();
+      expect(row.querySelector(".gs-icon-tone-danger")).toBeNull();
+    }
+
+    // Job-level error banner & failed progress report KEEP danger callout styling
+    const jobBanner = within(panel).getByTestId("worker-job-error-banner");
+    expect(jobBanner.className).toContain("gs-callout-danger");
+    const blockedProgress = within(panel).getByTestId(
+      "worker-progress-wse-report-blocked",
+    );
+    expect(blockedProgress.className).toContain("gs-callout-danger");
   });
 });

@@ -82,7 +82,7 @@ export function ProjectPreviewView({
       onOpenPluginStoreProp();
       return;
     }
-    studio?.openSettings?.("general", "plugin-store");
+    studio?.openSettings?.("plugins", "plugin-store");
   }, [onOpenPluginStoreProp, studio]);
 
   const activePluginMatch = useMemo(

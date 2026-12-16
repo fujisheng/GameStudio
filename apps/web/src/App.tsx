@@ -3,12 +3,12 @@ import { LoginView } from "./components/LoginView";
 import { StudioProvider, useStudio } from "./lib/store";
 
 function StudioRoot() {
-  const { authStatus } = useStudio();
+  const { authStatus, desktopServerStatusNotice } = useStudio();
 
   if (authStatus === "loading") {
     return (
       <div className="gs-page h-dvh w-full overflow-hidden flex items-center justify-center text-xs gs-text-muted">
-        正在验证会话并连接控制面...
+        {desktopServerStatusNotice || "正在验证会话并连接控制面..."}
       </div>
     );
   }

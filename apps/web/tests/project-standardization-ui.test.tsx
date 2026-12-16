@@ -145,6 +145,7 @@ const MOCK_STANDARD_AUDIT: ProjectStructureAudit = {
   manifest: {
     schemaVersion: 1,
     standardVersion: "1.0",
+    artifactRoot: ".gamestudio",
     projectName: "LegacyTD",
     engineType: "unity",
     standardizationMode: "non_destructive",

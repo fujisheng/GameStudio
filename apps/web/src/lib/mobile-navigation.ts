@@ -1,6 +1,7 @@
 import type { StudioIconName } from "../components/icons";
 import type { ConnectionChannel } from "./lan-discovery";
 import { isCapacitorRuntime } from "./runtime";
+import { SETTINGS_SECTION_LABELS } from "./settings-catalog";
 import type { ProjectViewMode, SettingsSection, StudioTab } from "./store";
 import type { WsConnectionStatus } from "./ws";
 
@@ -66,14 +67,6 @@ const PROJECT_VIEW_LABELS: Readonly<Record<ProjectViewMode, string>> = {
   knowledge: "Wiki",
   skills: "项目能力",
   preview: "预览",
-};
-
-const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsSection, string>> = {
-  general: "常规与外观",
-  dispatch: "总控与 Agent",
-  efficiency: "效能与自进化",
-  network: "多端与远程",
-  account: "账户与安全",
 };
 
 const GLOBAL_TAB_LABELS: Partial<Record<StudioTab, string>> = {
@@ -171,7 +164,7 @@ export function getMobileHeaderContext(
   if (input.activeTab === "settings") {
     return {
       primary: "设置中心",
-      secondary: SETTINGS_SECTION_LABELS[input.settingsSection] ?? "常规与外观",
+      secondary: SETTINGS_SECTION_LABELS[input.settingsSection] ?? "常规",
       isGlobalHome: false,
       showInspectorTrigger: false,
       showTopAccountTrigger: true,

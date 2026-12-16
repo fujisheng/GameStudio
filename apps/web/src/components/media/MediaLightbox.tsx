@@ -533,7 +533,7 @@ export function MediaLightbox({
         {/* 顶部标题、元信息与关闭操作条 */}
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-surface)] px-3 py-2 sm:px-4">
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            <StudioIcon name="image" size="sm" tone="accent" className="shrink-0" />
+            <StudioIcon name="image" size="sm" tone="muted" className="shrink-0" />
             <span
               title={displayCaption}
               className="min-w-0 truncate text-xs sm:text-[13px] font-semibold text-[var(--gs-text)]"

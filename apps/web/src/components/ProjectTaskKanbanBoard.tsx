@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "./icons";
 import { MediaLightbox } from "./media";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
+import { useScrollFeather } from "../lib/use-scroll-feather";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { resolveMediaUrl } from "../lib/runtime";
 import {
@@ -587,6 +590,11 @@ export function ProjectTaskKanbanBoard({
     virtualDoneLayout.rows,
     doneScrollTop,
     doneViewportHeight,
+  ]);
+
+  const { scrollRef: featherDoneScrollRef } = useScrollFeather(doneViewportRef, [
+    visibleVirtualRows.length,
+    doneExpandedOverride,
   ]);
 
   useEffect(() => {
@@ -1281,6 +1289,10 @@ export function ProjectTaskKanbanBoard({
                 </button>
               ))}
             </div>
+            <StudioHelpTip
+              title={UI_HELP_COPY.staleness.title}
+              content={UI_HELP_COPY.staleness.body}
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1292,7 +1304,7 @@ export function ProjectTaskKanbanBoard({
                 onClick={() => openBatchCleanupModal("stale_and_blocked")}
                 className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-medium transition disabled:opacity-45 disabled:cursor-not-allowed ${
                   defaultCleanupCandidates.totalCount > 0
-                    ? "gs-callout-warning gs-status-text-warning hover:opacity-90"
+                    ? "gs-callout-warning hover:opacity-90"
                     : "gs-btn-ghost"
                 }`}
               >
@@ -1337,12 +1349,9 @@ export function ProjectTaskKanbanBoard({
           className="gs-surface rounded-xl border border-[var(--gs-border)] p-3 space-y-2"
         >
           <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text-strong)]">
               <StudioIcon name="cpu" size="xs" tone="secondary" />
               <span>当前执行中的 Worker</span>
-            </span>
-            <span className="gs-text-muted text-[10.5px]">
-              点击任意 Worker 进入实时对话与直接微调
             </span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -1427,7 +1436,7 @@ export function ProjectTaskKanbanBoard({
             <div className="flex items-center gap-2">
               <StudioIcon name="archive" size="sm" tone="muted" />
               <span className="text-xs font-semibold">
-                已归档回收站（可随时恢复到看板）
+                已归档
               </span>
               <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10.5px] gs-text-muted tabular-nums">
                 {archivedData.jobs.length + archivedData.dagTasks.length}
@@ -1449,7 +1458,7 @@ export function ProjectTaskKanbanBoard({
             </div>
           ) : archivedData.jobs.length + archivedData.dagTasks.length === 0 ? (
             <div className="rounded-lg border border-dashed border-[var(--gs-border)] py-5 text-center text-xs gs-text-muted">
-              回收站为空，所有任务均在活跃看板中。
+              暂无已归档任务
             </div>
           ) : (
             <div className="max-h-[240px] overflow-y-auto gs-scroll-pane space-y-1.5 pr-1">
@@ -1568,7 +1577,7 @@ export function ProjectTaskKanbanBoard({
             「{projectName}」暂时还没有拆解出任务
           </div>
           <p className="text-xs gs-text-muted max-w-md mx-auto">
-            回到总控对话窗口发送你想做或修改的需求，总控拆单派发 Worker 后，这里会自动实时汇总各任务状态。
+            在总控对话下发需求后，拆解的任务将自动同步至此。
           </p>
           <button
             type="button"
@@ -1751,9 +1760,6 @@ export function ProjectTaskKanbanBoard({
                           <div className="text-[12px] font-medium text-[var(--gs-text-secondary)]">
                             历史已完成任务已收纳
                           </div>
-                          <p className="text-[10.5px] gs-text-muted leading-relaxed">
-                            点击下方时间分组定位，或在顶部搜索框直达任意历史任务。
-                          </p>
                         </div>
                       </div>
 
@@ -1790,7 +1796,7 @@ export function ProjectTaskKanbanBoard({
                   ) : useDoneVirtualList ? (
                     /* 大任务量（>18项）虚拟滚动视口，保证 DOM 数量受控、滚动丝滑 */
                     <div
-                      ref={doneViewportRef}
+                      ref={featherDoneScrollRef}
                       data-testid="kanban-done-virtual-viewport"
                       onScroll={(e) => {
                         const target = e.currentTarget;
@@ -1799,7 +1805,7 @@ export function ProjectTaskKanbanBoard({
                           setDoneViewportHeight(target.clientHeight);
                         }
                       }}
-                      className="max-h-[520px] overflow-y-auto overflow-x-hidden gs-scroll-pane pr-1"
+                      className="gs-scroll-feather max-h-[520px] overflow-y-auto overflow-x-hidden gs-scroll-pane pr-1"
                     >
                       <div
                         className="relative w-full"
@@ -2053,12 +2059,12 @@ export function ProjectTaskKanbanBoard({
 
                           {/* 阻塞/过期合并提示条（不拥挤、一眼扫清） */}
                           {(job.blockedReason || staleness?.isStale) && (
-                            <div className="gs-callout gs-callout-warning flex items-start gap-1.5 rounded-lg px-2 py-1.5 text-[10.5px] leading-snug gs-status-text-warning">
+                            <div className="gs-callout gs-callout-warning flex items-start gap-1.5 rounded-lg px-2 py-1.5 text-[10.5px] leading-snug text-[var(--gs-text-secondary)]">
                               {staleness?.isStale && (
                                 <span
                                   data-testid={`kanban-stale-badge-${job.id}`}
                                   title={staleness.reason ?? "任务已过期"}
-                                  className="shrink-0 rounded bg-[var(--gs-surface)] border border-[var(--gs-warning-border)] px-1 py-0 text-[9.5px] font-semibold leading-[1.45]"
+                                  className="shrink-0 rounded bg-[var(--gs-surface)] border border-[var(--gs-warning-border)] px-1 py-0 text-[9.5px] font-semibold leading-[1.45] gs-status-text-warning"
                                 >
                                   已过期
                                 </span>
@@ -2161,12 +2167,18 @@ export function ProjectTaskKanbanBoard({
                                 {formatJobElapsed(job, nowMs)}
                               </span>
                               {job.gateStatus === "passed" && (
-                                <span className="gs-status-text-success shrink-0">
+                                <span
+                                  title={UI_HELP_COPY.deterministicGate.body}
+                                  className="gs-text-secondary shrink-0"
+                                >
                                   · 门禁✓
                                 </span>
                               )}
                               {job.gateStatus === "failed" && (
-                                <span className="gs-status-text-danger shrink-0">
+                                <span
+                                  title={UI_HELP_COPY.deterministicGate.body}
+                                  className="gs-status-text-danger shrink-0"
+                                >
                                   · 门禁×
                                 </span>
                               )}
@@ -2276,7 +2288,7 @@ export function ProjectTaskKanbanBoard({
                           </div>
 
                           {staleness?.isStale && staleness.reason && (
-                            <div className="gs-callout gs-callout-warning rounded-lg px-2 py-1 text-[10.5px] gs-status-text-warning">
+                            <div className="gs-callout gs-callout-warning rounded-lg px-2 py-1 text-[10.5px] text-[var(--gs-text-secondary)]">
                               {staleness.reason}
                             </div>
                           )}
@@ -2348,8 +2360,8 @@ export function ProjectTaskKanbanBoard({
             </div>
 
             {deleteTarget.isActiveRunning && (
-              <div className="gs-callout gs-callout-warning rounded-xl px-3 py-2 text-xs gs-status-text-warning">
-                该任务目前处于运行状态，清理前将先自动安全停止运行中的 Worker。
+              <div className="gs-callout gs-callout-warning rounded-xl px-3 py-2 text-xs text-[var(--gs-text)]">
+                任务运行中，清理前会自动安全停止。
               </div>
             )}
 
@@ -2373,10 +2385,10 @@ export function ProjectTaskKanbanBoard({
                 />
                 <div className="space-y-0.5">
                   <div className="font-semibold text-[var(--gs-text)]">
-                    移出看板并归档（推荐，可撤销恢复）
+                    移出看板并归档（推荐）
                   </div>
                   <div className="text-[11px] gs-text-muted">
-                    立即从活跃看板与项目阻塞状态中移除，保留历史轨迹并可随时在「已归档」中恢复。
+                    保留记录，可随时在「已归档」恢复。
                   </div>
                 </div>
               </label>
@@ -2397,7 +2409,7 @@ export function ProjectTaskKanbanBoard({
                     彻底永久删除（不可恢复）
                   </div>
                   <div className="text-[11px] gs-text-muted">
-                    直接从数据库永久移除此条目，操作后无法撤销。
+                    永久移除，不可撤销。
                   </div>
                 </div>
               </label>
@@ -2407,7 +2419,7 @@ export function ProjectTaskKanbanBoard({
               <div
                 role="alert"
                 data-testid="kanban-delete-modal-error"
-                className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs gs-status-text-danger"
+                className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs text-[var(--gs-text)]"
               >
                 {deleteModalError}
               </div>
@@ -2469,7 +2481,7 @@ export function ProjectTaskKanbanBoard({
                   批量清理过期与受阻任务
                 </h3>
                 <p className="text-[11.5px] gs-text-muted">
-                  正在执行中与已完成任务受保护，不会出现在批量清理范围中。
+                  执行中与已完成任务不会被批量清理。
                 </p>
               </div>
               <button
@@ -2557,7 +2569,7 @@ export function ProjectTaskKanbanBoard({
               <div
                 role="alert"
                 data-testid="kanban-batch-modal-error"
-                className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs gs-status-text-danger"
+                className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs text-[var(--gs-text)]"
               >
                 {batchModalError}
               </div>
@@ -2575,7 +2587,7 @@ export function ProjectTaskKanbanBoard({
                   }}
                   className="gs-checkbox"
                 />
-                <span>彻底删除（跳过归档回收站，不可撤销）</span>
+                <span>彻底删除（不可撤销）</span>
               </label>
 
               <div className="flex items-center gap-2">

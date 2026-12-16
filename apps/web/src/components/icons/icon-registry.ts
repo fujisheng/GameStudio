@@ -57,6 +57,7 @@ import {
   FileCodeGlyph,
   GitBranchGlyph,
   GlobeGlyph,
+  HelpCircleGlyph,
   ImageGlyph,
   InfoGlyph,
   KeyGlyph,
@@ -526,6 +527,14 @@ export const STUDIO_ICON_REGISTRY = {
     sourceName: "InfoGlyph",
     replacesLegacy: "Phosphor:Info",
     semanticNote: "说明/注释提示",
+  },
+  "help-circle": {
+    component: HelpCircleGlyph,
+    source: "studio-craft",
+    category: "status",
+    sourceName: "HelpCircleGlyph",
+    replacesLegacy: "StudioCraft:HelpCircle",
+    semanticNote: "复杂概念问号帮助提示",
   },
   kanban: {
     component: KanbanGlyph,

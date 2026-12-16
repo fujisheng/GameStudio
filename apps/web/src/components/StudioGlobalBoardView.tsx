@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
 import {
   api,
@@ -45,6 +46,8 @@ export function StudioGlobalBoardView() {
     openExecutionDrawer,
     openTaskReport,
     openGlobalChatWithProjects,
+    openCreateProjectModal,
+    can,
     setActiveTab,
     isProjectOutcomeUnread,
     markProjectOutcomeSeen,
@@ -198,9 +201,14 @@ export function StudioGlobalBoardView() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="text-base font-semibold tracking-tight text-[var(--gs-text)]">
-              全工作室项目总览与任务看板
+            <h1 className="text-base font-semibold tracking-tight text-[var(--gs-text-strong)]">
+              项目总览
             </h1>
+            <StudioHelpTip
+              testId="global-board-overview-help"
+              title="跨项目总览"
+              content="集中展示所有游戏的推进状态、待办确认与任务报告；点击任一条目在右侧栏查看详情，或下钻进入单项目。"
+            />
             {board &&
               (board.capacity.used > 0 || board.capacity.queued > 0) && (
                 <span
@@ -214,9 +222,6 @@ export function StudioGlobalBoardView() {
                 </span>
               )}
           </div>
-          <p className="mt-0.5 hidden md:block text-xs gs-text-muted">
-            在一个总控视角查看所有项目的实时推进、待办确认与任务报告；点击任一条目在右侧栏查看详情，或下钻进入单项目。
-          </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -400,11 +405,35 @@ export function StudioGlobalBoardView() {
       ) : visiblePulses.length === 0 && tasks.length === 0 && reports.length === 0 ? (
         <div className="gs-card rounded-2xl border p-8 text-center space-y-3">
           <div className="text-sm font-medium text-[var(--gs-text)]">
-            暂无匹配的项目或工单
+            {projects.length === 0 ? "还没有接入任何游戏项目" : "暂无匹配的项目或工单"}
           </div>
           <p className="text-xs gs-text-muted">
-            前往通用调度发起跨项目指令，或创建/调整筛选条件。
+            {projects.length === 0
+              ? "新建一个游戏项目，或直接选择本机已有项目工作区接入。"
+              : "可前往「通用调度」派发跨项目任务，或调整筛选条件。"}
           </p>
+          {projects.length === 0 && can?.("project_manage") !== false && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="global-board-empty-new-project"
+                onClick={() => openCreateProjectModal?.("idea")}
+                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
+              >
+                <StudioIcon name="plus" size="xs" />
+                <span>新建项目</span>
+              </button>
+              <button
+                type="button"
+                data-testid="global-board-empty-import-project"
+                onClick={() => openCreateProjectModal?.("import")}
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-medium"
+              >
+                <StudioIcon name="folder-open" size="xs" />
+                <span>添加已有项目</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : null}
 
@@ -736,7 +765,7 @@ export function StudioGlobalBoardView() {
                           <div className="flex items-center justify-between gap-2 text-[10.5px] gs-text-muted pt-0.5 min-w-0">
                             <span className="min-w-0 truncate">{task.effectiveModelLabel || task.agentId}</span>
                             {task.hasReport && (
-                              <span className="text-[var(--gs-accent)] font-medium shrink-0">
+                              <span className="text-[var(--gs-text-secondary)] font-medium shrink-0">
                                 含任务报告
                               </span>
                             )}
@@ -761,7 +790,7 @@ export function StudioGlobalBoardView() {
         >
           {reports.length === 0 ? (
             <div className="gs-card rounded-2xl border p-8 text-center text-xs gs-text-muted">
-              当前暂无已生成的跨项目任务报告。Worker 结单并提交结构化报告后将自动汇总于此。
+              暂无跨项目任务报告，任务结单后自动汇总于此。
             </div>
           ) : (
             reports.map((report) => (

@@ -83,14 +83,14 @@ function MathBlock({ expr }: { expr: string }) {
   return (
     <div
       data-testid="markdown-math-block"
-      className="gs-md-math my-3 overflow-hidden rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]/45"
+      className="gs-md-math my-3 overflow-hidden rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)]/35"
     >
       <div className="flex items-center justify-between border-b border-[var(--gs-hairline)] px-3 py-1 text-[10.5px] gs-text-muted">
         <span className="font-mono uppercase tracking-wider">LaTeX 公式</span>
         <button
           type="button"
           onClick={handleCopy}
-          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px]"
+          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px]"
         >
           <StudioIcon name={copied ? "check" : "copy"} size="xs" />
           <span>{copied ? "已复制" : "复制源码"}</span>

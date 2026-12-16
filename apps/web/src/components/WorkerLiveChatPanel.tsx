@@ -1,18 +1,26 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { StudioIcon } from "./icons";
 import { MarkdownContent } from "./MarkdownContent";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import type {
   WorkerJobStatus,
   WorkerLiveActivity,
   WorkerLogEntry,
   WorkerStreamEntry,
 } from "../lib/api";
+import { useScrollFeather } from "../lib/use-scroll-feather";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import {
+  normalizeWorkerProseMarkdown,
+  splitPlainProseParagraphs,
+} from "../lib/worker-prose";
 import {
   computeWorkerSessionMetrics,
   describeToolCall,
   extractThinkingPreview,
   formatLiveActivityHeadline,
   groupWorkerStreamBlocks,
+  isTerminalWorkerJobStatus,
   parsePlanChecklistStats,
   sliceExpandedProcessEntries,
   type DescribedToolCall,
@@ -76,11 +84,11 @@ function formatDeliveryLabel(status?: WorkerStreamEntry["deliveryStatus"]): {
 } | null {
   switch (status) {
     case "queued":
-      return { label: "排队投递中…", toneClass: "gs-text-muted" };
+      return { label: "排队投递中…", toneClass: "gs-text-subtle" };
     case "delivered":
-      return { label: "已送达 Worker", toneClass: "gs-status-text-success" };
+      return { label: "已送达", toneClass: "gs-text-muted" };
     case "read":
-      return { label: "Worker 已读取", toneClass: "gs-status-text-success" };
+      return { label: "已读取", toneClass: "gs-text-secondary" };
     case "failed":
       return { label: "投递失败", toneClass: "gs-status-text-danger" };
     default:
@@ -179,17 +187,13 @@ function BorderlessToolRow({
 }) {
   const hasOutput = Boolean(desc.cleanedOutput);
   const statusTone =
-    desc.status === "running"
-      ? "gs-status-text-info"
-      : desc.status === "failed"
-        ? "gs-status-text-danger"
-        : "gs-text-muted";
+    desc.status === "running" ? "gs-text-secondary" : "gs-text-muted";
 
   const accentClass =
-    emphasizeMode === "failed" || desc.status === "failed"
-      ? "border-l-2 border-[var(--gs-danger)] bg-[var(--gs-danger-soft)]/50 pl-2.5 pr-2 py-1 rounded-r-md"
+    emphasizeMode === "failed"
+      ? "border-l-2 border-[var(--gs-border)] pl-2.5 pr-1 py-0.5 rounded-r-md hover:bg-[var(--gs-surface-subtle)]/70"
       : emphasizeMode === "live" || desc.status === "running"
-        ? "border-l-2 border-[var(--gs-info)] pl-2.5 pr-1 py-0.5"
+        ? "border-l-2 border-[var(--gs-border-strong)] pl-2.5 pr-1 py-0.5"
         : "px-1.5 -mx-1.5 py-0.5 rounded-md hover:bg-[var(--gs-surface-subtle)]/70";
 
   return (
@@ -214,9 +218,9 @@ function BorderlessToolRow({
             <StudioIcon name="loader" size="xs" spin className="shrink-0" />
           ) : desc.status === "failed" ? (
             <StudioIcon
-              name="alert-triangle"
+              name="alert-circle"
               size="xs"
-              tone="danger"
+              tone="muted"
               className="shrink-0"
             />
           ) : (
@@ -227,13 +231,7 @@ function BorderlessToolRow({
               className="shrink-0"
             />
           )}
-          <span
-            className={`shrink-0 font-medium ${
-              desc.status === "failed"
-                ? "gs-status-text-danger"
-                : "gs-text-muted"
-            }`}
-          >
+          <span className="shrink-0 font-medium gs-text-muted">
             {desc.verb}
           </span>
           <span
@@ -337,8 +335,12 @@ function BorderlessThinkingRow({
         </span>
       </button>
       {expanded && (
-        <div className="gs-stream-reveal mt-1.5 pl-5 text-[12px] leading-[1.65] gs-text-muted whitespace-pre-wrap break-words">
-          {entry.body}
+        <div className="gs-stream-reveal gs-worker-plain-prose mt-1.5 pl-5 text-[12px] gs-text-muted break-words">
+          {splitPlainProseParagraphs(entry.body).map((para, idx) => (
+            <p key={idx} className="whitespace-pre-wrap">
+              {para}
+            </p>
+          ))}
         </div>
       )}
     </div>
@@ -377,6 +379,11 @@ export function WorkerLiveChatPanel({
 }: WorkerLiveChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
+  const { scrollRef: featherScrollRef } = useScrollFeather(scrollRef, [
+    entries.length,
+    rawLogs.length,
+    loading,
+  ]);
   const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>(
     {},
@@ -404,9 +411,11 @@ export function WorkerLiveChatPanel({
     [entries, rawLogs],
   );
 
+  const isTerminalJob = isTerminalWorkerJobStatus(jobStatus);
+
   const blocks = useMemo(
-    () => groupWorkerStreamBlocks(displayEntries),
-    [displayEntries],
+    () => groupWorkerStreamBlocks(displayEntries, { jobStatus }),
+    [displayEntries, jobStatus],
   );
 
   const metrics = useMemo(
@@ -567,7 +576,7 @@ export function WorkerLiveChatPanel({
     metaItems.push({
       key: "failed",
       node: (
-        <span className="gs-status-text-danger font-medium whitespace-nowrap">
+        <span className="gs-text-muted whitespace-nowrap">
           {metrics.failedToolCalls} 项失败
         </span>
       ),
@@ -644,16 +653,20 @@ export function WorkerLiveChatPanel({
                   ? "Worker 实时输出"
                   : `Worker 实时输出 (${taskTitle})`
               }
-              className="truncate font-semibold text-[var(--gs-text)]"
+              className="truncate font-semibold text-[var(--gs-text-strong)]"
             >
               {hideHeaderContext
                 ? "Worker 实时输出"
                 : `Worker 实时输出 (${taskTitle})`}
             </span>
+            <StudioHelpTip
+              title={UI_HELP_COPY.workerLiveSession.title}
+              content={UI_HELP_COPY.workerLiveSession.body}
+            />
             {!hideHeaderContext && liveActivity && isRunning && liveHeadline && (
               <span
                 data-testid="worker-chat-live-phase"
-                className="hidden sm:inline-flex overflow-hidden items-center gap-1 rounded-full bg-[var(--gs-success-soft)] border border-[var(--gs-success-border)] px-2 py-0 text-[10px] font-medium gs-status-text-success shrink-0 max-w-[160px]"
+                className="hidden sm:inline-flex overflow-hidden items-center gap-1 rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0 text-[10px] font-medium text-[var(--gs-text-secondary)] shrink-0 max-w-[160px]"
               >
                 <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe shrink-0" />
                 <span className="min-w-0 truncate">{liveHeadline}</span>
@@ -693,10 +706,10 @@ export function WorkerLiveChatPanel({
       {/* 主对话流 */}
       <div className={`relative flex flex-col ${compact ? "" : "flex-1 min-h-0"}`}>
         <div
-          ref={scrollRef}
+          ref={featherScrollRef}
             onScroll={handleScroll}
             data-testid="worker-chat-stream"
-            className={`bg-[var(--gs-bg)] gs-selectable ${streamHeightClass} overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane ${
+            className={`bg-[var(--gs-bg)] gs-selectable gs-scroll-feather ${streamHeightClass} overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane ${
               isCanvas ? "px-3.5 sm:px-8 py-4 sm:py-6" : "px-3.5 py-3"
             }`}
           >
@@ -751,8 +764,12 @@ export function WorkerLiveChatPanel({
                           </span>
                         </button>
                         {expanded && (
-                          <div className="gs-stream-reveal pl-3 border-l border-[var(--gs-hairline)] text-[12.5px] leading-[1.65] text-[var(--gs-text-secondary)] whitespace-pre-wrap break-words">
-                            {entry.body}
+                          <div className="gs-stream-reveal gs-worker-plain-prose pl-3 border-l border-[var(--gs-hairline)] text-[12.5px] text-[var(--gs-text-secondary)] break-words">
+                            {splitPlainProseParagraphs(entry.body).map((para, idx) => (
+                              <p key={idx} className="whitespace-pre-wrap">
+                                {para}
+                              </p>
+                            ))}
                           </div>
                         )}
                       </div>
@@ -770,13 +787,17 @@ export function WorkerLiveChatPanel({
                         className="flex flex-col items-end gap-1"
                       >
                         <div
-                          className={`gs-user-bubble rounded-[16px] rounded-br-[4px] whitespace-pre-wrap break-words ${
+                          className={`gs-user-bubble gs-worker-plain-prose rounded-[16px] rounded-br-[4px] break-words ${
                             isCanvas
                               ? "gs-chat-prose max-w-[86%] sm:max-w-[76%] px-4 py-2.5"
                               : "gs-chat-prose-compact max-w-[88%] px-3.5 py-2"
                           }`}
                         >
-                          {entry.body}
+                          {splitPlainProseParagraphs(entry.body).map((para, idx) => (
+                            <p key={idx} className="whitespace-pre-wrap">
+                              {para}
+                            </p>
+                          ))}
                         </div>
                         <div className="flex items-center gap-1.5 px-1 text-[10px] tabular-nums">
                           {delivery && (
@@ -812,7 +833,7 @@ export function WorkerLiveChatPanel({
                         >
                           <BorderlessToolRow
                             entry={entry}
-                            desc={describeToolCall(entry)}
+                            desc={describeToolCall(entry, { jobStatus })}
                             expanded={Boolean(expandedItems[entry.id])}
                             onToggle={() => toggleExpanded(entry.id)}
                             copiedId={copiedId}
@@ -855,7 +876,7 @@ export function WorkerLiveChatPanel({
                             <BorderlessToolRow
                               key={entry.id}
                               entry={entry}
-                              desc={describeToolCall(entry)}
+                              desc={describeToolCall(entry, { jobStatus })}
                               expanded={Boolean(expandedItems[entry.id])}
                               onToggle={() => toggleExpanded(entry.id)}
                               copiedId={copiedId}
@@ -868,7 +889,7 @@ export function WorkerLiveChatPanel({
                             <BorderlessToolRow
                               key={entry.id}
                               entry={entry}
-                              desc={describeToolCall(entry)}
+                              desc={describeToolCall(entry, { jobStatus })}
                               expanded={Boolean(expandedItems[entry.id])}
                               onToggle={() => toggleExpanded(entry.id)}
                               copiedId={copiedId}
@@ -922,14 +943,7 @@ export function WorkerLiveChatPanel({
                           onClick={() => toggleExpanded(block.id)}
                           className="gs-process-toggle gs-worker-disclosure group inline-flex max-w-full items-center gap-1.5 px-1.5 py-0.5 -mx-1.5 text-left text-[12.5px]"
                         >
-                          {block.summary.hasIssues ? (
-                            <StudioIcon
-                              name="alert-triangle"
-                              size="xs"
-                              tone="danger"
-                              className="shrink-0"
-                            />
-                          ) : block.summary.isLive && !expanded ? (
+                          {block.summary.isLive && !expanded ? (
                             <StudioIcon
                               name="loader"
                               size="xs"
@@ -990,7 +1004,7 @@ export function WorkerLiveChatPanel({
                                 <BorderlessToolRow
                                   key={entry.id}
                                   entry={entry}
-                                  desc={describeToolCall(entry)}
+                                  desc={describeToolCall(entry, { jobStatus })}
                                   expanded={Boolean(expandedItems[entry.id])}
                                   onToggle={() => toggleExpanded(entry.id)}
                                   copiedId={copiedId}
@@ -1009,7 +1023,7 @@ export function WorkerLiveChatPanel({
                                 <button
                                   type="button"
                                   onClick={() => toggleExpanded(block.id)}
-                                  className="text-[11px] font-medium gs-status-text-danger hover:underline"
+                                  className="text-[11px] gs-text-muted hover:text-[var(--gs-text-secondary)] hover:underline"
                                 >
                                   还有 {hiddenFailedCount} 项较早失败，点击展开查看
                                 </button>
@@ -1018,7 +1032,7 @@ export function WorkerLiveChatPanel({
                                 <BorderlessToolRow
                                   key={entry.id}
                                   entry={entry}
-                                  desc={describeToolCall(entry)}
+                                  desc={describeToolCall(entry, { jobStatus })}
                                   expanded={Boolean(expandedItems[entry.id])}
                                   onToggle={() => toggleExpanded(entry.id)}
                                   copiedId={copiedId}
@@ -1031,7 +1045,7 @@ export function WorkerLiveChatPanel({
                                 <BorderlessToolRow
                                   key={entry.id}
                                   entry={entry}
-                                  desc={describeToolCall(entry)}
+                                  desc={describeToolCall(entry, { jobStatus })}
                                   expanded={Boolean(expandedItems[entry.id])}
                                   onToggle={() => toggleExpanded(entry.id)}
                                   copiedId={copiedId}
@@ -1116,9 +1130,9 @@ export function WorkerLiveChatPanel({
                           )}
                         </div>
                         <MarkdownContent
-                          content={entry.body}
+                          content={normalizeWorkerProseMarkdown(entry.body)}
                           context={{ surface: "chat", projectId }}
-                          className="gs-chat-prose-compact"
+                          className="gs-chat-prose-compact gs-worker-prose"
                         />
                       </div>
                     );
@@ -1204,9 +1218,9 @@ export function WorkerLiveChatPanel({
                       }
                       className="space-y-1.5"
                     >
-                      {entry.streaming && (
+                      {entry.streaming && !isTerminalJob && (
                         <div className="flex items-center gap-2 text-[11.5px] gs-text-muted">
-                          <span className="inline-flex items-center gap-1 gs-status-text-success">
+                          <span className="inline-flex items-center gap-1.5 text-[var(--gs-text-secondary)]">
                             <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
                             <span>实时输出中</span>
                           </span>
@@ -1214,9 +1228,13 @@ export function WorkerLiveChatPanel({
                       )}
                       <div>
                         <MarkdownContent
-                          content={entry.body}
+                          content={normalizeWorkerProseMarkdown(entry.body)}
                           context={{ surface: "chat", projectId }}
-                          className={isCanvas ? undefined : "gs-chat-prose-compact"}
+                          className={
+                            isCanvas
+                              ? "gs-worker-prose"
+                              : "gs-chat-prose-compact gs-worker-prose"
+                          }
                         />
                       </div>
                     </div>
@@ -1244,7 +1262,7 @@ export function WorkerLiveChatPanel({
               )}
 
               {/* 底部实时活跃行 */}
-              {isRunning && liveActivity && !lastBlockAlreadyLive && (
+              {isRunning && !isTerminalJob && liveActivity && !lastBlockAlreadyLive && (
                 <div
                   data-testid="worker-chat-live-indicator"
                   className="flex items-center gap-2 pt-1 text-[12px] gs-text-muted tabular-nums"
@@ -1269,7 +1287,7 @@ export function WorkerLiveChatPanel({
             aria-label="回到底部"
             title="回到底部"
             onClick={() => scrollToBottom("smooth")}
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--gs-border)] bg-[var(--gs-surface-elevated)] text-[var(--gs-text-muted)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition"
+            className="gs-floating absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--gs-glass-border)] text-[var(--gs-text-muted)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition"
           >
             <StudioIcon name="arrow-down" size="xs" />
           </button>

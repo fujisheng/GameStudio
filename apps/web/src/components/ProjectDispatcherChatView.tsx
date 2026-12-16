@@ -15,7 +15,11 @@ import {
 } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
+import { WorkspaceDirectoryPicker } from "./WorkspaceDirectoryPicker";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
+import { useScrollFeather } from "../lib/use-scroll-feather";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import {
   ApiError,
   api,
@@ -197,6 +201,8 @@ export function ProjectDispatcherChatView({
     refreshRuntimeAndDispatch,
     markDecisionResolved,
     openProjectChat,
+    openCreateProjectModal,
+    can,
     loadingData,
     syncStatus,
     syncError,
@@ -254,6 +260,16 @@ export function ProjectDispatcherChatView({
   // 空项目引导创建表单状态
   const [newGameName, setNewGameName] = useState("");
   const [newGameIdea, setNewGameIdea] = useState("");
+  const [newGameParentDir, setNewGameParentDir] = useState(() => {
+    try {
+      return (
+        window.localStorage.getItem("gamestudio_last_new_project_parent_dir")?.trim() ?? ""
+      );
+    } catch {
+      return "";
+    }
+  });
+  const [emptyDirPickerOpen, setEmptyDirPickerOpen] = useState(false);
   const [creatingGame, setCreatingGame] = useState(false);
   const [recoveringTurn, setRecoveringTurn] = useState(false);
   const [manualRefreshing, setManualRefreshing] = useState(false);
@@ -285,6 +301,7 @@ export function ProjectDispatcherChatView({
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const { scrollRef: featherBoardScrollRef } = useScrollFeather<HTMLDivElement>();
   const messagesInnerRef = useRef<HTMLDivElement | null>(null);
   const loadedProjectIdRef = useRef<string | null>(null);
   const sendControllerRef = useRef<AbortController | null>(null);
@@ -1368,10 +1385,44 @@ export function ProjectDispatcherChatView({
     });
   };
 
+  useEffect(() => {
+    if (projects.length > 0 || newGameParentDir.trim()) {
+      return;
+    }
+    if (typeof api.browseWorkspaceDirectories !== "function") {
+      return;
+    }
+    let cancelled = false;
+    void api
+      .browseWorkspaceDirectories()
+      .then((res) => {
+        if (!cancelled && res?.defaultNewProjectParentDir) {
+          setNewGameParentDir((prev) => prev || res.defaultNewProjectParentDir);
+        }
+      })
+      .catch(() => {
+        // 忽略默认目录加载失败
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projects.length, newGameParentDir]);
+
   const handleCreateStarterGame = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newGameName.trim() || !newGameIdea.trim() || creatingGame) {
       return;
+    }
+    const cleanParentDir = newGameParentDir.trim() || undefined;
+    if (cleanParentDir) {
+      try {
+        window.localStorage.setItem(
+          "gamestudio_last_new_project_parent_dir",
+          cleanParentDir,
+        );
+      } catch {
+        // ignore storage errors
+      }
     }
     setCreatingGame(true);
     setError(null);
@@ -1380,6 +1431,7 @@ export function ProjectDispatcherChatView({
         name: newGameName.trim(),
         idea: newGameIdea.trim(),
         engineType: "web",
+        ...(cleanParentDir ? { parentDir: cleanParentDir } : {}),
         autoStart: true,
       });
       setNewGameName("");
@@ -1395,6 +1447,10 @@ export function ProjectDispatcherChatView({
 
   const thread = state?.thread;
   const messages = state?.messages ?? [];
+  const { scrollRef: featherChatScrollRef } = useScrollFeather(scrollContainerRef, [
+    messages.length,
+    loading,
+  ]);
   const rawJobs = state?.jobs ?? [];
   const jobs = useMemo(
     () =>
@@ -1981,9 +2037,15 @@ export function ProjectDispatcherChatView({
                 <StudioIcon name="gamepad" size="xl" />
               </div>
               <div>
-                <h2 className="text-lg font-bold">一个游戏，一个主总控对话窗</h2>
-                <p className="text-xs gs-text-muted">
-                  说出你想做什么游戏，自研 ACP 总控会自动组合能力包、按依赖分配隔离 Worktree 并调度后台 Worker。
+                <h2 className="text-lg font-bold text-[var(--gs-text-strong)]">
+                  一个游戏，一个主总控对话窗
+                </h2>
+                <p className="mt-0.5 inline-flex items-center gap-1.5 text-xs gs-text-muted">
+                  <span>说出游戏想法，总控将自动拆解任务并调度后台执行。</span>
+                  <StudioHelpTip
+                    title={UI_HELP_COPY.acp.title}
+                    content={UI_HELP_COPY.acp.body}
+                  />
                 </p>
               </div>
             </div>
@@ -2016,13 +2078,38 @@ export function ProjectDispatcherChatView({
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-medium mb-1">
+                  项目存放目录
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    data-testid="empty-parent-dir-input"
+                    value={newGameParentDir}
+                    onChange={(e) => setNewGameParentDir(e.target.value)}
+                    placeholder="默认放在工作台 games 目录，也可点击右侧选择"
+                    className="gs-input min-w-0 flex-1 rounded-xl border px-3 py-2 font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    data-testid="empty-browse-parent-dir-btn"
+                    onClick={() => setEmptyDirPickerOpen(true)}
+                    className="gs-btn-ghost inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium"
+                  >
+                    <StudioIcon name="folder-open" size="sm" />
+                    <span>选择目录</span>
+                  </button>
+                </div>
+              </div>
+
               {error && (
                 <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs">
                   {error}
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <button
                   type="submit"
                   disabled={
@@ -2037,10 +2124,39 @@ export function ProjectDispatcherChatView({
                   )}
                   <span>开始打造</span>
                 </button>
+                {can?.("project_manage") !== false && (
+                  <button
+                    type="button"
+                    data-testid="empty-import-project-btn"
+                    onClick={() => openCreateProjectModal?.("import")}
+                    className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-medium transition"
+                  >
+                    <StudioIcon name="folder-open" size="sm" />
+                    <span>添加已有项目</span>
+                  </button>
+                )}
               </div>
             </form>
           </div>
         </div>
+        <WorkspaceDirectoryPicker
+          open={emptyDirPickerOpen}
+          mode="select_parent"
+          initialPath={newGameParentDir.trim() || undefined}
+          onSelect={(picked) => {
+            setNewGameParentDir(picked);
+            try {
+              window.localStorage.setItem(
+                "gamestudio_last_new_project_parent_dir",
+                picked,
+              );
+            } catch {
+              // ignore
+            }
+            setEmptyDirPickerOpen(false);
+          }}
+          onClose={() => setEmptyDirPickerOpen(false)}
+        />
       </div>
     );
   }
@@ -2281,7 +2397,8 @@ export function ProjectDispatcherChatView({
       ) : projectViewMode === "board" ? (
         <div
           key={`${activeProject.id}:board`}
-          className="gs-view-enter flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-4 sm:px-5 py-4"
+          ref={featherBoardScrollRef}
+          className="gs-view-enter gs-scroll-feather flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-4 sm:px-5 py-4"
         >
           <ProjectTaskKanbanBoard
             projectName={activeProject.name}
@@ -2449,15 +2566,15 @@ export function ProjectDispatcherChatView({
             )}
             {/* 纯净无边框对话流：上方零堆叠 */}
             <div
-              ref={scrollContainerRef}
+              ref={featherChatScrollRef}
               data-testid="dispatch-chat-scroll-container"
               onScroll={handleScrollContainerScroll}
-              className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-3.5 sm:px-8 py-4 sm:py-6"
+              className="gs-scroll-feather flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-3.5 sm:px-8 py-4 sm:py-6"
             >
               <div
                 ref={messagesInnerRef}
                 data-testid="dispatch-chat-stream"
-                className="gs-chat-stream mx-auto w-full max-w-[760px]"
+                className={`gs-chat-stream mx-auto w-full max-w-[760px] ${outlineItems.length > 0 ? "pt-8" : ""}`}
               >
                 {pagination?.hasMoreOlder && (
                   <div className="flex justify-center pt-1 pb-2">
@@ -2521,12 +2638,15 @@ export function ProjectDispatcherChatView({
                     <StudioIcon name="brand-mark" size="xl" weight="fill" />
                   </div>
                   <div className="space-y-2">
-                    <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
+                    <h3 className="text-[17px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
                       开始和「{activeProject.name}」总控对话
                     </h3>
-                    <p className="hidden sm:block mx-auto max-w-md text-[12.5px] gs-text-muted leading-relaxed">
-                      用自然语言描述你想做的功能、手感调整或验收要求，总控会自动组合能力包并调派后台
-                      Agent，任务报告与协作轨迹可在右侧按需展开，能力与预览可在左侧项目树随时切换。
+                    <p className="hidden sm:inline-flex items-center justify-center gap-1.5 mx-auto max-w-md text-[12.5px] gs-text-muted leading-relaxed">
+                      <span>描述功能、手感调整或验收要求，总控将自动派发并推进。</span>
+                      <StudioHelpTip
+                        title={UI_HELP_COPY.acp.title}
+                        content={UI_HELP_COPY.acp.body}
+                      />
                     </p>
                   </div>
                   <div className="grid gap-2.5 @[360px]:grid-cols-2 pt-1 text-left">
@@ -2717,7 +2837,7 @@ export function ProjectDispatcherChatView({
                                 className="inline-flex items-center gap-1 rounded-full bg-[var(--gs-surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition shrink-0"
                               >
                                 <StudioIcon name="network" size="xs" />
-                                <span>协作网与步骤</span>
+                                <span>协作轨迹</span>
                                 <StudioIcon
                                   name="chevron-right"
                                   size="xs"
@@ -2930,7 +3050,7 @@ export function ProjectDispatcherChatView({
                               {title}
                             </span>
                             {isResolved && (
-                              <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] gs-status-text-success font-medium">
+                              <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] gs-text-secondary font-medium">
                                 <StudioIcon name="check-circle" size="sm" className="mt-0.5" />
                                 <span className="min-w-0 break-words">
                                   已回复：{msg.decisionChoice}
@@ -3019,7 +3139,7 @@ export function ProjectDispatcherChatView({
                           className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
                             anyFailed
                               ? "bg-[var(--gs-warning-soft)] border-[var(--gs-warning-border)] gs-status-text-warning"
-                              : "bg-[var(--gs-success-soft)] border-[var(--gs-success-border)] gs-status-text-success"
+                              : "gs-surface-subtle border-[var(--gs-border)] gs-text-secondary"
                           }`}
                         >
                           <StudioIcon name="check-circle" size="sm" />
@@ -3029,7 +3149,7 @@ export function ProjectDispatcherChatView({
                           className={`gs-stack-list min-w-0 flex-1 rounded-2xl p-4 pl-5 ${
                             anyFailed
                               ? "gs-editorial-card gs-editorial-card-warning"
-                              : "gs-editorial-card gs-editorial-card-success"
+                              : "gs-card border"
                           }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3037,7 +3157,7 @@ export function ProjectDispatcherChatView({
                               className={`text-xs font-semibold ${
                                 anyFailed
                                   ? "gs-status-text-warning"
-                                  : "gs-status-text-success"
+                                  : "text-[var(--gs-text-strong)]"
                               }`}
                             >
                               {anyFailed ? "阶段汇报（部分受阻）" : "成果验收卡"}
@@ -3119,7 +3239,7 @@ export function ProjectDispatcherChatView({
                         <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-danger-soft)] border border-[var(--gs-danger-border)] gs-status-text-danger">
                           <StudioIcon name="alert-triangle" size="sm" />
                         </div>
-                        <div className="gs-editorial-card gs-editorial-card-danger gs-chat-prose-compact min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 gs-status-text-danger">
+                        <div className="gs-editorial-card gs-editorial-card-danger gs-chat-prose-compact min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 text-[var(--gs-text)]">
                           {msg.contentMd}
                         </div>
                       </div>
@@ -3250,7 +3370,7 @@ export function ProjectDispatcherChatView({
                       type="button"
                       data-testid="chat-jump-latest-button"
                       onClick={() => void handleJumpToLatest()}
-                      className="gs-surface-subtle inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border-strong)] px-3 py-1 text-[11px] font-medium text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] transition"
+                      className="gs-floating inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-glass-border)] px-3 py-1 text-[11px] font-medium text-[var(--gs-text-strong)] hover:bg-[var(--gs-surface-hover)] transition"
                     >
                       <StudioIcon name="arrow-down" size="xs" />
                       <span>回到最新消息</span>
@@ -3260,7 +3380,7 @@ export function ProjectDispatcherChatView({
                       type="button"
                       data-testid="chat-scroll-to-bottom"
                       onClick={() => pinScrollContainerToBottom()}
-                      className="gs-surface-subtle inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border)] px-3 py-1 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition"
+                      className="gs-floating inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-glass-border)] px-3 py-1 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition"
                     >
                       <StudioIcon name="arrow-down" size="xs" />
                       <span>回到底部</span>
@@ -3311,6 +3431,10 @@ export function ProjectDispatcherChatView({
                   <span className="truncate font-medium">
                     上次调度中断：「{thread.interruptedTurn.userInput}」
                   </span>
+                  <StudioHelpTip
+                    title={UI_HELP_COPY.interruptedTurn.title}
+                    content={UI_HELP_COPY.interruptedTurn.body}
+                  />
                 </div>
                 <button
                   type="button"
@@ -3463,7 +3587,7 @@ export function ProjectDispatcherChatView({
                                   onClick={() =>
                                     handleRetryPendingAttachment(item.localId)
                                   }
-                                  className="shrink-0 font-semibold text-[var(--gs-accent)] hover:underline"
+                                  className="shrink-0 font-semibold text-[var(--gs-text-strong)] hover:underline"
                                 >
                                   重试
                                 </button>
@@ -3596,7 +3720,7 @@ export function ProjectDispatcherChatView({
                           <span>规划中…</span>
                         </span>
                       ) : derivedStatus?.stage === "working" ? (
-                        <span className="inline-flex items-center gap-1 gs-status-text-success font-medium">
+                        <span className="inline-flex items-center gap-1 text-[var(--gs-text-secondary)] font-medium">
                           <span className="h-1.5 w-1.5 rounded-full gs-dot gs-dot-success gs-dot-breathe" />
                           <span>执行中…</span>
                         </span>

@@ -4,9 +4,20 @@ import type {
   UpdateDistributionStatus,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
+import {
+  SettingsRow,
+  SettingsSection,
+  SettingsSwitch,
+} from "./settings/SettingsControls";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
 import { api } from "../lib/api";
-import { getAppPlatformLabel, isCapacitorRuntime, isTauriRuntime } from "../lib/runtime";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import {
+  getAppPlatformLabel,
+  isCapacitorRuntime,
+  isTauriRuntime,
+} from "../lib/runtime";
 import { getClientWebBuildId } from "../lib/web-build";
 import {
   applyAndroidApkUpdate,
@@ -26,17 +37,19 @@ import {
 
 interface UpdateDistributionSettingsCardProps {
   canManage: boolean;
+  highlighted?: boolean;
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
 }
 
 /**
- * 设置中心「多端与远程」→「版本与自动更新」卡片：
- * - 收口跨端版本信息、多源优先级（局域网 → 自有 HTTPS 镜像 → GitHub Releases）、通道切换、手动检查与一键回滚；
- * - 严格复用 `--gs-*` 令牌与既有设置项样式，不破坏极简三栏骨架与页脚边界。
+ * 设置中心「版本与更新」视图：
+ * - 拆分为「当前版本与检查」与「更新源与版本回滚」两个职责清晰的 SettingsSection；
+ * - 统一复用 SettingsSection / SettingsRow / SettingsSwitch / StudioSelect 与 `--gs-*` 令牌。
  */
 export function UpdateDistributionSettingsCard({
   canManage,
+  highlighted = false,
   onNotice,
   onError,
 }: UpdateDistributionSettingsCardProps) {
@@ -142,7 +155,11 @@ export function UpdateDistributionSettingsCard({
           githubRepo: prefs.githubRepo,
           relaunch: true,
         });
-      } else if (isMobile && checkOutcome.mobilePlan?.action === "web_ota" && checkOutcome.mobilePlan.webBundle) {
+      } else if (
+        isMobile &&
+        checkOutcome.mobilePlan?.action === "web_ota" &&
+        checkOutcome.mobilePlan.webBundle
+      ) {
         await applyMobileWebOtaUpdate(checkOutcome.mobilePlan.webBundle, {
           applyImmediately: true,
         });
@@ -157,7 +174,8 @@ export function UpdateDistributionSettingsCard({
         onNotice?.("已拉起 Android 系统安装器，点击安装即可无缝保留数据升级");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "更新失败，当前版本未受影响";
+      const msg =
+        err instanceof Error ? err.message : "更新失败，当前版本未受影响";
       if (/INSTALL_PERMISSION_REQUIRED|安装未知应用/i.test(msg)) {
         await openAndroidUnknownSourcesSettings();
       }
@@ -225,71 +243,72 @@ export function UpdateDistributionSettingsCard({
         : "浏览器 / PWA";
 
   return (
-    <section
+    <div
+      id="settings-updates-section"
       data-testid="update-settings-card"
-      className="gs-surface-panel overflow-hidden rounded-xl border border-[var(--gs-border)]"
+      className="space-y-6"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] px-4 py-3">
-        <div className="flex items-center gap-2">
-          <h3 className="text-xs font-semibold text-[var(--gs-text)]">
-            版本与自动更新
-          </h3>
-          <span
-            data-testid="update-platform-badge"
-            className="gs-badge-neutral rounded-full px-2 py-0.5 text-[11px]"
-          >
-            {platformLabel}
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            data-testid="update-check-button"
-            disabled={checking}
-            onClick={() => void handleCheckUpdates()}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
-          >
-            <StudioIcon name="refresh" size="xs" spin={checking} />
-            <span>{checking ? "检查中..." : "检查更新"}</span>
-          </button>
-          {checkOutcome?.status === "update_available" && (isDesktop || isMobile) && (
+      <SettingsSection
+        testId="settings-updates-current-card"
+        title="当前版本与检查"
+        highlighted={highlighted}
+        right={
+          <>
+            <span
+              data-testid="update-platform-badge"
+              className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px]"
+            >
+              {platformLabel}
+            </span>
             <button
               type="button"
-              data-testid="update-apply-now-button"
-              disabled={applying}
-              onClick={() => void handleApplyUpdate()}
-              className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+              data-testid="update-check-button"
+              disabled={checking}
+              onClick={() => void handleCheckUpdates()}
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
             >
-              <StudioIcon name="sparkles" size="xs" />
-              <span>{applying ? "应用中..." : "立即更新"}</span>
+              <StudioIcon name="refresh" size="xs" spin={checking} />
+              <span>{checking ? "检查中..." : "检查更新"}</span>
             </button>
-          )}
-        </div>
-      </div>
-
-      <div className="divide-y divide-[var(--gs-border)] text-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <span className="gs-text-muted">当前版本指纹</span>
+            {checkOutcome?.status === "update_available" &&
+              (isDesktop || isMobile) && (
+                <button
+                  type="button"
+                  data-testid="update-apply-now-button"
+                  disabled={applying}
+                  onClick={() => void handleApplyUpdate()}
+                  className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                >
+                  <StudioIcon name="sparkles" size="xs" />
+                  <span>{applying ? "应用中..." : "立即更新"}</span>
+                </button>
+              )}
+          </>
+        }
+      >
+        <SettingsRow label="当前版本指纹">
           <span
             data-testid="update-version-summary"
-            className="font-mono text-[11px] text-[var(--gs-text)]"
+            className="font-mono text-[11px] text-[var(--gs-text)] tabular-nums"
           >
             服务端 v{serverStatus?.serverVersion ?? "—"} · Build{" "}
             {clientBuildId ?? "dev"}
           </span>
-        </div>
+        </SettingsRow>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <span className="gs-text-muted">更新源优先级</span>
+        <SettingsRow
+          label="更新源优先级"
+          help={UI_HELP_COPY.updatePriority}
+        >
           <span
             data-testid="update-sources-summary"
             className="text-[11px] text-[var(--gs-text)]"
           >
             {activeSources.length > 0
               ? activeSources.map((s) => s.label).join(" → ")
-              : "未配置（请连接局域网或填写自有镜像 / GitHub）"}
+              : "未配置"}
           </span>
-        </div>
+        </SettingsRow>
 
         {checkOutcome && (
           <div
@@ -304,19 +323,23 @@ export function UpdateDistributionSettingsCard({
           >
             <div className="font-medium text-[var(--gs-text)]">
               {checkOutcome.message}
-              {checkOutcome.sourceLabel ? `（来源：${checkOutcome.sourceLabel}）` : ""}
+              {checkOutcome.sourceLabel
+                ? `（来源：${checkOutcome.sourceLabel}）`
+                : ""}
             </div>
             {checkOutcome.desktopUpdate &&
               !checkOutcome.desktopUpdate.installDirWritable && (
                 <div className="mt-1 text-[var(--gs-warning)]">
-                  提示：当前 GameStudio.app 所在目录不可写，请将其移至 ~/Applications/ 后再执行原地更新。
+                  应用目录不可写，请移至 ~/Applications/ 后重试更新。
                 </div>
               )}
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <span className="text-[var(--gs-text)]">更新通道</span>
+        <SettingsRow
+          label="更新通道"
+          help={UI_HELP_COPY.updateChannel}
+        >
           <div className="inline-flex items-center gap-1">
             {(["stable", "lan-dev"] as const).map((ch) => (
               <button
@@ -337,46 +360,48 @@ export function UpdateDistributionSettingsCard({
               </button>
             ))}
           </div>
-        </div>
+        </SettingsRow>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <span className="text-[var(--gs-text)]">启动时后台自动检查更新</span>
-          <input
-            type="checkbox"
-            aria-label="启动时后台自动检查更新"
-            data-testid="update-autocheck-toggle"
+        <SettingsRow label="启动时后台自动检查更新">
+          <SettingsSwitch
+            testId="update-autocheck-toggle"
+            ariaLabel="启动时后台自动检查更新"
             checked={prefs.autoCheck}
-            onChange={(e) => {
+            onChange={(checked) => {
               const next = saveUpdatePreferences({
                 ...prefs,
-                autoCheck: e.target.checked,
+                autoCheck: checked,
               });
               setPrefs(next);
             }}
-            className="h-4 w-4 accent-[var(--gs-accent)]"
           />
-        </div>
+        </SettingsRow>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <span className="text-[var(--gs-text)]">移动网络大包下载前提醒</span>
-          <input
-            type="checkbox"
-            aria-label="移动网络大包下载前提醒"
-            data-testid="update-metered-toggle"
+        <SettingsRow label="移动网络大包下载前提醒">
+          <SettingsSwitch
+            testId="update-metered-toggle"
+            ariaLabel="移动网络大包下载前提醒"
             checked={prefs.promptOnMeteredLargePackage}
-            onChange={(e) => {
+            onChange={(checked) => {
               const next = saveUpdatePreferences({
                 ...prefs,
-                promptOnMeteredLargePackage: e.target.checked,
+                promptOnMeteredLargePackage: checked,
               });
               setPrefs(next);
             }}
-            className="h-4 w-4 accent-[var(--gs-accent)]"
           />
-        </div>
+        </SettingsRow>
+      </SettingsSection>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <span className="text-[var(--gs-text)]">自有 HTTPS 镜像地址</span>
+      <SettingsSection
+        testId="settings-updates-sources-card"
+        title="更新源与版本回滚"
+        highlighted={highlighted}
+      >
+        <SettingsRow
+          label="自有 HTTPS 镜像地址"
+          className="flex flex-col sm:flex-row !items-stretch sm:!items-center"
+        >
           <input
             type="url"
             aria-label="自有 HTTPS 镜像地址"
@@ -386,22 +411,25 @@ export function UpdateDistributionSettingsCard({
               setPrefs((prev) => ({ ...prev, mirrorBaseUrl: e.target.value }))
             }
             placeholder="https://updates.your-domain.com"
-            className="gs-input h-8 w-64 max-w-full rounded-lg border px-2.5 text-xs font-mono"
+            className="gs-input h-8 w-full sm:w-64 max-w-full rounded-lg border px-2.5 text-xs font-mono"
           />
-        </div>
+        </SettingsRow>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-          <div className="flex flex-col gap-0.5">
-            <span className="text-[var(--gs-text)]">GitHub Releases 仓库</span>
-            {serverStatus?.githubSync && (
+        <SettingsRow
+          label="GitHub Releases 仓库"
+          className="flex flex-col sm:flex-row !items-stretch sm:!items-center"
+          hint={
+            serverStatus?.githubSync ? (
               <span
                 data-testid="update-github-sync-badge"
                 className="font-mono text-[11px] gs-text-muted"
               >
-                已同步 {serverStatus.githubSync.tag}（{serverStatus.githubSync.repo}）
+                已同步 {serverStatus.githubSync.tag}（
+                {serverStatus.githubSync.repo}）
               </span>
-            )}
-          </div>
+            ) : undefined
+          }
+        >
           <input
             type="text"
             aria-label="GitHub Releases 仓库"
@@ -411,11 +439,11 @@ export function UpdateDistributionSettingsCard({
               setPrefs((prev) => ({ ...prev, githubRepo: e.target.value }))
             }
             placeholder="fujisheng/GameStudio"
-            className="gs-input h-8 w-56 max-w-full rounded-lg border px-2.5 text-xs font-mono"
+            className="gs-input h-8 w-full sm:w-56 max-w-full rounded-lg border px-2.5 text-xs font-mono"
           />
-        </div>
+        </SettingsRow>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -439,16 +467,22 @@ export function UpdateDistributionSettingsCard({
               </button>
             )}
             {isMobile && (
-              <button
-                type="button"
-                data-testid="update-mobile-rollback-button"
-                disabled={rollingBack}
-                onClick={() => void handleMobileRollback()}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium disabled:opacity-50"
-              >
-                <StudioIcon name="retry" size="xs" />
-                <span>回滚内置界面包</span>
-              </button>
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  data-testid="update-mobile-rollback-button"
+                  disabled={rollingBack}
+                  onClick={() => void handleMobileRollback()}
+                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium disabled:opacity-50"
+                >
+                  <StudioIcon name="retry" size="xs" />
+                  <span>回滚内置界面包</span>
+                </button>
+                <StudioHelpTip
+                  title={UI_HELP_COPY.rollbackBuiltinWeb.title}
+                  content={UI_HELP_COPY.rollbackBuiltinWeb.body}
+                />
+              </div>
             )}
             {blacklisted.length > 0 && (
               <button
@@ -466,10 +500,13 @@ export function UpdateDistributionSettingsCard({
           </div>
         </div>
 
-        {canManage && serverStatus && (serverStatus.history?.length ?? 0) > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
-            <span className="text-[var(--gs-text)]">局域网发布槽位回滚</span>
-            <div className="flex flex-wrap items-center gap-1.5">
+        {canManage &&
+          serverStatus &&
+          (serverStatus.history?.length ?? 0) > 0 && (
+            <SettingsRow
+              label="局域网发布槽位回滚"
+              help={UI_HELP_COPY.rollbackLanSlot}
+            >
               <StudioSelect
                 ariaLabel="选择历史发布快照"
                 testId="update-rollback-select"
@@ -492,10 +529,9 @@ export function UpdateDistributionSettingsCard({
                 <StudioIcon name="retry" size="xs" />
                 <span>回滚槽位</span>
               </button>
-            </div>
-          </div>
-        )}
-      </div>
-    </section>
+            </SettingsRow>
+          )}
+      </SettingsSection>
+    </div>
   );
 }

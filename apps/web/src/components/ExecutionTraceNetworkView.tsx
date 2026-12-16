@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 import type {
   ExecutionModelSource,
   ExecutionTraceEdge,
@@ -341,6 +344,7 @@ export function ExecutionTraceNetworkView({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [stepCategory, setStepCategory] = useState<StepCategoryFilter>("all");
   const [edgeSearch, setEdgeSearch] = useState("");
+  const { scrollRef: edgesScrollRef } = useScrollFeather<HTMLDivElement>();
 
   const isTaskFocused = Boolean(focusedJobId && focusedJobId.trim());
 
@@ -668,7 +672,7 @@ export function ExecutionTraceNetworkView({
             暂无协作轨迹
           </div>
           <p className="text-[11.5px] gs-text-muted leading-relaxed">
-            在左侧对话区发起研发需求后，这里将实时呈现总控与子代理的协作关系网与最新步骤。
+            发起需求后，这里将实时呈现总控与子代理的协作轨迹。
           </p>
         </div>
       </div>
@@ -697,7 +701,7 @@ export function ExecutionTraceNetworkView({
           </span>
           {isTaskFocused ? (
             <span className="text-[11.5px] font-medium text-[var(--gs-text-secondary)] truncate">
-              仅显示当前任务的协作步骤与上下文
+              当前任务协作步骤
             </span>
           ) : sortedBatches.length > 0 ? (
             <div className="min-w-0 flex-1">
@@ -747,10 +751,15 @@ export function ExecutionTraceNetworkView({
       {/* 2. 完整执行步骤（最新在前，从上往下优先呈现） */}
       <section className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-2">
-            <span className="gs-section-label text-[11.5px] text-[var(--gs-text)]">
+          <div className="inline-flex items-center gap-1.5">
+            <span className="gs-section-label text-[11.5px] text-[var(--gs-text-strong)]">
               执行轨迹
             </span>
+            <StudioHelpTip
+              testId="trace-collab-help"
+              title={UI_HELP_COPY.traceCollabSteps.title}
+              content={UI_HELP_COPY.traceCollabSteps.body}
+            />
             <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
               最新在前
             </span>
@@ -795,7 +804,7 @@ export function ExecutionTraceNetworkView({
               type="button"
               data-testid="trace-clear-node-filter"
               onClick={() => setSelectedNodeId(null)}
-              className="shrink-0 font-semibold text-[var(--gs-info)] hover:underline"
+              className="shrink-0 font-semibold text-[var(--gs-text-strong)] underline hover:opacity-80"
             >
               清除筛选
             </button>
@@ -1159,7 +1168,7 @@ export function ExecutionTraceNetworkView({
                 <span className="inline-block h-0.5 w-3 rounded-full bg-[var(--gs-success)]" />
                 <span>交付</span>
               </span>
-              <span className="ml-auto opacity-80">点击节点筛选步骤</span>
+              <span className="ml-auto opacity-80">点击节点筛选</span>
             </div>
           </div>
         ) : (
@@ -1184,7 +1193,10 @@ export function ExecutionTraceNetworkView({
                 暂无匹配的协作关系边。
               </div>
             ) : (
-              <div className="gs-stack-tight max-h-60 overflow-y-auto overflow-x-hidden gs-scroll-pane">
+              <div
+                ref={edgesScrollRef}
+                className="gs-stack-tight max-h-60 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather"
+              >
                 {filteredEdges.map((edge) => {
                   const fromNode = nodeMap.get(edge.fromNodeId);
                   const toNode = nodeMap.get(edge.toNodeId);
@@ -1296,7 +1308,7 @@ export function ExecutionTraceNetworkView({
         {/* 子代理列表（最新在前） */}
         {workerNodes.length === 0 ? (
           <div className="gs-empty-state py-4 text-[11.5px] gs-text-muted">
-            当前批次尚未派发后台子代理，仅包含主代理记录。
+            当前批次暂无后台子代理。
           </div>
         ) : (
           <div className="gs-stack-tight">

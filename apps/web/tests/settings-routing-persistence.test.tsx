@@ -59,11 +59,14 @@ function createInitialSettings(): MockSettings {
   };
 }
 
-function installSettingsFetchMock(initialSettings: MockSettings) {
+function installSettingsFetchMock(
+  initialSettings: MockSettings,
+  providersOverride?: Array<Record<string, unknown>>,
+) {
   let settings = structuredClone(initialSettings);
   const patchCalls: Array<Record<string, unknown>> = [];
 
-  const providers = [
+  const providers = providersOverride ?? [
     {
       id: "opencode2",
       displayName: "OpenCode ACP",
@@ -256,7 +259,7 @@ async function openDispatchSettings(user: ReturnType<typeof userEvent.setup>) {
   const menu = await screen.findByTestId("account-menu-popover");
   await user.click(within(menu).getByTestId("nav-settings"));
   const settingsView = await screen.findByTestId("studio-settings-view");
-  await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+  await user.click(within(settingsView).getByTestId("settings-nav-models"));
   return settingsView;
 }
 
@@ -410,5 +413,56 @@ describe("StudioSettingsView CLI/Model Revert Fix & Task-Type Routing UI (TDD)",
     // Switch CLI from opencode2 -> antigravity; opencode-go/glm-5.3-flash belongs to opencode2 only, so clear it
     await selectStudioOption(user, workerAgent, "antigravity");
     expect(workerModel).toHaveAttribute("data-value", "");
+  });
+
+  it("forces /api/runtime/status?refresh=1 on sidebar refresh and surfaces diagnostic tooltips on ACP provider badges", async () => {
+    const mock = installSettingsFetchMock(createInitialSettings(), [
+      {
+        id: "opencode2",
+        displayName: "OpenCode ACP",
+        available: true,
+        resolvedPath: "C:\\Users\\Dev\\AppData\\Roaming\\npm\\opencode.cmd",
+        version: "2.1.0",
+        supportsHttpMcp: true,
+        supportsStdioMcp: true,
+        models: [{ id: "opencode-go/glm-5.3-flash", name: "GLM-5.3 Flash" }],
+      },
+      {
+        id: "antigravity",
+        displayName: "Antigravity ACP",
+        available: false,
+        resolvedPath: null,
+        version: null,
+        supportsHttpMcp: false,
+        supportsStdioMcp: true,
+        error: "Executable 'agy' not found",
+      },
+    ]);
+    const user = userEvent.setup();
+    render(<App />);
+
+    const refreshBtn = await screen.findByTestId("sidebar-refresh-runtime-button");
+    await user.click(refreshBtn);
+
+    await waitFor(() => {
+      const requestedUrls = mock.fetchMock.mock.calls.map(([input]) =>
+        typeof input === "string" ? input : input.toString(),
+      );
+      expect(
+        requestedUrls.some((u) => u.includes("/api/runtime/status?refresh=1")),
+      ).toBe(true);
+    });
+
+    const settingsView = await openDispatchSettings(user);
+    const agyRow = await within(settingsView).findByTestId("acp-provider-antigravity");
+    const agyBadge = within(agyRow).getByText("未就绪");
+    expect(agyBadge).toHaveAttribute("title", "Executable 'agy' not found");
+
+    const ocRow = within(settingsView).getByTestId("acp-provider-opencode2");
+    const ocBadge = within(ocRow).getByText("1 个模型");
+    expect(ocBadge).toHaveAttribute(
+      "title",
+      "C:\\Users\\Dev\\AppData\\Roaming\\npm\\opencode.cmd",
+    );
   });
 });

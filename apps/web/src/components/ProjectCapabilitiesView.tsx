@@ -27,7 +27,10 @@ import { CAPABILITY_CATEGORY_LABELS, ENGINE_TYPE_LABELS } from "../lib/format";
 import { useStudio } from "../lib/store";
 import { CapabilityResultViewer } from "./CapabilityResultViewer";
 import { MarkdownContent } from "./MarkdownContent";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 
 const CATEGORY_DISPLAY_ORDER: ReadonlyArray<CapabilityCategory> = [
   "design",
@@ -217,6 +220,8 @@ export function ProjectCapabilitiesView({
 
   const [banner, setBanner] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { scrollRef: listScrollRef } = useScrollFeather<HTMLDivElement>();
+  const { scrollRef: detailScrollRef } = useScrollFeather<HTMLDivElement>();
 
   useEffect(() => {
     setScopeFilter(isStudioMode ? "studio" : isProjectMode ? "project" : "all");
@@ -859,9 +864,14 @@ export function ProjectCapabilitiesView({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-0.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-[16px] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
+              <h1 className="text-[16px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
                 {headerTitle}
               </h1>
+              <StudioHelpTip
+                testId="capabilities-header-help"
+                title={headerTitle}
+                content={headerSubtitle}
+              />
               <span className="gs-inspector-metric-pill">
                 <span>
                   {isProjectMode && scopeFilter === "project"
@@ -876,9 +886,6 @@ export function ProjectCapabilitiesView({
                 )}
               </span>
             </div>
-            <p className="text-[11.5px] gs-text-muted leading-relaxed">
-              {headerSubtitle}
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1143,6 +1150,11 @@ export function ProjectCapabilitiesView({
             <span className="inline-flex items-center gap-1.5 gs-text-muted font-medium shrink-0">
               <StudioIcon name="cpu" size="xs" tone="muted" />
               <span>本机工具环境</span>
+              <StudioHelpTip
+                testId="capabilities-doctor-help"
+                title={UI_HELP_COPY.capabilityEnvironment.title}
+                content={UI_HELP_COPY.capabilityEnvironment.body}
+              />
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               {visibleHostTools.map((t) => (
@@ -1274,7 +1286,10 @@ export function ProjectCapabilitiesView({
         <div className="gs-split-grid-wrap flex-1 min-h-0 flex flex-col overflow-hidden">
         <div className="gs-split-grid gs-split-grid-pane flex-1 min-h-0 overflow-hidden">
           {/* 左侧精炼概览目录：低噪克制，每项仅保留标题 + 简述 + 3 项关键信号 */}
-          <div className="gs-wiki-sidebar min-w-0 border-b lg:border-b-0 lg:border-r overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane p-2.5 space-y-1">
+          <div
+            ref={listScrollRef}
+            className="gs-wiki-sidebar min-w-0 border-b lg:border-b-0 lg:border-r overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-2.5 space-y-1"
+          >
             {(() => {
               const seenSlugs = new Set<string>();
               return filteredSkills.map((sk) => {
@@ -1396,13 +1411,16 @@ export function ProjectCapabilitiesView({
           </div>
 
           {/* 右侧沉浸式完整详情阅读器：完整规范 + 统一工具清单 + 可交互运行台 + L2 深度参考全文 */}
-          <div className="min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane p-5 sm:p-6">
+          <div
+            ref={detailScrollRef}
+            className="min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-5 sm:p-6"
+          >
             {activeSkill && activeInventory && (
               <div
                 data-testid="capability-detail-pane"
                 className="mx-auto max-w-4xl min-w-0 space-y-5"
               >
-                <div className="gs-wiki-paper rounded-2xl p-5 sm:p-6 space-y-6 min-w-0">
+                <div className="gs-doc-surface py-1 space-y-6 min-w-0">
                   {/* 1. 顶部能力身份与核心操作 */}
                   <div className="space-y-3 pb-5 border-b border-[var(--gs-hairline)] min-w-0">
                     <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
@@ -1445,8 +1463,15 @@ export function ProjectCapabilitiesView({
                             {activeSkill.slug} · v{activeSkill.version}
                           </span>
                           {activeSkill.cuiSpec?.slashCommand && (
-                            <span className="max-w-full break-all rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[var(--gs-text)]">
-                              对话指令 {activeSkill.cuiSpec.slashCommand}
+                            <span className="inline-flex items-center gap-1 max-w-full">
+                              <span className="max-w-full break-all rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[var(--gs-text-strong)]">
+                                对话指令 {activeSkill.cuiSpec.slashCommand}
+                              </span>
+                              <StudioHelpTip
+                                testId="capabilities-cui-help"
+                                title={UI_HELP_COPY.cuiCommand.title}
+                                content={UI_HELP_COPY.cuiCommand.body}
+                              />
                             </span>
                           )}
                           {activeSkill.sourcePath && (
@@ -1535,11 +1560,20 @@ export function ProjectCapabilitiesView({
                       </div>
                       <div className="min-w-0">
                         <span className="gs-text-muted">执行器与并发：</span>
-                        <span className="font-medium text-[var(--gs-text)]">
-                          {activeSkill.preferredAgentId || "自动路由"}
-                          {activeSkill.requiredLocks.length > 0
-                            ? ` · 锁(${activeSkill.requiredLocks.join(", ")})`
-                            : " · 可并发"}
+                        <span className="inline-flex flex-wrap items-center gap-1 font-medium text-[var(--gs-text)]">
+                          <span>
+                            {activeSkill.preferredAgentId || "自动路由"}
+                            {activeSkill.requiredLocks.length > 0
+                              ? ` · 锁(${activeSkill.requiredLocks.join(", ")})`
+                              : " · 可并发"}
+                          </span>
+                          {activeSkill.requiredLocks.length > 0 && (
+                            <StudioHelpTip
+                              testId="capabilities-lock-help"
+                              title={UI_HELP_COPY.capabilityLock.title}
+                              content={UI_HELP_COPY.capabilityLock.body}
+                            />
+                          )}
                         </span>
                       </div>
                       <div className="min-w-0 sm:col-span-2 lg:col-span-3 flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1 border-t border-[var(--gs-hairline)]">
@@ -1618,16 +1652,18 @@ export function ProjectCapabilitiesView({
                     </div>
 
                     {activeInventory.items.length === 0 ? (
-                      <div className="gs-callout gs-callout-neutral rounded-xl px-4 py-3 text-xs space-y-1">
-                        <div className="font-medium text-[var(--gs-text)]">
+                      <div className="gs-doc-entry py-1 text-xs flex items-center gap-1.5">
+                        <span className="font-medium text-[var(--gs-text)]">
                           当前能力无绑定外部或脚本工具
-                        </div>
-                        <p className="text-[11.5px] gs-text-muted leading-relaxed">
-                          该能力属于纯规范与方法论资产：派单时由总控将下方完整指令规范、执行检查清单与预期交付物契约直接注入 AI Agent，无需额外安装或运行外部命令。
-                        </p>
+                        </span>
+                        <StudioHelpTip
+                          testId="capabilities-pure-spec-help"
+                          title={UI_HELP_COPY.capabilityPureSpec.title}
+                          content={UI_HELP_COPY.capabilityPureSpec.body}
+                        />
                       </div>
                     ) : (
-                      <div className="space-y-2.5">
+                      <div className="gs-doc-entry-list space-y-3">
                         {activeInventory.items.map((tool) => {
                           const isSelectedRunnerAction =
                             tool.runnable &&
@@ -1637,7 +1673,7 @@ export function ProjectCapabilitiesView({
                               key={tool.id}
                               data-testid={`capability-tool-item-${tool.id}`}
                               data-active={isSelectedRunnerAction ? "true" : "false"}
-                              className="gs-cap-tool-card rounded-xl p-3.5 space-y-2 text-xs"
+                              className="gs-doc-entry py-1 space-y-2 text-xs"
                             >
                               <div className="flex flex-wrap items-start justify-between gap-2">
                                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -1703,7 +1739,7 @@ export function ProjectCapabilitiesView({
                               )}
 
                               {tool.command && (
-                                <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-2.5 py-1.5">
+                                <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1.5">
                                   <code className="font-mono text-[10.5px] text-[var(--gs-text-secondary)] break-all">
                                     {tool.command}
                                   </code>
@@ -1724,11 +1760,16 @@ export function ProjectCapabilitiesView({
                               )}
 
                               {tool.fallbackHint && (
-                                <div className="text-[11.5px] text-[var(--gs-text-secondary)] leading-relaxed">
+                                <div className="text-[11.5px] text-[var(--gs-text-secondary)] leading-relaxed flex flex-wrap items-center gap-1">
                                   <span className="gs-text-muted font-medium">
                                     平滑降级：
                                   </span>
-                                  {tool.fallbackHint}
+                                  <span>{tool.fallbackHint}</span>
+                                  <StudioHelpTip
+                                    testId={`capability-degrade-help-${tool.id}`}
+                                    title={UI_HELP_COPY.capabilityDegrade.title}
+                                    content={UI_HELP_COPY.capabilityDegrade.body}
+                                  />
                                 </div>
                               )}
                             </div>
@@ -1743,7 +1784,7 @@ export function ProjectCapabilitiesView({
                       activeCliAction && (
                         <div
                           data-testid="capability-quick-runner"
-                          className="gs-surface-subtle rounded-xl border border-[var(--gs-border)] p-4 space-y-3 text-xs"
+                          className="gs-doc-section space-y-3 text-xs"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
@@ -1783,8 +1824,15 @@ export function ProjectCapabilitiesView({
                               </div>
                               {activeCliAction.requiresApproval ===
                                 "cost_estimate" && (
-                                <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px]">
-                                  Tier 3 · 需消费估价审批
+                                <span className="inline-flex items-center gap-1">
+                                  <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px]">
+                                    Tier 3 · 需消费估价审批
+                                  </span>
+                                  <StudioHelpTip
+                                    testId="capabilities-tier3-help"
+                                    title={UI_HELP_COPY.capabilityTier3.title}
+                                    content={UI_HELP_COPY.capabilityTier3.body}
+                                  />
                                 </span>
                               )}
                             </div>
@@ -1909,15 +1957,15 @@ export function ProjectCapabilitiesView({
                   {((activeSkill.checklist && activeSkill.checklist.length > 0) ||
                     (activeSkill.expectedOutputs &&
                       activeSkill.expectedOutputs.length > 0)) && (
-                    <section className="grid gap-3 sm:grid-cols-2">
+                    <section className="gs-doc-section grid gap-4 sm:grid-cols-2">
                       {activeSkill.checklist &&
                         activeSkill.checklist.length > 0 && (
-                          <div className="gs-surface-subtle rounded-xl border border-[var(--gs-hairline)] p-4 space-y-2.5 text-xs">
-                            <div className="font-semibold text-[var(--gs-text)] flex items-center gap-1.5">
+                          <div className="gs-doc-entry py-1 space-y-2.5 text-xs">
+                            <div className="font-semibold text-[var(--gs-text-strong)] flex items-center gap-1.5">
                               <StudioIcon
                                 name="check-circle"
                                 size="sm"
-                                tone="success"
+                                tone="muted"
                               />
                               <span>强制验收检查清单</span>
                             </div>
@@ -1933,12 +1981,12 @@ export function ProjectCapabilitiesView({
                         )}
                       {activeSkill.expectedOutputs &&
                         activeSkill.expectedOutputs.length > 0 && (
-                          <div className="gs-surface-subtle rounded-xl border border-[var(--gs-hairline)] p-4 space-y-2.5 text-xs">
-                            <div className="font-semibold text-[var(--gs-text)] flex items-center gap-1.5">
+                          <div className="gs-doc-entry py-1 space-y-2.5 text-xs">
+                            <div className="font-semibold text-[var(--gs-text-strong)] flex items-center gap-1.5">
                               <StudioIcon
                                 name="file-text"
                                 size="sm"
-                                tone="info"
+                                tone="muted"
                               />
                               <span>预期交付物</span>
                             </div>
@@ -1946,7 +1994,7 @@ export function ProjectCapabilitiesView({
                               {activeSkill.expectedOutputs.map((out, i) => (
                                 <span
                                   key={i}
-                                  className="max-w-full break-all rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-border)] px-2.5 py-1 font-mono text-[11px] text-[var(--gs-text-secondary)]"
+                                  className="max-w-full break-all rounded-md bg-[var(--gs-surface-subtle)] px-2 py-0.5 font-mono text-[11px] text-[var(--gs-text-secondary)]"
                                 >
                                   {out}
                                 </span>
@@ -1981,16 +2029,21 @@ export function ProjectCapabilitiesView({
                         )}
                       </div>
                       {activeSkill.promptLayers && (
-                        <span className="text-[11px] gs-text-muted">
-                          分层装载：L0 路由索引 → L1 规范全文
-                          {activeReferences.length > 0
-                            ? ` → L2 参考手册 (${activeReferences.length})`
-                            : ""}
+                        <span className="inline-flex items-center gap-1 text-[11px] gs-text-muted">
+                          <span>L0 / L1</span>
+                          {activeReferences.length > 0 && (
+                            <span>/ L2 ({activeReferences.length})</span>
+                          )}
+                          <StudioHelpTip
+                            testId="capabilities-layers-help"
+                            title="分层装载 (L0 / L1 / L2)"
+                            content="L0 摘要用于派单检索匹配，L1 规范正文按岗位自动注入，L2 深度参考手册按需展开。"
+                          />
                         </span>
                       )}
                     </div>
 
-                    <div className="rounded-xl border border-[var(--gs-hairline)] bg-[var(--gs-bg)]/50 p-4 sm:p-5 gs-selectable">
+                    <div className="gs-doc-surface py-1 gs-selectable">
                       <MarkdownContent
                         content={activeSkill.contentMd}
                         className="gs-wiki-prose text-[13px]"
@@ -2010,8 +2063,8 @@ export function ProjectCapabilitiesView({
                       className="pt-4 border-t border-[var(--gs-hairline)] space-y-2.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-[14px] font-semibold text-[var(--gs-text)] inline-flex items-center gap-1.5">
-                          <StudioIcon name="layers" size="sm" tone="info" />
+                        <h3 className="text-[14px] font-semibold text-[var(--gs-text-strong)] inline-flex items-center gap-1.5">
+                          <StudioIcon name="layers" size="sm" tone="muted" />
                           <span>
                             L2 深度参考手册（{activeReferences.length} 份完整文档）
                           </span>
@@ -2024,13 +2077,13 @@ export function ProjectCapabilitiesView({
                         )}
                       </div>
 
-                      <div className="space-y-2">
+                      <div className="divide-y divide-[var(--gs-hairline)]">
                         {activeReferences.map((refDoc, idx) => {
                           const isOpen = Boolean(expandedRefs[refDoc.path]);
                           return (
                             <div
                               key={refDoc.path}
-                              className="gs-cap-ref-card rounded-xl overflow-hidden"
+                              className="overflow-hidden"
                             >
                               <button
                                 type="button"
@@ -2042,10 +2095,10 @@ export function ProjectCapabilitiesView({
                                     [refDoc.path]: !prev[refDoc.path],
                                   }))
                                 }
-                                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[var(--gs-surface-hover)]/45"
+                                className="flex w-full items-center justify-between gap-3 px-1.5 py-2.5 text-left transition hover:bg-[var(--gs-surface-hover)]/45 rounded-lg"
                               >
                                 <div className="min-w-0 flex-1">
-                                  <div className="text-[12.5px] font-semibold text-[var(--gs-text)] truncate">
+                                  <div className="text-[12.5px] font-semibold text-[var(--gs-text-strong)] truncate">
                                     {refDoc.title}
                                   </div>
                                   <div className="min-w-0 truncate font-mono text-[10.5px] gs-text-muted mt-0.5">
@@ -2063,7 +2116,7 @@ export function ProjectCapabilitiesView({
                                 </span>
                               </button>
                               {isOpen && (
-                                <div className="border-t border-[var(--gs-hairline)] bg-[var(--gs-bg)]/40 px-4 py-4 gs-selectable">
+                                <div className="border-t border-[var(--gs-hairline)] px-2 py-3 gs-selectable">
                                   <MarkdownContent
                                     content={refDoc.contentMd}
                                     className="gs-wiki-prose text-[12.5px]"

@@ -8,7 +8,10 @@ import {
 } from "react";
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { ChatOutlineNav } from "./ChatOutlineNav";
+import { useScrollFeather } from "../lib/use-scroll-feather";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import {
   DecisionCardReplyControls,
   type DecisionCardOption,
@@ -104,6 +107,8 @@ export function StudioGlobalDispatcherChatView({
     executionDrawerOpen,
     openExecutionDrawer,
     openProjectChat,
+    openCreateProjectModal,
+    can,
     sendShortcut,
     markDecisionResolved,
   } = useStudio();
@@ -149,6 +154,10 @@ export function StudioGlobalDispatcherChatView({
   } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const { scrollRef: featherScrollRef } = useScrollFeather(scrollRef, [
+    messages.length,
+    loading,
+  ]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const messageElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -569,14 +578,14 @@ export function StudioGlobalDispatcherChatView({
       {/* 主对话滚动流 + 底部吸底输入框 */}
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
         <div
-          ref={scrollRef}
+          ref={featherScrollRef}
           onScroll={() => {
             const el = scrollRef.current;
             if (!el) return;
             isNearBottomRef.current =
               el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
           }}
-          className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-4 sm:px-6 py-4 space-y-4"
+          className="gs-scroll-feather flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-4 sm:px-6 py-4 space-y-4"
         >
           <div className="mx-auto max-w-4xl space-y-4">
             {pagination?.hasMoreOlder && (
@@ -615,20 +624,24 @@ export function StudioGlobalDispatcherChatView({
             ) : messages.length === 0 && !pendingTurn ? (
               <div className="gs-card rounded-2xl border p-4 sm:p-8 space-y-3 sm:space-y-4">
                 <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-[var(--gs-text)]">
-                    <StudioIcon name="sparkles" size="sm" tone="accent" />
+                  <div className="flex items-center gap-2 text-sm font-semibold text-[var(--gs-text-strong)]">
+                    <StudioIcon name="sparkles" size="sm" tone="secondary" />
                     <span>工作室通用调度台</span>
+                    <StudioHelpTip
+                      title={UI_HELP_COPY.acp.title}
+                      content={UI_HELP_COPY.acp.body}
+                    />
                   </div>
                   <p className="sm:hidden text-xs gs-text-muted">
                     直接发指令，或点下方项目快速 @
                   </p>
                   <p className="hidden sm:block text-xs leading-relaxed gs-text-muted">
-                    在这里用自然语言调配工作室内所有游戏项目。可通过下方{" "}
-                    <code className="font-mono text-[var(--gs-text)]">@</code>{" "}
-                    精确锚定一个或多个目标项目，或直接输入诉求由总控自动分拣与派单。
+                    用自然语言跨项目派单，可用{" "}
+                    <code className="font-mono text-[var(--gs-text-strong)]">@</code>{" "}
+                    指定目标项目，或由总控自动路由。
                   </p>
                 </div>
-                {projects.length > 0 && (
+                {projects.length > 0 ? (
                   <div className="flex flex-wrap gap-2">
                     {projects.slice(0, 4).map((p) => (
                       <button
@@ -656,6 +669,29 @@ export function StudioGlobalDispatcherChatView({
                       <span>/status 全工作室巡检</span>
                     </button>
                   </div>
+                ) : (
+                  can?.("project_manage") !== false && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        data-testid="global-chat-empty-new-project"
+                        onClick={() => openCreateProjectModal?.("idea")}
+                        className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
+                      >
+                        <StudioIcon name="plus" size="xs" />
+                        <span>新建项目</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="global-chat-empty-import-project"
+                        onClick={() => openCreateProjectModal?.("import")}
+                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium"
+                      >
+                        <StudioIcon name="folder-open" size="xs" />
+                        <span>添加已有项目</span>
+                      </button>
+                    </div>
+                  )
                 )}
               </div>
             ) : (
@@ -747,21 +783,17 @@ export function StudioGlobalDispatcherChatView({
                     <div
                       key={msg.id}
                       data-testid={`global-msg-${msg.id}`}
-                      className={`rounded-2xl p-4 pl-5 space-y-3 ${
-                        isOutcome
-                          ? "gs-editorial-card gs-editorial-card-success"
-                          : "gs-card border"
-                      }`}
+                      className="gs-card rounded-2xl border p-4 pl-5 space-y-3"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <StudioIcon
                             name={isOutcome ? "check-circle" : "layers"}
                             size="sm"
-                            tone={isOutcome ? "success" : "accent"}
+                            tone={isOutcome ? "secondary" : "muted"}
                           />
-                          <span className="text-xs font-semibold text-[var(--gs-text)] truncate">
-                            {isOutcome ? "跨项目成果汇总" : "跨项目调度胶囊"}
+                          <span className="text-xs font-semibold text-[var(--gs-text-strong)] truncate">
+                            {isOutcome ? "跨项目成果汇总" : "跨项目调度进度"}
                           </span>
                         </div>
                         <span className="text-[11px] gs-text-muted tabular-nums shrink-0">
@@ -982,11 +1014,17 @@ export function StudioGlobalDispatcherChatView({
                         <StudioIcon
                           name={msg.role === "system" ? "alert-circle" : "bot"}
                           size="xs"
-                          tone={isBlockedOrError ? "warning" : "accent"}
+                          tone={isBlockedOrError ? "warning" : "muted"}
                         />
                         <span className="font-medium text-[var(--gs-text-secondary)]">
                           {msg.role === "system" ? "系统守卫" : "工作室通用总控"}
                         </span>
+                        {msg.role === "system" && (
+                          <StudioHelpTip
+                            title={UI_HELP_COPY.systemBoundaryGuard.title}
+                            content={UI_HELP_COPY.systemBoundaryGuard.body}
+                          />
+                        )}
                       </div>
                       <span className="tabular-nums">
                         {formatTimeShort(msg.createdAt)}
@@ -1104,7 +1142,7 @@ export function StudioGlobalDispatcherChatView({
                 className="gs-surface-elevated gs-floating absolute bottom-full left-0 mb-2 w-80 max-w-full rounded-2xl border border-[var(--gs-border-strong)] p-2 z-30 space-y-1"
               >
                 <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium gs-text-muted">
-                  <span>选择要并排调度的项目（可多选）</span>
+                  <span>选择目标项目（可多选）</span>
                   {selectedTargetIds.length > 0 && (
                     <button
                       type="button"

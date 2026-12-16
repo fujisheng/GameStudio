@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { StudioIcon } from "./icons";
 import { PanelResizeHandle } from "./ui/PanelResizeHandle";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 import {
   resolveConnectionRuntimeSignal,
   resolveProjectDispatchSignal,
@@ -229,6 +230,7 @@ export function AppShell() {
     });
   };
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
+  const { scrollRef: sidebarNavScrollRef } = useScrollFeather<HTMLElement>();
   const hasEverConnectedWsRef = useRef(false);
   if (wsStatus === "connected") {
     hasEverConnectedWsRef.current = true;
@@ -642,7 +644,7 @@ export function AppShell() {
     }
     setRefreshingRuntime(true);
     try {
-      await refreshRuntimeAndDispatch();
+      await refreshRuntimeAndDispatch({ forceRefreshRuntime: true });
       await refreshAll();
       if (effectiveProject?.id) {
         bumpProjectDispatchVersion(effectiveProject.id);
@@ -858,7 +860,10 @@ export function AppShell() {
           </div>
         </div>
 
-        <nav className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-2.5 pb-3 pt-2.5 space-y-3.5 text-[13px]">
+        <nav
+          ref={sidebarNavScrollRef}
+          className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-2.5 pb-3 pt-2.5 space-y-3.5 text-[13px]"
+        >
           {/* 全局通用区：跨项目共享的决策入口与通用能力库（独立于具体游戏项目） */}
           <div data-testid="sidebar-global-section" className="space-y-1">
             <div className="flex items-center justify-between px-2 pb-0.5">
@@ -900,7 +905,7 @@ export function AppShell() {
                     name="sparkles"
                     size="md"
                     weight={activeTab === "global_chat" ? "duotone" : "regular"}
-                    tone={activeTab === "global_chat" ? "accent" : "muted"}
+                    tone={activeTab === "global_chat" ? "primary" : "muted"}
                   />
                   <span className="truncate">通用调度</span>
                 </span>
@@ -1037,6 +1042,36 @@ export function AppShell() {
             )}
 
             <div className="space-y-1">
+              {projects.length === 0 && can("project_manage") && (
+                <div
+                  data-testid="sidebar-empty-onboarding"
+                  className="rounded-xl border border-dashed border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-2"
+                >
+                  <p className="text-[11px] gs-text-muted leading-relaxed">
+                    暂无游戏项目，可新建或接入本地已有工作区。
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="sidebar-empty-new-project"
+                      onClick={() => openCreateProjectModal("idea")}
+                      className="gs-btn-primary inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold"
+                    >
+                      <StudioIcon name="plus" size="xs" />
+                      <span>新建项目</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="sidebar-empty-import-project"
+                      onClick={() => openCreateProjectModal("import")}
+                      className="gs-btn-ghost inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium"
+                    >
+                      <StudioIcon name="folder-open" size="xs" />
+                      <span>已有项目</span>
+                    </button>
+                  </div>
+                </div>
+              )}
               {visibleSidebarProjects.map((p) => {
                 const isCurrentProject = !inGlobalView && effectiveProjectId === p.id;
                 const isExpanded =
@@ -1918,7 +1953,7 @@ export function AppShell() {
                 await refreshSubscriptionUsage(true);
               }}
               onOpenQuotaSettings={() =>
-                openSettings("efficiency", "subscription-quota-config")
+                openSettings("quotas", "subscription-quota-config")
               }
             />
           </div>
@@ -2418,7 +2453,7 @@ export function AppShell() {
           aria-live="polite"
           className="gs-surface-elevated gs-floating fixed bottom-4 right-4 z-40 flex items-center gap-2.5 rounded-xl border border-[var(--gs-border-strong)] px-3 py-2 text-xs"
         >
-          <StudioIcon name="sparkles" size="sm" tone="accent" />
+          <StudioIcon name="sparkles" size="sm" tone="muted" />
           <span className="text-[var(--gs-text)]">检测到新版界面与图标资源，刷新即可生效</span>
           <button
             type="button"

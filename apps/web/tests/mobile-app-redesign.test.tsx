@@ -145,16 +145,37 @@ describe("Mobile Navigation State Machine (Global Home + Left Drawer Architectur
     const settingsCtx = getMobileHeaderContext({
       activeTab: "settings",
       projectViewMode: "chat",
-      settingsSection: "efficiency",
+      settingsSection: "quotas",
       projectName: "FrostTD",
       connectionChannel: "local",
       wsStatus: "connecting",
     });
     expect(settingsCtx.primary).toBe("设置中心");
-    expect(settingsCtx.secondary).toBe("效能与自进化");
+    expect(settingsCtx.secondary).toBe("额度与容灾");
     expect(settingsCtx.showTopAccountTrigger).toBe(true);
     expect(settingsCtx.showInspectorTrigger).toBe(false);
     expect(settingsCtx.connectionLabel).toBe("重连中");
+
+    expect(
+      getMobileHeaderContext({
+        activeTab: "settings",
+        projectViewMode: "chat",
+        settingsSection: "plugins",
+        projectName: null,
+        connectionChannel: "local",
+        wsStatus: "connected",
+      }).secondary,
+    ).toBe("插件与扩展");
+    expect(
+      getMobileHeaderContext({
+        activeTab: "settings",
+        projectViewMode: "chat",
+        settingsSection: "updates",
+        projectName: null,
+        connectionChannel: "local",
+        wsStatus: "connected",
+      }).secondary,
+    ).toBe("版本与更新");
   });
 
   it("unwinds Android hardware back button strictly by overlay/drawer/view priority back to global_home", () => {

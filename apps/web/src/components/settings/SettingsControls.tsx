@@ -1,6 +1,8 @@
 import { useMemo, type ReactNode, type Ref } from "react";
 import type { DiscoveredProviderModel } from "../../lib/api";
 import type { StudioSelectOptionOrGroup } from "../../lib/select-controls";
+import type { HelpTipContent } from "../../lib/ui-help-copy";
+import { StudioHelpTip } from "../ui/StudioHelpTip";
 import { StudioSelect } from "../ui/StudioSelect";
 
 const POOL_GROUP_LABELS: Record<string, string> = {
@@ -32,11 +34,26 @@ function formatOptionName(
   return rawName;
 }
 
+function renderInlineHelp(help?: HelpTipContent | string, testId?: string) {
+  if (!help) return null;
+  const resolved = typeof help === "string" ? { body: help } : help;
+  return (
+    <StudioHelpTip
+      title={resolved.title}
+      content={resolved.body}
+      placement="right"
+      testId={testId}
+    />
+  );
+}
+
 export function SettingsSection({
   id,
   sectionRef,
   testId,
   title,
+  help,
+  helpTestId,
   right,
   bare = false,
   highlighted = false,
@@ -46,6 +63,8 @@ export function SettingsSection({
   sectionRef?: Ref<HTMLElement>;
   testId?: string;
   title: ReactNode;
+  help?: HelpTipContent | string;
+  helpTestId?: string;
   right?: ReactNode;
   bare?: boolean;
   highlighted?: boolean;
@@ -59,9 +78,12 @@ export function SettingsSection({
       className="space-y-2.5"
     >
       <div className="flex items-center justify-between gap-3 px-0.5 min-w-0">
-        <h2 className="min-w-0 truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--gs-text)]">
-          {title}
-        </h2>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h2 className="min-w-0 truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--gs-text-strong)]">
+            {title}
+          </h2>
+          {renderInlineHelp(help, helpTestId)}
+        </div>
         {right && <div className="flex items-center gap-2 shrink-0 max-w-full">{right}</div>}
       </div>
       {bare ? (
@@ -82,12 +104,16 @@ export function SettingsSection({
 export function SettingsRow({
   label,
   hint,
+  help,
+  helpTestId,
   testId,
   className,
   children,
 }: {
   label: ReactNode;
   hint?: ReactNode;
+  help?: HelpTipContent | string;
+  helpTestId?: string;
   testId?: string;
   className?: string;
   children: ReactNode;
@@ -98,8 +124,9 @@ export function SettingsRow({
       className={`${className ?? "flex"} flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 text-xs min-w-0`}
     >
       <div className="min-w-0 flex-1">
-        <div className="font-medium text-[var(--gs-text)] break-words">
-          {label}
+        <div className="inline-flex flex-wrap items-center gap-1.5 font-medium text-[var(--gs-text)] break-words">
+          <span>{label}</span>
+          {renderInlineHelp(help, helpTestId)}
         </div>
         {hint && (
           <div className="mt-0.5 text-[11px] gs-text-muted leading-snug break-words">

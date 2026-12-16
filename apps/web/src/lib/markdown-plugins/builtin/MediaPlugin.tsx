@@ -52,7 +52,7 @@ export function VideoMediaCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)]/70 px-3 py-1.5 text-[11px]">
         <div className="flex items-center gap-2 min-w-0">
-          <StudioIcon name="video" size="xs" tone="accent" />
+          <StudioIcon name="video" size="xs" tone="muted" />
           <span className="truncate font-medium text-[var(--gs-text)]">
             {displayTitle}
           </span>
@@ -69,7 +69,7 @@ export function VideoMediaCard({
           <a
             href={src}
             download={fileName}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px]"
+            className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px]"
           >
             <StudioIcon name="download" size="xs" />
             <span>下载</span>
@@ -162,7 +162,7 @@ export function AudioMediaCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)]/70 px-3 py-1.5 text-[11px]">
         <div className="flex items-center gap-2 min-w-0">
-          <StudioIcon name="audio" size="xs" tone="accent" />
+          <StudioIcon name="audio" size="xs" tone="muted" />
           <span className="truncate font-medium text-[var(--gs-text)]">
             {displayTitle}
           </span>
@@ -173,7 +173,7 @@ export function AudioMediaCard({
         <a
           href={src}
           download={fileName}
-          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] shrink-0"
+          className="gs-btn-ghost inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] shrink-0"
         >
           <StudioIcon name="download" size="xs" />
           <span>下载</span>

@@ -23,6 +23,25 @@ export interface DescribedToolCall {
   cleanedOutput: string | null;
 }
 
+export interface WorkerStreamPresentationOptions {
+  jobStatus?: string | null;
+}
+
+const TERMINAL_WORKER_JOB_STATUSES = new Set([
+  "done",
+  "completed",
+  "merged",
+  "failed",
+  "stopped",
+  "cancelled",
+  "blocked",
+]);
+
+export function isTerminalWorkerJobStatus(status?: string | null): boolean {
+  if (!status) return false;
+  return TERMINAL_WORKER_JOB_STATUSES.has(status.trim().toLowerCase());
+}
+
 export type ProcessRunPresentation =
   | "grouped"
   | "single_tool"
@@ -240,12 +259,28 @@ function cleanToolTitleTarget(
   return stripLeadingToolVerbPrefix(normalized);
 }
 
-export function describeToolCall(entry: WorkerStreamEntry): DescribedToolCall {
+export function describeToolCall(
+  entry: WorkerStreamEntry,
+  options?: WorkerStreamPresentationOptions,
+): DescribedToolCall {
   const rawTitle = entry.toolTitle || entry.body || "tool";
   const rawKind = entry.toolKind || "";
   const { category, icon, verb } = inferToolCategory(rawTitle, rawKind);
   const fullTarget = cleanToolTitleTarget(rawTitle, entry.toolInputSummary);
-  const status = entry.toolStatus ?? "completed";
+  const rawStatus = entry.toolStatus ?? "completed";
+  let status = rawStatus;
+  if (rawStatus === "running" && isTerminalWorkerJobStatus(options?.jobStatus)) {
+    const normalizedJob = options?.jobStatus?.trim().toLowerCase() ?? "";
+    const succeeded =
+      normalizedJob === "done" ||
+      normalizedJob === "completed" ||
+      normalizedJob === "merged";
+    const titleLower = rawTitle.toLowerCase();
+    const isFinalReport =
+      titleLower.includes("worker_report") ||
+      titleLower.includes("worker_request_merge");
+    status = succeeded || isFinalReport ? "completed" : "failed";
+  }
   return {
     category,
     icon,
@@ -336,6 +371,7 @@ export function summarizeToolCategoryCounts(
 
 function buildProcessRunBlock(
   streak: WorkerStreamEntry[],
+  options?: WorkerStreamPresentationOptions,
 ): Extract<WorkerStreamRenderBlock, { type: "process_run" }> {
   const completedEntries: WorkerStreamEntry[] = [];
   const runningEntries: WorkerStreamEntry[] = [];
@@ -344,13 +380,16 @@ function buildProcessRunBlock(
   const categoryCounts: Partial<Record<ToolCallCategory, number>> = {};
   let totalDurationMs = 0;
   let thinkingCount = 0;
+  const isTerminalJob = isTerminalWorkerJobStatus(options?.jobStatus);
 
   let liveThinkingIdx = -1;
-  for (let i = streak.length - 1; i >= 0; i -= 1) {
-    const item = streak[i]!;
-    if (item.kind === "thinking" && item.streaming) {
-      liveThinkingIdx = i;
-      break;
+  if (!isTerminalJob) {
+    for (let i = streak.length - 1; i >= 0; i -= 1) {
+      const item = streak[i]!;
+      if (item.kind === "thinking" && item.streaming) {
+        liveThinkingIdx = i;
+        break;
+      }
     }
   }
   const liveThinkingEntry = liveThinkingIdx >= 0 ? streak[liveThinkingIdx]! : null;
@@ -367,7 +406,7 @@ function buildProcessRunBlock(
     }
 
     toolEntries.push(item);
-    const desc = describeToolCall(item);
+    const desc = describeToolCall(item, options);
     categoryCounts[desc.category] = (categoryCounts[desc.category] ?? 0) + 1;
     if (typeof item.toolDurationMs === "number" && item.toolDurationMs > 0) {
       totalDurationMs += item.toolDurationMs;
@@ -382,7 +421,7 @@ function buildProcessRunBlock(
     }
   }
 
-  const isLive = runningEntries.length > 0 || liveThinkingEntry !== null;
+  const isLive = !isTerminalJob && (runningEntries.length > 0 || liveThinkingEntry !== null);
   const hasIssues = failedEntries.length > 0;
   const toolCount = toolEntries.length;
 
@@ -418,7 +457,7 @@ function buildProcessRunBlock(
 
   let headline: string;
   if (toolCount === 1 && thinkingCount === 0) {
-    const desc = describeToolCall(toolEntries[0]!);
+    const desc = describeToolCall(toolEntries[0]!, options);
     headline = `${desc.verb} ${desc.target}`;
   } else if (
     toolCount === 1 &&
@@ -426,7 +465,7 @@ function buildProcessRunBlock(
     runningEntries.length === 0 &&
     failedEntries.length === 0
   ) {
-    const desc = describeToolCall(toolEntries[0]!);
+    const desc = describeToolCall(toolEntries[0]!, options);
     headline = `思考并${desc.verb} ${desc.target}`;
   } else if (toolCount === 0 && thinkingCount >= 1) {
     headline =
@@ -468,13 +507,14 @@ function buildProcessRunBlock(
 
 export function groupWorkerStreamBlocks(
   entries: readonly WorkerStreamEntry[],
+  options?: WorkerStreamPresentationOptions,
 ): WorkerStreamRenderBlock[] {
   const blocks: WorkerStreamRenderBlock[] = [];
   let processStreak: WorkerStreamEntry[] = [];
 
   const flushProcessStreak = () => {
     if (processStreak.length === 0) return;
-    blocks.push(buildProcessRunBlock(processStreak));
+    blocks.push(buildProcessRunBlock(processStreak, options));
     processStreak = [];
   };
 

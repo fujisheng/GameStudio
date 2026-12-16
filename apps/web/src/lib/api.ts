@@ -40,6 +40,7 @@ import type {
   MemberKind,
   Message,
   MessageType,
+  OutputLanguage,
   PairedDevice,
   Project,
   ProjectEngineType,
@@ -138,7 +139,10 @@ import type {
   WorkflowTemplate,
   WorkerSessionSummary,
   WorkerStreamEntry,
+  WorkspaceDirEntry,
   WorkspaceMode,
+  WorkspaceQuickRoot,
+  BrowseWorkspaceDirsResponse,
   CustomPluginPreviewStatusResponse,
   GenerateUnitySampleBody,
   ListStudioPluginsQuery,
@@ -188,6 +192,9 @@ export type {
   ExecutionTraceStep,
   ExecutionTraceStepKind,
   ProjectExecutionTrace,
+  BrowseWorkspaceDirsResponse,
+  WorkspaceDirEntry,
+  WorkspaceQuickRoot,
   LanDiscoveryStatusResponse,
   LanPairingRequestPublic,
   LanPairingStatus,
@@ -280,6 +287,7 @@ export interface CreateProjectFromIdeaPayload {
   genre?: StarterGameGenre;
   artStyle?: string;
   runnerId?: string;
+  parentDir?: string;
   autoStartResearch?: boolean;
 }
 
@@ -662,6 +670,7 @@ export interface StudioSettings {
   dispatcherModel: string;
   workerAgent: string;
   workerModel: string;
+  outputLanguage?: OutputLanguage;
   trustLevel: TrustLevel;
   maxAutoHealRounds: number;
   fastPathEnabled?: boolean;
@@ -1809,6 +1818,51 @@ export const api = {
     });
   },
 
+  browseWorkspaceDirectories(params?: {
+    path?: string;
+    showHidden?: boolean;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.path?.trim()) {
+      qs.set("path", params.path.trim());
+    }
+    if (params?.showHidden) {
+      qs.set("showHidden", "true");
+    }
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<BrowseWorkspaceDirsResponse>(
+      `/api/filesystem/directories${suffix}`,
+    );
+  },
+
+  createWorkspaceDirectory(payload: { parentPath: string; name: string }) {
+    return requestJson<{ path: string; name: string }>(
+      "/api/filesystem/directories",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  bindProjectWorkspace(
+    projectId: string,
+    payload: {
+      localPath: string;
+      standardize?: boolean;
+      standardizationMode?: StandardizationMode;
+    },
+  ) {
+    return requestJson<{
+      thread: ProjectDispatchThread;
+      audit: ProjectStructureAudit;
+      standardization: StandardizationApplyResult | null;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/workspace`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
   previewProjectStandardization(payload: {
     localPath: string;
     projectName?: string;
@@ -1818,6 +1872,7 @@ export const api = {
     return requestJson<{
       inspection: RunnerPathInspection;
       audit: ProjectStructureAudit;
+      existingProjects?: Array<{ id: string; name: string; slug: string }>;
     }>("/api/projects/standardization/preview", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -2711,8 +2766,9 @@ export const api = {
     });
   },
 
-  getRuntimeStatus() {
-    return requestJson<{ status: RuntimeStatus }>("/api/runtime/status");
+  getRuntimeStatus(refresh = false) {
+    const query = refresh ? "?refresh=1" : "";
+    return requestJson<{ status: RuntimeStatus }>(`/api/runtime/status${query}`);
   },
 
   getRuntimeProviders(refresh = false) {
@@ -2824,6 +2880,7 @@ export const api = {
       dispatcherModel: string;
       workerAgent: string;
       workerModel: string;
+      outputLanguage: OutputLanguage;
       trustLevel: TrustLevel;
       maxAutoHealRounds: number;
       fastPathEnabled: boolean;
@@ -3024,6 +3081,7 @@ export const api = {
     genre?: StarterGameGenre;
     artStyle?: string;
     localPath?: string;
+    parentDir?: string;
     autoStart?: boolean;
   }) {
     return requestJson<{

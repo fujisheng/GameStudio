@@ -32,6 +32,9 @@ import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
 import { TaskReportChangedFilesList } from "./TaskReportChangedFilesList";
 import { StudioSelect } from "./ui/StudioSelect";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 
 interface ProjectTaskReportsViewProps {
   projectId: string;
@@ -268,6 +271,8 @@ export function ProjectTaskReportsView({
     items: MediaLightboxItem[];
     index: number;
   } | null>(null);
+  const { scrollRef: listScrollRef } = useScrollFeather<HTMLDivElement>();
+  const { scrollRef: mainScrollRef } = useScrollFeather<HTMLElement>();
 
   const resolveArtifactMediaUrl = useCallback(
     (artPath: string, rawUrl?: string | null) =>
@@ -686,7 +691,7 @@ export function ProjectTaskReportsView({
           mobilePane === "reader" ? "hidden lg:flex" : "flex flex-1 lg:flex-none"
         }`}
       >
-        <div className="gs-wiki-header px-4 pt-4 pb-3 border-b flex flex-col gap-3 min-w-0">
+        <div className="gs-wiki-header shrink-0 px-4 pt-4 pb-3 border-b flex flex-col gap-3 min-w-0">
           <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-border)]">
@@ -781,9 +786,13 @@ export function ProjectTaskReportsView({
         </div>
 
         {/* 左侧可滚动列表 */}
-        <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-2.5 py-3 flex flex-col gap-4">
+        <div
+          ref={listScrollRef}
+          data-testid="task-reports-list-scroll"
+          className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-gutter:stable] gs-scroll-pane gs-scroll-feather px-2.5 py-3 flex flex-col gap-4"
+        >
           {error && (
-            <div className="gs-callout gs-callout-danger rounded-xl p-3 text-xs flex items-start justify-between gap-2">
+            <div className="gs-callout gs-callout-danger shrink-0 rounded-xl p-3 text-xs flex items-start justify-between gap-2">
               <span className="leading-relaxed">{error}</span>
               <button
                 type="button"
@@ -802,13 +811,14 @@ export function ProjectTaskReportsView({
             type="button"
             data-testid="task-reports-rollup-tab"
             data-selected={target.kind === "rollup" ? "true" : "false"}
+            aria-current={target.kind === "rollup" ? "page" : undefined}
             onClick={handleSelectRollup}
             title="项目任务报告汇总"
-            className="gs-wiki-doc-row gs-no-press w-full min-w-0 max-w-full rounded-xl pl-3 pr-2.5 py-2.5 text-left flex flex-col items-stretch overflow-hidden gap-1 border border-[var(--gs-border)] bg-[var(--gs-surface)]"
+            className="gs-wiki-doc-row gs-no-press shrink-0 w-full min-w-0 max-w-full rounded-xl pl-3 pr-2.5 py-2.5 text-left flex flex-col items-stretch overflow-hidden gap-1 border border-[var(--gs-border)] bg-[var(--gs-surface)]"
           >
             <div className="flex w-full items-center justify-between gap-2 min-w-0">
               <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-2 text-[13px] font-semibold text-[var(--gs-text)]">
-                <StudioIcon name="layers" size="sm" tone="accent" className="shrink-0" />
+                <StudioIcon name="layers" size="sm" tone="muted" className="shrink-0" />
                 <span className="truncate">项目任务报告汇总</span>
               </span>
             </div>
@@ -821,7 +831,7 @@ export function ProjectTaskReportsView({
           </button>
 
           {/* 任务报告列表 */}
-          <section className="flex flex-col gap-1 min-w-0">
+          <section className="flex flex-col gap-1 min-w-0 shrink-0">
             <div className="gs-wiki-section-header">
               <span className="gs-section-label min-w-0 truncate">各任务报告明细</span>
               <span className="gs-wiki-count-badge">{filteredReports.length}</span>
@@ -842,7 +852,7 @@ export function ProjectTaskReportsView({
             ) : filteredReports.length === 0 ? (
               <div className="px-3 py-8 text-center text-xs gs-text-muted">
                 {reports.length === 0
-                  ? "当前项目暂无任务报告，派发并执行任务后会自动沉淀于此。"
+                  ? "暂无任务报告，执行任务后自动生成。"
                   : "没有匹配当前筛选条件的任务报告。"}
               </div>
             ) : (
@@ -868,10 +878,11 @@ export function ProjectTaskReportsView({
                       data-testid="task-report-item"
                       data-task-id={rep.taskId}
                       data-selected={selected ? "true" : "false"}
+                      aria-current={selected ? "page" : undefined}
                       data-unread-completion={unreadCompletion ? "true" : "false"}
                       onClick={() => handleSelectTask(rep.taskId)}
                       title={rep.title}
-                      className="gs-wiki-doc-row gs-no-press w-full min-w-0 max-w-full rounded-lg pl-3 pr-2.5 py-2.5 text-left flex flex-col items-stretch overflow-hidden gap-1.5"
+                      className="gs-wiki-doc-row gs-no-press shrink-0 w-full min-w-0 max-w-full rounded-lg pl-3 pr-2.5 py-2.5 text-left flex flex-col items-stretch overflow-hidden gap-1.5"
                     >
                       <div className="flex w-full items-center justify-between gap-2 min-w-0">
                         <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-2 text-[12.5px]">
@@ -925,12 +936,12 @@ export function ProjectTaskReportsView({
           {unlinkedArtifacts.length > 0 && (
             <section
               data-testid="task-reports-legacy-artifacts"
-              className="flex flex-col gap-1 min-w-0 pt-3 border-t border-[var(--gs-wiki-hairline)]"
+              className="flex flex-col gap-1 min-w-0 shrink-0 pt-3 border-t border-[var(--gs-wiki-hairline)]"
             >
               <div className="gs-wiki-section-header min-w-0">
                 <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-1.5 gs-section-label">
                   <StudioIcon name="archive" size="xs" tone="muted" className="shrink-0" />
-                  <span className="truncate">过程产物归档（已隔离出 Wiki）</span>
+                  <span className="truncate">过程产物归档</span>
                 </span>
                 <span className="gs-wiki-count-badge shrink-0">
                   {unlinkedArtifacts.length}
@@ -945,9 +956,10 @@ export function ProjectTaskReportsView({
                       key={art.path}
                       type="button"
                       data-selected={selected ? "true" : "false"}
+                      aria-current={selected ? "page" : undefined}
                       onClick={() => handleSelectLegacyArtifact(art.path)}
                       title={`${art.title}\n${art.path}`}
-                      className="gs-wiki-doc-row gs-no-press w-full min-w-0 max-w-full rounded-lg pl-3 pr-2.5 py-2 text-left flex flex-col items-stretch overflow-hidden gap-1"
+                      className="gs-wiki-doc-row gs-no-press shrink-0 w-full min-w-0 max-w-full rounded-lg pl-3 pr-2.5 py-2 text-left flex flex-col items-stretch overflow-hidden gap-1"
                     >
                       <div className="flex w-full items-center justify-between gap-2 min-w-0">
                         <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
@@ -996,7 +1008,8 @@ export function ProjectTaskReportsView({
 
       {/* 右侧主画布：项目汇总 / 单任务结构化报告 / 历史过程产物 */}
       <main
-        className={`gs-split-main flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-4 py-4 sm:px-9 sm:py-7 ${
+        ref={mainScrollRef}
+        className={`gs-split-main flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-4 py-4 sm:px-9 sm:py-7 ${
           mobilePane === "list" ? "hidden lg:flex" : "flex"
         }`}
       >
@@ -1017,28 +1030,32 @@ export function ProjectTaskReportsView({
             data-testid="task-reports-rollup-view"
             className="mx-auto w-full max-w-[920px] min-w-0 flex flex-col gap-6 pb-10 gs-view-enter"
           >
-            <header className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--gs-wiki-hairline)] pb-5 min-w-0">
-              <div className="flex flex-col gap-1.5 min-w-0 flex-1 max-w-full">
+            <header className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--gs-wiki-hairline)] pb-4 min-w-0">
+              <div className="flex flex-col gap-1 min-w-0 flex-1 max-w-full">
                 <div className="inline-flex items-center gap-2 min-w-0 max-w-full text-[11px] font-medium gs-text-muted">
                   <StudioIcon name="layers" size="xs" className="shrink-0" />
-                  <span title={`${projectName} · 独立任务报告体系`} className="min-w-0 truncate">
-                    {projectName} · 独立任务报告体系
+                  <span title={projectName} className="min-w-0 truncate">
+                    {projectName}
                   </span>
                 </div>
-                <h2 className="min-w-0 break-words text-[22px] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
-                  项目任务报告与核心决策汇总
-                </h2>
-                <p className="text-xs gs-text-muted leading-relaxed max-w-[640px] min-w-0 break-words">
-                  所有单次任务的决策记录、最终实施方案、技术选型理由、整体架构设计与达成效果均统一收口于此，避免过程报告污染核心 Wiki 知识库。
-                </p>
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="min-w-0 break-words text-[22px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
+                    项目任务报告汇总
+                  </h2>
+                  <StudioHelpTip
+                    testId="reports-rollup-help"
+                    title={UI_HELP_COPY.processArchiveIsolation.title}
+                    content={UI_HELP_COPY.processArchiveIsolation.body}
+                  />
+                </div>
               </div>
             </header>
 
-            {/* 4 格 KPI 指标条 */}
+            {/* 4 格 KPI 指标条（无外框排版流） */}
             <div className="gs-report-kpi-grid">
-              <div className="gs-wiki-paper rounded-2xl p-4 flex flex-col gap-1">
+              <div className="gs-doc-surface border-b border-[var(--gs-hairline)] py-3 pr-2 flex flex-col gap-1">
                 <span className="text-[11px] gs-text-muted">任务报告总数</span>
-                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text)]">
+                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text-strong)]">
                   {summary?.totalTasks ?? 0}
                 </div>
                 <span className="text-[11px] gs-text-muted tabular-nums">
@@ -1046,44 +1063,45 @@ export function ProjectTaskReportsView({
                   {summary?.coveragePercent ?? 0}%
                 </span>
               </div>
-              <div className="gs-wiki-paper rounded-2xl p-4 flex flex-col gap-1">
-                <span className="text-[11px] gs-text-muted">结构化报告</span>
-                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text)]">
+              <div className="gs-doc-surface border-b border-[var(--gs-hairline)] py-3 pr-2 flex flex-col gap-1">
+                <span className="inline-flex items-center gap-1 text-[11px] gs-text-muted">
+                  <span>结构化报告</span>
+                  <StudioHelpTip
+                    testId="reports-kpi-fivedim-help"
+                    title={UI_HELP_COPY.fiveDimReport.title}
+                    content={UI_HELP_COPY.fiveDimReport.body}
+                  />
+                </span>
+                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text-strong)]">
                   {summary?.structuredReportsCount ?? 0}
                 </div>
-                <span className="text-[11px] gs-text-muted">
-                  含完整五维结构化字段
-                </span>
+                <span className="text-[11px] gs-text-subtle">五维完整</span>
               </div>
-              <div className="gs-wiki-paper rounded-2xl p-4 flex flex-col gap-1">
+              <div className="gs-doc-surface border-b border-[var(--gs-hairline)] py-3 pr-2 flex flex-col gap-1">
                 <span className="text-[11px] gs-text-muted">累计关键决策</span>
-                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text)]">
+                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text-strong)]">
                   {summary?.totalDecisionsCount ?? 0}
                 </div>
-                <span className="text-[11px] gs-text-muted">
-                  跨任务可追溯决策
-                </span>
+                <span className="text-[11px] gs-text-subtle">跨任务追溯</span>
               </div>
-              <div className="gs-wiki-paper rounded-2xl p-4 flex flex-col gap-1">
+              <div className="gs-doc-surface border-b border-[var(--gs-hairline)] py-3 pr-2 flex flex-col gap-1">
                 <span className="text-[11px] gs-text-muted">技术选型 / 过程产物</span>
-                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text)]">
+                <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text-strong)]">
                   {summary?.totalTechChoicesCount ?? 0}
                   <span className="text-sm font-normal gs-text-muted">
                     {" "}
                     / {summary?.totalProcessArtifactsCount ?? 0}
                   </span>
                 </div>
-                <span className="text-[11px] gs-text-muted">
-                  已拦截过程文档不入 Wiki
-                </span>
+                <span className="text-[11px] gs-text-subtle">过程归档已隔离出 Wiki</span>
               </div>
             </div>
 
             {/* 核心决策汇总 */}
-            <section className="gs-wiki-paper rounded-2xl p-5 flex flex-col gap-3.5">
+            <section className="gs-doc-section flex flex-col gap-3.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text)]">
-                  <StudioIcon name="shield-check" size="sm" tone="accent" />
+                <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="shield-check" size="sm" tone="muted" />
                   <span>跨任务关键决策汇总</span>
                 </h3>
                 <span className="text-[11px] gs-text-muted tabular-nums">
@@ -1092,18 +1110,18 @@ export function ProjectTaskReportsView({
               </div>
               {!summary || summary.recentDecisions.length === 0 ? (
                 <p className="text-xs gs-text-muted">
-                  暂无结构化决策记录，可在任意任务报告中补充或等待 Worker 结单自动提交。
+                  暂无结构化决策记录。
                 </p>
               ) : (
-                <div className="flex flex-col gap-2.5">
+                <div className="gs-doc-entry-list flex flex-col gap-3">
                   {summary.recentDecisions.map((d, idx) => (
                     <div
                       key={`${d.taskId}-${idx}`}
-                      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3.5 flex flex-col gap-1.5 min-w-0"
+                      className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
                         <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1 max-w-full">
-                          <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--gs-text)]">
+                          <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--gs-text-strong)]">
                             {d.title}
                           </span>
                           <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
@@ -1136,10 +1154,10 @@ export function ProjectTaskReportsView({
             </section>
 
             {/* 技术选型汇总 */}
-            <section className="gs-wiki-paper rounded-2xl p-5 flex flex-col gap-3.5">
+            <section className="gs-doc-section flex flex-col gap-3.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text)]">
-                  <StudioIcon name="cpu" size="sm" tone="accent" />
+                <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="cpu" size="sm" tone="muted" />
                   <span>技术方案与选型理由汇总</span>
                 </h3>
                 <span className="text-[11px] gs-text-muted tabular-nums">
@@ -1153,10 +1171,10 @@ export function ProjectTaskReportsView({
                   {summary.recentTechChoices.map((tc, idx) => (
                     <div
                       key={`${tc.taskId}-${idx}`}
-                      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3.5 flex flex-col gap-1.5 min-w-0"
+                      className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                        <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[12.5px] font-semibold text-[var(--gs-text)]">
+                        <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
                           {tc.topic}
                         </span>
                         <button
@@ -1185,24 +1203,24 @@ export function ProjectTaskReportsView({
             </section>
 
             {/* 整体架构演进摘要 */}
-            <section className="gs-wiki-paper rounded-2xl p-5 flex flex-col gap-3.5">
+            <section className="gs-doc-section flex flex-col gap-3.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text)]">
-                  <StudioIcon name="network" size="sm" tone="accent" />
+                <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="network" size="sm" tone="muted" />
                   <span>整体架构设计演进</span>
                 </h3>
               </div>
               {!summary || summary.architectureHighlights.length === 0 ? (
                 <p className="text-xs gs-text-muted">暂无架构设计记录。</p>
               ) : (
-                <div className="flex flex-col gap-2.5">
+                <div className="gs-doc-entry-list flex flex-col gap-3">
                   {summary.architectureHighlights.map((ah) => (
                     <div
                       key={ah.taskId}
-                      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3.5 flex flex-col gap-1.5 min-w-0"
+                      className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                        <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[12.5px] font-semibold text-[var(--gs-text)]">
+                        <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere] text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
                           {ah.taskTitle}
                         </span>
                         <button
@@ -1217,7 +1235,7 @@ export function ProjectTaskReportsView({
                         {ah.overview}
                       </p>
                       {ah.dataFlow && (
-                        <div className="text-[11px] font-mono gs-text-muted break-all">
+                        <div className="text-[11px] font-mono gs-text-muted break-words">
                           数据流：{ah.dataFlow}
                         </div>
                       )}
@@ -1253,10 +1271,20 @@ export function ProjectTaskReportsView({
                   >
                     {SOURCE_META[activeReport.source].label}
                   </span>
+                  <StudioHelpTip
+                    testId="report-source-help"
+                    title={UI_HELP_COPY.reportSource.title}
+                    content={UI_HELP_COPY.reportSource.body}
+                  />
                   <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-mono tabular-nums">
                     五维完整度 {activeReport.completeness.score}/
                     {activeReport.completeness.total}
                   </span>
+                  <StudioHelpTip
+                    testId="report-fivedim-help"
+                    title={UI_HELP_COPY.fiveDimReport.title}
+                    content={UI_HELP_COPY.fiveDimReport.body}
+                  />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1680,7 +1708,7 @@ export function ProjectTaskReportsView({
             ) : (
               <>
                 {/* 执行摘要 */}
-                <section className="gs-wiki-paper rounded-2xl p-5 flex flex-col gap-2 min-w-0">
+                <section className="gs-doc-surface pt-1 flex flex-col gap-2 min-w-0">
                   <div className="gs-section-label">执行摘要</div>
                   {activeReport.executiveSummary ? (
                     <MarkdownContent
@@ -1696,9 +1724,9 @@ export function ProjectTaskReportsView({
                 </section>
 
                 {/* 1. 采用的关键决策 */}
-                <section className="gs-wiki-paper rounded-2xl p-5 flex flex-col gap-3 min-w-0">
-                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text)]">
-                    <StudioIcon name="shield-check" size="sm" tone="accent" />
+                <section className="gs-doc-section flex flex-col gap-3 min-w-0">
+                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                    <StudioIcon name="shield-check" size="sm" tone="muted" />
                     <span>1. 采用的关键决策</span>
                     <span className="gs-wiki-count-badge">
                       {activeReport.decisions.length}
@@ -1706,17 +1734,17 @@ export function ProjectTaskReportsView({
                   </h3>
                   {activeReport.decisions.length === 0 ? (
                     <p className="text-xs gs-text-muted">
-                      本任务暂未记录独立决策项，可点击上方「编辑/补充」完善。
+                      暂无记录，可点击上方「编辑/补充」完善。
                     </p>
                   ) : (
-                    <div className="flex flex-col gap-2.5 min-w-0">
+                    <div className="gs-doc-entry-list flex flex-col gap-3 min-w-0">
                       {activeReport.decisions.map((d, idx) => (
                         <div
                           key={idx}
-                          className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3.5 flex flex-col gap-1.5 min-w-0"
+                          className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0"
                         >
                           <div className="flex flex-wrap items-center gap-2 min-w-0">
-                            <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--gs-text)]">
+                            <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--gs-text-strong)]">
                               {d.title}
                             </span>
                             <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
@@ -1743,9 +1771,9 @@ export function ProjectTaskReportsView({
                 </section>
 
                 {/* 2. 技术方案与选型理由 */}
-                <section className="gs-wiki-paper rounded-2xl p-5 flex flex-col gap-3 min-w-0">
-                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text)]">
-                    <StudioIcon name="cpu" size="sm" tone="accent" />
+                <section className="gs-doc-section flex flex-col gap-3 min-w-0">
+                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                    <StudioIcon name="cpu" size="sm" tone="muted" />
                     <span>2. 技术方案与选型理由</span>
                     <span className="gs-wiki-count-badge">
                       {activeReport.technicalChoices.length}
@@ -1753,17 +1781,17 @@ export function ProjectTaskReportsView({
                   </h3>
                   {activeReport.technicalChoices.length === 0 ? (
                     <p className="text-xs gs-text-muted">
-                      暂未记录技术方案选型与对比理由。
+                      暂未记录技术选型。
                     </p>
                   ) : (
-                    <div className="flex flex-col gap-2.5 min-w-0">
+                    <div className="gs-doc-entry-list flex flex-col gap-3 min-w-0">
                       {activeReport.technicalChoices.map((tc, idx) => (
                         <div
                           key={idx}
-                          className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3.5 flex flex-col gap-1.5 min-w-0"
+                          className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                            <span className="min-w-0 max-w-full text-[13px] font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                            <span className="min-w-0 max-w-full text-[13px] font-semibold text-[var(--gs-text-strong)] break-words [overflow-wrap:anywhere]">
                               {tc.topic}
                             </span>
                             <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10.5px]">
@@ -1793,9 +1821,9 @@ export function ProjectTaskReportsView({
                 </section>
 
                 {/* 3. 整体架构设计 */}
-                <section className="gs-wiki-paper rounded-2xl p-5 flex flex-col gap-3.5 min-w-0">
-                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text)]">
-                    <StudioIcon name="network" size="sm" tone="accent" />
+                <section className="gs-doc-section flex flex-col gap-3.5 min-w-0">
+                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                    <StudioIcon name="network" size="sm" tone="muted" />
                     <span>3. 整体架构设计</span>
                   </h3>
                   {!activeReport.architecture.overview &&
@@ -1803,7 +1831,7 @@ export function ProjectTaskReportsView({
                   !activeReport.architecture.dataFlow &&
                   activeReport.architecture.boundaries.length === 0 ? (
                     <p className="text-xs gs-text-muted">
-                      暂未记录整体架构设计说明。
+                      暂未记录架构设计。
                     </p>
                   ) : (
                     <div className="flex flex-col gap-3 min-w-0">
@@ -1819,20 +1847,20 @@ export function ProjectTaskReportsView({
                           {activeReport.architecture.modules.map((mod, idx) => (
                             <div
                               key={idx}
-                              className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 flex flex-col gap-1 min-w-0"
+                              className="gs-doc-entry py-1 flex flex-col gap-1 min-w-0"
                             >
-                              <div className="min-w-0 break-words [overflow-wrap:anywhere] text-[12.5px] font-semibold text-[var(--gs-text)]">
+                              <div className="min-w-0 break-words [overflow-wrap:anywhere] text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
                                 {mod.name}
                               </div>
                               <p className="text-[11.5px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
                                 {mod.responsibility}
                               </p>
                               {mod.paths.length > 0 && (
-                                <div className="flex flex-wrap gap-1 pt-1 min-w-0">
+                                <div className="flex flex-wrap gap-1.5 pt-0.5 min-w-0">
                                   {mod.paths.map((p) => (
                                     <code
                                       key={p}
-                                      className="max-w-full break-all rounded bg-[var(--gs-surface)] border border-[var(--gs-border)] px-1.5 py-0.5 font-mono text-[10px] gs-text-muted"
+                                      className="max-w-full break-all rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] gs-text-muted"
                                     >
                                       {p}
                                     </code>
@@ -1844,8 +1872,8 @@ export function ProjectTaskReportsView({
                         </div>
                       )}
                       {activeReport.architecture.dataFlow && (
-                        <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3.5 py-2.5 text-xs min-w-0 break-all">
-                          <span className="font-semibold text-[var(--gs-text)]">
+                        <div className="gs-doc-entry py-1 text-xs min-w-0 break-words">
+                          <span className="font-semibold text-[var(--gs-text-strong)]">
                             数据与状态流转：
                           </span>
                           <span className="font-mono text-[11.5px] gs-text-secondary">
@@ -1870,9 +1898,9 @@ export function ProjectTaskReportsView({
                 </section>
 
                 {/* 4. 最终实施方案 */}
-                <section className="gs-wiki-paper rounded-2xl p-5 flex flex-col gap-3.5 min-w-0">
-                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text)]">
-                    <StudioIcon name="wrench" size="sm" tone="accent" />
+                <section className="gs-doc-section flex flex-col gap-3.5 min-w-0">
+                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                    <StudioIcon name="wrench" size="sm" tone="muted" />
                     <span>4. 最终实施方案</span>
                   </h3>
 
@@ -1921,8 +1949,13 @@ export function ProjectTaskReportsView({
                   {/* 关联过程产物（已隔离出 Wiki，可在任务报告内直接查阅） */}
                   {activeReport.processArtifacts.length > 0 && (
                     <div className="flex flex-col gap-3 min-w-0 pt-2 border-t border-[var(--gs-wiki-hairline)]">
-                      <div className="text-[11px] font-semibold gs-text-muted">
-                        关联过程产物（已收口至任务报告，不污染 Wiki）
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold gs-text-muted">
+                        <span>关联过程产物</span>
+                        <StudioHelpTip
+                          testId="report-process-artifacts-help"
+                          title={UI_HELP_COPY.processArchiveIsolation.title}
+                          content={UI_HELP_COPY.processArchiveIsolation.body}
+                        />
                       </div>
 
                       {reportImageLightboxItems.length > 0 && (
@@ -1993,7 +2026,7 @@ export function ProjectTaskReportsView({
                             })}
                           </div>
                           {previewArtifactPath && (
-                            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-4 max-h-96 overflow-y-auto gs-scroll-pane">
+                            <div className="border-t border-[var(--gs-hairline)] pt-3 max-h-96 overflow-y-auto gs-scroll-pane">
                               {loadingArtifact ? (
                                 <div className="text-xs gs-text-muted">
                                   正在加载过程产物…
@@ -2052,9 +2085,9 @@ export function ProjectTaskReportsView({
                 </section>
 
                 {/* 5. 最终达成效果与验收证据 */}
-                <section className="gs-wiki-paper rounded-2xl p-5 flex flex-col gap-3.5 min-w-0">
-                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text)]">
-                    <StudioIcon name="check-circle" size="sm" tone="success" />
+                <section className="gs-doc-section flex flex-col gap-3.5 min-w-0">
+                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                    <StudioIcon name="check-circle" size="sm" tone="muted" />
                     <span>5. 最终达成效果与验收证据</span>
                   </h3>
 
@@ -2083,9 +2116,14 @@ export function ProjectTaskReportsView({
 
                   {activeReport.gateReport &&
                     activeReport.gateReport.checks.length > 0 && (
-                      <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 flex flex-col gap-1.5 min-w-0">
-                        <div className="text-[11px] font-semibold text-[var(--gs-text)]">
-                          确定性门禁校验
+                      <div className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0">
+                        <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--gs-text-strong)]">
+                          <span>确定性门禁校验</span>
+                          <StudioHelpTip
+                            testId="report-gate-help"
+                            title={UI_HELP_COPY.deterministicGate.title}
+                            content={UI_HELP_COPY.deterministicGate.body}
+                          />
                         </div>
                         {activeReport.gateReport.checks.map((chk) => (
                           <div
@@ -2108,8 +2146,8 @@ export function ProjectTaskReportsView({
                     )}
 
                   {activeReport.outcome.verification && (
-                    <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 text-xs leading-relaxed text-[var(--gs-text-secondary)] min-w-0">
-                      <div className="text-[11px] font-semibold text-[var(--gs-text)] mb-1">
+                    <div className="gs-doc-entry py-1 text-xs leading-relaxed text-[var(--gs-text-secondary)] min-w-0">
+                      <div className="text-[11px] font-semibold text-[var(--gs-text-strong)] mb-1">
                         验证与自测证据
                       </div>
                       <MarkdownContent
@@ -2170,8 +2208,8 @@ export function ProjectTaskReportsView({
               <h2 className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[20px] font-semibold text-[var(--gs-text)]">
                 {activeLegacyArtifact.title}
               </h2>
-              <div className="gs-callout gs-callout-warning rounded-xl px-3.5 py-2.5 text-xs">
-                <strong>已按 Wiki 准入边界隔离：</strong>
+              <div className="gs-doc-entry text-xs gs-text-secondary leading-relaxed">
+                <strong className="text-[var(--gs-text-strong)]">未纳入 Wiki：</strong>
                 {activeLegacyArtifact.exclusionDetail}
               </div>
             </header>
@@ -2220,7 +2258,7 @@ export function ProjectTaskReportsView({
                 />
               </div>
             ) : activeLegacyArtifact.kind === "video" ? (
-              <div className="gs-wiki-paper rounded-2xl p-4 sm:p-6">
+              <div className="gs-doc-surface py-2">
                 <VideoMediaCard
                   src={resolveArtifactMediaUrl(
                     activeLegacyArtifact.path,
@@ -2230,7 +2268,7 @@ export function ProjectTaskReportsView({
                 />
               </div>
             ) : activeLegacyArtifact.kind === "audio" ? (
-              <div className="gs-wiki-paper rounded-2xl p-4 sm:p-6">
+              <div className="gs-doc-surface py-2">
                 <AudioMediaCard
                   src={resolveArtifactMediaUrl(
                     activeLegacyArtifact.path,
@@ -2240,7 +2278,7 @@ export function ProjectTaskReportsView({
                 />
               </div>
             ) : loadingArtifact ? (
-              <div className="gs-wiki-paper rounded-2xl p-6 text-xs gs-text-muted">
+              <div className="gs-doc-surface py-4 text-xs gs-text-muted">
                 正在加载过程产物正文…
               </div>
             ) : artifactError ? (
@@ -2248,7 +2286,7 @@ export function ProjectTaskReportsView({
                 {artifactError}
               </div>
             ) : previewArtifactKind === "markdown" ? (
-              <div className="gs-wiki-paper rounded-2xl px-6 py-6 sm:px-8">
+              <div className="gs-doc-surface py-2">
                 <MarkdownContent
                   content={previewArtifactContent ?? ""}
                   className="gs-wiki-prose"
@@ -2260,7 +2298,7 @@ export function ProjectTaskReportsView({
                 />
               </div>
             ) : (
-              <pre className="gs-wiki-paper rounded-2xl p-5 font-mono text-xs overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+              <pre className="gs-doc-surface py-2 font-mono text-xs overflow-x-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                 {previewArtifactContent ?? ""}
               </pre>
             )}

@@ -237,7 +237,7 @@ export function MobileAppHeader({
             onRefresh={onRefreshSubscriptionUsage}
             onClearCooldown={onClearQuotaCooldown}
             onOpenQuotaSettings={() =>
-              onOpenSettings("efficiency", "subscription-quota-config")
+              onOpenSettings("quotas", "subscription-quota-config")
             }
           />
 

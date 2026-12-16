@@ -379,9 +379,9 @@ export function PluginStoreSection({
 
       {storeNotice && (
         <div className="px-4 py-2 text-xs">
-          <div className="gs-callout gs-callout-success flex items-center gap-2 rounded-lg px-3 py-1.5">
-            <StudioIcon name="check-circle" size="xs" tone="success" />
-            <span className="gs-status-text-success font-medium">
+          <div className="gs-callout gs-callout-neutral flex items-center gap-2 rounded-lg px-3 py-1.5">
+            <StudioIcon name="check-circle" size="xs" tone="secondary" />
+            <span className="gs-text-strong font-medium">
               {storeNotice}
             </span>
           </div>
@@ -392,7 +392,7 @@ export function PluginStoreSection({
         <div className="px-4 py-2 text-xs">
           <div className="gs-callout gs-callout-danger flex items-center gap-2 rounded-lg px-3 py-1.5">
             <StudioIcon name="alert-circle" size="xs" tone="danger" />
-            <span className="gs-status-text-danger">{storeError}</span>
+            <span className="text-[var(--gs-text)]">{storeError}</span>
           </div>
         </div>
       )}
@@ -402,9 +402,6 @@ export function PluginStoreSection({
           onSubmit={(e) => void handleRegisterSubmit(e)}
           className="px-4 py-4 space-y-3 text-xs"
         >
-          <p className="text-[11px] gs-text-muted leading-relaxed">
-            为后续游戏类型（如 Godot / Unreal / Custom HTML5）注册新的预览插件；注册后自动接入设置管理与项目「预览」沙箱管线。
-          </p>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">

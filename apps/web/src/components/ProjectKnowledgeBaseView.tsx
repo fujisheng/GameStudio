@@ -21,7 +21,10 @@ import {
   type ProjectStructureAudit,
 } from "../lib/api";
 import { resolveMediaUrl } from "../lib/runtime";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 import { useStudio } from "../lib/store";
 import { computeKnowledgeDocsSignature } from "../lib/sidebar-unread";
 import {
@@ -214,17 +217,25 @@ const SORT_OPTIONS: ReadonlyArray<{ key: KnowledgeSortBy; label: string }> = [
 
 const CORE_LEDGERS: ReadonlyArray<{
   label: string;
+  fileName: string;
   docPath: string;
   icon: "constraints" | "map" | "digest";
 }> = [
   {
     label: "硬约束",
+    fileName: "CONSTRAINTS.md",
     docPath: "docs/_ledger/CONSTRAINTS.md",
     icon: "constraints",
   },
-  { label: "活地图", docPath: "docs/_ledger/REPO_MAP.md", icon: "map" },
+  {
+    label: "活地图",
+    fileName: "REPO_MAP.md",
+    docPath: "docs/_ledger/REPO_MAP.md",
+    icon: "map",
+  },
   {
     label: "状态摘要",
+    fileName: "STATE_DIGEST.md",
     docPath: "docs/_ledger/STATE_DIGEST.md",
     icon: "digest",
   },
@@ -310,6 +321,9 @@ export function ProjectKnowledgeBaseView({
   const [governanceMenuOpen, setGovernanceMenuOpen] = useState(false);
   const [governanceOpen, setGovernanceOpen] = useState(false);
   const governanceMenuRef = useRef<HTMLDivElement | null>(null);
+  const { scrollRef: listScrollRef } = useScrollFeather<HTMLDivElement>();
+  const { scrollRef: readerScrollRef } = useScrollFeather<HTMLElement>();
+  const { scrollRef: govScrollRef } = useScrollFeather<HTMLDivElement>();
 
   useEffect(() => {
     if (!governanceMenuOpen) return;
@@ -518,6 +532,22 @@ export function ProjectKnowledgeBaseView({
   const items = useMemo(
     () => (listingProjectId === projectId ? (listing?.items ?? []) : []),
     [listingProjectId, projectId, listing],
+  );
+
+  const resolvedCoreLedgers = useMemo(
+    () =>
+      CORE_LEDGERS.map((ledger) => {
+        const matched = items.find(
+          (i) =>
+            i.isLedger &&
+            i.path.toLowerCase().endsWith(`/${ledger.fileName.toLowerCase()}`),
+        );
+        return {
+          ...ledger,
+          docPath: matched?.path ?? ledger.docPath,
+        };
+      }),
+    [items],
   );
 
   const filteredItems = useMemo(
@@ -932,10 +962,15 @@ export function ProjectKnowledgeBaseView({
               <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-border)]">
                 <StudioIcon name="book-open" size="sm" tone="primary" />
               </span>
-              <div className="min-w-0 flex items-baseline gap-2">
-                <h1 className="shrink-0 text-[14px] font-semibold tracking-tight text-[var(--gs-text)]">
+              <div className="min-w-0 flex items-center gap-1.5">
+                <h1 className="shrink-0 text-[14px] font-semibold tracking-tight text-[var(--gs-text-strong)]">
                   Wiki
                 </h1>
+                <StudioHelpTip
+                  testId="wiki-admission-help"
+                  title={UI_HELP_COPY.wikiAdmission.title}
+                  content={UI_HELP_COPY.wikiAdmission.body}
+                />
                 <span className="min-w-0 text-[11px] gs-text-muted tabular-nums truncate">
                   {canonicalCount === counts.all
                     ? `共 ${counts.all} 篇`
@@ -990,7 +1025,7 @@ export function ProjectKnowledgeBaseView({
                       className="gs-nav-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition"
                     >
                       <span className="inline-flex items-center gap-2">
-                        <StudioIcon name="shield-check" size="xs" tone="accent" />
+                        <StudioIcon name="shield-check" size="xs" tone="muted" />
                         <span>结构合规体检</span>
                       </span>
                       {structureAudit && (
@@ -1110,7 +1145,7 @@ export function ProjectKnowledgeBaseView({
             data-testid="kb-ledgers-strip"
             className="gs-wiki-ledger-bar flex items-center gap-1 rounded-lg px-2 py-1"
           >
-            {CORE_LEDGERS.map((ledger) => {
+            {resolvedCoreLedgers.map((ledger) => {
               const isSelected =
                 activeItem?.path === ledger.docPath && !createOpen;
               return (
@@ -1126,13 +1161,20 @@ export function ProjectKnowledgeBaseView({
                 </button>
               );
             })}
+            <StudioHelpTip
+              testId="wiki-ledgers-help"
+              title={UI_HELP_COPY.threeLedgers.title}
+              content={UI_HELP_COPY.threeLedgers.body}
+              className="ml-0.5"
+            />
           </div>
 
           {/* 按需展开的 Wiki 准入边界治理审计面板（默认收起，不占常规目录高度） */}
           {governanceOpen && listing?.governance && listing.governance.excludedCount > 0 && (
             <div
+              ref={govScrollRef}
               data-testid="wiki-governance-panel"
-              className="max-h-56 overflow-y-auto overflow-x-hidden gs-scroll-pane rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2 flex flex-col gap-1.5 min-w-0"
+              className="max-h-56 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2 flex flex-col gap-1.5 min-w-0"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-1 border-b border-[var(--gs-wiki-hairline)] min-w-0">
                 <span className="min-w-0 text-[10.5px] gs-text-muted break-words">
@@ -1430,7 +1472,10 @@ export function ProjectKnowledgeBaseView({
         </div>
 
         {/* 文档分区列表 */}
-        <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-2.5 py-3 flex flex-col gap-4">
+        <div
+          ref={listScrollRef}
+          className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-2.5 py-3 flex flex-col gap-4"
+        >
           {listError && (
             <div className="gs-callout gs-callout-danger rounded-xl p-3 text-xs">
               {listError}
@@ -1543,7 +1588,8 @@ export function ProjectKnowledgeBaseView({
 
       {/* 右侧 Stripe Docs 风格正文阅读 / 新建文档画布 */}
       <main
-        className={`gs-split-main flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-4 py-4 sm:px-9 sm:py-7 ${
+        ref={readerScrollRef}
+        className={`gs-split-main flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-4 py-4 sm:px-9 sm:py-7 ${
           mobilePane === "list" ? "hidden lg:flex" : "flex"
         }`}
       >
@@ -1593,17 +1639,19 @@ export function ProjectKnowledgeBaseView({
             <form
               data-testid="kb-create-form"
               onSubmit={handleCreateDoc}
-              className="mx-auto w-full max-w-[780px] gs-wiki-paper rounded-2xl p-6 flex flex-col gap-5"
+              className="mx-auto w-full max-w-[780px] gs-doc-surface py-2 flex flex-col gap-5"
             >
               <div className="flex items-start justify-between gap-3 border-b border-[var(--gs-wiki-hairline)] pb-4">
                 <div className="flex flex-col gap-1">
-                  <div className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-[var(--gs-text)]">
+                  <div className="flex items-center gap-2 text-[15px] font-semibold tracking-tight text-[var(--gs-text-strong)]">
                     <StudioIcon name="sparkles" size="md" tone="muted" />
                     <span>新建 Wiki 文档</span>
+                    <StudioHelpTip
+                      testId="wiki-create-admission-help"
+                      title={UI_HELP_COPY.wikiAdmission.title}
+                      content={UI_HELP_COPY.wikiAdmission.body}
+                    />
                   </div>
-                  <p className="text-xs gs-text-muted">
-                    Wiki 仅沉淀最终固化的核心知识资产（策划案、核心决策、架构设计、设计系统与长期基线）；单次任务过程报告请写入「任务报告」体系。
-                  </p>
                 </div>
                 <button
                   type="button"
@@ -1723,7 +1771,7 @@ export function ProjectKnowledgeBaseView({
                 选择左侧 Wiki 文档开始阅读
               </div>
               <p className="text-xs gs-text-muted leading-relaxed">
-                每次策划、技术、美术、QA Agent 交付的现行方案、实现报告与验收文档都会汇聚在项目 Wiki 中，并与历史规划清晰隔离。
+                固化策划、架构、设计与验收基线均沉淀于此。
               </p>
             </div>
           ) : (
@@ -1743,8 +1791,8 @@ export function ProjectKnowledgeBaseView({
                     >
                       {copiedPath ? (
                         <>
-                          <StudioIcon name="check" size="xs" tone="success" />
-                          <span className="gs-status-text-success">已复制</span>
+                          <StudioIcon name="check" size="xs" tone="primary" />
+                          <span className="text-[var(--gs-text-strong)]">已复制</span>
                         </>
                       ) : (
                         <>
@@ -1890,7 +1938,7 @@ export function ProjectKnowledgeBaseView({
                         · 非现行约束）
                       </div>
                       <p className="text-[11.5px] gs-text-secondary break-words [overflow-wrap:anywhere]">
-                        此文档仅用于阶段溯源，严禁覆盖现行 canonical 文档规则。
+                        此文档仅用于历史溯源，不覆盖现行 canonical 规范。
                         {activeItem.supersededBy && (
                           <span className="ml-1 font-mono break-all">
                             替代文档：{activeItem.supersededBy}
@@ -1922,7 +1970,7 @@ export function ProjectKnowledgeBaseView({
               {activeItem.kind === "video" ? (
                 <div
                   data-testid="kb-doc-viewer"
-                  className="gs-wiki-paper rounded-2xl p-4 sm:p-6"
+                  className="gs-doc-surface py-2"
                 >
                   {activeItem.rawUrl ? (
                     <VideoMediaCard
@@ -1938,7 +1986,7 @@ export function ProjectKnowledgeBaseView({
               ) : activeItem.kind === "audio" ? (
                 <div
                   data-testid="kb-doc-viewer"
-                  className="gs-wiki-paper rounded-2xl p-4 sm:p-6"
+                  className="gs-doc-surface py-2"
                 >
                   {activeItem.rawUrl ? (
                     <AudioMediaCard
@@ -1979,7 +2027,7 @@ export function ProjectKnowledgeBaseView({
                     </div>
                   )}
                   {siblingImages.length > 1 && (
-                    <div className="gs-wiki-paper rounded-2xl p-4 flex flex-col gap-3">
+                    <div className="gs-doc-section flex flex-col gap-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-[var(--gs-text)]">
                           同类别图片资产 ({siblingImages.length})
@@ -2033,7 +2081,7 @@ export function ProjectKnowledgeBaseView({
                   )}
                 </div>
               ) : loadingFile ? (
-                <div className="gs-wiki-paper rounded-2xl px-6 py-7 sm:px-9 sm:py-8 flex flex-col gap-4">
+                <div className="gs-doc-surface py-4 flex flex-col gap-4">
                   <div className="flex items-center gap-2 text-xs gs-text-muted">
                     <StudioIcon name="loader" size="sm" spin />
                     <span>正在加载文档正文…</span>
@@ -2054,7 +2102,7 @@ export function ProjectKnowledgeBaseView({
               ) : activeItem.kind === "markdown" ? (
                 <div
                   data-testid="kb-doc-viewer"
-                  className="gs-wiki-paper rounded-2xl px-6 py-6 sm:px-9 sm:py-8"
+                  className="gs-doc-surface py-1"
                 >
                   <MarkdownContent
                     content={displayMarkdown}

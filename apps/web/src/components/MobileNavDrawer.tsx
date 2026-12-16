@@ -9,6 +9,7 @@ import { MOBILE_PROJECT_SUBVIEWS } from "../lib/mobile-navigation";
 import { buildProjectDrawerCompactMeta } from "../lib/mobile-home-presenter";
 import { triggerHapticFeedback } from "../lib/runtime";
 import { resolveProjectDispatchSignal } from "../lib/status-signals";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 import type {
   ProjectDagState,
   ProjectViewMode,
@@ -116,6 +117,7 @@ export function MobileNavDrawer({
   >({});
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
+  const { scrollRef: drawerNavScrollRef } = useScrollFeather<HTMLElement>();
 
   useEffect(() => {
     if (!open) {
@@ -273,8 +275,9 @@ export function MobileNavDrawer({
 
         {/* Scrollable Nav: Global Home Link + Collapsible Project Tree */}
         <nav
+          ref={drawerNavScrollRef}
           aria-label="项目与全局导航树"
-          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-2.5 py-2.5 space-y-2.5 text-[13px]"
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-2.5 py-2.5 space-y-2.5 text-[13px]"
         >
           <div data-testid="drawer-global-section">
             <button
@@ -750,7 +753,7 @@ export function MobileNavDrawer({
               onClearCooldown={onClearQuotaCooldown}
               onOpenQuotaSettings={() => {
                 onClose();
-                onOpenSettings("efficiency", "subscription-quota-config");
+                onOpenSettings("quotas", "subscription-quota-config");
               }}
             />
           </div>

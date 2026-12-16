@@ -19,6 +19,20 @@ import {
 import { ArtifactPreview } from "./ArtifactPreview";
 import { TaskChatPanel } from "./TaskChatPanel";
 import { PanelResizeHandle } from "./ui/PanelResizeHandle";
+import { useScrollFeather } from "../lib/use-scroll-feather";
+
+const GATE_STATUS_LABELS: Readonly<Record<string, string>> = {
+  pending: "待处理",
+  approved: "已通过",
+  rejected: "已驳回",
+  changes_requested: "待修改",
+};
+
+const BLOCKER_STATUS_LABELS: Readonly<Record<string, string>> = {
+  open: "待解决",
+  resolved: "已解决",
+  waived: "已豁免",
+};
 
 type InspectorTab = "artifacts" | "chat" | "gates";
 
@@ -43,6 +57,7 @@ export function TaskInspectorDrawer() {
   const [detail, setDetail] = useState<TaskDetailResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+  const { scrollRef: bodyScrollRef } = useScrollFeather<HTMLDivElement>();
   const [actionError, setActionError] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
   const displayTaskIdRef = useRef<string | null>(null);
@@ -225,7 +240,7 @@ export function TaskInspectorDrawer() {
         {(
           [
             ["artifacts", "产物预览"],
-            ["chat", "会话(实时)"],
+            ["chat", "实时会话"],
             ["gates", "闸门与卡点"],
           ] as const
         ).map(([key, label]) => (
@@ -244,7 +259,10 @@ export function TaskInspectorDrawer() {
         ))}
       </div>
 
-      <div className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden gs-scroll-pane p-4 space-y-4">
+      <div
+        ref={bodyScrollRef}
+        className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden gs-scroll-pane gs-scroll-feather p-4 space-y-4"
+      >
         {actionError && (
           <div
             role="alert"
@@ -347,7 +365,8 @@ export function TaskInspectorDrawer() {
                               : "gs-text-muted"
                         }`}
                       >
-                        {GATE_TYPE_LABELS[g.gateType]} · {g.status}
+                        {GATE_TYPE_LABELS[g.gateType]} ·{" "}
+                        {GATE_STATUS_LABELS[g.status] ?? g.status}
                       </span>
                     </div>
                     {g.status === "pending" && (
@@ -400,7 +419,8 @@ export function TaskInspectorDrawer() {
                             : "gs-text-muted"
                         }`}
                       >
-                        {BLOCKER_CATEGORY_LABELS[b.category]} · {b.status}
+                        {BLOCKER_CATEGORY_LABELS[b.category]} ·{" "}
+                        {BLOCKER_STATUS_LABELS[b.status] ?? b.status}
                       </span>
                     </div>
                     {b.status === "open" && (
@@ -422,7 +442,7 @@ export function TaskInspectorDrawer() {
 
             <div className="space-y-2">
               <h4 className="gs-section-label">
-                执行 Run 历史 ({activeDetail.runs.length})
+                执行历史 ({activeDetail.runs.length})
               </h4>
               {activeDetail.runs.length === 0 ? (
                 <p className="gs-text-muted">尚未触发过运行</p>
@@ -430,7 +450,7 @@ export function TaskInspectorDrawer() {
                 activeDetail.runs.map((r) => (
                   <div
                     key={r.id}
-                    className="gs-surface-subtle rounded-xl border p-2.5 space-y-1 text-[11px]"
+                    className="gs-doc-entry py-0.5 space-y-1 text-[11px]"
                   >
                     <div className="flex items-center justify-between gap-2 min-w-0">
                       <span className="min-w-0 truncate font-medium text-[var(--gs-text)]">

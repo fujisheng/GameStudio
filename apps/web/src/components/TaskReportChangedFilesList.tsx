@@ -34,13 +34,13 @@ export function TaskReportChangedFilesList({
       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span
-            className={`${compact ? "text-xs font-semibold text-[var(--gs-text)]" : "text-[11px] font-semibold gs-text-muted"} inline-flex items-center gap-1.5`}
+            className={`${compact ? "text-xs font-semibold text-[var(--gs-text-strong)]" : "text-[11px] font-semibold gs-text-muted"} inline-flex items-center gap-1.5`}
           >
-            {compact && <StudioIcon name="file-code" size="sm" tone="accent" />}
+            {compact && <StudioIcon name="file-code" size="sm" tone="muted" />}
             <span>关键改动文件 ({files.length})</span>
           </span>
           <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
-            {compact ? "点击查看 Diff" : "点击文件在右侧查看 Diff"}
+            点击查看 Diff
           </span>
           {loading && <StudioIcon name="loader" size="xs" spin tone="muted" />}
         </div>
@@ -117,7 +117,7 @@ export function TaskReportChangedFilesList({
                         : "file-code"
                   }
                   size="xs"
-                  tone={isActive ? "accent" : "muted"}
+                  tone={isActive ? "primary" : "muted"}
                   className="shrink-0"
                 />
                 <span className="min-w-0 flex-1 overflow-hidden">
@@ -165,7 +165,7 @@ export function TaskReportChangedFilesList({
                 <span
                   className={
                     isActive
-                      ? "rounded bg-[var(--gs-accent)] px-1.5 py-0 font-sans text-[9.5px] font-semibold text-[var(--gs-accent-fg)]"
+                      ? "rounded border border-[var(--gs-border-strong)] bg-[var(--gs-surface-active)] px-1.5 py-0 font-sans text-[9.5px] font-semibold text-[var(--gs-text-strong)]"
                       : "rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0 font-sans text-[9.5px] font-medium gs-text-secondary transition group-hover:border-[var(--gs-border-strong)] group-hover:text-[var(--gs-text)]"
                   }
                 >
@@ -174,7 +174,7 @@ export function TaskReportChangedFilesList({
                 <StudioIcon
                   name="chevron-right"
                   size="xs"
-                  tone={isActive ? "accent" : "muted"}
+                  tone={isActive ? "primary" : "muted"}
                   className="shrink-0 transition-transform group-hover:translate-x-0.5"
                 />
               </span>

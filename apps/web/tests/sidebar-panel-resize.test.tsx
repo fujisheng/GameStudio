@@ -771,7 +771,7 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     expect(restoredDrawer.style.getPropertyValue("--gs-right-panel-w")).toBe("510px");
   });
 
-  it("exposes left and right default width sliders & reset buttons in StudioSettingsView general tab", async () => {
+  it("exposes left and right default width sliders & reset buttons in StudioSettingsView appearance tab", async () => {
     installResizeMockBackend();
     const user = userEvent.setup();
     render(<App />);
@@ -781,6 +781,7 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     await user.click(within(menu).getByTestId("nav-settings"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
+    await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
     const leftSlider = within(settingsView).getByTestId("settings-left-sidebar-width");
     const leftResetBtn = within(settingsView).getByTestId(
       "settings-reset-left-sidebar-width-button",

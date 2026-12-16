@@ -46,6 +46,9 @@ import {
 } from "../lib/store";
 import { PanelResizeHandle } from "./ui/PanelResizeHandle";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
 import { getStatusBadgeClass } from "../lib/theme-tokens";
 import { CapabilityResultViewer } from "./CapabilityResultViewer";
@@ -59,14 +62,26 @@ import {
   upsertWorkerStreamEntry,
 } from "../lib/worker-stream-presenter";
 
+const MERGE_STATUS_LABELS: Readonly<Record<string, string>> = {
+  queued: "排队",
+  merging: "合并中",
+  merged: "已合并",
+  needs_human: "待裁决",
+  discarded: "已废弃",
+  failed: "失败",
+};
+
+function getMergeStatusLabel(status: string): string {
+  return MERGE_STATUS_LABELS[status] ?? status;
+}
+
 function getEditorialToneClass(status: WorkerJobStatus | string): string {
   switch (getWorkerStatusTone(status)) {
-    case "success":
-      return "gs-editorial-card gs-editorial-card-success";
     case "warning":
       return "gs-editorial-card gs-editorial-card-warning";
     case "danger":
       return "gs-editorial-card gs-editorial-card-danger";
+    case "success":
     default:
       return "gs-editorial-card";
   }
@@ -243,6 +258,8 @@ export function ExecutionInspectorDrawer() {
   const [structuredReport, setStructuredReport] =
     useState<TaskReportRecord | null>(null);
   const [loadingStructuredReport, setLoadingStructuredReport] = useState(false);
+  const { scrollRef: globalQueueScrollRef } = useScrollFeather<HTMLDivElement>();
+  const { scrollRef: mainDrawerScrollRef } = useScrollFeather<HTMLDivElement>();
   const [diffFilesManifest, setDiffFilesManifest] =
     useState<TaskReportDiffFilesResponse | null>(null);
   const [loadingDiffFiles, setLoadingDiffFiles] = useState(false);
@@ -1170,11 +1187,13 @@ export function ExecutionInspectorDrawer() {
         className="mt-1.5 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-2 text-[11px]"
       >
         <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-[var(--gs-text)]">
-            切换 CLI / 交接工作区
-          </span>
-          <span className="text-[10px] gs-text-muted">
-            沿用同工作区继续推进
+          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--gs-text-strong)]">
+            <span>切换 CLI / 交接工作区</span>
+            <StudioHelpTip
+              testId="drawer-handoff-help"
+              title={UI_HELP_COPY.cliHandoff.title}
+              content={UI_HELP_COPY.cliHandoff.body}
+            />
           </span>
         </div>
         <div className="grid gap-1.5 sm:grid-cols-2">
@@ -1201,7 +1220,7 @@ export function ExecutionInspectorDrawer() {
               value={handoffModelId}
               disabled={handoffSubmitting}
               onChange={(e) => setHandoffModelId(e.target.value)}
-              placeholder="可选：目标模型 ID（留空按默认/同系）"
+              placeholder="目标模型 ID（可选）"
               className="gs-input w-full rounded-lg border px-2 py-1 text-[11px]"
             />
             <datalist id={modelListId}>
@@ -1219,7 +1238,7 @@ export function ExecutionInspectorDrawer() {
           value={handoffNote}
           disabled={handoffSubmitting}
           onChange={(e) => setHandoffNote(e.target.value)}
-          placeholder="可选：给下一位 CLI 的交接补充指令"
+          placeholder="交接说明（可选）"
           className="gs-input w-full rounded-lg border px-2 py-1 text-[11px]"
         />
         <div className="flex items-center justify-end gap-1.5">
@@ -1362,7 +1381,7 @@ export function ExecutionInspectorDrawer() {
             >
               {isGlobalQueueMode ? (
                 <>
-                  <StudioIcon name="layers" size="sm" tone="accent" />
+                  <StudioIcon name="layers" size="sm" tone="muted" />
                   <span
                     data-tauri-drag-region
                     className="text-[13px] font-semibold tracking-[-0.015em] truncate text-[var(--gs-text)]"
@@ -1581,15 +1600,23 @@ export function ExecutionInspectorDrawer() {
                     </span>
                   )}
                   {focusedMergeItem && (
-                    <span
-                      data-testid={`job-merge-badge-${activeTaskId}`}
-                      className={`gs-badge px-1.5 py-0 text-[10px] font-mono ${
-                        focusedMergeItem.status === "needs_human"
-                          ? "gs-badge-warning"
-                          : "gs-badge-neutral"
-                      }`}
-                    >
-                      {focusedMergeItem.tier} · {focusedMergeItem.status}
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        data-testid={`job-merge-badge-${activeTaskId}`}
+                        className={`gs-badge px-1.5 py-0 text-[10px] font-mono ${
+                          focusedMergeItem.status === "needs_human"
+                            ? "gs-badge-warning"
+                            : "gs-badge-neutral"
+                        }`}
+                      >
+                        {focusedMergeItem.tier} ·{" "}
+                        {getMergeStatusLabel(focusedMergeItem.status)}
+                      </span>
+                      <StudioHelpTip
+                        testId="drawer-merge-tier-help"
+                        title={UI_HELP_COPY.mergeTiers.title}
+                        content={UI_HELP_COPY.mergeTiers.body}
+                      />
                     </span>
                   )}
                 </div>
@@ -1704,6 +1731,11 @@ export function ExecutionInspectorDrawer() {
                             </button>
                           </>
                         )}
+                      <StudioHelpTip
+                        testId="drawer-recovery-help"
+                        title={UI_HELP_COPY.recoveryActions.title}
+                        content={UI_HELP_COPY.recoveryActions.body}
+                      />
                     </div>
                   )}
                   {activeJob &&
@@ -1757,8 +1789,9 @@ export function ExecutionInspectorDrawer() {
 
           {isGlobalQueueMode ? (
             <div
+              ref={globalQueueScrollRef}
               data-testid="drawer-global-queue-panel"
-              className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane p-4 space-y-3"
+              className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-4 space-y-3"
             >
               {globalQueueError && (
                 <div className="gs-callout gs-callout-danger rounded-xl px-3 py-2 text-xs">
@@ -1776,7 +1809,7 @@ export function ExecutionInspectorDrawer() {
                     全工作室当前暂无运行或待处理工单
                   </div>
                   <p className="text-[11px] gs-text-muted">
-                    可在「通用调度」发送跨项目指令，或在各项目下发起需求。
+                    可在「通用调度」或单项目发起需求。
                   </p>
                 </div>
               ) : (
@@ -1973,6 +2006,7 @@ export function ExecutionInspectorDrawer() {
 
           {/* 主体滚动区（单 Worker 实时对话及文件 Diff 模式下全高停靠，确保工具栏/输入框固定而内容区独立滚动） */}
           <div
+            ref={mainDrawerScrollRef}
             className={`flex-1 min-h-0 min-w-0 p-4 ${
               (executionDrawerTab === "workers" &&
                 isTaskFocused &&
@@ -1980,7 +2014,7 @@ export function ExecutionInspectorDrawer() {
                 effectiveWorkerSessions.length <= 1) ||
               isDiffViewActive
                 ? "flex flex-col overflow-hidden"
-                : "overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane"
+                : "overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather"
             }`}
           >
             <div
@@ -2050,9 +2084,9 @@ export function ExecutionInspectorDrawer() {
                           className="space-y-2.5"
                         >
                           <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11px]">
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
-                              <StudioIcon name="terminal" size="xs" tone="accent" />
-                              <span>能力工具实测结果（独立于 AI 任务报告）</span>
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text-strong)]">
+                              <StudioIcon name="terminal" size="xs" tone="muted" />
+                              <span>能力工具运行结果</span>
                             </span>
                             <button
                               type="button"
@@ -2077,7 +2111,7 @@ export function ExecutionInspectorDrawer() {
                               暂无执行报告
                             </div>
                             <p className="text-[11.5px] gs-text-muted leading-relaxed">
-                              在总控对话中派发任务后，最新执行结论、五维结构化报告与确定性门禁将第一时间呈现于此。
+                              派发任务后，执行结论与门禁校验将显示在此。
                             </p>
                           </div>
                         </div>
@@ -2623,6 +2657,11 @@ export function ExecutionInspectorDrawer() {
                           <StudioIcon name="retry" size="xs" tone="muted" />
                           <span>{compactingHistory ? "压缩中…" : "压缩记忆"}</span>
                         </button>
+                        <StudioHelpTip
+                          testId="drawer-compact-help"
+                          title={UI_HELP_COPY.compactContext.title}
+                          content={UI_HELP_COPY.compactContext.body}
+                        />
                         <button
                           type="button"
                           data-testid="trigger-reflect-button"
@@ -2633,6 +2672,11 @@ export function ExecutionInspectorDrawer() {
                           <StudioIcon name="sparkles" size="xs" tone="muted" />
                           <span>{reflectingEvolution ? "复盘中…" : "复盘进化"}</span>
                         </button>
+                        <StudioHelpTip
+                          testId="drawer-reflect-help"
+                          title={UI_HELP_COPY.reflectEvolution.title}
+                          content={UI_HELP_COPY.reflectEvolution.body}
+                        />
                       </div>
                       {projectId && (
                         <button
@@ -2658,7 +2702,7 @@ export function ExecutionInspectorDrawer() {
                           暂无当前任务执行记录
                         </div>
                         <p className="text-[11.5px] gs-text-muted">
-                          当前任务还没有调起后台 ACP Worker，可在左侧「任务看板」或「任务报告」查看历史任务。
+                          当前尚未调起后台 Worker，历史记录请见「任务看板」。
                         </p>
                       </div>
                     </div>
@@ -2839,7 +2883,8 @@ export function ExecutionInspectorDrawer() {
                                               : "gs-badge-neutral"
                                           }`}
                                         >
-                                          {mergeItem.tier} · {mergeItem.status}
+                                          {mergeItem.tier} ·{" "}
+                                          {getMergeStatusLabel(mergeItem.status)}
                                           {mergeItem.conflictingFiles.length > 0
                                             ? ` (${mergeItem.conflictingFiles.length} 冲突)`
                                             : ""}

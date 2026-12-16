@@ -446,7 +446,7 @@ export function deriveTurnExecutionStatus(
         scope === "global"
           ? "已收到你的消息，正在进入通用总控队列"
           : "已收到你的消息，正在进入总控队列",
-      detail: "已发出，等待总控签收并唤醒调度器…",
+      detail: "等待总控签收…",
       elapsedMs: Math.max(0, nowMs - pendingTurn.sentAt),
       steps: buildStageSteps("received"),
       ...baseCounts,
@@ -473,7 +473,7 @@ export function deriveTurnExecutionStatus(
       headline: "消息发送超时",
       detail:
         pendingTurn.errorMessage ||
-        "控制面未在预期时间内响应，你可以直接重试发送或刷新当前会话状态。",
+        "控制面暂未响应，可重试发送或刷新状态。",
       elapsedMs: Math.max(0, (pendingTurn.completedAt ?? nowMs) - pendingTurn.sentAt),
       steps: buildStageSteps("timeout", { hasSendFailure: true }),
       ...baseCounts,
@@ -610,7 +610,7 @@ export function deriveTurnExecutionStatus(
         stageLabel: "超时",
         headline: "等待总控回复超时",
         detail:
-          "总控分析等待时间已超过预期，后台可能仍在处理或已停滞；建议先刷新状态，或重新发起本轮指令。",
+          "分析等待超时，后台可能仍在处理，可刷新状态或重新发起。",
         elapsedMs,
         steps: buildStageSteps("timeout"),
         ...baseCounts,
@@ -711,7 +711,7 @@ export function deriveTurnExecutionStatus(
     const endedAt = pendingTurn?.completedAt ?? nowMs;
     const detail =
       totalWorkersCount > 0 && thread?.status === "new_outcome"
-        ? `本轮 ${doneWorkers.length}/${totalWorkersCount} 项协同任务已完成，可在上方查看成果或打开右侧执行详情。`
+        ? `本轮 ${doneWorkers.length}/${totalWorkersCount} 项任务已完成。`
         : scope === "global"
           ? "通用总控已完成本轮回复。"
           : "总控已完成本轮回复。";

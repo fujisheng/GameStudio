@@ -972,7 +972,7 @@ describe("Product UX Review v2 — Wave 2 (P0-3 UI, P1-2, P1-3, P1-4, P1-5)", ()
 
     await user.click(within(popover).getByTestId("quota-popover-settings-button"));
     const settingsView = await screen.findByTestId("studio-settings-view");
-    expect(within(settingsView).getByTestId("settings-nav-efficiency")).toHaveAttribute(
+    expect(within(settingsView).getByTestId("settings-nav-quotas")).toHaveAttribute(
       "data-active",
       "true",
     );

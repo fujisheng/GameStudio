@@ -22,7 +22,7 @@ export function MessageReceiptBadge({ state }: MessageReceiptBadgeProps) {
         className="gs-receipt-pop inline-flex items-center gap-1.5 text-[11px] gs-text-muted tabular-nums"
       >
         <span className="gs-status-beacon h-2 w-2 rounded-full bg-[var(--gs-accent)]" />
-        <span>已发出 · 进入队列中</span>
+        <span>已发出 · 排队中</span>
       </div>
     );
   }
@@ -34,8 +34,8 @@ export function MessageReceiptBadge({ state }: MessageReceiptBadgeProps) {
         data-receipt-state="accepted"
         className="gs-receipt-pop inline-flex items-center gap-1 text-[11px] gs-text-muted"
       >
-        <StudioIcon name="check" size="xs" tone="success" />
-        <span>总控已接收 · 已入队</span>
+        <StudioIcon name="check" size="xs" tone="secondary" />
+        <span>总控已接收</span>
       </div>
     );
   }
@@ -48,7 +48,7 @@ export function MessageReceiptBadge({ state }: MessageReceiptBadgeProps) {
         className="gs-receipt-pop inline-flex items-center gap-1 text-[11px] gs-status-text-warning font-medium"
       >
         <StudioIcon name="clock" size="xs" />
-        <span>发送超时 · 未收到确认</span>
+        <span>发送超时</span>
       </div>
     );
   }

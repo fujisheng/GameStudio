@@ -488,7 +488,7 @@ describe("3. Settings UI Integration, Independent Switching, Persistence & Foote
     document.documentElement.removeAttribute("style");
   });
 
-  it("renders typography controls inside '常规与外观', switches UI/Chat/Code independently, persists across reload, and resets cleanly", async () => {
+  it("renders typography controls inside '外观与排版', switches UI/Chat/Code independently, persists across reload, and resets cleanly", async () => {
     installMockBackend();
     const user = userEvent.setup();
     const view = render(<App />);
@@ -508,6 +508,7 @@ describe("3. Settings UI Integration, Independent Switching, Persistence & Foote
     await user.click(within(menu).getByTestId("nav-settings"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
+    await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
     const typoCard = within(settingsView).getByTestId("settings-typography-card");
     expect(typoCard).toBeInTheDocument();
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
@@ -610,6 +611,9 @@ describe("3. Settings UI Integration, Independent Switching, Persistence & Foote
     const reopenedMenu = await screen.findByTestId("account-menu-popover");
     await user.click(within(reopenedMenu).getByTestId("nav-settings"));
     const reopenedSettings = await screen.findByTestId("studio-settings-view");
+    await user.click(
+      within(reopenedSettings).getByTestId("settings-nav-appearance"),
+    );
     const resetBtn = within(reopenedSettings).getByTestId(
       "settings-typography-reset-button",
     );

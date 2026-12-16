@@ -361,7 +361,7 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
     return { patchPluginCalls, registerCalls };
   }
 
-  it("keeps strict 5-category Settings nav, renders Plugin Store with「Unity 游戏预览」, supports install/toggle/config & custom plugin registration", async () => {
+  it("keeps 3-group 9-category Settings nav, renders Plugin Store with「Unity 游戏预览」under 'plugins', supports install/toggle/config & custom plugin registration", async () => {
     const { patchPluginCalls, registerCalls } = installSettingsStoreBackend();
     const user = userEvent.setup();
     render(<App />);
@@ -371,17 +371,27 @@ describe("2. Settings Plugin Store UI & Management (5-Category Constraint)", () 
     await user.click(within(menu).getByTestId("nav-settings"));
 
     const settingsView = await screen.findByTestId("studio-settings-view");
-    const navButtons = within(settingsView).getAllByTestId(/^settings-nav-/);
+    const navButtons = within(settingsView).getAllByTestId(/^settings-nav-(?!group-)/);
     expect(navButtons.map((el) => el.getAttribute("data-testid"))).toEqual([
       "settings-nav-general",
+      "settings-nav-appearance",
+      "settings-nav-models",
       "settings-nav-dispatch",
-      "settings-nav-efficiency",
+      "settings-nav-quotas",
+      "settings-nav-plugins",
       "settings-nav-network",
+      "settings-nav-updates",
       "settings-nav-account",
     ]);
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
-    // Plugin Store card & Markdown Plugins card both live inside general
+    // General no longer mixes Plugin Store; navigate to plugins
+    expect(
+      within(settingsView).queryByTestId("settings-plugin-store-card"),
+    ).toBeNull();
+    await user.click(within(settingsView).getByTestId("settings-nav-plugins"));
+
+    // Plugin Store card & Markdown Plugins card both live inside plugins
     const storeCard = await within(settingsView).findByTestId(
       "settings-plugin-store-card",
     );

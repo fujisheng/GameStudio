@@ -308,7 +308,7 @@ describe("3. Flat CSS Token & Control Contract (index.css & mobile-app.css)", ()
       expect(block).toMatch(/--gs-inner-highlight:\s*transparent;/);
     }
 
-    for (const cls of [".gs-topbar", ".gs-mobile-header", ".gs-mobile-tabbar", ".gs-quota-popover"]) {
+    for (const cls of [".gs-topbar", ".gs-mobile-header", ".gs-mobile-tabbar"]) {
       const blk = extractCssBlock(indexCss, cls);
       expect(blk, `${cls} must not use backdrop-filter`).not.toContain("backdrop-filter");
     }

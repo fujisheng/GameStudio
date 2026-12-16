@@ -99,7 +99,9 @@ class RecoveryMockWebSocket {
 interface MockControlPlaneState {
   meAvailable: boolean;
   dataAvailable: boolean;
+  loginAvailable?: boolean;
   meAttempts: number;
+  loginAttempts?: number;
   projectListAttempts: number;
 }
 
@@ -119,6 +121,18 @@ function installDesktopFetchMock(state: MockControlPlaneState) {
         throw new TypeError("Failed to fetch");
       }
       return jsonResponse({ user: TEST_USER, producerMemberId: "mem-1" });
+    }
+
+    if (pathname === "/api/auth/login") {
+      state.loginAttempts = (state.loginAttempts ?? 0) + 1;
+      if (state.loginAvailable === false) {
+        throw new TypeError("Failed to fetch");
+      }
+      return jsonResponse({
+        user: TEST_USER,
+        producerMemberId: "mem-1",
+        sessionToken: "desktop-login-token",
+      });
     }
 
     if (!state.dataAvailable) {
@@ -309,6 +323,7 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
   afterEach(() => {
     vi.useRealTimers();
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -492,5 +507,231 @@ describe("Desktop local server wakeup & never-give-up reconnect (TDD)", () => {
       expect(screen.getByTestId("probe-auth")).toHaveTextContent("authenticated");
       expect(screen.getByTestId("probe-count")).toHaveTextContent("1");
     });
+  });
+
+  it("Case D: cold-start proactively invokes ensure_local_server BEFORE /api/auth/me when localServerRunning is false", async () => {
+    setServerBaseUrl("http://127.0.0.1:3900");
+    setAppSessionToken("desktop-token-d");
+
+    const state: MockControlPlaneState = {
+      meAvailable: false,
+      dataAvailable: true,
+      meAttempts: 0,
+      projectListAttempts: 0,
+    };
+    const timeline: string[] = [];
+    const baseFetch = installDesktopFetchMock(state);
+    const wrappedFetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const rawUrl =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      const pathname = new URL(rawUrl, "http://127.0.0.1:3900").pathname;
+      if (pathname === "/api/auth/me") {
+        timeline.push("fetch:/api/auth/me");
+      }
+      return await baseFetch.getMockImplementation()!(input, init);
+    });
+    expect(wrappedFetch).toBeDefined();
+
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (cmd: string) => {
+        timeline.push(`invoke:${cmd}`);
+        if (cmd === "get_desktop_runtime_info") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: false,
+            appVersion: "0.4.12",
+            localServerAvailable: false,
+            localServerRunning: false,
+            canLaunchLocalServer: true,
+          };
+        }
+        if (cmd === "ensure_local_server") {
+          state.meAvailable = true;
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: true,
+            appVersion: "0.4.12",
+            localServerAvailable: true,
+            localServerRunning: true,
+            canLaunchLocalServer: true,
+            serverSource: "bundled",
+          };
+        }
+        return null;
+      }),
+    };
+
+    function Probe() {
+      const { authStatus, projects } = useStudio();
+      return (
+        <div>
+          <span data-testid="probe-auth">{authStatus}</span>
+          <span data-testid="probe-count">{projects.length}</span>
+        </div>
+      );
+    }
+
+    render(
+      <StudioProvider>
+        <Probe />
+      </StudioProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("probe-auth")).toHaveTextContent("authenticated");
+      expect(screen.getByTestId("probe-count")).toHaveTextContent("1");
+    });
+
+    const ensureIdx = timeline.indexOf("invoke:ensure_local_server");
+    const firstMeIdx = timeline.indexOf("fetch:/api/auth/me");
+    expect(ensureIdx).toBeGreaterThan(-1);
+    expect(firstMeIdx).toBeGreaterThan(ensureIdx);
+    expect(state.meAttempts).toBe(1);
+  });
+
+  it("Case E: submitting login on LoginView wakes stopped local server and retries login transparently", async () => {
+    setServerBaseUrl("http://127.0.0.1:3900");
+
+    const state: MockControlPlaneState = {
+      meAvailable: false,
+      dataAvailable: true,
+      loginAvailable: false,
+      meAttempts: 0,
+      loginAttempts: 0,
+      projectListAttempts: 0,
+    };
+    installDesktopFetchMock(state);
+
+    let ensureCalls = 0;
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === "get_desktop_runtime_info") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: false,
+            appVersion: "0.4.12",
+            localServerAvailable: false,
+            localServerRunning: false,
+            canLaunchLocalServer: true,
+          };
+        }
+        if (cmd === "ensure_local_server") {
+          ensureCalls += 1;
+          if (ensureCalls >= 2) {
+            state.loginAvailable = true;
+            state.meAvailable = true;
+          }
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: ensureCalls >= 2,
+            appVersion: "0.4.12",
+            localServerAvailable: ensureCalls >= 2,
+            localServerRunning: ensureCalls >= 2,
+            canLaunchLocalServer: true,
+          };
+        }
+        return null;
+      }),
+    };
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    const pwdInput = await screen.findByLabelText("登录口令");
+    await user.type(pwdInput, "gamestudio");
+    await user.click(screen.getByRole("button", { name: /进入创作台/ }));
+
+    expect(await screen.findByText("桌面控制面已就绪。")).toBeInTheDocument();
+    expect(ensureCalls).toBe(2);
+    expect(state.loginAttempts).toBe(2);
+  });
+
+  it("Case F: LoginView displays desktop server diagnostic & retry button, and recovers on local-server-recovered event", async () => {
+    setServerBaseUrl("http://127.0.0.1:3900");
+    setAppSessionToken("desktop-token-f");
+
+    const state: MockControlPlaneState = {
+      meAvailable: false,
+      dataAvailable: true,
+      meAttempts: 0,
+      projectListAttempts: 0,
+    };
+    installDesktopFetchMock(state);
+
+    let recoveredHandler: (() => void) | null = null;
+    let shouldSucceedOnRetry = false;
+    (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+      event: {
+        listen: vi.fn((event: string, handler: () => void) => {
+          if (event === "local-server-recovered") {
+            recoveredHandler = handler;
+          }
+          return () => {};
+        }),
+      },
+    };
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === "get_desktop_runtime_info") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: false,
+            appVersion: "0.4.12",
+            localServerAvailable: false,
+            localServerRunning: false,
+            canLaunchLocalServer: true,
+            lastServerError: "未找到本机 node 运行环境",
+          };
+        }
+        if (cmd === "ensure_local_server") {
+          if (shouldSucceedOnRetry) {
+            state.meAvailable = true;
+            return {
+              serverUrl: "http://127.0.0.1:3900",
+              managedServer: true,
+              appVersion: "0.4.12",
+              localServerAvailable: true,
+              localServerRunning: true,
+              canLaunchLocalServer: true,
+              lastServerError: null,
+            };
+          }
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: false,
+            appVersion: "0.4.12",
+            localServerAvailable: false,
+            localServerRunning: false,
+            canLaunchLocalServer: true,
+            lastServerError: "未找到本机 node 运行环境",
+          };
+        }
+        return null;
+      }),
+    };
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    const diagBox = await screen.findByTestId("desktop-local-server-error");
+    expect(diagBox).toHaveTextContent("未找到本机 node 运行环境");
+
+    // Clicking retry triggers ensure_local_server; when still failing it keeps diagnostic,
+    // and when local-server-recovered fires with saved token, workspace recovers automatically!
+    const retryBtn = screen.getByTestId("desktop-local-server-retry");
+    await user.click(retryBtn);
+    expect(screen.getByTestId("desktop-local-server-error")).toBeInTheDocument();
+
+    shouldSucceedOnRetry = true;
+    state.meAvailable = true;
+    act(() => {
+      recoveredHandler?.();
+    });
+
+    expect(await screen.findByText("桌面控制面已就绪。")).toBeInTheDocument();
   });
 });

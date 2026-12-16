@@ -154,8 +154,8 @@ function CodeScriptBlock({
           >
             {copied ? (
               <>
-                <StudioIcon name="check" size="xs" tone="success" />
-                <span className="gs-status-text-success">已复制</span>
+                <StudioIcon name="check" size="xs" />
+                <span className="text-[var(--gs-terminal-text)]">已复制</span>
               </>
             ) : (
               <>

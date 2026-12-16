@@ -8,12 +8,15 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { StudioIcon } from "./icons";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
 import {
   type SubscriptionQuotaItem,
   type SubscriptionUsageSummary,
   type UsageRangeLevel,
 } from "@gamestudio/protocol";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 import {
   formatCompactNumber,
   formatItemRemainingShort,
@@ -391,6 +394,7 @@ export function SubscriptionQuotaEntry({
   const [refreshing, setRefreshing] = useState(false);
   const [clearingPoolKey, setClearingPoolKey] = useState<string | null>(null);
   const [popoverStyle, setPopoverStyle] = useState<CSSProperties>({});
+  const { scrollRef: quotaCardsScrollRef } = useScrollFeather<HTMLDivElement>();
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null && typeof window !== "undefined") {
@@ -590,9 +594,14 @@ export function SubscriptionQuotaEntry({
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="font-semibold text-[13.5px] tracking-[-0.015em] text-[var(--gs-text)] truncate">
+              <span className="font-semibold text-[13.5px] tracking-[-0.015em] text-[var(--gs-text-strong)] truncate">
                 订阅额度
               </span>
+              <StudioHelpTip
+                testId="quota-popover-help"
+                title={UI_HELP_COPY.subscriptionQuota.title}
+                content={UI_HELP_COPY.subscriptionQuota.body}
+              />
               {usage && (
                 <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1.5 py-[1px] text-[10px] font-medium gs-text-secondary shrink-0">
                   {usage.overall.label}
@@ -760,7 +769,10 @@ export function SubscriptionQuotaEntry({
 
             {/* Per-Subscription Detail Cards */}
             {orderedPopoverItems.length > 0 && (
-              <div className="max-h-[min(340px,50dvh)] overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane space-y-2 pr-0.5">
+              <div
+                ref={quotaCardsScrollRef}
+                className="max-h-[min(340px,50dvh)] overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather space-y-2 pr-0.5"
+              >
                 {orderedPopoverItems.map((item) => (
                   <SubscriptionItemCard key={item.id} item={item} />
                 ))}
@@ -773,8 +785,15 @@ export function SubscriptionQuotaEntry({
                 data-testid="quota-cooldowns-section"
                 className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-2.5 space-y-1.5"
               >
-                <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold text-[var(--gs-text)]">
-                  <span>当前限额冷却池（自动切换中）</span>
+                <div className="flex items-center justify-between gap-2 text-[10.5px] font-semibold text-[var(--gs-text-strong)]">
+                  <span className="inline-flex items-center gap-1">
+                    <span>限额冷却池</span>
+                    <StudioHelpTip
+                      testId="quota-cooldown-help"
+                      title={UI_HELP_COPY.quotaCooldownPool.title}
+                      content={UI_HELP_COPY.quotaCooldownPool.body}
+                    />
+                  </span>
                   <span className="gs-text-muted tabular-nums">
                     {usage.quotaCooldowns!.length} 项
                   </span>

@@ -19,6 +19,7 @@ import type {
   WorkflowTemplate,
 } from "@gamestudio/protocol";
 import { App } from "../src/App";
+import type { SettingsSection } from "../src/lib/settings-catalog";
 import {
   getStudioSelectOptionValues,
   selectStudioOption,
@@ -2319,7 +2320,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
   async function openSettings(
     user: ReturnType<typeof userEvent.setup>,
-    section?: "general" | "dispatch" | "efficiency" | "network" | "account",
+    section?: SettingsSection,
   ) {
     const menu = await openAccountMenu(user);
     await user.click(within(menu).getByTestId("nav-settings"));
@@ -3259,7 +3260,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       "/Volumes/FData/NewCardGame",
     );
     await user.click(
-      within(projModal).getByRole("button", { name: "检测路径与能力包" }),
+      within(projModal).getByTestId("import-preview-structure-btn"),
     );
     expect(
       await within(projModal).findByText(/发现 1 个本地技能/),
@@ -3303,13 +3304,14 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     // 默认深炭石墨主题，并在设置中心支持一键切换深浅主题与专业工程视图
     expect(document.documentElement.dataset.theme).toBe("dark");
-    const settingsView = await openSettings(user, "general");
+    const settingsView = await openSettings(user, "appearance");
     await user.click(within(settingsView).getByTestId("theme-toggle-button"));
     expect(document.documentElement.dataset.theme).toBe("light");
     await user.click(within(settingsView).getByTestId("theme-toggle-button"));
     expect(document.documentElement.dataset.theme).toBe("dark");
 
     // 1. 切到专业模式的游戏大厅并使用自然语言描述想做的游戏
+    await user.click(within(settingsView).getByTestId("settings-nav-general"));
     await user.click(within(settingsView).getByTestId("pro-mode-toggle"));
     await user.click(await screen.findByTestId("nav-dashboard"));
     await user.type(
@@ -3611,10 +3613,11 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(screen.getByTestId("nav-triage"));
     expect(await screen.findByTestId("quick-triage-view")).toBeInTheDocument();
 
-    const settingsView = await openSettings(user, "dispatch");
+    const settingsView = await openSettings(user, "models");
     expect(
       within(settingsView).getByTestId("settings-dispatcher-agent"),
     ).toHaveAttribute("data-value", "opencode2");
+    await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
     await selectStudioOption(
       user,
       within(settingsView).getByTestId("settings-trust-level"),
@@ -3680,7 +3683,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
         bgHex: "#181818",
       });
 
-      const settingsView = await openSettings(user, "general");
+      const settingsView = await openSettings(user, "appearance");
       await user.click(within(settingsView).getByTestId("theme-toggle-button"));
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "light",
@@ -4450,13 +4453,13 @@ describe("@gamestudio/web PWA & Workbench", () => {
       ).toBe(true);
     });
 
-    // 5. Studio settings exposes efficiency/tiering/evolution card under efficiency category
-    await openSettings(user, "efficiency");
-    const effCard = await screen.findByTestId("settings-efficiency-card");
-    expect(within(effCard).getByText("效能与进化")).toBeInTheDocument();
+    // 5. Studio settings exposes evolution card under dispatch category
+    await openSettings(user, "dispatch");
+    const evoCard = await screen.findByTestId("settings-evolution-card");
+    expect(within(evoCard).getByText("系统自进化")).toBeInTheDocument();
     await selectStudioOption(
       user,
-      within(effCard).getByTestId("settings-evolution-mode"),
+      within(evoCard).getByTestId("settings-evolution-mode"),
       "auto_project",
     );
     await user.click(screen.getByTestId("save-studio-settings-button"));
@@ -4689,16 +4692,20 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(within(menu).getByTestId("menu-refresh-all-button")).toBeInTheDocument();
     expect(within(menu).getByTestId("menu-logout-button")).toBeInTheDocument();
 
-    // 3. 进入分类设置中心，检查 5 大分类并修改本地偏好
+    // 3. 进入分类设置中心，检查 3 组 9 分类并修改本地偏好
     await user.click(within(menu).getByTestId("nav-settings"));
     const settingsView = await screen.findByTestId("studio-settings-view");
     expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-appearance")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-models")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-dispatch")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-efficiency")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-quotas")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-plugins")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-network")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-updates")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-account")).toBeInTheDocument();
 
-    // 开关桌面提醒与发送快捷键，并重置右侧详情栏默认宽度
+    // 开关桌面提醒与发送快捷键（在「常规」），并重置右侧详情栏默认宽度（在「外观与排版」）
     const notifToggle = within(settingsView).getByTestId("settings-notifications-toggle");
     await user.click(notifToggle);
     expect(window.localStorage.getItem("gamestudio_notifications_enabled")).toBe("0");
@@ -4712,6 +4719,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     );
     expect(window.localStorage.getItem("gamestudio_send_shortcut")).toBe("mod_enter");
 
+    await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
     await user.click(within(settingsView).getByTestId("settings-reset-panel-width-button"));
     expect(window.localStorage.getItem("gamestudio_right_panel_width")).toBe("420");
 
@@ -5463,11 +5471,15 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const themeMeta = document.head.querySelector('meta[name="theme-color"]');
     expect(themeMeta?.getAttribute("content")).toBe("#181818");
 
-    const settingsView = await openSettings(user, "general");
+    const settingsView = await openSettings(user, "appearance");
     expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-appearance")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-models")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-dispatch")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-nav-efficiency")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-quotas")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-plugins")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-network")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-nav-updates")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-nav-account")).toBeInTheDocument();
 
     await user.click(within(settingsView).getByTestId("theme-toggle-button"));
@@ -5662,7 +5674,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const settingsView = await openSettings(user, "dispatch");
+    const settingsView = await openSettings(user, "models");
     const coordModelSelect = within(settingsView).getByTestId(
       "settings-dispatcher-model",
     );

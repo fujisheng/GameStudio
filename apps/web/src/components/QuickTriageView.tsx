@@ -8,6 +8,8 @@ import {
 } from "./DecisionCardReplyControls";
 import { InboxView } from "./InboxView";
 import { MergeConflictCardBody } from "./MergeConflictCardBody";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
 
 const PROPOSAL_KIND_LABELS: Record<string, string> = {
   constraint: "硬约束规则",
@@ -135,16 +137,18 @@ export function QuickTriageView() {
     >
       <div className="gs-card rounded-2xl border p-3 sm:p-5 flex items-center justify-between gap-3 sm:gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--gs-warning-soft)] border border-[var(--gs-warning-border)] gs-status-text-warning">
-            <StudioIcon name="zap" size="lg" />
+          <div className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] text-[var(--gs-text-strong)]">
+            <StudioIcon name="zap" size="lg" tone="primary" />
           </div>
-          <div className="min-w-0">
-            <h1 className="text-[15px] font-semibold tracking-tight truncate">
-              待我拍板（跨项目集中处理）
+          <div className="min-w-0 flex items-center gap-1.5">
+            <h1 className="text-[15px] font-semibold tracking-tight text-[var(--gs-text-strong)] truncate">
+              待我拍板
             </h1>
-            <p className="hidden sm:block text-xs gs-text-muted mt-0.5 leading-relaxed">
-              包含总控分歧确认与系统自进化提案（能力包 / 硬约束 / 自动化工具），经你点头后正式生效。
-            </p>
+            <StudioHelpTip
+              testId="triage-help-tip"
+              title={UI_HELP_COPY.triage.title}
+              content={UI_HELP_COPY.triage.body}
+            />
           </div>
         </div>
         <span className="gs-badge gs-badge-warning px-2.5 sm:px-3 py-1 text-xs font-semibold shrink-0">
@@ -256,14 +260,19 @@ export function QuickTriageView() {
           data-testid="triage-evolution-section"
           className="space-y-3"
         >
-          <div className="gs-section-label px-1">
-            系统自进化提案 ({pendingEvolutions.length})
+          <div className="gs-section-label px-1 inline-flex items-center gap-1.5">
+            <span>系统自进化提案 ({pendingEvolutions.length})</span>
+            <StudioHelpTip
+              testId="triage-evolution-help"
+              title={UI_HELP_COPY.evolutionProposal.title}
+              content={UI_HELP_COPY.evolutionProposal.body}
+            />
           </div>
           {pendingEvolutions.map((evo) => (
             <div
               key={evo.id}
               data-testid={`triage-evolution-${evo.id}`}
-              className="gs-editorial-card gs-editorial-card-success rounded-2xl p-3.5 pl-4 sm:p-5 sm:pl-6 space-y-2.5 sm:space-y-3.5"
+              className="gs-editorial-card rounded-2xl p-3.5 pl-4 sm:p-5 sm:pl-6 space-y-2.5 sm:space-y-3.5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -278,20 +287,27 @@ export function QuickTriageView() {
                   <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-semibold">
                     {PROPOSAL_KIND_LABELS[evo.proposalKind] ?? evo.proposalKind}
                   </span>
-                  <span
-                    className={`gs-badge px-2 py-0.5 text-[10px] ${
-                      evo.verificationStatus === "passed"
-                        ? "gs-badge-success"
+                  <span className="inline-flex items-center gap-1">
+                    <span
+                      className={`gs-badge px-2 py-0.5 text-[10px] ${
+                        evo.verificationStatus === "passed"
+                          ? "gs-badge-success"
+                          : evo.verificationStatus === "failed"
+                            ? "gs-badge-danger"
+                            : "gs-badge-neutral"
+                      }`}
+                    >
+                      {evo.verificationStatus === "passed"
+                        ? "沙箱干跑已通过"
                         : evo.verificationStatus === "failed"
-                          ? "gs-badge-danger"
-                          : "gs-badge-neutral"
-                    }`}
-                  >
-                    {evo.verificationStatus === "passed"
-                      ? "沙箱干跑已通过"
-                      : evo.verificationStatus === "failed"
-                        ? "校验未通过"
-                        : "待校验"}
+                          ? "校验未通过"
+                          : "待校验"}
+                    </span>
+                    <StudioHelpTip
+                      testId={`triage-dryrun-help-${evo.id}`}
+                      title={UI_HELP_COPY.sandboxDryRun.title}
+                      content={UI_HELP_COPY.sandboxDryRun.body}
+                    />
                   </span>
                 </div>
                 {evo.projectId && (
@@ -349,15 +365,15 @@ export function QuickTriageView() {
 
       {totalCount === 0 && (
         <div className="gs-card rounded-2xl border p-10 text-center space-y-3">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--gs-success-soft)] border border-[var(--gs-success-border)] gs-status-text-success">
-            <StudioIcon name="check-circle" size="xl" />
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] text-[var(--gs-text-strong)]">
+            <StudioIcon name="check-circle" size="xl" tone="primary" />
           </div>
-          <h3 className="text-sm font-semibold flex items-center justify-center gap-1.5">
-            <StudioIcon name="sparkles" size="md" tone="success" />
-            <span>全部清空，暂无需要你拍板的事项</span>
+          <h3 className="text-sm font-semibold text-[var(--gs-text-strong)] flex items-center justify-center gap-1.5">
+            <StudioIcon name="sparkles" size="md" tone="muted" />
+            <span>暂无待确认事项</span>
           </h3>
           <p className="text-xs gs-text-muted">
-            你可以回到左侧任一游戏项目的对话窗口继续提创意或验收成果。
+            可在左侧项目对话继续需求或验收。
           </p>
         </div>
       )}

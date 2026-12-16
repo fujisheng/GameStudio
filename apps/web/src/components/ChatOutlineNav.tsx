@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import { StudioIcon } from "./icons";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import type { DispatchOutlineItem } from "../lib/api";
 import { formatTimeShort } from "../lib/format";
 
@@ -113,12 +115,16 @@ export function ChatOutlineNav({
       <div className="flex items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3 py-2 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <StudioIcon name="chat-outline" size="sm" weight="duotone" tone="secondary" />
-          <span className="text-xs font-semibold text-[var(--gs-text)] truncate">
+          <span className="text-xs font-semibold text-[var(--gs-text-strong)] truncate">
             会话大纲
           </span>
           <span className="rounded-full bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium gs-text-muted tabular-nums">
             {items.length}
           </span>
+          <StudioHelpTip
+            title={UI_HELP_COPY.chatOutline.title}
+            content={UI_HELP_COPY.chatOutline.body}
+          />
         </div>
 
         <button

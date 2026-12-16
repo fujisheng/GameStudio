@@ -75,6 +75,10 @@ import {
   syncReducedMotionAttribute,
 } from "./motion";
 import {
+  normalizeSettingsSection,
+  type SettingsSection,
+} from "./settings-catalog";
+import {
   bootstrapDesktopRuntime,
   ensureDesktopLocalServer,
   getAppSessionToken,
@@ -218,12 +222,7 @@ export type ProjectViewMode =
 export type StudioTheme = "light" | "dark";
 export type SendShortcutMode = "enter" | "mod_enter";
 export type GovernanceSection = "runners" | "projects" | "skills" | "roles";
-export type SettingsSection =
-  | "general"
-  | "dispatch"
-  | "efficiency"
-  | "network"
-  | "account";
+export type { SettingsSection } from "./settings-catalog";
 export type AuthStatus = "loading" | "unauthenticated" | "authenticated";
 export type SyncStatus = "idle" | "syncing" | "error";
 
@@ -414,6 +413,9 @@ interface StudioContextValue {
   logout: () => Promise<void>;
   authNotice: string | null;
   clearAuthNotice: () => void;
+  desktopServerStatusNotice: string | null;
+  desktopServerError: string | null;
+  retryDesktopLocalServer: () => Promise<boolean>;
   connectionChannel: ConnectionChannel;
   connectionSwitching: boolean;
   switchConnectionChannel: (
@@ -527,7 +529,9 @@ interface StudioContextValue {
     updatedMessage?: DispatchMessage | null,
     updatedThread?: ProjectDispatchThread | null,
   ) => void;
-  refreshRuntimeAndDispatch: () => Promise<void>;
+  refreshRuntimeAndDispatch: (options?: {
+    forceRefreshRuntime?: boolean;
+  }) => Promise<void>;
   openProjectChat: (projectId: string) => void;
   clearTranscriptDeltas: (runId: string, upToSeq?: number) => void;
   clearDiscussionDeltas: (discussionId: string) => void;
@@ -592,6 +596,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [producerMemberId, setProducerMemberId] = useState<string | null>(null);
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>("disconnected");
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  const [desktopServerStatusNotice, setDesktopServerStatusNotice] = useState<string | null>(
+    null,
+  );
+  const [desktopServerError, setDesktopServerError] = useState<string | null>(null);
   const [connectionChannel, setConnectionChannel] = useState<ConnectionChannel>(
     () => getActiveConnectionChannel(),
   );
@@ -852,8 +860,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
-  const [settingsSection, setSettingsSection] =
+  const [settingsSection, setSettingsSectionState] =
     useState<SettingsSection>("general");
+  const setSettingsSection = useCallback((section: SettingsSection) => {
+    setSettingsSectionState(normalizeSettingsSection(section));
+  }, []);
   const [settingsAnchorId, setSettingsAnchorId] = useState<string | null>(null);
   const clearSettingsAnchorId = useCallback(() => setSettingsAnchorId(null), []);
   const [navigationHistory, setNavigationHistory] = useState<NavigationLocation[]>([]);
@@ -1451,7 +1462,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearWorkerSessionFocus();
       recordNavigationBeforeJump({ activeTab: "settings" });
       if (section) {
-        setSettingsSection(section);
+        setSettingsSectionState(normalizeSettingsSection(section));
       }
       setSettingsAnchorId(anchorId ?? null);
       setActiveTabState("settings");
@@ -1532,14 +1543,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [applyDispatchOverview, bumpDispatchVersion, bumpGlobalDispatchVersion],
   );
 
-  const refreshRuntimeAndDispatch = useCallback(async () => {
-    const [runtimeRes, settingsRes, overviewRes, usageRes] =
-      await Promise.allSettled([
-        api.getRuntimeStatus(),
-        api.getStudioSettings(),
-        api.getDispatchOverview(),
-        api.getSubscriptionUsage(false),
-      ]);
+  const refreshRuntimeAndDispatch = useCallback(
+    async (options?: { forceRefreshRuntime?: boolean }) => {
+      const [runtimeRes, settingsRes, overviewRes, usageRes] =
+        await Promise.allSettled([
+          api.getRuntimeStatus(Boolean(options?.forceRefreshRuntime)),
+          api.getStudioSettings(),
+          api.getDispatchOverview(),
+          api.getSubscriptionUsage(false),
+        ]);
     if (runtimeRes.status === "fulfilled" && runtimeRes.value?.status) {
       setRuntimeStatus(runtimeRes.value.status);
     }
@@ -2124,11 +2136,28 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         return false;
       }
       lastDesktopServerWakeAtRef.current = now;
-      const res = await ensureDesktopLocalServer().catch(() => null);
-      return Boolean(res?.localServerAvailable);
+      const res = await ensureDesktopLocalServer().catch((err) => ({
+        localServerAvailable: false,
+        localServerRunning: false,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+      const ok = Boolean(res?.localServerRunning ?? res?.localServerAvailable);
+      if (ok) {
+        setDesktopServerError(null);
+      } else if (res?.error) {
+        setDesktopServerError(res.error);
+      }
+      return ok;
     },
     [],
   );
+
+  const retryDesktopLocalServer = useCallback(async (): Promise<boolean> => {
+    setDesktopServerStatusNotice("正在重新拉起本地控制面服务...");
+    const ok = await maybeWakeDesktopLocalServer(true);
+    setDesktopServerStatusNotice(null);
+    return ok;
+  }, [maybeWakeDesktopLocalServer]);
 
   const scheduleSyncAutoRetry = useCallback(() => {
     if (
@@ -2709,15 +2738,34 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [handleUnauthorizedSession]);
 
   useEffect(() => {
-    if (authStatus !== "authenticated") {
-      return;
-    }
     return subscribeDesktopServerRecovered(() => {
+      setDesktopServerError(null);
+      setDesktopServerStatusNotice(null);
       if (authStatusRef.current === "authenticated") {
         void recoverConnectionAndSync("online");
+        return;
+      }
+      if (
+        authStatusRef.current === "unauthenticated" &&
+        getAppSessionToken()
+      ) {
+        void api
+          .me()
+          .then(async (meRes) => {
+            userRef.current = meRes.user;
+            producerMemberIdRef.current = meRes.producerMemberId;
+            setUser(meRes.user);
+            setProducerMemberId(meRes.producerMemberId);
+            setConnectionChannel(getActiveConnectionChannel());
+            setAuthStatus("authenticated");
+            wsClientRef.current?.connect();
+            await refreshAll(meRes.user).catch(() => undefined);
+            await refreshLanDiscoveryStatus().catch(() => undefined);
+          })
+          .catch(() => undefined);
       }
     });
-  }, [authStatus, recoverConnectionAndSync]);
+  }, [recoverConnectionAndSync, refreshAll, refreshLanDiscoveryStatus, setAuthStatus]);
 
   useEffect(() => {
     if (authStatus !== "authenticated") {
@@ -2805,7 +2853,26 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
 
     const bootstrap = async () => {
-      await bootstrapDesktopRuntime();
+      const runtimeInfo = await bootstrapDesktopRuntime();
+      if (active && runtimeInfo?.lastServerError) {
+        setDesktopServerError(runtimeInfo.lastServerError);
+      }
+      let attemptedDesktopWake = false;
+      if (
+        isTauriRuntime() &&
+        !getRelayAccessToken() &&
+        isLocalLoopbackServerUrl() &&
+        runtimeInfo?.localServerRunning === false
+      ) {
+        attemptedDesktopWake = true;
+        if (active) {
+          setDesktopServerStatusNotice("正在启动本地控制面服务...");
+        }
+        await maybeWakeDesktopLocalServer(true);
+        if (active) {
+          setDesktopServerStatusNotice(null);
+        }
+      }
       const hasToken = Boolean(getAppSessionToken());
       const hasDualProfiles =
         Boolean(getSavedLanProfile()) || Boolean(getSavedRelayBackup());
@@ -2826,6 +2893,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           throw firstErr;
         }
         if (
+          !attemptedDesktopWake &&
           isTauriRuntime() &&
           !getRelayAccessToken() &&
           isLocalLoopbackServerUrl()
@@ -2971,7 +3039,31 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(
     async (password: string, username?: string) => {
-      const res = await api.login(password, username);
+      let res: {
+        user: User;
+        producerMemberId: string;
+        sessionToken?: string;
+      };
+      try {
+        res = await api.login(password, username);
+      } catch (err) {
+        if (
+          !(err instanceof ApiError) &&
+          isTauriRuntime() &&
+          !getRelayAccessToken() &&
+          isLocalLoopbackServerUrl()
+        ) {
+          const woke = await maybeWakeDesktopLocalServer(true);
+          if (woke) {
+            res = await api.login(password, username);
+          } else {
+            throw err;
+          }
+        } else {
+          throw err;
+        }
+      }
+      setDesktopServerError(null);
       setAuthNotice(null);
       userRef.current = res.user;
       setUser(res.user);
@@ -2982,7 +3074,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       await refreshAll(res.user);
       await refreshLanDiscoveryStatus().catch(() => undefined);
     },
-    [refreshAll, refreshLanDiscoveryStatus],
+    [maybeWakeDesktopLocalServer, refreshAll, refreshLanDiscoveryStatus, setAuthStatus],
   );
 
   const loginWithSessionToken = useCallback(
@@ -3810,6 +3902,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       logout,
       authNotice,
       clearAuthNotice,
+      desktopServerStatusNotice,
+      desktopServerError,
+      retryDesktopLocalServer,
       connectionChannel,
       connectionSwitching,
       switchConnectionChannel,
@@ -3982,6 +4077,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       logout,
       authNotice,
       clearAuthNotice,
+      desktopServerStatusNotice,
+      desktopServerError,
+      retryDesktopLocalServer,
       connectionChannel,
       connectionSwitching,
       switchConnectionChannel,

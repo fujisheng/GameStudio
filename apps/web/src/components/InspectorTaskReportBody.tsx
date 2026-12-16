@@ -16,6 +16,9 @@ import { resolveMediaUrl } from "../lib/runtime";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
 import { TaskReportChangedFilesList } from "./TaskReportChangedFilesList";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 import type { WorkerLiveActivity } from "../lib/api";
 
 type DimensionKey =
@@ -235,6 +238,8 @@ export function InspectorTaskReportBody({
     };
   }, [projectId, effectiveReportDoc?.path]);
 
+  const { scrollRef: inlineDocScrollRef } = useScrollFeather<HTMLDivElement>();
+
   const effectiveSummary =
     structuredReport?.executiveSummary?.trim() ||
     job?.resultSummary?.trim() ||
@@ -299,12 +304,12 @@ export function InspectorTaskReportBody({
       {/* ============ 1. 核心结论与达成效果（最高优先级） ============ */}
       <section
         data-testid="drawer-report-summary-section"
-        className="gs-card rounded-2xl border p-4 space-y-3"
+        className="gs-doc-surface space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text)]">
-              <StudioIcon name="sparkles" size="sm" tone="accent" />
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
+              <StudioIcon name="sparkles" size="sm" tone="muted" />
               <span>核心结论与验收</span>
             </span>
             {structuredReport && (
@@ -318,6 +323,11 @@ export function InspectorTaskReportBody({
                   五维 {structuredReport.completeness.score}/
                   {structuredReport.completeness.total}
                 </span>
+                <StudioHelpTip
+                  testId="drawer-fivedim-help"
+                  title={UI_HELP_COPY.fiveDimReport.title}
+                  content={UI_HELP_COPY.fiveDimReport.body}
+                />
               </>
             )}
             {loadingStructuredReport && !structuredReport && (
@@ -360,7 +370,7 @@ export function InspectorTaskReportBody({
         )}
 
         {isRunning && (
-          <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]/75 p-3 space-y-2">
+          <div className="gs-doc-entry space-y-2 py-1">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-medium text-[var(--gs-text)]">
                 <StudioIcon name="loader" size="xs" spin />
@@ -374,7 +384,7 @@ export function InspectorTaskReportBody({
             </div>
             {!effectiveSummary && (
               <p className="text-[11.5px] gs-text-muted leading-relaxed">
-                完整五维结论将在任务完成后自动汇总；执行过程中可随时进入 Worker 实时会话查看输出并与 Worker 直接对话。
+                任务完成后自动汇总五维结论；可在实时会话查看输出。
               </p>
             )}
             {onOpenLiveSession && (
@@ -423,7 +433,7 @@ export function InspectorTaskReportBody({
               <div className="flex flex-wrap gap-1.5">
                 {outcome.metrics.map((metric, idx) => (
                   <span key={idx} className="gs-inspector-metric-pill">
-                    <StudioIcon name="check-circle" size="xs" tone="success" />
+                    <StudioIcon name="check-circle" size="xs" tone="muted" />
                     <span>{metric}</span>
                   </span>
                 ))}
@@ -431,9 +441,9 @@ export function InspectorTaskReportBody({
             )}
 
             {outcome.verification?.trim() && (
-              <div className="gs-inspector-dim-item space-y-1">
+              <div className="gs-doc-entry space-y-1 py-0.5">
                 <div className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-[var(--gs-text-secondary)]">
-                  <StudioIcon name="shield-check" size="xs" tone="success" />
+                  <StudioIcon name="shield-check" size="xs" tone="muted" />
                   <span>验收证据</span>
                 </div>
                 <MarkdownContent
@@ -462,18 +472,23 @@ export function InspectorTaskReportBody({
       {gateChecks.length > 0 && effectiveGateReport && (
         <section
           data-testid="drawer-gate-report-card"
-          className="gs-card rounded-2xl border p-4 space-y-2.5"
+          className="gs-doc-section space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text)]">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
               <StudioIcon
                 name="shield-check"
                 size="sm"
                 tone={
-                  effectiveGateReport.status === "failed" ? "danger" : "success"
+                  effectiveGateReport.status === "failed" ? "danger" : "muted"
                 }
               />
               <span>确定性门禁校验</span>
+              <StudioHelpTip
+                testId="drawer-gate-help"
+                title={UI_HELP_COPY.deterministicGate.title}
+                content={UI_HELP_COPY.deterministicGate.body}
+              />
             </span>
             <span
               className={`${
@@ -520,7 +535,7 @@ export function InspectorTaskReportBody({
       {effectiveDiffFiles.length > 0 && (
         <section
           data-testid="drawer-report-changed-files-section"
-          className="gs-card rounded-2xl border p-4"
+          className="gs-doc-section"
         >
           <TaskReportChangedFilesList
             compact
@@ -538,7 +553,7 @@ export function InspectorTaskReportBody({
       {structuredReport && populatedDimensions.length > 0 && (
         <section
           data-testid="drawer-structured-report-dimensions"
-          className="gs-card overflow-hidden rounded-2xl border divide-y divide-[var(--gs-hairline)]"
+          className="gs-doc-section overflow-hidden divide-y divide-[var(--gs-hairline)]"
         >
           {/* 关键决策 */}
           {structuredReport.decisions.length > 0 && (
@@ -549,8 +564,8 @@ export function InspectorTaskReportBody({
                 onClick={() => toggleDimension("decisions")}
                 className="gs-inspector-dim-trigger"
               >
-                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text)]">
-                  <StudioIcon name="shield-check" size="sm" tone="accent" />
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="shield-check" size="sm" tone="muted" />
                   <span>关键决策</span>
                   <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
                     {structuredReport.decisions.length}
@@ -569,9 +584,9 @@ export function InspectorTaskReportBody({
                 data-open={expandedDims.decisions ? "true" : "false"}
               >
                 <div className="gs-collapse-inner">
-                  <div className="px-3.5 pb-3.5 space-y-2">
+                  <div className="gs-doc-entry-list px-2 pb-3 space-y-2.5">
                     {structuredReport.decisions.map((d, idx) => (
-                      <div key={idx} className="gs-inspector-dim-item space-y-1 min-w-0">
+                      <div key={idx} className="gs-doc-entry py-0.5 space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
                           <span className="min-w-0 max-w-full text-xs font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
                             {d.title}
@@ -610,8 +625,8 @@ export function InspectorTaskReportBody({
                 onClick={() => toggleDimension("technicalChoices")}
                 className="gs-inspector-dim-trigger"
               >
-                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text)]">
-                  <StudioIcon name="cpu" size="sm" tone="accent" />
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="cpu" size="sm" tone="muted" />
                   <span>技术方案与选型</span>
                   <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
                     {structuredReport.technicalChoices.length}
@@ -630,9 +645,9 @@ export function InspectorTaskReportBody({
                 data-open={expandedDims.technicalChoices ? "true" : "false"}
               >
                 <div className="gs-collapse-inner">
-                  <div className="px-3.5 pb-3.5 space-y-2">
+                  <div className="gs-doc-entry-list px-2 pb-3 space-y-2.5">
                     {structuredReport.technicalChoices.map((tc, idx) => (
-                      <div key={idx} className="gs-inspector-dim-item space-y-1 min-w-0">
+                      <div key={idx} className="gs-doc-entry py-0.5 space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
                           <span className="min-w-0 max-w-full text-xs font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
                             {tc.topic}
@@ -676,8 +691,8 @@ export function InspectorTaskReportBody({
                 onClick={() => toggleDimension("architecture")}
                 className="gs-inspector-dim-trigger"
               >
-                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text)]">
-                  <StudioIcon name="layers" size="sm" tone="accent" />
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="layers" size="sm" tone="muted" />
                   <span>整体架构设计</span>
                   {structuredReport.architecture.modules.length > 0 && (
                     <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
@@ -707,16 +722,16 @@ export function InspectorTaskReportBody({
                       />
                     )}
                     {structuredReport.architecture.dataFlow && (
-                      <div className="gs-inspector-dim-item font-mono text-[10.5px] text-[var(--gs-text-secondary)] break-words">
+                      <div className="gs-doc-entry py-0.5 font-mono text-[10.5px] text-[var(--gs-text-secondary)] break-words">
                         数据流：{structuredReport.architecture.dataFlow}
                       </div>
                     )}
                     {structuredReport.architecture.modules.length > 0 && (
-                      <div className="space-y-1.5">
+                      <div className="space-y-2">
                         {structuredReport.architecture.modules.map((mod, idx) => (
                           <div
                             key={idx}
-                            className="gs-inspector-dim-item space-y-0.5"
+                            className="gs-doc-entry py-0.5 space-y-0.5"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1 min-w-0">
                               <span className="min-w-0 max-w-full font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
@@ -759,8 +774,8 @@ export function InspectorTaskReportBody({
                 onClick={() => toggleDimension("implementation")}
                 className="gs-inspector-dim-trigger"
               >
-                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text)]">
-                  <StudioIcon name="git-branch" size="sm" tone="accent" />
+                <span className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="git-branch" size="sm" tone="muted" />
                   <span>实施方案</span>
                   {structuredReport.implementation.changedFiles.length > 0 && (
                     <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
@@ -863,9 +878,9 @@ export function InspectorTaskReportBody({
 
       {/* ============ 4. 本任务交付文档与产出 ============ */}
       {hasArtifacts && (
-        <section className="gs-card rounded-2xl border p-4 space-y-3">
+        <section className="gs-doc-section space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text)]">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
               <StudioIcon name="book-open" size="sm" tone="secondary" />
               <span>本任务交付与产出 ({totalArtifactsCount})</span>
             </div>
@@ -895,7 +910,7 @@ export function InspectorTaskReportBody({
                     onClick={() => onOpenKnowledgeDoc(doc.path)}
                     className="gs-btn-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px]"
                   >
-                    <StudioIcon name="book-open" size="xs" tone="accent" className="shrink-0" />
+                    <StudioIcon name="book-open" size="xs" tone="muted" className="shrink-0" />
                     <span className="min-w-0 truncate font-mono">{doc.path}</span>
                   </button>
                 ))}
@@ -927,15 +942,18 @@ export function InspectorTaskReportBody({
               {effectiveReportDoc && (
                 <div
                   data-testid="drawer-inline-report-content"
-                  className="gs-wiki-paper rounded-xl overflow-hidden"
+                  className="border-t border-[var(--gs-hairline)] pt-2"
                 >
-                  <div className="flex items-center justify-between gap-2 min-w-0 border-b border-[var(--gs-hairline)] bg-[var(--gs-inspector-band-bg)] px-3 py-1.5 text-[10.5px] font-mono gs-text-muted">
+                  <div className="flex items-center justify-between gap-2 min-w-0 py-1 text-[10.5px] font-mono gs-text-muted">
                     <span className="truncate">{effectiveReportDoc.path}</span>
                     <span className="uppercase shrink-0">
                       {reportDocKind ?? effectiveReportDoc.kind}
                     </span>
                   </div>
-                  <div className="p-3.5 max-h-80 overflow-y-auto gs-scroll-pane">
+                  <div
+                    ref={inlineDocScrollRef}
+                    className="pt-2 max-h-80 overflow-y-auto gs-scroll-pane gs-scroll-feather"
+                  >
                     {loadingReportDoc ? (
                       <div className="flex items-center gap-2 text-xs gs-text-muted py-4 justify-center">
                         <StudioIcon name="loader" size="sm" spin />
@@ -988,9 +1006,9 @@ export function InspectorTaskReportBody({
       {hasSpecSection && (
         <section
           data-testid="drawer-task-spec-section"
-          className="gs-card rounded-2xl border p-4 space-y-2.5"
+          className="gs-doc-section space-y-2.5"
         >
-          <div className="text-xs font-semibold text-[var(--gs-text)]">
+          <div className="text-xs font-semibold text-[var(--gs-text-strong)]">
             参考依据与任务书 ({referencedDocs.length})
           </div>
           {referencedDocs.length > 0 && (
@@ -1024,7 +1042,7 @@ export function InspectorTaskReportBody({
                   className="gs-chevron"
                   data-open={specExpanded ? "true" : "false"}
                 />
-                <span>完整派单任务书（Spec & Wiki 约束）</span>
+                <span>派单任务书</span>
               </button>
 
               <div
@@ -1033,7 +1051,7 @@ export function InspectorTaskReportBody({
               >
                 <div className="gs-collapse-inner">
                   {specExpanded && (
-                    <div className="gs-surface-subtle mt-2 rounded-xl border p-3.5 max-h-72 overflow-y-auto gs-scroll-pane">
+                    <div className="gs-doc-entry mt-2 max-h-72 overflow-y-auto gs-scroll-pane">
                       <MarkdownContent
                         content={job.specMd}
                         className="gs-wiki-prose text-xs"

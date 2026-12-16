@@ -721,10 +721,13 @@ describe("4. StudioGlobalBoardView & QuickTriageView Mobile Ergonomics", () => {
     render(<StudioGlobalBoardView />);
     const view = await screen.findByTestId("studio-global-board-view");
 
-    // Subtitle hidden on mobile
-    const subtitle = within(view).getByText(/在一个总控视角查看所有项目的实时推进/);
-    expect(subtitle.className).toContain("hidden");
-    expect(subtitle.className).toContain("md:block");
+    // Subtitle replaced by compact accessible '?' help tip (closed by default on mobile & desktop)
+    expect(within(view).queryByText(/集中展示所有游戏的推进状态/)).toBeNull();
+    const boardHelpBtn = within(view).getByTestId("global-board-overview-help");
+    await user.click(boardHelpBtn);
+    expect(await screen.findByText(/集中展示所有游戏的推进状态/)).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText(/集中展示所有游戏的推进状态/)).toBeNull();
 
     // Mobile status rail present
     expect(within(view).getByTestId("global-board-mobile-status-rail").className).toContain(
@@ -745,11 +748,18 @@ describe("4. StudioGlobalBoardView & QuickTriageView Mobile Ergonomics", () => {
     );
   });
 
-  it("hides verbose desktop explainer paragraph on narrow mobile viewports in QuickTriageView", () => {
+  it("moves verbose explainer copy into interactive '?' help tip for mobile & desktop in QuickTriageView", async () => {
+    const user = userEvent.setup();
     render(<QuickTriageView />);
     const view = screen.getByTestId("quick-triage-view");
-    const explainer = within(view).getByText(/包含总控分歧确认与系统自进化提案/);
-    expect(explainer.className).toContain("hidden");
-    expect(explainer.className).toContain("sm:block");
+    expect(within(view).queryByText(/汇总所有项目的关键分歧决策与系统自进化提案/)).toBeNull();
+
+    const triageHelpBtn = within(view).getByTestId("triage-help-tip");
+    await user.click(triageHelpBtn);
+    expect(
+      await screen.findByText(/汇总所有项目的关键分歧决策与系统自进化提案/),
+    ).toBeInTheDocument();
+    await user.click(triageHelpBtn);
+    expect(screen.queryByText(/汇总所有项目的关键分歧决策与系统自进化提案/)).toBeNull();
   });
 });

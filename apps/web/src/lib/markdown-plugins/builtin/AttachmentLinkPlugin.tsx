@@ -48,7 +48,7 @@ export const attachmentLinkPlugin: MarkdownRendererPlugin = {
                 target.scrollIntoView({ behavior: "smooth", block: "start" });
               }
             }}
-            className="text-[var(--gs-accent)] underline underline-offset-2 decoration-[var(--gs-border-strong)] hover:opacity-80 transition"
+            className="text-[var(--gs-text-strong)] underline underline-offset-[3px] decoration-[var(--gs-border-strong)] hover:opacity-80 transition"
           >
             {children}
           </a>
@@ -64,9 +64,9 @@ export const attachmentLinkPlugin: MarkdownRendererPlugin = {
             type="button"
             data-testid="markdown-wiki-doc-link"
             onClick={() => context.onOpenKnowledgeDoc?.(targetDoc)}
-            className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--gs-accent)] hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)] transition align-baseline"
+            className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[12px] font-medium text-[var(--gs-text-strong)] underline underline-offset-[3px] decoration-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-subtle)] transition align-baseline"
           >
-            <StudioIcon name="book-open" size="xs" />
+            <StudioIcon name="book-open" size="xs" tone="muted" />
             <span>{children}</span>
           </button>
         );
@@ -85,9 +85,9 @@ export const attachmentLinkPlugin: MarkdownRendererPlugin = {
           data-testid="markdown-attachment-card"
           href={downloadUrl}
           download={fileName}
-          className="gs-md-attachment inline-flex items-center gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]/80 px-2.5 py-1 text-xs text-[var(--gs-text)] hover:border-[var(--gs-border-strong)] hover:bg-[var(--gs-surface-hover)]/70 transition align-middle"
+          className="gs-md-attachment inline-flex items-center gap-2 rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)]/55 px-2.5 py-1 text-xs text-[var(--gs-text)] hover:border-[var(--gs-border)] hover:bg-[var(--gs-surface-hover)]/55 transition align-middle"
         >
-          <StudioIcon name="paperclip" size="xs" tone="accent" />
+          <StudioIcon name="paperclip" size="xs" tone="muted" />
           <span className="font-medium truncate max-w-[240px]">
             {text || fileName}
           </span>

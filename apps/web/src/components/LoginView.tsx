@@ -19,6 +19,7 @@ import {
   getServerBaseUrl,
   isCapacitorRuntime,
   isNativeAppRuntime,
+  isTauriRuntime,
   setRelayConnectionConfig,
   setServerBaseUrl,
 } from "../lib/runtime";
@@ -36,8 +37,16 @@ interface ActiveLanPairingState {
 }
 
 export function LoginView() {
-  const { login, loginWithSessionToken, authNotice, clearAuthNotice, theme, toggleTheme } =
-    useStudio();
+  const {
+    login,
+    loginWithSessionToken,
+    authNotice,
+    clearAuthNotice,
+    desktopServerError,
+    retryDesktopLocalServer,
+    theme,
+    toggleTheme,
+  } = useStudio();
   const initialRelayMeta = getRelayConnectionMeta();
   const initialRelayToken = getRelayAccessToken();
   const isMobileNative = isCapacitorRuntime();
@@ -73,6 +82,7 @@ export function LoginView() {
       Boolean(initialRelayMeta && initialRelayToken),
   );
   const [submitting, setSubmitting] = useState(false);
+  const [retryingServer, setRetryingServer] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const platformLabel = getAppPlatformLabel();
 
@@ -351,7 +361,7 @@ export function LoginView() {
           </>
         ) : (
           <>
-            <StudioIcon name="sun" size="sm" tone="warning" />
+            <StudioIcon name="sun" size="sm" tone="primary" />
             <span>浅色外观</span>
           </>
         )}
@@ -376,7 +386,7 @@ export function LoginView() {
         </div>
 
         <p className="gs-text-secondary text-[12.5px] leading-relaxed mb-6">
-          描述玩法与视觉方向，总控自动调研方案、拆分策划 / 技术 / 美术 / QA 协作，并实时交付可玩预览。
+          输入创意即可启动协作研发与实时预览。
         </p>
 
         {authNotice && (
@@ -386,6 +396,35 @@ export function LoginView() {
             className="gs-callout gs-callout-warning mb-4 rounded-xl px-3.5 py-2.5 text-xs"
           >
             {authNotice}
+          </div>
+        )}
+
+        {isTauriRuntime() && connectionMode === "direct" && desktopServerError && (
+          <div
+            data-testid="desktop-local-server-error"
+            role="status"
+            className="gs-callout gs-callout-warning mb-4 rounded-xl px-3.5 py-2.5 text-xs space-y-2"
+          >
+            <div className="leading-relaxed">{desktopServerError}</div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="desktop-local-server-retry"
+                disabled={retryingServer}
+                onClick={async () => {
+                  setRetryingServer(true);
+                  try {
+                    await retryDesktopLocalServer();
+                  } finally {
+                    setRetryingServer(false);
+                  }
+                }}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+              >
+                <StudioIcon name="refresh" size="xs" spin={retryingServer} />
+                <span>{retryingServer ? "正在启动..." : "重试拉起本地服务"}</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -401,8 +440,8 @@ export function LoginView() {
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <StudioIcon name="radio" size="sm" tone="success" />
-                <span className="font-semibold text-[var(--gs-text)] truncate">
+                <StudioIcon name="radio" size="sm" tone="muted" />
+                <span className="font-semibold text-[var(--gs-text-strong)] truncate">
                   局域网自发现直连
                 </span>
               </div>
@@ -604,9 +643,9 @@ export function LoginView() {
           </div>
 
           {pairNotice && (
-            <div className="gs-callout gs-callout-success flex items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs">
-              <StudioIcon name="check-circle" size="sm" tone="success" className="mt-0.5" />
-              <span className="gs-status-text-success">{pairNotice}</span>
+            <div className="gs-callout gs-callout-neutral flex items-start gap-2 rounded-xl px-3.5 py-2.5 text-xs">
+              <StudioIcon name="check-circle" size="sm" tone="primary" className="mt-0.5" />
+              <span className="text-[var(--gs-text-strong)]">{pairNotice}</span>
             </div>
           )}
 

@@ -70,6 +70,23 @@ export const InfoGlyph = createStudioGlyph(
   ),
 );
 
+/** 帮助问号圆环 */
+export const HelpCircleGlyph = createStudioGlyph(
+  "HelpCircleGlyph",
+  ({ sw, isDuotone, duotoneProps }) => (
+    <>
+      {isDuotone && <circle cx="128" cy="128" r="88" {...duotoneProps} />}
+      <circle cx="128" cy="128" r="88" stroke="currentColor" strokeWidth={sw} />
+      <path
+        d="M99 102c0-16 13-28 29-28s29 12 29 27c0 12-7 19-18 25-8 4-11 9-11 18v4"
+        stroke="currentColor"
+        strokeWidth={sw}
+      />
+      <circle cx="128" cy="178" r="10" fill="currentColor" />
+    </>
+  ),
+);
+
 /** 安全盾牌 */
 export const ShieldGlyph = createStudioGlyph(
   "ShieldGlyph",

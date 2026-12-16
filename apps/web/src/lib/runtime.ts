@@ -368,12 +368,36 @@ export function resolveWsUrl(): string {
   return params.length > 0 ? `${wsBase}?${params.join("&")}` : wsBase;
 }
 
-async function invokeTauriCommand<T>(
+export interface DesktopRuntimeInfo {
+  serverUrl: string;
+  managedServer: boolean;
+  appVersion: string;
+  localServerAvailable: boolean;
+  localServerRunning?: boolean;
+  canLaunchLocalServer?: boolean;
+  serverSource?: string | null;
+  lastServerError?: string | null;
+  installDirWritable?: boolean;
+  installBundlePath?: string | null;
+}
+
+let desktopLocalServerPort = "3900";
+
+function extractPortFromUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+  } catch {
+    return null;
+  }
+}
+
+async function invokeTauriCommandResult<T>(
   cmd: string,
   args?: Record<string, unknown>,
-): Promise<T | null> {
+): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
   if (typeof window === "undefined" || !isTauriRuntime()) {
-    return null;
+    return { ok: false, error: "当前不是桌面应用运行时" };
   }
   const win = window as unknown as {
     __TAURI__?: TauriInvokeGlobal;
@@ -381,32 +405,60 @@ async function invokeTauriCommand<T>(
   };
   const invoker = win.__TAURI__?.core?.invoke ?? win.__TAURI_INTERNALS__?.invoke;
   if (!invoker) {
-    return null;
+    return { ok: false, error: "Tauri IPC 调用通道不可用" };
   }
   try {
-    return await invoker<T>(cmd, args);
-  } catch {
-    return null;
+    const data = await invoker<T>(cmd, args);
+    return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
-export async function bootstrapDesktopRuntime(): Promise<void> {
+async function invokeTauriCommand<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T | null> {
+  const res = await invokeTauriCommandResult<T>(cmd, args);
+  return res.ok ? res.data : null;
+}
+
+export async function bootstrapDesktopRuntime(): Promise<DesktopRuntimeInfo | null> {
   if (!isTauriRuntime()) {
-    return;
+    desktopLocalServerPort = "3900";
+    return null;
   }
-  const info = await invokeTauriCommand<{ serverUrl?: string }>(
+  const info = await invokeTauriCommand<DesktopRuntimeInfo>(
     "get_desktop_runtime_info",
   );
+  if (info?.serverUrl) {
+    const port = extractPortFromUrl(info.serverUrl);
+    if (port) {
+      desktopLocalServerPort = port;
+    }
+  }
   if (typeof window !== "undefined") {
     try {
-      const existing = window.localStorage.getItem(SERVER_URL_STORAGE_KEY);
+      const existing =
+        window.localStorage.getItem(SERVER_URL_STORAGE_KEY)?.trim() ?? "";
       if (!existing && info?.serverUrl) {
+        setServerBaseUrl(info.serverUrl);
+      } else if (
+        existing &&
+        info?.serverUrl &&
+        info.serverUrl !== DEFAULT_TAURI_SERVER_URL &&
+        isLocalLoopbackServerUrl(existing)
+      ) {
         setServerBaseUrl(info.serverUrl);
       }
     } catch {
       // ignore storage errors
     }
   }
+  return info ?? null;
 }
 
 export function isLocalLoopbackServerUrl(rawUrl?: string): boolean {
@@ -431,12 +483,19 @@ export function isLocalLoopbackServerUrl(rawUrl?: string): boolean {
   }
   const effectivePort =
     parsed.port || (parsed.protocol === "https:" ? "443" : "80");
-  return effectivePort === "3900";
+  return (
+    effectivePort === "3900" ||
+    (isTauriRuntime() && effectivePort === desktopLocalServerPort)
+  );
 }
 
 export async function ensureDesktopLocalServer(): Promise<{
   localServerAvailable: boolean;
+  localServerRunning?: boolean;
   serverUrl?: string;
+  error?: string | null;
+  canLaunchLocalServer?: boolean;
+  serverSource?: string | null;
 } | null> {
   if (
     !isTauriRuntime() ||
@@ -445,16 +504,39 @@ export async function ensureDesktopLocalServer(): Promise<{
   ) {
     return null;
   }
-  const res = await invokeTauriCommand<{
-    localServerAvailable?: boolean;
-    serverUrl?: string;
-  }>("ensure_local_server");
+  const invoked = await invokeTauriCommandResult<DesktopRuntimeInfo>(
+    "ensure_local_server",
+  );
+  if (!invoked.ok) {
+    return {
+      localServerAvailable: false,
+      localServerRunning: false,
+      error: invoked.error,
+    };
+  }
+  const res = invoked.data;
   if (!res) {
     return null;
   }
+  if (typeof res.serverUrl === "string") {
+    const port = extractPortFromUrl(res.serverUrl);
+    if (port) {
+      desktopLocalServerPort = port;
+    }
+  }
+  const running =
+    typeof res.localServerRunning === "boolean"
+      ? res.localServerRunning
+      : Boolean(res.localServerAvailable);
   return {
-    localServerAvailable: Boolean(res.localServerAvailable),
+    localServerAvailable: running,
+    localServerRunning: running,
     ...(typeof res.serverUrl === "string" ? { serverUrl: res.serverUrl } : {}),
+    error: res.lastServerError ?? null,
+    ...(typeof res.canLaunchLocalServer === "boolean"
+      ? { canLaunchLocalServer: res.canLaunchLocalServer }
+      : {}),
+    serverSource: res.serverSource ?? null,
   };
 }
 

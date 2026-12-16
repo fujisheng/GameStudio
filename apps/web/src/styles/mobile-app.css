@@ -20,6 +20,9 @@
 
 /* Left Slide-Out Navigation Drawer Motion */
 .gs-mobile-drawer-panel {
+  background-color: var(--gs-glass-popover);
+  -webkit-backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
+  backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
   transform: translateX(-104%);
   transition: transform var(--gs-dur-panel) var(--gs-ease-standard);
 }
@@ -53,7 +56,7 @@ html[data-theme="dark"] .gs-mobile-grouped-list {
 
 .gs-mobile-pulse-strip {
   background-color: var(--gs-surface);
-  border-color: var(--gs-border);
+  border-color: var(--gs-hairline);
   box-shadow: none;
 }
 
@@ -111,6 +114,9 @@ html[data-theme="dark"] .gs-mobile-grouped-list {
   }
 
   .gs-mobile-composer-shell {
+    background-color: var(--gs-glass-composer);
+    -webkit-backdrop-filter: blur(10px) saturate(125%);
+    backdrop-filter: blur(10px) saturate(125%);
     border-radius: 20px;
     padding: 10px 12px 10px 14px;
     box-shadow: none;

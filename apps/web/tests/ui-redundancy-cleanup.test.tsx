@@ -988,13 +988,14 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     const doctorStrip = await within(capView).findByTestId("capability-doctor-strip");
     expect(within(doctorStrip).queryByText(/1\/2 就绪/)).toBeNull();
 
-    // (f) Settings -> General (no duplicate width text) & Efficiency (remaining-based quota status)
+    // (f) Settings -> Appearance (no duplicate width text) & Quotas (remaining-based quota status)
     await user.click(within(sidebar).getByTestId("account-menu-trigger"));
     await user.click(await screen.findByTestId("nav-settings"));
     const settingsView = await screen.findByTestId("studio-settings-view");
+    await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
     expect(within(settingsView).queryByText(/当前 420 px/)).toBeNull();
 
-    await user.click(within(settingsView).getByTestId("settings-nav-efficiency"));
+    await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
     const quotaCard = await within(settingsView).findByTestId(
       "settings-subscription-quotas-card",
     );

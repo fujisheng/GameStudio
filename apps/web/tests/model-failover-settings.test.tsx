@@ -227,14 +227,15 @@ describe("Phase A Web UI: Model Fallback Policy & Quota Cooldown Reset (TDD)", (
     const menu = await screen.findByTestId("account-menu-popover");
     await user.click(within(menu).getByTestId("nav-settings"));
     const settingsView = await screen.findByTestId("studio-settings-view");
-    await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+    await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
 
     const failoverCard = await within(settingsView).findByTestId(
       "settings-model-failover-card",
     );
     expect(failoverCard).toBeInTheDocument();
 
-    // Add a weak model fallback to coding task row and verify warning badge appears
+    // Add a weak model fallback to coding task row under CLI 与模型 and verify warning badge appears
+    await user.click(within(settingsView).getByTestId("settings-nav-models"));
     const toggleCodingFallbacks = within(settingsView).getByTestId(
       "settings-task-routing-fallbacks-toggle-coding",
     );

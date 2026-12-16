@@ -407,7 +407,7 @@ export function StudioSelect({
           <StudioIcon
             name="check"
             size="xs"
-            tone="accent"
+            tone="primary"
             className="shrink-0"
           />
         )}
@@ -427,7 +427,7 @@ export function StudioSelect({
             data-placement={popoverPos?.placement ?? "bottom"}
             style={menuStyle}
             onClick={(e) => e.stopPropagation()}
-            className={`gs-select-popover z-[70] overflow-y-auto overscroll-contain gs-scroll-pane ${menuClassName}`.trim()}
+            className={`gs-select-popover gs-glass-popover z-[70] overflow-y-auto overscroll-contain gs-scroll-pane ${menuClassName}`.trim()}
           >
             {flatOptions.length === 0 ? (
               <div className="px-2.5 py-2 text-[11.5px] gs-text-muted">
