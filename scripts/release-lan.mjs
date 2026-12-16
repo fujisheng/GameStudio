@@ -375,10 +375,10 @@ function runCli() {
     return;
   }
 
-  const tmpDir =
-    process.env.TMPDIR?.trim() || "/Volumes/FData/MacStorage/Temporary/gamestudio";
   const dataDir =
     process.env.STUDIO_DATA_DIR?.trim() || "/Volumes/FData/MacStorage/GameStudioData";
+  const tmpDir =
+    process.env.TMPDIR?.trim() || path.join(dataDir, "tmp");
   const releasesDir =
     process.env.STUDIO_RELEASES_DIR?.trim() || path.join(dataDir, "releases");
   const signingDir = resolveSigningDir(process.env);

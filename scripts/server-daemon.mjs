@@ -57,7 +57,7 @@ export function resolveDaemonConfig(env = process.env, options = {}) {
     env.STUDIO_DATA_DIR?.trim() || "/Volumes/FData/MacStorage/GameStudioData",
   );
   const tmpDir = path.resolve(
-    env.TMPDIR?.trim() || "/Volumes/FData/MacStorage/Temporary/gamestudio",
+    env.TMPDIR?.trim() || path.join(dataDir, "tmp"),
   );
   const host = env.STUDIO_HOST?.trim() || "0.0.0.0";
   const parsedPort = Number.parseInt(String(env.STUDIO_PORT || "3900"), 10);

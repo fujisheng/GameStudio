@@ -23,7 +23,7 @@ if (typeof module.registerHooks === "function") {
   }
 }
 const TEMP_BASE =
-  process.env.TMPDIR?.trim() || "/Volumes/FData/MacStorage/Temporary/gamestudio";
+  process.env.TMPDIR?.trim() || os.tmpdir();
 const HTTP_ONLY = process.argv.includes("--http-only");
 
 function findFileRecursively(dir, targetNames, maxDepth = 4, depth = 0) {

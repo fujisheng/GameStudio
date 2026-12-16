@@ -27,6 +27,8 @@ apps/mobile/ios/App/Pods/
 *.p12
 *.mobileprovision
 *.minisign.key
+*.pem
+*.p8
 tauri-updater.key
 keystore.properties
 signing/

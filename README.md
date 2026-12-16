@@ -148,9 +148,11 @@ flowchart LR
 
 ### 3. 制作人端如何获取 GitHub 热更
 
-GameStudio 支持**私有仓库安全同步**与**公开仓库直连**两种模式，全程强制校验 **Ed25519 签名 + 全文件 SHA-256**：
+GameStudio 支持**公开仓库直连**与**控制面服务端安全同步（兼容私有派生仓库）**两种模式，全程强制校验 **Ed25519 签名 + 全文件 SHA-256**：
 
-1. **私有仓库模式（当前默认 `fujisheng/GameStudio`）**：
+1. **公开仓库直连模式（当前默认 `fujisheng/GameStudio`）**：
+   - 本仓库现已设为公开，桌面端（`tauri.github.conf.json`）与手机端在 **「设置 → 多端与远程 → 版本与自动更新」** 中保持 `fujisheng/GameStudio`，即可直接通过 HTTPS 匿名拉取 `releases/latest/download/{latest.json,mobile-manifest.json}` 并完成 Ed25519 验签升级。
+2. **控制面服务端同步模式（局域网加速 / 私有派生仓库适用）**：
    - **界面一键同步**：打开工作台 **「设置 → 多端与远程 → 版本与自动更新」**，点击 **「从 GitHub 同步」**；
    - **或命令行同步**：
      ```bash
@@ -158,16 +160,15 @@ GameStudio 支持**私有仓库安全同步**与**公开仓库直连**两种模�
      STUDIO_DATA_DIR=/Volumes/FData/MacStorage/GameStudioData \
      npm run release:sync-github -- --repo fujisheng/GameStudio --channel stable
      ```
-   - 控制面服务端使用本机已登录的 `gh auth`（或环境变量 `STUDIO_GITHUB_TOKEN`）向 GitHub API 拉取私有 Release 资产（重定向至 CDN 时自动剥离 `Authorization` 头，绝不向客户端下发任何 GitHub Token），验签通过后原子写入本机热更槽位；桌面端与手机端立即通过 `/api/updates/*` 感知并拉取新版本。
-2. **公开仓库直连模式**：若仓库设为公开，桌面端（`tauri.github.conf.json`）与手机端在设置中填入 `fujisheng/GameStudio` 即可直接通过 HTTPS 拉取 `releases/latest/download/{latest.json,mobile-manifest.json}`。
+   - 控制面服务端会按 `STUDIO_GITHUB_TOKEN` / `GITHUB_TOKEN` / `gh auth token`（公开仓库无需 Token 亦可拉取）向 GitHub API 同步 Release 资产（重定向至 CDN 时自动剥离 `Authorization` 头，绝不向客户端下发任何 GitHub Token），验签通过后原子写入本机热更槽位；桌面端与手机端立即通过 `/api/updates/*` 感知并拉取新版本。
 
 ### 4. 安全凭据与已知限制说明
 
 - **零明文凭据**：全部签名密钥均托管在 GitHub Actions Repository Secrets（`UPDATE_MANIFEST_ED25519_PRIVATE_KEY`、`TAURI_SIGNING_PRIVATE_KEY`、`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`），与本地外置盘受控签名目录保持同一指纹，保证 Android 终身免卸载覆盖升级。
 - **平台限制透明说明**：
-  1. **私有仓库访问**：GitHub 私有仓库的 Release 资产不支持未鉴权匿名下载，因此客户端默认经本机控制面服务端验签同步后分发。
+  1. **公开仓库与私有派生仓库**：主仓 `fujisheng/GameStudio` 已为公开仓库，客户端可直接通过 HTTPS 匿名拉取更新清单与产物；若团队基于私有 Fork 部署，可由本机控制面服务端通过 `gh auth` / `STUDIO_GITHUB_TOKEN` 验签同步后分发。
   2. **macOS 公证（Notarization）**：如未配置付费 Apple Developer ID Secrets（`APPLE_SIGNING_IDENTITY` / `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID`），CI 产物采用 Ad-hoc + Minisign 签名；首次手动打开 `.dmg` 可能触发系统 Gatekeeper 确认，安装至 `~/Applications/GameStudio.app` 后即可正常享受 Minisign 验签原地热更新。
-  3. **Windows ARM64**：GitHub 私有仓库免费托管 Runner 目前仅提供 `windows-latest`（`x64`），因此 Windows 自动化构建默认产出 `x64` 安装包（Windows 11 ARM64 可通过 Prism 原生兼容运行；若后续接入 ARM64 Runner，`assemble-github-release.mjs` 已预留 `windows-aarch64` 清单槽位）。
+  3. **Windows ARM64**：GitHub 公开仓库免费托管 Runner 目前主要提供 `windows-latest`（`x64`），因此 Windows 自动化构建默认产出 `x64` 安装包（Windows 11 ARM64 可通过 Prism 原生兼容运行；若后续接入 ARM64 Runner，`assemble-github-release.mjs` 已预留 `windows-aarch64` 清单槽位）。
   4. **iOS 原生壳**：受 Apple 签名体系限制，iOS 端支持应用内 **L1 Web OTA** 界面热更，原生壳升级需走 TestFlight 或 Xcode 重签。
 
 ---
@@ -288,7 +289,7 @@ GameStudio/
 | `STUDIO_ADMIN_USERNAME` / `STUDIO_ADMIN_PASSWORD` | `admin` / `gamestudio` | 初始管理员凭据（生产环境务必覆盖） |
 | `STUDIO_TOKEN_SECRET` | 随机 32 字节 hex | 会话与任务令牌签名密钥 |
 | `STUDIO_GITHUB_UPDATE_REPO` | `fujisheng/GameStudio` | 控制面默认同步热更的 GitHub 仓库 |
-| `STUDIO_GITHUB_TOKEN` | 自动回退本机 `gh auth token` | 私有仓库拉取 GitHub Releases 的服务端鉴权令牌（绝不暴露给客户端） |
+| `STUDIO_GITHUB_TOKEN` | 自动回退本机 `gh auth token` | 拉取私有派生仓库或提升 GitHub API 配额的服务端鉴权令牌（公开仓库无需配置，绝不暴露给客户端） |
 | `RELAY_SHARED_SECRET` / `RELAY_REQUIRE_TLS` | 必填 / `false` | 自建外网中转服务端握手密钥与强制 TLS 开关 |
 
 </details>

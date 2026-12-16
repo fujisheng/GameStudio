@@ -16,6 +16,7 @@
  */
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CAPABILITY_V2_BY_SLUG, CAPABILITY_V2_PACKS } from "./tools/catalog-registry.mjs";
@@ -45,7 +46,7 @@ import {
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DEFAULT_OUT_BASE =
-  process.env.TMPDIR?.trim() || "/Volumes/FData/MacStorage/Temporary/gamestudio";
+  process.env.TMPDIR?.trim() || os.tmpdir();
 
 function findBinaryOnPath(bin) {
   const pathEnv = process.env.PATH || "";

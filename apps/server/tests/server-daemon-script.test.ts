@@ -84,4 +84,20 @@ describe("scripts/server-daemon.mjs LaunchAgent generator (TDD)", () => {
     expect(plist).not.toContain("STUDIO_ADMIN_PASSWORD");
     expect(plist).not.toContain("super-secret-do-not-write");
   });
+
+  it("falls back to <dataDir>/tmp without hardcoding any local username when TMPDIR is unset", () => {
+    const config = resolveDaemonConfig(
+      {
+        PATH: "/opt/homebrew/bin:/usr/bin:/bin",
+        STUDIO_DATA_DIR: "/custom/studio-data",
+      },
+      {
+        repoRoot: "/custom/GameStudio",
+        nodeBin: "/Users/tester/.nvm/versions/node/v24.22.2/bin/node",
+        homeDir: "/Users/tester",
+      },
+    );
+
+    expect(config.tmpDir).toBe(path.resolve("/custom/studio-data/tmp"));
+  });
 });

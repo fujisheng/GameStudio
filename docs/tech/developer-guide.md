@@ -75,7 +75,7 @@ npm test
   - `TAURI_SIGNING_PRIVATE_KEY`（对应 `tauri.conf.json` 内 `pubkey`；如设置了私钥口令则额外配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）
   - `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`
   - 可选 Apple 公证 Secrets：`APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_PASSWORD`、`APPLE_TEAM_ID`（未配置时自动降级为 Ad-hoc + Minisign 签名）
-- **GitHub 热更同步至本机分发通道（兼容私有仓库与既有局域网热更）**：
+- **GitHub 热更同步至本机分发通道（支持公开仓库直连与私有派生仓库同步，兼容既有局域网热更）**：
   - 命令行同步（使用外置盘 `TMPDIR` 与 `STUDIO_DATA_DIR`）：
     ```bash
     TMPDIR=/Volumes/FData/MacStorage/Temporary/gamestudio \

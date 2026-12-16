@@ -21,7 +21,6 @@ const DEFAULT_PORT: u16 = 3900;
 const LAUNCH_AGENT_LABEL: &str = "com.gamestudio.server";
 const LEGACY_LOCAL_STUDIO_ROOT: &str = "/Volumes/FData/GameStudio";
 const LEGACY_LOCAL_DATA_DIR: &str = "/Volumes/FData/MacStorage/GameStudioData";
-const LEGACY_LOCAL_TMP_DIR: &str = "/Volumes/FData/MacStorage/Temporary/gamestudio";
 
 struct DesktopState {
     daemon_pid: Mutex<Option<u32>>,
@@ -169,6 +168,23 @@ fn resolve_data_dir() -> PathBuf {
     let home = std::env::var("HOME").ok().map(PathBuf::from);
     let legacy_exists = Path::new(LEGACY_LOCAL_DATA_DIR).exists();
     resolve_data_dir_with(explicit, home, legacy_exists)
+}
+
+pub fn resolve_tmp_dir_with(
+    explicit_env: Option<String>,
+    data_dir: &Path,
+    legacy_data_dir_exists: bool,
+) -> Option<PathBuf> {
+    if let Some(explicit) = explicit_env {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    if legacy_data_dir_exists {
+        return Some(data_dir.join("tmp"));
+    }
+    None
 }
 
 fn pid_file_path(data_dir: &Path) -> PathBuf {
@@ -428,14 +444,13 @@ fn spawn_local_server_on_port(state: &DesktopState, port: u16) -> Result<(), Str
         }
     }
 
-    if let Ok(explicit_tmp) = std::env::var("TMPDIR") {
-        let trimmed = explicit_tmp.trim();
-        if !trimmed.is_empty() {
-            let _ = fs::create_dir_all(trimmed);
-            cmd.env("TMPDIR", trimmed);
-        }
-    } else if Path::new(LEGACY_LOCAL_TMP_DIR).exists() {
-        cmd.env("TMPDIR", LEGACY_LOCAL_TMP_DIR);
+    if let Some(tmp_dir) = resolve_tmp_dir_with(
+        std::env::var("TMPDIR").ok(),
+        &resolve_data_dir(),
+        Path::new(LEGACY_LOCAL_DATA_DIR).exists(),
+    ) {
+        let _ = fs::create_dir_all(&tmp_dir);
+        cmd.env("TMPDIR", tmp_dir);
     }
 
     #[cfg(unix)]
@@ -1286,6 +1301,26 @@ mod tests {
         let legacy_machine =
             resolve_data_dir_with(None, Some(PathBuf::from("/Users/alice")), true);
         assert_eq!(legacy_machine, PathBuf::from(LEGACY_LOCAL_DATA_DIR));
+    }
+
+    #[test]
+    fn resolves_tmp_dir_from_env_or_data_dir_without_hardcoded_username() {
+        assert_eq!(
+            resolve_tmp_dir_with(
+                Some("/custom/tmp".to_string()),
+                Path::new("/custom/data"),
+                true
+            ),
+            Some(PathBuf::from("/custom/tmp"))
+        );
+        assert_eq!(
+            resolve_tmp_dir_with(None, Path::new("/custom/data"), false),
+            None
+        );
+        assert_eq!(
+            resolve_tmp_dir_with(None, Path::new("/Volumes/FData/MacStorage/GameStudioData"), true),
+            Some(PathBuf::from("/Volumes/FData/MacStorage/GameStudioData/tmp"))
+        );
     }
 
     #[test]

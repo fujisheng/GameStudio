@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -21,7 +22,7 @@ import type { SkillService } from "./skill-service.js";
 const execFileAsync = promisify(execFile);
 
 const EXTERNAL_TMPDIR =
-  process.env.TMPDIR?.trim() || "/Volumes/FData/MacStorage/Temporary/gamestudio";
+  process.env.TMPDIR?.trim() || os.tmpdir();
 
 const SAFE_SLUG_RE = /^[a-z0-9][a-z0-9._-]{0,96}$/i;
 const SAFE_ACTION_RE = /^[a-z0-9][a-z0-9._-]{0,64}$/i;
