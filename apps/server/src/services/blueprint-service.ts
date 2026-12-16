@@ -286,7 +286,12 @@ export class BlueprintService {
     if (!starterWebDir) {
       return;
     }
-    syncBlueprintDocsToWorkspace(starterWebDir, this.gamesRoot(), {
+    const allowedParentRoot =
+      typeof project.settings?.workspaceParentDir === "string" &&
+      project.settings.workspaceParentDir.trim()
+        ? path.resolve(project.settings.workspaceParentDir.trim())
+        : this.gamesRoot();
+    syncBlueprintDocsToWorkspace(starterWebDir, allowedParentRoot, {
       conceptDocMd: bp.conceptDocMd,
       techDocMd: bp.techDocMd,
       artDocMd: bp.artDocMd,

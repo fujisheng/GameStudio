@@ -17,6 +17,10 @@ import {
   type Skill,
 } from "@gamestudio/protocol";
 import { ServiceError, parseWithSchema } from "./json-helpers.js";
+import {
+  ensureProjectGitExcludeEntries,
+  resolveProjectGamestudioSubdir,
+} from "./gamestudio-paths.js";
 import type { SkillService } from "./skill-service.js";
 
 const execFileAsync = promisify(execFile);
@@ -79,14 +83,25 @@ export interface SlashCommandCatalogEntry {
   uiSpec: Skill["uiSpec"];
 }
 
+export interface CapabilityRunnerServiceOptions {
+  runsRoot?: string;
+  resolveProjectWorkspaceRoot?: (projectId: string) => string | null;
+  listProjectWorkspaceRoots?: () => string[];
+}
+
 export class CapabilityRunnerService {
   private readonly repoRoot: string;
   private readonly gsCapScript: string;
   private readonly runsRoot: string;
+  private readonly resolveProjectWorkspaceRoot?: (
+    projectId: string,
+  ) => string | null;
+  private readonly listProjectWorkspaceRoots?: () => string[];
+  private readonly runDirById = new Map<string, string>();
 
   constructor(
     private readonly skillService: SkillService,
-    options?: { runsRoot?: string },
+    options?: CapabilityRunnerServiceOptions,
   ) {
     this.repoRoot = resolveRepoRoot();
     this.gsCapScript = path.join(this.repoRoot, "scripts", "capabilities", "gs-cap.mjs");
@@ -96,6 +111,18 @@ export class CapabilityRunnerService {
       "capability-runs",
     );
     this.runsRoot = options?.runsRoot ?? defaultArtifactsRuns;
+    this.resolveProjectWorkspaceRoot = options?.resolveProjectWorkspaceRoot;
+    this.listProjectWorkspaceRoots = options?.listProjectWorkspaceRoots;
+  }
+
+  private rememberRunDir(runId: string, outDir: string): void {
+    if (this.runDirById.size >= 500) {
+      const oldest = this.runDirById.keys().next().value;
+      if (oldest) {
+        this.runDirById.delete(oldest);
+      }
+    }
+    this.runDirById.set(runId, outDir);
   }
 
   /** Run `gs-cap doctor --json` safely and return typed environment + per-pack readiness report */
@@ -195,8 +222,19 @@ export class CapabilityRunnerService {
     }
 
     const runId = `caprun-${crypto.randomBytes(8).toString("hex")}`;
-    const outDir = path.join(this.runsRoot, runId);
+    const projectWorkspace = input.projectId
+      ? (this.resolveProjectWorkspaceRoot?.(input.projectId) ?? null)
+      : null;
+    const projectCapRunsRoot = resolveProjectGamestudioSubdir(
+      projectWorkspace,
+      "capability-runs",
+    );
+    if (projectCapRunsRoot) {
+      ensureProjectGitExcludeEntries(projectWorkspace);
+    }
+    const outDir = path.join(projectCapRunsRoot ?? this.runsRoot, runId);
     fs.mkdirSync(outDir, { recursive: true });
+    this.rememberRunDir(runId, outDir);
 
     const cliArgs: string[] = [
       this.gsCapScript,
@@ -330,20 +368,52 @@ export class CapabilityRunnerService {
     if (!SAFE_RUN_ID_RE.test(runId)) {
       throw new ServiceError("Invalid capability run ID", 400, "INVALID_RUN_ID");
     }
-    const runDir = path.resolve(this.runsRoot, runId);
     const cleaned = relPath.replace(/^\/+/, "");
-    const absPath = path.resolve(runDir, cleaned);
-    if (!absPath.startsWith(runDir + path.sep)) {
+    const candidateRunDirs: string[] = [];
+    const cachedDir = this.runDirById.get(runId);
+    if (cachedDir) {
+      candidateRunDirs.push(cachedDir);
+    }
+    for (const wsRoot of this.listProjectWorkspaceRoots?.() ?? []) {
+      const capDir = path.resolve(wsRoot, ".gamestudio", "capability-runs", runId);
+      if (fs.existsSync(capDir)) {
+        candidateRunDirs.push(capDir);
+      }
+    }
+    candidateRunDirs.push(path.resolve(this.runsRoot, runId));
+
+    const seen = new Set<string>();
+    for (const rawRunDir of candidateRunDirs) {
+      const runDir = path.resolve(rawRunDir);
+      if (seen.has(runDir)) continue;
+      seen.add(runDir);
+      if (!fs.existsSync(runDir)) continue;
+      const runDirReal = fs.realpathSync(runDir);
+      const absPath = path.resolve(runDirReal, cleaned);
+      if (!absPath.startsWith(runDirReal + path.sep)) {
+        throw new ServiceError("Artifact path traversal blocked", 403, "FORBIDDEN_PATH");
+      }
+      if (fs.existsSync(absPath)) {
+        const absReal = fs.realpathSync(absPath);
+        if (!absReal.startsWith(runDirReal + path.sep)) {
+          throw new ServiceError("Artifact path traversal blocked", 403, "FORBIDDEN_PATH");
+        }
+        if (fs.statSync(absReal).isFile()) {
+          const ext = path.extname(absReal).toLowerCase();
+          return {
+            absPath: absReal,
+            mimeType: MIME_BY_EXT[ext] || "application/octet-stream",
+            sizeBytes: fs.statSync(absReal).size,
+          };
+        }
+      }
+    }
+
+    const fallbackRunDir = path.resolve(this.runsRoot, runId);
+    const fallbackAbs = path.resolve(fallbackRunDir, cleaned);
+    if (!fallbackAbs.startsWith(fallbackRunDir + path.sep)) {
       throw new ServiceError("Artifact path traversal blocked", 403, "FORBIDDEN_PATH");
     }
-    if (!fs.existsSync(absPath) || !fs.statSync(absPath).isFile()) {
-      throw new ServiceError("Capability run artifact not found", 404, "ARTIFACT_NOT_FOUND");
-    }
-    const ext = path.extname(absPath).toLowerCase();
-    return {
-      absPath,
-      mimeType: MIME_BY_EXT[ext] || "application/octet-stream",
-      sizeBytes: fs.statSync(absPath).size,
-    };
+    throw new ServiceError("Capability run artifact not found", 404, "ARTIFACT_NOT_FOUND");
   }
 }

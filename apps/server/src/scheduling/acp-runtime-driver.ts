@@ -7,7 +7,6 @@ import {
   AcpProviderRegistry,
   extractSessionModels,
   pickPreferredSubscriptionModel,
-  resolveExecutablePath,
   type AcpProviderDescriptor,
 } from "./acp-provider-registry.js";
 import {
@@ -26,17 +25,23 @@ import {
   type SessionRole,
 } from "./runtime-driver.js";
 import type { SchedulingMcpGateway } from "./scheduling-mcp-gateway.js";
+import {
+  ensureProjectGitExcludeEntries,
+  resolveProjectGamestudioSubdir,
+} from "../services/gamestudio-paths.js";
 
 export interface AcpRuntimeDriverOptions {
   dataDir: string;
   registry?: AcpProviderRegistry;
   mcpGateway: SchedulingMcpGateway;
   maxWarmCoordinatorTurns?: number;
+  resolveProjectRoot?: (projectId: string) => string | null;
 }
 
 interface WarmCoordinatorEntry {
   projectId: string;
   role: "coordinator" | "global_coordinator";
+  coordDir: string;
   providerId: string;
   modelId: string | null;
   resolvedModelId: string | null;
@@ -62,13 +67,20 @@ const INLINE_STDIO_BRIDGE_CODE = `
 const http=require("node:http"),https=require("node:https");
 const url=process.argv[1];
 let b="";
+function wrapErr(raw,status){
+  const t=(raw||"").trim();
+  if(!t)return "HTTP "+status;
+  try{const p=JSON.parse(t);if(p&&typeof p==="object"&&!Array.isArray(p)){if(typeof p.error==="string"&&p.error.trim())return p.error.trim();if(typeof p.message==="string"&&p.message.trim())return p.message.trim();}}catch{}
+  return t.slice(0,300);
+}
 function post(line,id){
   const u=new URL(url),t=u.protocol==="https:"?https:http;
   const r=t.request(u,{method:"POST",headers:{"Content-Type":"application/json","Content-Length":Buffer.byteLength(line)}},res=>{
-    let o="";res.on("data",c=>o+=c);res.on("end",()=>{
+    const chunks=[];res.on("data",c=>chunks.push(Buffer.isBuffer(c)?c:Buffer.from(c)));res.on("end",()=>{
       if(id===undefined||id===null)return;
-      if(o.trim())process.stdout.write(o.trim()+"\\n");
-      else if((res.statusCode||500)>=400)process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,error:{code:-32000,message:"HTTP "+res.statusCode}})+"\\n");
+      const o=Buffer.concat(chunks).toString("utf8").trim(),st=res.statusCode||500;
+      if(o){try{const p=JSON.parse(o);if(p&&typeof p==="object"&&!Array.isArray(p)&&p.jsonrpc==="2.0"&&("result" in p||"error" in p)){process.stdout.write(o+"\\n");return;}}catch{}}
+      if(st>=400||o){const m=wrapErr(o,st);process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,error:{code:-32000,message:st>=400?"HTTP "+st+": "+m:m}})+"\\n");}
     });
   });
   r.on("error",e=>{if(id!==undefined&&id!==null)process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,error:{code:-32603,message:e.message}})+"\\n");});
@@ -160,8 +172,8 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     return this.registry.getCachedProviders({ triggerBackgroundRefresh: true });
   }
 
-  async checkHealth(): Promise<RuntimeHealthStatus> {
-    const providers = await this.registry.discoverAll();
+  async checkHealth(forceRefresh = false): Promise<RuntimeHealthStatus> {
+    const providers = await this.registry.discoverAll({ forceRefresh });
     const anyAvailable = providers.some((p) => p.available);
     return {
       reachable: anyAvailable,
@@ -179,7 +191,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     if (!desc) {
       throw new Error(`ACP provider '${providerId}' is not registered`);
     }
-    const binPath = resolveExecutablePath(desc.command, desc.candidatePaths);
+    const binPath = this.registry.resolveProviderBinary(desc);
     if (!binPath) {
       throw new Error(
         `ACP executable '${desc.command}' for provider '${providerId}' not found`,
@@ -213,6 +225,24 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     return [buildStdioBridgeServerConfig(serverName, httpUrl)];
   }
 
+  private resolveCoordinatorDir(
+    projectId: string,
+    role: "coordinator" | "global_coordinator",
+  ): string {
+    if (role !== "global_coordinator" && projectId !== STUDIO_GLOBAL_COORD_KEY) {
+      const projectRoot = this.options.resolveProjectRoot?.(projectId) ?? null;
+      const localCoordDir = resolveProjectGamestudioSubdir(
+        projectRoot,
+        "coordinator",
+      );
+      if (localCoordDir) {
+        ensureProjectGitExcludeEntries(projectRoot);
+        return localCoordDir;
+      }
+    }
+    return path.join(this.options.dataDir, "coordinators", projectId);
+  }
+
   hasWarmCoordinator(
     projectId: string,
     providerId: string,
@@ -221,9 +251,11 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     const normalizedModel = modelId?.trim() || null;
     const maxTurns = Math.max(1, this.options.maxWarmCoordinatorTurns ?? 8);
     const entry = this.warmCoordinators.get(projectId);
+    if (!entry) return false;
+    const expectedCoordDir = this.resolveCoordinatorDir(projectId, entry.role);
     return Boolean(
-      entry &&
-        entry.client.isAlive() &&
+      entry.client.isAlive() &&
+        entry.coordDir === expectedCoordDir &&
         entry.providerId === providerId &&
         entry.modelId === normalizedModel &&
         entry.turnCount < maxTurns,
@@ -315,10 +347,15 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     }
     let entry = this.warmCoordinators.get(spec.projectId);
 
+    const expectedCoordDir = this.resolveCoordinatorDir(
+      spec.projectId,
+      resolvedRole,
+    );
     const needsNewWarmSession =
       !entry ||
       !entry.client.isAlive() ||
       entry.role !== resolvedRole ||
+      entry.coordDir !== expectedCoordDir ||
       entry.providerId !== spec.providerId ||
       entry.modelId !== normalizedModel ||
       entry.turnCount >= maxTurns;
@@ -402,7 +439,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     canManageProjects?: boolean,
   ): Promise<WarmCoordinatorEntry> {
     const { desc, binPath } = this.resolveDescriptorAndBin(providerId);
-    const coordDir = path.join(this.options.dataDir, "coordinators", projectId);
+    const coordDir = this.resolveCoordinatorDir(projectId, role);
     const serverName = resolveMcpServerName(role);
 
     if (!this.coordExtraEnvCache.has(coordDir)) {
@@ -518,6 +555,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       capturedEntry = {
         projectId,
         role,
+        coordDir,
         providerId,
         modelId,
         resolvedModelId,

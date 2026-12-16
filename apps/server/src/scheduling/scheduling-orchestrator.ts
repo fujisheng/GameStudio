@@ -7,9 +7,12 @@ import {
   ManualHandoffRequestSchema,
   SchedulingInteractionKindSchema,
   auditCoordinatorBoundary,
+  buildOutputLanguageDirective,
+  buildOutputLanguageReminder,
   formatCoordinatorBoundaryRejection,
   normalizeDispatchDecisionReply,
   normalizeModelFallbackPolicy,
+  normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
   type BlindReviewResult,
   type GlobalCoordCreateProjectArgs,
@@ -17,6 +20,7 @@ import {
   type GlobalRouteDecisionItem,
   type ManualHandoffRequest,
   type ModelFallbackPolicy,
+  type OutputLanguage,
   type ProjectEngineType,
   type QuotaPoolCooldown,
   type ResolveDispatchDecisionInput,
@@ -35,6 +39,10 @@ import {
 import { recordExecutionEvent } from "../services/execution-trace-service.js";
 import { ServiceError } from "../services/json-helpers.js";
 import { resolveProjectWorkspaceRoot } from "../services/project-knowledge-service.js";
+import {
+  resolveLedgerFileCandidates,
+  resolveUnboundProjectScratchDir,
+} from "../services/gamestudio-paths.js";
 import type { ProjectService } from "../services/project-service.js";
 import { TaskReportService } from "../services/task-report-service.js";
 import {
@@ -161,6 +169,7 @@ interface StudioSettingsSnapshot {
   dispatcherModel: string;
   workerAgent: string;
   workerModel: string;
+  outputLanguage: OutputLanguage;
   tierT1Model: string;
   tierT2Model: string;
   tierT3Model: string;
@@ -202,10 +211,7 @@ function newId(prefix: string): string {
 /** Pure read-only constraints excerpt — never writes files or dirties git trees. */
 function readConstraintsReadOnly(projectRoot: string | null): string {
   if (!projectRoot || !fs.existsSync(projectRoot)) return "";
-  const candidates = [
-    path.join(projectRoot, "docs", "_ledger", "CONSTRAINTS.md"),
-    path.join(projectRoot, ".gamestudio", "CONSTRAINTS.md"),
-  ];
+  const candidates = resolveLedgerFileCandidates(projectRoot, "CONSTRAINTS.md");
   for (const candidate of candidates) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
       try {
@@ -431,6 +437,7 @@ export class SchedulingOrchestrator {
       engine: this.engine,
       mergeQueue: this.mergeQueue,
       streamStore: this.workerStreams,
+      getOutputLanguage: () => this.readSettingsSnapshot().outputLanguage,
       callbacks: {
         onCoordRoute: ({ projectId, decisions }) => {
           this.coordTurnActedProjects.add(projectId);
@@ -1031,6 +1038,25 @@ export class SchedulingOrchestrator {
         },
         onWorkerReport: ({ projectId, ticketId, state, summary, humanAction, taskReport }) => {
           const t = this.engine.getTicket(ticketId);
+          this.workerStreams.settleRunningToolCalls({
+            projectId,
+            ticketId,
+            assignmentId: t?.activeAssignmentId ?? null,
+            status: "completed",
+            toolNameHint: "worker_report",
+            onlyLatestMatching: true,
+            liveActivity: this.activityTracker.get(ticketId),
+          });
+          if (state === "ready" || state === "failed" || state === "dropped") {
+            this.workerStreams.flushActiveTurn(
+              projectId,
+              ticketId,
+              t?.activeAssignmentId ?? null,
+              null,
+              null,
+              { settleRunningToolsAs: state === "ready" ? "completed" : "failed" },
+            );
+          }
           if (taskReport) {
             try {
               this.taskReports.upsertTaskReport({
@@ -1198,6 +1224,22 @@ export class SchedulingOrchestrator {
           this.activityTracker.clear(ticketId);
           this.recoveryTracker.clear(ticketId);
           const t = this.engine.getTicket(ticketId);
+          this.workerStreams.settleRunningToolCalls({
+            projectId,
+            ticketId,
+            assignmentId: t?.activeAssignmentId ?? null,
+            status: "completed",
+            toolNameHint: "worker_request_merge",
+            onlyLatestMatching: true,
+          });
+          this.workerStreams.flushActiveTurn(
+            projectId,
+            ticketId,
+            t?.activeAssignmentId ?? null,
+            null,
+            null,
+            { settleRunningToolsAs: "completed" },
+          );
           if (taskReport) {
             try {
               this.taskReports.upsertTaskReport({
@@ -1255,6 +1297,7 @@ export class SchedulingOrchestrator {
       new AcpRuntimeDriver({
         dataDir: deps.config.dataDir,
         mcpGateway: this.mcpGateway,
+        resolveProjectRoot: (projectId) => this.resolveProjectRoot(projectId),
       });
 
     this.registerEffectHandlers(initialSettings.maxConcurrentWorkers);
@@ -1296,6 +1339,7 @@ export class SchedulingOrchestrator {
           : "antigravity",
       workerModel:
         typeof row?.worker_model === "string" ? row.worker_model.trim() : "",
+      outputLanguage: normalizeOutputLanguage(row?.output_language),
       tierT1Model:
         typeof row?.tier_t1_model === "string" ? row.tier_t1_model.trim() : "",
       tierT2Model:
@@ -1416,7 +1460,27 @@ export class SchedulingOrchestrator {
     this.effects.registerHandler(
       "stop_session",
       async (item) => {
-        const p = item.payload as { sessionId: string };
+        const p = item.payload as {
+          sessionId: string;
+          ticketId?: string;
+          assignmentId?: string;
+        };
+        if (p.ticketId && p.assignmentId) {
+          const currentTicket = this.engine.getTicket(p.ticketId);
+          if (
+            currentTicket &&
+            currentTicket.activeAssignmentId &&
+            currentTicket.activeAssignmentId !== p.assignmentId &&
+            (currentTicket.status === "running" ||
+              currentTicket.status === "queued" ||
+              currentTicket.status === "waiting_human")
+          ) {
+            const currentAsg = this.engine.getAssignment(currentTicket.activeAssignmentId);
+            if (!currentAsg?.driverSessionId || currentAsg.driverSessionId === p.sessionId) {
+              return;
+            }
+          }
+        }
         if (p.sessionId) {
           await this.driver.stopSession(p.sessionId);
           const tok = this.activeSessionTokens.get(p.sessionId);
@@ -1437,12 +1501,27 @@ export class SchedulingOrchestrator {
     const reconciled = this.engine.reconcileInterrupted();
     for (const tid of reconciled.reconciledMergedTicketIds) {
       const mergedTicket = this.engine.getTicket(tid);
+      if (mergedTicket) {
+        this.workerStreams.settleRunningToolCalls({
+          projectId: mergedTicket.projectId,
+          ticketId: tid,
+          status: "completed",
+        });
+      }
       this.projectTicketState(tid);
       if (mergedTicket) {
         this.wakeDependentTickets(tid, mergedTicket.projectId);
       }
     }
     for (const tid of reconciled.reconciledTerminalTicketIds) {
+      const terminalTicket = this.engine.getTicket(tid);
+      if (terminalTicket) {
+        this.workerStreams.settleRunningToolCalls({
+          projectId: terminalTicket.projectId,
+          ticketId: tid,
+          status: terminalTicket.status === "merged" ? "completed" : "failed",
+        });
+      }
       this.projectTicketState(tid);
     }
     for (const tid of reconciled.recoveredTicketIds) {
@@ -1561,9 +1640,13 @@ export class SchedulingOrchestrator {
         detail: `Assignment status is ${asg?.status ?? "none"}`,
       };
     }
+    const outputLanguage = this.readSettingsSnapshot().outputLanguage;
     await this.driver.sendPrompt(
       asg.driverSessionId,
-      "请简短调用 `worker_report(state='progress', summary=...)` 汇报你当前的进度与下一步。",
+      [
+        "请简短调用 `worker_report(state='progress', summary=...)` 汇报你当前的进度与下一步。",
+        buildOutputLanguageReminder(outputLanguage),
+      ].join("\n"),
     );
     return { asked: true, detail: "Status request sent to worker" };
   }
@@ -1930,7 +2013,8 @@ export class SchedulingOrchestrator {
     const cwd =
       (ticket.worktreePath && fs.existsSync(ticket.worktreePath)
         ? ticket.worktreePath
-        : this.resolveProjectRoot(ticket.projectId)) ?? this.deps.config.dataDir;
+        : this.resolveProjectRoot(ticket.projectId)) ??
+      resolveUnboundProjectScratchDir(this.deps.config.dataDir, ticket.projectId);
     return { settings, providers, profilesByProvider, usageSummary, cwd };
   }
 
@@ -1988,6 +2072,7 @@ export class SchedulingOrchestrator {
       mandate: ticket.mandate,
       question: input.question,
       focusFiles: input.focusFiles,
+      outputLanguage: ctx.settings.outputLanguage,
     });
     const advice = await this.runPeerReadOnlyTurn({
       projectId: input.projectId,
@@ -2094,6 +2179,7 @@ export class SchedulingOrchestrator {
       worktreeCwd: ctx.cwd,
       baseGitRef: ticket.baseGitRef,
       focusAreas: input.focusAreas,
+      outputLanguage: ctx.settings.outputLanguage,
     });
     const rawReviewText = await this.runPeerReadOnlyTurn({
       projectId: input.projectId,
@@ -2388,6 +2474,7 @@ export class SchedulingOrchestrator {
       clearTimeout(timer);
     }
     this.waitingHumanTimers.clear();
+    this.workerStreams.clearInMemory();
     await this.driver.close();
     await this.effects.stop();
     await this.mcpGateway.stop();
@@ -2412,8 +2499,8 @@ export class SchedulingOrchestrator {
     return { driverName: this.driver.driverName, providers };
   }
 
-  async getRuntimeStatus(): Promise<RuntimeStatus> {
-    const health = await this.driver.checkHealth();
+  async getRuntimeStatus(forceRefresh = false): Promise<RuntimeStatus> {
+    const health = await this.driver.checkHealth(forceRefresh);
     return {
       available: true,
       appRunning: true,
@@ -2539,6 +2626,14 @@ export class SchedulingOrchestrator {
     this.concurrentReadOnlyTickets.delete(ticketId);
     this.releaseSerialSharedLease(projectId, ticketId);
     const updated = this.engine.stopTicket(ticketId, "stopped_by_user");
+    this.workerStreams.flushActiveTurn(
+      projectId,
+      ticketId,
+      existing.activeAssignmentId,
+      null,
+      null,
+      { settleRunningToolsAs: "failed" },
+    );
     recordExecutionEvent(this.deps.db, {
       projectId,
       capsuleMessageId: this.getTicketCapsuleId(ticketId),
@@ -3756,6 +3851,7 @@ export class SchedulingOrchestrator {
       prompt: string;
       injectedProjectIds: string[];
     } => {
+      const liveOutputLanguage = this.readSettingsSnapshot().outputLanguage;
       const mcpNs = resolveMcpServerName("global_coordinator");
       const isWarm =
         this.driver.hasWarmCoordinator?.(
@@ -3785,6 +3881,8 @@ export class SchedulingOrchestrator {
             activeTicketSummary,
             "",
             `OpenCode \`execute\` 请直接调用 \`tools.${mcpNs}.<tool>\`（无需 \`tools.search\`）：常用 \`global_coord_route\`（可带 \`replyText\` 一步回复）、\`global_coord_create_project\`、\`global_coord_update_project_status\`、\`global_coord_get_studio_health\`、\`global_coord_list_capabilities\`、\`global_coord_get_ticket_report\`、\`global_coord_retry_ticket\`、\`global_coord_request_status\`、\`global_coord_ask_user\`、\`global_coord_reply\`；调用回复/确认工具后请立即结束回合。严禁盲猜项目或在正文产出技术方案/竞品分析/复刻方案（即使工具异常也严禁直接输出方案长文）。`,
+            "",
+            buildOutputLanguageReminder(liveOutputLanguage),
           ]
             .filter(Boolean)
             .join("\n"),
@@ -3797,6 +3895,8 @@ export class SchedulingOrchestrator {
           "你是 GameStudio 工作室通用区的跨项目 Superintend 全局总控调度中心。",
           "你的定位是「工作室全局调度与生命周期管理台」：负责受理跨项目诉求、创建/启停项目、查询全局态势与报告、将研发/调研工单精准派发给目标项目 Worker 并将结果转呈制作人。",
           "你处于严格沙箱模式：禁止读取源码或执行命令行，请仅使用 `global_coord_*` MCP 工具完成调度；严禁产出任何技术方案、架构设计、拓扑链、竞品/复刻长文或实现步骤。",
+          "",
+          buildOutputLanguageDirective(liveOutputLanguage, "global_coordinator"),
           "",
           `[triggerId=${payload.triggerId}]`,
           "制作人指令：",
@@ -4198,6 +4298,7 @@ export class SchedulingOrchestrator {
         : "");
 
     const buildCoordinatorPromptForCurrent = (): string => {
+      const liveOutputLanguage = this.readSettingsSnapshot().outputLanguage;
       const isWarmSession =
         this.driver.hasWarmCoordinator?.(
           payload.projectId,
@@ -4216,6 +4317,8 @@ export class SchedulingOrchestrator {
           activeTicketSummary,
           "",
           "请直接调用 `coord_route`（可附带 `replyText` 一步回复） / `coord_ask_user` / `coord_reply`（在 OpenCode `execute` 中直接调用 `tools[\"gs-coordinator\"].<tool>`，无需先 `tools.search`；调用回复类工具后请立即结束回合）；遵守既有角色边界红线（严禁产出技术方案，方案交由 Worker 自主设计）。",
+          "",
+          buildOutputLanguageReminder(liveOutputLanguage),
         ]
           .filter(Boolean)
           .join("\n");
@@ -4231,6 +4334,8 @@ export class SchedulingOrchestrator {
         `你是项目「${project.name}」（engine=${project.engineType}）的 Superintend 任务总控调度器。`,
         `你的唯一职责是「调度分配与信息中转」：不产出任何技术方案、架构设计或实现决策；所有方案与技术决策完全归属下游 Worker 工单内部解决。`,
         `你已被配置为工具沙箱模式：禁止读取源码或执行命令行，请仅使用 \`coord_*\` MCP 工具完成调度。`,
+        "",
+        buildOutputLanguageDirective(liveOutputLanguage, "coordinator"),
         "",
         `[triggerId=${payload.triggerId}]`,
         `用户/退回消息：`,
@@ -4842,7 +4947,9 @@ export class SchedulingOrchestrator {
         enteredConcurrentReadOnly = true;
       }
 
-      let workerCwd = projectRoot ?? this.deps.config.dataDir;
+      let workerCwd =
+        projectRoot ??
+        resolveUnboundProjectScratchDir(this.deps.config.dataDir, ticket.projectId);
       let workerToken = "";
       let sessionId: string | null = null;
       let staleLaunchAborted = false;
@@ -4947,6 +5054,7 @@ export class SchedulingOrchestrator {
               )
             : null;
 
+        const settings = this.readSettingsSnapshot();
         let handoffSection = "";
         if (payload.handoffInteractionId || assignment.attemptNo > 1) {
           const handoffCtx = buildHighFidelityHandoffContext({
@@ -4976,6 +5084,7 @@ export class SchedulingOrchestrator {
                     ? "制作人手动指定当前执行器接棒"
                     : "工单重排恢复执行",
             worktreeCwd: workerCwd,
+            outputLanguage: settings.outputLanguage,
           });
           let interPrefix = "";
           if (payload.handoffInteractionId) {
@@ -5030,6 +5139,8 @@ export class SchedulingOrchestrator {
           "",
           "## 授权范围（Mandate）",
           refreshedTicket.mandate,
+          "",
+          buildOutputLanguageDirective(settings.outputLanguage, "worker"),
           ...(constraintsExcerpt ? ["", "## 硬约束（不可违背）", constraintsExcerpt] : []),
           ...(progressiveSkillsSection
             ? ["", "## 推荐能力包（按引擎与任务类型精准匹配）", progressiveSkillsSection]
@@ -5052,9 +5163,11 @@ export class SchedulingOrchestrator {
           refreshedTicket.branchName
             ? "- 在当前隔离分支 commit 且通过验证后：调用 `worker_request_merge(summary, verificationEvidence, taskReport?)` 提交本地合入队列"
             : "- 完成后调用 `worker_report(state='ready', summary=..., taskReport?)`",
-        ].join("\n") + handoffSection;
+          ...(handoffSection ? [handoffSection] : []),
+          "",
+          buildOutputLanguageReminder(settings.outputLanguage),
+        ].join("\n");
 
-      const settings = this.readSettingsSnapshot();
       workerToken = this.mcpGateway.issueToken({
         role: "worker",
         projectId: refreshedTicket.projectId,
@@ -5114,6 +5227,7 @@ export class SchedulingOrchestrator {
           ),
         );
       }
+      resumeLines.push("", buildOutputLanguageReminder(settings.outputLanguage));
       const resumePrompt = resumeLines.join("\n");
 
       this.ensureInputsRecordedInStream(
@@ -5257,12 +5371,21 @@ export class SchedulingOrchestrator {
           }
         },
       });
+      const postTurnTicket = this.engine.getTicket(ticket.id);
       this.workerStreams.flushActiveTurn(
         refreshedTicket.projectId,
         ticket.id,
         assignment.id,
         handle.text,
         this.activityTracker.get(ticket.id),
+        {
+          settleRunningToolsAs:
+            postTurnTicket?.status === "failed" ||
+            postTurnTicket?.status === "stopped" ||
+            postTurnTicket?.status === "blocked"
+              ? "failed"
+              : "completed",
+        },
       );
 
       const effectiveSessionId = sessionId ?? handle.sessionId;
@@ -5344,9 +5467,13 @@ export class SchedulingOrchestrator {
         // Silent-exit guard: preserve underlying follow-up error instead of swallowing it
         let followUpErr: unknown = null;
         try {
+          const liveOutputLanguage = this.readSettingsSnapshot().outputLanguage;
           await this.driver.sendPrompt(
             effectiveSessionId,
-            "注意：你已结束本轮输出但未调用收尾 MCP 工具。请立即提交更改并调用 `worker_request_merge`（隔离分支）或 `worker_report(state='ready'|'failed', summary=...)`。",
+            [
+              "注意：你已结束本轮输出但未调用收尾 MCP 工具。请立即提交更改并调用 `worker_request_merge`（隔离分支）或 `worker_report(state='ready'|'failed', summary=...)`。",
+              buildOutputLanguageReminder(liveOutputLanguage),
+            ].join("\n"),
           );
         } catch (err) {
           followUpErr = err;
@@ -5396,6 +5523,7 @@ export class SchedulingOrchestrator {
           assignment.id,
           null,
           this.activityTracker.get(ticket.id),
+          { settleRunningToolsAs: "failed" },
         );
         this.activityTracker.clear(ticket.id);
         this.slots.release(ticket.id);
@@ -5519,6 +5647,9 @@ export class SchedulingOrchestrator {
         ),
       );
     }
+    formattedLines.push(
+      buildOutputLanguageReminder(this.readSettingsSnapshot().outputLanguage),
+    );
     const formatted = formattedLines.join("\n\n");
     const inputIdSet = new Set(inputIds);
     let dispatched = false;
@@ -5564,6 +5695,7 @@ export class SchedulingOrchestrator {
           asg.id,
           promptRes?.text ?? null,
           this.activityTracker.get(ticketId),
+          { settleRunningToolsAs: "failed" },
         );
         throw new EffectShutdownAbortError("Server shutting down");
       }
@@ -5582,6 +5714,7 @@ export class SchedulingOrchestrator {
         asg.id,
         promptRes?.text ?? null,
         this.activityTracker.get(ticketId),
+        { settleRunningToolsAs: "completed" },
       );
       const afterSend = this.engine.getTicket(ticketId);
       if (!afterSend || afterSend.status === "stopped" || afterSend.status === "merged") {
@@ -5599,6 +5732,7 @@ export class SchedulingOrchestrator {
           asg.id,
           null,
           this.activityTracker.get(ticketId),
+          { settleRunningToolsAs: "failed" },
         );
         throw err instanceof EffectShutdownAbortError
           ? err
@@ -5627,6 +5761,7 @@ export class SchedulingOrchestrator {
         asg.id,
         null,
         this.activityTracker.get(ticketId),
+        { settleRunningToolsAs: "failed" },
       );
 
       if (classifyFailure(errMsg) === "quota_exhausted") {
@@ -5705,6 +5840,7 @@ export class SchedulingOrchestrator {
                 asg.id,
                 retryPromptRes?.text ?? null,
                 this.activityTracker.get(ticketId),
+                { settleRunningToolsAs: "completed" },
               );
               this.projectTicketState(ticketId);
               return;
@@ -6097,6 +6233,8 @@ export class SchedulingOrchestrator {
       `- 目标主干：${ctx.targetBranch}`,
       `- 冲突文件：${ctx.conflictingFiles.join(", ") || "（无，门禁未通过）"}`,
       `- 错误摘要：${ctx.conflictError}`,
+      "",
+      buildOutputLanguageDirective(settings.outputLanguage, "integrator"),
       "",
       "请直接在该工作区内解决上述 Git 冲突或门禁失败问题，确保无冲突标记、完成 git add + commit 并验证通过；",
       "完成后调用 `integrator_report_resolved(summary)`；若涉及无法安全自动合并的问题，调用 `integrator_escalate(reason)`。",
@@ -6743,6 +6881,22 @@ export class SchedulingOrchestrator {
 
     const ticket = this.engine.getTicket(ticketId);
     if (!ticket || this.isTicketImmuneToFailure(ticket, assignmentId)) {
+      if (ticket) {
+        const settleAs =
+          ticket.status === "merged" ||
+          ticket.status === "ready_to_merge" ||
+          ticket.status === "merging"
+            ? "completed"
+            : "failed";
+        this.workerStreams.flushActiveTurn(
+          ticket.projectId,
+          ticketId,
+          assignmentId ?? ticket.activeAssignmentId ?? null,
+          null,
+          null,
+          { settleRunningToolsAs: settleAs },
+        );
+      }
       this.recoveryTracker.clear(ticketId);
       return;
     }
@@ -6753,6 +6907,7 @@ export class SchedulingOrchestrator {
       assignmentId ?? ticket.activeAssignmentId ?? null,
       null,
       null,
+      { settleRunningToolsAs: "failed" },
     );
 
     const errorMessage =

@@ -5,7 +5,11 @@ import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
-import { scanProjectKnowledge } from "../src/services/project-knowledge-service.js";
+import {
+  readKnowledgeTextFile,
+  scanProjectKnowledge,
+  writeKnowledgeTextFile,
+} from "../src/services/project-knowledge-service.js";
 import {
   applyProjectStandardization,
   auditProjectStructure,
@@ -245,7 +249,7 @@ describe("ProjectStandardizationService & Wiki/Import Integration", () => {
     expect(res.audit.complianceScore).toBeGreaterThanOrEqual(85);
     expect(res.audit.grade).toBe("standard");
 
-    // Standard skeleton created
+    // Solidified core structures placed in canonical project dirs; .gamestudio holds only metadata/runtime artifacts
     expect(
       fs.existsSync(path.join(workspace, "docs/_ledger/CONSTRAINTS.md")),
     ).toBe(true);
@@ -256,12 +260,26 @@ describe("ProjectStandardizationService & Wiki/Import Integration", () => {
       fs.existsSync(path.join(workspace, "docs/_ledger/STATE_DIGEST.md")),
     ).toBe(true);
     expect(fs.existsSync(path.join(workspace, "AGENTS.md"))).toBe(true);
+    expect(fs.existsSync(path.join(workspace, "docs/design"))).toBe(true);
+    expect(fs.existsSync(path.join(workspace, "docs/tech"))).toBe(true);
+    expect(fs.existsSync(path.join(workspace, "docs/art"))).toBe(true);
+    expect(fs.existsSync(path.join(workspace, "docs/qa"))).toBe(true);
     expect(fs.existsSync(path.join(workspace, ".gamestudio/project.json"))).toBe(
       true,
     );
+    expect(res.manifest.artifactRoot).toBe(".gamestudio");
+    expect(res.manifest.standardVersion).toBe("2.1");
     expect(fs.existsSync(path.join(workspace, ".gamestudio/gate.json"))).toBe(
       true,
     );
+    // Must NOT put solidified Wiki/ledgers/AGENTS.md inside .gamestudio/
+    expect(fs.existsSync(path.join(workspace, ".gamestudio/AGENTS.md"))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(workspace, ".gamestudio/ledger"))).toBe(
+      false,
+    );
+    expect(fs.existsSync(path.join(workspace, ".gamestudio/docs"))).toBe(false);
 
     // Git exclude configured without dirtying tracked .gitignore
     const excludeContent = fs.readFileSync(
@@ -270,6 +288,9 @@ describe("ProjectStandardizationService & Wiki/Import Integration", () => {
     );
     expect(excludeContent).toContain(".gamestudio/worktrees/");
     expect(excludeContent).toContain(".gamestudio/standardization-backups/");
+    expect(excludeContent).toContain(".gamestudio/checkpoints/");
+    expect(excludeContent).toContain(".gamestudio/coordinator/");
+    expect(excludeContent).toContain(".gamestudio/artifacts/");
 
     // Original source code, assets & docs untouched byte-for-byte
     expect(
@@ -286,6 +307,7 @@ describe("ProjectStandardizationService & Wiki/Import Integration", () => {
     ).toBe(origNote);
 
     // Wiki scanner respects manifest: clean core Wiki + quarantined messy docs
+    // and admits docs/_ledger/* + AGENTS.md while excluding .gamestudio internal runtime files
     const listing = scanProjectKnowledge("proj-legacy", workspace);
     const admittedPaths = listing.items.map((i) => i.path);
     expect(admittedPaths).toContain("AGENTS.md");
@@ -293,6 +315,34 @@ describe("ProjectStandardizationService & Wiki/Import Integration", () => {
     expect(admittedPaths).toContain("Documentation/CoreGDD.md");
     expect(admittedPaths).toContain("Documentation/ServerArchitecture.md");
     expect(admittedPaths).toContain("策划总案.md");
+    expect(admittedPaths).not.toContain(".gamestudio/project.json");
+    expect(admittedPaths).not.toContain(".gamestudio/gate.json");
+
+    const ledgerItem = listing.items.find(
+      (i) => i.path === "docs/_ledger/CONSTRAINTS.md",
+    );
+    expect(ledgerItem?.isLedger).toBe(true);
+    expect(ledgerItem?.sourceGroup).toBe("ledger");
+
+    // Transparent fallback when requesting .gamestudio/ledger/* on a canonical docs/_ledger project
+    const fallbackRead = readKnowledgeTextFile(
+      "proj-legacy",
+      workspace,
+      ".gamestudio/ledger/CONSTRAINTS.md",
+    );
+    expect(fallbackRead.content).toContain("不可压缩硬约束");
+
+    // Writing a new Wiki doc in a standardized project stores it under docs/
+    const written = writeKnowledgeTextFile("proj-legacy", workspace, {
+      category: "design",
+      fileName: "combat-core.md",
+      content: "# 战斗核心循环\n\n规范文档正文。\n",
+      docType: "gdd",
+    });
+    expect(written.item.path).toBe("docs/design/combat-core.md");
+    expect(
+      fs.existsSync(path.join(workspace, "docs/design/combat-core.md")),
+    ).toBe(true);
 
     // Messy process docs MUST NOT leak into Wiki default list
     expect(admittedPaths).not.toContain("notes/meeting-2024-05.md");
@@ -357,10 +407,14 @@ describe("ProjectStandardizationService & Wiki/Import Integration", () => {
       annotateFrontmatter: true,
     });
 
-    // Core docs organized into standard docs/{design,tech}
-    expect(applied.movedFiles.some((m) => m.from === "Documentation/CoreGDD.md" && m.to.startsWith("docs/design/"))).toBe(
-      true,
-    );
+    // Core docs organized into canonical docs/{design,tech}
+    expect(
+      applied.movedFiles.some(
+        (m) =>
+          m.from === "Documentation/CoreGDD.md" &&
+          m.to.startsWith("docs/design/"),
+      ),
+    ).toBe(true);
     expect(
       applied.movedFiles.some(
         (m) =>
@@ -408,11 +462,20 @@ describe("ProjectStandardizationService & Wiki/Import Integration", () => {
     ).not.toBeNull();
   });
 
-  it("handles macOS case-insensitive Docs/ vs docs/ collision safely without deleting files", () => {
+  it("handles macOS case-insensitive Docs/ vs docs/ and .gamestudio/Docs/ collisions safely without deleting files", () => {
     const workspace = createTempDir("gs-std-case-");
     fs.mkdirSync(path.join(workspace, "Docs/design"), { recursive: true });
     const gddPath = path.join(workspace, "Docs/design/gdd.md");
     fs.writeFileSync(gddPath, "# 核心玩法策划\n内容不可丢失。\n", "utf8");
+
+    fs.mkdirSync(path.join(workspace, ".gamestudio/Docs/tech"), {
+      recursive: true,
+    });
+    fs.writeFileSync(
+      path.join(workspace, ".gamestudio/Docs/tech/arch.md"),
+      "# 架构说明\n禁止误删。\n",
+      "utf8",
+    );
 
     const applied = applyProjectStandardization(workspace, {
       projectName: "CaseSafe",
@@ -420,22 +483,85 @@ describe("ProjectStandardizationService & Wiki/Import Integration", () => {
       annotateFrontmatter: true,
     });
 
-    // File must still exist and preserve its original body text
     const existsLower = fs.existsSync(
       path.join(workspace, "docs/design/gdd.md"),
     );
     const existsUpper = fs.existsSync(
       path.join(workspace, "Docs/design/gdd.md"),
     );
-    expect(existsLower || existsUpper).toBe(true);
+    const existsGamestudio = fs.existsSync(
+      path.join(workspace, ".gamestudio/docs/design/gdd.md"),
+    );
+    expect(existsLower || existsUpper || existsGamestudio).toBe(true);
     const content = fs.readFileSync(
-      existsLower
-        ? path.join(workspace, "docs/design/gdd.md")
-        : path.join(workspace, "Docs/design/gdd.md"),
+      existsGamestudio
+        ? path.join(workspace, ".gamestudio/docs/design/gdd.md")
+        : existsLower
+          ? path.join(workspace, "docs/design/gdd.md")
+          : path.join(workspace, "Docs/design/gdd.md"),
       "utf8",
     );
     expect(content).toContain("内容不可丢失");
+
+    const gsTechExists =
+      fs.existsSync(path.join(workspace, ".gamestudio/docs/tech/arch.md")) ||
+      fs.existsSync(path.join(workspace, ".gamestudio/Docs/tech/arch.md"));
+    expect(gsTechExists).toBe(true);
     expect(applied.audit.exists).toBe(true);
+  });
+
+  it("preserves legacy docs/_ledger/ and root AGENTS.md on existing standardized repos without duplicating into .gamestudio/ledger/", () => {
+    const workspace = createTempDir("gs-std-legacy-compat-");
+    fs.mkdirSync(path.join(workspace, "docs/_ledger"), { recursive: true });
+    fs.mkdirSync(path.join(workspace, "docs/design"), { recursive: true });
+    fs.mkdirSync(path.join(workspace, "docs/tech"), { recursive: true });
+    fs.mkdirSync(path.join(workspace, "docs/art"), { recursive: true });
+    fs.mkdirSync(path.join(workspace, "docs/qa"), { recursive: true });
+    fs.writeFileSync(
+      path.join(workspace, "docs/_ledger/CONSTRAINTS.md"),
+      "# Legacy Constraints\n- 保持既有规则\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(workspace, "docs/_ledger/REPO_MAP.md"),
+      "# Legacy Repo Map\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(workspace, "docs/_ledger/STATE_DIGEST.md"),
+      "# Legacy State\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(workspace, "AGENTS.md"),
+      "# Legacy Root AGENTS\n",
+      "utf8",
+    );
+
+    const res = applyProjectStandardization(workspace, {
+      projectName: "LegacySelfHost",
+      mode: "non_destructive",
+    });
+
+    expect(res.audit.grade).toBe("standard");
+    expect(
+      fs.existsSync(path.join(workspace, ".gamestudio/ledger/CONSTRAINTS.md")),
+    ).toBe(false);
+    expect(fs.existsSync(path.join(workspace, ".gamestudio/AGENTS.md"))).toBe(
+      false,
+    );
+    expect(
+      fs.readFileSync(
+        path.join(workspace, "docs/_ledger/CONSTRAINTS.md"),
+        "utf8",
+      ),
+    ).toContain("保持既有规则");
+
+    const listing = scanProjectKnowledge("proj-self", workspace);
+    expect(listing.items.map((i) => i.path)).toContain(
+      "docs/_ledger/CONSTRAINTS.md",
+    );
+    expect(listing.items.map((i) => i.path)).toContain("AGENTS.md");
   });
 
   it("exposes preview, quick-setup auto-standardize, audit, apply, and rollback HTTP endpoints", async () => {

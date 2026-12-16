@@ -18,6 +18,10 @@ import {
 } from "@gamestudio/protocol";
 import type { ServerConfig } from "../config.js";
 import { ServiceError } from "./json-helpers.js";
+import {
+  ensureProjectGitExcludeEntries,
+  resolveProjectGamestudioSubdir,
+} from "./gamestudio-paths.js";
 import { resolveProjectWorkspaceRoot } from "./project-knowledge-service.js";
 import type { ProjectService } from "./project-service.js";
 import type { StudioPluginService } from "./studio-plugin-service.js";
@@ -463,15 +467,42 @@ export class UnityPreviewService {
     private readonly pluginService: StudioPluginService,
   ) {}
 
-  private resolveProjectPreviewStorageRoot(projectId: string): string {
+  private resolveLegacyGlobalPreviewStorageRoot(projectId: string): string {
     const root = path.resolve(this.config.dataDir, "unity-previews");
-    fs.mkdirSync(root, { recursive: true });
     const safeId = sanitizeStorageSegment(projectId);
     const dir = path.resolve(root, safeId);
     if (dir !== root && !dir.startsWith(`${root}${path.sep}`)) {
       throw new ServiceError("Invalid project preview path", 400, "INVALID_PATH");
     }
     return dir;
+  }
+
+  private resolveProjectPreviewStorageRoot(projectId: string): string {
+    const ws = this.resolveWorkspaceRoot(projectId);
+    const localPreviewRoot = resolveProjectGamestudioSubdir(
+      ws,
+      "unity-previews",
+    );
+    if (localPreviewRoot) {
+      ensureProjectGitExcludeEntries(ws);
+      return localPreviewRoot;
+    }
+    const legacyDir = this.resolveLegacyGlobalPreviewStorageRoot(projectId);
+    fs.mkdirSync(legacyDir, { recursive: true });
+    return legacyDir;
+  }
+
+  private candidatePreviewStorageRoots(projectId: string): string[] {
+    const out: string[] = [];
+    const ws = this.resolveWorkspaceRoot(projectId);
+    if (ws) {
+      const localDir = path.resolve(ws, ".gamestudio", "unity-previews");
+      if (fs.existsSync(localDir)) {
+        out.push(localDir);
+      }
+    }
+    out.push(this.resolveLegacyGlobalPreviewStorageRoot(projectId));
+    return Array.from(new Set(out.map((d) => path.resolve(d))));
   }
 
   private resolveWorkspaceRoot(projectId: string): string | null {
@@ -783,15 +814,16 @@ export class UnityPreviewService {
       }
     }
 
-    const storageRoot = this.resolveProjectPreviewStorageRoot(projectId);
-    const managedDir = path.join(storageRoot, "managed-webgl");
-    if (isWebGLBuildDirectory(managedDir)) {
-      return inspectWebGLBuildDirectory(managedDir, "managed_build", projectId);
-    }
+    for (const storageRoot of this.candidatePreviewStorageRoots(projectId)) {
+      const managedDir = path.join(storageRoot, "managed-webgl");
+      if (isWebGLBuildDirectory(managedDir)) {
+        return inspectWebGLBuildDirectory(managedDir, "managed_build", projectId);
+      }
 
-    const sampleDir = path.join(storageRoot, "sample-webgl");
-    if (isWebGLBuildDirectory(sampleDir)) {
-      return inspectWebGLBuildDirectory(sampleDir, "sample_build", projectId);
+      const sampleDir = path.join(storageRoot, "sample-webgl");
+      if (isWebGLBuildDirectory(sampleDir)) {
+        return inspectWebGLBuildDirectory(sampleDir, "sample_build", projectId);
+      }
     }
 
     return emptyBuildInfo();

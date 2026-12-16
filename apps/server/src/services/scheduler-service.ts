@@ -17,12 +17,15 @@ import {
   type TaskRun,
   type WorkspaceMode,
   WorkspaceModeSchema,
+  buildOutputLanguageDirective,
+  type OutputLanguage,
 } from "@gamestudio/protocol";
 import { signTaskToken, type TaskTokenRevocationSet } from "../auth/tokens.js";
 import type { ServerConfig } from "../config.js";
 import { DagService } from "./dag-service.js";
 import { ServiceError, assertFound, parseJson, stringifyJson } from "./json-helpers.js";
 import { MemberService, type EffectiveMemberConfig } from "./member-service.js";
+import { readStudioOutputLanguage } from "./output-language-helper.js";
 import { ProjectService } from "./project-service.js";
 import { RunnerService } from "./runner-service.js";
 import { AUTO_WORKER_MEMBER_ID } from "./seed-presets.js";
@@ -132,6 +135,7 @@ function buildTaskBriefMd(
   projectName: string,
   parentTitle: string | null,
   capabilityPacks: ReadonlyArray<Skill> = [],
+  outputLanguage?: OutputLanguage,
 ): string {
   const lines = [
     `# ${task.title}`,
@@ -169,6 +173,9 @@ function buildTaskBriefMd(
         lines.push(`Expected Outputs: ${cap.expectedOutputs.join(", ")}`);
       }
     }
+  }
+  if (outputLanguage) {
+    lines.push("", buildOutputLanguageDirective(outputLanguage, "task_runner"));
   }
   return lines.join("\n");
 }
@@ -950,11 +957,13 @@ export class SchedulerService {
       (updatedTask.capabilityIds?.length
         ? this.skillService.getSkillsByIds(updatedTask.capabilityIds)
         : []);
+    const outputLanguage = readStudioOutputLanguage(this.db);
     const briefMd = buildTaskBriefMd(
       updatedTask,
       params.projectName,
       parentTitle,
       capabilityPacks,
+      outputLanguage,
     );
 
     const runRow = assertFound(

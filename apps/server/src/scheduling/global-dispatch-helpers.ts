@@ -7,6 +7,7 @@ import type { SchedulingEngine } from "./scheduling-engine.js";
 import type { SchedulingTicket, TicketRecoveryInfo, TicketStatus, WorkerLiveActivity } from "./types.js";
 import type { WorkerActivityTracker } from "./worker-activity-tracker.js";
 import type { RecoveryTracker } from "./failure-recovery.js";
+import { resolveLedgerFileCandidates } from "../services/gamestudio-paths.js";
 
 function shortGlobalId(prefix: string): string {
   return `${prefix}-${crypto.randomUUID().slice(0, 10)}`;
@@ -114,10 +115,7 @@ export function readLedgerExcerptReadOnly(
   maxChars = 2400,
 ): string {
   if (!projectRoot || !fs.existsSync(projectRoot)) return "";
-  const candidates = [
-    path.join(projectRoot, "docs", "_ledger", fileName),
-    path.join(projectRoot, ".gamestudio", fileName),
-  ];
+  const candidates = resolveLedgerFileCandidates(projectRoot, fileName);
   for (const candidate of candidates) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
       try {

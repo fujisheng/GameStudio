@@ -63,19 +63,39 @@ function resolveProjectStarterWebDir(
     typeof project.settings?.starterWebDir === "string"
       ? project.settings.starterWebDir.trim()
       : "";
-  if (!raw) {
+  if (!raw || !fs.existsSync(raw)) {
     return null;
   }
-  const gamesRootAbs = path.resolve(ctx.config.dataDir, "games");
-  if (!fs.existsSync(gamesRootAbs) || !fs.existsSync(raw)) {
-    return null;
-  }
-  const gamesReal = fs.realpathSync(gamesRootAbs);
   const starterReal = fs.realpathSync(raw);
-  if (
-    starterReal !== gamesReal &&
-    !starterReal.startsWith(`${gamesReal}${path.sep}`)
-  ) {
+
+  let allowed = false;
+  const gamesRootAbs = path.resolve(ctx.config.dataDir, "games");
+  if (fs.existsSync(gamesRootAbs)) {
+    const gamesReal = fs.realpathSync(gamesRootAbs);
+    if (
+      starterReal === gamesReal ||
+      starterReal.startsWith(`${gamesReal}${path.sep}`)
+    ) {
+      allowed = true;
+    }
+  }
+
+  if (!allowed) {
+    const row = ctx.db
+      .prepare(
+        "SELECT orca_repo_path FROM project_dispatch_threads WHERE project_id = ? LIMIT 1",
+      )
+      .get(project.id) as { orca_repo_path: string | null } | undefined;
+    const threadRepo = row?.orca_repo_path?.trim();
+    if (threadRepo && fs.existsSync(threadRepo)) {
+      const threadReal = fs.realpathSync(threadRepo);
+      if (starterReal === threadReal) {
+        allowed = true;
+      }
+    }
+  }
+
+  if (!allowed) {
     return null;
   }
   if (!fs.existsSync(path.join(starterReal, "index.html"))) {
@@ -103,21 +123,7 @@ export async function registerArtifactRoutes(
       let totalSizeBytes = 0;
 
       const cleanupUploadedArtifact = (artifact: ArtifactRecord) => {
-        const artifactRootAbs = path.resolve(
-          ctx.artifactService.artifactsDir,
-          artifact.projectId,
-          artifact.taskId,
-          artifact.id,
-        );
-        fs.rmSync(artifactRootAbs, { recursive: true, force: true });
-        const thumbAbs = path.resolve(
-          ctx.artifactService.artifactsDir,
-          artifact.projectId,
-          artifact.taskId,
-          `${artifact.id}.thumb.webp`,
-        );
-        fs.rmSync(thumbAbs, { force: true });
-        ctx.db.prepare("DELETE FROM artifacts WHERE id = ?").run(artifact.id);
+        ctx.artifactService.deleteUploadedArtifact(artifact);
       };
 
       const parts = req.parts({ preservePath: true });
@@ -256,12 +262,8 @@ export async function registerArtifactRoutes(
               );
             }
             totalSizeBytes = savedArtifact.sizeBytes;
-            baseArtifactDir = path.resolve(
-              ctx.artifactService.artifactsDir,
-              savedArtifact.projectId,
-              savedArtifact.taskId,
-              savedArtifact.id,
-            );
+            baseArtifactDir =
+              ctx.artifactService.resolveArtifactBundleDir(savedArtifact);
           } catch (err) {
             drainStream(part.file);
             throw err;

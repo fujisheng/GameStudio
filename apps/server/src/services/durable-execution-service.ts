@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { ProjectEngineType } from "@gamestudio/protocol";
+import { ensureProjectGitExcludeEntries } from "./gamestudio-paths.js";
 
 export interface GateCheckItem {
   name: string;
@@ -214,6 +215,7 @@ export function createJobCheckpointFile(
     ].join("\n");
 
     fs.writeFileSync(absPath, content, "utf8");
+    ensureProjectGitExcludeEntries(rootReal);
     return relPath;
   } catch {
     return null;

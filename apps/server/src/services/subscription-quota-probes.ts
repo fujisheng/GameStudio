@@ -9,7 +9,11 @@ import {
   type QuotaResetCycle,
   type SubscriptionQuotaWindow,
 } from "@gamestudio/protocol";
-import { resolveExecutablePath } from "../scheduling/acp-provider-registry.js";
+import {
+  getBuiltinProviderCandidatePaths,
+  resolveExecutablePath,
+} from "../scheduling/acp-provider-registry.js";
+import { resolvePlatformSpawnSpec } from "../scheduling/process-spawn.js";
 import type { SubscriptionQuotaProbe } from "./subscription-usage-service.js";
 
 const DEFAULT_CACHE_TTL_MS = 60_000;
@@ -228,14 +232,18 @@ function defaultExecCli(
   options: { timeoutMs: number; env: NodeJS.ProcessEnv },
 ): Promise<CliExecResult> {
   return new Promise((resolve) => {
+    const spawnSpec = resolvePlatformSpawnSpec(binaryPath, args, {
+      env: options.env,
+    });
     execFile(
-      binaryPath,
-      args,
+      spawnSpec.command,
+      spawnSpec.args,
       {
         timeout: options.timeoutMs,
         maxBuffer: 512 * 1024,
         env: options.env,
-        windowsHide: true,
+        windowsHide: spawnSpec.windowsHide,
+        windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
       },
       (error, stdout, stderr) => {
         if (!error) {
@@ -444,15 +452,10 @@ export interface AntigravityQuotaProbeOptions {
 export function createAntigravityQuotaProbe(
   options: AntigravityQuotaProbeOptions = {},
 ): SubscriptionQuotaProbe {
-  const home = os.homedir();
   const resolveBinary =
     options.resolveBinary ??
     (() =>
-      resolveExecutablePath("agy", [
-        path.join(home, ".local/bin/agy"),
-        "/opt/homebrew/bin/agy",
-        "/usr/local/bin/agy",
-      ]));
+      resolveExecutablePath("agy", getBuiltinProviderCandidatePaths("agy")));
   const execCli = options.execCli ?? defaultExecCli;
   const timeoutMs = options.timeoutMs ?? 15_000;
 

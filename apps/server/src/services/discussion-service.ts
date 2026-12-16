@@ -14,6 +14,8 @@ import {
   SkillScopeSchema,
   TaskPrioritySchema,
   TaskTypeSchema,
+  buildOutputLanguageDirective,
+  buildOutputLanguageReminder,
   type CapabilityCategory,
   type Discussion,
   type DiscussionAttachment,
@@ -32,6 +34,7 @@ import {
 import type { AuthUser } from "../auth/auth-service.js";
 import { signTaskToken } from "../auth/tokens.js";
 import type { ServerConfig } from "../config.js";
+import { readStudioOutputLanguage } from "./output-language-helper.js";
 import {
   ServiceError,
   assertFound,
@@ -39,6 +42,11 @@ import {
   parseJson,
   stringifyJson,
 } from "./json-helpers.js";
+import {
+  ensureProjectGitExcludeEntries,
+  resolveProjectGamestudioSubdir,
+  resolveWorkspaceRootForProjectDb,
+} from "./gamestudio-paths.js";
 import { AUTO_WORKER_MEMBER_ID } from "./seed-presets.js";
 import { SkillService } from "./skill-service.js";
 import { TaskService } from "./task-service.js";
@@ -192,6 +200,9 @@ export class DiscussionService {
   private readonly skillService: SkillService;
   private readonly taskService: TaskService;
   private readonly workflowService?: WorkflowService;
+  private readonly resolveProjectWorkspaceRoot: (
+    projectId: string,
+  ) => string | null;
 
   constructor(
     private readonly db: Database.Database,
@@ -200,6 +211,7 @@ export class DiscussionService {
       skillService?: SkillService;
       taskService?: TaskService;
       workflowService?: WorkflowService;
+      resolveProjectWorkspaceRoot?: (projectId: string) => string | null;
     },
   ) {
     this.artifactsDir = path.resolve(deps.config.dataDir, "artifacts");
@@ -207,6 +219,40 @@ export class DiscussionService {
     this.skillService = deps.skillService ?? new SkillService(db);
     this.taskService = deps.taskService ?? new TaskService(db);
     this.workflowService = deps.workflowService;
+    this.resolveProjectWorkspaceRoot =
+      deps.resolveProjectWorkspaceRoot ??
+      ((projectId) => resolveWorkspaceRootForProjectDb(this.db, projectId));
+  }
+
+  private resolveDiscussionArtifactsDir(
+    projectId: string | null | undefined,
+  ): string {
+    if (projectId) {
+      const ws = this.resolveProjectWorkspaceRoot(projectId);
+      const localDir = resolveProjectGamestudioSubdir(ws, "artifacts");
+      if (localDir) {
+        ensureProjectGitExcludeEntries(ws);
+        return localDir;
+      }
+    }
+    return this.artifactsDir;
+  }
+
+  private candidateDiscussionArtifactDirs(
+    projectId: string | null | undefined,
+  ): string[] {
+    const out: string[] = [];
+    if (projectId) {
+      const ws = this.resolveProjectWorkspaceRoot(projectId);
+      if (ws) {
+        const localDir = path.resolve(ws, ".gamestudio", "artifacts");
+        if (fs.existsSync(localDir)) {
+          out.push(localDir);
+        }
+      }
+    }
+    out.push(this.artifactsDir);
+    return Array.from(new Set(out.map((d) => path.resolve(d))));
   }
 
   listDiscussions(options: {
@@ -387,11 +433,13 @@ export class DiscussionService {
   }
 
   deleteDiscussion(id: string): void {
-    this.requireDiscussionById(id);
+    const existing = this.requireDiscussionById(id);
     this.db.prepare("DELETE FROM discussions WHERE id = ?").run(id);
-    const dir = path.resolve(this.artifactsDir, "discussions", id);
-    if (dir.startsWith(this.artifactsDir + path.sep)) {
-      fs.rmSync(dir, { recursive: true, force: true });
+    for (const baseDir of this.candidateDiscussionArtifactDirs(existing.projectId)) {
+      const dir = path.resolve(baseDir, "discussions", id);
+      if (dir.startsWith(baseDir + path.sep)) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     }
   }
 
@@ -406,7 +454,11 @@ export class DiscussionService {
     const attId = crypto.randomUUID();
     const safeFileName = sanitizeAttachmentFileName(fileName);
     const relPath = path.posix.join("discussions", discussionId, attId, safeFileName);
-    const absPath = path.resolve(this.artifactsDir, relPath);
+    const baseDir = this.resolveDiscussionArtifactsDir(existing.projectId);
+    const absPath = path.resolve(baseDir, relPath);
+    if (!absPath.startsWith(baseDir + path.sep)) {
+      throw new ServiceError("Invalid attachment path", 400, "INVALID_PATH");
+    }
     fs.mkdirSync(path.dirname(absPath), { recursive: true });
 
     try {
@@ -473,31 +525,39 @@ export class DiscussionService {
     absPath: string;
   } {
     const row = this.db
-      .prepare("SELECT * FROM discussion_attachments WHERE id = ? LIMIT 1")
-      .get(attachmentId) as DiscussionAttachmentRow | undefined;
+      .prepare(
+        `SELECT a.*, d.project_id AS discussion_project_id
+         FROM discussion_attachments a
+         LEFT JOIN discussions d ON d.id = a.discussion_id
+         WHERE a.id = ? LIMIT 1`,
+      )
+      .get(attachmentId) as
+      | (DiscussionAttachmentRow & { discussion_project_id?: string | null })
+      | undefined;
     const found = assertFound(
       row,
       `Discussion attachment '${attachmentId}' not found`,
       "ATTACHMENT_NOT_FOUND",
     );
-    const absPath = path.resolve(this.artifactsDir, found.storage_rel_path);
-    if (
-      absPath !== this.artifactsDir &&
-      !absPath.startsWith(this.artifactsDir + path.sep)
-    ) {
-      throw new ServiceError("Invalid attachment path", 400, "INVALID_PATH");
+    for (const baseDir of this.candidateDiscussionArtifactDirs(
+      found.discussion_project_id,
+    )) {
+      const absPath = path.resolve(baseDir, found.storage_rel_path);
+      if (absPath !== baseDir && !absPath.startsWith(baseDir + path.sep)) {
+        throw new ServiceError("Invalid attachment path", 400, "INVALID_PATH");
+      }
+      if (fs.existsSync(absPath)) {
+        return {
+          attachment: mapAttachmentRow(found),
+          absPath,
+        };
+      }
     }
-    if (!fs.existsSync(absPath)) {
-      throw new ServiceError(
-        `Attachment file '${attachmentId}' missing on disk`,
-        404,
-        "ATTACHMENT_FILE_MISSING",
-      );
-    }
-    return {
-      attachment: mapAttachmentRow(found),
-      absPath,
-    };
+    throw new ServiceError(
+      `Attachment file '${attachmentId}' missing on disk`,
+      404,
+      "ATTACHMENT_FILE_MISSING",
+    );
   }
 
   /** 写入人类消息并准备直发给在线 Runner 的 run.start 控制指令 */
@@ -1143,11 +1203,13 @@ export class DiscussionService {
           ]
         : ["当前未限定特定能力包，请按资深全栈游戏研发顾问视角给出专业方案。"];
 
+    const outputLanguage = readStudioOutputLanguage(this.db);
     const systemPrompt = [
       `你正在 GameStudio 方案讨论室与制作人实时探讨《${params.discussion.title}》。`,
       modeRule,
       ...capSummaryLines,
       "输出要求：使用标准 Markdown（标题、对比表格、关键文件路径、清单），简洁直接、不输出空泛客套。",
+      buildOutputLanguageDirective(outputLanguage, "discussion"),
     ].join("\n\n");
 
     const sections: string[] = [];
@@ -1158,6 +1220,7 @@ export class DiscussionService {
         );
       }
       sections.push(params.latestHumanMessage);
+      sections.push(buildOutputLanguageReminder(outputLanguage));
       return { systemPrompt, briefMd: sections.join("\n\n") };
     }
 

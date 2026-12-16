@@ -2,10 +2,13 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import type Database from "better-sqlite3";
-import type {
-  SchedulingInteraction,
-  SchedulingInteractionKind,
-  WorkerStreamEntry,
+import {
+  buildOutputLanguageReminder,
+  normalizeOutputLanguage,
+  type OutputLanguage,
+  type SchedulingInteraction,
+  type SchedulingInteractionKind,
+  type WorkerStreamEntry,
 } from "@gamestudio/protocol";
 import type { SchedulingInput } from "./types.js";
 import type { WorkerStreamStore } from "./worker-stream-store.js";
@@ -237,6 +240,7 @@ export function buildHighFidelityHandoffContext(input: {
   toModelId: string | null;
   reason: string;
   worktreeCwd: string;
+  outputLanguage?: OutputLanguage;
 }): {
   markdown: string;
   fromSeq: number;
@@ -378,6 +382,14 @@ export function buildHighFidelityHandoffContext(input: {
     "",
     "### 按需深查历史会话（只读 MCP 工具）",
     "- 若需要查阅更早期推理、完整长消息或特定工具执行详情，请调用：`worker_read_session(afterSeq?, limit?, scope='conversation'|'tools'|'all')` 或 `worker_search_session(query, scope?)`。",
+    ...(input.outputLanguage
+      ? [
+          "",
+          buildOutputLanguageReminder(
+            normalizeOutputLanguage(input.outputLanguage),
+          ),
+        ]
+      : []),
   );
 
   return {

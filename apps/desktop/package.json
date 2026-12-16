@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
-    "build:mac": "tauri build --bundles app",
+    "stage:server": "node ../../scripts/stage-desktop-server.mjs",
+    "build:mac": "node ../../scripts/stage-desktop-server.mjs && tauri build --bundles app",
     "icons": "tauri icon icon-1024.png"
   },
   "devDependencies": {

@@ -16,6 +16,7 @@ import {
   type TaskReportTechnicalChoice,
 } from "@gamestudio/protocol";
 import { parseJson, ServiceError, stringifyJson } from "./json-helpers.js";
+import { ensureProjectGitExcludeEntries } from "./gamestudio-paths.js";
 import {
   linkJobsToKnowledge,
   scanProjectKnowledge,
@@ -210,6 +211,7 @@ function writeReportMarkdownSnapshot(
       return null;
     }
     fs.writeFileSync(fileAbs, markdown, "utf8");
+    ensureProjectGitExcludeEntries(rootReal);
     return `${TASK_REPORTS_SNAPSHOT_DIR.replace(/\\/g, "/")}/${fileName}`;
   } catch {
     return null;

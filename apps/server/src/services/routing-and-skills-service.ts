@@ -12,6 +12,7 @@ import {
   type TaskTypeRoutingConfig,
   type TaskTypeRoutingRule,
 } from "@gamestudio/protocol";
+import { ensureProjectGitExcludeEntries } from "./gamestudio-paths.js";
 
 export type ModelTier = "t1" | "t2" | "t3";
 
@@ -642,40 +643,7 @@ export function selectSkillsForWorker(input: {
  * 防止按需物化的渐进式能力包文件污染 `git status` 或阻塞只读/脏主干合并校验。
  */
 function ensureGitExcludeForSkills(rootReal: string): void {
-  try {
-    const dotGit = path.join(rootReal, ".git");
-    if (!fs.existsSync(dotGit)) return;
-    let gitDir = dotGit;
-    const stat = fs.lstatSync(dotGit);
-    if (stat.isFile()) {
-      const raw = fs.readFileSync(dotGit, "utf8");
-      const m = /^gitdir:\s*(.+)$/m.exec(raw);
-      if (!m?.[1]) return;
-      gitDir = path.resolve(rootReal, m[1].trim());
-    }
-    let commonDir = gitDir;
-    const commonDirFile = path.join(gitDir, "commondir");
-    if (fs.existsSync(commonDirFile)) {
-      const relCommon = fs.readFileSync(commonDirFile, "utf8").trim();
-      if (relCommon) {
-        commonDir = path.resolve(gitDir, relCommon);
-      }
-    }
-    const infoDir = path.join(commonDir, "info");
-    fs.mkdirSync(infoDir, { recursive: true });
-    const excludePath = path.join(infoDir, "exclude");
-    const existing = fs.existsSync(excludePath)
-      ? fs.readFileSync(excludePath, "utf8")
-      : "";
-    const lines = existing.split(/\r?\n/).map((l) => l.trim());
-    if (!lines.includes(".gamestudio/skills/")) {
-      const prefix =
-        existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-      fs.appendFileSync(excludePath, `${prefix}.gamestudio/skills/\n`, "utf8");
-    }
-  } catch {
-    // 非标准 Git 目录结构时静默跳过，不影响技能物化
-  }
+  ensureProjectGitExcludeEntries(rootReal);
 }
 
 /**
@@ -695,7 +663,7 @@ export function materializeAndCompileProgressiveSkills(
   if (workspaceRoot && fs.existsSync(workspaceRoot)) {
     try {
       rootReal = fs.realpathSync(workspaceRoot);
-      ensureGitExcludeForSkills(rootReal);
+      ensureProjectGitExcludeEntries(rootReal);
     } catch {
       rootReal = null;
     }
@@ -706,6 +674,7 @@ export function materializeAndCompileProgressiveSkills(
     let localSkillRel: string | null = null;
     if (rootReal && VALID_SLUG_RE.test(skill.slug)) {
       try {
+        ensureProjectGitExcludeEntries(rootReal);
         const skillDir = path.join(rootReal, ".gamestudio", "skills", skill.slug);
         fs.mkdirSync(skillDir, { recursive: true });
         const dirReal = fs.realpathSync(skillDir);

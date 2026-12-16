@@ -8,6 +8,10 @@ import type { CapabilityCategory, WorkflowStageDef } from "@gamestudio/protocol"
 import { parseJson, ServiceError, stringifyJson } from "./json-helpers.js";
 import { resolveProjectWorkspaceRoot } from "./project-knowledge-service.js";
 import { appendProjectConstraint } from "./project-ledger-service.js";
+import {
+  ensureProjectGitExcludeEntries,
+  resolveLedgerDirRel,
+} from "./gamestudio-paths.js";
 import type { ProjectService } from "./project-service.js";
 import type { SkillService } from "./skill-service.js";
 import type { WorkflowService } from "./workflow-service.js";
@@ -99,6 +103,7 @@ function verifyScriptSyntaxSafely(
       const tmpDir = path.join(rootReal, ".gamestudio", "tmp");
       try {
         fs.mkdirSync(tmpDir, { recursive: true });
+        ensureProjectGitExcludeEntries(rootReal);
         const tmpFile = path.join(tmpDir, `verify-${crypto.randomUUID()}.mjs`);
         fs.writeFileSync(tmpFile, scriptContent, "utf8");
         try {
@@ -700,7 +705,7 @@ export class EvolutionService {
         projectName,
         engineType,
       });
-      targetRef = "docs/_ledger/CONSTRAINTS.md";
+      targetRef = `${resolveLedgerDirRel(workspaceRoot)}/CONSTRAINTS.md`;
     } else if (existing.proposalKind === "project_skill") {
       if (!projectId) {
         throw new ServiceError("Project skill proposal missing projectId", 400, "MISSING_PROJECT_ID");

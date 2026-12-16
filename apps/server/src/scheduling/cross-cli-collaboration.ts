@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import {
+  buildOutputLanguageDirective,
   compareCapabilityTiers,
   inferModelCapabilityTier,
+  normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
   resolveTaskRequiredCapabilityTier,
   stripModelVariantSuffix,
@@ -11,6 +13,7 @@ import {
   type BlindReviewSeverity,
   type BlindReviewVerdict,
   type ModelFallbackPolicy,
+  type OutputLanguage,
   type SchedulingTaskType,
   type SubscriptionUsageSummary,
   type TaskTypeRoutingConfig,
@@ -364,11 +367,15 @@ export function buildConsultPrompt(input: {
   mandate: string;
   question: string;
   focusFiles?: string[];
+  outputLanguage?: OutputLanguage;
 }): string {
+  const outputLanguage = normalizeOutputLanguage(input.outputLanguage);
   const lines = [
     `[跨 CLI 专家只读会诊 | 工单 ${input.ticketId}：${input.title}]`,
     "你正在只读会诊沙箱（role=peer）中协助主力 Worker 解答专项问题。",
     "- **严禁修改任何文件、严禁执行写操作或命令行**；你可以只读工作区文件以及调用 `worker_read_session` / `worker_search_session` 回看该工单的上下文。",
+    "",
+    buildOutputLanguageDirective(outputLanguage, "peer_consult"),
     "",
     "## 工单原始授权目标",
     input.mandate,
@@ -430,13 +437,17 @@ export function buildBlindReviewPrompt(input: {
   worktreeCwd: string;
   baseGitRef?: string | null;
   focusAreas?: string[];
+  outputLanguage?: OutputLanguage;
 }): string {
+  const outputLanguage = normalizeOutputLanguage(input.outputLanguage);
   const gitInfo = readGitDiffForBlindReview(input.worktreeCwd, input.baseGitRef);
   const sections = [
     `[跨 CLI 异构独立盲审 | 工单 ${input.ticketId}：${input.title}]`,
     "你正在独立只读盲审沙箱（role=peer）中审查当前 Worktree 产出。",
     "- 你与原编码者属于不同 CLI/模型家族，请保持完全客观、零客套、严格依据代码事实与原始需求审计，**严禁修改任何文件**。",
     "- 关注硬缺陷：`hard_fail`（核心需求未实现/构建或逻辑明显破坏/安全漏洞/Mock 假实现）、`p1`（边界漏处理/测试缺失/状态机漏洞）、`p2`（轻量可改进项）。",
+    "",
+    buildOutputLanguageDirective(outputLanguage, "peer_review"),
     "",
     "## 原始需求与验收标准（Blind Spec）",
     input.mandate,

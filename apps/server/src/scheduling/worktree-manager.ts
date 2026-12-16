@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ProjectEngineType } from "@gamestudio/protocol";
 import type { SchedulingTicket, WorkspaceMode } from "./types.js";
+import { GAMESTUDIO_GIT_EXCLUDE_ENTRIES } from "../services/gamestudio-paths.js";
 
 export interface GitExecOutput {
   exitCode: number;
@@ -172,7 +173,7 @@ export class WorktreeManager {
       ? fs.readFileSync(excludePath, "utf8")
       : "";
     const lines = existing.split(/\r?\n/).map((l) => l.trim());
-    const desiredEntries = [".gamestudio/worktrees/", ".gamestudio/skills/"];
+    const desiredEntries = [...GAMESTUDIO_GIT_EXCLUDE_ENTRIES];
 
     // If root-level node_modules is already git-ignored (e.g., `node_modules/` in .gitignore) and
     // untracked, exclude `/node_modules` (leading slash, no trailing slash) in `.git/info/exclude`

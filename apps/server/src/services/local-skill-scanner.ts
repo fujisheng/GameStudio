@@ -456,7 +456,15 @@ export function scanLocalProject(
 
   const isGitRepo = fs.existsSync(path.join(resolvedPath, ".git"));
   const detectedEngine = detectEngineType(resolvedPath);
-  const agentsPath = path.join(resolvedPath, "AGENTS.md");
+  const rootAgentsPath = path.join(resolvedPath, "AGENTS.md");
+  const managedAgentsPath = path.join(resolvedPath, ".gamestudio", "AGENTS.md");
+  const agentsPath =
+    fs.existsSync(rootAgentsPath) && fs.statSync(rootAgentsPath).isFile()
+      ? rootAgentsPath
+      : fs.existsSync(managedAgentsPath) &&
+          fs.statSync(managedAgentsPath).isFile()
+        ? managedAgentsPath
+        : rootAgentsPath;
   const hasAgentsMd =
     fs.existsSync(agentsPath) && fs.statSync(agentsPath).isFile();
   let agentsMdPreview: string | null = null;

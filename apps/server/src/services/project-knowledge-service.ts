@@ -18,6 +18,11 @@ import {
   ServiceError,
   type ServiceErrorStatusCode,
 } from "./json-helpers.js";
+import {
+  isGamestudioManagedWikiPath,
+  isLedgerRelPath,
+  resolvePreferredWikiDocsRootRel,
+} from "./gamestudio-paths.js";
 
 function kbError(
   statusCode: ServiceErrorStatusCode,
@@ -160,7 +165,14 @@ const SKIP_DIRS = new Set([
   "obj",
 ]);
 
-const DOC_ROOT_SUBDIRS = ["docs", "Docs", path.join("Client", "Docs")];
+const DOC_ROOT_SUBDIRS = [
+  "docs",
+  "Docs",
+  path.join("Client", "Docs"),
+  path.join(".gamestudio", "ledger"),
+  path.join(".gamestudio", "docs"),
+  path.join(".gamestudio", "Docs"),
+];
 
 const MAX_SCAN_ITEMS = 200;
 const MAX_SCAN_RAW_ITEMS = 600;
@@ -277,10 +289,10 @@ export function classifyKnowledgeCategory(relPath: string): KnowledgeCategory {
   const normalized = normalizeRelPath(relPath);
   const baseName = path.posix.basename(normalized);
 
-  if (/^docs\/_ledger\/REPO_MAP\.md$/i.test(normalized)) {
+  if (/^(?:\.gamestudio\/_?ledger|docs\/_ledger)\/REPO_MAP\.md$/i.test(normalized)) {
     return "tech";
   }
-  if (/^docs\/_ledger\//i.test(normalized)) {
+  if (/^(?:\.gamestudio\/_?ledger|docs\/_ledger)\//i.test(normalized)) {
     return "general";
   }
   if (baseName.toUpperCase() === "GAME_DESIGN.MD") {
@@ -306,13 +318,13 @@ export function classifyKnowledgeSourceGroup(
   relPath: string,
 ): KnowledgeSourceGroup {
   const normalized = normalizeRelPath(relPath);
-  if (/^docs\/_ledger\//i.test(normalized)) {
+  if (isLedgerRelPath(normalized)) {
     return "ledger";
   }
-  if (/^docs\/superpowers\//i.test(normalized)) {
+  if (/^(?:\.gamestudio\/)?docs\/superpowers\//i.test(normalized)) {
     return "superpowers";
   }
-  if (!normalized.includes("/")) {
+  if (!normalized.includes("/") || /^\.gamestudio\/agents\.md$/i.test(normalized)) {
     return "root";
   }
   return "docs";
@@ -423,13 +435,17 @@ function inferCoreDocType(
   const normalized = normalizeRelPath(relPath);
   const lower = normalized.toLowerCase();
   if (
-    /^docs\/_ledger\/constraints\.md$/i.test(normalized) ||
+    /^(?:\.gamestudio\/_?ledger|docs\/_ledger)\/constraints\.md$/i.test(
+      normalized,
+    ) ||
     /(^|\/)(decisions|adr|boundary)/i.test(lower)
   ) {
     return "decision";
   }
   if (
-    /^docs\/_ledger\/repo_map\.md$/i.test(normalized) ||
+    /^(?:\.gamestudio\/_?ledger|docs\/_ledger)\/repo_map\.md$/i.test(
+      normalized,
+    ) ||
     /(^|[-_./])(arch|architecture|rfc|protocol|schema)([-_./]|$)/i.test(lower)
   ) {
     return "architecture";
@@ -452,7 +468,8 @@ function inferCoreDocType(
   }
   if (
     category === "qa" ||
-    /^docs\/_ledger\//i.test(normalized) ||
+    isLedgerRelPath(normalized) ||
+    /^\.gamestudio\/agents\.md$/i.test(normalized) ||
     !normalized.includes("/") ||
     /(^|[-_./])(baseline|runbook|guide|handbook|manual)([-_./]|$)/i.test(lower)
   ) {
@@ -515,30 +532,47 @@ export function evaluateWikiAdmission(input: {
     };
   }
 
-  // 2. 内部隐藏目录（如 .gamestudio/task-reports/）永不入 Wiki
+  // 2. 内部隐藏目录（如 .gamestudio/task-reports/、.gamestudio/project.json）永不入 Wiki；
+  // 仅统一托管知识路径 `.gamestudio/{ledger/*,docs/*,AGENTS.md}` 可按标准规则进入 Wiki
   if (normalized.split("/").some((seg) => seg.startsWith("."))) {
-    return {
-      admitted: false,
-      docType: "task_report",
-      exclusionReason: "excluded_directory",
-      exclusionDetail: "隐藏目录内部产物不进入项目 Wiki",
-    };
+    if (!isGamestudioManagedWikiPath(normalized)) {
+      return {
+        admitted: false,
+        docType: "task_report",
+        exclusionReason: "excluded_directory",
+        exclusionDetail: "隐藏目录内部产物不进入项目 Wiki",
+      };
+    }
+    if (/^\.gamestudio\/_?ledger\//i.test(normalized)) {
+      return {
+        admitted: true,
+        docType: inferCoreDocType(normalized, category),
+      };
+    }
+    if (/^\.gamestudio\/agents\.md$/i.test(normalized)) {
+      return {
+        admitted: true,
+        docType: "baseline",
+      };
+    }
   }
 
+  const effectiveNormalized = normalized.replace(/^\.gamestudio\//i, "");
+
   // 3. 固定保护区：三账本、历史规划隔离区（docs/superpowers/* 与 docs/archive/* 按既定规则标为历史参考）与核心根指南
-  if (/^docs\/_ledger\//i.test(normalized)) {
+  if (/^docs\/_ledger\//i.test(effectiveNormalized)) {
     return {
       admitted: true,
       docType: inferCoreDocType(normalized, category),
     };
   }
-  if (/^docs\/(superpowers|archive)\//i.test(normalized)) {
+  if (/^docs\/(superpowers|archive)\//i.test(effectiveNormalized)) {
     return {
       admitted: true,
       docType: inferCoreDocType(normalized, category),
     };
   }
-  if (!normalized.includes("/")) {
+  if (!effectiveNormalized.includes("/")) {
     if (ROOT_EXCLUDED_DOC_FILES.has(baseName.toUpperCase()) || ROOT_EXCLUDED_DOC_FILES.has(baseName)) {
       return {
         admitted: false,
@@ -554,9 +588,9 @@ export function evaluateWikiAdmission(input: {
   }
 
   // 4. 明确排除的过程目录（老旧项目常见 reports / notes / screenshots / logs / handoff 等）
-  if (EXCLUDED_WIKI_DIR_RE.test(normalized)) {
+  if (EXCLUDED_WIKI_DIR_RE.test(effectiveNormalized)) {
     const isTaskDir = /(^|\/)(_reports|reports|task-reports|tasks)(\/|$)/i.test(
-      normalized,
+      effectiveNormalized,
     );
     return {
       admitted: false,
@@ -734,10 +768,12 @@ function buildKnowledgeItem(
       }
     }
 
-    const isLedger = /^docs\/_ledger\//i.test(relPath);
+    const isLedger = isLedgerRelPath(relPath);
     const sourceGroup = classifyKnowledgeSourceGroup(relPath);
     const isSuperpowersHistory = sourceGroup === "superpowers";
-    const docStatus: KnowledgeDocStatus = /^docs\/archive\//i.test(relPath)
+    const docStatus: KnowledgeDocStatus = /^(?:\.gamestudio\/)?docs\/archive\//i.test(
+      relPath,
+    )
       ? "archived"
       : isLedger
         ? "canonical"
@@ -968,10 +1004,13 @@ export function linkJobsToKnowledge(
         continue;
       }
       const normalizedSummary = summaryText.replace(/\\/g, "/");
+      const inManagedDocs =
+        item.path.startsWith("docs/") ||
+        item.path.startsWith(".gamestudio/docs/");
       const explicitlyMentioned =
         normalizedSummary.includes(item.path) ||
         (!isBinaryMediaKind(item.kind) &&
-          item.path.startsWith("docs/") &&
+          inManagedDocs &&
           normalizedSummary.includes(item.name));
 
       const inTimeWindow =
@@ -980,10 +1019,12 @@ export function linkJobsToKnowledge(
       const roleDirMatch =
         roleCat !== null &&
         inTimeWindow &&
-        item.path.startsWith("docs/") &&
+        inManagedDocs &&
         (item.category === roleCat ||
-          (roleCat === "qa" && /^docs\/screenshots\//i.test(item.path)) ||
-          (roleCat === "art" && /^docs\/art\//i.test(item.path)));
+          (roleCat === "qa" &&
+            /^(?:\.gamestudio\/)?docs\/screenshots\//i.test(item.path)) ||
+          (roleCat === "art" &&
+            /^(?:\.gamestudio\/)?docs\/art\//i.test(item.path)));
 
       const shouldClaimDeliverable =
         !item.producedByJobId ||
@@ -1111,6 +1152,20 @@ export function scanProjectKnowledge(
         seenFiles.add(fileKey(item.path));
         allScannedItems.push(item);
       }
+    }
+  }
+
+  const managedAgentsAbs = path.join(rootRealPath, ".gamestudio", "AGENTS.md");
+  if (fs.existsSync(managedAgentsAbs)) {
+    const item = buildKnowledgeItem(
+      projectId,
+      rootRealPath,
+      managedAgentsAbs,
+      manifest,
+    );
+    if (item && !seenFiles.has(fileKey(item.path))) {
+      seenFiles.add(fileKey(item.path));
+      allScannedItems.push(item);
     }
   }
 
@@ -1367,10 +1422,35 @@ export function readKnowledgeTextFile(
   workspaceRoot: string | null,
   relPath: string,
 ): { item: ProjectKnowledgeItem; content: string } {
-  const { rootRealPath, fileRealPath } = resolveExistingKnowledgeFile(
-    workspaceRoot,
-    relPath,
-  );
+  let resolved: { rootRealPath: string; fileRealPath: string; relPath: string };
+  try {
+    resolved = resolveExistingKnowledgeFile(workspaceRoot, relPath);
+  } catch (err) {
+    const norm = validateRelativeInputPath(relPath);
+    const ledgerMatch =
+      /^(?:docs\/_ledger|\.gamestudio\/_?ledger)\/(CONSTRAINTS\.md|REPO_MAP\.md|STATE_DIGEST\.md)$/i.exec(
+        norm,
+      );
+    if (
+      err instanceof ServiceError &&
+      err.code === "KNOWLEDGE_FILE_NOT_FOUND" &&
+      ledgerMatch?.[1]
+    ) {
+      const canonicalFileName =
+        ledgerMatch[1].toUpperCase() === "CONSTRAINTS.MD"
+          ? "CONSTRAINTS.md"
+          : ledgerMatch[1].toUpperCase() === "REPO_MAP.MD"
+            ? "REPO_MAP.md"
+            : "STATE_DIGEST.md";
+      const altRel = norm.toLowerCase().startsWith("docs/_ledger/")
+        ? `.gamestudio/ledger/${canonicalFileName}`
+        : `docs/_ledger/${canonicalFileName}`;
+      resolved = resolveExistingKnowledgeFile(workspaceRoot, altRel);
+    } else {
+      throw err;
+    }
+  }
+  const { rootRealPath, fileRealPath } = resolved;
   const manifest = loadManifestForKnowledge(rootRealPath);
   const item = buildKnowledgeItem(
     projectId,
@@ -1492,8 +1572,11 @@ export function writeKnowledgeTextFile(
     throw kbError(413, "KNOWLEDGE_FILE_TOO_LARGE", "文档内容超过 512KB 上限");
   }
 
+  const docsRootRel = resolvePreferredWikiDocsRootRel(rootRealPath);
   const subDirRel =
-    input.category === "general" ? "docs" : path.join("docs", input.category);
+    input.category === "general"
+      ? docsRootRel
+      : path.join(docsRootRel, input.category);
   const targetDir = path.resolve(rootRealPath, subDirRel);
   fs.mkdirSync(targetDir, { recursive: true });
   const targetDirReal = fs.realpathSync(targetDir);

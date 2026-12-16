@@ -1,6 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  killWindowsProcessTree,
+  resolvePlatformSpawnSpec,
+} from "./process-spawn.js";
 import type { PromptImageInput, SandboxPolicy } from "./runtime-driver.js";
 
 const STRIPPED_HOST_ENV_KEYS = [
@@ -13,10 +17,46 @@ const STRIPPED_HOST_ENV_KEYS = [
   "ANTIGRAVITY_APP_DATA_DIR",
 ] as const;
 
+const STRIPPED_HOST_ENV_KEYS_LOWER = new Set(
+  STRIPPED_HOST_ENV_KEYS.map((k) => k.toLowerCase()),
+);
+
+function deleteEnvKeyCaseInsensitive(env: NodeJS.ProcessEnv, targetKey: string): void {
+  const lower = targetKey.toLowerCase();
+  for (const existingKey of Object.keys(env)) {
+    if (existingKey.toLowerCase() === lower) {
+      delete env[existingKey];
+    }
+  }
+}
+
 export function buildSanitizedAcpEnv(
   sourceEnv: NodeJS.ProcessEnv = process.env,
   extraEnv?: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
+  if (platform === "win32") {
+    const clean: NodeJS.ProcessEnv = {};
+    for (const [k, v] of Object.entries(sourceEnv)) {
+      if (STRIPPED_HOST_ENV_KEYS_LOWER.has(k.toLowerCase())) {
+        continue;
+      }
+      clean[k] = v;
+    }
+    if (extraEnv) {
+      for (const [k, v] of Object.entries(extraEnv)) {
+        if (STRIPPED_HOST_ENV_KEYS_LOWER.has(k.toLowerCase())) {
+          continue;
+        }
+        deleteEnvKeyCaseInsensitive(clean, k);
+        if (v !== undefined) {
+          clean[k] = v;
+        }
+      }
+    }
+    return clean;
+  }
+
   const clean: NodeJS.ProcessEnv = { ...sourceEnv };
   for (const key of STRIPPED_HOST_ENV_KEYS) {
     delete clean[key];
@@ -111,11 +151,25 @@ function resolveNearestReal(targetAbs: string): string {
   return path.join(fs.realpathSync(cursor), ...relSegments);
 }
 
-function resolveContained(rootReal: string, rawPath: string): boolean {
+function resolveContained(
+  rootReal: string,
+  rawPath: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
   const candidateAbs = path.isAbsolute(rawPath)
     ? path.resolve(rawPath)
     : path.resolve(rootReal, rawPath);
   const resolved = resolveNearestReal(candidateAbs);
+  if (platform === "win32") {
+    const rootNorm = rootReal.toLowerCase().replace(/[\\/]+$/, "");
+    const resNorm = resolved.toLowerCase();
+    return (
+      resNorm === rootNorm ||
+      resNorm.startsWith(`${rootNorm}${path.sep}`) ||
+      resNorm.startsWith(`${rootNorm}\\`) ||
+      resNorm.startsWith(`${rootNorm}/`)
+    );
+  }
   return resolved === rootReal || resolved.startsWith(rootReal + path.sep);
 }
 
@@ -127,6 +181,7 @@ function resolveContained(rootReal: string, rawPath: string): boolean {
 export function evaluatePermissionRequest(
   policy: SandboxPolicy,
   params: Record<string, unknown>,
+  platform: NodeJS.Platform = process.platform,
 ): AcpPermissionDecision {
   const toolCall = (params.toolCall ?? {}) as Record<string, unknown>;
   const options = Array.isArray(params.options)
@@ -222,7 +277,7 @@ export function evaluatePermissionRequest(
         : null;
     const paths = collectCandidatePaths(toolCall.rawInput);
     for (const candidate of paths) {
-      if (!resolveContained(rootReal, candidate)) {
+      if (!resolveContained(rootReal, candidate, platform)) {
         const candidateAbs = path.isAbsolute(candidate)
           ? path.resolve(candidate)
           : path.resolve(rootReal, candidate);
@@ -310,6 +365,7 @@ export class AcpClient {
   private readonly closeListeners = new Set<(code: number | null) => void>();
   private readonly activityListeners = new Set<() => void>();
   private readonly defaultTimeoutMs: number;
+  private readonly usesCmdWrapper: boolean;
   private stdoutBuf = "";
   private stderrTail = "";
   private nextId = 1;
@@ -318,13 +374,14 @@ export class AcpClient {
 
   constructor(private readonly options: AcpClientOptions) {
     this.defaultTimeoutMs = options.defaultRequestTimeoutMs ?? 30_000;
-    const env = buildSanitizedAcpEnv(
-      { ...process.env, ...options.extraEnv },
-      options.extraEnv,
-    );
-    this.child = spawn(options.command, options.args, {
+    const env = buildSanitizedAcpEnv(process.env, options.extraEnv);
+    const spawnSpec = resolvePlatformSpawnSpec(options.command, options.args, { env });
+    this.usesCmdWrapper = spawnSpec.usesCmdWrapper;
+    this.child = spawn(spawnSpec.command, spawnSpec.args, {
       cwd: options.cwd,
       env,
+      windowsHide: spawnSpec.windowsHide,
+      windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
       stdio: ["pipe", "pipe", "pipe"],
     });
 
@@ -384,7 +441,7 @@ export class AcpClient {
     return () => this.closeListeners.delete(listener);
   }
 
-  async initialize(): Promise<AcpInitializeResult> {
+  async initialize(timeoutMs = 12_000): Promise<AcpInitializeResult> {
     const raw = (await this.request(
       "initialize",
       {
@@ -398,7 +455,7 @@ export class AcpClient {
         },
         clientInfo: { name: "gamestudio-acp", version: "3.0.0" },
       },
-      12_000,
+      timeoutMs,
     )) as Record<string, unknown>;
 
     const caps = (raw.agentCapabilities ?? {}) as Record<string, unknown>;
@@ -415,17 +472,20 @@ export class AcpClient {
     };
   }
 
-  async newSession(params: {
-    cwd: string;
-    mcpServers: Array<Record<string, unknown>>;
-  }): Promise<AcpNewSessionResult> {
+  async newSession(
+    params: {
+      cwd: string;
+      mcpServers: Array<Record<string, unknown>>;
+    },
+    timeoutMs = 20_000,
+  ): Promise<AcpNewSessionResult> {
     const raw = (await this.request(
       "session/new",
       {
         cwd: params.cwd,
         mcpServers: params.mcpServers,
       },
-      20_000,
+      timeoutMs,
     )) as Record<string, unknown>;
     return {
       sessionId: String(raw.sessionId ?? ""),
@@ -560,26 +620,59 @@ export class AcpClient {
   }
 
   async close(): Promise<void> {
-    if (!this.exited) {
-      try {
-        this.child.stdin.end();
-      } catch {}
-      this.child.kill("SIGTERM");
-      await new Promise<void>((resolve) => {
-        if (this.exited) return resolve();
-        const t = setTimeout(() => {
-          if (!this.exited) {
-            this.child.kill("SIGKILL");
-          }
-          resolve();
-        }, 1200);
-        t.unref?.();
-        this.child.once("close", () => {
-          clearTimeout(t);
-          resolve();
-        });
-      });
+    if (this.exited) {
+      return;
     }
+    try {
+      this.child.stdin.end();
+    } catch {}
+
+    if (process.platform === "win32") {
+      const waitClosed = (ms: number) =>
+        new Promise<boolean>((resolve) => {
+          if (this.exited) return resolve(true);
+          const onClose = () => {
+            clearTimeout(timer);
+            resolve(true);
+          };
+          const timer = setTimeout(() => {
+            this.child.removeListener("close", onClose);
+            resolve(this.exited);
+          }, ms);
+          timer.unref?.();
+          this.child.once("close", onClose);
+        });
+
+      const closedGracefully = await waitClosed(this.usesCmdWrapper ? 200 : 300);
+      if (!closedGracefully && !this.exited) {
+        if (this.child.pid) {
+          await killWindowsProcessTree(this.child.pid);
+        }
+        if (!this.exited) {
+          try {
+            this.child.kill();
+          } catch {}
+          await waitClosed(1000);
+        }
+      }
+      return;
+    }
+
+    this.child.kill("SIGTERM");
+    await new Promise<void>((resolve) => {
+      if (this.exited) return resolve();
+      const t = setTimeout(() => {
+        if (!this.exited) {
+          this.child.kill("SIGKILL");
+        }
+        resolve();
+      }, 1200);
+      t.unref?.();
+      this.child.once("close", () => {
+        clearTimeout(t);
+        resolve();
+      });
+    });
   }
 
   request(
@@ -681,7 +774,7 @@ export class AcpClient {
     for (;;) {
       const idx = this.stdoutBuf.indexOf("\n");
       if (idx === -1) break;
-      const line = this.stdoutBuf.slice(0, idx).trim();
+      const line = this.stdoutBuf.slice(0, idx).replace(/^\uFEFF/, "").trim();
       this.stdoutBuf = this.stdoutBuf.slice(idx + 1);
       if (!line) continue;
       let msg: Record<string, unknown>;

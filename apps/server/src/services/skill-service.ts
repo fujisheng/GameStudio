@@ -53,6 +53,7 @@ import {
   runSqliteWrite,
   stringifyJson,
 } from "./json-helpers.js";
+import { resolveExecutablePath } from "../scheduling/acp-provider-registry.js";
 
 const CreateSkillInputSchema = SkillSchema.omit({
   id: true,
@@ -262,19 +263,8 @@ function mapSkillRow(row: SkillRow): Skill {
 
 function findExecutableOnPath(binary: string): string | null {
   const trimmed = binary.trim();
-  if (!trimmed || trimmed.includes(path.sep)) return null;
-  const pathEnv = process.env.PATH ?? "";
-  for (const dir of pathEnv.split(path.delimiter)) {
-    if (!dir) continue;
-    const full = path.join(dir, trimmed);
-    try {
-      fs.accessSync(full, fs.constants.X_OK);
-      return full;
-    } catch {
-      // continue searching PATH
-    }
-  }
-  return null;
+  if (!trimmed || trimmed.includes("/") || trimmed.includes("\\")) return null;
+  return resolveExecutablePath(trimmed);
 }
 
 export function probeSkillReadiness(skill: Skill): SkillReadinessReport {

@@ -196,7 +196,7 @@ jobs:
           workspaces: "apps/desktop/src-tauri -> target"
           key: macos-universal-targets
       - run: npm ci
-      - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/web
+      - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/server && npm run build -w @gamestudio/web
       - name: Build Tauri macOS apps (aarch64 + x64) with strict HTTPS GitHub profile & Minisign
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -222,6 +222,7 @@ jobs:
             ARCH="${ENTRY%%:*}"
             TARGET="${ENTRY##*:}"
             echo "=== Building macOS ${ARCH} (${TARGET}) ==="
+            node ../../scripts/stage-desktop-server.mjs --target "${TARGET}" --skip-if-arch-mismatch
             npx tauri build --config src-tauri/tauri.github.conf.json --target "${TARGET}" --bundles app
             BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle/macos"
             cp "${BUNDLE_DIR}/GameStudio.app.tar.gz" "$GITHUB_WORKSPACE/dist-desktop-macos/GameStudio_${VERSION}_${ARCH}.app.tar.gz"
@@ -265,7 +266,7 @@ jobs:
           workspaces: "apps/desktop/src-tauri -> target"
           key: windows-${{ matrix.arch }}
       - run: npm ci
-      - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/web
+      - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/server && npm run build -w @gamestudio/web
       - name: Build Tauri Windows NSIS installer (${{ matrix.target }}) with Minisign signature
         shell: pwsh
         env:
@@ -277,6 +278,8 @@ jobs:
             exit 1
           }
           Set-Location apps/desktop
+          node ../../scripts/stage-desktop-server.mjs --target "${{ matrix.target }}" --skip-if-arch-mismatch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx tauri build --config src-tauri/tauri.github.conf.json --target ${{ matrix.target }} --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (node -p "require('./package.json').version").Trim()

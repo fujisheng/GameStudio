@@ -5,6 +5,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
   ApplyProjectStandardizationBodySchema,
+  BindProjectWorkspaceBodySchema,
+  CreateWorkspaceDirBodySchema,
   PreviewProjectStandardizationBodySchema,
   ProjectEngineTypeSchema,
   ProjectStatusSchema,
@@ -28,6 +30,12 @@ import {
   scaffoldStarterWebGame,
   type StarterGameGenre,
 } from "../../services/starter-game-generator.js";
+import {
+  browseWorkspaceDirectories,
+  createWorkspaceSubdirectory,
+  expandHomePath,
+  resolveValidatedParentDir,
+} from "../../services/workspace-browser-service.js";
 import type {
   CreateProjectInput,
   DeleteProjectResult,
@@ -77,6 +85,7 @@ const CreateFromIdeaBodySchema = z.object({
   genre: StarterGameGenreSchema.default("tower_defense"),
   artStyle: z.string().trim().optional(),
   runnerId: z.string().trim().min(1).optional(),
+  parentDir: z.string().trim().min(1).optional(),
   autoStartResearch: z.boolean().default(true),
 });
 
@@ -164,15 +173,20 @@ export async function registerProjectRoutes(
       );
 
       const gameName = deriveFriendlyGameName(body.name, body.idea, body.genre);
+      const gamesRoot = body.parentDir?.trim()
+        ? resolveValidatedParentDir(body.parentDir)
+        : path.join(ctx.config.dataDir, "games");
       const slug = buildUniqueGameSlug(
         body.name?.trim() || gameName,
         body.genre,
-        (candidate) => Boolean(ctx.projectService.getProjectBySlug(candidate)),
+        (candidate) =>
+          Boolean(ctx.projectService.getProjectBySlug(candidate)) ||
+          fs.existsSync(path.join(gamesRoot, candidate)),
       );
       const artStyle = body.artStyle?.trim() || "明快现代风";
 
       const scaffold = scaffoldStarterWebGame({
-        gamesRoot: path.join(ctx.config.dataDir, "games"),
+        gamesRoot,
         slug,
         name: gameName,
         idea: body.idea,
@@ -192,6 +206,7 @@ export async function registerProjectRoutes(
           artStyle,
           starterIdea: body.idea,
           starterWebDir: scaffold.dirPath,
+          workspaceParentDir: gamesRoot,
           coverPalette: scaffold.coverPalette,
         },
       });
@@ -294,6 +309,7 @@ export async function registerProjectRoutes(
         binding,
         discussion,
         blueprint,
+        workspacePath: scaffold.dirPath,
         previewUrl: `/sandbox/projects/${encodeURIComponent(project.id)}/preview`,
         aiDispatched,
         warning,
@@ -329,10 +345,14 @@ export async function registerProjectRoutes(
       let syncWarning: string | null = null;
       let standardization: StandardizationApplyResult | null = null;
 
-      if (body.localPath?.trim()) {
+      const normalizedLocalPath = body.localPath?.trim()
+        ? expandHomePath(body.localPath.trim())
+        : undefined;
+
+      if (normalizedLocalPath) {
         await ctx.dispatcherService.bindLocalWorkspace(
           project.id,
-          body.localPath.trim(),
+          normalizedLocalPath,
           body.description,
         );
 
@@ -340,7 +360,7 @@ export async function registerProjectRoutes(
           body.standardizeOnImport &&
           body.standardizationMode !== "audit_only"
         ) {
-          const resolvedLocal = path.resolve(body.localPath.trim());
+          const resolvedLocal = path.resolve(normalizedLocalPath);
           if (
             fs.existsSync(resolvedLocal) &&
             fs.statSync(resolvedLocal).isDirectory()
@@ -363,11 +383,11 @@ export async function registerProjectRoutes(
         }
       }
 
-      if (body.runnerId && body.localPath) {
+      if (body.runnerId && normalizedLocalPath) {
         binding = ctx.projectService.upsertRunnerBinding({
           projectId: project.id,
           runnerId: body.runnerId,
-          localPath: body.localPath,
+          localPath: normalizedLocalPath,
           repoKind: body.repoKind,
           projectLocks: body.projectLocks,
           isPrimary: true,
@@ -378,7 +398,7 @@ export async function registerProjectRoutes(
           try {
             const inspected = await ctx.wsHub.inspectRunnerPath(
               body.runnerId,
-              body.localPath,
+              normalizedLocalPath,
               true,
             );
             if (inspected.exists && inspected.isDirectory && inspected.discoveredSkills.length > 0) {
@@ -407,6 +427,104 @@ export async function registerProjectRoutes(
     },
   );
 
+  app.get(
+    "/api/filesystem/directories",
+    { preHandler: userGuard },
+    async (req) => {
+      assertUserPermission(ctx, req.authUser!, "project_manage");
+      const query = (req.query ?? {}) as {
+        path?: string;
+        showHidden?: string;
+      };
+      const visibleProjects = filterVisibleByProject(
+        ctx,
+        req.authUser!,
+        ctx.projectService.listProjects(),
+        (p) => p.id,
+      );
+      const visibleSet = new Set(visibleProjects.map((p) => p.id));
+      const threadRows = ctx.db
+        .prepare(
+          "SELECT project_id, orca_repo_path FROM project_dispatch_threads WHERE orca_repo_path IS NOT NULL",
+        )
+        .all() as Array<{ project_id: string; orca_repo_path: string }>;
+      const existingProjectPaths = threadRows
+        .filter((r) => visibleSet.has(r.project_id))
+        .map((r) => r.orca_repo_path);
+
+      return browseWorkspaceDirectories({
+        dirPath: query.path,
+        showHidden: query.showHidden === "true" || query.showHidden === "1",
+        dataDir: ctx.config.dataDir,
+        existingProjectPaths,
+      });
+    },
+  );
+
+  app.post(
+    "/api/filesystem/directories",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      assertUserPermission(ctx, req.authUser!, "project_manage");
+      const body = validateInput(
+        CreateWorkspaceDirBodySchema,
+        req.body ?? {},
+        "INVALID_CREATE_DIRECTORY_INPUT",
+      );
+      const created = createWorkspaceSubdirectory(body.parentPath, body.name);
+      return reply.status(201).send(created);
+    },
+  );
+
+  app.patch(
+    "/api/projects/:id/workspace",
+    { preHandler: userGuard },
+    async (req) => {
+      const { id } = req.params as { id: string };
+      assertUserPermission(ctx, req.authUser!, "project_manage", id);
+      ctx.projectService.requireProjectById(id);
+      const body = validateInput(
+        BindProjectWorkspaceBodySchema,
+        req.body ?? {},
+        "INVALID_WORKSPACE_BINDING_INPUT",
+      );
+
+      const expanded = expandHomePath(body.localPath);
+      if (!path.isAbsolute(expanded)) {
+        throw new ServiceError(
+          `工作区路径必须为绝对路径：${body.localPath}`,
+          400,
+          "WORKSPACE_NOT_FOUND",
+        );
+      }
+      const resolved = path.resolve(expanded);
+      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+        throw new ServiceError(
+          `工作区目录不存在或不是有效文件夹：${resolved}`,
+          400,
+          "WORKSPACE_NOT_FOUND",
+        );
+      }
+      const realPath = fs.realpathSync(resolved);
+      const thread = await ctx.dispatcherService.bindLocalWorkspace(id, realPath);
+
+      let standardization: StandardizationApplyResult | null = null;
+      if (body.standardize && body.standardizationMode !== "audit_only") {
+        standardization = ctx.dispatcherService.applyProjectStandardization(
+          id,
+          { mode: body.standardizationMode },
+        ).result;
+      }
+
+      const { audit } = ctx.dispatcherService.getProjectStandardizationAudit(id);
+      return {
+        thread,
+        audit,
+        standardization,
+      };
+    },
+  );
+
   app.post(
     "/api/projects/standardization/preview",
     { preHandler: userGuard },
@@ -417,16 +535,64 @@ export async function registerProjectRoutes(
         req.body ?? {},
         "INVALID_STANDARDIZATION_PREVIEW_INPUT",
       );
-      const inspection = scanLocalProject(body.localPath, true);
-      const audit = auditProjectStructure(body.localPath, {
+      const normalizedPath = expandHomePath(body.localPath);
+      const inspection = scanLocalProject(normalizedPath, true);
+      const audit = auditProjectStructure(normalizedPath, {
         engineType: body.engineType,
       });
+
+      const existingProjects: Array<{ id: string; name: string; slug: string }> =
+        [];
+      if (inspection.exists && inspection.isDirectory) {
+        try {
+          const targetReal = fs.realpathSync(inspection.localPath);
+          const normKey = (p: string) =>
+            process.platform === "darwin" || process.platform === "win32"
+              ? p.toLowerCase()
+              : p;
+          const targetKey = normKey(targetReal);
+          const visibleProjects = filterVisibleByProject(
+            ctx,
+            req.authUser!,
+            ctx.projectService.listProjects(),
+            (p) => p.id,
+          );
+          const projectMap = new Map(visibleProjects.map((p) => [p.id, p]));
+          const threadRows = ctx.db
+            .prepare(
+              "SELECT project_id, orca_repo_path FROM project_dispatch_threads WHERE orca_repo_path IS NOT NULL",
+            )
+            .all() as Array<{ project_id: string; orca_repo_path: string }>;
+          for (const row of threadRows) {
+            const proj = projectMap.get(row.project_id);
+            if (!proj || !row.orca_repo_path.trim()) continue;
+            try {
+              if (fs.existsSync(row.orca_repo_path)) {
+                const rowReal = fs.realpathSync(row.orca_repo_path);
+                if (normKey(rowReal) === targetKey) {
+                  existingProjects.push({
+                    id: proj.id,
+                    name: proj.name,
+                    slug: proj.slug,
+                  });
+                }
+              }
+            } catch {
+              // ignore unreadable project path
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
       return {
         inspection: {
           ok: inspection.exists && inspection.isDirectory,
           ...inspection,
         },
         audit,
+        existingProjects,
       };
     },
   );

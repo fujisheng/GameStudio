@@ -20,6 +20,11 @@ import {
   parseWithSchema,
   stringifyJson,
 } from "./json-helpers.js";
+import {
+  ensureProjectGitExcludeEntries,
+  resolveProjectGamestudioSubdir,
+  resolveWorkspaceRootForProjectDb,
+} from "./gamestudio-paths.js";
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -72,6 +77,7 @@ export interface PruneArtifactsResult {
 export interface ArtifactServiceOptions {
   config?: Pick<ServerConfig, "dataDir">;
   artifactsDir?: string;
+  resolveProjectWorkspaceRoot?: (projectId: string) => string | null;
 }
 
 interface ArtifactRow {
@@ -200,6 +206,9 @@ function removeFileCountingBytes(filePath: string): number {
 /** 流式产物网关：路径穿越校验、pipeline 流式落盘、480px WebP 缩略图降级与过期清理 */
 export class ArtifactService {
   readonly artifactsDir: string;
+  private readonly resolveProjectWorkspaceRoot: (
+    projectId: string,
+  ) => string | null;
 
   constructor(
     private readonly db: Database.Database,
@@ -219,6 +228,64 @@ export class ArtifactService {
     }
     this.artifactsDir = path.resolve(rawDir);
     fs.mkdirSync(this.artifactsDir, { recursive: true });
+    this.resolveProjectWorkspaceRoot =
+      options.resolveProjectWorkspaceRoot ??
+      ((projectId) => resolveWorkspaceRootForProjectDb(this.db, projectId));
+  }
+
+  resolveProjectArtifactsDir(projectId: string): string {
+    const ws = this.resolveProjectWorkspaceRoot(projectId);
+    const localDir = resolveProjectGamestudioSubdir(ws, "artifacts");
+    if (localDir) {
+      ensureProjectGitExcludeEntries(ws);
+      return localDir;
+    }
+    return this.artifactsDir;
+  }
+
+  private candidateArtifactDirs(projectId: string): string[] {
+    const out: string[] = [];
+    const ws = this.resolveProjectWorkspaceRoot(projectId);
+    if (ws) {
+      const localDir = path.resolve(ws, ".gamestudio", "artifacts");
+      if (fs.existsSync(localDir)) {
+        out.push(localDir);
+      }
+    }
+    out.push(this.artifactsDir);
+    return Array.from(new Set(out.map((d) => path.resolve(d))));
+  }
+
+  resolveArtifactBundleDir(artifact: ArtifactRecord): string {
+    for (const baseDir of this.candidateArtifactDirs(artifact.projectId)) {
+      const bundleAbs = resolveInsideBase(
+        baseDir,
+        path.posix.join(artifact.projectId, artifact.taskId, artifact.id),
+      );
+      if (fs.existsSync(bundleAbs)) {
+        return bundleAbs;
+      }
+    }
+    return resolveInsideBase(
+      this.resolveProjectArtifactsDir(artifact.projectId),
+      path.posix.join(artifact.projectId, artifact.taskId, artifact.id),
+    );
+  }
+
+  deleteUploadedArtifact(artifact: ArtifactRecord): void {
+    for (const baseDir of this.candidateArtifactDirs(artifact.projectId)) {
+      const artifactRootAbs = resolveInsideBase(
+        baseDir,
+        path.posix.join(artifact.projectId, artifact.taskId, artifact.id),
+      );
+      fs.rmSync(artifactRootAbs, { recursive: true, force: true });
+      const thumbAbs = resolveInsideBase(
+        baseDir,
+        path.posix.join(artifact.projectId, artifact.taskId, `${artifact.id}.thumb.webp`),
+      );
+      fs.rmSync(thumbAbs, { force: true });
+    }
+    this.db.prepare("DELETE FROM artifacts WHERE id = ?").run(artifact.id);
   }
 
   /**
@@ -337,10 +404,11 @@ export class ArtifactService {
       }
     }
 
+    const targetBaseDir = this.resolveProjectArtifactsDir(data.projectId);
     const artifactId = crypto.randomUUID();
     const relDir = path.posix.join(data.projectId, data.taskId, artifactId);
     const storageRelPath = path.posix.join(relDir, safeFileName);
-    const absPath = resolveInsideBase(this.artifactsDir, storageRelPath);
+    const absPath = resolveInsideBase(targetBaseDir, storageRelPath);
     fs.mkdirSync(path.dirname(absPath), { recursive: true });
 
     try {
@@ -364,7 +432,7 @@ export class ArtifactService {
         data.taskId,
         `${artifactId}.thumb.webp`,
       );
-      const absThumb = resolveInsideBase(this.artifactsDir, relThumb);
+      const absThumb = resolveInsideBase(targetBaseDir, relThumb);
       try {
         await sharp(absPath)
           .resize(480, 480, { fit: "inside", withoutEnlargement: true })
@@ -423,7 +491,6 @@ export class ArtifactService {
   /** 解析单个产物或 HTML 沙箱子路径的本地绝对路径与 MIME 类型 */
   getArtifactFile(artifactId: string, subPath?: string): ResolvedArtifactFile {
     const artifact = this.requireArtifactById(artifactId);
-    const storedAbs = resolveInsideBase(this.artifactsDir, artifact.storageRelPath);
     const deterministicRootRel = path.posix.join(
       artifact.projectId,
       artifact.taskId,
@@ -436,59 +503,65 @@ export class ArtifactService {
     const bundleRootRel = usesDeterministicRoot
       ? deterministicRootRel
       : path.posix.dirname(normalizedStorageRel);
-    const bundleRootAbs = resolveInsideBase(this.artifactsDir, bundleRootRel);
 
-    const storedIsDirectory =
-      fs.existsSync(storedAbs) && fs.statSync(storedAbs).isDirectory();
-    let targetAbs: string;
-    let targetRel: string;
-    let mimeType: string;
+    let lastMissingRel = artifact.storageRelPath;
+    for (const baseDir of this.candidateArtifactDirs(artifact.projectId)) {
+      const storedAbs = resolveInsideBase(baseDir, artifact.storageRelPath);
+      const bundleRootAbs = resolveInsideBase(baseDir, bundleRootRel);
 
-    if (storedIsDirectory) {
-      const relChild =
-        subPath !== undefined
-          ? this.validateSafeRelFileName(subPath)
-          : artifact.entryFile
-            ? this.validateSafeRelFileName(artifact.entryFile)
-            : "index.html";
-      targetAbs = resolveInsideBase(storedAbs, relChild);
-      targetRel = path.posix.join(artifact.storageRelPath, relChild);
-      mimeType = inferMimeType(relChild);
-    } else if (subPath !== undefined) {
-      const safeSub = this.validateSafeRelFileName(subPath);
-      targetAbs = resolveInsideBase(bundleRootAbs, safeSub);
-      targetRel = path.posix.join(bundleRootRel, safeSub);
-      mimeType = inferMimeType(safeSub);
-    } else if (artifact.kind === "html_bundle" && artifact.entryFile) {
-      const safeEntry = this.validateSafeRelFileName(artifact.entryFile);
-      targetAbs = resolveInsideBase(bundleRootAbs, safeEntry);
-      targetRel = path.posix.join(bundleRootRel, safeEntry);
-      mimeType =
-        targetRel === artifact.storageRelPath
-          ? artifact.mimeType
-          : inferMimeType(safeEntry);
-    } else {
-      targetAbs = storedAbs;
-      targetRel = artifact.storageRelPath;
-      mimeType = artifact.mimeType;
+      const storedIsDirectory =
+        fs.existsSync(storedAbs) && fs.statSync(storedAbs).isDirectory();
+      let targetAbs: string;
+      let targetRel: string;
+      let mimeType: string;
+
+      if (storedIsDirectory) {
+        const relChild =
+          subPath !== undefined
+            ? this.validateSafeRelFileName(subPath)
+            : artifact.entryFile
+              ? this.validateSafeRelFileName(artifact.entryFile)
+              : "index.html";
+        targetAbs = resolveInsideBase(storedAbs, relChild);
+        targetRel = path.posix.join(artifact.storageRelPath, relChild);
+        mimeType = inferMimeType(relChild);
+      } else if (subPath !== undefined) {
+        const safeSub = this.validateSafeRelFileName(subPath);
+        targetAbs = resolveInsideBase(bundleRootAbs, safeSub);
+        targetRel = path.posix.join(bundleRootRel, safeSub);
+        mimeType = inferMimeType(safeSub);
+      } else if (artifact.kind === "html_bundle" && artifact.entryFile) {
+        const safeEntry = this.validateSafeRelFileName(artifact.entryFile);
+        targetAbs = resolveInsideBase(bundleRootAbs, safeEntry);
+        targetRel = path.posix.join(bundleRootRel, safeEntry);
+        mimeType =
+          targetRel === artifact.storageRelPath
+            ? artifact.mimeType
+            : inferMimeType(safeEntry);
+      } else {
+        targetAbs = storedAbs;
+        targetRel = artifact.storageRelPath;
+        mimeType = artifact.mimeType;
+      }
+
+      lastMissingRel = targetRel;
+      if (fs.existsSync(targetAbs) && fs.statSync(targetAbs).isFile()) {
+        return {
+          artifact,
+          absPath: targetAbs,
+          storageRelPath: targetRel,
+          fileName: path.basename(targetAbs),
+          mimeType: normalizeTextMimeType(mimeType),
+          sizeBytes: fs.statSync(targetAbs).size,
+        };
+      }
     }
 
-    if (!fs.existsSync(targetAbs) || !fs.statSync(targetAbs).isFile()) {
-      throw new ServiceError(
-        `Artifact file '${targetRel}' not found`,
-        404,
-        "ARTIFACT_FILE_NOT_FOUND",
-      );
-    }
-
-    return {
-      artifact,
-      absPath: targetAbs,
-      storageRelPath: targetRel,
-      fileName: path.basename(targetAbs),
-      mimeType: normalizeTextMimeType(mimeType),
-      sizeBytes: fs.statSync(targetAbs).size,
-    };
+    throw new ServiceError(
+      `Artifact file '${lastMissingRel}' not found`,
+      404,
+      "ARTIFACT_FILE_NOT_FOUND",
+    );
   }
 
   /** 解析产物 480px WebP 缩略图文件；若无缩略图或降级未生成返回 null */
@@ -503,19 +576,20 @@ export class ArtifactService {
       artifact.taskId,
       `${artifact.id}.thumb.webp`,
     );
-    const absThumb = resolveInsideBase(this.artifactsDir, deterministicThumbRel);
-    if (!fs.existsSync(absThumb) || !fs.statSync(absThumb).isFile()) {
-      return null;
+    for (const baseDir of this.candidateArtifactDirs(artifact.projectId)) {
+      const absThumb = resolveInsideBase(baseDir, deterministicThumbRel);
+      if (fs.existsSync(absThumb) && fs.statSync(absThumb).isFile()) {
+        return {
+          artifact,
+          absPath: absThumb,
+          storageRelPath: deterministicThumbRel,
+          fileName: path.basename(absThumb),
+          mimeType: "image/webp",
+          sizeBytes: fs.statSync(absThumb).size,
+        };
+      }
     }
-
-    return {
-      artifact,
-      absPath: absThumb,
-      storageRelPath: deterministicThumbRel,
-      fileName: path.basename(absThumb),
-      mimeType: "image/webp",
-      sizeBytes: fs.statSync(absThumb).size,
-    };
+    return null;
   }
 
   /** 清理超过项目保留天数且 pinned = 0 的临时产物文件与数据库记录 */
@@ -551,29 +625,27 @@ export class ArtifactService {
         artifact.taskId,
         artifact.id,
       );
-      const artifactRootAbs = resolveInsideBase(this.artifactsDir, artifactRootRel);
-
-      if (fs.existsSync(artifactRootAbs)) {
-        freedBytes += removeFileCountingBytes(artifactRootAbs);
-      } else {
-        const fallbackAbs = resolveInsideBase(
-          this.artifactsDir,
-          artifact.storageRelPath,
-        );
-        if (fs.existsSync(fallbackAbs)) {
-          freedBytes += removeFileCountingBytes(fallbackAbs);
+      for (const baseDir of this.candidateArtifactDirs(artifact.projectId)) {
+        const artifactRootAbs = resolveInsideBase(baseDir, artifactRootRel);
+        if (fs.existsSync(artifactRootAbs)) {
+          freedBytes += removeFileCountingBytes(artifactRootAbs);
+        } else {
+          const fallbackAbs = resolveInsideBase(baseDir, artifact.storageRelPath);
+          if (fs.existsSync(fallbackAbs)) {
+            freedBytes += removeFileCountingBytes(fallbackAbs);
+          }
         }
-      }
 
-      if (artifact.thumbnailReady) {
-        const deterministicThumbRel = path.posix.join(
-          artifact.projectId,
-          artifact.taskId,
-          `${artifact.id}.thumb.webp`,
-        );
-        const absThumb = resolveInsideBase(this.artifactsDir, deterministicThumbRel);
-        if (fs.existsSync(absThumb)) {
-          freedBytes += removeFileCountingBytes(absThumb);
+        if (artifact.thumbnailReady) {
+          const deterministicThumbRel = path.posix.join(
+            artifact.projectId,
+            artifact.taskId,
+            `${artifact.id}.thumb.webp`,
+          );
+          const absThumb = resolveInsideBase(baseDir, deterministicThumbRel);
+          if (fs.existsSync(absThumb)) {
+            freedBytes += removeFileCountingBytes(absThumb);
+          }
         }
       }
 

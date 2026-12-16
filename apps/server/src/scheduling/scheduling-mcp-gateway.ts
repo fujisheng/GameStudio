@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { z } from "zod";
 import {
+  DEFAULT_OUTPUT_LANGUAGE,
   GlobalCoordCreateProjectArgsSchema,
   GlobalCoordGetTicketReportArgsSchema,
   GlobalCoordListCapabilitiesArgsSchema,
@@ -13,7 +14,9 @@ import {
   SchedulingTaskTypeSchema,
   TaskReportPayloadSchema,
   auditCoordinatorBoundary,
+  buildOutputLanguageReminder,
   formatCoordinatorBoundaryRejection,
+  parseTaskReportPayloadLenient,
   type BlindReviewResult,
   type GlobalCoordCreateProjectArgs,
   type GlobalCoordGetTicketReportArgs,
@@ -22,6 +25,7 @@ import {
   type GlobalCoordRetryTicketArgs,
   type GlobalCoordUpdateProjectStatusArgs,
   type GlobalRouteDecisionItem,
+  type OutputLanguage,
   type SchedulingTaskType,
   type TaskReportPayload,
 } from "@gamestudio/protocol";
@@ -330,6 +334,187 @@ const WorkerRequestMergeArgsSchema = z.object({
   verificationEvidence: z.string().optional(),
   taskReport: TaskReportPayloadSchema.optional(),
 });
+
+function stripNullOptionalProps(
+  rawArgs: Record<string, unknown>,
+): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rawArgs)) {
+    if (v !== null && v !== undefined) {
+      cleaned[k] = v;
+    }
+  }
+  return cleaned;
+}
+
+const WORKER_REPORT_STATE_ALIASES: Record<
+  string,
+  "progress" | "ready" | "blocked" | "failed" | "dropped"
+> = {
+  progress: "progress",
+  in_progress: "progress",
+  "in-progress": "progress",
+  running: "progress",
+  working: "progress",
+  updating: "progress",
+  ongoing: "progress",
+  ready: "ready",
+  done: "ready",
+  completed: "ready",
+  complete: "ready",
+  finished: "ready",
+  success: "ready",
+  succeeded: "ready",
+  blocked: "blocked",
+  waiting: "blocked",
+  waiting_human: "blocked",
+  "waiting-human": "blocked",
+  needs_input: "blocked",
+  need_human: "blocked",
+  paused: "blocked",
+  failed: "failed",
+  fail: "failed",
+  failure: "failed",
+  error: "failed",
+  dropped: "dropped",
+  cancelled: "dropped",
+  canceled: "dropped",
+  aborted: "dropped",
+  skip: "dropped",
+  skipped: "dropped",
+};
+
+function normalizeHumanActionArg(raw: unknown): string | null | undefined {
+  if (raw === undefined || raw === null || raw === false) {
+    return null;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed ? trimmed : null;
+  }
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    for (const key of ["question", "text", "message", "prompt", "summary", "title"]) {
+      const val = obj[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim();
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
+function normalizeDeliverablesArg(raw: unknown): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed ? [trimmed] : undefined;
+  }
+  if (!Array.isArray(raw)) return undefined;
+  const items: string[] = [];
+  for (const item of raw) {
+    if (typeof item === "string") {
+      const t = item.trim();
+      if (t) items.push(t);
+    } else if (item && typeof item === "object" && !Array.isArray(item)) {
+      const rec = item as Record<string, unknown>;
+      for (const k of ["path", "file", "name", "url", "title"]) {
+        const val = rec[k];
+        if (typeof val === "string" && val.trim()) {
+          items.push(val.trim());
+          break;
+        }
+      }
+    }
+  }
+  return items.length > 0 ? items : undefined;
+}
+
+function normalizeOptionalTaskReportArg(raw: unknown): TaskReportPayload | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === "string" && !raw.trim()) return undefined;
+  if (typeof raw === "object" && !Array.isArray(raw) && Object.keys(raw).length === 0) {
+    return undefined;
+  }
+  return parseTaskReportPayloadLenient(raw);
+}
+
+function extractFallbackSummary(
+  rawArgs: Record<string, unknown>,
+  taskReport?: TaskReportPayload,
+  humanAction?: string | null,
+): string {
+  for (const key of ["summary", "message", "text", "content"]) {
+    const val = rawArgs[key];
+    if (typeof val === "string" && val.trim()) {
+      return val.trim();
+    }
+  }
+  if (taskReport?.executiveSummary?.trim()) {
+    return taskReport.executiveSummary.trim();
+  }
+  if (humanAction?.trim()) {
+    return humanAction.trim();
+  }
+  return "";
+}
+
+function parseWorkerReportArgs(rawArgs: Record<string, unknown>) {
+  const humanAction = normalizeHumanActionArg(rawArgs.humanAction);
+  const taskReport = normalizeOptionalTaskReportArg(rawArgs.taskReport);
+  const deliverables = normalizeDeliverablesArg(rawArgs.deliverables);
+  const summary = extractFallbackSummary(rawArgs, taskReport, humanAction);
+  if (!summary) {
+    throw new Error("worker_report requires a non-empty 'summary' describing progress or result");
+  }
+
+  let normalizedState: "progress" | "ready" | "blocked" | "failed" | "dropped";
+  if (rawArgs.state === undefined || rawArgs.state === null || rawArgs.state === "") {
+    normalizedState = humanAction ? "blocked" : "progress";
+  } else {
+    const rawStateStr = String(rawArgs.state).trim().toLowerCase();
+    const mapped = WORKER_REPORT_STATE_ALIASES[rawStateStr];
+    if (!mapped) {
+      throw new Error(
+        `Invalid worker_report state '${String(rawArgs.state)}'; expected progress | ready | blocked | failed | dropped`,
+      );
+    }
+    normalizedState = mapped;
+  }
+
+  return WorkerReportArgsSchema.parse({
+    state: normalizedState,
+    summary,
+    humanAction: humanAction ?? null,
+    ...(deliverables ? { deliverables } : {}),
+    ...(taskReport ? { taskReport } : {}),
+  });
+}
+
+function parseWorkerRequestMergeArgs(rawArgs: Record<string, unknown>) {
+  const taskReport = normalizeOptionalTaskReportArg(rawArgs.taskReport);
+  let verificationEvidence: string | undefined;
+  const rawVer = rawArgs.verificationEvidence;
+  if (typeof rawVer === "string" && rawVer.trim()) {
+    verificationEvidence = rawVer.trim();
+  } else if (Array.isArray(rawVer)) {
+    const joined = rawVer
+      .map((item) => (typeof item === "string" ? item.trim() : ""))
+      .filter(Boolean)
+      .join("\n");
+    if (joined) verificationEvidence = joined;
+  }
+  const summary = extractFallbackSummary(rawArgs, taskReport, null);
+  if (!summary) {
+    throw new Error("worker_request_merge requires a non-empty 'summary'");
+  }
+  return WorkerRequestMergeArgsSchema.parse({
+    summary,
+    ...(verificationEvidence ? { verificationEvidence } : {}),
+    ...(taskReport ? { taskReport } : {}),
+  });
+}
 
 const WorkerReadContextArgsSchema = z.object({
   offset: z.number().int().min(0).optional(),
@@ -710,6 +895,95 @@ const GLOBAL_COORDINATOR_TOOLS: McpToolDefinition[] = [
   },
 ];
 
+const TASK_REPORT_MCP_JSON_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  description:
+    "结构化任务报告（收口至独立任务报告体系，不污染 Wiki）：包含 executiveSummary、decisions、technicalChoices、architecture、implementation、outcome、processArtifactPaths、wikiDocsUpdated。",
+  properties: {
+    executiveSummary: {
+      type: "string",
+      description: "1-2 句任务核心总结",
+    },
+    decisions: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["title", "decision"],
+        properties: {
+          title: { type: "string" },
+          decision: { type: "string" },
+          rationale: { type: "string" },
+          alternatives: { type: "array", items: { type: "string" } },
+          owner: {
+            type: "string",
+            enum: ["producer", "worker", "constraint", "team"],
+          },
+        },
+      },
+    },
+    technicalChoices: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["topic", "chosen", "rationale"],
+        properties: {
+          topic: { type: "string" },
+          chosen: { type: "string" },
+          alternatives: { type: "array", items: { type: "string" } },
+          rationale: { type: "string" },
+          tradeoffs: { type: "string" },
+        },
+      },
+    },
+    architecture: {
+      type: "object",
+      properties: {
+        overview: { type: "string" },
+        modules: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["name", "responsibility"],
+            properties: {
+              name: { type: "string" },
+              responsibility: { type: "string" },
+              paths: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+        dataFlow: { type: "string" },
+        boundaries: { type: "array", items: { type: "string" } },
+        diagramMermaid: { type: "string" },
+      },
+    },
+    implementation: {
+      type: "object",
+      properties: {
+        approach: { type: "string" },
+        steps: { type: "array", items: { type: "string" } },
+        changedFiles: { type: "array", items: { type: "string" } },
+      },
+    },
+    outcome: {
+      type: "object",
+      properties: {
+        achieved: { type: "string" },
+        metrics: { type: "array", items: { type: "string" } },
+        verification: { type: "string" },
+        risksOrFollowups: { type: "array", items: { type: "string" } },
+      },
+    },
+    processArtifactPaths: {
+      type: "array",
+      items: { type: "string" },
+    },
+    wikiDocsUpdated: {
+      type: "array",
+      items: { type: "string" },
+    },
+  },
+};
+
 const WORKER_TOOLS: McpToolDefinition[] = [
   {
     name: "worker_read_context",
@@ -732,13 +1006,12 @@ const WORKER_TOOLS: McpToolDefinition[] = [
       properties: {
         state: { type: "string", enum: ["progress", "ready", "blocked", "failed", "dropped"] },
         summary: { type: "string" },
-        humanAction: { type: ["string", "null"] },
-        deliverables: { type: "array", items: { type: "string" } },
-        taskReport: {
-          type: "object",
-          description:
-            "结构化任务报告（收口至独立任务报告体系，不污染 Wiki）：包含 executiveSummary、decisions、technicalChoices、architecture、implementation、outcome、processArtifactPaths、wikiDocsUpdated。",
+        humanAction: {
+          type: "string",
+          description: "可选：需要制作人拍板/确认的问题；无需人类介入时省略该字段。",
         },
+        deliverables: { type: "array", items: { type: "string" } },
+        taskReport: TASK_REPORT_MCP_JSON_SCHEMA,
       },
     },
   },
@@ -764,18 +1037,14 @@ const WORKER_TOOLS: McpToolDefinition[] = [
       properties: {
         summary: { type: "string" },
         verificationEvidence: { type: "string" },
-        taskReport: {
-          type: "object",
-          description:
-            "结构化任务报告（自动写入任务报告体系，不进入 Wiki）：包含 executiveSummary、decisions、technicalChoices、architecture、implementation、outcome、processArtifactPaths、wikiDocsUpdated。",
-        },
+        taskReport: TASK_REPORT_MCP_JSON_SCHEMA,
       },
     },
   },
   {
     name: "worker_check_inputs",
     description: "拉取工单运行期间新到但尚未读取的追单（attach/note/human_reply）输入并标记已读。",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: { type: "object", properties: {} },
   },
   {
     name: "worker_read_session",
@@ -950,6 +1219,7 @@ export interface SchedulingMcpGatewayDeps {
   mergeQueue: MergeQueueService;
   streamStore?: WorkerStreamStore;
   callbacks?: SchedulingMcpCallbacks;
+  getOutputLanguage?: () => OutputLanguage;
 }
 
 /**
@@ -1009,6 +1279,8 @@ export class SchedulingMcpGateway {
       this.boundPort = null;
       await new Promise<void>((resolve) => {
         s.close(() => resolve());
+        s.closeIdleConnections?.();
+        s.closeAllConnections?.();
       });
     }
   }
@@ -1293,12 +1565,20 @@ export class SchedulingMcpGateway {
           },
         };
       } catch (err) {
+        const message =
+          err instanceof z.ZodError
+            ? `Invalid arguments for '${toolName}': ${err.issues
+                .map((issue) => `${issue.path.join(".") || "args"}: ${issue.message}`)
+                .join("; ")}`
+            : err instanceof Error
+              ? err.message
+              : String(err);
         return {
           jsonrpc: "2.0",
           id: req.id,
           error: {
             code: -32003,
-            message: err instanceof Error ? err.message : String(err),
+            message,
           },
         };
       }
@@ -1845,13 +2125,17 @@ export class SchedulingMcpGateway {
       case "worker_read_context": {
         const ticketId = session.ticketId;
         if (!ticketId) throw new Error("Missing ticketId");
-        const parsed = WorkerReadContextArgsSchema.parse(rawArgs);
+        const parsed = WorkerReadContextArgsSchema.parse(
+          stripNullOptionalProps(rawArgs),
+        );
         const ticket = this.deps.engine.getTicket(ticketId);
         if (!ticket) throw new Error(`Ticket '${ticketId}' not found`);
         const allInputs = this.deps.engine.listInputs(ticketId);
         const offset = parsed.offset ?? 0;
         const limit = parsed.limit ?? 20;
         const inputs = allInputs.slice(offset, offset + limit);
+        const outputLanguage =
+          this.deps.getOutputLanguage?.() ?? DEFAULT_OUTPUT_LANGUAGE;
         return {
           ticket: {
             id: ticket.id,
@@ -1866,6 +2150,8 @@ export class SchedulingMcpGateway {
           },
           inputs,
           totalInputs: allInputs.length,
+          outputLanguage,
+          outputLanguageInstruction: buildOutputLanguageReminder(outputLanguage),
         };
       }
 
@@ -1883,6 +2169,8 @@ export class SchedulingMcpGateway {
             triggerIds: pending.map((i) => i.triggerId),
           });
         }
+        const outputLanguage =
+          this.deps.getOutputLanguage?.() ?? DEFAULT_OUTPUT_LANGUAGE;
         return {
           inputs: pending.map((i) => ({
             id: i.id,
@@ -1892,12 +2180,14 @@ export class SchedulingMcpGateway {
             text: i.text,
             createdAt: i.createdAt,
           })),
+          outputLanguage,
+          outputLanguageInstruction: buildOutputLanguageReminder(outputLanguage),
         };
       }
 
       case "worker_report": {
         const ticketId = this.assertLiveWorkerTicket(session);
-        const parsed = WorkerReportArgsSchema.parse(rawArgs);
+        const parsed = parseWorkerReportArgs(rawArgs);
         if (parsed.state === "ready") {
           const blockedByPending = this.consumePendingInputsGuard(ticketId);
           if (blockedByPending) return blockedByPending;
@@ -1939,7 +2229,7 @@ export class SchedulingMcpGateway {
 
       case "worker_request_merge": {
         const ticketId = this.assertLiveWorkerTicket(session);
-        const parsed = WorkerRequestMergeArgsSchema.parse(rawArgs);
+        const parsed = parseWorkerRequestMergeArgs(rawArgs);
         const blockedByPending = this.consumePendingInputsGuard(ticketId);
         if (blockedByPending) return blockedByPending;
         const prevTicket = this.deps.engine.getTicket(ticketId);
@@ -1995,7 +2285,9 @@ export class SchedulingMcpGateway {
         if (!ticketId) {
           throw new Error(`Session role '${session.role}' missing bound ticketId`);
         }
-        const parsed = WorkerReadSessionArgsSchema.parse(rawArgs);
+        const parsed = WorkerReadSessionArgsSchema.parse(
+          stripNullOptionalProps(rawArgs),
+        );
         if (!this.deps.streamStore) {
           return { entries: [], hasMore: false, nextAfterSeq: 0, totalCount: 0 };
         }
@@ -2011,7 +2303,9 @@ export class SchedulingMcpGateway {
         if (!ticketId) {
           throw new Error(`Session role '${session.role}' missing bound ticketId`);
         }
-        const parsed = WorkerSearchSessionArgsSchema.parse(rawArgs);
+        const parsed = WorkerSearchSessionArgsSchema.parse(
+          stripNullOptionalProps(rawArgs),
+        );
         if (!this.deps.streamStore) {
           return { hits: [] };
         }
@@ -2025,7 +2319,9 @@ export class SchedulingMcpGateway {
 
       case "worker_consult_peer": {
         const ticketId = this.assertLiveWorkerTicket(session);
-        const parsed = WorkerConsultPeerArgsSchema.parse(rawArgs);
+        const parsed = WorkerConsultPeerArgsSchema.parse(
+          stripNullOptionalProps(rawArgs),
+        );
         if (!this.callbacks.onWorkerConsultPeer) {
           throw new Error("Cross-CLI consultation is not configured");
         }
@@ -2039,7 +2335,9 @@ export class SchedulingMcpGateway {
 
       case "worker_request_review": {
         const ticketId = this.assertLiveWorkerTicket(session);
-        const parsed = WorkerRequestReviewArgsSchema.parse(rawArgs);
+        const parsed = WorkerRequestReviewArgsSchema.parse(
+          stripNullOptionalProps(rawArgs),
+        );
         if (!this.callbacks.onWorkerRequestReview) {
           throw new Error("Cross-CLI blind review is not configured");
         }
@@ -2053,7 +2351,9 @@ export class SchedulingMcpGateway {
 
       case "worker_delegate_stage": {
         const ticketId = this.assertLiveWorkerTicket(session);
-        const parsed = WorkerDelegateStageArgsSchema.parse(rawArgs);
+        const parsed = WorkerDelegateStageArgsSchema.parse(
+          stripNullOptionalProps(rawArgs),
+        );
         const blockedByPending = this.consumePendingInputsGuard(ticketId);
         if (blockedByPending) return blockedByPending;
         if (!this.callbacks.onWorkerDelegateStage) {

@@ -6,6 +6,8 @@ import {
   McpToolInputSchemas,
   MessageTypeSchema,
   SenderKindSchema,
+  buildOutputLanguageDirective,
+  buildOutputLanguageReminder,
   canTransitionTask,
   type Blocker,
   type Conversation,
@@ -13,6 +15,7 @@ import {
   type Member,
   type Message,
   type MessageType,
+  type OutputLanguage,
   type ProjectWorkspaceMode,
   type RoleProfile,
   type Runner,
@@ -36,6 +39,7 @@ import {
 } from "./json-helpers.js";
 import type { ReleasedGrant } from "./lock-service.js";
 import { MemberService, type EffectiveMemberConfig } from "./member-service.js";
+import { readStudioOutputLanguage } from "./output-language-helper.js";
 import { ProjectService } from "./project-service.js";
 import { RunnerService } from "./runner-service.js";
 import type { DispatchedRunPlan } from "./scheduler-service.js";
@@ -309,6 +313,7 @@ function buildConsultationBriefMd(params: {
   questionMessageId: string;
   turnPairId: string;
   resumedFromRunId?: string;
+  outputLanguage?: OutputLanguage;
 }): string {
   const lines = [
     `[STUDIO_CONSULTATION] Read-only consultation request for Task '${params.callerTask.title}' (${params.callerTask.id})`,
@@ -326,6 +331,9 @@ function buildConsultationBriefMd(params: {
     "",
     "1. Investigate read-only (do NOT acquire write locks or modify repository files).",
     `2. Answer by calling \`studio_reply_message\` with \`messageId: "${params.questionMessageId}"\`.`,
+    ...(params.outputLanguage
+      ? ["", buildOutputLanguageDirective(params.outputLanguage, "peer_consult")]
+      : []),
     "",
     "## Question",
     "",
@@ -342,6 +350,7 @@ function formatQuestionDeliveryMd(params: {
   questionMessageId: string;
   turnPairId: string;
   blocking: boolean;
+  outputLanguage?: OutputLanguage;
 }): string {
   return [
     `[STUDIO_QUESTION] From ${params.callerMemberId} on task '${params.callerTask.title}' (${params.callerTask.id})`,
@@ -353,6 +362,9 @@ function formatQuestionDeliveryMd(params: {
     params.questionMd,
     "",
     `Reply via \`studio_reply_message\` with \`messageId: "${params.questionMessageId}"\`.`,
+    ...(params.outputLanguage
+      ? ["", buildOutputLanguageReminder(params.outputLanguage)]
+      : []),
   ].join("\n");
 }
 
@@ -360,6 +372,7 @@ function formatReplyWakeMd(params: {
   questionId: string;
   replyMessage: Message;
   artifactIds: string[];
+  outputLanguage?: OutputLanguage;
 }): string {
   const lines = [
     `[STUDIO_REPLY] Reply received for question ${params.questionId}`,
@@ -372,6 +385,9 @@ function formatReplyWakeMd(params: {
     lines.push(`- Attached Artifacts: ${params.artifactIds.join(", ")}`);
   }
   lines.push("", params.replyMessage.bodyMd);
+  if (params.outputLanguage) {
+    lines.push("", buildOutputLanguageReminder(params.outputLanguage));
+  }
   return lines.join("\n");
 }
 
@@ -1120,6 +1136,7 @@ export class ConversationService {
         questionId: questionMsg.id,
         replyMessage,
         artifactIds: input.artifactIds,
+        outputLanguage: readStudioOutputLanguage(this.db),
       });
 
       const targetWakeRun = wokeRun ?? deferredWakeRun;
@@ -1565,6 +1582,7 @@ export class ConversationService {
             questionMessageId: questionMsg.id,
             turnPairId: params.turnPairId,
             blocking: params.input.blocking,
+            outputLanguage: readStudioOutputLanguage(this.db),
           }),
           messageId: questionMsg.id,
           externalSessionId: params.targetRun.externalSessionId,
@@ -1659,6 +1677,7 @@ export class ConversationService {
       questionMessageId,
       turnPairId: params.turnPairId,
       resumedFromRunId: params.resumeSource?.id,
+      outputLanguage: readStudioOutputLanguage(this.db),
     });
 
     const skills = this.skillService.getSkillBundlePayload(effective.skillIds);

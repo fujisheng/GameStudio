@@ -108,7 +108,7 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
     sessionId: string;
   }) => Promise<void>;
 
-  async listProviders(): Promise<DiscoveredProviderInfo[]> {
+  async listProviders(_forceRefresh = false): Promise<DiscoveredProviderInfo[]> {
     if (this.providersOverride) {
       return this.providersOverride;
     }
@@ -134,11 +134,11 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
     ];
   }
 
-  async checkHealth(): Promise<RuntimeHealthStatus> {
+  async checkHealth(forceRefresh = false): Promise<RuntimeHealthStatus> {
     return {
       reachable: true,
       driverName: "acp",
-      providers: await this.listProviders(),
+      providers: await this.listProviders(forceRefresh),
       error: null,
     };
   }

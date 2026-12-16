@@ -6,6 +6,7 @@ import {
   SchedulingTaskTypeSchema,
   isMergeConflictBrief,
   normalizeModelFallbackPolicy,
+  normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
   type ApplyProjectStandardizationBody,
   type DispatchAttachment,
@@ -15,6 +16,7 @@ import {
   type ListTaskReportsQuery,
   type MergeConflictBrief,
   type ModelFallbackPolicy,
+  type OutputLanguage,
   type ProjectEngineType,
   type ProjectExecutionTrace,
   type ProjectStructureAudit,
@@ -106,6 +108,7 @@ import {
   scaffoldStarterWebGame,
   type StarterGameGenre,
 } from "./starter-game-generator.js";
+import { resolveValidatedParentDir } from "./workspace-browser-service.js";
 
 export type TrustLevel = "confirm_every_step" | "key_decisions" | "full_auto";
 export type DispatchThreadStatus =
@@ -142,6 +145,7 @@ export interface StudioSettings {
   dispatcherModel: string;
   workerAgent: string;
   workerModel: string;
+  outputLanguage: OutputLanguage;
   trustLevel: TrustLevel;
   maxAutoHealRounds: number;
   fastPathEnabled: boolean;
@@ -393,6 +397,7 @@ interface SettingsRow {
   dispatcher_model: string;
   worker_agent: string;
   worker_model: string;
+  output_language?: string;
   trust_level: TrustLevel;
   max_auto_heal_rounds: number;
   fast_path_enabled?: number;
@@ -505,6 +510,7 @@ function mapSettingsRow(row: SettingsRow): StudioSettings {
     dispatcherModel: row.dispatcher_model,
     workerAgent: row.worker_agent,
     workerModel: row.worker_model,
+    outputLanguage: normalizeOutputLanguage(row.output_language),
     trustLevel: row.trust_level,
     maxAutoHealRounds: row.max_auto_heal_rounds,
     fastPathEnabled: row.fast_path_enabled !== 0,
@@ -763,6 +769,7 @@ export class DispatcherService {
       dispatcherModel: string;
       workerAgent: string;
       workerModel: string;
+      outputLanguage: OutputLanguage;
       trustLevel: TrustLevel;
       maxAutoHealRounds: number;
       fastPathEnabled: boolean;
@@ -804,6 +811,12 @@ export class DispatcherService {
       [
         "worker_model",
         patch.workerModel !== undefined ? patch.workerModel.trim() : undefined,
+      ],
+      [
+        "output_language",
+        patch.outputLanguage !== undefined
+          ? normalizeOutputLanguage(patch.outputLanguage)
+          : undefined,
       ],
       ["trust_level", patch.trustLevel],
       ["max_auto_heal_rounds", patch.maxAutoHealRounds],
@@ -866,8 +879,8 @@ export class DispatcherService {
     return this.getSettings();
   }
 
-  async getRuntimeStatus(): Promise<RuntimeStatus> {
-    return this.schedulingOrchestrator.getRuntimeStatus();
+  async getRuntimeStatus(forceRefresh = false): Promise<RuntimeStatus> {
+    return this.schedulingOrchestrator.getRuntimeStatus(forceRefresh);
   }
 
   async listRuntimeProviders(forceRefresh = false) {
@@ -948,6 +961,7 @@ export class DispatcherService {
       genre?: StarterGameGenre;
       artStyle?: string;
       localPath?: string;
+      parentDir?: string;
       autoStart?: boolean;
     },
     userId: string,
@@ -958,16 +972,21 @@ export class DispatcherService {
   }> {
     const cleanName =
       input.name?.trim() || input.idea.trim().slice(0, 18) || "新游戏";
+    const engineType: ProjectEngineType = input.engineType ?? "web";
+    const gamesRoot = input.parentDir?.trim()
+      ? resolveValidatedParentDir(input.parentDir)
+      : path.join(this.config.dataDir, "games");
     const baseSlug = slugifyName(cleanName);
     let slug = baseSlug;
     let idx = 2;
-    while (this.projectService.getProjectBySlug(slug)) {
+    while (
+      this.projectService.getProjectBySlug(slug) ||
+      (!input.localPath?.trim() && fs.existsSync(path.join(gamesRoot, slug)))
+    ) {
       slug = `${baseSlug}-${idx}`;
       idx += 1;
     }
 
-    const engineType: ProjectEngineType = input.engineType ?? "web";
-    const gamesRoot = path.join(this.config.dataDir, "games");
     let resolvedDir = input.localPath?.trim()
       ? path.resolve(input.localPath.trim())
       : path.join(gamesRoot, slug);
@@ -984,6 +1003,13 @@ export class DispatcherService {
       });
       resolvedDir = scaffolded.dirPath;
       starterWebDir = scaffolded.dirPath;
+    } else if (!input.localPath?.trim()) {
+      fs.mkdirSync(resolvedDir, { recursive: true });
+      applyWorkspaceStandardization(resolvedDir, {
+        mode: "non_destructive",
+        projectName: cleanName,
+        engineType,
+      });
     } else {
       fs.mkdirSync(resolvedDir, { recursive: true });
       const isExistingGitRepo = fs.existsSync(path.join(resolvedDir, ".git"));
@@ -999,12 +1025,20 @@ export class DispatcherService {
       }
     }
 
+    const projectSettings: Record<string, unknown> = {};
+    if (starterWebDir) {
+      projectSettings.starterWebDir = starterWebDir;
+    }
+    if (!input.localPath?.trim()) {
+      projectSettings.workspaceParentDir = gamesRoot;
+    }
+
     const project = this.projectService.createProject({
       slug,
       name: cleanName,
       description: input.idea.trim().slice(0, 240),
       engineType,
-      settings: starterWebDir ? { starterWebDir } : {},
+      settings: projectSettings,
     });
     this.authService.grantProjectAccessIfScoped(userId, project.id);
 
@@ -3185,12 +3219,17 @@ export class DispatcherService {
     };
 
     const inputs = this.schedulingOrchestrator.engine.listInputs(jobId);
+    const terminalJobStatus =
+      job.status === "done" || job.status === "failed" || job.status === "stopped"
+        ? job.status
+        : null;
     const entries = this.schedulingOrchestrator.workerStreams.listEntries(jobId, {
       limit,
       assignmentId,
       fallbackInputs: inputs,
       fallbackResultSummary: job.resultSummary,
       fallbackUpdatedAt: job.updatedAt,
+      terminalJobStatus,
     });
     const messages: WorkerLogMessage[] =
       this.schedulingOrchestrator.workerStreams.toLegacyLogMessages(entries);

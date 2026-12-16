@@ -1479,11 +1479,17 @@ export class SchedulingEngine {
         if (!ticket.activeAssignmentId) return;
         const asg = this.getAssignment(ticket.activeAssignmentId);
         if (asg?.driverSessionId) {
-          this.effects.enqueue("stop_session", ticketId, {
-            projectId: ticket.projectId,
+          this.effects.enqueue(
+            "stop_session",
             ticketId,
-            sessionId: asg.driverSessionId,
-          });
+            {
+              projectId: ticket.projectId,
+              ticketId,
+              assignmentId: asg.id,
+              sessionId: asg.driverSessionId,
+            },
+            { delayMs: 150 },
+          );
         }
       };
 
@@ -1843,6 +1849,10 @@ export class SchedulingEngine {
             sessionId: activeAsg.driverSessionId,
           });
         }
+      } else {
+        this.db
+          .prepare("DELETE FROM scheduling_effects WHERE kind = 'stop_session' AND effect_key = ?")
+          .run(ticketId);
       }
 
       const maxRow = this.db

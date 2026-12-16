@@ -61,6 +61,10 @@ import {
 } from "./services/seed-presets.js";
 import { SkillService } from "./services/skill-service.js";
 import { CapabilityRunnerService } from "./services/capability-runner-service.js";
+import {
+  listAllBoundProjectWorkspaceRoots,
+  resolveWorkspaceRootForProjectDb,
+} from "./services/gamestudio-paths.js";
 import { createBuiltinSubscriptionQuotaProbes } from "./services/subscription-quota-probes.js";
 import {
   SubscriptionUsageService,
@@ -461,7 +465,12 @@ export async function buildServer(
     const projectService = new ProjectService(db);
     const runnerService = new RunnerService(db);
     const skillService = new SkillService(db);
-    const capabilityRunnerService = new CapabilityRunnerService(skillService);
+    const capabilityRunnerService = new CapabilityRunnerService(skillService, {
+      runsRoot: path.join(config.dataDir, "capability-runs"),
+      resolveProjectWorkspaceRoot: (projectId) =>
+        resolveWorkspaceRootForProjectDb(db, projectId),
+      listProjectWorkspaceRoots: () => listAllBoundProjectWorkspaceRoots(db),
+    });
     const memberService = new MemberService(db);
     const dagService = new DagService(db);
 
@@ -614,7 +623,7 @@ export async function buildServer(
     });
     wsHubRef.current = wsHub;
 
-    const app = fastify({ logger: false });
+    const app = fastify({ logger: false, forceCloseConnections: true });
     await app.register(fastifyCookie);
     await app.register(fastifyMultipart, {
       limits: {

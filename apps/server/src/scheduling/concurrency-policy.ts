@@ -14,6 +14,9 @@ const CODE_OR_BUILD_MUTATION_RE =
   /修复|排查并修复|Bug|重构|实现功能|开发落地|编写代码|修改代码|改动代码|前端实现|后端实现|接口开发|数据库迁移|打包|发布至|部署|\b(implement|bugfix|fix bug|refactor|migrate|build apk|release|deploy)\b/i;
 
 const PROTECTED_DOC_PATHS = new Set([
+  ".gamestudio/ledger/constraints.md",
+  ".gamestudio/ledger/repo_map.md",
+  ".gamestudio/ledger/state_digest.md",
   "docs/_ledger/constraints.md",
   "docs/_ledger/repo_map.md",
   "docs/_ledger/state_digest.md",

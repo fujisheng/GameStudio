@@ -1,5 +1,7 @@
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDatabase, runMigrations } from "../src/db/database.js";
 import { EffectsQueue } from "../src/scheduling/effects-queue.js";
@@ -16,6 +18,7 @@ import {
   writeOpenCodeCoordinatorConfig,
 } from "../src/scheduling/acp-provider-registry.js";
 import { SchedulingMcpGateway } from "../src/scheduling/scheduling-mcp-gateway.js";
+import { runStdioMcpBridge } from "../src/scheduling/mcp-stdio-bridge.js";
 import { AcpRuntimeDriver } from "../src/scheduling/acp-runtime-driver.js";
 import { WorktreeManager } from "../src/scheduling/worktree-manager.js";
 import { MergeQueueService } from "../src/scheduling/merge-queue-service.js";
@@ -1072,6 +1075,295 @@ process.stdin.on("data", (chunk) => {
       expect(methods).toContain("session/new");
     } finally {
       await drvFail.close();
+    }
+  });
+
+  it("exposes single-type MCP schemas and accepts nullables, state aliases, single-string deliverables, and shorthand taskReport in worker_report & worker_request_merge", async () => {
+    const coordToken = gateway.issueToken({ role: "coordinator", projectId });
+    const coordUrl = gateway.getHttpMcpUrl(coordToken);
+
+    const routeRes = await fetch(coordUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "coord_route",
+          arguments: {
+            decisions: [
+              {
+                kind: "accept",
+                triggerId: "tr-lenient-serial",
+                title: "Lenient Serial Report",
+                mandate: "Verify lenient worker_report arguments",
+                workspaceMode: "serial_shared",
+              },
+              {
+                kind: "accept",
+                triggerId: "tr-lenient-iso",
+                title: "Lenient Isolated Merge",
+                mandate: "Verify lenient worker_request_merge arguments",
+                workspaceMode: "isolated_worktree",
+              },
+            ],
+          },
+        },
+      }),
+    });
+    const routeJson = (await routeRes.json()) as {
+      result: { content: Array<{ text: string }> };
+    };
+    const routed = JSON.parse(routeJson.result.content[0]!.text) as {
+      results: Array<{ ticketId: string }>;
+    };
+    const serialTicketId = routed.results[0]!.ticketId;
+    const isoTicketId = routed.results[1]!.ticketId;
+
+    const serialPending = engine.listPendingInputs(serialTicketId);
+    engine.markInputsDelivered(serialTicketId, serialPending.map((p) => p.id));
+    const isoPending = engine.listPendingInputs(isoTicketId);
+    engine.markInputsDelivered(isoTicketId, isoPending.map((p) => p.id));
+
+    const serialToken = gateway.issueToken({ role: "worker", projectId, ticketId: serialTicketId });
+    const serialUrl = gateway.getHttpMcpUrl(serialToken);
+    const isoToken = gateway.issueToken({ role: "worker", projectId, ticketId: isoTicketId });
+    const isoUrl = gateway.getHttpMcpUrl(isoToken);
+
+    // 1. tools/list schema assertions
+    const listRes = await fetch(serialUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    });
+    const listJson = (await listRes.json()) as {
+      result: {
+        tools: Array<{
+          name: string;
+          inputSchema: Record<string, any>;
+        }>;
+      };
+    };
+    const workerReportTool = listJson.result.tools.find((t) => t.name === "worker_report")!;
+    const workerMergeTool = listJson.result.tools.find((t) => t.name === "worker_request_merge")!;
+    const workerCheckTool = listJson.result.tools.find((t) => t.name === "worker_check_inputs")!;
+
+    expect(workerReportTool.inputSchema.properties.humanAction.type).toBe("string");
+    expect(workerReportTool.inputSchema.properties.taskReport.properties).toMatchObject({
+      executiveSummary: expect.any(Object),
+      decisions: expect.any(Object),
+      technicalChoices: expect.any(Object),
+      architecture: expect.any(Object),
+      implementation: expect.any(Object),
+      outcome: expect.any(Object),
+      processArtifactPaths: expect.any(Object),
+      wikiDocsUpdated: expect.any(Object),
+    });
+    expect(workerMergeTool.inputSchema.properties.taskReport.properties).toMatchObject({
+      executiveSummary: expect.any(Object),
+      decisions: expect.any(Object),
+      outcome: expect.any(Object),
+    });
+    expect(workerCheckTool.inputSchema.additionalProperties).not.toBe(false);
+
+    const hasUnionTypeArray = (node: unknown): boolean => {
+      if (!node || typeof node !== "object") return false;
+      if (Array.isArray(node)) return node.some(hasUnionTypeArray);
+      const rec = node as Record<string, unknown>;
+      if (Array.isArray(rec.type)) return true;
+      return Object.values(rec).some(hasUnionTypeArray);
+    };
+    for (const tool of listJson.result.tools) {
+      expect(hasUnionTypeArray(tool.inputSchema)).toBe(false);
+    }
+
+    const callTool = async (url: string, name: string, args: Record<string, unknown>) => {
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: Math.floor(Math.random() * 10000),
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      return (await resp.json()) as {
+        result?: { content: Array<{ text: string }> };
+        error?: { code: number; message: string };
+      };
+    };
+
+    // 2. Nullables, objects/booleans for humanAction, single-string deliverables, state aliases
+    const rNulls = await callTool(serialUrl, "worker_report", {
+      state: "progress",
+      summary: "打包与校验已完成，正在整理结构化任务报告。",
+      humanAction: null,
+      deliverables: null,
+      taskReport: null,
+    });
+    expect(rNulls.error).toBeUndefined();
+    expect(JSON.parse(rNulls.result!.content[0]!.text).ok).toBe(true);
+
+    const rEmptyObj = await callTool(serialUrl, "worker_report", {
+      state: "in_progress",
+      summary: "使用别名与空对象调用汇报工具",
+      humanAction: {},
+      deliverables: "/tmp/build.apk",
+      taskReport: {},
+    });
+    expect(rEmptyObj.error).toBeUndefined();
+    expect(engine.getTicket(serialTicketId)?.status).not.toBe("waiting_human");
+
+    const rBool = await callTool(serialUrl, "worker_report", {
+      state: "working",
+      summary: "布尔值 humanAction",
+      humanAction: false,
+      deliverables: ["", "/tmp/a.apk"],
+    });
+    expect(rBool.error).toBeUndefined();
+
+    const rFallbackSummary = await callTool(serialUrl, "worker_report", {
+      state: "progress",
+      summary: "   ",
+      message: "fallback message summary",
+      taskReport: JSON.stringify({
+        executiveSummary: "JSON 任务报告",
+        decisions: ["放宽校验"],
+        technicalChoices: [{ name: "Gateway", choice: "Lenient", reason: "Compat" }],
+        architecture: "Gateway -> Engine",
+        implementation: { approach: "coerce", files: ["scheduling-mcp-gateway.ts"] },
+        outcome: { achieved: "ok", verification: ["vitest"], risks: [] },
+        processArtifactPaths: "artifacts/apk.log",
+        wikiDocsUpdated: null,
+      }),
+    });
+    expect(rFallbackSummary.error).toBeUndefined();
+
+    const rCheckExtra = await callTool(serialUrl, "worker_check_inputs", {
+      toolSummary: "Check follow-ups",
+    });
+    expect(rCheckExtra.error).toBeUndefined();
+
+    const rObjHuman = await callTool(serialUrl, "worker_report", {
+      state: "waiting_human",
+      summary: "需要制作人确认",
+      humanAction: { question: "是否立即发布？" },
+    });
+    expect(rObjHuman.error).toBeUndefined();
+    expect(engine.getTicket(serialTicketId)?.status).toBe("waiting_human");
+
+    const rDoneAlias = await callTool(serialUrl, "worker_report", {
+      state: "completed",
+      summary: "任务已完成",
+    });
+    expect(rDoneAlias.error).toBeUndefined();
+    expect(JSON.parse(rDoneAlias.result!.content[0]!.text).ticketStatus).toBe("merged");
+
+    // 3. worker_request_merge with nullable taskReport and array verificationEvidence
+    const rMerge = await callTool(isoUrl, "worker_request_merge", {
+      summary: "完成构建与测试",
+      verificationEvidence: ["npm run build ok", "npm test ok"],
+      taskReport: null,
+    });
+    expect(rMerge.error).toBeUndefined();
+    expect(JSON.parse(rMerge.result!.content[0]!.text).ok).toBe(true);
+
+    // 4. Truly empty summary without fallback produces concise readable error (not raw JSON array)
+    const rInvalid = await callTool(isoUrl, "worker_report", {
+      state: "progress",
+      summary: "   ",
+    });
+    expect(rInvalid.error).toBeDefined();
+    expect(rInvalid.error!.message.trim().startsWith("[")).toBe(false);
+  });
+
+  it("wraps non-JSON-RPC HTTP errors and preserves multi-byte UTF-8 chunks in mcp-stdio-bridge", async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url === "/err401") {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Unauthorized or revoked MCP session token" }));
+        return;
+      }
+      const payload = Buffer.from(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          result: { message: "中文进度汇报完成" },
+        }),
+        "utf8",
+      );
+      res.writeHead(200, { "Content-Type": "application/json" });
+      // Split right inside a 3-byte UTF-8 Chinese character
+      const splitIdx = payload.indexOf(Buffer.from("进", "utf8")) + 1;
+      res.write(payload.subarray(0, splitIdx));
+      setTimeout(() => {
+        res.end(payload.subarray(splitIdx));
+      }, 15);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      const stdin1 = new PassThrough();
+      const stdout1 = new PassThrough();
+      const lines1: string[] = [];
+      let buf1 = "";
+      stdout1.on("data", (chunk: Buffer | string) => {
+        buf1 += chunk.toString("utf8");
+        for (;;) {
+          const idx = buf1.indexOf("\n");
+          if (idx < 0) break;
+          lines1.push(buf1.slice(0, idx));
+          buf1 = buf1.slice(idx + 1);
+        }
+      });
+
+      await runStdioMcpBridge(`http://127.0.0.1:${port}/err401`, {
+        stdin: stdin1,
+        stdout: stdout1,
+      });
+      stdin1.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call" })}\n`);
+      await vi.waitFor(() => {
+        expect(lines1.length).toBe(1);
+      }, { timeout: 2000 });
+      const errResp = JSON.parse(lines1[0]!) as {
+        jsonrpc: string;
+        id: number;
+        error?: { code: number; message: string };
+      };
+      expect(errResp.jsonrpc).toBe("2.0");
+      expect(errResp.id).toBe(1);
+      expect(errResp.error?.message).toContain("Unauthorized");
+
+      const stdin2 = new PassThrough();
+      const stdout2 = new PassThrough();
+      const lines2: string[] = [];
+      let buf2 = "";
+      stdout2.on("data", (chunk: Buffer | string) => {
+        buf2 += chunk.toString("utf8");
+        for (;;) {
+          const idx = buf2.indexOf("\n");
+          if (idx < 0) break;
+          lines2.push(buf2.slice(0, idx));
+          buf2 = buf2.slice(idx + 1);
+        }
+      });
+      await runStdioMcpBridge(`http://127.0.0.1:${port}/ok-utf8`, {
+        stdin: stdin2,
+        stdout: stdout2,
+      });
+      stdin2.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call" })}\n`);
+      await vi.waitFor(() => {
+        expect(lines2.length).toBe(1);
+      }, { timeout: 2000 });
+      const okResp = JSON.parse(lines2[0]!) as {
+        result: { message: string };
+      };
+      expect(okResp.result.message).toBe("中文进度汇报完成");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

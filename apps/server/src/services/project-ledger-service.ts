@@ -3,6 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
 import { parseJson, stringifyJson } from "./json-helpers.js";
+import {
+  CANONICAL_LEDGER_DIR_REL,
+  resolveLedgerDirRel,
+} from "./gamestudio-paths.js";
 import { scanProjectKnowledge } from "./project-knowledge-service.js";
 
 export interface DispatchCompactionRecord {
@@ -46,7 +50,6 @@ interface CompactionRow {
   created_at: number;
 }
 
-const LEDGER_DIR_REL = path.join("docs", "_ledger");
 const CONSTRAINTS_FILE = "CONSTRAINTS.md";
 const REPO_MAP_FILE = "REPO_MAP.md";
 const STATE_DIGEST_FILE = "STATE_DIGEST.md";
@@ -68,19 +71,24 @@ function isContained(rootReal: string, target: string): boolean {
   return target === rootReal || target.startsWith(rootReal + path.sep);
 }
 
-function ensureSafeLedgerDir(workspaceRoot: string): { rootReal: string; ledgerReal: string } | null {
+function ensureSafeLedgerDir(workspaceRoot: string): {
+  rootReal: string;
+  ledgerReal: string;
+  ledgerDirRel: string;
+} | null {
   try {
     if (!workspaceRoot || !fs.existsSync(workspaceRoot)) {
       return null;
     }
     const rootReal = fs.realpathSync(workspaceRoot);
-    const targetDir = path.join(rootReal, LEDGER_DIR_REL);
+    const ledgerDirRel = resolveLedgerDirRel(rootReal);
+    const targetDir = path.join(rootReal, ledgerDirRel);
     fs.mkdirSync(targetDir, { recursive: true });
     const ledgerReal = fs.realpathSync(targetDir);
     if (!isContained(rootReal, ledgerReal)) {
       return null;
     }
-    return { rootReal, ledgerReal };
+    return { rootReal, ledgerReal, ledgerDirRel };
   } catch {
     return null;
   }
@@ -401,9 +409,10 @@ export function getProjectLedgersPayload(
   projectName = "Project",
   engineType = "web",
 ): ProjectLedgersPayload {
-  const constraintsPath = "docs/_ledger/CONSTRAINTS.md";
-  const repoMapPath = "docs/_ledger/REPO_MAP.md";
-  const stateDigestPath = "docs/_ledger/STATE_DIGEST.md";
+  const defaultBase = CANONICAL_LEDGER_DIR_REL;
+  const constraintsPath = `${defaultBase}/${CONSTRAINTS_FILE}`;
+  const repoMapPath = `${defaultBase}/${REPO_MAP_FILE}`;
+  const stateDigestPath = `${defaultBase}/${STATE_DIGEST_FILE}`;
 
   if (!workspaceRoot) {
     return {
@@ -443,9 +452,9 @@ export function getProjectLedgersPayload(
 
   return {
     workspaceRoot: dirs.rootReal,
-    constraintsPath,
-    repoMapPath,
-    stateDigestPath,
+    constraintsPath: `${dirs.ledgerDirRel}/${CONSTRAINTS_FILE}`,
+    repoMapPath: `${dirs.ledgerDirRel}/${REPO_MAP_FILE}`,
+    stateDigestPath: `${dirs.ledgerDirRel}/${STATE_DIGEST_FILE}`,
     constraintsMd: safeReadLedgerFile(cFile),
     repoMapMd: safeReadLedgerFile(rFile),
     stateDigestMd,
@@ -589,7 +598,9 @@ export function compactDispatchHistory(
     rawChars += m.content_md.length;
     const payload = parseJson<Record<string, unknown>>(m.payload_json, {});
 
-    const matches = m.content_md.match(/(?:docs|Client|apps|src)\/[A-Za-z0-9_.\-/]+/g);
+    const matches = m.content_md.match(
+      /(?:\.gamestudio\/docs|\.gamestudio\/ledger|docs|Client|apps|src)\/[A-Za-z0-9_.\-/]+/g,
+    );
     if (matches) {
       for (const p of matches.slice(0, 6)) {
         sourceRefs.add(p);

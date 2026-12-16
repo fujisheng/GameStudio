@@ -14,6 +14,11 @@ import {
 import type { ServerConfig } from "../config.js";
 import type { PromptImageInput } from "../scheduling/runtime-driver.js";
 import { assertFound, ServiceError } from "./json-helpers.js";
+import {
+  ensureProjectGitExcludeEntries,
+  resolveProjectGamestudioSubdir,
+  resolveWorkspaceRootForProjectDb,
+} from "./gamestudio-paths.js";
 
 interface DispatchAttachmentRow {
   id: string;
@@ -134,27 +139,78 @@ export function formatDispatchAttachmentSummary(
 /** 管理项目调度会话的图片附件落盘、校验、鉴权读取与多模态转发加载 */
 export class DispatchAttachmentService {
   private readonly artifactsDir: string;
+  private readonly resolveProjectWorkspaceRoot: (
+    projectId: string,
+  ) => string | null;
 
   constructor(
     private readonly db: Database.Database,
     config: ServerConfig,
+    options?: {
+      resolveProjectWorkspaceRoot?: (projectId: string) => string | null;
+    },
   ) {
     this.artifactsDir = path.resolve(config.dataDir, "artifacts");
     fs.mkdirSync(this.artifactsDir, { recursive: true });
+    this.resolveProjectWorkspaceRoot =
+      options?.resolveProjectWorkspaceRoot ??
+      ((projectId) => resolveWorkspaceRootForProjectDb(this.db, projectId));
   }
 
-  private resolveSafePath(storageRelPath: string): string {
-    const absPath = path.resolve(this.artifactsDir, storageRelPath);
+  private resolveSafePathInBase(baseDir: string, storageRelPath: string): string {
+    const resolvedBase = path.resolve(baseDir);
+    const absPath = path.resolve(resolvedBase, storageRelPath);
     if (
-      absPath !== this.artifactsDir &&
-      !absPath.startsWith(this.artifactsDir + path.sep)
+      absPath !== resolvedBase &&
+      !absPath.startsWith(resolvedBase + path.sep)
     ) {
       throw new ServiceError("Invalid attachment path", 400, "INVALID_PATH");
     }
     return absPath;
   }
 
+  private resolveSafePath(storageRelPath: string): string {
+    return this.resolveSafePathInBase(this.artifactsDir, storageRelPath);
+  }
+
+  private resolveProjectArtifactsBaseDir(projectId: string): string {
+    const ws = this.resolveProjectWorkspaceRoot(projectId);
+    const localDir = resolveProjectGamestudioSubdir(ws, "artifacts");
+    if (localDir) {
+      ensureProjectGitExcludeEntries(ws);
+      return localDir;
+    }
+    return this.artifactsDir;
+  }
+
+  private resolveExistingProjectAttachmentPath(
+    projectId: string,
+    storageRelPath: string,
+  ): string | null {
+    const candidateBases: string[] = [];
+    const ws = this.resolveProjectWorkspaceRoot(projectId);
+    if (ws) {
+      const localDir = path.resolve(ws, ".gamestudio", "artifacts");
+      if (fs.existsSync(localDir)) {
+        candidateBases.push(localDir);
+      }
+    }
+    candidateBases.push(this.artifactsDir);
+    const seen = new Set<string>();
+    for (const base of candidateBases) {
+      const resolvedBase = path.resolve(base);
+      if (seen.has(resolvedBase)) continue;
+      seen.add(resolvedBase);
+      const absPath = this.resolveSafePathInBase(resolvedBase, storageRelPath);
+      if (fs.existsSync(absPath)) {
+        return absPath;
+      }
+    }
+    return null;
+  }
+
   private async persistUploadedImageStream(params: {
+    baseDir: string;
     scopeSubDir: string;
     fileName: string;
     mimeType: string;
@@ -182,7 +238,7 @@ export class DispatchAttachmentService {
     }
 
     const tempDir = path.resolve(
-      this.artifactsDir,
+      params.baseDir,
       "dispatch",
       params.scopeSubDir,
       attId,
@@ -279,7 +335,7 @@ export class DispatchAttachmentService {
       attId,
       safeFileName,
     );
-    const finalAbsPath = this.resolveSafePath(finalRelPath);
+    const finalAbsPath = this.resolveSafePathInBase(params.baseDir, finalRelPath);
     fs.renameSync(tempFilePath, finalAbsPath);
     return { attId, safeFileName, sniffedMime, finalRelPath, totalBytes };
   }
@@ -293,6 +349,7 @@ export class DispatchAttachmentService {
   }): Promise<DispatchAttachment> {
     const { attId, safeFileName, sniffedMime, finalRelPath, totalBytes } =
       await this.persistUploadedImageStream({
+        baseDir: this.resolveProjectArtifactsBaseDir(params.projectId),
         scopeSubDir: params.projectId,
         fileName: params.fileName,
         mimeType: params.mimeType,
@@ -333,6 +390,7 @@ export class DispatchAttachmentService {
   }): Promise<DispatchAttachment> {
     const { attId, safeFileName, sniffedMime, finalRelPath, totalBytes } =
       await this.persistUploadedImageStream({
+        baseDir: this.artifactsDir,
         scopeSubDir: "global",
         fileName: params.fileName,
         mimeType: params.mimeType,
@@ -384,8 +442,11 @@ export class DispatchAttachmentService {
       `Dispatch attachment '${attachmentId}' not found`,
       "ATTACHMENT_NOT_FOUND",
     );
-    const absPath = this.resolveSafePath(found.storage_rel_path);
-    if (!fs.existsSync(absPath)) {
+    const absPath = this.resolveExistingProjectAttachmentPath(
+      projectId,
+      found.storage_rel_path,
+    );
+    if (!absPath) {
       throw new ServiceError(
         `Attachment file '${attachmentId}' missing on disk`,
         404,
@@ -436,8 +497,11 @@ export class DispatchAttachmentService {
           "ATTACHMENT_ALREADY_USED",
         );
       }
-      const absPath = this.resolveSafePath(row.storage_rel_path);
-      if (!fs.existsSync(absPath)) {
+      const absPath = this.resolveExistingProjectAttachmentPath(
+        projectId,
+        row.storage_rel_path,
+      );
+      if (!absPath) {
         throw new ServiceError(
           `图片附件 '${id}' 文件已丢失，请重新上传`,
           404,
@@ -513,8 +577,11 @@ export class DispatchAttachmentService {
     const out: PromptImageInput[] = [];
     for (const row of rowsById.values()) {
       try {
-        const absPath = this.resolveSafePath(row.storage_rel_path);
-        if (!fs.existsSync(absPath)) continue;
+        const absPath = this.resolveExistingProjectAttachmentPath(
+          projectId,
+          row.storage_rel_path,
+        );
+        if (!absPath) continue;
         const dataBase64 = fs.readFileSync(absPath).toString("base64");
         out.push({
           attachmentId: row.id,

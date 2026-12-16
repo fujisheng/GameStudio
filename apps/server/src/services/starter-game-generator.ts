@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { ServiceError } from "./json-helpers.js";
+import { GAMESTUDIO_GIT_EXCLUDE_ENTRIES } from "./gamestudio-paths.js";
+import { applyProjectStandardization } from "./project-standardization-service.js";
 
 export const StarterGameGenreSchema = z.enum([
   "tower_defense",
@@ -641,10 +643,15 @@ export function scaffoldStarterWebGame(params: {
 
   const gitignorePath = path.join(dirPath, ".gitignore");
   if (!fs.existsSync(gitignorePath)) {
-    fs.writeFileSync(gitignorePath, ".gamestudio/worktrees/\n", "utf8");
+    fs.writeFileSync(
+      gitignorePath,
+      [...GAMESTUDIO_GIT_EXCLUDE_ENTRIES, ""].join("\n"),
+      "utf8",
+    );
   }
 
-  if (!fs.existsSync(path.join(dirPath, ".git"))) {
+  const hadGitRepo = fs.existsSync(path.join(dirPath, ".git"));
+  if (!hadGitRepo) {
     try {
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dirPath });
     } catch {
@@ -655,6 +662,17 @@ export function scaffoldStarterWebGame(params: {
       cwd: dirPath,
     });
     execFileSync("git", ["config", "user.name", "GameStudio"], { cwd: dirPath });
+  }
+
+  applyProjectStandardization(dirPath, {
+    mode: "non_destructive",
+    projectName: params.name,
+    engineType: "web",
+    ensureAgentsMd: false,
+    configureGitExclude: true,
+  });
+
+  if (!hadGitRepo) {
     execFileSync("git", ["add", "."], { cwd: dirPath });
     execFileSync("git", ["commit", "-q", "-m", "chore: init starter game"], {
       cwd: dirPath,

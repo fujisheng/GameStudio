@@ -24,6 +24,19 @@ import {
   type StandardizationRollbackResult,
 } from "@gamestudio/protocol";
 import { ServiceError } from "./json-helpers.js";
+import {
+  BACKUPS_DIR_REL,
+  CANONICAL_LEDGER_DIR_REL,
+  GAMESTUDIO_GIT_EXCLUDE_ENTRIES,
+  GATE_REL_PATH,
+  MANIFEST_REL_PATH,
+  TASK_REPORTS_DIR_REL,
+  ensureProjectGitExcludeEntries,
+  isLedgerRelPath,
+  resolveAgentsGuideLocation,
+  resolveGitExcludePath,
+  resolveLedgerDirRel,
+} from "./gamestudio-paths.js";
 import { detectEngineType, scanLocalProject } from "./local-skill-scanner.js";
 import {
   classifyKnowledgeCategory,
@@ -34,16 +47,7 @@ import {
   refreshProjectRepoMap,
 } from "./project-ledger-service.js";
 
-const MANIFEST_REL_PATH = path.posix.join(".gamestudio", "project.json");
-const GATE_REL_PATH = path.posix.join(".gamestudio", "gate.json");
-const BACKUPS_DIR_REL = path.posix.join(".gamestudio", "standardization-backups");
-const STANDARD_DOC_SUBDIRS = [
-  "docs/_ledger",
-  "docs/design",
-  "docs/tech",
-  "docs/art",
-  "docs/qa",
-] as const;
+const DOMAIN_SUBDIRS = ["design", "tech", "art", "qa"] as const;
 
 const PROTECTED_TOP_DIRS: Readonly<
   Record<string, { kind: ProtectedZoneKind; label: string }>
@@ -306,7 +310,11 @@ function inferDocTypeForCategory(
   if (category === "design") return "gdd";
   if (category === "tech") return "architecture";
   if (category === "art") return "design_system";
-  if (category === "qa" || /^agents\.md$/i.test(relPath) || /^readme\.md$/i.test(relPath)) {
+  if (
+    category === "qa" ||
+    /^(?:\.gamestudio\/)?agents\.md$/i.test(relPath) ||
+    /^readme\.md$/i.test(relPath)
+  ) {
     return "baseline";
   }
   return "reference";
@@ -323,10 +331,16 @@ function isProtectedPath(relPath: string): boolean {
 
 function isStandardDocsLocation(relPath: string): boolean {
   const norm = normalizeRelPath(relPath);
-  if (ROOT_ANCHOR_FILES.has(norm) || ROOT_ANCHOR_FILES.has(norm.toUpperCase())) {
+  if (
+    ROOT_ANCHOR_FILES.has(norm) ||
+    ROOT_ANCHOR_FILES.has(norm.toUpperCase()) ||
+    /^\.gamestudio\/agents\.md$/i.test(norm)
+  ) {
     return true;
   }
-  return /^docs\/(_ledger|design|tech|art|qa|archive|superpowers)\//i.test(norm);
+  return /^(?:\.gamestudio\/)?docs\/(_ledger|design|tech|art|qa|archive|superpowers)\//i.test(
+    norm,
+  ) || /^\.gamestudio\/ledger\//i.test(norm);
 }
 
 function countFilesBounded(dirAbs: string, limit = 500, depth = 0): number {
@@ -422,66 +436,6 @@ function readBackupSummaries(rootReal: string): StandardizationBackupSummary[] {
   return list.sort((a, b) => b.createdAt - a.createdAt).slice(0, 20);
 }
 
-function resolveGitExcludePath(rootReal: string): string | null {
-  const dotGit = path.join(rootReal, ".git");
-  if (!fs.existsSync(dotGit)) {
-    return null;
-  }
-  try {
-    const stat = fs.lstatSync(dotGit);
-    if (stat.isDirectory()) {
-      return path.join(dotGit, "info", "exclude");
-    }
-    if (stat.isFile()) {
-      const content = fs.readFileSync(dotGit, "utf8");
-      const match = content.match(/^gitdir:\s*(.+)$/m);
-      if (match?.[1]) {
-        const gitDir = path.resolve(rootReal, match[1].trim());
-        const commonDirFile = path.join(gitDir, "commondir");
-        if (fs.existsSync(commonDirFile)) {
-          const commonRel = fs.readFileSync(commonDirFile, "utf8").trim();
-          const commonAbs = path.resolve(gitDir, commonRel);
-          return path.join(commonAbs, "info", "exclude");
-        }
-        return path.join(gitDir, "info", "exclude");
-      }
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function ensureGitInfoExclude(rootReal: string): boolean {
-  const excludePath = resolveGitExcludePath(rootReal);
-  if (!excludePath) return false;
-  try {
-    fs.mkdirSync(path.dirname(excludePath), { recursive: true });
-    const existing = fs.existsSync(excludePath)
-      ? fs.readFileSync(excludePath, "utf8")
-      : "";
-    const lines = existing.split(/\r?\n/).map((l) => l.trim());
-    const desired = [
-      ".gamestudio/worktrees/",
-      ".gamestudio/skills/",
-      ".gamestudio/standardization-backups/",
-    ];
-    const missing = desired.filter((item) => !lines.includes(item));
-    if (missing.length === 0) {
-      return false;
-    }
-    const prefix = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
-    fs.appendFileSync(
-      excludePath,
-      `${prefix}${missing.join("\n")}\n`,
-      "utf8",
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function hasGitExcludeConfigured(rootReal: string): boolean {
   const excludePath = resolveGitExcludePath(rootReal);
   if (!excludePath || !fs.existsSync(excludePath)) return false;
@@ -490,7 +444,9 @@ function hasGitExcludeConfigured(rootReal: string): boolean {
       .readFileSync(excludePath, "utf8")
       .split(/\r?\n/)
       .map((l) => l.trim());
-    return lines.includes(".gamestudio/worktrees/");
+    return GAMESTUDIO_GIT_EXCLUDE_ENTRIES.every((entry) =>
+      lines.includes(entry),
+    );
   } catch {
     return false;
   }
@@ -537,7 +493,9 @@ function classifySingleDoc(
       fm.status === "superseded" ||
       fm.status === "archived"
     ) {
-      const targetPath = /^docs\/(superpowers|archive)\//i.test(relPath)
+      const targetPath = /^(?:\.gamestudio\/)?docs\/(superpowers|archive)\//i.test(
+        relPath,
+      )
         ? undefined
         : `docs/archive/${baseName}`;
       return {
@@ -589,7 +547,8 @@ function classifySingleDoc(
     if (
       fm.wiki === true ||
       fm.admission === "admitted" ||
-      /^docs\/_ledger\//i.test(relPath) ||
+      isLedgerRelPath(relPath) ||
+      /^\.gamestudio\/agents\.md$/i.test(relPath) ||
       ROOT_ANCHOR_FILES.has(relPath) ||
       ROOT_ANCHOR_FILES.has(relPath.toUpperCase())
     ) {
@@ -601,7 +560,7 @@ function classifySingleDoc(
         suggestedCategory: category,
         suggestedDocType: admission.docType,
         disposition: "admit_core",
-        reason: /^docs\/_ledger\//i.test(relPath)
+        reason: isLedgerRelPath(relPath)
           ? "核心三账本文件，保持标准位置"
           : "核心项目文档，准入 Wiki",
         hasFrontmatter: fm.hasFrontmatter,
@@ -658,7 +617,8 @@ function classifySingleDoc(
     }
 
     // 6. Core knowledge doc
-    const targetSubdir = category === "general" ? "docs" : `docs/${category}`;
+    const targetSubdir =
+      category === "general" ? "docs" : `docs/${category}`;
     const targetPath = inStandardDir
       ? undefined
       : `${targetSubdir}/${baseName}`;
@@ -905,6 +865,32 @@ export function auditProjectStructure(
     walkDocDir(dirAbs, 0);
   }
 
+  // Walk managed knowledge subdirs inside `.gamestudio/` (ledger, docs/Docs, AGENTS.md)
+  // without ever traversing internal runtime dirs (standardization-backups, task-reports, worktrees, etc.)
+  const dotGamestudioAbs = path.join(rootReal, ".gamestudio");
+  if (fs.existsSync(dotGamestudioAbs) && !fs.lstatSync(dotGamestudioAbs).isSymbolicLink()) {
+    try {
+      const gsEntries = fs
+        .readdirSync(dotGamestudioAbs, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name));
+      for (const gsEntry of gsEntries) {
+        const gsChildAbs = path.join(dotGamestudioAbs, gsEntry.name);
+        const lower = gsEntry.name.toLowerCase();
+        if (gsEntry.isDirectory() && (lower === "docs" || lower === "ledger")) {
+          walkDocDir(gsChildAbs, 0);
+        } else if (gsEntry.isFile() && lower === "agents.md") {
+          const doc = classifySingleDoc(rootReal, gsChildAbs);
+          if (doc && !seenFiles.has(caseKey(doc.path))) {
+            seenFiles.add(caseKey(doc.path));
+            classifiedDocs.push(doc);
+          }
+        }
+      }
+    } catch {
+      // ignore unreadable .gamestudio
+    }
+  }
+
   // Also walk manifest.extraDocDirs if any aren't already walked
   if (manifest?.extraDocDirs) {
     for (const extraRel of manifest.extraDocDirs) {
@@ -930,7 +916,7 @@ export function auditProjectStructure(
       if (
         doc.kind === "markdown" &&
         !doc.hasFrontmatter &&
-        !/^docs\/_ledger\//i.test(doc.path) &&
+        !isLedgerRelPath(doc.path) &&
         !/^readme\.md$/i.test(doc.path)
       ) {
         docStats.missingFrontmatterCount += 1;
@@ -946,23 +932,29 @@ export function auditProjectStructure(
   }
 
   // Compliance checks (weighted 100 pts)
-  const hasConstraints = fs.existsSync(
-    path.join(rootReal, "docs/_ledger/CONSTRAINTS.md"),
-  );
-  const hasRepoMap = fs.existsSync(
-    path.join(rootReal, "docs/_ledger/REPO_MAP.md"),
-  );
-  const hasStateDigest = fs.existsSync(
-    path.join(rootReal, "docs/_ledger/STATE_DIGEST.md"),
-  );
-  const ledgersOk = hasConstraints && hasRepoMap && hasStateDigest;
+  const hasAllLedgersIn = (relDir: string) =>
+    ["CONSTRAINTS.md", "REPO_MAP.md", "STATE_DIGEST.md"].every((file) =>
+      fs.existsSync(path.join(rootReal, relDir, file)),
+    );
+  const hasAnyLedgerIn = (relDir: string) =>
+    ["CONSTRAINTS.md", "REPO_MAP.md"].some((file) =>
+      fs.existsSync(path.join(rootReal, relDir, file)),
+    );
+  const ledgersOk =
+    hasAllLedgersIn("docs/_ledger") ||
+    hasAllLedgersIn(".gamestudio/ledger");
+  const partialLedgers =
+    hasAnyLedgerIn("docs/_ledger") || hasAnyLedgerIn(".gamestudio/ledger");
 
-  const presentDomainDirs = ["design", "tech", "art", "qa"].filter((sub) =>
-    fs.existsSync(path.join(rootReal, "docs", sub)),
+  const presentDomainDirs = DOMAIN_SUBDIRS.filter(
+    (sub) =>
+      fs.existsSync(path.join(rootReal, ".gamestudio", "docs", sub)) ||
+      fs.existsSync(path.join(rootReal, "docs", sub)),
   );
   const domainDirsOk = presentDomainDirs.length === 4;
 
-  const hasAgentsMd = fs.existsSync(path.join(rootReal, "AGENTS.md"));
+  const agentsLoc = resolveAgentsGuideLocation(rootReal);
+  const hasAgentsMd = agentsLoc.exists;
   const hasManifest = manifest !== null;
   const hasGateConfig = fs.existsSync(path.join(rootReal, GATE_REL_PATH));
   const gitExcludeOk = !isGitRepo || hasGitExcludeConfigured(rootReal);
@@ -974,7 +966,7 @@ export function auditProjectStructure(
     (d) =>
       d.disposition === "quarantine_process" &&
       !manifestQuarantinedSet.has(caseKey(d.path)) &&
-      !/^docs\/(_reports|reports|notes|screenshots|logs|meetings|tasks|handoff)\//i.test(
+      !/^(?:\.gamestudio\/)?docs\/(_reports|reports|notes|screenshots|logs|meetings|tasks|handoff)\//i.test(
         d.path,
       ),
   ).length;
@@ -989,7 +981,7 @@ export function auditProjectStructure(
     {
       id: "ledgers_complete",
       title: "核心三账本骨架（docs/_ledger）",
-      status: ledgersOk ? "pass" : hasConstraints || hasRepoMap ? "warn" : "missing",
+      status: ledgersOk ? "pass" : partialLedgers ? "warn" : "missing",
       detail: ledgersOk
         ? "CONSTRAINTS / REPO_MAP / STATE_DIGEST 三账本齐全"
         : "缺失项目长周期三账本，一键规范化可自动补齐（不覆盖已有内容）",
@@ -1006,7 +998,7 @@ export function auditProjectStructure(
     },
     {
       id: "standard_docs_dirs",
-      title: "四域标准 Wiki 目录（design / tech / art / qa）",
+      title: "四域标准 Wiki 目录（docs/{design,tech,art,qa}）",
       status: domainDirsOk
         ? "pass"
         : presentDomainDirs.length > 0
@@ -1022,8 +1014,8 @@ export function auditProjectStructure(
       title: "研发与 Agent 协作指南（AGENTS.md）",
       status: hasAgentsMd ? "pass" : "missing",
       detail: hasAgentsMd
-        ? "根目录已存在 AGENTS.md（规范化时严格保留原文件）"
-        : "缺失 AGENTS.md，可按引擎类型生成标准项目指南",
+        ? `已存在协作指南 ${agentsLoc.relPath}（规范化时严格保留原文件）`
+        : "缺失协作指南，可按引擎类型在项目根目录生成 AGENTS.md",
       autoFixable: true,
     },
     {
@@ -1068,7 +1060,7 @@ export function auditProjectStructure(
       detail: !isGitRepo
         ? "非 Git 目录，无需配置 Git Exclude"
         : gitExcludeOk
-          ? "已将 .gamestudio/worktrees/ 等临时目录写入本地 exclude，不污染仓库状态"
+          ? "已将 .gamestudio/ 中间与运行态目录写入本地 exclude，不污染仓库状态"
           : "尚未配置 .git/info/exclude，建议写入以避免工作树污染 git status",
       autoFixable: true,
     },
@@ -1077,7 +1069,7 @@ export function auditProjectStructure(
   // Score calculation (max 100)
   let score = 0;
   if (ledgersOk) score += 20;
-  else if (hasConstraints || hasRepoMap || hasStateDigest) score += 8;
+  else if (partialLedgers) score += 8;
 
   if (hasManifest) score += 20;
   if (domainDirsOk) score += 15;
@@ -1130,6 +1122,7 @@ function buildDefaultAgentsMd(
   projectName: string,
   engineType: ProjectEngineType,
   protectedZones: ProtectedZone[],
+  ledgerDirRel = CANONICAL_LEDGER_DIR_REL,
 ): string {
   const zonesList =
     protectedZones.length > 0
@@ -1149,17 +1142,17 @@ function buildDefaultAgentsMd(
     "",
     `# ${projectName} · 项目研发与 Agent 协作指南（AGENTS）`,
     "",
-    `本项目已接入 GameStudio 标准结构规范（引擎类型：\`${engineType}\`）。`,
+    `本项目已接入 GameStudio 标准结构规范（引擎类型：\`${engineType}\`）：固化核心文档沉淀在 \`docs/\` 与根目录 \`AGENTS.md\`，项目级中间运行态产物与工具配置隔离存放于 \`.gamestudio/\`。`,
     "",
     "## 1. 动工前必读三账本",
-    "- [CONSTRAINTS.md](docs/_ledger/CONSTRAINTS.md) —— 不可压缩硬约束与已锁定决策（严禁违背）",
-    "- [REPO_MAP.md](docs/_ledger/REPO_MAP.md) —— 项目目录活地图与核心文档指针",
-    "- [STATE_DIGEST.md](docs/_ledger/STATE_DIGEST.md) —— 现行系统进展与任务摘要",
+    `- [CONSTRAINTS.md](${ledgerDirRel}/CONSTRAINTS.md) —— 不可压缩硬约束与已锁定决策（严禁违背）`,
+    `- [REPO_MAP.md](${ledgerDirRel}/REPO_MAP.md) —— 项目目录活地图与核心文档指针`,
+    `- [STATE_DIGEST.md](${ledgerDirRel}/STATE_DIGEST.md) —— 现行系统进展与任务摘要`,
     "",
     "## 2. 文档与 Wiki 准入边界",
     "- 核心策划案放 `docs/design/`（`doc_type: gdd`），架构规范放 `docs/tech/`（`doc_type: architecture`），美术/UI 规范放 `docs/art/`（`doc_type: design_system`），长期验收基线放 `docs/qa/`（`doc_type: baseline`）。",
-    "- 单次任务过程报告、修复记录、调试截图与临时笔记统一归入任务报告体系（`.gamestudio/task-reports/`），禁止直接混入核心 Wiki。",
-    "- 历史规划文档放在 `docs/archive/` 或 `docs/superpowers/`，必须标明 `status: superseded` 或 `status: archived`。",
+    "- 单次任务过程报告、修复记录、调试截图与临时笔记统一归入任务报告体系（`.gamestudio/task-reports/`）；工作树、产物附件、预览与运行态缓存放在 `.gamestudio/` 并经 `.git/info/exclude` 自动隔离，禁止混入核心 Wiki 或污染 Git 状态。",
+    "- 历史规划文档放在 `docs/archive/`（或已有 `docs/superpowers/`），必须标明 `status: superseded` 或 `status: archived`。",
     "",
     "## 3. 原项目源码与资产保护区",
     zonesList,
@@ -1288,7 +1281,8 @@ export function applyProjectStandardization(
   if (parsedOpts.mode === "audit_only") {
     const manifest: ProjectStructureManifest = preAudit.manifest ?? {
       schemaVersion: 1,
-      standardVersion: "1.0",
+      standardVersion: "2.1",
+      artifactRoot: ".gamestudio",
       projectName,
       engineType,
       standardizationMode: "audit_only",
@@ -1351,9 +1345,21 @@ export function applyProjectStandardization(
     previousManifestBackupRelPath = backupOriginalFile(manifestAbs);
   }
 
-  // 1. Standard directories
+  const ledgerDirRel = resolveLedgerDirRel(rootReal);
+
+  // 1. Standard directories: solidified ledgers & domain Wiki dirs in `docs/` (preserving legacy `.gamestudio/{ledger,docs}` if already present),
+  // while keeping intermediate/runtime dirs inside `.gamestudio/`
   if (parsedOpts.ensureStandardDirs) {
-    for (const dirRel of [...STANDARD_DOC_SUBDIRS, ".gamestudio/task-reports"]) {
+    const standardDirsToEnsure: string[] = [
+      ledgerDirRel,
+      ...DOMAIN_SUBDIRS.filter(
+        (sub) =>
+          !fs.existsSync(path.join(rootReal, "docs", sub)) &&
+          !fs.existsSync(path.join(rootReal, ".gamestudio", "docs", sub)),
+      ).map((sub) => `docs/${sub}`),
+      TASK_REPORTS_DIR_REL,
+    ];
+    for (const dirRel of standardDirsToEnsure) {
       const dirAbs = path.join(rootReal, dirRel);
       if (!fs.existsSync(dirAbs)) {
         fs.mkdirSync(dirAbs, { recursive: true });
@@ -1365,9 +1371,9 @@ export function applyProjectStandardization(
   // 2. Core three ledgers (idempotent, never overwrites existing CONSTRAINTS.md)
   if (parsedOpts.ensureLedgers) {
     const ledgerFiles = [
-      "docs/_ledger/CONSTRAINTS.md",
-      "docs/_ledger/REPO_MAP.md",
-      "docs/_ledger/STATE_DIGEST.md",
+      `${ledgerDirRel}/CONSTRAINTS.md`,
+      `${ledgerDirRel}/REPO_MAP.md`,
+      `${ledgerDirRel}/STATE_DIGEST.md`,
     ];
     const existedBefore = new Set(
       ledgerFiles.filter((rel) => fs.existsSync(path.join(rootReal, rel))),
@@ -1380,16 +1386,22 @@ export function applyProjectStandardization(
     }
   }
 
-  // 3. AGENTS.md (only when missing)
+  // 3. AGENTS.md at project root (only when neither root AGENTS.md nor legacy `.gamestudio/AGENTS.md` exists)
   if (parsedOpts.ensureAgentsMd) {
-    const agentsAbs = path.join(rootReal, "AGENTS.md");
-    if (!fs.existsSync(agentsAbs)) {
+    const agentsLoc = resolveAgentsGuideLocation(rootReal);
+    if (!agentsLoc.exists) {
+      fs.mkdirSync(path.dirname(agentsLoc.absPath), { recursive: true });
       fs.writeFileSync(
-        agentsAbs,
-        buildDefaultAgentsMd(projectName, engineType, preAudit.protectedZones),
+        agentsLoc.absPath,
+        buildDefaultAgentsMd(
+          projectName,
+          engineType,
+          preAudit.protectedZones,
+          ledgerDirRel,
+        ),
         "utf8",
       );
-      createdFiles.push("AGENTS.md");
+      createdFiles.push(agentsLoc.relPath);
     }
   }
 
@@ -1409,7 +1421,7 @@ export function applyProjectStandardization(
 
   // 5. Git info/exclude hygiene
   if (parsedOpts.configureGitExclude && preAudit.isGitRepo) {
-    ensureGitInfoExclude(rootReal);
+    ensureProjectGitExcludeEntries(rootReal);
   }
 
   // 6. Document classification & safe organization/quarantine
@@ -1571,7 +1583,7 @@ export function applyProjectStandardization(
       parsedOpts.annotateFrontmatter &&
       doc.kind === "markdown" &&
       !doc.hasFrontmatter &&
-      !/^docs\/_ledger\//i.test(doc.path) &&
+      !isLedgerRelPath(doc.path) &&
       !/^readme\.md$/i.test(doc.path)
     ) {
       const original = fs.readFileSync(srcAbs, "utf8");
@@ -1610,7 +1622,8 @@ export function applyProjectStandardization(
 
   const manifest: ProjectStructureManifest = ProjectStructureManifestSchema.parse({
     schemaVersion: 1,
-    standardVersion: "1.0",
+    standardVersion: "2.1",
+    artifactRoot: ".gamestudio",
     projectName,
     engineType,
     standardizationMode: parsedOpts.mode,

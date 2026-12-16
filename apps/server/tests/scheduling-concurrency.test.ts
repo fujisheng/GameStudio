@@ -139,6 +139,9 @@ describe("Scheduling Concurrency Policy, Snapshot Worktrees & Fair Wakeup (TDD)"
     expect(isSafeResearchDocPath("docs/_ledger/CONSTRAINTS.md")).toBe(false);
     expect(isSafeResearchDocPath("docs/_ledger/REPO_MAP.md")).toBe(false);
     expect(isSafeResearchDocPath("docs/_ledger/STATE_DIGEST.md")).toBe(false);
+    expect(isSafeResearchDocPath(".gamestudio/ledger/CONSTRAINTS.md")).toBe(false);
+    expect(isSafeResearchDocPath(".gamestudio/ledger/REPO_MAP.md")).toBe(false);
+    expect(isSafeResearchDocPath(".gamestudio/ledger/STATE_DIGEST.md")).toBe(false);
     expect(isSafeResearchDocPath("../outside.md")).toBe(false);
     expect(isSafeResearchDocPath("/tmp/abs.md")).toBe(false);
     expect(isSafeResearchDocPath(".gamestudio/secret.md")).toBe(false);

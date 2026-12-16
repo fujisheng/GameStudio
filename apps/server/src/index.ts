@@ -6,6 +6,7 @@ import { buildServer, type BuiltServer } from "./app.js";
 import { loadServerConfig, type ServerConfig } from "./config.js";
 import { TranscriptCoalescer } from "./realtime/transcript-buffer.js";
 import { WsHub } from "./realtime/ws-hub.js";
+import { isDirectEntryPoint } from "./scheduling/process-spawn.js";
 import { ProjectService } from "./services/project-service.js";
 
 export {
@@ -91,11 +92,7 @@ async function startMain(): Promise<void> {
   );
 }
 
-const isDirectEntry =
-  typeof process.argv[1] === "string" &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isDirectEntry) {
+if (isDirectEntryPoint(import.meta.url, process.argv[1])) {
   void startMain().catch((err) => {
     console.error("[gamestudio-server] 启动失败:", err);
     process.exit(1);

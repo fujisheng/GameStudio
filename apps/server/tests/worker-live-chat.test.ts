@@ -1067,4 +1067,284 @@ process.stdin.on("data", async (chunk) => {
 
     releaseWorker();
   });
+
+  it("settles lingering running tool_call entries when worker calls worker_report(ready) or stops without emitting tool_call_update(completed), and normalizes historical running rows on read", async () => {
+    const fakeDriver = new FakeAcpDriver();
+    const { server, httpBase, cookie, projectId } = await setupProjectServer(fakeDriver);
+
+    let firstTicketId = "";
+    let secondTicketId = "";
+
+    fakeDriver.onCoordinatorTurn = async ({ mcpHttpUrl, prompt }) => {
+      const triggerId = /\[triggerId=([^\]]+)\]/.exec(prompt)?.[1] ?? "trg-settle";
+      const isSecond = prompt.includes("第二个被停止的任务");
+      const routed = (await callMcpTool(mcpHttpUrl!, "coord_route", {
+        decisions: [
+          {
+            kind: "accept",
+            triggerId,
+            title: isSecond ? "会被手动停止的任务" : "验证结束态汇报不再转圈",
+            mandate: "验证 tool_call 在 worker 结束或终止后正确收敛。",
+            roleLabel: "程序",
+            workspaceMode: "serial_shared",
+          },
+        ],
+      })) as { results: Array<{ ticketId?: string }> };
+      if (isSecond) {
+        secondTicketId = routed.results[0]?.ticketId ?? "";
+      } else {
+        firstTicketId = routed.results[0]?.ticketId ?? "";
+      }
+    };
+
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((res) => {
+      releaseSecond = res;
+    });
+    cleanups.push(async () => releaseSecond());
+    let secondStartedReady!: () => void;
+    const secondStarted = new Promise<void>((res) => {
+      secondStartedReady = res;
+    });
+
+    fakeDriver.onWorkerSession = async ({ sessionId, ticketId, mcpHttpUrl, onUpdate }) => {
+      if (ticketId === firstTicketId) {
+        onUpdate?.({
+          sessionId,
+          type: "tool_call",
+          raw: {
+            update: {
+              sessionUpdate: "tool_call",
+              toolCallId: "tc-report-final",
+              title: "mcp_gs-worker_worker_report",
+              kind: "other",
+              status: "in_progress",
+              rawInput: {
+                state: "ready",
+                summary: "已完成最新 Android IL2CPP ARM64 安装包构建",
+              },
+            },
+          },
+        });
+        await callMcpTool(mcpHttpUrl!, "worker_report", {
+          state: "ready",
+          summary: "已完成最新 Android IL2CPP ARM64 安装包构建",
+        });
+        // Simulate SIGTERM killing the subprocess right before it could emit tool_call_update(completed)
+        throw new Error("ACP subprocess exited (code 143) while awaiting response.");
+      }
+
+      onUpdate?.({
+        sessionId,
+        type: "tool_call",
+        raw: {
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "tc-stop-1",
+            title: "run_command",
+            kind: "execute",
+            status: "in_progress",
+            rawInput: { command: "sleep 60" },
+          },
+        },
+      });
+      secondStartedReady();
+      await secondGate;
+    };
+
+    const wsUrl = `${httpBase.replace(/^http/, "ws")}/ws/client`;
+    const ws = new WebSocket(wsUrl, { headers: { Cookie: cookie } });
+    const wsEvents: Array<{ type?: string; ticketId?: string; entry?: { toolCallId?: string; toolStatus?: string } }> = [];
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    ws.on("message", (buf) => {
+      try {
+        wsEvents.push(JSON.parse(buf.toString("utf8")));
+      } catch {}
+    });
+    cleanups.push(async () => ws.close());
+
+    await fetch(`${httpBase}/api/projects/${projectId}/dispatch/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ text: "测试结束态汇报不转圈" }),
+    });
+
+    await vi.waitFor(
+      async () => {
+        const logsRes = await fetch(
+          `${httpBase}/api/projects/${projectId}/dispatch/workers/${firstTicketId}/logs`,
+          { headers: { Cookie: cookie } },
+        );
+        const logsJson = (await logsRes.json()) as {
+          job: { status: string };
+          entries: Array<{
+            id: string;
+            toolCallId?: string | null;
+            toolStatus?: string | null;
+            streaming?: boolean;
+          }>;
+        };
+        expect(logsJson.job.status).toBe("done");
+        const reportTool = logsJson.entries.find((e) => e.toolCallId === "tc-report-final");
+        expect(reportTool).toBeDefined();
+        expect(reportTool?.toolStatus).toBe("completed");
+        expect(reportTool?.streaming).toBe(false);
+      },
+      { timeout: 5000 },
+    );
+
+    expect(
+      wsEvents.some(
+        (ev) =>
+          ev.type === "worker.stream" &&
+          ev.ticketId === firstTicketId &&
+          ev.entry?.toolCallId === "tc-report-final" &&
+          ev.entry?.toolStatus === "completed",
+      ),
+    ).toBe(true);
+
+    // Historical DB row stuck at tool_status='running' on a finished job must also normalize on read
+    const now = Date.now();
+    server.db
+      .prepare(
+        `INSERT INTO worker_stream_entries (
+           id, project_id, ticket_id, assignment_id, seq, role, kind, subject, body,
+           tool_call_id, tool_title, tool_kind, tool_status, created_at, updated_at
+         ) VALUES (?, ?, ?, NULL, 999, 'assistant', 'tool_call', 'tool_call', '[tool_call:running] mcp_gs-worker_worker_report', 'tc-legacy-stuck', 'mcp_gs-worker_worker_report', 'other', 'running', ?, ?)`,
+      )
+      .run("wse-legacy-stuck", projectId, firstTicketId, now - 500, now - 500);
+
+    const legacyRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/dispatch/workers/${firstTicketId}/logs`,
+      { headers: { Cookie: cookie } },
+    );
+    const legacyJson = (await legacyRes.json()) as {
+      entries: Array<{ toolCallId?: string | null; toolStatus?: string | null; streaming?: boolean }>;
+    };
+    const legacyEntry = legacyJson.entries.find((e) => e.toolCallId === "tc-legacy-stuck");
+    expect(legacyEntry?.toolStatus).toBe("completed");
+    expect(legacyEntry?.streaming).toBe(false);
+
+    // Stop ticket mid-tool -> must settle running tool call immediately
+    await fetch(`${httpBase}/api/projects/${projectId}/dispatch/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ text: "第二个被停止的任务" }),
+    });
+    await secondStarted;
+    await server.schedulingOrchestrator.stopTicket(projectId, secondTicketId);
+
+    const stoppedRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/dispatch/workers/${secondTicketId}/logs`,
+      { headers: { Cookie: cookie } },
+    );
+    const stoppedJson = (await stoppedRes.json()) as {
+      job: { status: string };
+      entries: Array<{ toolCallId?: string | null; toolStatus?: string | null; streaming?: boolean }>;
+    };
+    expect(stoppedJson.job.status).toBe("stopped");
+    const stoppedTool = stoppedJson.entries.find((e) => e.toolCallId === "tc-stop-1");
+    expect(stoppedTool?.toolStatus).toBe("failed");
+    expect(stoppedTool?.streaming).toBe(false);
+    releaseSecond();
+  });
+
+  it("does not let stale delayed stop_session from worker_report(failed) kill a fast-retried attempt reusing the same sessionId", async () => {
+    const fakeDriver = new FakeAcpDriver();
+    const { httpBase, cookie, projectId } = await setupProjectServer(fakeDriver);
+
+    let targetTicketId = "";
+    fakeDriver.onCoordinatorTurn = async ({ mcpHttpUrl, prompt }) => {
+      const triggerId = /\[triggerId=([^\]]+)\]/.exec(prompt)?.[1] ?? "trg-fast-retry";
+      const routed = (await callMcpTool(mcpHttpUrl!, "coord_route", {
+        decisions: [
+          {
+            kind: "accept",
+            triggerId,
+            title: "Fast retry after failed report",
+            mandate: "Verify delayed stop_session from attempt 1 never kills attempt 2.",
+            roleLabel: "程序",
+            workspaceMode: "serial_shared",
+          },
+        ],
+      })) as { results: Array<{ ticketId?: string }> };
+      targetTicketId = routed.results[0]?.ticketId ?? "";
+    };
+
+    let attempt = 0;
+    let firstSessionId = "";
+    let attempt2SessionId = "";
+    let attempt2ResumeId: string | null | undefined = null;
+
+    fakeDriver.onWorkerSession = async ({ mcpHttpUrl, sessionId, resumeSessionId }) => {
+      attempt += 1;
+      if (attempt === 1) {
+        firstSessionId = sessionId;
+        await callMcpTool(mcpHttpUrl!, "worker_report", {
+          state: "failed",
+          summary: "Attempt 1 failed transiently",
+        });
+        return;
+      }
+      attempt2SessionId = sessionId;
+      attempt2ResumeId = resumeSessionId;
+      // Wait past the 150ms stop_session grace delay before completing attempt 2
+      await new Promise((r) => setTimeout(r, 220));
+      await callMcpTool(mcpHttpUrl!, "worker_report", {
+        state: "ready",
+        summary: "Attempt 2 survived and finished cleanly",
+      });
+    };
+
+    await fetch(`${httpBase}/api/projects/${projectId}/dispatch/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ text: "Run fast retry verification" }),
+    });
+
+    await vi.waitFor(
+      async () => {
+        const res = await fetch(
+          `${httpBase}/api/projects/${projectId}/scheduling/tickets`,
+          { headers: { Cookie: cookie } },
+        );
+        const json = (await res.json()) as {
+          tickets: Array<{ id: string; status: string }>;
+        };
+        expect(json.tickets.find((t) => t.id === targetTicketId)?.status).toBe("failed");
+      },
+      { timeout: 4000 },
+    );
+
+    const retryRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/scheduling/tickets/${targetTicketId}/retry`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: "{}",
+      },
+    );
+    expect(retryRes.status).toBe(200);
+
+    await vi.waitFor(
+      async () => {
+        const res = await fetch(
+          `${httpBase}/api/projects/${projectId}/scheduling/tickets`,
+          { headers: { Cookie: cookie } },
+        );
+        const json = (await res.json()) as {
+          tickets: Array<{ id: string; status: string }>;
+        };
+        expect(json.tickets.find((t) => t.id === targetTicketId)?.status).toBe("merged");
+      },
+      { timeout: 4000 },
+    );
+
+    expect(attempt).toBe(2);
+    expect(attempt2ResumeId).toBe(firstSessionId);
+    expect(attempt2SessionId).toBe(firstSessionId);
+  });
 });

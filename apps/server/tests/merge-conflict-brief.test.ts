@@ -58,6 +58,9 @@ describe("MergeConflictBrief protocol helpers & server feature-first extractor (
     expect(classifyConflictFeatureArea("docs/_ledger/CONSTRAINTS.md")).toBe(
       "架构约束账本与规划文档",
     );
+    expect(classifyConflictFeatureArea(".gamestudio/ledger/CONSTRAINTS.md")).toBe(
+      "架构约束账本与规划文档",
+    );
     expect(classifyConflictFeatureArea("Client/Config/Excel/战斗配置表.xlsx")).toBe(
       "游戏数值配表与资产",
     );

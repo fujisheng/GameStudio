@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
 import type { ProjectEngineType } from "@gamestudio/protocol";
+import { isGamestudioRuntimeRelPath } from "../services/gamestudio-paths.js";
 import { runDeterministicPostGate, type GateReport } from "../services/durable-execution-service.js";
 import {
   isParallelResearchTicket,
@@ -16,6 +17,7 @@ import type { MergeQueueItem, MergeQueueStatus, MergeStrategy, MergeTier, Schedu
 import { WorktreeManager, runGitExec } from "./worktree-manager.js";
 
 const PROTECTED_CONSTRAINT_PATHS = [
+  ".gamestudio/ledger/constraints.md",
   "docs/_ledger/constraints.md",
   ".gamestudio/constraints.md",
 ];
@@ -1246,7 +1248,7 @@ export class MergeQueueService {
         path.isAbsolute(cleanRel) ||
         cleanRel === ".git" ||
         cleanRel.startsWith(".git/") ||
-        cleanRel.startsWith(".gamestudio/worktrees/")
+        isGamestudioRuntimeRelPath(cleanRel)
       ) {
         return { applied: false, driftMessage: `Unsafe path in merge delta: ${cleanRel}` };
       }

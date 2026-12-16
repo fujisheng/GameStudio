@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { normalizeCanonicalModelId } from "@gamestudio/protocol";
 import { AcpClient, type AcpNewSessionResult } from "./acp-client.js";
+import { getEnvValueCaseInsensitive } from "./process-spawn.js";
 import {
   COORDINATOR_SANDBOX_POLICY,
   type DiscoveredProviderInfo,
@@ -131,6 +132,7 @@ export function writeOpenCodeCoordinatorConfig(
         cwd: coordDir,
         stdio: ["ignore", "ignore", "ignore"],
         timeout: 4000,
+        windowsHide: true,
       });
     } catch {
       // Ignore git init error in constrained environments
@@ -293,19 +295,123 @@ export function pickPreferredSubscriptionModel(
   return values.find((v) => !/free/i.test(v)) ?? null;
 }
 
-function defaultBuiltinProviders(): AcpProviderDescriptor[] {
-  const home = os.homedir();
+export interface BuiltinCandidatePathOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+}
+
+/**
+ * Returns platform-specific candidate binary paths for built-in ACP providers so
+ * packaged desktop launchers and servers find CLIs even with minimal PATH.
+ */
+export function getBuiltinProviderCandidatePaths(
+  command: string,
+  options: BuiltinCandidatePathOptions = {},
+): string[] {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const home =
+    options.homeDir?.trim() ||
+    (platform === "win32"
+      ? getEnvValueCaseInsensitive(env, "USERPROFILE")?.trim() ||
+        getEnvValueCaseInsensitive(env, "HOME")?.trim()
+      : getEnvValueCaseInsensitive(env, "HOME")?.trim()) ||
+    os.homedir();
+
+  if (platform !== "win32") {
+    return [
+      path.join(home, ".local/bin", command),
+      `/opt/homebrew/bin/${command}`,
+      `/usr/local/bin/${command}`,
+    ];
+  }
+
+  const appData = getEnvValueCaseInsensitive(env, "APPDATA")?.trim();
+  const localAppData = getEnvValueCaseInsensitive(env, "LOCALAPPDATA")?.trim();
+  const programFiles = getEnvValueCaseInsensitive(env, "ProgramFiles")?.trim();
+  const programFilesX86 = getEnvValueCaseInsensitive(env, "ProgramFiles(x86)")?.trim();
+  const scoop = getEnvValueCaseInsensitive(env, "SCOOP")?.trim();
+  const bunInstall = getEnvValueCaseInsensitive(env, "BUN_INSTALL")?.trim();
+  const pnpmHome = getEnvValueCaseInsensitive(env, "PNPM_HOME")?.trim();
+  const voltaHome = getEnvValueCaseInsensitive(env, "VOLTA_HOME")?.trim();
+  const choco = getEnvValueCaseInsensitive(env, "ChocolateyInstall")?.trim();
+
+  const raw: Array<string | null> = [];
+  if (command === "opencode") {
+    raw.push(
+      path.join(home, ".opencode", "bin", "opencode"),
+      path.join(home, ".local", "bin", "opencode"),
+      appData ? path.join(appData, "npm", "opencode") : null,
+      pnpmHome ? path.join(pnpmHome, "opencode") : null,
+      localAppData ? path.join(localAppData, "pnpm", "opencode") : null,
+      bunInstall ? path.join(bunInstall, "bin", "opencode") : null,
+      path.join(home, ".bun", "bin", "opencode"),
+      scoop ? path.join(scoop, "shims", "opencode") : null,
+      path.join(home, "scoop", "shims", "opencode"),
+      localAppData ? path.join(localAppData, "Programs", "opencode", "opencode") : null,
+      localAppData ? path.join(localAppData, "Programs", "opencode", "bin", "opencode") : null,
+      localAppData ? path.join(localAppData, "opencode", "opencode") : null,
+      programFiles ? path.join(programFiles, "opencode", "opencode") : null,
+      voltaHome ? path.join(voltaHome, "bin", "opencode") : null,
+      choco ? path.join(choco, "bin", "opencode") : null,
+      "C:\\ProgramData\\chocolatey\\bin\\opencode",
+      path.join(home, ".cargo", "bin", "opencode"),
+      path.join(home, "go", "bin", "opencode"),
+    );
+  } else if (command === "agy") {
+    raw.push(
+      path.join(home, ".antigravity", "bin", "agy"),
+      path.join(home, ".gemini", "antigravity-cli", "bin", "agy"),
+      path.join(home, ".local", "bin", "agy"),
+      localAppData ? path.join(localAppData, "Programs", "Antigravity", "bin", "agy") : null,
+      localAppData ? path.join(localAppData, "Programs", "Antigravity", "agy") : null,
+      localAppData ? path.join(localAppData, "Programs", "antigravity", "bin", "agy") : null,
+      localAppData ? path.join(localAppData, "Antigravity", "bin", "agy") : null,
+      programFiles ? path.join(programFiles, "Antigravity", "bin", "agy") : null,
+      programFilesX86 ? path.join(programFilesX86, "Antigravity", "bin", "agy") : null,
+      appData ? path.join(appData, "npm", "agy") : null,
+      pnpmHome ? path.join(pnpmHome, "agy") : null,
+      localAppData ? path.join(localAppData, "pnpm", "agy") : null,
+      bunInstall ? path.join(bunInstall, "bin", "agy") : null,
+      path.join(home, ".bun", "bin", "agy"),
+      scoop ? path.join(scoop, "shims", "agy") : null,
+      path.join(home, "scoop", "shims", "agy"),
+      voltaHome ? path.join(voltaHome, "bin", "agy") : null,
+      choco ? path.join(choco, "bin", "agy") : null,
+      "C:\\ProgramData\\chocolatey\\bin\\agy",
+    );
+  } else {
+    raw.push(
+      path.join(home, ".local", "bin", command),
+      appData ? path.join(appData, "npm", command) : null,
+      localAppData ? path.join(localAppData, "pnpm", command) : null,
+      path.join(home, "scoop", "shims", command),
+    );
+  }
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (!item) continue;
+    const key = item.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+function defaultBuiltinProviders(
+  options: BuiltinCandidatePathOptions = {},
+): AcpProviderDescriptor[] {
   return [
     {
       id: "opencode2",
       displayName: "OpenCode ACP",
       command: "opencode",
       args: ["acp"],
-      candidatePaths: [
-        path.join(home, ".local/bin/opencode"),
-        "/opt/homebrew/bin/opencode",
-        "/usr/local/bin/opencode",
-      ],
+      candidatePaths: getBuiltinProviderCandidatePaths("opencode", options),
       coordinatorModeId: "gs-coordinator",
       preferredMcpTransport: "auto",
       failoverProfile: OPENCODE_FAILOVER_PROFILE,
@@ -316,52 +422,237 @@ function defaultBuiltinProviders(): AcpProviderDescriptor[] {
       displayName: "Antigravity ACP",
       command: "agy",
       args: ["acp"],
-      candidatePaths: [
-        path.join(home, ".local/bin/agy"),
-        "/opt/homebrew/bin/agy",
-        "/usr/local/bin/agy",
-      ],
+      candidatePaths: getBuiltinProviderCandidatePaths("agy", options),
       preferredMcpTransport: "stdio",
       failoverProfile: ANTIGRAVITY_FAILOVER_PROFILE,
     },
   ];
 }
 
-function isExecutable(filePath: string): boolean {
+const WINDOWS_NATIVE_EXTS = [".exe", ".com"] as const;
+const WINDOWS_BATCH_EXTS = [".cmd", ".bat"] as const;
+const WINDOWS_RUNNABLE_EXTS = new Set<string>([
+  ...WINDOWS_NATIVE_EXTS,
+  ...WINDOWS_BATCH_EXTS,
+]);
+
+function isWindowsRunnableExtension(ext: string): boolean {
+  return WINDOWS_RUNNABLE_EXTS.has(ext.toLowerCase());
+}
+
+function isPeBinary(filePath: string): boolean {
+  let fd: number | null = null;
   try {
-    fs.accessSync(filePath, fs.constants.X_OK);
-    return fs.statSync(filePath).isFile();
+    fd = fs.openSync(filePath, "r");
+    const buf = Buffer.alloc(2);
+    const bytesRead = fs.readSync(fd, buf, 0, 2, 0);
+    return bytesRead >= 2 && buf[0] === 0x4d && buf[1] === 0x5a;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
+function getWindowsExtensions(env: NodeJS.ProcessEnv): string[] {
+  const raw = getEnvValueCaseInsensitive(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD";
+  const parsed = raw
+    .split(";")
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => isWindowsRunnableExtension(e));
+
+  const nativeOrder: string[] = [];
+  const batchOrder: string[] = [];
+  for (const ext of parsed) {
+    if ((WINDOWS_NATIVE_EXTS as readonly string[]).includes(ext)) {
+      if (!nativeOrder.includes(ext)) nativeOrder.push(ext);
+    } else if (!batchOrder.includes(ext)) {
+      batchOrder.push(ext);
+    }
+  }
+  for (const ext of WINDOWS_NATIVE_EXTS) {
+    if (!nativeOrder.includes(ext)) nativeOrder.push(ext);
+  }
+  for (const ext of WINDOWS_BATCH_EXTS) {
+    if (!batchOrder.includes(ext)) batchOrder.push(ext);
+  }
+  return [...nativeOrder, ...batchOrder];
+}
+
+function isExecutable(filePath: string, isWin = process.platform === "win32"): boolean {
+  try {
+    if (!isWin) {
+      fs.accessSync(filePath, fs.constants.X_OK);
+      return fs.statSync(filePath).isFile();
+    }
+    fs.accessSync(filePath, fs.constants.F_OK);
+    if (!fs.statSync(filePath).isFile()) {
+      return false;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    if (isWindowsRunnableExtension(ext)) {
+      return true;
+    }
+    if (ext === "") {
+      // Only allow extensionless files on Windows if they are genuine PE ("MZ") binaries,
+      // skipping POSIX `#!/bin/sh` shims created by npm/pnpm/Antigravity.
+      return isPeBinary(filePath);
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
+function resolveCandidateWithWinExts(
+  basePath: string,
+  isWin: boolean,
+  winExts: readonly string[],
+): string | null {
+  if (!isWin) {
+    return isExecutable(basePath, false) ? basePath : null;
+  }
+  const ext = path.extname(basePath).toLowerCase();
+  if (isWindowsRunnableExtension(ext)) {
+    return isExecutable(basePath, true) ? basePath : null;
+  }
+  if (ext !== "") {
+    return null;
+  }
+  for (const winExt of winExts) {
+    const lowerCandidate = `${basePath}${winExt}`;
+    if (isExecutable(lowerCandidate, true)) {
+      return lowerCandidate;
+    }
+    if (process.platform !== "win32") {
+      const upperCandidate = `${basePath}${winExt.toUpperCase()}`;
+      if (isExecutable(upperCandidate, true)) {
+        return upperCandidate;
+      }
+    }
+  }
+  if (isExecutable(basePath, true)) {
+    return basePath;
+  }
+  return null;
+}
+
+function runWindowsWhereFallback(command: string): string[] {
+  if (process.platform !== "win32") {
+    return [];
+  }
+  try {
+    const out = execFileSync("where.exe", [command], {
+      encoding: "utf8",
+      timeout: 2000,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return out.split(/\r?\n/);
+  } catch {
+    return [];
+  }
+}
+
+function rankWindowsExecutableTier(filePath: string): number {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".exe") return 0;
+  if (ext === ".com") return 1;
+  if (ext === ".cmd") return 2;
+  if (ext === ".bat") return 3;
+  return 4;
+}
+
+export interface ResolveExecutableOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  pathDelimiter?: string;
+  whereFallback?: (command: string) => string[];
+}
+
 export function resolveExecutablePath(
   command: string,
   candidatePaths: string[] = [],
-  pathEnv: string = process.env.PATH ?? "",
+  pathEnv?: string,
+  options: ResolveExecutableOptions = {},
 ): string | null {
-  if (path.isAbsolute(command) && isExecutable(command)) {
-    return command;
+  const platform = options.platform ?? process.platform;
+  const isWin = platform === "win32";
+  const env = options.env ?? process.env;
+  const winExts = isWin ? getWindowsExtensions(env) : [];
+  const trimmedCmd = command.trim().replace(/^"+|"+$/g, "");
+  if (!trimmedCmd) {
+    return null;
   }
-  const pathDirs = pathEnv.split(path.delimiter).filter(Boolean);
+
+  const isPathLike =
+    path.isAbsolute(trimmedCmd) ||
+    /^[A-Za-z]:[\\/]/.test(trimmedCmd) ||
+    trimmedCmd.includes("/") ||
+    trimmedCmd.includes("\\");
+  if (isPathLike) {
+    return resolveCandidateWithWinExts(trimmedCmd, isWin, winExts);
+  }
+
+  const rawPath =
+    pathEnv !== undefined
+      ? pathEnv
+      : (getEnvValueCaseInsensitive(env, "PATH") ?? "");
+  const delimiter = options.pathDelimiter ?? (isWin ? ";" : path.delimiter);
+  const pathDirs = rawPath
+    .split(delimiter)
+    .map((d) => d.trim().replace(/^"+|"+$/g, "").trim())
+    .filter(Boolean);
+
   for (const dir of pathDirs) {
-    const full = path.join(dir, command);
-    if (isExecutable(full)) {
-      return full;
+    const match = resolveCandidateWithWinExts(
+      path.join(dir, trimmedCmd),
+      isWin,
+      winExts,
+    );
+    if (match) {
+      return match;
     }
   }
+
   for (const candidate of candidatePaths) {
-    if (isExecutable(candidate)) {
-      return candidate;
+    const cleaned = candidate.trim().replace(/^"+|"+$/g, "");
+    if (!cleaned) continue;
+    const match = resolveCandidateWithWinExts(cleaned, isWin, winExts);
+    if (match) {
+      return match;
     }
   }
+
+  if (isWin) {
+    const whereLines = options.whereFallback
+      ? options.whereFallback(trimmedCmd)
+      : runWindowsWhereFallback(trimmedCmd);
+    const runnableHits = whereLines
+      .map((line) => line.trim().replace(/^"+|"+$/g, ""))
+      .filter((line) => line.length > 0 && isExecutable(line, true));
+    if (runnableHits.length > 0) {
+      runnableHits.sort(
+        (a, b) => rankWindowsExecutableTier(a) - rankWindowsExecutableTier(b),
+      );
+      return runnableHits[0]!;
+    }
+  }
+
   return null;
 }
 
 export interface AcpProviderRegistryOptions {
   skipDefaultBuiltins?: boolean;
   cacheTtlMs?: number;
+  failureCacheTtlMs?: number;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
 }
 
 /**
@@ -371,14 +662,26 @@ export interface AcpProviderRegistryOptions {
 export class AcpProviderRegistry {
   private readonly descriptors = new Map<string, AcpProviderDescriptor>();
   private readonly cacheTtlMs: number;
+  private readonly failureCacheTtlMs: number;
+  private readonly platform: NodeJS.Platform;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly degradedModelProbeIds = new Set<string>();
   private cachedAt = 0;
+  private cacheExpiresAt = 0;
   private cachedList: DiscoveredProviderInfo[] | null = null;
   private inFlightDiscover: Promise<DiscoveredProviderInfo[]> | null = null;
 
   constructor(options: AcpProviderRegistryOptions = {}) {
     this.cacheTtlMs = options.cacheTtlMs ?? 300_000;
+    this.failureCacheTtlMs = options.failureCacheTtlMs ?? 15_000;
+    this.platform = options.platform ?? process.platform;
+    this.env = options.env ?? process.env;
     if (!options.skipDefaultBuiltins) {
-      for (const desc of defaultBuiltinProviders()) {
+      for (const desc of defaultBuiltinProviders({
+        platform: this.platform,
+        env: this.env,
+        homeDir: options.homeDir,
+      })) {
         this.registerProvider(desc);
       }
     }
@@ -388,6 +691,8 @@ export class AcpProviderRegistry {
     this.descriptors.set(descriptor.id, descriptor);
     this.cachedList = null;
     this.cachedAt = 0;
+    this.cacheExpiresAt = 0;
+    this.degradedModelProbeIds.delete(descriptor.id);
   }
 
   unregisterProvider(id: string): boolean {
@@ -395,8 +700,17 @@ export class AcpProviderRegistry {
     if (removed) {
       this.cachedList = null;
       this.cachedAt = 0;
+      this.cacheExpiresAt = 0;
+      this.degradedModelProbeIds.delete(id);
     }
     return removed;
+  }
+
+  resolveProviderBinary(desc: AcpProviderDescriptor): string | null {
+    return resolveExecutablePath(desc.command, desc.candidatePaths, undefined, {
+      platform: this.platform,
+      env: this.env,
+    });
   }
 
   getProvider(id: string): AcpProviderDescriptor | null {
@@ -416,7 +730,7 @@ export class AcpProviderRegistry {
   ): DiscoveredProviderInfo[] | null {
     const shouldRefresh = options.triggerBackgroundRefresh !== false;
     if (this.cachedList) {
-      if (shouldRefresh && Date.now() - this.cachedAt >= this.cacheTtlMs) {
+      if (shouldRefresh && Date.now() >= this.cacheExpiresAt) {
         void this.discoverAll({ forceRefresh: false }).catch(() => undefined);
       }
       return this.cachedList;
@@ -434,7 +748,7 @@ export class AcpProviderRegistry {
     if (
       !options.forceRefresh &&
       this.cachedList &&
-      now - this.cachedAt < this.cacheTtlMs
+      now < this.cacheExpiresAt
     ) {
       return this.cachedList;
     }
@@ -455,7 +769,17 @@ export class AcpProviderRegistry {
         }),
       ),
     ).then((results) => {
+      const useShortTtl =
+        results.every((r) => !r.available) ||
+        results.some((r) => r.resolvedPath !== null && !r.available) ||
+        (probeModels &&
+          results.some(
+            (r) => r.available && this.degradedModelProbeIds.has(r.id),
+          ));
       this.cachedAt = Date.now();
+      this.cacheExpiresAt =
+        this.cachedAt +
+        (useShortTtl ? this.failureCacheTtlMs : this.cacheTtlMs);
       this.cachedList = results;
       return results;
     });
@@ -477,10 +801,8 @@ export class AcpProviderRegistry {
     desc: AcpProviderDescriptor,
     opts: { skipLiveProbe: boolean; probeModels: boolean },
   ): Promise<DiscoveredProviderInfo> {
-    const resolvedPath = resolveExecutablePath(
-      desc.command,
-      desc.candidatePaths,
-    );
+    this.degradedModelProbeIds.delete(desc.id);
+    const resolvedPath = this.resolveProviderBinary(desc);
     if (!resolvedPath) {
       return {
         id: desc.id,
@@ -506,58 +828,79 @@ export class AcpProviderRegistry {
       };
     }
 
-    const cwd = fs.existsSync(os.tmpdir()) ? os.tmpdir() : process.cwd();
+    const tempRoot = fs.existsSync(os.tmpdir()) ? os.tmpdir() : process.cwd();
+    const isWin = this.platform === "win32";
+    const initTimeoutMs = desc.probeTimeoutMs ?? (isWin ? 20_000 : 12_000);
+    const sessionTimeoutMs = desc.probeTimeoutMs ?? (isWin ? 25_000 : 20_000);
+    let probeWorkDir: string | null = null;
     let probeXdgDir: string | null = null;
-    let probeExtraEnv = desc.extraEnv;
-    if (desc.id === "opencode2") {
-      try {
-        probeXdgDir = fs.mkdtempSync(path.join(cwd, "gs-oc-probe-xdg-"));
-        const xdgOpenCode = path.join(probeXdgDir, "opencode");
-        fs.mkdirSync(xdgOpenCode, { recursive: true });
-        fs.writeFileSync(
-          path.join(xdgOpenCode, "opencode.json"),
-          JSON.stringify({ plugins: [], lsp: {}, mcp: {} }),
-          "utf8",
-        );
-        probeExtraEnv = { ...desc.extraEnv, XDG_CONFIG_HOME: probeXdgDir };
-      } catch {
-        probeXdgDir = null;
-      }
-    }
-
-    const client = new AcpClient({
-      command: resolvedPath,
-      args: desc.args,
-      cwd,
-      sandboxPolicy: COORDINATOR_SANDBOX_POLICY,
-      extraEnv: probeExtraEnv,
-      defaultRequestTimeoutMs: desc.probeTimeoutMs ?? 8_000,
-    });
+    let client: AcpClient | null = null;
 
     try {
-      const init = await client.initialize();
+      try {
+        probeWorkDir = fs.mkdtempSync(path.join(tempRoot, "gs-acp-probe-cwd-"));
+      } catch {
+        probeWorkDir = null;
+      }
+      const cwd = probeWorkDir ?? tempRoot;
+
+      let probeExtraEnv = desc.extraEnv;
+      if (desc.id === "opencode2") {
+        try {
+          probeXdgDir = fs.mkdtempSync(path.join(tempRoot, "gs-oc-probe-xdg-"));
+          const xdgOpenCode = path.join(probeXdgDir, "opencode");
+          fs.mkdirSync(xdgOpenCode, { recursive: true });
+          fs.writeFileSync(
+            path.join(xdgOpenCode, "opencode.json"),
+            JSON.stringify({ plugins: [], lsp: {}, mcp: {} }),
+            "utf8",
+          );
+          probeExtraEnv = { ...desc.extraEnv, XDG_CONFIG_HOME: probeXdgDir };
+        } catch {
+          probeXdgDir = null;
+        }
+      }
+
+      client = new AcpClient({
+        command: resolvedPath,
+        args: desc.args,
+        cwd,
+        sandboxPolicy: COORDINATOR_SANDBOX_POLICY,
+        extraEnv: probeExtraEnv,
+        defaultRequestTimeoutMs: initTimeoutMs,
+      });
+
+      const init = await client.initialize(initTimeoutMs);
       let models: DiscoveredProviderModel[] | undefined;
       let modes: string[] | undefined;
       let defaultModelId: string | null = null;
 
       if (opts.probeModels) {
-        const sess = await client.newSession({ cwd, mcpServers: [] });
-        const extracted = extractSessionModels(sess);
-        if (extracted.models.length > 0) {
-          models = extracted.models;
-        }
-        const preferredDefault = pickPreferredSubscriptionModel(
-          extracted.currentModelId ?? undefined,
-          extracted.models.map((m) => ({ value: m.id, name: m.name })),
-        );
-        defaultModelId = preferredDefault ?? extracted.currentModelId ?? null;
-        const modeOpt = sess.configOptions.find(
-          (c) => c.id === "mode" || c.category === "mode",
-        );
-        if (modeOpt?.options) {
-          modes = modeOpt.options
-            .map((o) => o.value)
-            .filter((v): v is string => typeof v === "string");
+        try {
+          const sess = await client.newSession(
+            { cwd, mcpServers: [] },
+            sessionTimeoutMs,
+          );
+          const extracted = extractSessionModels(sess);
+          if (extracted.models.length > 0) {
+            models = extracted.models;
+          }
+          const preferredDefault = pickPreferredSubscriptionModel(
+            extracted.currentModelId ?? undefined,
+            extracted.models.map((m) => ({ value: m.id, name: m.name })),
+          );
+          defaultModelId = preferredDefault ?? extracted.currentModelId ?? null;
+          const modeOpt = sess.configOptions.find(
+            (c) => c.id === "mode" || c.category === "mode",
+          );
+          if (modeOpt?.options) {
+            modes = modeOpt.options
+              .map((o) => o.value)
+              .filter((v): v is string => typeof v === "string");
+          }
+        } catch {
+          // initialize() already succeeded so ACP is ready; only optional model discovery degraded
+          this.degradedModelProbeIds.add(desc.id);
         }
       }
 
@@ -585,10 +928,17 @@ export class AcpProviderRegistry {
         error: err instanceof Error ? err.message : String(err),
       };
     } finally {
-      await client.close();
+      if (client) {
+        await client.close().catch(() => undefined);
+      }
       if (probeXdgDir) {
         try {
           fs.rmSync(probeXdgDir, { recursive: true, force: true });
+        } catch {}
+      }
+      if (probeWorkDir) {
+        try {
+          fs.rmSync(probeWorkDir, { recursive: true, force: true });
         } catch {}
       }
     }

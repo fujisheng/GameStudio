@@ -234,6 +234,6 @@ export interface AgentRuntimeDriver {
     modelId?: string | null;
   }): Promise<void>;
   listProviders(forceRefresh?: boolean): Promise<DiscoveredProviderInfo[]>;
-  checkHealth(): Promise<RuntimeHealthStatus>;
+  checkHealth(forceRefresh?: boolean): Promise<RuntimeHealthStatus>;
   close(): Promise<void>;
 }

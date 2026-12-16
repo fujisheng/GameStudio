@@ -17,6 +17,7 @@ import {
   ListTaskReportsQuerySchema,
   ManualHandoffRequestSchema,
   ModelFallbackPolicySchema,
+  OutputLanguageSchema,
   ProjectEngineTypeSchema,
   ResolveDispatchDecisionSchema,
   RestoreBoardItemsSchema,
@@ -47,6 +48,7 @@ const UpdateStudioSettingsSchema = z.object({
   dispatcherModel: z.string().optional(),
   workerAgent: z.string().trim().min(1).optional(),
   workerModel: z.string().optional(),
+  outputLanguage: OutputLanguageSchema.optional(),
   trustLevel: z
     .enum(["confirm_every_step", "key_decisions", "full_auto"])
     .optional(),
@@ -94,6 +96,7 @@ const CreateCraftProjectSchema = z.object({
     .optional(),
   artStyle: z.string().trim().max(60).optional(),
   localPath: z.string().trim().optional(),
+  parentDir: z.string().trim().min(1).optional(),
   autoStart: z.boolean().optional(),
 });
 
@@ -136,8 +139,10 @@ export async function registerDispatchRoutes(
 ): Promise<void> {
   const userGuard = requireUserSession(ctx);
 
-  app.get("/api/runtime/status", { preHandler: userGuard }, async () => {
-    const status = await ctx.dispatcherService.getRuntimeStatus();
+  app.get("/api/runtime/status", { preHandler: userGuard }, async (req) => {
+    const query = (req.query ?? {}) as { refresh?: string };
+    const forceRefresh = query.refresh === "1" || query.refresh === "true";
+    const status = await ctx.dispatcherService.getRuntimeStatus(forceRefresh);
     return { status };
   });
 

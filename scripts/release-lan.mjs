@@ -435,6 +435,16 @@ function runCli() {
     };
 
     if (!opts.skipBuild) {
+      execFileSync("npm", ["run", "build", "-w", "@gamestudio/protocol"], {
+        cwd: REPO_ROOT,
+        stdio: "inherit",
+        env: envBase,
+      });
+      execFileSync("npm", ["run", "build", "-w", "@gamestudio/server"], {
+        cwd: REPO_ROOT,
+        stdio: "inherit",
+        env: envBase,
+      });
       execFileSync("npm", ["run", "build:mac", "-w", "@gamestudio/desktop"], {
         cwd: REPO_ROOT,
         stdio: "inherit",

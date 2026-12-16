@@ -7,7 +7,7 @@
  */
 import http from "node:http";
 import https from "node:https";
-import { pathToFileURL } from "node:url";
+import { isDirectEntryPoint } from "./process-spawn.js";
 
 function parseTargetUrl(argv: string[]): string {
   const idx = argv.indexOf("--url");
@@ -35,12 +35,15 @@ function postJson(targetUrl: string, body: string): Promise<{ status: number; bo
         },
       },
       (res) => {
-        let out = "";
+        const chunks: Buffer[] = [];
         res.on("data", (chunk) => {
-          out += chunk.toString("utf8");
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
         });
         res.on("end", () => {
-          resolve({ status: res.statusCode ?? 500, body: out });
+          resolve({
+            status: res.statusCode ?? 500,
+            body: Buffer.concat(chunks).toString("utf8"),
+          });
         });
       },
     );
@@ -49,9 +52,38 @@ function postJson(targetUrl: string, body: string): Promise<{ status: number; bo
   });
 }
 
-export async function runStdioMcpBridge(targetUrl: string): Promise<void> {
+function extractBridgeErrorMessage(rawBody: string, status: number): string {
+  const trimmed = rawBody.trim();
+  if (!trimmed) return `HTTP ${status}`;
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      if (typeof parsed.error === "string" && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+      if (typeof parsed.message === "string" && parsed.message.trim()) {
+        return parsed.message.trim();
+      }
+    }
+  } catch {
+    // Plain text fallback below
+  }
+  return trimmed.slice(0, 300);
+}
+
+export interface StdioMcpBridgeIo {
+  stdin?: NodeJS.ReadableStream;
+  stdout?: NodeJS.WritableStream;
+}
+
+export async function runStdioMcpBridge(
+  targetUrl: string,
+  io: StdioMcpBridgeIo = {},
+): Promise<void> {
+  const stdin: NodeJS.ReadableStream = io.stdin ?? process.stdin;
+  const stdout: NodeJS.WritableStream = io.stdout ?? process.stdout;
   let buf = "";
-  process.stdin.setEncoding("utf8");
+  stdin.setEncoding?.("utf8");
 
   const handleLine = async (line: string) => {
     let reqId: string | number | null | undefined;
@@ -59,7 +91,7 @@ export async function runStdioMcpBridge(targetUrl: string): Promise<void> {
       const parsed = JSON.parse(line) as { id?: string | number | null };
       reqId = parsed.id;
     } catch {
-      process.stdout.write(
+      stdout.write(
         `${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`,
       );
       return;
@@ -70,16 +102,40 @@ export async function runStdioMcpBridge(targetUrl: string): Promise<void> {
       if (reqId === undefined || reqId === null) {
         return;
       }
-      if (res.body.trim()) {
-        process.stdout.write(`${res.body.trim()}\n`);
-      } else if (res.status >= 400) {
-        process.stdout.write(
-          `${JSON.stringify({ jsonrpc: "2.0", id: reqId, error: { code: -32000, message: `HTTP ${res.status}` } })}\n`,
+      const trimmed = res.body.trim();
+      if (trimmed) {
+        try {
+          const parsedBody = JSON.parse(trimmed) as Record<string, unknown>;
+          if (
+            parsedBody &&
+            typeof parsedBody === "object" &&
+            !Array.isArray(parsedBody) &&
+            parsedBody.jsonrpc === "2.0" &&
+            ("result" in parsedBody || "error" in parsedBody)
+          ) {
+            stdout.write(`${trimmed}\n`);
+            return;
+          }
+        } catch {
+          // Non-JSON-RPC response wrapped below
+        }
+      }
+      if (res.status >= 400 || trimmed) {
+        const msg = extractBridgeErrorMessage(trimmed, res.status);
+        stdout.write(
+          `${JSON.stringify({
+            jsonrpc: "2.0",
+            id: reqId,
+            error: {
+              code: -32000,
+              message: res.status >= 400 ? `HTTP ${res.status}: ${msg}` : msg,
+            },
+          })}\n`,
         );
       }
     } catch (err) {
       if (reqId !== undefined && reqId !== null) {
-        process.stdout.write(
+        stdout.write(
           `${JSON.stringify({
             jsonrpc: "2.0",
             id: reqId,
@@ -93,8 +149,8 @@ export async function runStdioMcpBridge(targetUrl: string): Promise<void> {
     }
   };
 
-  process.stdin.on("data", (chunk: string) => {
-    buf += chunk;
+  stdin.on("data", (chunk: Buffer | string) => {
+    buf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
     for (;;) {
       const idx = buf.indexOf("\n");
       if (idx === -1) break;
@@ -105,14 +161,10 @@ export async function runStdioMcpBridge(targetUrl: string): Promise<void> {
       }
     }
   });
-  process.stdin.resume();
+  stdin.resume();
 }
 
-const isDirectEntry =
-  typeof process.argv[1] === "string" &&
-  import.meta.url === pathToFileURL(process.argv[1]).href;
-
-if (isDirectEntry) {
+if (isDirectEntryPoint(import.meta.url, process.argv[1])) {
   const url = parseTargetUrl(process.argv.slice(2));
   void runStdioMcpBridge(url);
 }

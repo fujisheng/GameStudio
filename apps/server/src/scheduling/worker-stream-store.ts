@@ -722,29 +722,36 @@ export class WorkerStreamStore {
           )
           .get(ticketId, toolCallId) as StreamRow | undefined;
         if (existingRow) {
+          const alreadySettled =
+            existingRow.tool_status === "completed" ||
+            existingRow.tool_status === "failed";
+          const effectiveStatus: WorkerToolCallStatus =
+            alreadySettled && toolStatus === "running"
+              ? existingRow.tool_status!
+              : toolStatus;
           const nextTitle =
             explicitTitle && explicitTitle !== "tool"
               ? explicitTitle
               : existingRow.tool_title || explicitTitle || "tool";
           const nextInput = toolInputSummary ?? existingRow.tool_input_summary ?? null;
           const nextDuration =
-            toolStatus === "completed" || toolStatus === "failed"
-              ? Math.max(0, now - existingRow.created_at)
+            effectiveStatus === "completed" || effectiveStatus === "failed"
+              ? existingRow.tool_duration_ms ?? Math.max(0, now - existingRow.created_at)
               : existingRow.tool_duration_ms ?? null;
           const formattedBody = nextInput
-            ? `[${ev.type}:${toolStatus}] ${nextTitle} ${nextInput}`.trim()
-            : `[${ev.type}:${toolStatus}] ${nextTitle}`.trim();
+            ? `[${ev.type}:${effectiveStatus}] ${nextTitle} ${nextInput}`.trim()
+            : `[${ev.type}:${effectiveStatus}] ${nextTitle}`.trim();
           const updated: WorkerStreamEntry = {
             ...mapStreamRow(existingRow),
             body: formattedBody,
             toolTitle: nextTitle,
             toolKind: toolKind ?? existingRow.tool_kind,
-            toolStatus,
+            toolStatus: effectiveStatus,
             toolInputSummary: nextInput,
             toolDurationMs: nextDuration,
             toolOutputPreview: outputPreview ?? existingRow.tool_output_preview,
             updatedAt: now,
-            streaming: toolStatus === "running",
+            streaming: effectiveStatus === "running",
           };
           this.persistEntry(projectId, updated);
           this.emit(projectId, updated, liveActivity);
@@ -781,15 +788,92 @@ export class WorkerStreamStore {
     }
   }
 
+  settleRunningToolCalls(params: {
+    projectId: string;
+    ticketId: string;
+    assignmentId?: string | null;
+    status: "completed" | "failed";
+    toolNameHint?: string | null;
+    onlyLatestMatching?: boolean;
+    liveActivity?: WorkerLiveActivity | null;
+  }): WorkerStreamEntry[] {
+    const order = params.onlyLatestMatching ? "DESC" : "ASC";
+    const rows = (
+      params.assignmentId
+        ? this.db
+            .prepare(
+              `SELECT * FROM worker_stream_entries
+               WHERE ticket_id = ? AND kind = 'tool_call' AND tool_status = 'running'
+                 AND (assignment_id = ? OR assignment_id IS NULL)
+               ORDER BY seq ${order}`,
+            )
+            .all(params.ticketId, params.assignmentId)
+        : this.db
+            .prepare(
+              `SELECT * FROM worker_stream_entries
+               WHERE ticket_id = ? AND kind = 'tool_call' AND tool_status = 'running'
+               ORDER BY seq ${order}`,
+            )
+            .all(params.ticketId)
+    ) as StreamRow[];
+
+    const hint = params.toolNameHint?.trim().toLowerCase() ?? "";
+    const matched = hint
+      ? rows.filter((row) => {
+          const title = (row.tool_title ?? "").toLowerCase();
+          const body = (row.body ?? "").toLowerCase();
+          return title.includes(hint) || body.includes(hint);
+        })
+      : rows;
+
+    const targets = params.onlyLatestMatching ? matched.slice(0, 1) : matched;
+    if (targets.length === 0) return [];
+
+    const now = Date.now();
+    const updatedList: WorkerStreamEntry[] = [];
+    for (const row of targets) {
+      const nextDuration = row.tool_duration_ms ?? Math.max(0, now - row.created_at);
+      const nextBody = /^\[(?:tool_call|tool_call_update):running\]/i.test(row.body)
+        ? row.body.replace(
+            /^\[(?:tool_call|tool_call_update):running\]/i,
+            `[tool_call_update:${params.status}]`,
+          )
+        : row.body;
+      const updated: WorkerStreamEntry = {
+        ...mapStreamRow(row),
+        body: nextBody,
+        toolStatus: params.status,
+        toolDurationMs: nextDuration,
+        streaming: false,
+        updatedAt: now,
+      };
+      this.persistEntry(params.projectId, updated);
+      this.emit(params.projectId, updated, params.liveActivity ?? null);
+      updatedList.push(updated);
+    }
+    return updatedList;
+  }
+
   flushActiveTurn(
     projectId: string,
     ticketId: string,
     assignmentId: string | null,
     fallbackReplyText?: string | null,
     liveActivity: WorkerLiveActivity | null = null,
+    options?: { settleRunningToolsAs?: "completed" | "failed" | null },
   ): void {
     this.flushBuffer(this.activeThinkingBuf, ticketId, liveActivity);
     this.flushBuffer(this.activeAssistantBuf, ticketId, liveActivity);
+
+    if (options?.settleRunningToolsAs) {
+      this.settleRunningToolCalls({
+        projectId,
+        ticketId,
+        assignmentId,
+        status: options.settleRunningToolsAs,
+        liveActivity,
+      });
+    }
 
     const trimmedFallback = fallbackReplyText?.trim() ?? "";
     const ignoredGenericReply =
@@ -828,9 +912,11 @@ export class WorkerStreamStore {
       fallbackInputs?: SchedulingInput[];
       fallbackResultSummary?: string | null;
       fallbackUpdatedAt?: number;
+      terminalJobStatus?: "done" | "completed" | "merged" | "failed" | "stopped" | null;
     },
   ): WorkerStreamEntry[] {
     const limit = Math.min(Math.max(options?.limit ?? 120, 10), 400);
+    const isTerminalRead = Boolean(options?.terminalJobStatus);
     const rows = options?.assignmentId
       ? (this.db
           .prepare(
@@ -865,10 +951,42 @@ export class WorkerStreamStore {
       ) {
         continue;
       }
-      byId.set(buf.entry.id, { ...buf.entry, streaming: true });
+      byId.set(buf.entry.id, { ...buf.entry, streaming: !isTerminalRead });
     }
 
     let entries = Array.from(byId.values()).sort((a, b) => a.seq - b.seq);
+
+    if (isTerminalRead) {
+      const terminalSucceeded =
+        options?.terminalJobStatus === "done" ||
+        options?.terminalJobStatus === "completed" ||
+        options?.terminalJobStatus === "merged";
+      entries = entries.map((entry) => {
+        if (entry.kind === "tool_call" && entry.toolStatus === "running") {
+          const titleLower = `${entry.toolTitle ?? ""} ${entry.body}`.toLowerCase();
+          const isFinalReport =
+            titleLower.includes("worker_report") ||
+            titleLower.includes("worker_request_merge");
+          const settledStatus: WorkerToolCallStatus =
+            terminalSucceeded || isFinalReport ? "completed" : "failed";
+          const settledBody = /^\[(?:tool_call|tool_call_update):running\]/i.test(entry.body)
+            ? entry.body.replace(
+                /^\[(?:tool_call|tool_call_update):running\]/i,
+                `[tool_call_update:${settledStatus}]`,
+              )
+            : entry.body;
+          return {
+            ...entry,
+            body: settledBody,
+            toolStatus: settledStatus,
+            toolDurationMs:
+              entry.toolDurationMs ?? Math.max(0, entry.updatedAt - entry.createdAt),
+            streaming: false,
+          };
+        }
+        return entry.streaming ? { ...entry, streaming: false } : entry;
+      });
+    }
 
     // Graceful fallback for historical tickets created before migration 018
     if (entries.length === 0) {
@@ -1130,7 +1248,17 @@ export class WorkerStreamStore {
     };
   }
 
-  clearInMemory(ticketId: string): void {
+  clearInMemory(ticketId?: string): void {
+    if (!ticketId) {
+      for (const timer of this.trailingFlushTimers.values()) {
+        clearTimeout(timer);
+      }
+      this.trailingFlushTimers.clear();
+      this.activeAssistantBuf.clear();
+      this.activeThinkingBuf.clear();
+      this.emittedAssistantInTurn.clear();
+      return;
+    }
     this.clearTrailingTimer(ticketId);
     this.activeAssistantBuf.delete(ticketId);
     this.activeThinkingBuf.delete(ticketId);

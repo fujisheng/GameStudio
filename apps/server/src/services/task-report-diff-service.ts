@@ -17,6 +17,7 @@ import {
   type TaskReportDiffSourceKind,
   type TaskReportFileDiffResponse,
 } from "@gamestudio/protocol";
+import { isGamestudioRuntimeRelPath } from "./gamestudio-paths.js";
 
 const EMPTY_TREE_SHA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -821,7 +822,7 @@ export class TaskReportDiffService {
           if (
             relPath === "node_modules" ||
             relPath.startsWith("node_modules/") ||
-            relPath.startsWith(".gamestudio/worktrees/") ||
+            isGamestudioRuntimeRelPath(relPath) ||
             seenPaths.has(relPath)
           ) {
             continue;
