@@ -1,62 +1,65 @@
 ---
 status: canonical
-version: 1.0
-doc_type: architecture
-wiki: true
+version: "2.1"
 ---
 
-# 老旧项目导入规范化与标准结构管理机制架构规范
+# GameStudio 项目接入与三层产物目录语义架构（v2.1）
 
-本规范定义了 GameStudio 导入老旧/存量游戏项目时的标准结构契约、0-Token 结构合规体检、源码与资产零触碰保护策略、无损/整理双模式治理、原子备份与一键回滚机制，以及与核心 Wiki 准入边界和结构化任务报告体系的联动协议。
+## 1. 核心目录语义边界（三层分离）
 
-## 1. 设计目标与安全红线
+在 GameStudio 控制面接入或新建项目时，严格区分「正式固化产物」「项目级中间产物与工具配置」与「全局控制面数据」三层职责（单一路径解析真相源见 `apps/server/src/services/gamestudio-paths.ts`）：
 
-1. **导入即可见标准结构**：制作人导入任意杂乱的存量 Unity / Unreal / Godot / Web / 通用工程后，GameStudio 自动建立清晰的三账本、四域文档体系与标准结构清单，使 Wiki 与任务报告面板立即可用且干净整洁。
-2. **源码与引擎资产零破坏（Protected Zones）**：
-   - `Assets/`、`ProjectSettings/`、`Packages/`、`Content/`、`Source/`、`src/`、`apps/`、`packages/`、`Scripts/`、`Scenes/`、`Prefabs/`、`Resources/`、`addons/`、`Client/`（不含 `Client/Docs`）、`Server/`、`Config/`、`Data/`、`.git/` 等原项目源码与引擎资产目录被强制登记为**只读保护区**，任何规范化模式均严禁移动、重命名、修改或删除其中的任何文件。
-   - 已存在的 `AGENTS.md`、`.gamestudio/gate.json` 与 `docs/_ledger/CONSTRAINTS.md` 绝不覆盖。
-3. **macOS APFS 大小写与符号链接安全**：
-   - 继承并扩展 `(stat.dev, stat.ino)` + 大小写无关路径双重去重保护；
-   - 目录整理模式下在移动前比对源与目标 inode，杜绝大小写不敏感文件系统上 `Docs/` 与 `docs/` 同文件误删或自覆盖；
-   - 所有读写与回滚路径严格执行 `realpath` 边界校验，拒绝越界路径与符号链接逃逸。
-4. **全程原子备份与一键回滚**：
-   - 每次规范化生成独立批次号（`runId`），在 `.gamestudio/standardization-backups/<runId>/manifest.json` 留存完整创建/修改/移动记录与原始字节副本，支持随时一键无损回滚。
+1. **项目正式固化目录（非 `.gamestudio/`，纳入 Git 与项目 Wiki）**：
+   - **长周期三账本（`docs/_ledger/`）**：`CONSTRAINTS.md`、`REPO_MAP.md`、`STATE_DIGEST.md`。
+   - **四域核心 Wiki 与归档（`docs/`）**：`docs/design/`（`gdd`）、`docs/tech/`（`architecture`）、`docs/art/`（`design_system`）、`docs/qa/`（`baseline`）、`docs/archive/`（`status: superseded | archived`）。
+   - **项目研发与 Agent 协作指南（根目录 `AGENTS.md`）**：使外部 CLI（Codex / Claude Code / Antigravity / OpenCode）开箱即读项目规范。
+   - **源码与引擎资产保护区**：`Assets/`、`ProjectSettings/`、`Scripts/`、`Source/`、`src/`、`apps/`、`packages/` 等目录只读受保护，标准化过程绝不移动或改写。
+2. **项目级 `<workspaceRoot>/.gamestudio/`（仅放项目中间/运行态产物与工具配置）**：
+   - **工具元数据与门禁配置（可随仓库提交，不写 `.git/info/exclude`）**：
+     - `.gamestudio/project.json` —— `ProjectStructureManifestSchema`（`standardVersion: "2.1"`、`artifactRoot: ".gamestudio"`）。
+     - `.gamestudio/gate.json` —— 零 Token 确定性快速门禁定义。
+   - **项目级中间与运行态产物（全部幂等写入 `.git/info/exclude`，绝不污染 Git 状态与 diff）**：
+     - `.gamestudio/worktrees/` —— 并发工单隔离 Git Worktree 工作树。
+     - `.gamestudio/skills/` —— 按工单按需物化的本地技能副本。
+     - `.gamestudio/checkpoints/` —— 任务防漂移断点检查文件。
+     - `.gamestudio/task-reports/` —— 单次任务五维结构化报告 Markdown 快照（物理隔离于 Wiki）。
+     - `.gamestudio/standardization-backups/` —— 可逆目录整理安全备份快照。
+     - `.gamestudio/tmp/` —— 进化提案脚本语法干跑等临时文件。
+     - `.gamestudio/coordinator/` —— 单项目总控 ACP 工作区与隔离配置（取代全局 `coordinators/<projectId>`）。
+     - `.gamestudio/capability-runs/` —— 绑定项目的能力包 CLI (`gs-cap`) 运行输出目录。
+     - `.gamestudio/artifacts/` —— 绑定项目的任务上传产物与缩略图、项目调度会话图片附件、项目讨论室附件。
+     - `.gamestudio/unity-previews/` —— 绑定项目的 Unity WebGL 预览构建与样例目录。
+3. **全局控制面目录（`STUDIO_DATA_DIR` —— 仅存放跨项目/与单项目无关数据及未绑定工作区时的安全兜底）**：
+   - 全局库与服务资产：`gamestudio.db`、`backups/`、`releases/`、全局 `skills/`、服务 PID/日志。
+   - 全局对话作用域：`coordinators/__studio_global__/`（全局总控）、`artifacts/dispatch/global/`（全局总控会话附件）。
+   - 未绑定工作区安全兜底：未绑定本地工作区的项目在未指定父目录时可写入 `games/<slug>/`、未绑定工作区前的临时产物/能力运行输出/Unity 预览暂存全局，Worker `cwd` 兜底隔离于 `<dataDir>/unbound-workspaces/<projectId>/`（禁止直接裸用 `dataDir` 根目录）。
 
-## 2. GameStudio 标准项目结构契约
+---
 
-标准项目由以下四层构成：
+## 2. 向后兼容策略
 
-- **长周期三账本（`docs/_ledger/`）**：`CONSTRAINTS.md`、`REPO_MAP.md`、`STATE_DIGEST.md`。
-- **四域核心 Wiki 目录（`docs/`）**：`docs/design/`（`gdd`）、`docs/tech/`（`architecture`）、`docs/art/`（`design_system`）、`docs/qa/`（`baseline`），以及历史隔离区 `docs/archive/` 与 `docs/superpowers/`（`status: superseded | archived`）。
-- **项目研发指南与门禁**：`AGENTS.md`（缺失时按引擎生成）与 `.gamestudio/gate.json`（缺失时生成确定性安全默认门禁）。
-- **标准结构清单与运行态隔离区（`.gamestudio/`）**：
-  - `.gamestudio/project.json`（`ProjectStructureManifestSchema`）：记录标准版本、规范化模式、只读保护区、`extraDocDirs`（老旧非标准文档目录映射）与 `wikiRules`（准入/隔离/分类/类型覆写规则）；
-  - `.gamestudio/task-reports/`：结构化任务报告物理隔离区；
-  - `.gamestudio/standardization-backups/`：可逆回滚快照目录；
-  - Git 仓库自动将 `.gamestudio/worktrees/`、`.gamestudio/skills/`、`.gamestudio/standardization-backups/` 幂等写入 `.git/info/exclude`，不产生脏 `.gitignore` 变更。
+- **存量文档路径兼容**：若存量仓库（v2.0 窗口标准化项目）在 `.gamestudio/ledger/`、`.gamestudio/docs/` 或 `.gamestudio/AGENTS.md` 已有文件且根目录尚无对应文件，`gamestudio-paths.ts`、`project-knowledge-service.ts` 与 `project-ledger-service.ts` 保持透明兼容读写，不重复复制双份账本；新创建与新标准化工作区统一落盘至 `docs/_ledger/`、`docs/` 与根目录 `AGENTS.md`。
+- **存量全局中间产物兼容**：`ArtifactService`、`DispatchAttachmentService`、`DiscussionService`、`CapabilityRunnerService` 与 `UnityPreviewService` 对已绑定工作区的新写入严格落盘至 `<projectRoot>/.gamestudio/`；读取、预览与过期清理同时回退探测全局 `STUDIO_DATA_DIR` 中的历史位置，确保存量任务附件与预览不断链。
 
-## 3. 双模式治理与 Wiki / 任务报告联动
+---
 
-1. **`non_destructive`（默认推荐：无损规范化）**：
-   - 零移动、零修改原项目已有源码、资产与原文档；
-   - 补齐标准骨架与 `.gamestudio/project.json`，通过清单规则直接将老旧散落文档按核心/过程/历史自动分流。
-2. **`organize_docs`（标准目录整理，可回滚）**：
-   - 仅针对白名单散落核心/历史 Markdown 文档安全归位至 `docs/{design,tech,art,qa,archive}/`，自动补齐规范 Frontmatter 与 `legacy_source` 溯源标记；
-   - 源码与引擎资产区仍 100% 只读零触碰。
-3. **与 `tkt-460655cc` Wiki 准入边界一致**：
-   - `ProjectKnowledgeService` 扫描时读取 `.gamestudio/project.json`，同步扫描 `extraDocDirs` 与清单登记的根散落文档；
-   - 未规范中间文档、例会纪要、修复报告、待办与变更流水自动标记隔离原因 `legacy_unstandardized` / `excluded_directory` / `task_report_pattern` / `process_artifact_pattern`，不进入核心 Wiki 主列表，自动收口至 Wiki 治理审计面板与 `TaskReportService.unlinkedProcessArtifacts`；
-   - 文档内显式 Frontmatter（如制作人在 Wiki 治理面板一键点击「纳入 Wiki」写入 `wiki: true`）始终拥有最高优先级，确保双向流转即时生效。
+## 3. 工作区目录浏览、自选存放目录与重绑 API
 
-## 4. 协议与接口契约
+- **目录浏览与创建**：`apps/server/src/services/workspace-browser-service.ts` + `apps/server/src/http/routes/projects.routes.ts`
+  - `GET /api/filesystem/directories?path=...`：返回规范化后的 `currentPath`、`parentPath`、子目录列表 `entries`（含 `isGitRepo` 与 `hasGamestudioDir` 标记）、`quickRoots` 与 `defaultNewProjectParentDir`；支持 `~` 家目录展开与 `BrowseWorkspaceDirsResponseSchema` 校验。
+  - `POST /api/filesystem/directories`（`CreateWorkspaceDirBodySchema`）：在指定父目录下校验合法名称并安全创建新子文件夹（防止路径穿越）。
+- **新建项目自选父目录**：
+  - `POST /api/dispatch/projects`（`dispatcher-service.ts#createCraftProject`）与 `POST /api/projects/create-from-idea` 均支持可选 `parentDir`；经 `resolveValidatedParentDir` 校验后在其下创建 `<slug>` 目录并初始化固化 `docs/` + 运行态 `.gamestudio/` 结构。
+- **导入体检与工作区绑定/重绑**：
+  - `POST /api/projects/standardization/preview` 返回目录体检与 `existingProjects` 重复接入清单。
+  - `PATCH /api/projects/:id/workspace`（`BindProjectWorkspaceBodySchema`）：补绑或切换项目本地工作区路径并同步更新调度线程工作区路径（单项目总控将在下次对话回合自动迁移至新工作区 `.gamestudio/coordinator/`）。
 
-- **协议定义**：`packages/protocol/src/project-standardization.ts` 与 `packages/protocol/src/knowledge.ts`（新增 `legacy_unstandardized` 隔离原因）。
-- **HTTP API**：
-  - `POST /api/projects/standardization/preview`：导入前无需远程 Runner 即可执行 0-Token 目录检测与结构合规体检预演；
-  - `POST /api/projects/quick-setup`：兼容扩展 `standardizeOnImport`（默认 `true`）、`standardizationMode`（默认 `"non_destructive"`）与 `standardizationOptions`，导入即落盘标准结构；
-  - `GET /api/projects/:id/standardization`：获取项目实时 8 项合规检查、评分（`0..100`）、保护区、分类预演与回滚快照列表；
-  - `POST /api/projects/:id/standardization/apply`：对存量已导入项目执行无损规范化或标准目录整理；
-  - `POST /api/projects/:id/standardization/rollback`：按 `runId` 原子回滚。
-- **前端入口**：
-  - 导入向导（`CreateProjectModal.tsx`）：支持无 Runner 本机预检、合规评分与保护区展示、导入规范化模式选择；
-  - Wiki 视图（`ProjectKnowledgeBaseView.tsx` + `ProjectStructureStandardizationPanel.tsx`）：在 Wiki 侧栏账本条嵌入紧凑「结构规范」徽章入口，不新增顶栏与 Tab、不破坏极简三栏布局与 `--gs-*` 调色板体系。
+---
+
+## 4. 前端引导与关键交互组件
+
+- **通用目录选择器**：`apps/web/src/components/WorkspaceDirectoryPicker.tsx`（`z-[60]` 浮层、复用 `--gs-*` 主题令牌、支持「选择已有工作区」与「选择新建项目存放目录」双模式及行内新建文件夹）。
+- **统一项目向导**：`apps/web/src/components/CreateProjectModal.tsx`（清楚标注固化文档归 `docs/` 与 `AGENTS.md`，中间产物与配置隔离在 `.gamestudio/`）。
+- **知识库与目录规范化面板**：
+  - `ProjectKnowledgeBaseView.tsx`：三账本快捷入口默认指向 `docs/_ledger/*.md`，同时按后端列表动态兼容存量 `.gamestudio/ledger/*.md`。
+  - `ProjectStructureStandardizationPanel.tsx`：展示源码保护区、合规审计分与无损/整理/回滚控制。

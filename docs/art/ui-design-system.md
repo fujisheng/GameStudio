@@ -1,6 +1,6 @@
 ---
 status: canonical
-version: 2.5
+version: 2.6
 ---
 
 # GameStudio UI 设计规范与基准参考（v2）
@@ -16,18 +16,25 @@ version: 2.5
 2. **macOS 原生窗口拖拽区预留（`apps/desktop/src-tauri/tauri.conf.json`）**：
    - 桌面窗体启用 `titleBarStyle: "Overlay"` 与 `hiddenTitle: true`（`trafficLightPosition: { x: 16, y: 24 }`），左侧栏顶部与主顶部条须保留 `data-tauri-drag-region` 且避开红绿灯点击区。
 
-## 2. Codex 风格页脚收口与 5 分类设置中心
+## 2. Codex 风格页脚收口与 3 组 9 分类设置中心
 
 1. **极简页脚原则（`AppShell.tsx`）**：
    - 左侧栏左下角仅保留极简头像触发器（`data-testid="account-menu-trigger"`）及点击展开的悬浮菜单（`data-testid="account-menu-popover"`），以及经制作人拍板登记例外的「订阅额度使用范围指示器」（`data-testid="subscription-quota-trigger"`，点击一次展开紧凑浮动概览弹框 `subscription-quota-popover`）。
    - 禁止将主题切换、服务器连接状态、设置入口或登出按钮散落平铺在左下角侧栏底部。
-2. **独立设置中心（`StudioSettingsView.tsx`）**：
-   - 通过头像菜单“设置”（`data-testid="nav-settings"`）打开独立模态框，左侧分为 5 类：
-     1. `常规与外观`（明暗主题、6 套预设调色板、左右两侧栏默认宽度滑块与重置、桌面通知、发送快捷键）
-     2. `总控与 Agent`（Orca 环境、信任级别 `trustLevel`、Dispatcher/Worker Agent 与模型配置）
-     3. `效能与自进化`（Fast Path 路由开关、自进化模式 `evolutionMode`）
-     4. `多端与远程`（控制面连接地址、移动端/远程端信息）
-     5. `账户与安全`（账号修改密码与安全提示入口）
+2. **独立设置中心（`StudioSettingsView.tsx` & `lib/settings-catalog.ts`）**：
+   - 通过头像菜单“设置”（`data-testid="nav-settings"`）进入统一设置中心，支持即时关键词搜索（`settings-search-input`）与按职责聚合的 **3 组 9 分类** 左侧导航（窄屏自动收敛为顶部胶囊横排）：
+     - **工作台**：
+       1. `常规`（`general`：Agent 输出语言、发送消息快捷键、专业工程视图、待我拍板桌面提醒）
+       2. `外观与排版`（`appearance`：明暗主题、6 套预设调色板、三域字体与实时排版预览、左右两侧栏默认宽度）
+     - **AI 与调度**：
+       3. `CLI 与模型`（`models`：本机订阅 CLI 探测、总控与默认 Worker 模型、按研发岗位分配及每岗位备选链）
+       4. `调度与自动化`（`dispatch`：信任模式、快路径调度、最大并发/重试/卡死超时、跨 CLI 协作开关、代码合入策略、系统自进化）
+       5. `额度与容灾`（`quotas`：订阅额度监控与上限覆写、每日预算控制、限额自动切换/能力底线/全局备选链）
+     - **扩展与系统**：
+       6. `插件与扩展`（`plugins`：插件 Store 与管理、Markdown 内容渲染插件）
+       7. `多端与连接`（`network`：局域网与设备配对、外网中转 Relay、连接地址与客户端接入）
+       8. `版本与更新`（`updates`：当前版本指纹、更新通道与检查、自有镜像/GitHub 同步与版本回滚）
+       9. `账户与安全`（`account`：当前登录身份与口令修改、工作区刷新与退出登录）
 
 ## 3. 主题色板与 Design Tokens（`apps/web/src/index.css` & `lib/palettes.ts`）
 
@@ -103,7 +110,7 @@ version: 2.5
 3. **移动端（`< 640px`）光学放大与防缩放**：
    - 移动端自动将有效界面与对话字号提升 `+1px`（默认 `15px`）、代码下限 `12px`，输入框强制 `max(16px, var(--gs-chat-font-size-effective))` 防止 WebView 聚焦自动缩放，并配合 `.gs-chat-prose` 柔和字距提升手机端可读性。
 4. **设置入口收口与持久化**：
-   - 统一收口于 `StudioSettingsView.tsx` 的「`常规与外观` -> `字体与排版`」（含实时三域预览与 `恢复默认`），以 JSON 持久化至 `localStorage` `gamestudio_typography_v1` 并于 `main.tsx` 首屏挂载前同步注入，不向左下角页脚泄漏任何额外控件。
+   - 统一收口于 `StudioSettingsView.tsx` 的「`外观与排版` -> `字体与排版`」（含实时三域预览与 `恢复默认`），以 JSON 持久化至 `localStorage` `gamestudio_typography_v1` 并于 `main.tsx` 首屏挂载前同步注入，不向左下角页脚泄漏任何额外控件。
 
 ## 9. 精雕光学图标体系规范（Studio Craft Icon System v2）
 
