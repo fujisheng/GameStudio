@@ -23,6 +23,7 @@ import {
   UpdateKnowledgeAdmissionSchema,
   UpsertTaskReportSchema,
   computeTaskReportCompleteness,
+  parseTaskReportPayloadLenient,
 } from "../src/index.js";
 
 describe("Wiki admission & structured task report protocol schemas", () => {
@@ -345,5 +346,73 @@ describe("Wiki admission & structured task report protocol schemas", () => {
       ],
     });
     expect(fileDiff.hunks[0]?.lines).toHaveLength(3);
+  });
+
+  it("coerces shorthand strings, JSON strings, aliases, and nullables safely in parseTaskReportPayloadLenient", () => {
+    const fromJsonString = parseTaskReportPayloadLenient(
+      JSON.stringify({
+        executiveSummary: "JSON 字符串摘要",
+        decisions: ["采用宽松参数解析避免 MCP 频繁报错"],
+        architecture: "MCP Gateway -> Engine",
+      }),
+    );
+    expect(fromJsonString.executiveSummary).toBe("JSON 字符串摘要");
+    expect(fromJsonString.decisions).toHaveLength(1);
+    expect(fromJsonString.decisions[0]?.decision).toBe("采用宽松参数解析避免 MCP 频繁报错");
+    expect(fromJsonString.architecture.overview).toBe("MCP Gateway -> Engine");
+
+    const fromPlainText = parseTaskReportPayloadLenient("已完成 Android 构建与上传");
+    expect(fromPlainText.executiveSummary).toBe("已完成 Android 构建与上传");
+
+    const fromShorthand = parseTaskReportPayloadLenient({
+      decisions: [
+        "先收敛运行态再上报完成",
+        { decision: "保留失败工具行但去红", reason: "降低误导告警", owner: "agent" },
+      ],
+      technicalChoices: [
+        "使用 Zod 预处理兼容 null 与别名",
+        { name: "MCP Schema", choice: "单类型嵌套字段", reason: "兼容 Gemini/Antigravity" },
+      ],
+      architecture: {
+        summary: "服务端收敛 + 前端兜底",
+        modules: ["SchedulingMcpGateway: 工具参数容错", "WorkerLiveChatPanel: 状态与样式渲染"],
+        dataFlow: ["ACP", "StreamStore", "UI"],
+        boundaries: ["", "仅去掉工具失败红框"],
+      },
+      implementation: {
+        summary: "三处协同修复",
+        steps: ["补充单测", "修复协议与 UI"],
+        files: ["apps/server/src/scheduling/scheduling-mcp-gateway.ts", ""],
+      },
+      outcome: {
+        result: "全部验收通过",
+        metrics: { passed: "19 suites", errors: 0 },
+        verification: ["npm run build", "npm test"],
+        risks: ["暂无"],
+      },
+      processArtifactPaths: "artifacts/build.log",
+      wikiDocsUpdated: null,
+    });
+
+    expect(fromShorthand.decisions).toHaveLength(2);
+    expect(fromShorthand.decisions[1]?.owner).toBe("worker");
+    expect(fromShorthand.decisions[1]?.rationale).toBe("降低误导告警");
+    expect(fromShorthand.technicalChoices).toHaveLength(2);
+    expect(fromShorthand.technicalChoices[1]?.topic).toBe("MCP Schema");
+    expect(fromShorthand.technicalChoices[1]?.chosen).toBe("单类型嵌套字段");
+    expect(fromShorthand.architecture.overview).toBe("服务端收敛 + 前端兜底");
+    expect(fromShorthand.architecture.modules).toHaveLength(2);
+    expect(fromShorthand.architecture.dataFlow).toBe("ACP -> StreamStore -> UI");
+    expect(fromShorthand.architecture.boundaries).toEqual(["仅去掉工具失败红框"]);
+    expect(fromShorthand.implementation.approach).toBe("三处协同修复");
+    expect(fromShorthand.implementation.changedFiles).toEqual([
+      "apps/server/src/scheduling/scheduling-mcp-gateway.ts",
+    ]);
+    expect(fromShorthand.outcome.achieved).toBe("全部验收通过");
+    expect(fromShorthand.outcome.metrics).toEqual(["passed: 19 suites", "errors: 0"]);
+    expect(fromShorthand.outcome.verification).toBe("npm run build\nnpm test");
+    expect(fromShorthand.outcome.risksOrFollowups).toEqual(["暂无"]);
+    expect(fromShorthand.processArtifactPaths).toEqual(["artifacts/build.log"]);
+    expect(fromShorthand.wikiDocsUpdated).toEqual([]);
   });
 });

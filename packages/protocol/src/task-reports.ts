@@ -253,17 +253,45 @@ function clampString(value: unknown, maxLen: number): string {
   return `${trimmed.slice(0, maxLen - 1)}…`;
 }
 
-function clampStringList(value: unknown, maxItemLen: number, maxItems: number): string[] {
+function extractStringLike(item: unknown, preferredKeys: readonly string[]): string {
+  if (typeof item === "string") return item.trim();
+  if (typeof item === "number" || typeof item === "boolean") return String(item);
+  if (item && typeof item === "object" && !Array.isArray(item)) {
+    const rec = item as Record<string, unknown>;
+    for (const k of preferredKeys) {
+      const val = rec[k];
+      if (typeof val === "string" && val.trim()) return val.trim();
+    }
+  }
+  return "";
+}
+
+function coerceStringArray(
+  value: unknown,
+  maxItemLen: number,
+  maxItems: number,
+  preferredKeys: readonly string[] = ["path", "file", "name", "label", "title", "text", "summary"],
+): string[] {
+  if (typeof value === "string") {
+    const single = clampString(value, maxItemLen);
+    return single ? [single] : [];
+  }
   if (!Array.isArray(value)) return [];
   const out: string[] = [];
   for (const item of value) {
     if (out.length >= maxItems) break;
-    const clamped = clampString(item, maxItemLen);
+    const rawStr = extractStringLike(item, preferredKeys);
+    const clamped = clampString(rawStr, maxItemLen);
     if (clamped.length > 0) {
       out.push(clamped);
     }
   }
   return out;
+}
+
+function deriveShortTitle(text: string, fallback: string): string {
+  const firstClause = text.split(/[\r\n。；;]+/)[0]?.trim() || text.trim();
+  return clampString(firstClause, 60) || fallback;
 }
 
 const VALID_DECISION_OWNERS = new Set<TaskReportDecisionOwner>([
@@ -274,10 +302,27 @@ const VALID_DECISION_OWNERS = new Set<TaskReportDecisionOwner>([
 ]);
 
 /**
- * 宽容解析任务报告负载（用于读取历史持久化记录与自动合成记录）：
- * 对超长字符串执行安全截断、对超限数组执行裁剪，避免单条历史数据超长导致整个任务报告列表报错归零。
+ * 宽容解析任务报告负载（用于读取历史持久化记录、自动合成记录以及 Worker MCP 容错入参）：
+ * 支持 JSON 字符串、纯文本降级、常见别名映射、单字符串转数组、超长安全截断与空值裁剪。
  */
 export function parseTaskReportPayloadLenient(raw: unknown): TaskReportPayload {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return TaskReportPayloadSchema.parse({});
+    }
+    if (trimmed.startsWith("{")) {
+      try {
+        return parseTaskReportPayloadLenient(JSON.parse(trimmed));
+      } catch {
+        // Fall back to executiveSummary if malformed JSON
+      }
+    }
+    return TaskReportPayloadSchema.parse({
+      executiveSummary: clampString(trimmed, 4000),
+    });
+  }
+
   const fast = TaskReportPayloadSchema.safeParse(raw);
   if (fast.success) {
     return fast.data;
@@ -292,11 +337,28 @@ export function parseTaskReportPayloadLenient(raw: unknown): TaskReportPayload {
   if (Array.isArray(obj.decisions)) {
     for (const item of obj.decisions) {
       if (decisions.length >= 40) break;
+      if (typeof item === "string") {
+        const decisionText = clampString(item, 2000);
+        if (!decisionText) continue;
+        decisions.push({
+          title: deriveShortTitle(decisionText, "关键决策"),
+          decision: decisionText,
+          rationale: "",
+          alternatives: [],
+          owner: "worker",
+        });
+        continue;
+      }
       if (!item || typeof item !== "object" || Array.isArray(item)) continue;
       const rec = item as Record<string, unknown>;
-      const title = clampString(rec.title, 200);
-      const decision = clampString(rec.decision, 2000);
-      if (!title || !decision) continue;
+      const decision = clampString(
+        rec.decision ?? rec.choice ?? rec.summary ?? rec.content ?? rec.title,
+        2000,
+      );
+      if (!decision) continue;
+      const title =
+        clampString(rec.title ?? rec.topic ?? rec.name, 200) ||
+        deriveShortTitle(decision, "关键决策");
       const rawOwner =
         typeof rec.owner === "string" &&
         VALID_DECISION_OWNERS.has(rec.owner as TaskReportDecisionOwner)
@@ -305,8 +367,8 @@ export function parseTaskReportPayloadLenient(raw: unknown): TaskReportPayload {
       decisions.push({
         title,
         decision,
-        rationale: clampString(rec.rationale, 2000),
-        alternatives: clampStringList(rec.alternatives, 400, 12),
+        rationale: clampString(rec.rationale ?? rec.reason ?? rec.why, 2000),
+        alternatives: coerceStringArray(rec.alternatives, 400, 12),
         owner: rawOwner,
       });
     }
@@ -316,83 +378,179 @@ export function parseTaskReportPayloadLenient(raw: unknown): TaskReportPayload {
   if (Array.isArray(obj.technicalChoices)) {
     for (const item of obj.technicalChoices) {
       if (technicalChoices.length >= 40) break;
+      if (typeof item === "string") {
+        const chosen = clampString(item, 1000);
+        if (!chosen) continue;
+        technicalChoices.push({
+          topic: deriveShortTitle(chosen, "技术选型"),
+          chosen,
+          alternatives: [],
+          rationale: chosen,
+        });
+        continue;
+      }
       if (!item || typeof item !== "object" || Array.isArray(item)) continue;
       const rec = item as Record<string, unknown>;
-      const topic = clampString(rec.topic, 200);
-      const chosen = clampString(rec.chosen, 1000);
-      const rationale = clampString(rec.rationale, 2000) || chosen;
+      const chosen = clampString(
+        rec.chosen ?? rec.choice ?? rec.selected ?? rec.decision ?? rec.option ?? rec.technology,
+        1000,
+      );
+      const topic =
+        clampString(rec.topic ?? rec.title ?? rec.name ?? rec.area, 200) ||
+        (chosen ? deriveShortTitle(chosen, "技术选型") : "");
+      const rationale =
+        clampString(rec.rationale ?? rec.reason ?? rec.why, 2000) || chosen;
       if (!topic || !chosen) continue;
-      const tradeoffs = clampString(rec.tradeoffs, 1000);
+      const tradeoffs =
+        typeof rec.tradeoffs === "string"
+          ? clampString(rec.tradeoffs, 1000)
+          : Array.isArray(rec.tradeoffs)
+            ? clampString(coerceStringArray(rec.tradeoffs, 400, 10).join("; "), 1000)
+            : "";
       technicalChoices.push({
         topic,
         chosen,
-        alternatives: clampStringList(rec.alternatives, 400, 12),
+        alternatives: coerceStringArray(rec.alternatives, 400, 12),
         rationale,
         ...(tradeoffs ? { tradeoffs } : {}),
       });
     }
   }
 
-  const rawArch =
+  const rawArchObj =
     obj.architecture &&
     typeof obj.architecture === "object" &&
     !Array.isArray(obj.architecture)
       ? (obj.architecture as Record<string, unknown>)
       : {};
+  const archOverview =
+    typeof obj.architecture === "string"
+      ? clampString(obj.architecture, 4000)
+      : clampString(rawArchObj.overview ?? rawArchObj.summary ?? rawArchObj.description, 4000);
   const modules: TaskReportArchitectureModule[] = [];
-  if (Array.isArray(rawArch.modules)) {
-    for (const item of rawArch.modules) {
+  if (Array.isArray(rawArchObj.modules)) {
+    for (const item of rawArchObj.modules) {
       if (modules.length >= 30) break;
+      if (typeof item === "string") {
+        const clean = item.trim();
+        if (!clean) continue;
+        const sepIdx = clean.search(/[:：]/);
+        if (sepIdx > 0) {
+          const name = clampString(clean.slice(0, sepIdx), 160);
+          const responsibility = clampString(clean.slice(sepIdx + 1), 600);
+          if (name && responsibility) {
+            modules.push({ name, responsibility, paths: [] });
+          }
+        } else {
+          modules.push({
+            name: deriveShortTitle(clean, "模块"),
+            responsibility: clampString(clean, 600),
+            paths: [],
+          });
+        }
+        continue;
+      }
       if (!item || typeof item !== "object" || Array.isArray(item)) continue;
       const rec = item as Record<string, unknown>;
-      const name = clampString(rec.name, 160);
-      const responsibility = clampString(rec.responsibility, 600);
+      const name = clampString(rec.name ?? rec.module ?? rec.title, 160);
+      const responsibility = clampString(
+        rec.responsibility ?? rec.description ?? rec.role ?? rec.summary,
+        600,
+      );
       if (!name || !responsibility) continue;
       modules.push({
         name,
         responsibility,
-        paths: clampStringList(rec.paths, 300, 20),
+        paths: coerceStringArray(rec.paths ?? rec.files ?? rec.file ?? rec.path, 300, 20),
       });
     }
   }
-  const diagramMermaid = clampString(rawArch.diagramMermaid, 6000);
+  const rawDataFlow = rawArchObj.dataFlow;
+  const archDataFlow = Array.isArray(rawDataFlow)
+    ? clampString(coerceStringArray(rawDataFlow, 400, 20).join(" -> "), 3000)
+    : clampString(rawDataFlow, 3000);
+  const diagramMermaid = clampString(rawArchObj.diagramMermaid, 6000);
 
-  const rawImpl =
+  const rawImplObj =
     obj.implementation &&
     typeof obj.implementation === "object" &&
     !Array.isArray(obj.implementation)
       ? (obj.implementation as Record<string, unknown>)
       : {};
+  const implApproach =
+    typeof obj.implementation === "string"
+      ? clampString(obj.implementation, 4000)
+      : clampString(
+          rawImplObj.approach ?? rawImplObj.summary ?? rawImplObj.description ?? rawImplObj.plan,
+          4000,
+        );
+  const implSteps = Array.isArray(obj.implementation)
+    ? coerceStringArray(obj.implementation, 500, 30)
+    : coerceStringArray(rawImplObj.steps, 500, 30);
+  const implChangedFiles = coerceStringArray(
+    rawImplObj.changedFiles ?? rawImplObj.files ?? rawImplObj.modifiedFiles,
+    300,
+    100,
+  );
 
-  const rawOutcome =
+  const rawOutcomeObj =
     obj.outcome && typeof obj.outcome === "object" && !Array.isArray(obj.outcome)
       ? (obj.outcome as Record<string, unknown>)
       : {};
+  const outcomeAchieved =
+    typeof obj.outcome === "string"
+      ? clampString(obj.outcome, 4000)
+      : clampString(rawOutcomeObj.achieved ?? rawOutcomeObj.summary ?? rawOutcomeObj.result, 4000);
+  let outcomeMetrics: string[] = [];
+  if (
+    rawOutcomeObj.metrics &&
+    typeof rawOutcomeObj.metrics === "object" &&
+    !Array.isArray(rawOutcomeObj.metrics)
+  ) {
+    outcomeMetrics = Object.entries(rawOutcomeObj.metrics as Record<string, unknown>)
+      .slice(0, 20)
+      .map(([k, v]) => clampString(`${k}: ${String(v)}`, 400))
+      .filter(Boolean);
+  } else {
+    outcomeMetrics = coerceStringArray(rawOutcomeObj.metrics, 400, 20);
+  }
+  const rawVerification = rawOutcomeObj.verification;
+  const outcomeVerification = Array.isArray(rawVerification)
+    ? clampString(coerceStringArray(rawVerification, 600, 20).join("\n"), 4000)
+    : clampString(rawVerification, 4000);
+  const outcomeRisks = coerceStringArray(
+    rawOutcomeObj.risksOrFollowups ??
+      rawOutcomeObj.risks ??
+      rawOutcomeObj.followups ??
+      rawOutcomeObj.followUps,
+    400,
+    20,
+  );
 
   return TaskReportPayloadSchema.parse({
-    executiveSummary: clampString(obj.executiveSummary, 4000),
+    executiveSummary: clampString(obj.executiveSummary ?? obj.summary, 4000),
     decisions,
     technicalChoices,
     architecture: {
-      overview: clampString(rawArch.overview, 4000),
+      overview: archOverview,
       modules,
-      dataFlow: clampString(rawArch.dataFlow, 3000),
-      boundaries: clampStringList(rawArch.boundaries, 400, 20),
+      dataFlow: archDataFlow,
+      boundaries: coerceStringArray(rawArchObj.boundaries, 400, 20),
       ...(diagramMermaid ? { diagramMermaid } : {}),
     },
     implementation: {
-      approach: clampString(rawImpl.approach, 4000),
-      steps: clampStringList(rawImpl.steps, 500, 30),
-      changedFiles: clampStringList(rawImpl.changedFiles, 300, 100),
+      approach: implApproach,
+      steps: implSteps,
+      changedFiles: implChangedFiles,
     },
     outcome: {
-      achieved: clampString(rawOutcome.achieved, 4000),
-      metrics: clampStringList(rawOutcome.metrics, 400, 20),
-      verification: clampString(rawOutcome.verification, 4000),
-      risksOrFollowups: clampStringList(rawOutcome.risksOrFollowups, 400, 20),
+      achieved: outcomeAchieved,
+      metrics: outcomeMetrics,
+      verification: outcomeVerification,
+      risksOrFollowups: outcomeRisks,
     },
-    processArtifactPaths: clampStringList(obj.processArtifactPaths, 300, 60),
-    wikiDocsUpdated: clampStringList(obj.wikiDocsUpdated, 300, 40),
+    processArtifactPaths: coerceStringArray(obj.processArtifactPaths, 300, 60),
+    wikiDocsUpdated: coerceStringArray(obj.wikiDocsUpdated, 300, 40),
   });
 }
 

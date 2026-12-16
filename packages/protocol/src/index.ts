@@ -20,3 +20,4 @@ export * from "./worker-stream.js";
 export * from "./studio-global-dispatch.js";
 export * from "./updates.js";
 export * from "./plugins.js";
+export * from "./output-language.js";

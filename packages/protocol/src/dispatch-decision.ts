@@ -99,7 +99,9 @@ const CONFLICT_AREA_RULES: ReadonlyArray<{
 }> = [
   {
     test: (p) =>
-      p.includes("constraints.md") || p.startsWith("docs/_ledger/"),
+      p.includes("constraints.md") ||
+      p.startsWith("docs/_ledger/") ||
+      p.startsWith(".gamestudio/ledger/"),
     label: "架构约束账本与规划文档",
   },
   {

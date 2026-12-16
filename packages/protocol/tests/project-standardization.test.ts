@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as protocol from "../src/index.js";
 import {
   ApplyProjectStandardizationBodySchema,
   KnowledgeExclusionReasonSchema,
@@ -7,6 +8,7 @@ import {
   ProjectStructureManifestSchema,
   RollbackProjectStandardizationBodySchema,
   StandardizationModeSchema,
+  classifyConflictFeatureArea,
 } from "../src/index.js";
 
 describe("project-standardization protocol schemas", () => {
@@ -149,5 +151,76 @@ describe("project-standardization protocol schemas", () => {
     });
     expect(audit.complianceScore).toBe(92);
     expect(audit.grade).toBe("standard");
+    expect(manifest.artifactRoot).toBe(".gamestudio");
+  });
+
+  it("supports workspace directory browser, creation, binding schemas and .gamestudio/ledger conflict classification", () => {
+    const schemas = protocol as Record<string, { parse: (v: unknown) => unknown }>;
+    expect(schemas.WorkspaceDirEntrySchema).toBeDefined();
+    expect(schemas.WorkspaceQuickRootSchema).toBeDefined();
+    expect(schemas.BrowseWorkspaceDirsResponseSchema).toBeDefined();
+    expect(schemas.CreateWorkspaceDirBodySchema).toBeDefined();
+    expect(schemas.BindProjectWorkspaceBodySchema).toBeDefined();
+
+    const entry = schemas.WorkspaceDirEntrySchema!.parse({
+      name: "MyUnityGame",
+      path: "/Volumes/FData/Games/MyUnityGame",
+      isGitRepo: true,
+      hasGamestudioDir: true,
+      detectedEngine: "unity",
+      readable: true,
+    });
+    expect(entry).toMatchObject({
+      name: "MyUnityGame",
+      isGitRepo: true,
+      hasGamestudioDir: true,
+      detectedEngine: "unity",
+    });
+
+    const quickRoot = schemas.WorkspaceQuickRootSchema!.parse({
+      id: "default-games",
+      label: "默认新建项目目录",
+      path: "/Volumes/FData/Games",
+      kind: "default_games",
+    });
+    expect(quickRoot).toMatchObject({ kind: "default_games" });
+
+    const browseRes = schemas.BrowseWorkspaceDirsResponseSchema!.parse({
+      currentPath: "/Volumes/FData/Games",
+      parentPath: "/Volumes/FData",
+      defaultNewProjectParentDir: "/Volumes/FData/Games",
+      quickRoots: [quickRoot],
+      entries: [entry],
+      truncated: false,
+    });
+    expect(browseRes).toMatchObject({
+      currentPath: "/Volumes/FData/Games",
+      truncated: false,
+    });
+
+    const createDirBody = schemas.CreateWorkspaceDirBodySchema!.parse({
+      parentPath: "/Volumes/FData/Games",
+      name: "NewFolder",
+    });
+    expect(createDirBody).toMatchObject({ name: "NewFolder" });
+    expect(() =>
+      schemas.CreateWorkspaceDirBodySchema!.parse({
+        parentPath: "/Volumes/FData/Games",
+        name: "   ",
+      }),
+    ).toThrow();
+
+    const bindBody = schemas.BindProjectWorkspaceBodySchema!.parse({
+      localPath: "/Volumes/FData/Games/MyUnityGame",
+    });
+    expect(bindBody).toMatchObject({
+      localPath: "/Volumes/FData/Games/MyUnityGame",
+      standardize: true,
+      standardizationMode: "non_destructive",
+    });
+
+    expect(
+      classifyConflictFeatureArea(".gamestudio/ledger/CONSTRAINTS.md"),
+    ).toBe("架构约束账本与规划文档");
   });
 });

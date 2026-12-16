@@ -112,6 +112,7 @@ export type StandardizationBackupSummary = z.infer<
 export const ProjectStructureManifestSchema = z.object({
   schemaVersion: z.literal(1),
   standardVersion: z.string().min(1),
+  artifactRoot: z.string().min(1).default(".gamestudio"),
   projectName: z.string().min(1),
   engineType: ProjectEngineTypeSchema,
   standardizationMode: StandardizationModeSchema,
@@ -249,4 +250,67 @@ export const StandardizationRollbackResultSchema = z.object({
 });
 export type StandardizationRollbackResult = z.infer<
   typeof StandardizationRollbackResultSchema
+>;
+
+/** 工作区目录浏览条目 */
+export const WorkspaceDirEntrySchema = z.object({
+  name: z.string().min(1),
+  path: z.string().min(1),
+  isGitRepo: z.boolean(),
+  hasGamestudioDir: z.boolean(),
+  detectedEngine: ProjectEngineTypeSchema,
+  readable: z.boolean().default(true),
+});
+export type WorkspaceDirEntry = z.infer<typeof WorkspaceDirEntrySchema>;
+
+/** 常用工作区快捷入口 */
+export const WorkspaceQuickRootKindSchema = z.enum([
+  "default_games",
+  "existing_projects",
+  "home",
+  "common",
+  "volume",
+]);
+export type WorkspaceQuickRootKind = z.infer<
+  typeof WorkspaceQuickRootKindSchema
+>;
+
+export const WorkspaceQuickRootSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  path: z.string().min(1),
+  kind: WorkspaceQuickRootKindSchema,
+});
+export type WorkspaceQuickRoot = z.infer<typeof WorkspaceQuickRootSchema>;
+
+/** GET /api/filesystem/directories 响应体 */
+export const BrowseWorkspaceDirsResponseSchema = z.object({
+  currentPath: z.string().min(1),
+  parentPath: z.string().nullable(),
+  defaultNewProjectParentDir: z.string().min(1),
+  quickRoots: z.array(WorkspaceQuickRootSchema),
+  entries: z.array(WorkspaceDirEntrySchema),
+  truncated: z.boolean(),
+});
+export type BrowseWorkspaceDirsResponse = z.infer<
+  typeof BrowseWorkspaceDirsResponseSchema
+>;
+
+/** POST /api/filesystem/directories 请求体 */
+export const CreateWorkspaceDirBodySchema = z.object({
+  parentPath: z.string().trim().min(1),
+  name: z.string().trim().min(1).max(120),
+});
+export type CreateWorkspaceDirBody = z.infer<
+  typeof CreateWorkspaceDirBodySchema
+>;
+
+/** PATCH /api/projects/:id/workspace 请求体 */
+export const BindProjectWorkspaceBodySchema = z.object({
+  localPath: z.string().trim().min(1),
+  standardize: z.boolean().default(true),
+  standardizationMode: StandardizationModeSchema.default("non_destructive"),
+});
+export type BindProjectWorkspaceBody = z.infer<
+  typeof BindProjectWorkspaceBodySchema
 >;
