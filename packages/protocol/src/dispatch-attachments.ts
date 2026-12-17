@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ChatInteractionModeSchema } from "./super-agent-harness.js";
 
 export const DISPATCH_IMAGE_ALLOWED_MIME_TYPES = [
   "image/png",
@@ -50,10 +51,12 @@ export const SendDispatchMessageSchema = z
       .max(DISPATCH_MESSAGE_MAX_ATTACHMENTS)
       .optional()
       .default([]),
+    mode: ChatInteractionModeSchema.optional(),
   })
   .transform((data) => ({
     text: data.text.trim(),
     attachmentIds: Array.from(new Set(data.attachmentIds)),
+    ...(data.mode !== undefined ? { mode: data.mode } : {}),
   }))
   .refine(
     (data) => data.text.length > 0 || data.attachmentIds.length > 0,

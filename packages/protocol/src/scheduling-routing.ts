@@ -22,6 +22,10 @@ export const SCHEDULING_TASK_TYPES: ReadonlyArray<SchedulingTaskType> = [
   "integration",
 ];
 
+/** 合入前异构盲审模式：off=关闭，graded=按轨道与视觉类型智能开启（默认），all=全部开启 */
+export const PreMergeReviewModeSchema = z.enum(["off", "graded", "all"]);
+export type PreMergeReviewMode = z.infer<typeof PreMergeReviewModeSchema>;
+
 /** 模型能力分档：用于额度切换时的弱模型/免费模型降级底线拦截 */
 export const ModelCapabilityTierSchema = z.enum(["t3", "t2", "t1", "free"]);
 export type ModelCapabilityTier = z.infer<typeof ModelCapabilityTierSchema>;
@@ -46,6 +50,7 @@ export const ModelFallbackPolicySchema = z.object({
   crossCliConsultEnabled: z.boolean().default(true),
   crossCliDelegateEnabled: z.boolean().default(true),
   autoPreMergeReviewEnabled: z.boolean().default(false),
+  preMergeReviewMode: PreMergeReviewModeSchema.default("graded"),
   maxConsultsPerTicket: z.number().int().min(0).max(10).default(3),
   maxDelegatesPerTicket: z.number().int().min(0).max(5).default(2),
 });
@@ -62,6 +67,7 @@ export const DEFAULT_MODEL_FALLBACK_POLICY: ModelFallbackPolicy = {
   crossCliConsultEnabled: true,
   crossCliDelegateEnabled: true,
   autoPreMergeReviewEnabled: false,
+  preMergeReviewMode: "graded",
   maxConsultsPerTicket: 3,
   maxDelegatesPerTicket: 2,
 };
@@ -320,6 +326,19 @@ export function normalizeModelFallbackPolicy(raw: unknown): ModelFallbackPolicy 
   const retentionRaw = Number(source.streamRetentionDays);
   const consultMaxRaw = Number(source.maxConsultsPerTicket);
   const delegateMaxRaw = Number(source.maxDelegatesPerTicket);
+  const rawMode = source.preMergeReviewMode;
+  const parsedMode = PreMergeReviewModeSchema.safeParse(rawMode);
+  const hasExplicitLegacyFlag = typeof source.autoPreMergeReviewEnabled === "boolean";
+  const resolvedPreMergeReviewMode: PreMergeReviewMode = parsedMode.success
+    ? parsedMode.data
+    : hasExplicitLegacyFlag
+      ? source.autoPreMergeReviewEnabled === true
+        ? "all"
+        : "off"
+      : DEFAULT_MODEL_FALLBACK_POLICY.preMergeReviewMode;
+  const resolvedAutoPreMergeFlag =
+    resolvedPreMergeReviewMode === "all" ||
+    (resolvedPreMergeReviewMode === "graded" && source.autoPreMergeReviewEnabled === true);
   return {
     enabled: source.enabled !== false,
     autoSameModelCrossProvider: source.autoSameModelCrossProvider !== false,
@@ -334,7 +353,8 @@ export function normalizeModelFallbackPolicy(raw: unknown): ModelFallbackPolicy 
     globalFallbacks: sanitizeFallbackTargets(source.globalFallbacks, 8),
     crossCliConsultEnabled: source.crossCliConsultEnabled !== false,
     crossCliDelegateEnabled: source.crossCliDelegateEnabled !== false,
-    autoPreMergeReviewEnabled: source.autoPreMergeReviewEnabled === true,
+    autoPreMergeReviewEnabled: resolvedAutoPreMergeFlag,
+    preMergeReviewMode: resolvedPreMergeReviewMode,
     maxConsultsPerTicket: Number.isFinite(consultMaxRaw)
       ? Math.max(0, Math.min(10, Math.round(consultMaxRaw)))
       : DEFAULT_MODEL_FALLBACK_POLICY.maxConsultsPerTicket,

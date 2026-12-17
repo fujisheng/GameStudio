@@ -22,3 +22,4 @@ export * from "./studio-global-dispatch.js";
 export * from "./updates.js";
 export * from "./plugins.js";
 export * from "./output-language.js";
+export * from "./super-agent-harness.js";
