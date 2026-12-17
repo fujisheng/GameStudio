@@ -18,8 +18,11 @@ import {
   parseRelayPairingString,
   type ModelFallbackPolicy,
   type OutputLanguage,
+  type PreMergeReviewMode,
   type SchedulingTaskType,
   type TaskTypeRoutingRule,
+  type TasteProfile,
+  type TasteProfileCategory,
 } from "@gamestudio/protocol";
 import {
   api,
@@ -311,6 +314,13 @@ export function StudioSettingsView() {
   const [expandedTaskFallbacks, setExpandedTaskFallbacks] = useState<
     Record<string, boolean>
   >({});
+  const [studioTasteProfile, setStudioTasteProfile] = useState<TasteProfile | null>(
+    null,
+  );
+  const [newTasteRule, setNewTasteRule] = useState("");
+  const [newTasteCategory, setNewTasteCategory] =
+    useState<TasteProfileCategory>("aesthetic");
+  const [savingTasteItem, setSavingTasteItem] = useState(false);
   const [isSettingsDirty, setIsSettingsDirty] = useState(false);
   const isSettingsDirtyRef = useRef(false);
   const lastHydratedSettingsJsonRef = useRef<string | null>(null);
@@ -549,6 +559,14 @@ export function StudioSettingsView() {
         }
       })
       .catch(() => undefined);
+    if (typeof api.getStudioTasteProfile === "function") {
+      void api
+        .getStudioTasteProfile()
+        .then((res) => {
+          if (res?.profile) setStudioTasteProfile(res.profile);
+        })
+        .catch(() => undefined);
+    }
   }, [setStudioSettingsSnapshot]);
 
   useEffect(() => {
@@ -2323,20 +2341,29 @@ export function StudioSettingsView() {
 
                     <SettingsRow
                       label="合并前异构盲审"
-                      help={UI_HELP_COPY.crossCliReview}
+                      help={UI_HELP_COPY.preMergeReviewMode}
                     >
-                      <SettingsSwitch
-                        testId="settings-failover-auto-review-enabled"
+                      <StudioSelect
                         ariaLabel="合并前异构盲审"
-                        checked={modelFallbackPolicy.autoPreMergeReviewEnabled}
+                        testId="settings-failover-pre-merge-review-mode"
+                        value={modelFallbackPolicy.preMergeReviewMode ?? "graded"}
                         disabled={!canManage}
-                        onChange={(checked) => {
+                        onChange={(val) => {
                           markSettingsDirty();
+                          const nextMode: PreMergeReviewMode =
+                            val === "all" || val === "off" ? val : "graded";
                           setModelFallbackPolicy((prev) => ({
                             ...prev,
-                            autoPreMergeReviewEnabled: checked,
+                            preMergeReviewMode: nextMode,
+                            autoPreMergeReviewEnabled: nextMode !== "off",
                           }));
                         }}
+                        options={[
+                          { value: "graded", label: "分级智能盲审（推荐）" },
+                          { value: "all", label: "全量盲审" },
+                          { value: "off", label: "关闭" },
+                        ]}
+                        className="w-full sm:w-[196px] max-w-full min-w-0"
                       />
                     </SettingsRow>
                   </SettingsSection>
@@ -2424,6 +2451,145 @@ export function StudioSettingsView() {
                         className="w-full sm:w-[196px] max-w-full min-w-0"
                       />
                     </SettingsRow>
+                  </SettingsSection>
+
+                  <SettingsSection
+                    id="settings-taste-profile-section"
+                    testId="settings-taste-profile-card"
+                    title="工作室品味与软偏好（Taste Profile）"
+                    help={UI_HELP_COPY.studioTasteProfile}
+                    highlighted={
+                      highlightedAnchor === "settings-taste-profile-section"
+                    }
+                  >
+                    <div className="px-4 py-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <StudioSelect
+                          ariaLabel="品味类别"
+                          testId="settings-taste-category-select"
+                          value={newTasteCategory}
+                          disabled={!canManage || savingTasteItem}
+                          onChange={(val) =>
+                            setNewTasteCategory(val as TasteProfileCategory)
+                          }
+                          options={[
+                            { value: "aesthetic", label: "审美" },
+                            { value: "interaction", label: "交互" },
+                            { value: "architecture", label: "架构" },
+                            { value: "workflow", label: "工作流" },
+                            { value: "guard", label: "边界保护" },
+                          ]}
+                          className="w-28 shrink-0"
+                        />
+                        <input
+                          type="text"
+                          data-testid="settings-taste-rule-input"
+                          value={newTasteRule}
+                          disabled={!canManage || savingTasteItem}
+                          onChange={(e) => setNewTasteRule(e.target.value)}
+                          onKeyDown={async (e) => {
+                            if (
+                              e.key === "Enter" &&
+                              newTasteRule.trim() &&
+                              typeof api.addStudioTasteItem === "function"
+                            ) {
+                              e.preventDefault();
+                              setSavingTasteItem(true);
+                              try {
+                                const res = await api.addStudioTasteItem({
+                                  category: newTasteCategory,
+                                  rule: newTasteRule.trim(),
+                                });
+                                setStudioTasteProfile(res.profile);
+                                setNewTasteRule("");
+                              } finally {
+                                setSavingTasteItem(false);
+                              }
+                            }
+                          }}
+                          placeholder="新增一条跨项目审美/工程习惯偏好（上限 15 条）…"
+                          className="gs-input flex-1 min-w-[200px] h-8 px-2.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          data-testid="settings-taste-rule-add-btn"
+                          disabled={
+                            !canManage || savingTasteItem || !newTasteRule.trim()
+                          }
+                          onClick={async () => {
+                            if (
+                              !newTasteRule.trim() ||
+                              typeof api.addStudioTasteItem !== "function"
+                            ) {
+                              return;
+                            }
+                            setSavingTasteItem(true);
+                            try {
+                              const res = await api.addStudioTasteItem({
+                                category: newTasteCategory,
+                                rule: newTasteRule.trim(),
+                              });
+                              setStudioTasteProfile(res.profile);
+                              setNewTasteRule("");
+                            } finally {
+                              setSavingTasteItem(false);
+                            }
+                          }}
+                          className="gs-btn-ghost inline-flex h-8 shrink-0 items-center rounded-lg border px-2.5 text-xs font-medium disabled:opacity-40"
+                        >
+                          添加
+                        </button>
+                      </div>
+
+                      {(studioTasteProfile?.items ?? []).length === 0 ? (
+                        <div className="text-[11.5px] gs-text-muted">
+                          暂未添加工作室级品味条款；新增后将自动注入所有项目的方案探索与交付审查提示中。
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-[var(--gs-hairline)]">
+                          {(studioTasteProfile?.items ?? []).map((item) => (
+                            <div
+                              key={item.id}
+                              data-testid={`settings-taste-item-${item.id}`}
+                              className="flex items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-xs"
+                            >
+                              <div className="min-w-0 flex-1 flex items-center gap-2">
+                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                                  {item.category}
+                                </span>
+                                <span className="truncate text-[var(--gs-text)]">
+                                  {item.rule}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                data-testid={`settings-taste-delete-${item.id}`}
+                                disabled={!canManage || savingTasteItem}
+                                onClick={async () => {
+                                  if (
+                                    typeof api.deleteStudioTasteItem !== "function"
+                                  ) {
+                                    return;
+                                  }
+                                  setSavingTasteItem(true);
+                                  try {
+                                    const res = await api.deleteStudioTasteItem(
+                                      item.id,
+                                    );
+                                    setStudioTasteProfile(res.profile);
+                                  } finally {
+                                    setSavingTasteItem(false);
+                                  }
+                                }}
+                                className="gs-btn-ghost shrink-0 rounded-md border px-2 py-0.5 text-[11px] gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-40"
+                              >
+                                移除
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </SettingsSection>
 
                   {renderServerSettingsSaveBar()}

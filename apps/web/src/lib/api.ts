@@ -5,6 +5,7 @@ import type {
   BlindReviewResult,
   Blocker,
   CapabilityCategory,
+  ChatInteractionMode,
   ClassifiedProjectDoc,
   Conversation,
   ConversationKind,
@@ -16,6 +17,17 @@ import type {
   DiscussionStatus,
   DispatchAttachment,
   ExecutionModelSource,
+  ExplorePlan,
+  ExplorePlanStatus,
+  ExploreTodoTask,
+  IntentLane,
+  PreMergeReviewMode,
+  ProjectHookRule,
+  ProjectHooksConfig,
+  SprintContract,
+  StandingRuleProposal,
+  TasteProfile,
+  TasteProfileCategory,
   ExecutionTraceBatchSummary,
   ExecutionTraceCoordinatorMeta,
   ExecutionTraceEdge,
@@ -180,16 +192,28 @@ import { validateRelayUrl } from "@gamestudio/protocol";
 
 export type {
   BlindReviewResult,
+  ChatInteractionMode,
   ExecutionModelSource,
   ExecutionTraceBatchSummary,
+  ExplorePlan,
+  ExplorePlanStatus,
+  ExploreTodoTask,
+  IntentLane,
   MandateFidelityMetadata,
   ManualHandoffRequest,
   ModelFallbackPolicy,
   ModelFallbackTarget,
   ModelSwitchMode,
   PendingCoordinatorSwitch,
+  PreMergeReviewMode,
+  ProjectHookRule,
+  ProjectHooksConfig,
   QuotaPoolCooldown,
   SchedulingInteraction,
+  SprintContract,
+  StandingRuleProposal,
+  TasteProfile,
+  TasteProfileCategory,
   ExecutionTraceCoordinatorMeta,
   ExecutionTraceEdge,
   ExecutionTraceEdgeKind,
@@ -755,6 +779,8 @@ export interface WorkerJob {
   producerVerbatim?: string | null;
   coordinatorSummary?: string | null;
   mandateFidelity?: MandateFidelityMetadata | null;
+  intentLane?: IntentLane | null;
+  sprintContract?: SprintContract | null;
   dependsOnJobIds: string[];
   attemptNo: number;
   maxAutoHealRounds: number;
@@ -3222,14 +3248,27 @@ export const api = {
   sendDispatchMessage(
     projectId: string,
     text: string,
-    options?: { signal?: AbortSignal; attachmentIds?: string[] },
+    options?: {
+      signal?: AbortSignal;
+      attachmentIds?: string[];
+      mode?: ChatInteractionMode;
+    },
   ) {
     const attachmentIds = options?.attachmentIds?.filter(Boolean) ?? [];
-    const payload =
-      attachmentIds.length > 0 ? { text, attachmentIds } : { text };
+    const payload: Record<string, unknown> = {
+      text,
+      ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+      ...(options?.mode === "explore" ? { mode: "explore" } : {}),
+    };
     return requestJson<{
       userMessage: DispatchMessage;
       thread: ProjectDispatchThread;
+      receipt?: {
+        messageId: string;
+        routeTarget: "fast_command" | "explore" | "coordinator";
+        lane: IntentLane;
+        reason: string;
+      };
     }>(`/api/projects/${encodeURIComponent(projectId)}/dispatch/messages`, {
       method: "POST",
       body: JSON.stringify(payload),
@@ -3954,6 +3993,116 @@ export const api = {
   getCustomPluginPreviewStatus(projectId: string, pluginId: string) {
     return requestJson<CustomPluginPreviewStatusResponse>(
       `/api/projects/${encodeURIComponent(projectId)}/plugins/${encodeURIComponent(pluginId)}/preview-status`,
+    );
+  },
+
+  /** Super Agent Harness v2 APIs */
+  getProjectHarnessState(projectId: string) {
+    return requestJson<{
+      activePlan: ExplorePlan | null;
+      plans: ExplorePlan[];
+      hooks: ProjectHooksConfig;
+      projectTasteProfile: TasteProfile;
+      studioTasteProfile: TasteProfile;
+    }>(`/api/projects/${encodeURIComponent(projectId)}/harness/state`);
+  },
+
+  updateExplorePlan(
+    projectId: string,
+    planId: string,
+    patch: Partial<
+      Pick<
+        ExplorePlan,
+        | "title"
+        | "summary"
+        | "goals"
+        | "nonGoals"
+        | "lockedDecisions"
+        | "defaultAssumptions"
+        | "acceptanceCriteria"
+        | "tasks"
+        | "status"
+      >
+    >,
+  ) {
+    return requestJson<{ plan: ExplorePlan }>(
+      `/api/projects/${encodeURIComponent(projectId)}/explore/plans/${encodeURIComponent(planId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  saveExplorePlan(
+    projectId: string,
+    planId: string,
+    options?: { promoteToWiki?: boolean },
+  ) {
+    return requestJson<{ plan: ExplorePlan; artifactPath: string | null }>(
+      `/api/projects/${encodeURIComponent(projectId)}/explore/plans/${encodeURIComponent(planId)}/save`,
+      { method: "POST", body: JSON.stringify(options ?? {}) },
+    );
+  },
+
+  expandExplorePlan(
+    projectId: string,
+    planId: string,
+    options?: { selectedTaskKeys?: string[] },
+  ) {
+    return requestJson<{ plan: ExplorePlan; tickets: SchedulingTicket[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/explore/plans/${encodeURIComponent(planId)}/expand`,
+      { method: "POST", body: JSON.stringify(options ?? {}) },
+    );
+  },
+
+  skipExplorePlanToDispatch(projectId: string, planId: string) {
+    return requestJson<{ plan: ExplorePlan; queued: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/explore/plans/${encodeURIComponent(planId)}/skip-to-dispatch`,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+  },
+
+  upsertProjectHookRule(projectId: string, rule: ProjectHookRule) {
+    return requestJson<{ hooks: ProjectHooksConfig }>(
+      `/api/projects/${encodeURIComponent(projectId)}/harness/hooks/rules`,
+      { method: "POST", body: JSON.stringify(rule) },
+    );
+  },
+
+  deleteProjectHookRule(projectId: string, ruleId: string) {
+    return requestJson<{ hooks: ProjectHooksConfig }>(
+      `/api/projects/${encodeURIComponent(projectId)}/harness/hooks/rules/${encodeURIComponent(ruleId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  getStudioTasteProfile() {
+    return requestJson<{ profile: TasteProfile }>("/api/harness/taste-profile");
+  },
+
+  addStudioTasteItem(input: {
+    category?: TasteProfileCategory;
+    rule: string;
+    rationale?: string;
+  }) {
+    return requestJson<{ profile: TasteProfile }>("/api/harness/taste-profile", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+
+  updateStudioTasteItem(
+    itemId: string,
+    patch: { category?: TasteProfileCategory; rule?: string; enabled?: boolean },
+  ) {
+    return requestJson<{ profile: TasteProfile }>(
+      `/api/harness/taste-profile/${encodeURIComponent(itemId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+    );
+  },
+
+  deleteStudioTasteItem(itemId: string) {
+    return requestJson<{ profile: TasteProfile }>(
+      `/api/harness/taste-profile/${encodeURIComponent(itemId)}`,
+      { method: "DELETE" },
     );
   },
 };

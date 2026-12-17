@@ -74,7 +74,9 @@ export type HelpCopyKey =
   | "triage"
   | "evolutionProposal"
   | "sandboxDryRun"
-  | "quotaCooldownPool";
+  | "quotaCooldownPool"
+  | "preMergeReviewMode"
+  | "studioTasteProfile";
 
 /**
  * Centralized accurate explanations for complex GameStudio concepts surfaced via `?` help tips.
@@ -364,5 +366,13 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
   quotaCooldownPool: {
     title: "限额冷却池",
     body: "模型触及上游限额后进入临时冷却，期间优先跳过该池以免反复报错；支持手动提前解除冷却。",
+  },
+  preMergeReviewMode: {
+    title: "分级合入盲审策略",
+    body: "分级模式自动跳过简单编码小修，重点为前端、美术及默认假设改动执行跨 CLI 盲审。",
+  },
+  studioTasteProfile: {
+    title: "工作室品味记忆",
+    body: "精简维护审美与交互偏好条款，派单时自动注入方案探索、Worker 与盲审提示词中。",
   },
 };

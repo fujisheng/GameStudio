@@ -33,6 +33,13 @@ import {
 
 export type LightboxStageBackdrop = "checker" | "dark" | "light";
 
+export interface MediaRegionAnnotation {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface MediaLightboxProps {
   open: boolean;
   items: readonly MediaLightboxItem[];
@@ -44,6 +51,11 @@ export interface MediaLightboxProps {
   closeAriaLabel?: string;
   initialBackdrop?: LightboxStageBackdrop;
   extraActions?: (item: MediaLightboxItem) => ReactNode;
+  onSubmitRegionSteer?: (input: {
+    item: MediaLightboxItem;
+    region: MediaRegionAnnotation;
+    note: string;
+  }) => Promise<void> | void;
 }
 
 const FALLBACK_STAGE_SIZE: MediaSize = { width: 960, height: 640 };
@@ -59,6 +71,7 @@ export function MediaLightbox({
   closeAriaLabel = "关闭大图查看",
   initialBackdrop = "checker",
   extraActions,
+  onSubmitRegionSteer,
 }: MediaLightboxProps) {
   const reducedMotion = usePrefersReducedMotion();
   const safeIndex =
@@ -79,6 +92,13 @@ export function MediaLightbox({
   const [infoOpen, setInfoOpen] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [annotateMode, setAnnotateMode] = useState(false);
+  const [selectedRegion, setSelectedRegion] = useState<MediaRegionAnnotation | null>(
+    null,
+  );
+  const [regionNote, setRegionNote] = useState("");
+  const [submittingRegion, setSubmittingRegion] = useState(false);
+  const regionDragStartRef = useRef<MediaPoint | null>(null);
 
   const effectiveViewport = useMemo<MediaSize>(
     () =>
@@ -191,6 +211,9 @@ export function MediaLightbox({
     setStatus("loading");
     setCopiedPath(false);
     setIsDragging(false);
+    setSelectedRegion(null);
+    setRegionNote("");
+    regionDragStartRef.current = null;
     activePointersRef.current.clear();
     dragSessionRef.current = null;
     pinchSessionRef.current = null;
@@ -356,7 +379,17 @@ export function MediaLightbox({
 
   const handlePointerDown = (ev: ReactPointerEvent<HTMLDivElement>) => {
     if (ev.button !== 0 && ev.pointerType === "mouse") return;
-    if ((ev.target as HTMLElement | null)?.closest("button, a")) return;
+    if ((ev.target as HTMLElement | null)?.closest("button, a, input")) return;
+    if (annotateMode && onSubmitRegionSteer && imgRef.current) {
+      const rect = imgRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const nx = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+        const ny = Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height));
+        regionDragStartRef.current = { x: nx, y: ny };
+        setSelectedRegion({ x: nx, y: ny, w: 0, h: 0 });
+        return;
+      }
+    }
     const pid = typeof ev.pointerId === "number" ? ev.pointerId : 1;
     const pt = { x: ev.clientX, y: ev.clientY };
     activePointersRef.current.set(pid, pt);
@@ -397,6 +430,21 @@ export function MediaLightbox({
   };
 
   const handlePointerMove = (ev: ReactPointerEvent<HTMLDivElement>) => {
+    if (annotateMode && regionDragStartRef.current && imgRef.current) {
+      const rect = imgRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const start = regionDragStartRef.current;
+        const cx = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+        const cy = Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height));
+        setSelectedRegion({
+          x: Math.min(start.x, cx),
+          y: Math.min(start.y, cy),
+          w: Math.abs(cx - start.x),
+          h: Math.abs(cy - start.y),
+        });
+      }
+      return;
+    }
     const pid = typeof ev.pointerId === "number" ? ev.pointerId : 1;
     if (!activePointersRef.current.has(pid)) return;
     const pt = { x: ev.clientX, y: ev.clientY };
@@ -450,6 +498,10 @@ export function MediaLightbox({
   };
 
   const handlePointerUpOrCancel = (ev: ReactPointerEvent<HTMLDivElement>) => {
+    if (annotateMode && regionDragStartRef.current) {
+      regionDragStartRef.current = null;
+      return;
+    }
     const drag = dragSessionRef.current;
     if (
       activePointersRef.current.size === 1 &&
@@ -704,7 +756,7 @@ export function MediaLightbox({
           ) : (
             <div
               data-testid="media-lightbox-canvas"
-              className={`shrink-0 flex items-center justify-center will-change-transform ${
+              className={`relative shrink-0 flex items-center justify-center will-change-transform ${
                 isDragging || reducedMotion ? "" : "gs-media-canvas-smooth"
               }`}
               style={{
@@ -748,6 +800,18 @@ export function MediaLightbox({
                     : "block shrink-0 max-h-[72dvh] max-w-[88vw] select-none rounded-sm border border-[var(--gs-border)] object-contain"
                 }
               />
+              {selectedRegion && selectedRegion.w > 0.01 && selectedRegion.h > 0.01 && (
+                <div
+                  data-testid="media-lightbox-region-box"
+                  className="pointer-events-none absolute border-2 border-dashed border-[var(--gs-accent)] bg-[var(--gs-surface)]/15"
+                  style={{
+                    left: `${selectedRegion.x * 100}%`,
+                    top: `${selectedRegion.y * 100}%`,
+                    width: `${selectedRegion.w * 100}%`,
+                    height: `${selectedRegion.h * 100}%`,
+                  }}
+                />
+              )}
             </div>
           )}
 
@@ -906,6 +970,23 @@ export function MediaLightbox({
 
             {/* 舞台底色与路径摘要 */}
             <div className="flex items-center gap-2 min-w-0">
+              {onSubmitRegionSteer && (
+                <button
+                  type="button"
+                  data-testid="media-lightbox-annotate-toggle"
+                  onClick={() => {
+                    setAnnotateMode((prev) => !prev);
+                    setSelectedRegion(null);
+                  }}
+                  className={`gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium ${
+                    annotateMode
+                      ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text-strong)]"
+                      : ""
+                  }`}
+                >
+                  <span>{annotateMode ? "完成框选" : "框选批注"}</span>
+                </button>
+              )}
               {displaySourcePath && (
                 <span
                   title={displaySourcePath}
@@ -945,6 +1026,48 @@ export function MediaLightbox({
               </span>
             </div>
           </div>
+
+          {/* 框选区域批注提交栏 */}
+          {onSubmitRegionSteer && annotateMode && activeItem && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!regionNote.trim() || submittingRegion) return;
+                setSubmittingRegion(true);
+                try {
+                  await onSubmitRegionSteer({
+                    item: activeItem,
+                    region: selectedRegion ?? { x: 0, y: 0, w: 1, h: 1 },
+                    note: regionNote.trim(),
+                  });
+                  setRegionNote("");
+                  setSelectedRegion(null);
+                  setAnnotateMode(false);
+                  onClose();
+                } finally {
+                  setSubmittingRegion(false);
+                }
+              }}
+              className="flex flex-wrap items-center gap-2 pt-1 border-t border-[var(--gs-hairline)]"
+            >
+              <input
+                type="text"
+                data-testid="media-lightbox-region-note"
+                value={regionNote}
+                onChange={(e) => setRegionNote(e.target.value)}
+                placeholder="拖拽框选图中局部后，在此输入纠偏说明…"
+                className="gs-input flex-1 min-w-[200px] h-7 px-2.5 text-xs"
+              />
+              <button
+                type="submit"
+                data-testid="media-lightbox-region-submit"
+                disabled={!regionNote.trim() || submittingRegion}
+                className="gs-btn-primary inline-flex h-7 items-center rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-40"
+              >
+                提交局部纠偏
+              </button>
+            </form>
+          )}
 
           {/* 多图缩略轨 */}
           {items.length > 1 && (

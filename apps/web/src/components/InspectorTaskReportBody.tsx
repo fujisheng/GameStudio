@@ -477,6 +477,69 @@ export function InspectorTaskReportBody({
         )}
       </section>
 
+      {/* ============ 1.5 轻量任务契约与边界保护（Sprint Contract） ============ */}
+      {job?.sprintContract && (
+        <section
+          data-testid="drawer-sprint-contract-card"
+          className="gs-doc-section space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
+              <StudioIcon name="layers" size="sm" tone="muted" />
+              <span>执行契约与边界（Sprint Contract）</span>
+            </span>
+            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-mono">
+              {job.sprintContract.lane}
+            </span>
+          </div>
+          {job.sprintContract.goals.length > 0 && (
+            <div className="text-[11.5px] space-y-0.5">
+              <div className="gs-text-muted text-[10.5px]">目标</div>
+              <ul className="list-disc pl-4 space-y-0.5 text-[var(--gs-text)]">
+                {job.sprintContract.goals.map((g, idx) => (
+                  <li key={idx}>{g}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {job.sprintContract.nonGoalsAndProtectedInvariants.length > 0 && (
+            <div className="text-[11.5px] space-y-0.5">
+              <div className="gs-text-muted text-[10.5px]">保护不变量（Non-Goals）</div>
+              <ul className="list-disc pl-4 space-y-0.5 gs-text-secondary">
+                {job.sprintContract.nonGoalsAndProtectedInvariants.map((n, idx) => (
+                  <li key={idx}>{n}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {job.sprintContract.protectedPaths.length > 0 && (
+            <div className="text-[11px] space-y-0.5">
+              <div className="gs-text-muted text-[10.5px]">受保护路径（只读锁定）</div>
+              <div className="flex flex-wrap gap-1.5 font-mono">
+                {job.sprintContract.protectedPaths.map((p) => (
+                  <span
+                    key={p}
+                    className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 text-[10.5px]"
+                  >
+                    {p}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {job.sprintContract.acceptanceCriteria.length > 0 && (
+            <div className="text-[11.5px] space-y-0.5">
+              <div className="gs-text-muted text-[10.5px]">验收准则</div>
+              <ul className="list-disc pl-4 space-y-0.5 gs-text-secondary">
+                {job.sprintContract.acceptanceCriteria.map((c, idx) => (
+                  <li key={idx}>{c}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* ============ 2. 0-Token 确定性门禁校验 ============ */}
       {gateChecks.length > 0 && effectiveGateReport && (
         <section

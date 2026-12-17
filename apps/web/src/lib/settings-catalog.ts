@@ -227,10 +227,18 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   {
     id: "collaboration",
     title: "跨 CLI 协作（会诊 / 接棒 / 盲审）",
-    description: "开启跨 CLI 只读专家会诊、阶段专家接棒与合并前异构盲审",
+    description: "开启跨 CLI 只读专家会诊、阶段专家接棒与分级合入异构盲审",
     sectionId: "dispatch",
     anchorId: "settings-collaboration-section",
-    keywords: ["协作", "会诊", "接棒", "盲审", "review", "consult", "delegate"],
+    keywords: ["协作", "会诊", "接棒", "盲审", "分级", "review", "consult", "delegate"],
+  },
+  {
+    id: "taste-profile",
+    title: "工作室品味与软偏好（Taste Profile）",
+    description: "管理注入到探索、执行与盲审阶段的审美、交互与工程习惯偏好（上限 15 条）",
+    sectionId: "dispatch",
+    anchorId: "settings-taste-profile-section",
+    keywords: ["品味", "偏好", "taste", "审美", "记忆", "习惯"],
   },
   {
     id: "merge",

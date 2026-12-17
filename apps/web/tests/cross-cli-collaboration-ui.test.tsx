@@ -623,16 +623,17 @@ describe("Phase B Web UI: Cross-CLI Collaboration Cards, Trace Edges, Settings &
     const settingsView = await screen.findByTestId("studio-settings-view");
     await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
 
-    const autoRevToggle = await within(settingsView).findByTestId(
-      "settings-failover-auto-review-enabled",
+    const reviewModeSelect = await within(settingsView).findByTestId(
+      "settings-failover-pre-merge-review-mode",
     );
-    await user.click(autoRevToggle);
+    await selectStudioOption(user, reviewModeSelect, "all");
     await user.click(within(settingsView).getByTestId("save-studio-settings-button"));
 
     await waitFor(() => {
       expect(patchCalls.length).toBeGreaterThanOrEqual(1);
     });
     const lastPolicy = patchCalls[patchCalls.length - 1]!.modelFallbackPolicy as Record<string, unknown>;
+    expect(lastPolicy.preMergeReviewMode).toBe("all");
     expect(lastPolicy.autoPreMergeReviewEnabled).toBe(true);
     expect(lastPolicy.crossCliConsultEnabled).toBe(true);
     expect(lastPolicy.crossCliDelegateEnabled).toBe(true);

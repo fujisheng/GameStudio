@@ -24,10 +24,14 @@ import {
   ApiError,
   api,
   dispatchAttachmentUrl,
+  type ChatInteractionMode,
   type DispatchAttachment,
   type DispatchMessage,
   type DispatchMessagePagination,
+  type ExplorePlan,
   type ProjectDispatchState,
+  type SprintContract,
+  type StandingRuleProposal,
 } from "../lib/api";
 import {
   appendNewerMessages,
@@ -235,6 +239,16 @@ export function ProjectDispatcherChatView({
     [],
   );
   const [cuiPaletteOpen, setCuiPaletteOpen] = useState(false);
+  const [chatMode, setChatMode] = useState<ChatInteractionMode>("auto");
+  const [activeExplorePlan, setActiveExplorePlan] = useState<ExplorePlan | null>(
+    null,
+  );
+  const [solidifiedProposalIds, setSolidifiedProposalIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [openSteerJobId, setOpenSteerJobId] = useState<string | null>(null);
+  const [inlineSteerText, setInlineSteerText] = useState("");
+  const [submittingSteer, setSubmittingSteer] = useState(false);
   const [sending, setSending] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<
     PendingImageAttachment[]
@@ -663,6 +677,16 @@ export function ProjectDispatcherChatView({
 
         if (typeof next.knowledgeCount === "number") {
           setProjectKnowledgeCount(projectId, next.knowledgeCount);
+        }
+        if (typeof api.getProjectHarnessState === "function") {
+          void api
+            .getProjectHarnessState(projectId)
+            .then((harnessRes) => {
+              if (requestSeqRef.current === reqSeq) {
+                setActiveExplorePlan(harnessRes?.activePlan ?? null);
+              }
+            })
+            .catch(() => undefined);
         }
         reportProjectSubviewSignals?.(
           projectId,
@@ -1211,6 +1235,7 @@ export function ProjectDispatcherChatView({
     try {
       const sent = await api.sendDispatchMessage(projectId, text, {
         signal: controller.signal,
+        ...(isFromComposer ? { mode: chatMode } : {}),
         ...(attachmentsToSend.length > 0
           ? { attachmentIds: attachmentsToSend.map((a) => a.id) }
           : {}),
@@ -2674,6 +2699,15 @@ export function ProjectDispatcherChatView({
                       persistedTrackedUserMsg?.id === msg.id;
                     const msgAttachments = extractMessageAttachments(msg);
                     const hasText = Boolean(msg.contentMd.trim());
+                    const standingProposal =
+                      msg.payload &&
+                      typeof msg.payload.standingRuleProposal === "object" &&
+                      msg.payload.standingRuleProposal !== null
+                        ? (msg.payload.standingRuleProposal as StandingRuleProposal)
+                        : null;
+                    const isSolidified = standingProposal
+                      ? Boolean(solidifiedProposalIds[msg.id])
+                      : false;
                     return (
                       <div
                         key={msg.id}
@@ -2731,6 +2765,45 @@ export function ProjectDispatcherChatView({
                           })()}
                           {hasText && <div>{msg.contentMd}</div>}
                         </div>
+                        {standingProposal && (
+                          <div
+                            data-testid="standing-rule-proposal-banner"
+                            className="mt-1.5 flex max-w-[86%] sm:max-w-[78%] flex-wrap items-center gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] gs-text-secondary"
+                          >
+                            <span className="min-w-0 truncate">
+                              检测到长期工作流约定：{standingProposal.summary}
+                            </span>
+                            {isSolidified ? (
+                              <span className="text-[10.5px] font-medium text-[var(--gs-text-strong)]">
+                                已固化至 .gamestudio/hooks.json
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                data-testid="standing-rule-solidify-btn"
+                                onClick={async () => {
+                                  if (
+                                    !activeProject ||
+                                    typeof api.upsertProjectHookRule !== "function"
+                                  ) {
+                                    return;
+                                  }
+                                  await api.upsertProjectHookRule(
+                                    activeProject.id,
+                                    standingProposal.rule,
+                                  );
+                                  setSolidifiedProposalIds((prev) => ({
+                                    ...prev,
+                                    [msg.id]: true,
+                                  }));
+                                }}
+                                className="gs-btn-ghost shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+                              >
+                                一键固化为项目钩子
+                              </button>
+                            )}
+                          </div>
+                        )}
                         {isTrackedUserMsg && activePendingTurn && (
                           <MessageReceiptBadge
                             state={activePendingTurn.deliveryState}
@@ -2752,11 +2825,21 @@ export function ProjectDispatcherChatView({
                           modelId?: string | null;
                           effectiveModelLabel?: string;
                           modelTier?: string;
+                          intentLane?: string | null;
+                          sprintContract?: SprintContract | null;
                           lastError?: string | null;
                           recoveryState?: "waiting_network" | "auto_retrying" | null;
                           nextRetryAt?: number | null;
                         }>)
                       : [];
+                    const l2ContractHint = payloadJobs
+                      .map((j) => {
+                        const contract = j.sprintContract ?? (j.id ? jobs.find((item) => item.id === j.id)?.sprintContract : null);
+                        if (!contract || contract.lane !== "L2_optimistic") return null;
+                        const firstGuard = contract.nonGoalsAndProtectedInvariants[0];
+                        return firstGuard ? `默认假设推进（保护边界：${firstGuard}）` : null;
+                      })
+                      .find(Boolean);
                     const capAgent =
                       typeof msg.payload.dispatcherAgent === "string" &&
                       msg.payload.dispatcherAgent.trim()
@@ -2973,6 +3056,22 @@ export function ProjectDispatcherChatView({
                                         </span>
                                       )}
                                     </button>
+                                    {j.id && isChipLive && (
+                                      <button
+                                        type="button"
+                                        data-testid={`capsule-job-steer-btn-${j.id}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setOpenSteerJobId((prev) =>
+                                            prev === j.id ? null : (j.id ?? null),
+                                          );
+                                          setInlineSteerText("");
+                                        }}
+                                        className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 text-[10.5px] font-medium gs-text-muted transition hover:text-[var(--gs-text)]"
+                                      >
+                                        纠偏
+                                      </button>
+                                    )}
                                     {j.id && (
                                       <button
                                         type="button"
@@ -2996,6 +3095,72 @@ export function ProjectDispatcherChatView({
                               })}
                             </div>
                           )}
+                          {l2ContractHint && (
+                            <div
+                              data-testid={`capsule-contract-hint-${msg.id}`}
+                              className="text-[11px] gs-text-muted truncate"
+                            >
+                              {l2ContractHint}
+                            </div>
+                          )}
+                          {openSteerJobId &&
+                            payloadJobs.some((j) => j.id === openSteerJobId) && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="flex items-center gap-1.5 pt-1.5 border-t border-[var(--gs-hairline)]"
+                              >
+                                <input
+                                  type="text"
+                                  data-testid={`capsule-job-steer-input-${openSteerJobId}`}
+                                  value={inlineSteerText}
+                                  onChange={(e) => setInlineSteerText(e.target.value)}
+                                  onKeyDown={async (e) => {
+                                    if (e.key === "Enter" && inlineSteerText.trim() && !submittingSteer) {
+                                      e.preventDefault();
+                                      setSubmittingSteer(true);
+                                      try {
+                                        await api.steerDispatchWorker(
+                                          activeProject.id,
+                                          openSteerJobId,
+                                          inlineSteerText.trim(),
+                                        );
+                                        setInlineSteerText("");
+                                        setOpenSteerJobId(null);
+                                        await loadDispatch({ resetWindow: false });
+                                      } finally {
+                                        setSubmittingSteer(false);
+                                      }
+                                    }
+                                  }}
+                                  placeholder="输入定向纠偏说明并回车下发…"
+                                  className="gs-input flex-1 h-7 px-2 text-[11px]"
+                                />
+                                <button
+                                  type="button"
+                                  data-testid={`capsule-job-steer-submit-${openSteerJobId}`}
+                                  disabled={!inlineSteerText.trim() || submittingSteer}
+                                  onClick={async () => {
+                                    if (!inlineSteerText.trim() || submittingSteer) return;
+                                    setSubmittingSteer(true);
+                                    try {
+                                      await api.steerDispatchWorker(
+                                        activeProject.id,
+                                        openSteerJobId,
+                                        inlineSteerText.trim(),
+                                      );
+                                      setInlineSteerText("");
+                                      setOpenSteerJobId(null);
+                                      await loadDispatch({ resetWindow: false });
+                                    } finally {
+                                      setSubmittingSteer(false);
+                                    }
+                                  }}
+                                  className="gs-btn-primary h-7 shrink-0 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-40"
+                                >
+                                  发送纠偏
+                                </button>
+                              </div>
+                            )}
                         </div>
                       </div>
                     );
@@ -3470,6 +3635,21 @@ export function ProjectDispatcherChatView({
 
           {/* 底部悬浮一体化输入条 */}
           <div className="shrink-0 px-3 sm:px-8 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:pb-5 pt-1.5 sm:pt-2">
+            {activeExplorePlan && (
+              <div className="mx-auto mb-1.5 flex w-full max-w-[760px] items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] gs-text-secondary">
+                <span className="truncate">
+                  探索方案草案就绪：{activeExplorePlan.title}（{activeExplorePlan.tasks.length} 项待展开）
+                </span>
+                <button
+                  type="button"
+                  data-testid="open-active-explore-plan-btn"
+                  onClick={() => openExecutionDrawer("report", null, null)}
+                  className="gs-btn-ghost shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+                >
+                  查看与展开工单
+                </button>
+              </div>
+            )}
             <div
               data-testid="dispatch-composer-shell"
               onDragOver={handleComposerDragOver}
@@ -3662,6 +3842,11 @@ export function ProjectDispatcherChatView({
                 onChange={(e) => setDraftText(e.target.value)}
                 onPaste={handleComposerPaste}
                 onKeyDown={(e) => {
+                  if (e.key === "Tab" && e.shiftKey) {
+                    e.preventDefault();
+                    setChatMode((prev) => (prev === "explore" ? "auto" : "explore"));
+                    return;
+                  }
                   if (sendShortcut === "mod_enter") {
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                       e.preventDefault();
@@ -3672,7 +3857,11 @@ export function ProjectDispatcherChatView({
                     void handleSendMessage();
                   }
                 }}
-                placeholder={`给「${activeProject.name}」发消息，或键入 / 调用能力…`}
+                placeholder={
+                  chatMode === "explore"
+                    ? `只读探索模式（不改代码）：描述目标或疑问，一起梳理「${activeProject.name}」执行方案…`
+                    : `给「${activeProject.name}」发消息，或键入 / 调用能力…`
+                }
                 className="gs-chat-input w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)]"
               />
               <div className="mt-1.5 flex items-center justify-between gap-2 pt-1.5">
@@ -3712,6 +3901,41 @@ export function ProjectDispatcherChatView({
                   >
                     <StudioIcon name="plus" size="sm" />
                   </button>
+
+                  <div
+                    role="group"
+                    aria-label="交互模式切换"
+                    data-testid="dispatch-chat-mode-toggle"
+                    className="inline-flex items-center rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-0.5 text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      data-testid="dispatch-chat-mode-auto"
+                      aria-pressed={chatMode === "auto"}
+                      onClick={() => setChatMode("auto")}
+                      className={`rounded-md px-2 py-0.5 font-medium transition ${
+                        chatMode === "auto"
+                          ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-strong)]"
+                          : "gs-text-muted hover:text-[var(--gs-text)]"
+                      }`}
+                    >
+                      自动
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="dispatch-chat-mode-explore"
+                      aria-pressed={chatMode === "explore"}
+                      title="切换为只读方案探索模式 (Shift+Tab)"
+                      onClick={() => setChatMode("explore")}
+                      className={`rounded-md px-2 py-0.5 font-medium transition ${
+                        chatMode === "explore"
+                          ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-strong)]"
+                          : "gs-text-muted hover:text-[var(--gs-text)]"
+                      }`}
+                    >
+                      探索
+                    </button>
+                  </div>
 
                   {(sending ||
                     derivedStatus?.stage === "received" ||
@@ -3814,6 +4038,10 @@ export function ProjectDispatcherChatView({
           setLightboxState((prev) => (prev ? { ...prev, index: next } : null))
         }
         onClose={() => setLightboxState(null)}
+        onSubmitRegionSteer={async ({ item, region, note }) => {
+          const text = `[局部视觉纠偏 ${item.title || item.sourcePath || "附图"} @ (${Math.round(region.x * 100)}%,${Math.round(region.y * 100)}%,${Math.round(region.w * 100)}%×${Math.round(region.h * 100)}%)] ${note}`;
+          await handleSendMessage(text, []);
+        }}
       />
     </div>
   );

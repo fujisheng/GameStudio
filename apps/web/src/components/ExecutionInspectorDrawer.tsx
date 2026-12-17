@@ -11,6 +11,7 @@ import { StudioSelect } from "./ui/StudioSelect";
 import {
   api,
   type DiscoveredProviderInfo,
+  type ExplorePlan,
   type MergeQueueItem,
   type ProjectDispatchState,
   type ProjectExecutionTrace,
@@ -53,6 +54,7 @@ import { resolveWorkerJobSignal } from "../lib/status-signals";
 import { getStatusBadgeClass } from "../lib/theme-tokens";
 import { CapabilityResultViewer } from "./CapabilityResultViewer";
 import { ExecutionTraceNetworkView } from "./ExecutionTraceNetworkView";
+import { ExplorePlanPanel } from "./ExplorePlanPanel";
 import { InspectorTaskReportBody } from "./InspectorTaskReportBody";
 import { TaskReportFileDiffPanel } from "./TaskReportFileDiffPanel";
 import { WorkerLiveChatPanel } from "./WorkerLiveChatPanel";
@@ -245,6 +247,9 @@ export function ExecutionInspectorDrawer() {
   const [busyAction, setBusyAction] = useState(false);
   const [compactingHistory, setCompactingHistory] = useState(false);
   const [reflectingEvolution, setReflectingEvolution] = useState(false);
+  const [activeExplorePlan, setActiveExplorePlan] = useState<ExplorePlan | null>(null);
+  const [explorePlanBusy, setExplorePlanBusy] = useState(false);
+  const [preferTaskReportOverPlan, setPreferTaskReportOverPlan] = useState(false);
   const [expandedWorkerJobId, setExpandedWorkerJobId] = useState<string | null>(
     null,
   );
@@ -600,6 +605,34 @@ export function ExecutionInspectorDrawer() {
       cancelled = true;
     };
   }, [executionDrawerOpen, projectId, activeTaskId, version]);
+
+  useEffect(() => {
+    setActiveExplorePlan(null);
+    setPreferTaskReportOverPlan(false);
+    if (
+      !executionDrawerOpen ||
+      !projectId ||
+      typeof api.getProjectHarnessState !== "function"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getProjectHarnessState(projectId)
+      .then((res) => {
+        if (!cancelled) {
+          setActiveExplorePlan(res?.activePlan ?? null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setActiveExplorePlan(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [executionDrawerOpen, projectId, version]);
 
   useEffect(() => {
     setDiffFilesManifest(null);
@@ -2130,6 +2163,83 @@ export function ExecutionInspectorDrawer() {
                             compact
                           />
                         </div>
+                      ) : activeExplorePlan &&
+                        !preferTaskReportOverPlan &&
+                        (!isTaskFocused || currentTaskJobs.length === 0) ? (
+                        <ExplorePlanPanel
+                          plan={activeExplorePlan}
+                          busy={explorePlanBusy}
+                          hasTaskReports={currentTaskJobs.length > 0}
+                          onViewTaskReports={() => setPreferTaskReportOverPlan(true)}
+                          onToggleTask={async (taskKey, nextSelected) => {
+                            if (!projectId || typeof api.updateExplorePlan !== "function") {
+                              return;
+                            }
+                            setExplorePlanBusy(true);
+                            try {
+                              const nextTasks = activeExplorePlan.tasks.map((t) =>
+                                t.key === taskKey ? { ...t, selected: nextSelected } : t,
+                              );
+                              const res = await api.updateExplorePlan(
+                                projectId,
+                                activeExplorePlan.id,
+                                { tasks: nextTasks },
+                              );
+                              setActiveExplorePlan(res.plan);
+                            } finally {
+                              setExplorePlanBusy(false);
+                            }
+                          }}
+                          onExpand={async () => {
+                            if (!projectId || typeof api.expandExplorePlan !== "function") {
+                              return;
+                            }
+                            setExplorePlanBusy(true);
+                            try {
+                              await api.expandExplorePlan(projectId, activeExplorePlan.id);
+                              setActiveExplorePlan(null);
+                              bumpProjectDispatchVersion(projectId);
+                              openExecutionDrawer("workers", null, null);
+                            } finally {
+                              setExplorePlanBusy(false);
+                            }
+                          }}
+                          onSave={async () => {
+                            if (!projectId || typeof api.saveExplorePlan !== "function") {
+                              return;
+                            }
+                            setExplorePlanBusy(true);
+                            try {
+                              const res = await api.saveExplorePlan(
+                                projectId,
+                                activeExplorePlan.id,
+                              );
+                              setActiveExplorePlan(res.plan);
+                              bumpProjectDispatchVersion(projectId);
+                            } finally {
+                              setExplorePlanBusy(false);
+                            }
+                          }}
+                          onSkip={async () => {
+                            if (
+                              !projectId ||
+                              typeof api.skipExplorePlanToDispatch !== "function"
+                            ) {
+                              return;
+                            }
+                            setExplorePlanBusy(true);
+                            try {
+                              await api.skipExplorePlanToDispatch(
+                                projectId,
+                                activeExplorePlan.id,
+                              );
+                              setActiveExplorePlan(null);
+                              bumpProjectDispatchVersion(projectId);
+                            } finally {
+                              setExplorePlanBusy(false);
+                            }
+                          }}
+                        />
                       ) : currentTaskJobs.length === 0 ? (
                         <div className="gs-empty-state space-y-2.5">
                           <span className="gs-empty-medallion mx-auto">
