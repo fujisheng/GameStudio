@@ -64,6 +64,6 @@ GameStudio 采用 npm Workspaces 组织前后端与跨端外壳（`packages/*`�
 | `components/ProjectTaskKanbanBoard.tsx` | 项目看板视图，任务卡内嵌交付物标签、引用文档数与一键打开报告入口 |
 | `components/ProjectKnowledgeBaseView.tsx` | 项目知识库双栏视图：分类过滤、“仅现行”切换、Markdown/图片预览、新建/编辑及“查看产出任务” |
 | `components/ExecutionInspectorDrawer.tsx` | 右侧非遮挡停靠栏（默认 `420px`，`clampRightPanelWidth` 范围 `340..680px`；任务依赖/报告/能力包/沙箱预览），含实时日志轮询 |
-| `components/StudioSettingsView.tsx` | Codex 风格独立 5 分类设置中心（常规与外观、总控与 Agent、效能与自进化、多端与远程、账户与安全） |
+| `components/StudioSettingsView.tsx` | Codex 风格 3 组 9 分类设置中心（工作台［常规、外观与排版］、AI 与调度［CLI 与模型、调度与自动化、额度与容灾］、扩展与系统［插件与扩展、多端与连接、版本与更新、账户与安全］） |
 | `components/MarkdownContent.tsx` | 统一 Markdown 渲染与图片/代码块安全展示 |
 | `lib/api.ts`、`lib/store.tsx`、`index.css` | 统一 HTTP/WS 客户端、全局状态管理与 Light/Dark 双主题 CSS 令牌 |

@@ -1,11 +1,15 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
 - **引擎类型**: web | **会话状态**: new_outcome | **任务进度**: 97/97 | **已压缩轮数**: 6
-- **当前主线目标**: 现在我发现你的那个设置界面，感觉做的很奇怪，把很多不相关的东西却放在了同一个标题下面。我觉得这个可能得重新设计一下，然后帮我重新分一下类，而不是像现在这样，感觉有的放在一起不合适。
-- **最新进展**: 工单已完成并合入主干
+- **当前主线目标**: 持续推进 Super Agent Harness v2（低心智负担与目标一致闭环）、多端自动发包热更（v0.4.14）与仓库/文档同步一致性。
+- **最新进展**: v0.4.14 (b20) 已发布至 GitHub Releases（17 项跨平台已签名资产），`README.md` 与三账本已同步对齐最新特性与基线数据。
 
 ## 近期任务记录
-- [Settings Information Architecture Engineer] 设置中心信息架构重设计：重新梳理并分类设置项，修正不相关项挤在同一标题下的问题 (done, T3)
+- [Release & Git Operations Engineer] 提交最新版本改动到 GitHub 并发布多平台正式版 v0.4.14 (b20) (done, T2)
+- [Super Agent Workflow Optimization Engineer] 基于深度调研报告落地 Super Agent Harness v2（Auto/Explore、C2 Explorer、Sprint Contract、分级盲审、品味档案与单跳钩子） (done, T3)
+- [Release & Git Operations Engineer] 提交最新改动到 GitHub 并发布 v0.4.13 (b19)，端到端验证手机 APP 双通道热更新链路 (done, T2)
+- [Mandate Fidelity & Model Switch Engineer] 工单目标保真（原话透传）、运行中切换总控模型无缝交接、任务卡片统计一致性修复 (done, T3)
+- [Settings Information Architecture Engineer] 设置中心信息架构重设计：收口为 3 组 9 分类设置中心 (done, T3)
 - [Artifact Semantics Discussion Facilitator] 产物目录语义讨论：项目级 .gamestudio 仅放中间产物，固化产物仍放对应目标目录（先讨论确认再落地） (done, T3)
 - [Language Preference & Agent Output Engineer] 输出语言设置：全局设置中可选择输出语言，所有 Worker 后续输出按所选语言执行 (done, T3)
 - [Worker Report & Run Feedback Engineer] Worker 详细输出异常修复：结束后最终汇报仍转圈、汇报工具频繁报错、工具失败项去除红色告警样式 (done, T3)
