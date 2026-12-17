@@ -2,17 +2,26 @@ import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import {
   ExecutionModelSourceSchema,
+  IntentLaneSchema,
+  MAX_HOOK_CHAIN_DEPTH,
   MandateFidelityMetadataSchema,
   SchedulingTaskTypeSchema,
+  SprintContractSchema,
   auditCoordinatorBoundary,
   composeFidelityAttachmentNote,
   composeFidelityMandate,
   formatCoordinatorBoundaryRejection,
   formatProducerUtterancesVerbatim,
   type ExecutionModelSource,
+  type ExpandedTicketGroup,
+  type ExplorePlan,
+  type ExploreTodoTask,
+  type IntentLane,
   type MandateFidelityMetadata,
   type ProducerUtterance,
+  type ProjectHookRule,
   type SchedulingTaskType,
+  type SprintContract,
 } from "@gamestudio/protocol";
 import {
   resolveWorkerRouting,
@@ -67,6 +76,10 @@ interface TicketRow {
   origin_scope?: "project" | "studio_global" | null;
   origin_global_message_id?: string | null;
   global_capsule_message_id?: string | null;
+  intent_lane?: string | null;
+  sprint_contract_json?: string | null;
+  explore_plan_id?: string | null;
+  hook_depth?: number | null;
   archived_at?: number | null;
   archived_reason?: string | null;
   created_at: number;
@@ -142,6 +155,13 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
   const parsedFidelity = parsedFidelityRaw
     ? MandateFidelityMetadataSchema.safeParse(parsedFidelityRaw)
     : null;
+  const parsedIntentLane = row.intent_lane
+    ? IntentLaneSchema.safeParse(row.intent_lane)
+    : null;
+  const parsedSprintRaw = parseJsonSafe<unknown>(row.sprint_contract_json, null);
+  const parsedSprintContract = parsedSprintRaw
+    ? SprintContractSchema.safeParse(parsedSprintRaw)
+    : null;
   return {
     id: row.id,
     projectId: row.project_id,
@@ -176,6 +196,10 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
     originScope: row.origin_scope === "studio_global" ? "studio_global" : "project",
     originGlobalMessageId: row.origin_global_message_id ?? null,
     globalCapsuleMessageId: row.global_capsule_message_id ?? null,
+    intentLane: parsedIntentLane?.success ? parsedIntentLane.data : null,
+    sprintContract: parsedSprintContract?.success ? parsedSprintContract.data : null,
+    explorePlanId: row.explore_plan_id ?? null,
+    hookDepth: typeof row.hook_depth === "number" ? row.hook_depth : 0,
     archivedAt: row.archived_at ?? null,
     archivedReason: row.archived_reason ?? null,
     createdAt: row.created_at,
@@ -224,6 +248,7 @@ export interface SchedulingEngineDefaults {
   defaultProviderId?: string;
   defaultModelId?: string | null;
   resolveRoutingSettings?: () => WorkerRoutingSettingsLike;
+  shouldRunSerialPostReviewOrApproval?: (ticket: SchedulingTicket) => boolean;
   onTicketChanged?: (ticketId: string) => void;
 }
 
@@ -235,6 +260,9 @@ export class SchedulingEngine {
   private defaultProviderId: string;
   private defaultModelId: string | null;
   private readonly resolveRoutingSettings?: () => WorkerRoutingSettingsLike;
+  private readonly shouldRunSerialPostReviewOrApproval?: (
+    ticket: SchedulingTicket,
+  ) => boolean;
   private readonly onTicketChanged?: (ticketId: string) => void;
 
   constructor(
@@ -246,6 +274,8 @@ export class SchedulingEngine {
     this.defaultProviderId = defaults.defaultProviderId ?? "antigravity";
     this.defaultModelId = defaults.defaultModelId ?? null;
     this.resolveRoutingSettings = defaults.resolveRoutingSettings;
+    this.shouldRunSerialPostReviewOrApproval =
+      defaults.shouldRunSerialPostReviewOrApproval;
     this.onTicketChanged = defaults.onTicketChanged;
   }
 
@@ -964,6 +994,12 @@ export class SchedulingEngine {
         const fidelityJson = composed.metadata
           ? JSON.stringify(composed.metadata)
           : null;
+        const intentLaneJson = item.intentLane ?? null;
+        const sprintContractJson = item.sprintContract
+          ? JSON.stringify(item.sprintContract)
+          : null;
+        const explorePlanIdVal = item.explorePlanId ?? null;
+        const hookDepthVal = typeof item.hookDepth === "number" ? item.hookDepth : 0;
 
         this.db.transaction(() => {
           this.db
@@ -973,8 +1009,10 @@ export class SchedulingEngine {
                  role_label, task_type, status, workspace_mode,
                  depends_on_json, origin_message_id, origin_scope, origin_global_message_id,
                  active_assignment_id, provider_id, model_id,
-                 model_tier, model_source, created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 model_tier, model_source,
+                 intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
+                 created_at, updated_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               ticketId,
@@ -996,6 +1034,10 @@ export class SchedulingEngine {
               modelId,
               modelTier,
               modelSource,
+              intentLaneJson,
+              sprintContractJson,
+              explorePlanIdVal,
+              hookDepthVal,
               now,
               now,
             );
@@ -1825,9 +1867,13 @@ export class SchedulingEngine {
           .run(now, ticket.activeAssignmentId);
       }
 
-      const needsMerge =
+      const needsWorktreeMerge =
         ticket.workspaceMode === "isolated_worktree" || Boolean(ticket.branchName);
-      if (needsMerge) {
+      const needsSerialGate =
+        !needsWorktreeMerge &&
+        (ticket.hookDepth ?? 0) < MAX_HOOK_CHAIN_DEPTH &&
+        Boolean(this.shouldRunSerialPostReviewOrApproval?.(ticket));
+      if (needsWorktreeMerge || needsSerialGate) {
         this.db
           .prepare(
             `UPDATE scheduling_tickets
@@ -2697,5 +2743,315 @@ export class SchedulingEngine {
         reconciledTerminalTicketIds,
       };
     })();
+  }
+
+  attachTicketHarnessMetadata(
+    ticketId: string,
+    meta: {
+      intentLane?: IntentLane | null;
+      sprintContract?: SprintContract | null;
+      explorePlanId?: string | null;
+      hookDepth?: number;
+    },
+  ): SchedulingTicket | null {
+    const existing = this.getTicket(ticketId);
+    if (!existing) return null;
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE scheduling_tickets
+         SET intent_lane = ?,
+             sprint_contract_json = ?,
+             explore_plan_id = ?,
+             hook_depth = ?,
+             updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        meta.intentLane !== undefined ? meta.intentLane : existing.intentLane ?? null,
+        meta.sprintContract !== undefined
+          ? meta.sprintContract
+            ? JSON.stringify(meta.sprintContract)
+            : null
+          : existing.sprintContract
+            ? JSON.stringify(existing.sprintContract)
+            : null,
+        meta.explorePlanId !== undefined
+          ? meta.explorePlanId
+          : existing.explorePlanId ?? null,
+        meta.hookDepth !== undefined ? meta.hookDepth : existing.hookDepth ?? 0,
+        now,
+        ticketId,
+      );
+    this.onTicketChanged?.(ticketId);
+    return this.getTicket(ticketId);
+  }
+
+  createExpandedPlanTickets(
+    projectId: string,
+    plan: ExplorePlan,
+    groups: ExpandedTicketGroup[],
+    buildContract: (group: ExpandedTicketGroup) => SprintContract,
+    resolveTarget?: (
+      taskType: SchedulingTaskType,
+      roleLabel: string,
+      title: string,
+      mandate: string,
+    ) => {
+      providerId: string;
+      modelId: string | null;
+      modelTier: ModelTier;
+      modelSource: ExecutionModelSource;
+    },
+  ): SchedulingTicket[] {
+    if (groups.length === 0) return [];
+    const createdIds: string[] = [];
+    const ticketIdByTaskKey = new Map<string, string>();
+    const preAllocated = groups.map((group) => {
+      const ticketId = shortId("tkt");
+      ticketIdByTaskKey.set(group.primary.key, ticketId);
+      for (const sub of group.substeps) {
+        ticketIdByTaskKey.set(sub.key, ticketId);
+      }
+      return { group, ticketId, assignmentId: shortId("asg"), inputId: shortId("inp") };
+    });
+
+    const now = Date.now();
+    this.db.transaction(() => {
+      for (const item of preAllocated) {
+        const { group, ticketId, assignmentId, inputId } = item;
+        const t = group.primary;
+        const dependsOnIds = Array.from(
+          new Set(
+            group.dependsOnKeys
+              .map((k) => ticketIdByTaskKey.get(k))
+              .filter((id): id is string => Boolean(id && id !== ticketId)),
+          ),
+        );
+        const substepLines =
+          group.substeps.length > 0
+            ? [
+                "",
+                "## 折叠子步骤清单（同工单顺序完成）",
+                ...group.substeps.map(
+                  (s, idx) =>
+                    `${idx + 1}. **${s.title}** (${s.key}): ${s.goal}${s.targetFiles.length > 0 ? ` [文件: ${s.targetFiles.join(", ")}]` : ""}`,
+                ),
+              ]
+            : [];
+        const mandate = [
+          `[探索方案 ${plan.id} 展开工单 | 目标: ${t.goal}]`,
+          ...(t.targetFiles.length > 0 ? [`- 目标文件范围：${t.targetFiles.join(", ")}`] : []),
+          ...(t.acceptanceCriteria.length > 0
+            ? ["", "## 验收标准", ...t.acceptanceCriteria.map((c) => `- ${c}`)]
+            : []),
+          ...(t.verificationCommand ? [`- 验证命令：\`${t.verificationCommand}\``] : []),
+          ...substepLines,
+        ].join("\n");
+
+        const routing = resolveTarget
+          ? resolveTarget(t.taskType, t.roleLabel, t.title, mandate)
+          : resolveWorkerRouting({
+              explicitTaskType: t.taskType,
+              roleLabel: t.roleLabel,
+              taskTitle: t.title,
+              goalMd: mandate,
+              attemptNo: 1,
+              settings: this.getLiveRoutingSettings(),
+            });
+        const sprintContract = buildContract(group);
+
+        this.db
+          .prepare(
+            `INSERT INTO scheduling_tickets (
+               id, project_id, title, mandate, producer_verbatim, coordinator_summary,
+               role_label, task_type, status, workspace_mode,
+               depends_on_json, origin_message_id, origin_scope,
+               active_assignment_id, provider_id, model_id,
+               model_tier, model_source,
+               intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
+               created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'isolated_worktree', ?, ?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+          )
+          .run(
+            ticketId,
+            projectId,
+            t.title,
+            mandate,
+            t.goal,
+            plan.summary || t.title,
+            t.roleLabel || "开发",
+            t.taskType,
+            JSON.stringify(dependsOnIds),
+            plan.id,
+            assignmentId,
+            routing.providerId,
+            routing.modelId,
+            routing.modelTier,
+            routing.modelSource,
+            plan.lane,
+            JSON.stringify(sprintContract),
+            plan.id,
+            now,
+            now,
+          );
+
+        this.db
+          .prepare(
+            `INSERT INTO scheduling_assignments (
+               id, ticket_id, attempt_no, role, provider_id, model_id, status, created_at
+             ) VALUES (?, ?, 1, 'worker', ?, ?, 'pending', ?)`,
+          )
+          .run(assignmentId, ticketId, routing.providerId, routing.modelId, now);
+
+        this.db
+          .prepare(
+            `INSERT INTO scheduling_inputs (
+               id, ticket_id, trigger_id, kind, from_human, text, created_at
+             ) VALUES (?, ?, ?, 'origin', 1, ?, ?)`,
+          )
+          .run(inputId, ticketId, `${plan.id}:${t.key}`, mandate, now);
+
+        this.effects.enqueue("launch_assignment", ticketId, {
+          projectId,
+          ticketId,
+          assignmentId,
+          priorityHuman: false,
+        });
+        createdIds.push(ticketId);
+      }
+    })();
+
+    for (const id of createdIds) {
+      this.onTicketChanged?.(id);
+    }
+    return createdIds
+      .map((id) => this.getTicket(id))
+      .filter((t): t is SchedulingTicket => Boolean(t));
+  }
+
+  createHookFollowupTicket(
+    projectId: string,
+    triggerTicket: SchedulingTicket,
+    rule: ProjectHookRule,
+    resolveTarget?: (
+      taskType: SchedulingTaskType,
+      roleLabel: string,
+      title: string,
+      mandate: string,
+    ) => {
+      providerId: string;
+      modelId: string | null;
+      modelTier: ModelTier;
+      modelSource: ExecutionModelSource;
+    },
+  ): SchedulingTicket {
+    const ticketId = shortId("tkt");
+    const assignmentId = shortId("asg");
+    const inputId = shortId("inp");
+    const now = Date.now();
+    const hookDepth = (triggerTicket.hookDepth ?? 0) + 1;
+    const dependsOn =
+      rule.action.dependsOnTriggerTicket !== false ? [triggerTicket.id] : [];
+    const mandate = [
+      rule.action.mandate,
+      "",
+      `[确定性项目钩子触发 | rule=${rule.id} | triggerTicket=${triggerTicket.id}（「${triggerTicket.title}」） | hookDepth=${hookDepth}]`,
+    ].join("\n");
+
+    const routing = resolveTarget
+      ? resolveTarget(
+          rule.action.taskType,
+          rule.action.roleLabel,
+          rule.action.title,
+          mandate,
+        )
+      : resolveWorkerRouting({
+          explicitTaskType: rule.action.taskType,
+          roleLabel: rule.action.roleLabel,
+          taskTitle: rule.action.title,
+          goalMd: mandate,
+          attemptNo: 1,
+          settings: this.getLiveRoutingSettings(),
+        });
+
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_tickets (
+             id, project_id, title, mandate, producer_verbatim, coordinator_summary,
+             role_label, task_type, status, workspace_mode,
+             depends_on_json, origin_message_id, origin_scope,
+             active_assignment_id, provider_id, model_id,
+             model_tier, model_source,
+             intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
+             created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'serial_shared', ?, ?, ?, ?, ?, ?, ?, ?, 'L1_fast', NULL, NULL, ?, ?, ?)`,
+        )
+        .run(
+          ticketId,
+          projectId,
+          rule.action.title,
+          mandate,
+          rule.action.mandate,
+          `由钩子 ${rule.name} 自动派发`,
+          rule.action.roleLabel,
+          rule.action.taskType,
+          JSON.stringify(dependsOn),
+          `hook:${rule.id}:${triggerTicket.id}`,
+          triggerTicket.originScope ?? "project",
+          assignmentId,
+          routing.providerId,
+          routing.modelId,
+          routing.modelTier,
+          routing.modelSource,
+          hookDepth,
+          now,
+          now,
+        );
+
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_assignments (
+             id, ticket_id, attempt_no, role, provider_id, model_id, status, created_at
+           ) VALUES (?, ?, 1, 'worker', ?, ?, 'pending', ?)`,
+        )
+        .run(assignmentId, ticketId, routing.providerId, routing.modelId, now);
+
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_inputs (
+             id, ticket_id, trigger_id, kind, from_human, text, created_at
+           ) VALUES (?, ?, ?, 'origin', 0, ?, ?)`,
+        )
+        .run(inputId, ticketId, `hook:${rule.id}:${triggerTicket.id}`, mandate, now);
+
+      this.effects.enqueue("launch_assignment", ticketId, {
+        projectId,
+        ticketId,
+        assignmentId,
+        priorityHuman: false,
+      });
+    })();
+
+    this.onTicketChanged?.(ticketId);
+    return this.getTicket(ticketId)!;
+  }
+
+  markSerialTicketMerged(ticketId: string): SchedulingTicket {
+    const existing = this.getTicket(ticketId);
+    if (!existing) {
+      throw new Error(`Ticket '${ticketId}' not found`);
+    }
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE scheduling_tickets
+         SET status = 'merged', retained_reason = NULL, ended_at = COALESCE(ended_at, ?), updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(now, now, ticketId);
+    this.onTicketChanged?.(ticketId);
+    return this.getTicket(ticketId)!;
   }
 }

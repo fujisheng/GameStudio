@@ -1,9 +1,16 @@
 import type { WorkerLiveActivity, WorkerLivePhase } from "./types.js";
 
+export type ToolLoopKind =
+  | "identical_tool_failure"
+  | "file_edit_thrash"
+  | "prolonged_no_progress";
+
 export interface ToolLoopWarning {
+  kind: ToolLoopKind;
   toolTitle: string;
   streak: number;
   fingerprint: string;
+  targetFile?: string;
 }
 
 export interface ActivityUpdateResult {
@@ -15,6 +22,11 @@ export interface ActivityUpdateResult {
 interface InternalTrackerState extends WorkerLiveActivity {
   lastFailureFingerprint: string | null;
   loopWarningIssued: boolean;
+  pendingEditedFile: string | null;
+  fileThrashCounts: Map<string, number>;
+  thrashWarnedFiles: Set<string>;
+  lastProgressAdvanceAt: number;
+  prolongedWarningIssued: boolean;
 }
 
 export interface WorkerActivityTrackerOptions {
@@ -158,6 +170,11 @@ export class WorkerActivityTracker {
       consecutiveFailureStreak: 0,
       lastFailureFingerprint: null,
       loopWarningIssued: false,
+      pendingEditedFile: null,
+      fileThrashCounts: new Map(),
+      thrashWarnedFiles: new Set(),
+      lastProgressAdvanceAt: now,
+      prolongedWarningIssued: false,
     };
     this.entries.set(ticketId, state);
     return toPublicActivity(state);
@@ -206,12 +223,24 @@ export class WorkerActivityTracker {
     } else if (ev.type === "tool_call") {
       const rawUpdate = extractRawUpdate(ev.raw);
       const title = extractToolTitle(rawUpdate, ev.text) || "tool";
+      const kind = typeof rawUpdate.kind === "string" ? rawUpdate.kind.toLowerCase() : "";
+      const target = extractTargetFromRawInput(rawUpdate);
+      if (
+        target &&
+        (kind === "edit" ||
+          kind === "write" ||
+          /\b(edit|write|apply_edits)\b/i.test(title))
+      ) {
+        state.pendingEditedFile = target;
+      }
       const status =
         typeof rawUpdate.status === "string" ? rawUpdate.status.toLowerCase() : "";
       state.toolCallCount += 1;
       if (status === "completed") {
         state.consecutiveFailureStreak = 0;
         state.lastFailureFingerprint = null;
+        state.lastProgressAdvanceAt = now;
+        state.prolongedWarningIssued = false;
         setPhase("thinking", null);
       } else {
         setPhase("tool_running", title);
@@ -239,15 +268,34 @@ export class WorkerActivityTracker {
         ) {
           state.loopWarningIssued = true;
           loopDetected = {
+            kind: "identical_tool_failure",
             toolTitle: title,
             streak: state.consecutiveFailureStreak,
             fingerprint: fp,
           };
+        } else if (state.pendingEditedFile) {
+          const editedFile = state.pendingEditedFile;
+          state.pendingEditedFile = null;
+          const nextCount = (state.fileThrashCounts.get(editedFile) ?? 0) + 1;
+          state.fileThrashCounts.set(editedFile, nextCount);
+          const thrashThreshold = Math.max(4, this.loopThreshold);
+          if (nextCount >= thrashThreshold && !state.thrashWarnedFiles.has(editedFile)) {
+            state.thrashWarnedFiles.add(editedFile);
+            loopDetected = {
+              kind: "file_edit_thrash",
+              toolTitle: title,
+              streak: nextCount,
+              fingerprint: `thrash::${editedFile.toLowerCase()}`,
+              targetFile: editedFile,
+            };
+          }
         }
       } else if (status === "completed") {
         state.consecutiveFailureStreak = 0;
         state.lastFailureFingerprint = null;
         state.loopWarningIssued = false;
+        state.lastProgressAdvanceAt = now;
+        state.prolongedWarningIssued = false;
         setPhase("thinking", null);
       } else {
         setPhase("tool_running", title);
@@ -296,6 +344,27 @@ export class WorkerActivityTracker {
     state.lastFailureFingerprint = null;
     state.loopWarningIssued = false;
     return toPublicActivity(state);
+  }
+
+  checkStallProgress(
+    ticketId: string,
+    now = Date.now(),
+    thresholdMs = 30 * 60_000,
+  ): ToolLoopWarning | null {
+    const state = this.entries.get(ticketId);
+    if (!state || state.phase === "waiting_human" || state.prolongedWarningIssued) {
+      return null;
+    }
+    if (now - state.lastProgressAdvanceAt >= thresholdMs) {
+      state.prolongedWarningIssued = true;
+      return {
+        kind: "prolonged_no_progress",
+        toolTitle: state.currentToolTitle ?? state.phase,
+        streak: state.consecutiveFailureStreak,
+        fingerprint: `stall::${ticketId}`,
+      };
+    }
+    return null;
   }
 
   get(ticketId: string): WorkerLiveActivity | null {

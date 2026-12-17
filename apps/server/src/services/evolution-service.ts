@@ -1,10 +1,17 @@
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
 import type Database from "better-sqlite3";
-import type { CapabilityCategory, WorkflowStageDef } from "@gamestudio/protocol";
+import type {
+  CapabilityCategory,
+  ProjectHookRule,
+  TasteProfileCategory,
+  TasteProfileScope,
+  WorkflowStageDef,
+} from "@gamestudio/protocol";
 import { parseJson, ServiceError, stringifyJson } from "./json-helpers.js";
 import { resolveProjectWorkspaceRoot } from "./project-knowledge-service.js";
 import { appendProjectConstraint } from "./project-ledger-service.js";
@@ -12,6 +19,11 @@ import {
   ensureProjectGitExcludeEntries,
   resolveLedgerDirRel,
 } from "./gamestudio-paths.js";
+import {
+  addProtectedPathToGateJson,
+  addTasteItemToScopeDir,
+  upsertProjectHookRuleInWorkspace,
+} from "./super-agent-harness-service.js";
 import type { ProjectService } from "./project-service.js";
 import type { SkillService } from "./skill-service.js";
 import type { WorkflowService } from "./workflow-service.js";
@@ -28,7 +40,10 @@ export type EvolutionProposalKind =
   | "project_skill"
   | "studio_skill"
   | "workflow_template"
-  | "tool_script";
+  | "tool_script"
+  | "taste_profile"
+  | "hook_rule"
+  | "protected_path";
 
 export type EvolutionProposalStatus = "draft" | "approved" | "rejected";
 export type EvolutionVerificationStatus = "pending" | "passed" | "failed";
@@ -166,6 +181,26 @@ function verifyProposalDraft(
     };
   }
 
+  if (kind === "protected_path") {
+    const p = typeof payload.protectedPath === "string" ? payload.protectedPath.trim() : "";
+    return p
+      ? { verificationStatus: "passed", verificationLog: "受保护路径格式校验通过" }
+      : { verificationStatus: "failed", verificationLog: "缺少 protectedPath" };
+  }
+
+  if (kind === "hook_rule") {
+    return payload.hookRule && typeof payload.hookRule === "object"
+      ? { verificationStatus: "passed", verificationLog: "Hook 规则结构校验通过" }
+      : { verificationStatus: "failed", verificationLog: "缺少 hookRule 配置" };
+  }
+
+  if (kind === "taste_profile") {
+    const rule = typeof payload.rule === "string" ? payload.rule.trim() : "";
+    return rule.length >= 4
+      ? { verificationStatus: "passed", verificationLog: "品味规则格式校验通过" }
+      : { verificationStatus: "failed", verificationLog: "品味规则正文过短" };
+  }
+
   const content =
     typeof payload.contentMd === "string"
       ? payload.contentMd
@@ -194,8 +229,28 @@ export class EvolutionService {
       projectService: ProjectService;
       skillService: SkillService;
       workflowService: WorkflowService;
+      dataDir?: string;
     },
   ) {}
+
+  createHarnessProposal(input: {
+    projectId: string;
+    sourceJobId?: string | null;
+    triggerKind: EvolutionTriggerKind;
+    proposalKind: "taste_profile" | "hook_rule" | "protected_path";
+    slug: string;
+    title: string;
+    rationaleMd: string;
+    evidence: Record<string, unknown>;
+    payload: Record<string, unknown>;
+  }): EvolutionProposal | null {
+    const ctx = this.resolveProjectContext(input.projectId);
+    return this.createProposalRecord({
+      ...input,
+      workspaceRoot: ctx.workspaceRoot,
+      evolutionMode: ctx.evolutionMode,
+    });
+  }
 
   private mapRow(row: EvolutionProposalRow, projectName?: string): EvolutionProposal {
     return {
@@ -892,6 +947,50 @@ export class EvolutionService {
         }
       }
       targetRef = scriptRel;
+    } else if (existing.proposalKind === "taste_profile") {
+      const scope: TasteProfileScope =
+        payload.scope === "studio" ? "studio" : "project";
+      const dataDir =
+        this.deps.dataDir ??
+        (this.db.name && this.db.name !== ":memory:"
+          ? path.dirname(this.db.name)
+          : process.env.STUDIO_DATA_DIR || os.tmpdir());
+      const rule =
+        typeof payload.rule === "string" && payload.rule.trim()
+          ? payload.rule.trim()
+          : existing.title;
+      const category = (
+        typeof payload.category === "string" ? payload.category : "aesthetic"
+      ) as TasteProfileCategory;
+      const rationale =
+        typeof payload.rationale === "string" ? payload.rationale : existing.rationaleMd;
+      addTasteItemToScopeDir({
+        scope,
+        dataDir,
+        workspaceRoot,
+        category,
+        rule,
+        rationale,
+        sourceTicketId: existing.sourceJobId ?? undefined,
+      });
+      targetRef =
+        scope === "studio"
+          ? "taste:studio"
+          : ".gamestudio/taste-profile.json";
+    } else if (existing.proposalKind === "hook_rule") {
+      if (!workspaceRoot || !payload.hookRule || typeof payload.hookRule !== "object") {
+        throw new ServiceError("Hook proposal missing workspaceRoot or hookRule", 400, "INVALID_HOOK_PROPOSAL");
+      }
+      upsertProjectHookRuleInWorkspace(
+        workspaceRoot,
+        payload.hookRule as ProjectHookRule,
+      );
+      targetRef = ".gamestudio/hooks.json";
+    } else if (existing.proposalKind === "protected_path") {
+      if (!workspaceRoot || typeof payload.protectedPath !== "string") {
+        throw new ServiceError("Protected path proposal missing workspaceRoot or path", 400, "INVALID_PROTECTED_PATH");
+      }
+      targetRef = addProtectedPathToGateJson(workspaceRoot, payload.protectedPath);
     }
 
     const now = Date.now();

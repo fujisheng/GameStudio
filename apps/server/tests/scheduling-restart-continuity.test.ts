@@ -296,8 +296,11 @@ describe("Scheduling Restart & App-Upgrade Continuity (TDD)", () => {
       10_000,
     );
 
-    expect(driver2.capturedStartSpecs.length).toBe(1);
-    const resumeSpec = driver2.capturedStartSpecs[0]!;
+    const workerStartSpecs = driver2.capturedStartSpecs.filter(
+      (s) => s.role === "worker",
+    );
+    expect(workerStartSpecs.length).toBe(1);
+    const resumeSpec = workerStartSpecs[0]!;
     expect(resumeSpec.resumeSessionId).toBe(firstSessionId);
     expect(resumeSpec.resumePrompt).toContain("恢复");
     // High-fidelity handoff fallback must ALSO be embedded in initialPrompt if session/load fails

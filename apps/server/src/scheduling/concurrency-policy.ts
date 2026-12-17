@@ -77,6 +77,51 @@ export function isStrictReadOnlyResearchTicket(
   return EXPLICIT_READONLY_OR_PURE_RESEARCH_RE.test(`${title}\n${mandate}`);
 }
 
+const UNITY_EXCLUSIVE_ASSET_RE =
+  /\.unity\b|\.prefab\b|\.asset\b|ProjectSettings|Unity\s*Editor|场景文件|预制体|打.*安卓.*包|打.*apk|build\s*apk|android\s*build|打包.*apk|ios\s*build|xcode/i;
+
+const UNITY_SAFE_PARALLEL_RE =
+  /Pure\s*Core|Assets\/Scripts\/Core|零\s*UnityEngine|概念图|原画|设计稿|生图|调研|文档|只读|单元测试|NUnit/i;
+
+/**
+ * Determines whether a Unity ticket modifies shared binary/YAML scene metadata
+ * (`.unity`, `.prefab`, `.asset`, `ProjectSettings`) or runs an APK/Editor build
+ * that requires serialized project access.
+ */
+export function requiresUnityEditorExclusiveSerial(
+  ticket: Pick<SchedulingTicket, "title" | "mandate" | "roleLabel" | "taskType">,
+): boolean {
+  const combined = `${ticket.title ?? ""}\n${ticket.mandate ?? ""}`;
+  if (/不改动\s*\.unity|严禁改动\s*\.unity|不修改场景/i.test(combined)) {
+    return false;
+  }
+  return UNITY_EXCLUSIVE_ASSET_RE.test(combined);
+}
+
+/**
+ * Determines whether a Unity project ticket can safely execute concurrently
+ * in an isolated Worktree (research, docs, concept art, or Pure Core C# logic/tests)
+ * without touching Unity Editor exclusive scene/prefab metadata.
+ */
+export function isUnitySafeParallelTicket(
+  ticket: Pick<SchedulingTicket, "title" | "mandate" | "roleLabel" | "taskType">,
+): boolean {
+  if (requiresUnityEditorExclusiveSerial(ticket)) {
+    return false;
+  }
+  if (isParallelResearchTicket(ticket)) {
+    return true;
+  }
+  if (ticket.taskType === "docs_ops" || ticket.taskType === "design") {
+    return true;
+  }
+  const combined = `${ticket.title ?? ""}\n${ticket.mandate ?? ""}\n${ticket.roleLabel ?? ""}`;
+  if (UNITY_SAFE_PARALLEL_RE.test(combined)) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Validates that a relative path produced by a pure-research worktree is strictly a brand-new
  * non-protected Markdown document inside the repository (never escaping root, never touching

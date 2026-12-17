@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,20 +6,33 @@ import type Database from "better-sqlite3";
 import {
   COORDINATOR_ROLE_BOUNDARY_RULES,
   MANDATE_FIDELITY_PROMPT_RULES,
+  MAX_HOOK_CHAIN_DEPTH,
   ManualHandoffRequestSchema,
   SchedulingInteractionKindSchema,
+  TrustLevelSchema,
   auditCoordinatorBoundary,
+  buildDefaultSprintContract,
   buildOutputLanguageDirective,
   buildOutputLanguageReminder,
+  classifyIntentLane,
+  detectStandingWorkflowRuleIntent,
   formatCoordinatorBoundaryRejection,
+  formatSprintContractPromptSection,
+  groupTasksForExpansion,
   normalizeDispatchDecisionReply,
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
+  normalizeProductDecisionCard,
   normalizeTaskTypeRoutingConfig,
+  resolveLaneExecutionPolicy,
   type BlindReviewResult,
+  type ChatInteractionMode,
+  type ExplorePlan,
   type GlobalCoordCreateProjectArgs,
   type GlobalCoordStarterGenre,
   type GlobalRouteDecisionItem,
+  type IntentClassificationResult,
+  type IntentLane,
   type ManualHandoffRequest,
   type ModelFallbackPolicy,
   type ModelSwitchMode,
@@ -30,8 +44,11 @@ import {
   type ResolveDispatchDecisionInput,
   type SchedulingInteraction,
   type SchedulingTaskType,
+  type SprintContract,
+  type StandingRuleProposal,
   type SubscriptionUsageSummary,
   type TaskTypeRoutingRule,
+  type TrustLevel,
   type WorkerSessionSummary,
   type WorkerStreamEntry,
 } from "@gamestudio/protocol";
@@ -54,10 +71,17 @@ import {
   resolveWorkerRouting,
   selectSkillsForWorker,
 } from "../services/routing-and-skills-service.js";
+import type { EvolutionService } from "../services/evolution-service.js";
+import { runDeterministicPostGate } from "../services/durable-execution-service.js";
 import type { SkillService } from "../services/skill-service.js";
+import { SuperAgentHarnessService } from "../services/super-agent-harness-service.js";
 import { resolveProviderFailoverProfile } from "./acp-provider-registry.js";
 import { AcpRuntimeDriver } from "./acp-runtime-driver.js";
-import { isParallelResearchTicket } from "./concurrency-policy.js";
+import {
+  isParallelResearchTicket,
+  isUnitySafeParallelTicket,
+  requiresUnityEditorExclusiveSerial,
+} from "./concurrency-policy.js";
 import {
   buildBlindReviewPrompt,
   buildConsultPrompt,
@@ -105,6 +129,7 @@ import {
 } from "./merge-queue-service.js";
 import { buildMergeConflictBrief } from "./merge-conflict-brief.js";
 import {
+  EXPLORER_SANDBOX_POLICY,
   INTEGRATOR_SANDBOX_POLICY,
   PEER_READONLY_SANDBOX_POLICY,
   STUDIO_GLOBAL_COORD_KEY,
@@ -178,6 +203,7 @@ interface StudioSettingsSnapshot {
   workerAgent: string;
   workerModel: string;
   outputLanguage: OutputLanguage;
+  trustLevel: TrustLevel;
   tierT1Model: string;
   tierT2Model: string;
   tierT3Model: string;
@@ -187,6 +213,62 @@ interface StudioSettingsSnapshot {
   maxAutoHealRounds: number;
   mergeAutoL0: boolean;
   mergeStrategy: "no_ff" | "squash";
+}
+
+export interface DispatchMessageReceipt {
+  messageId: string;
+  routeTarget: "fast_command" | "explore" | "coordinator";
+  lane: IntentLane;
+  reason: string;
+}
+
+function countChangedFilesForTicketMerge(
+  projectRoot: string,
+  baseGitRef?: string | null,
+  mergedCommitSha?: string | null,
+): number {
+  const files = new Set<string>();
+  if (mergedCommitSha) {
+    try {
+      const out = execFileSync(
+        "git",
+        ["show", "--pretty=", "--name-only", mergedCommitSha],
+        { cwd: projectRoot, encoding: "utf8", timeout: 3_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      for (const line of out.split(/\r?\n/)) {
+        const clean = line.trim();
+        if (clean) files.add(clean);
+      }
+    } catch {}
+  }
+  if (baseGitRef?.trim()) {
+    try {
+      const out = execFileSync(
+        "git",
+        ["diff", "--name-only", `${baseGitRef.trim()}..HEAD`],
+        { cwd: projectRoot, encoding: "utf8", timeout: 3_000, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      for (const line of out.split(/\r?\n/)) {
+        const clean = line.trim();
+        if (clean) files.add(clean);
+      }
+    } catch {}
+  }
+  try {
+    const raw = execFileSync("git", ["status", "--porcelain", "-z"], {
+      cwd: projectRoot,
+      encoding: "utf8",
+      timeout: 3_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    for (const token of raw.split("\0")) {
+      if (token.length > 3) {
+        const rel = token.slice(3).trim();
+        if (rel) files.add(rel);
+      }
+    }
+  } catch {}
+  return files.size;
 }
 
 export interface ActiveCoordinatorRunState {
@@ -352,8 +434,21 @@ export class SchedulingOrchestrator {
   readonly attachments: DispatchAttachmentService;
   readonly taskReports: TaskReportService;
   readonly workerStreams: WorkerStreamStore;
+  readonly harness: SuperAgentHarnessService;
 
   private readonly activeCoordTurns = new Set<string>();
+  private readonly activeExploreTurns = new Set<string>();
+  private readonly exploreTurnActedProjects = new Set<string>();
+  private readonly hooksEvaluatedTicketIds = new Set<string>();
+  private readonly triggerIntentCache = new Map<
+    string,
+    {
+      lane: IntentLane;
+      classification: IntentClassificationResult;
+      text: string;
+      standingRuleProposal: StandingRuleProposal | null;
+    }
+  >();
   private readonly coordTurnActedProjects = new Set<string>();
   private readonly activeCoordinatorRuns = new Map<
     string,
@@ -430,6 +525,10 @@ export class SchedulingOrchestrator {
     this.failoverResolver = new ModelFailoverResolver(this.quotaCooldowns);
     this.attachments = new DispatchAttachmentService(deps.db, deps.config);
     this.taskReports = new TaskReportService(deps.db);
+    this.harness = new SuperAgentHarnessService(deps.db, {
+      dataDir: deps.config.dataDir,
+      projectService: deps.projectService,
+    });
     this.workerStreams = new WorkerStreamStore(deps.db, {
       onEntryUpdated: (projectId, entry, liveActivity) => {
         deps.onBroadcastWorkerStream?.(projectId, {
@@ -458,6 +557,20 @@ export class SchedulingOrchestrator {
       defaultProviderId: initialSettings.workerAgent,
       defaultModelId: initialSettings.workerModel || null,
       resolveRoutingSettings: () => this.readSettingsSnapshot(),
+      shouldRunSerialPostReviewOrApproval: (ticket) => {
+        if ((ticket.hookDepth ?? 0) >= MAX_HOOK_CHAIN_DEPTH) {
+          return false;
+        }
+        const settings = this.readSettingsSnapshot();
+        const policy = resolveLaneExecutionPolicy({
+          lane: ticket.intentLane ?? "L1_fast",
+          trustLevel: settings.trustLevel,
+          taskType: ticket.taskType ?? "coding",
+          modelFallbackPolicy: settings.modelFallbackPolicy,
+          mergeAutoL0: settings.mergeAutoL0,
+        });
+        return policy.shouldRunBlindReview || policy.requireMergeApproval;
+      },
       onTicketChanged: (ticketId) => {
         const changed = this.engine.getTicket(ticketId);
         if (
@@ -498,7 +611,36 @@ export class SchedulingOrchestrator {
               const found = allTickets.find(
                 (t) => t.originMessageId === d.triggerId && t.title === d.title,
               );
-              if (found) acceptedTickets.push(found);
+              if (found) {
+                const cached = found.originMessageId
+                  ? this.triggerIntentCache.get(found.originMessageId)
+                  : undefined;
+                const lane =
+                  found.intentLane ??
+                  cached?.lane ??
+                  classifyIntentLane({
+                    text: found.producerVerbatim || found.mandate,
+                    trustLevel: this.readSettingsSnapshot().trustLevel,
+                  }).lane;
+                const contract =
+                  found.sprintContract ??
+                  buildDefaultSprintContract({
+                    contractId: `sc-${found.id}`,
+                    lane,
+                    verificationDomain: cached?.classification.verificationDomain,
+                    title: found.title,
+                    text: found.producerVerbatim || found.mandate,
+                    nonGoals: cached?.classification.suggestedNonGoals,
+                    defaultAssumptions: cached?.classification.suggestedAssumptions,
+                  });
+                this.engine.attachTicketHarnessMetadata(found.id, {
+                  intentLane: lane,
+                  sprintContract: contract,
+                });
+                found.intentLane = lane;
+                found.sprintContract = contract;
+                acceptedTickets.push(found);
+              }
             } else if (d.kind === "attach" || d.kind === "stop") {
               this.projectTicketState(d.ticketId);
             }
@@ -544,24 +686,81 @@ export class SchedulingOrchestrator {
             excludeMessageIds: this.turnCreatedDecisionIds.get(projectId),
             reason: "已被更新的总控确认替代",
           });
+          const normalized = normalizeProductDecisionCard({ question, options });
           const messageId = this.insertDispatchMessage(projectId, {
             role: "dispatcher",
             kind: "decision_card",
-            contentMd: question,
+            contentMd: normalized.question,
             status: "pending_decision",
             payload: {
               title: "总控需要你的确认",
-              question,
-              options: (options.length > 0
-                ? options
-                : ["确认并派单执行", "我再补充具体要求"]
-              ).map((label, idx) => ({ id: `opt_${idx + 1}`, label })),
+              question: normalized.question,
+              ...(normalized.truncatedCount > 0
+                ? { truncatedCount: normalized.truncatedCount }
+                : {}),
+              options: normalized.options.map((label, idx) => ({
+                id: `opt_${idx + 1}`,
+                label,
+              })),
             },
           });
           this.turnCreatedDecisionIds.get(projectId)?.add(messageId);
           this.syncProjectThreadState(projectId);
           this.deps.onBroadcastDispatchUpdated?.(projectId);
           return { messageId };
+        },
+        onExplorerUpdatePlan: ({ projectId, planId, ...rest }) => {
+          const plan = this.harness.createOrUpdatePlan({
+            id: planId,
+            projectId,
+            ...rest,
+          });
+          this.deps.onBroadcastDispatchUpdated?.(projectId);
+          return { plan };
+        },
+        onExplorerAskUser: ({ projectId, planId, question, options }) => {
+          this.exploreTurnActedProjects.add(projectId);
+          supersedePendingDecisionCards(this.deps.db, projectId, {
+            onlyCoordinatorCards: true,
+            excludeMessageIds: this.turnCreatedDecisionIds.get(projectId),
+            reason: "已被更新的探索确认替代",
+          });
+          const normalized = normalizeProductDecisionCard({ question, options });
+          const messageId = this.insertDispatchMessage(projectId, {
+            role: "dispatcher",
+            kind: "decision_card",
+            contentMd: normalized.question,
+            status: "pending_decision",
+            payload: {
+              exploreTurn: true,
+              ...(planId ? { explorePlanId: planId } : {}),
+              title: "方案探索需要你的拍板",
+              question: normalized.question,
+              ...(normalized.truncatedCount > 0
+                ? { truncatedCount: normalized.truncatedCount }
+                : {}),
+              options: normalized.options.map((label, idx) => ({
+                id: `opt_${idx + 1}`,
+                label,
+              })),
+            },
+          });
+          this.turnCreatedDecisionIds.get(projectId)?.add(messageId);
+          this.syncProjectThreadState(projectId);
+          this.deps.onBroadcastDispatchUpdated?.(projectId);
+          return { messageId };
+        },
+        onExplorerReply: ({ projectId, text }) => {
+          this.exploreTurnActedProjects.add(projectId);
+          this.insertDispatchMessage(projectId, {
+            role: "dispatcher",
+            kind: "text",
+            contentMd: text,
+            status: "sent",
+            payload: { exploreTurn: true },
+          });
+          this.syncProjectThreadState(projectId);
+          this.deps.onBroadcastDispatchUpdated?.(projectId);
         },
         onCoordReply: ({ projectId, text }) => {
           this.coordTurnActedProjects.add(projectId);
@@ -1170,20 +1369,27 @@ export class SchedulingOrchestrator {
               detailMd: humanAction.trim().slice(0, 320),
               status: "needs_input",
             });
+            const normalizedCard = normalizeProductDecisionCard({
+              question: humanAction.trim(),
+              options: ["确认并继续执行", "我补充具体要求"],
+            });
             const projectDecisionMsgId = this.insertDispatchMessage(projectId, {
               role: "dispatcher",
               kind: "decision_card",
-              contentMd: humanAction.trim(),
+              contentMd: normalizedCard.question,
               status: "pending_decision",
               payload: {
                 ticketId,
                 workerJobId: ticketId,
                 title: `工单 ${ticketId} 需要你的决策`,
-                question: humanAction.trim(),
-                options: [
-                  { id: "confirm", label: "继续执行并确认" },
-                  { id: "adjust", label: "我补充具体要求" },
-                ],
+                question: normalizedCard.question,
+                ...(normalizedCard.truncatedCount > 0
+                  ? { truncatedCount: normalizedCard.truncatedCount }
+                  : {}),
+                options: normalizedCard.options.map((label, idx) => ({
+                  id: `opt_${idx + 1}`,
+                  label,
+                })),
               },
             });
             if (t?.originScope === "studio_global") {
@@ -1196,11 +1402,11 @@ export class SchedulingOrchestrator {
                 projectMessageId: projectDecisionMsgId,
                 ticketId,
                 title: `工单 ${ticketId} 需要你的决策`,
-                question: humanAction.trim(),
-                options: [
-                  { id: "confirm", label: "继续执行并确认" },
-                  { id: "adjust", label: "我补充具体要求" },
-                ],
+                question: normalizedCard.question,
+                options: normalizedCard.options.map((label, idx) => ({
+                  id: `opt_${idx + 1}`,
+                  label,
+                })),
               });
             }
           } else if (state === "failed" || state === "blocked") {
@@ -1385,6 +1591,10 @@ export class SchedulingOrchestrator {
       workerModel:
         typeof row?.worker_model === "string" ? row.worker_model.trim() : "",
       outputLanguage: normalizeOutputLanguage(row?.output_language),
+      trustLevel: (() => {
+        const parsed = TrustLevelSchema.safeParse(row?.trust_level);
+        return parsed.success ? parsed.data : "key_decisions";
+      })(),
       tierT1Model:
         typeof row?.tier_t1_model === "string" ? row.tier_t1_model.trim() : "",
       tierT2Model:
@@ -1421,6 +1631,21 @@ export class SchedulingOrchestrator {
           reason?: string;
         };
         await this.handleRouteTurnEffect(p);
+      },
+      { concurrency: 1 },
+    );
+
+    this.effects.registerHandler(
+      "explore_turn",
+      async (item) => {
+        const p = item.payload as {
+          projectId: string;
+          triggerId: string;
+          text: string;
+          attachmentIds?: string[];
+          lane?: IntentLane;
+        };
+        await this.handleExploreTurnEffect(p);
       },
       { concurrency: 1 },
     );
@@ -1649,6 +1874,10 @@ export class SchedulingOrchestrator {
     provider: () => Promise<SubscriptionUsageSummary | null>,
   ): void {
     this.usageSummaryProvider = provider;
+  }
+
+  setEvolutionService(evo: EvolutionService): void {
+    this.harness.setEvolutionService(evo);
   }
 
   setProjectCreator(
@@ -2224,6 +2453,11 @@ export class SchedulingOrchestrator {
       worktreeCwd: ctx.cwd,
       baseGitRef: ticket.baseGitRef,
       focusAreas: input.focusAreas,
+      sprintContract: ticket.sprintContract,
+      tasteProfileMd: this.harness.buildTastePromptBlock(
+        this.resolveProjectRoot(ticket.projectId),
+      ),
+      workspaceMode: ticket.workspaceMode,
       outputLanguage: ctx.settings.outputLanguage,
     });
     const rawReviewText = await this.runPeerReadOnlyTurn({
@@ -3083,6 +3317,32 @@ export class SchedulingOrchestrator {
     if (!projectRoot) {
       throw new Error(`Project '${projectId}' has no local workspace path`);
     }
+    if (
+      ticket.workspaceMode === "serial_shared" &&
+      !ticket.branchName &&
+      !this.mergeQueue.getItem(ticketId)
+    ) {
+      this.completeSerialSharedMerge(projectId, ticket);
+      const settings = this.readSettingsSnapshot();
+      const now = Date.now();
+      return {
+        id: `mq-serial-${ticketId}`,
+        projectId,
+        ticketId,
+        status: "merged",
+        tier: "L0",
+        mergeStrategy: settings.mergeStrategy,
+        requireApproval: false,
+        conflictingFiles: [],
+        gateReport: null,
+        integratorAttempts: 0,
+        mergedCommitSha: null,
+        lastError: null,
+        createdAt: ticket.createdAt,
+        updatedAt: now,
+        mergedAt: now,
+      };
+    }
     const item = await this.mergeQueue.approveMerge(ticketId, {
       projectRoot,
       engineType: project.engineType,
@@ -3104,8 +3364,17 @@ export class SchedulingOrchestrator {
       throw new Error(`Ticket '${ticketId}' not found in project '${projectId}'`);
     }
     const projectRoot = this.resolveProjectRoot(projectId);
-    if (!projectRoot) {
+    if (
+      !projectRoot ||
+      (ticket.workspaceMode === "serial_shared" &&
+        !ticket.branchName &&
+        !this.mergeQueue.getItem(ticketId))
+    ) {
       this.engine.stopTicket(ticketId, "discarded_by_user");
+      supersedePendingDecisionCards(this.deps.db, projectId, {
+        ticketId,
+        reason: "制作人已废弃该待合入变更",
+      });
       this.projectTicketState(ticketId);
       return this.mergeQueue.getItem(ticketId);
     }
@@ -3566,6 +3835,7 @@ export class SchedulingOrchestrator {
     projectId: string,
     text: string,
     attachmentIds: string[] = [],
+    options?: { mode?: ChatInteractionMode },
   ): {
     userMessage: {
       id: string;
@@ -3580,9 +3850,10 @@ export class SchedulingOrchestrator {
       resolvedAt: null;
     };
     thread: Record<string, unknown>;
+    receipt: DispatchMessageReceipt;
   } {
     const cleanText = text.trim();
-    this.deps.projectService.requireProjectById(projectId);
+    const project = this.deps.projectService.requireProjectById(projectId);
     const resolvedAttachments = this.attachments.resolveAttachmentsForSend(
       projectId,
       attachmentIds,
@@ -3595,14 +3866,43 @@ export class SchedulingOrchestrator {
       );
     }
     this.ensureThreadRow(projectId);
+    const settings = this.readSettingsSnapshot();
+    const activeExplorePlan = this.harness.getActivePlanForProject(projectId);
+    const classification = classifyIntentLane({
+      text: cleanText,
+      mode: options?.mode,
+      trustLevel: settings.trustLevel,
+      hasImages: resolvedAttachments.length > 0,
+      engineType: project.engineType,
+      hasActiveExplorePlan: Boolean(activeExplorePlan),
+    });
+    const standingRuleProposal = cleanText
+      ? detectStandingWorkflowRuleIntent(cleanText)
+      : null;
+
     const now = Date.now();
     const userMsgId = newId("msg");
+    this.triggerIntentCache.set(userMsgId, {
+      lane: classification.lane,
+      classification,
+      text: cleanText,
+      standingRuleProposal,
+    });
+    if (this.triggerIntentCache.size > 500) {
+      const oldestKey = this.triggerIntentCache.keys().next().value;
+      if (oldestKey) this.triggerIntentCache.delete(oldestKey);
+    }
+
     const boundAttachments = resolvedAttachments.map((att) => ({
       ...att,
       messageId: userMsgId,
     }));
-    const payloadObj: Record<string, unknown> =
-      boundAttachments.length > 0 ? { attachments: boundAttachments } : {};
+    const payloadObj: Record<string, unknown> = {
+      ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
+      intentLane: classification.lane,
+      ...(options?.mode ? { interactionMode: options.mode } : {}),
+      ...(standingRuleProposal ? { standingRuleProposal } : {}),
+    };
     const payloadJson = JSON.stringify(payloadObj);
 
     this.deps.db.transaction(() => {
@@ -3645,6 +3945,12 @@ export class SchedulingOrchestrator {
       userMsgId,
     );
 
+    const routeTarget: DispatchMessageReceipt["routeTarget"] = fast.handled
+      ? "fast_command"
+      : classification.shouldEnterExplore
+        ? "explore"
+        : "coordinator";
+
     if (fast.handled) {
       if (fast.ticketIds) {
         for (const tid of fast.ticketIds) {
@@ -3661,6 +3967,33 @@ export class SchedulingOrchestrator {
         });
       }
       this.syncProjectThreadState(projectId);
+      this.deps.onBroadcastDispatchUpdated?.(projectId);
+    } else if (classification.shouldEnterExplore) {
+      const nextGoal = effectiveSummaryText.replace(/\s+/g, " ").trim().slice(0, 180);
+      this.deps.db.transaction(() => {
+        this.deps.db
+          .prepare(
+            `UPDATE project_dispatch_threads
+             SET status = 'planning',
+                 active_goal = CASE WHEN ? <> '' THEN ? ELSE active_goal END,
+                 latest_digest = ?,
+                 last_error = NULL,
+                 updated_at = ?
+             WHERE project_id = ?`,
+          )
+          .run(nextGoal, nextGoal, "已接收消息，正在只读探索规划方案…", now, projectId);
+
+        this.effects.enqueue("explore_turn", `${projectId}:explore:${userMsgId}`, {
+          projectId,
+          triggerId: userMsgId,
+          text: cleanText,
+          lane: classification.lane,
+          ...(boundAttachments.length > 0
+            ? { attachmentIds: boundAttachments.map((a) => a.id) }
+            : {}),
+        });
+      })();
+
       this.deps.onBroadcastDispatchUpdated?.(projectId);
     } else {
       const nextGoal = effectiveSummaryText.replace(/\s+/g, " ").trim().slice(0, 180);
@@ -3709,6 +4042,12 @@ export class SchedulingOrchestrator {
         resolvedAt: null,
       },
       thread,
+      receipt: {
+        messageId: userMsgId,
+        routeTarget,
+        lane: classification.lane,
+        reason: classification.reason,
+      },
     };
   }
 
@@ -3847,12 +4186,21 @@ export class SchedulingOrchestrator {
       return;
     }
 
-    this.effects.enqueue("route_turn", `${projectId}:decision:${messageId}`, {
-      projectId,
-      triggerId: messageId,
-      text: `【制作人针对决策确认的回复】：${chosenLabel}`,
-      isHandback: false,
-    });
+    if (payload.exploreTurn === true) {
+      this.effects.enqueue("explore_turn", `${projectId}:explore_decision:${messageId}`, {
+        projectId,
+        triggerId: messageId,
+        text: `【制作人针对探索澄清卡的答复】：${chosenLabel}`,
+        lane: "L3_tech_explore",
+      });
+    } else {
+      this.effects.enqueue("route_turn", `${projectId}:decision:${messageId}`, {
+        projectId,
+        triggerId: messageId,
+        text: `【制作人针对决策确认的回复】：${chosenLabel}`,
+        isHandback: false,
+      });
+    }
     this.syncProjectThreadState(projectId);
     this.deps.onBroadcastDispatchUpdated?.(projectId);
   }
@@ -5599,6 +5947,175 @@ export class SchedulingOrchestrator {
     }
   }
 
+  private async handleExploreTurnEffect(payload: {
+    projectId: string;
+    triggerId: string;
+    text: string;
+    attachmentIds?: string[];
+    lane?: IntentLane;
+  }): Promise<void> {
+    if (this.closed) {
+      throw new EffectShutdownAbortError("Server shutting down");
+    }
+    if (!this.started) {
+      await this.mcpGateway.start();
+    }
+    const project = this.deps.projectService.requireProjectById(payload.projectId);
+    const settings = this.readSettingsSnapshot();
+    const projectRoot = this.resolveProjectRoot(payload.projectId);
+    const cwd =
+      projectRoot ??
+      resolveUnboundProjectScratchDir(this.deps.config.dataDir, payload.projectId);
+    const providers = await this.driver.listProviders(false).catch(() => []);
+
+    const t3Target = (() => {
+      const requestedModel = settings.tierT3Model.trim();
+      if (requestedModel) {
+        const matchedProvider = providers.find(
+          (p) =>
+            p.available &&
+            Array.isArray(p.models) &&
+            p.models.some((m) => m.id === requestedModel),
+        );
+        if (matchedProvider) {
+          return { providerId: matchedProvider.id, modelId: requestedModel };
+        }
+        return {
+          providerId: settings.taskRouting.design?.providerId || settings.workerAgent,
+          modelId: requestedModel,
+        };
+      }
+      if (settings.taskRouting.design?.enabled && settings.taskRouting.design.providerId) {
+        return {
+          providerId: settings.taskRouting.design.providerId,
+          modelId: settings.taskRouting.design.modelId || settings.workerModel || null,
+        };
+      }
+      return {
+        providerId: settings.workerAgent,
+        modelId: settings.workerModel || null,
+      };
+    })();
+
+    const explorerToken = this.mcpGateway.issueToken({
+      role: "explorer",
+      projectId: payload.projectId,
+    });
+    const mcpHttpUrl = this.mcpGateway.getHttpMcpUrl(explorerToken);
+    const promptImages = this.attachments.listPromptImagesForTriggers(
+      payload.projectId,
+      [payload.triggerId],
+      payload.attachmentIds,
+    );
+    const constraintsExcerpt = readLedgerExcerptReadOnly(projectRoot, "CONSTRAINTS.md", 2500);
+    const stateDigestExcerpt = readLedgerExcerptReadOnly(projectRoot, "STATE_DIGEST.md", 2500);
+    const repoMapExcerpt = (() => {
+      if (!projectRoot || !fs.existsSync(projectRoot)) return "";
+      for (const candidate of resolveLedgerFileCandidates(projectRoot, "REPO_MAP.md")) {
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          try {
+            return fs.readFileSync(candidate, "utf8").slice(0, 2000);
+          } catch {
+            return "";
+          }
+        }
+      }
+      return "";
+    })();
+    const tasteBlock = this.harness.buildTastePromptBlock(projectRoot);
+    const activePlan = this.harness.getActivePlanForProject(payload.projectId);
+    const lane = payload.lane ?? activePlan?.lane ?? "L3_tech_explore";
+
+    const initialPrompt = [
+      `你正在 GameStudio C2 只读探索顾问沙箱（role=explorer）中协助制作人打磨「${project.name}」（引擎：${project.engineType}，轨道：${lane}）的执行方案。`,
+      "- **严格只读纪律**：你只能读取工程源码、配置和项目账本以核实事实，**严禁修改任何文件、严禁执行命令或直接派单**。",
+      "- **结构化工具**：",
+      "  1. 使用 `explorer_update_plan` 创建或持续修订右侧活方案与文件级 `targetFiles` Task Todo 清单（包含 goals、nonGoals、lockedDecisions、defaultAssumptions、acceptanceCriteria）；同文件耦合步骤请标注 `executionGranularity='substep'`，独立文件可设为 `ticket`。",
+      "  2. 仅遇到影响全局/不可逆边界或强主观审美选择时，用 `explorer_ask_user` 发最多 3 个编号问题（首个选项必须带系统推荐默认）。",
+      "  3. 用 `explorer_reply` 在主对话流向制作人简明阐述方案结论与关键权衡。",
+      lane === "L3_visual_anchor"
+        ? "- **视觉锚点优先（L3_visual_anchor）**：优先确定画风/布局方向与关键约束，给出 `visualAnchorRefs` / `previewHtmlPath` 建议并锁死 Non-Goals 后再允许展开施工工单。"
+        : "",
+      "",
+      buildOutputLanguageDirective(settings.outputLanguage, "worker"),
+      ...(constraintsExcerpt ? ["", "## 项目硬约束（CONSTRAINTS.md）", constraintsExcerpt] : []),
+      ...(stateDigestExcerpt ? ["", "## 现状摘要（STATE_DIGEST.md）", stateDigestExcerpt] : []),
+      ...(repoMapExcerpt ? ["", "## 目录索引（REPO_MAP.md）", repoMapExcerpt] : []),
+      ...(tasteBlock ? ["", tasteBlock] : []),
+      ...(activePlan
+        ? ["", "## 当前活跃探索方案草案", JSON.stringify(activePlan, null, 2)]
+        : []),
+      ...(promptImages.length > 0
+        ? [
+            "",
+            "## 制作人附带图片参考（只读路径）",
+            ...promptImages.map((img) => `- ${img.name}: ${img.absPath}`),
+          ]
+        : []),
+      "",
+      "## 本轮制作人输入",
+      payload.text.trim() || "（请先研读现有工程与方案草案并给出探索建议）",
+      "",
+      buildOutputLanguageReminder(settings.outputLanguage),
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    let explorerSessionId: string | null = null;
+    this.activeExploreTurns.add(payload.projectId);
+    this.exploreTurnActedProjects.delete(payload.projectId);
+    this.syncProjectThreadState(payload.projectId);
+    this.deps.onBroadcastDispatchUpdated?.(payload.projectId);
+
+    try {
+      const handle = await this.driver.startSession({
+        projectId: payload.projectId,
+        role: "explorer",
+        providerId: t3Target.providerId,
+        modelId: t3Target.modelId,
+        cwd,
+        initialPrompt,
+        ...(promptImages.length > 0 ? { images: promptImages } : {}),
+        mcpToken: explorerToken,
+        mcpHttpUrl,
+        sandboxPolicy: {
+          ...EXPLORER_SANDBOX_POLICY,
+          allowedWorkspaceRoot: cwd,
+          ...(promptImages.length > 0
+            ? { allowedReadOnlyPaths: promptImages.map((img) => img.absPath) }
+            : {}),
+        },
+        onSessionCreated: (sid) => {
+          explorerSessionId = sid;
+        },
+      });
+      explorerSessionId = explorerSessionId ?? handle.sessionId;
+      if (
+        !this.exploreTurnActedProjects.has(payload.projectId) &&
+        handle.text.trim()
+      ) {
+        this.insertDispatchMessage(payload.projectId, {
+          role: "dispatcher",
+          kind: "text",
+          contentMd: handle.text.trim(),
+          status: "sent",
+          payload: { exploreTurn: true },
+        });
+      }
+    } finally {
+      this.activeExploreTurns.delete(payload.projectId);
+      this.exploreTurnActedProjects.delete(payload.projectId);
+      if (explorerSessionId) {
+        await this.driver.stopSession(explorerSessionId).catch(() => undefined);
+      }
+      this.mcpGateway.revokeToken(explorerToken);
+      if (!this.closed) {
+        this.syncProjectThreadState(payload.projectId);
+        this.deps.onBroadcastDispatchUpdated?.(payload.projectId);
+      }
+    }
+  }
+
   private async handleLaunchAssignmentEffect(payload: {
     projectId: string;
     ticketId: string;
@@ -5708,7 +6225,11 @@ export class SchedulingOrchestrator {
 
     const project = this.deps.projectService.requireProjectById(ticket.projectId);
     const projectRoot = this.resolveProjectRoot(ticket.projectId);
-    const explicitSerial = ticket.workspaceMode === "serial_shared";
+    const unityExclusiveSerial =
+      project.engineType === "unity" && requiresUnityEditorExclusiveSerial(ticket);
+    const explicitSerial = ticket.workspaceMode === "serial_shared" || unityExclusiveSerial;
+    const unitySafeParallel =
+      project.engineType === "unity" ? isUnitySafeParallelTicket(ticket) : true;
     const allowConcurrentReadOnly =
       !explicitSerial && isParallelResearchTicket(ticket);
     let acquiredSerialLease = false;
@@ -5726,6 +6247,7 @@ export class SchedulingOrchestrator {
       const plan = await this.worktrees.planWorkspaceMode(projectRoot, {
         engineType: project.engineType,
         forceSerial: explicitSerial,
+        hasExclusiveLock: unityExclusiveSerial && !unitySafeParallel,
         allowDirtySnapshot: !explicitSerial,
       });
 
@@ -5885,6 +6407,10 @@ export class SchedulingOrchestrator {
             : null;
 
         const settings = this.readSettingsSnapshot();
+        const sprintContractSection = refreshedTicket.sprintContract
+          ? formatSprintContractPromptSection(refreshedTicket.sprintContract)
+          : "";
+        const tastePromptBlock = this.harness.buildTastePromptBlock(projectRoot);
         let handoffSection = "";
         if (payload.handoffInteractionId || assignment.attemptNo > 1) {
           const handoffCtx = buildHighFidelityHandoffContext({
@@ -5969,6 +6495,8 @@ export class SchedulingOrchestrator {
           "",
           "## 授权范围（Mandate）",
           refreshedTicket.mandate,
+          ...(sprintContractSection ? ["", sprintContractSection] : []),
+          ...(tastePromptBlock ? ["", tastePromptBlock] : []),
           "",
           buildOutputLanguageDirective(settings.outputLanguage, "worker"),
           ...(constraintsExcerpt ? ["", "## 硬约束（不可违背）", constraintsExcerpt] : []),
@@ -6170,6 +6698,12 @@ export class SchedulingOrchestrator {
             tracked.activity,
           );
           if (tracked.loopDetected) {
+            const loopTitle =
+              tracked.loopDetected.kind === "file_edit_thrash"
+                ? `单文件反复改写震荡预警 (${tracked.loopDetected.streak}x)`
+                : tracked.loopDetected.kind === "prolonged_no_progress"
+                  ? `长时间无工具推进预警 (${tracked.loopDetected.streak}x)`
+                  : `工具连续失败预警 (${tracked.loopDetected.streak}x)`;
             recordExecutionEvent(this.deps.db, {
               projectId: ticket.projectId,
               capsuleMessageId: this.getTicketCapsuleId(ticket.id),
@@ -6181,18 +6715,39 @@ export class SchedulingOrchestrator {
               agentId: refreshedTicket.providerId,
               modelId: refreshedTicket.modelId,
               effectiveModelLabel: refreshedTicket.modelId || "默认模型",
-              title: `工具连续失败预警 (${tracked.loopDetected.streak}x)`,
+              title: loopTitle,
               detailMd: tracked.loopDetected.toolTitle,
               status: "warning",
             });
+            if (
+              tracked.loopDetected.kind === "file_edit_thrash" &&
+              tracked.loopDetected.targetFile
+            ) {
+              try {
+                this.harness.analyzeTicketReworkAndPropose(ticket.projectId, {
+                  ticketId: ticket.id,
+                  title: ticket.title,
+                  kind: "protected_path",
+                  protectedPath: tracked.loopDetected.targetFile,
+                  rationale: `工单 [${ticket.id}] 连续 ${tracked.loopDetected.streak} 次修改 \`${tracked.loopDetected.targetFile}\` 引发震荡，建议审核是否将其加入 protected_paths。`,
+                });
+              } catch {}
+            }
+            const loopActionText =
+              tracked.loopDetected.kind === "file_edit_thrash"
+                ? `连续修改震荡 ${tracked.loopDetected.streak} 次`
+                : tracked.loopDetected.kind === "prolonged_no_progress"
+                  ? `长时间无推进 (${tracked.loopDetected.streak} 次)`
+                  : `已连续失败 ${tracked.loopDetected.streak} 次`;
             this.insertDispatchMessage(ticket.projectId, {
               role: "dispatcher",
               kind: "text",
-              contentMd: `注意：工单 [${ticket.id}]（「${ticket.title}」）的工具 \`${tracked.loopDetected.toolTitle}\` 已连续失败 ${tracked.loopDetected.streak} 次。系统未自动终止该 Worker，如需干预可在右侧抽屉发送插话指令或手动停止。`,
+              contentMd: `注意：工单 [${ticket.id}]（「${ticket.title}」）的工具 \`${tracked.loopDetected.toolTitle}\` ${loopActionText}。系统未自动终止该 Worker，如需干预可在右侧抽屉发送插话指令或手动停止。`,
               status: "sent",
               payload: {
                 ticketId: ticket.id,
                 loopWarning: true,
+                loopKind: tracked.loopDetected.kind,
                 toolTitle: tracked.loopDetected.toolTitle,
                 streak: tracked.loopDetected.streak,
               },
@@ -6773,21 +7328,34 @@ export class SchedulingOrchestrator {
       return;
     }
 
-    // Automatic pre-merge heterogeneous blind review gate (when enabled & isolated worktree has changes)
+    const lanePolicy = resolveLaneExecutionPolicy({
+      lane: existingTicket.intentLane ?? "L1_fast",
+      trustLevel: settings.trustLevel,
+      taskType: existingTicket.taskType ?? "coding",
+      modelFallbackPolicy: settings.modelFallbackPolicy,
+      mergeAutoL0: settings.mergeAutoL0,
+    });
+    const isWorktreeTicket =
+      existingTicket.workspaceMode === "isolated_worktree" ||
+      Boolean(existingTicket.branchName);
+    const reviewCwd = isWorktreeTicket ? existingTicket.worktreePath : projectRoot;
+
+    // Graded intent-anchored pre-merge blind review (runs for both isolated_worktree and serial_shared when enabled)
     if (
-      settings.modelFallbackPolicy.autoPreMergeReviewEnabled &&
-      existingTicket.worktreePath &&
-      fs.existsSync(existingTicket.worktreePath)
+      lanePolicy.shouldRunBlindReview &&
+      reviewCwd &&
+      fs.existsSync(reviewCwd)
     ) {
       const snap = collectWorktreeGitSnapshot(
-        existingTicket.worktreePath,
+        reviewCwd,
         existingTicket.baseGitRef,
       );
       const reviewInteractions = listTicketInteractions(this.deps.db, ticketId).filter(
         (i) => i.kind === "review",
       );
       const alreadyReviewedCurrentSha =
-        snap.headSha &&
+        isWorktreeTicket &&
+        Boolean(snap.headSha) &&
         reviewInteractions.some((r) => {
           if (r.gitSha !== snap.headSha) return false;
           try {
@@ -6824,6 +7392,17 @@ export class SchedulingOrchestrator {
             const priorRejections = reviewInteractions.filter(
               (r) => r.reason === "auto_pre_merge_review_rejected",
             ).length;
+            if (priorRejections > 0) {
+              try {
+                this.harness.analyzeTicketReworkAndPropose(projectId, {
+                  ticketId,
+                  title: existingTicket.title,
+                  kind: "taste_profile",
+                  rule: `交付前需先满足：${reviewRes.findings[0]?.issue ?? reviewRes.summary}`,
+                  rationale: `工单 [${ticketId}] 连续被异构盲审退回，建议将此约束沉淀入项目品味档案。`,
+                });
+              } catch {}
+            }
             if (priorRejections === 0) {
               this.engine.requeueTicketForReviewFix(ticketId, feedbackMd);
               this.projectTicketState(ticketId);
@@ -6834,13 +7413,55 @@ export class SchedulingOrchestrator {
             return;
           }
         } catch {
-          // Non-fatal if no heterogeneous reviewer is available online; proceed to deterministic L0 gate
+          // Non-fatal if no heterogeneous reviewer is available online; proceed to deterministic gate
         }
       }
     }
 
+    if (!isWorktreeTicket) {
+      const gateReport = runDeterministicPostGate({
+        workspaceRoot: projectRoot,
+        gateConfigRoot: projectRoot,
+        engineType: project.engineType,
+        protectedPaths: existingTicket.sprintContract?.protectedPaths,
+        baseGitRef: existingTicket.baseGitRef,
+        jobStartedAt: existingTicket.createdAt,
+        jobCreatedAt: existingTicket.createdAt,
+        roleLabel: "code",
+        deliverablesCount: 1,
+      });
+      if (gateReport.status === "failed") {
+        const failedDetail = gateReport.checks
+          .filter((c) => !c.ok)
+          .map((c) => `- ${c.name}: ${c.detail}`)
+          .join("\n");
+        const reason = `确定性门禁拦截（串行共享区）：\n${failedDetail || "检查未通过"}`;
+        this.engine.markTicketMergeBlocked(ticketId, reason);
+        this.emitSerialMergeDecisionCard(
+          projectId,
+          existingTicket,
+          reason,
+        );
+        this.projectTicketState(ticketId);
+        return;
+      }
+      if (lanePolicy.requireMergeApproval) {
+        const question = `串行工单「${existingTicket.title}」已通过自动检查，当前信任级别要求你拍板确认合入生效。`;
+        this.engine.markTicketMergeBlocked(ticketId, question);
+        this.emitSerialMergeDecisionCard(
+          projectId,
+          existingTicket,
+          question,
+        );
+        this.projectTicketState(ticketId);
+        return;
+      }
+      this.completeSerialSharedMerge(projectId, existingTicket);
+      return;
+    }
+
     this.mergeQueue.enqueueMerge(ticketId, {
-      requireApproval: !settings.mergeAutoL0,
+      requireApproval: lanePolicy.requireMergeApproval,
       strategy: settings.mergeStrategy,
     });
 
@@ -6981,6 +7602,7 @@ export class SchedulingOrchestrator {
           tier: result.tier,
         },
       });
+      this.evaluateAndEnqueueMergedHooks(projectId, t, result.mergedCommitSha);
     } else if (result.status === "needs_human" && t) {
       const conflictBrief = buildMergeConflictBrief({
         db: this.deps.db,
@@ -7257,6 +7879,8 @@ export class SchedulingOrchestrator {
           modelId: t.modelId,
           worktreeMode: t.workspaceMode,
           dependsOnJobIds: t.dependsOn,
+          intentLane: t.intentLane ?? null,
+          sprintContract: t.sprintContract ?? null,
         })),
       },
     });
@@ -7300,6 +7924,8 @@ export class SchedulingOrchestrator {
         effectiveModelLabel: t.modelId || "默认模型",
         worktreeMode: t.worktreePath ? `path:${t.worktreePath}` : t.workspaceMode,
         dependsOnJobIds: t.dependsOn,
+        intentLane: t.intentLane ?? null,
+        sprintContract: t.sprintContract ?? null,
         lastError: t.retainedReason ?? latestAsg?.lastError ?? null,
         recoveryState: recovery?.state ?? null,
         nextRetryAt: recovery?.nextRetryAt ?? null,
@@ -7416,13 +8042,18 @@ export class SchedulingOrchestrator {
     this.ensureThreadRow(projectId);
     const tickets = this.engine.listTickets(projectId);
     const activeInFlightPlanning =
-      this.activeCoordTurns.has(projectId) &&
-      !this.coordTurnActedProjects.has(projectId);
+      (this.activeCoordTurns.has(projectId) &&
+        !this.coordTurnActedProjects.has(projectId)) ||
+      this.activeExploreTurns.has(projectId);
     const hasPendingTurn = this.effects.hasReadyQueuedMatching(
       "route_turn",
       `${projectId}:`,
     );
-    const isCoordRunning = activeInFlightPlanning || hasPendingTurn;
+    const hasPendingExploreTurn = this.effects.hasReadyQueuedMatching(
+      "explore_turn",
+      `${projectId}:`,
+    );
+    const isCoordRunning = activeInFlightPlanning || hasPendingTurn || hasPendingExploreTurn;
 
     let status: string = "idle";
     let digest = "";
@@ -7439,9 +8070,12 @@ export class SchedulingOrchestrator {
 
     if (isCoordRunning) {
       status = "planning";
-      digest = activeInFlightPlanning
-        ? this.projectCoordLiveDigest.get(projectId) || "总控正在评估并调度工单"
-        : "已接收新指令，正在排队接管处理…";
+      digest =
+        this.activeExploreTurns.has(projectId) || hasPendingExploreTurn
+          ? "已接收消息，正在只读探索源码与共创方案…"
+          : activeInFlightPlanning
+            ? this.projectCoordLiveDigest.get(projectId) || "总控正在评估并调度工单"
+            : "已接收新指令，正在排队接管处理…";
     } else if (
       hasPendingDecision ||
       tickets.some(
@@ -7992,6 +8626,291 @@ export class SchedulingOrchestrator {
     return checkpoint;
   }
 
+  private emitSerialMergeDecisionCard(
+    projectId: string,
+    ticket: SchedulingTicket,
+    question: string,
+  ): void {
+    supersedePendingDecisionCards(this.deps.db, projectId, {
+      ticketId: ticket.id,
+      reason: "串行工单合入状态已更新",
+    });
+    const mergeDecisionMsgId = this.insertDispatchMessage(projectId, {
+      role: "dispatcher",
+      kind: "decision_card",
+      contentMd: question,
+      status: "pending_decision",
+      payload: {
+        ticketId: ticket.id,
+        workerJobId: ticket.id,
+        mergeQueueDecision: true,
+        conflictingFiles: [],
+        worktreePath: null,
+        title: `合并审批：${ticket.title}`,
+        question,
+        options: [
+          { id: "approve_merge", label: "★ 推荐默认：确认合入主干并生效" },
+          { id: "discard_merge", label: "废弃该工单变更并停止" },
+        ],
+      },
+    });
+    if (ticket.originScope === "studio_global") {
+      const projName =
+        this.deps.projectService.getProjectById(projectId)?.name ?? projectId;
+      mirrorProjectDecisionCardToGlobal(this.deps.db, {
+        projectId,
+        projectName: projName,
+        projectMessageId: mergeDecisionMsgId,
+        ticketId: ticket.id,
+        title: `合并审批：${ticket.title}`,
+        question,
+        options: [
+          { id: "approve_merge", label: "★ 推荐默认：确认合入主干并生效" },
+          { id: "discard_merge", label: "废弃该工单变更并停止" },
+        ],
+        isMergeDecision: true,
+        conflictingFiles: [],
+        worktreePath: null,
+      });
+    }
+  }
+
+  private completeSerialSharedMerge(
+    projectId: string,
+    ticket: SchedulingTicket,
+  ): void {
+    const merged = this.engine.markSerialTicketMerged(ticket.id);
+    this.clearWaitingHumanTimer(ticket.id);
+    this.activityTracker.clear(ticket.id);
+    this.recoveryTracker.clear(ticket.id);
+    supersedePendingDecisionCards(this.deps.db, projectId, {
+      ticketId: ticket.id,
+      reason: "工单已确认合入完成",
+    });
+    this.finalizeSerialMergedTicket(
+      projectId,
+      merged,
+      merged.latestReport?.summary ?? "已完成串行合入确认",
+    );
+    this.projectTicketState(ticket.id);
+    this.effects.kick();
+  }
+
+  private evaluateAndEnqueueMergedHooks(
+    projectId: string,
+    ticket: SchedulingTicket,
+    mergedCommitSha: string | null,
+  ): void {
+    if (this.hooksEvaluatedTicketIds.has(ticket.id)) {
+      return;
+    }
+    if ((ticket.hookDepth ?? 0) >= MAX_HOOK_CHAIN_DEPTH) {
+      return;
+    }
+    const projectRoot = this.resolveProjectRoot(projectId);
+    if (!projectRoot) return;
+    const changedCount = countChangedFilesForTicketMerge(
+      projectRoot,
+      ticket.baseGitRef,
+      mergedCommitSha,
+    );
+    const matchedRules = this.harness.evaluateTicketMergedHooks(
+      projectRoot,
+      ticket,
+      changedCount,
+    );
+    this.hooksEvaluatedTicketIds.add(ticket.id);
+    if (matchedRules.length === 0) return;
+
+    const existingTickets = this.engine.listTickets(projectId);
+    for (const rule of matchedRules) {
+      if (rule.action.type !== "enqueue_ticket") continue;
+      const alreadyCreated = existingTickets.some(
+        (t) =>
+          t.originMessageId === `hook:${rule.id}:${ticket.id}` ||
+          (t.title === rule.action.title && t.dependsOn.includes(ticket.id)),
+      );
+      if (alreadyCreated) continue;
+
+      const hookTicket = this.engine.createHookFollowupTicket(projectId, ticket, rule);
+      const capId =
+        this.getTicketCapsuleId(ticket.id) ??
+        this.activeCapsuleByProject.get(projectId) ??
+        this.ensureProgressCapsule(projectId, [hookTicket]);
+      this.ticketCapsuleMap.set(hookTicket.id, capId);
+      this.engine.setTicketCapsuleId(hookTicket.id, capId);
+      recordExecutionEvent(this.deps.db, {
+        projectId,
+        capsuleMessageId: capId,
+        jobId: hookTicket.id,
+        kind: "worker_queued",
+        fromNodeId: `worker:${ticket.id}`,
+        toNodeId: `worker:${hookTicket.id}`,
+        actorRole: hookTicket.roleLabel,
+        agentId: hookTicket.providerId,
+        modelId: hookTicket.modelId,
+        effectiveModelLabel: hookTicket.modelId || "默认模型",
+        modelTier: hookTicket.modelTier ?? "t2",
+        title: `钩子自动派单：${hookTicket.title}`,
+        detailMd: `由项目钩子 ${rule.name}（hookDepth=${hookTicket.hookDepth ?? 1}）确定性触发`,
+        status: "queued",
+      });
+      this.projectTicketState(hookTicket.id);
+    }
+    this.effects.kick();
+  }
+
+  getHarnessState(projectId: string) {
+    this.deps.projectService.requireProjectById(projectId);
+    const projectRoot = this.resolveProjectRoot(projectId);
+    return {
+      activePlan: this.harness.getActivePlanForProject(projectId),
+      plans: this.harness.listPlansForProject(projectId),
+      hooks: this.harness.readProjectHooks(projectRoot),
+      projectTasteProfile: this.harness.getTasteProfile("project", projectRoot),
+      studioTasteProfile: this.harness.getTasteProfile("studio", null),
+    };
+  }
+
+  saveExplorePlan(
+    projectId: string,
+    planId: string,
+    options?: { promoteToWiki?: boolean },
+  ): { plan: ExplorePlan; artifactPath: string | null } {
+    this.deps.projectService.requireProjectById(projectId);
+    const existing = this.harness.getPlan(planId);
+    if (!existing || existing.projectId !== projectId) {
+      throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
+    }
+    const projectRoot = this.resolveProjectRoot(projectId);
+    const artifactPath = this.harness.savePlanArtifactToWorkspace(
+      projectRoot,
+      planId,
+      options,
+    );
+    const nextPlan =
+      existing.status === "exploring" || existing.status === "ready"
+        ? this.harness.markPlanStatus(planId, "saved")
+        : existing;
+    this.deps.onBroadcastDispatchUpdated?.(projectId);
+    return { plan: nextPlan, artifactPath };
+  }
+
+  expandExplorePlan(
+    projectId: string,
+    planId: string,
+    options?: { selectedTaskKeys?: string[] },
+  ): { plan: ExplorePlan; tickets: SchedulingTicket[] } {
+    this.deps.projectService.requireProjectById(projectId);
+    let plan = this.harness.getPlan(planId);
+    if (!plan || plan.projectId !== projectId) {
+      throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
+    }
+    if (options?.selectedTaskKeys) {
+      const selectedSet = new Set(options.selectedTaskKeys);
+      plan = this.harness.updatePlanByUser(planId, {
+        tasks: plan.tasks.map((t) => ({ ...t, selected: selectedSet.has(t.key) })),
+      });
+    }
+    const groups = groupTasksForExpansion(plan.tasks);
+    if (groups.length === 0) {
+      throw new ServiceError("当前方案中没有可展开的已选任务", 400, "NO_SELECTED_TASKS");
+    }
+    const projectRoot = this.resolveProjectRoot(projectId);
+    this.harness.savePlanArtifactToWorkspace(projectRoot, planId);
+
+    const tickets = this.engine.createExpandedPlanTickets(
+      projectId,
+      plan,
+      groups,
+      (group) =>
+        buildDefaultSprintContract({
+          contractId: `sc-${plan!.id}-${group.primary.key}`,
+          lane: plan!.lane,
+          verificationDomain:
+            plan!.lane === "L3_visual_anchor" ? "subjective_visual" : "objective",
+          title: group.primary.title,
+          text: group.primary.goal,
+          goals: [group.primary.goal, ...group.substeps.map((s) => s.goal)],
+          nonGoals: plan!.nonGoals,
+          defaultAssumptions: plan!.defaultAssumptions,
+          targetFiles: Array.from(
+            new Set([
+              ...group.primary.targetFiles,
+              ...group.substeps.flatMap((s) => s.targetFiles),
+            ]),
+          ),
+          visualAnchorRefs: plan!.visualAnchorRefs,
+          acceptanceCriteria:
+            group.primary.acceptanceCriteria.length > 0
+              ? group.primary.acceptanceCriteria
+              : plan!.acceptanceCriteria,
+          sourcePlanId: plan!.id,
+        }),
+    );
+
+    const expandedPlan = this.harness.markPlanExpanded(
+      planId,
+      tickets.map((t) => t.id),
+    );
+    const capsuleId = this.ensureProgressCapsule(projectId, tickets);
+    for (const t of tickets) {
+      this.ticketCapsuleMap.set(t.id, capsuleId);
+      this.engine.setTicketCapsuleId(t.id, capsuleId);
+      recordExecutionEvent(this.deps.db, {
+        projectId,
+        capsuleMessageId: capsuleId,
+        jobId: t.id,
+        kind: "worker_queued",
+        fromNodeId: "coordinator",
+        toNodeId: `worker:${t.id}`,
+        actorRole: t.roleLabel,
+        agentId: t.providerId,
+        modelId: t.modelId,
+        effectiveModelLabel: t.modelId || "默认模型",
+        modelTier: t.modelTier ?? "t2",
+        title: `展开方案工单：${t.title}`,
+        detailMd: t.mandate.slice(0, 320),
+        status: "queued",
+      });
+      this.syncTicketProjection(t.id);
+    }
+    this.refreshCapsuleMessage(capsuleId, projectId);
+    this.syncProjectThreadState(projectId);
+    this.deps.onBroadcastDispatchUpdated?.(projectId);
+    this.effects.kick();
+    return { plan: expandedPlan, tickets };
+  }
+
+  skipExplorePlanToDispatch(
+    projectId: string,
+    planId: string,
+  ): { plan: ExplorePlan; queued: true } {
+    this.deps.projectService.requireProjectById(projectId);
+    const plan = this.harness.getPlan(planId);
+    if (!plan || plan.projectId !== projectId) {
+      throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
+    }
+    const updated = this.harness.markPlanStatus(planId, "saved");
+    const triggerText = [
+      `直接按方案诉求派单执行：${plan.title}`,
+      plan.summary ? `背景摘要：${plan.summary}` : "",
+      plan.nonGoals.length > 0 ? `保护边界：${plan.nonGoals.join("；")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    this.effects.enqueue("route_turn", `${projectId}:skip_explore:${planId}`, {
+      projectId,
+      triggerId: `skip-${planId}`,
+      text: triggerText,
+      isHandback: false,
+    });
+    this.syncProjectThreadState(projectId);
+    this.deps.onBroadcastDispatchUpdated?.(projectId);
+    this.effects.kick();
+    return { plan: updated, queued: true };
+  }
+
   private finalizeSerialMergedTicket(
     projectId: string,
     ticket: SchedulingTicket,
@@ -8003,5 +8922,6 @@ export class SchedulingOrchestrator {
       outcomeCardMd: `串行工单「${ticket.title}」已执行完成：${summary.slice(0, 200)}`,
       payloadExtra: { workspaceMode: ticket.workspaceMode },
     });
+    this.evaluateAndEnqueueMergedHooks(projectId, ticket, null);
   }
 }

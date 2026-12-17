@@ -3,6 +3,7 @@ import type { ModelSwitchMode } from "@gamestudio/protocol";
 export type SessionRole =
   | "coordinator"
   | "global_coordinator"
+  | "explorer"
   | "worker"
   | "integrator"
   | "peer";
@@ -84,6 +85,17 @@ export const PEER_READONLY_SANDBOX_POLICY: SandboxPolicy = {
   role: "peer",
   allowedWorkspaceRoot: null,
   allowedMcpPrefixes: ["gs-peer", "worker_read_session", "worker_search_session"],
+  allowFileReads: true,
+  allowFileWrites: false,
+  allowShell: false,
+  allowWeb: false,
+};
+
+/** 严格只读沙箱：用于 C2 探索顾问（Explorer），允许读工作区源码、调用 explorer_* MCP 与交互，严禁写文件与执行命令 */
+export const EXPLORER_SANDBOX_POLICY: SandboxPolicy = {
+  role: "explorer",
+  allowedWorkspaceRoot: null,
+  allowedMcpPrefixes: ["gs-explorer", "explorer_"],
   allowFileReads: true,
   allowFileWrites: false,
   allowShell: false,

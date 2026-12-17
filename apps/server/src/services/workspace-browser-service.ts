@@ -7,6 +7,7 @@ import type {
   WorkspaceQuickRoot,
 } from "@gamestudio/protocol";
 import { ServiceError } from "./json-helpers.js";
+import { detectEngineType } from "./local-skill-scanner.js";
 
 const MAX_DIR_ENTRIES = 300;
 const MACOS_TCC_HOME_DIRS = new Set([
@@ -65,27 +66,7 @@ function detectDirectoryEntryQuickMetadata(
     };
   }
 
-  let detectedEngine: WorkspaceDirEntry["detectedEngine"] = "custom";
-  if (
-    fs.existsSync(
-      path.join(fullPath, "ProjectSettings", "ProjectVersion.txt"),
-    ) ||
-    fs.existsSync(
-      path.join(fullPath, "Client", "ProjectSettings", "ProjectVersion.txt"),
-    ) ||
-    fs.existsSync(path.join(fullPath, "Client", "Assets"))
-  ) {
-    detectedEngine = "unity";
-  } else if (fs.existsSync(path.join(fullPath, "project.godot"))) {
-    detectedEngine = "godot";
-  } else if (
-    fs.existsSync(path.join(fullPath, "Config", "DefaultEngine.ini")) &&
-    fs.existsSync(path.join(fullPath, "Content"))
-  ) {
-    detectedEngine = "unreal";
-  } else if (fs.existsSync(path.join(fullPath, "package.json"))) {
-    detectedEngine = "web";
-  }
+  const detectedEngine = detectEngineType(fullPath, { scanChildren: false });
 
   return {
     isGitRepo: fs.existsSync(path.join(fullPath, ".git")),

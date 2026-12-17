@@ -29,6 +29,11 @@ export const COORDINATOR_DIR_REL = ".gamestudio/coordinator";
 export const CAPABILITY_RUNS_DIR_REL = ".gamestudio/capability-runs";
 export const ARTIFACTS_DIR_REL = ".gamestudio/artifacts";
 export const UNITY_PREVIEWS_DIR_REL = ".gamestudio/unity-previews";
+export const PLANS_DIR_REL = ".gamestudio/plans";
+export const ANCHORS_DIR_REL = ".gamestudio/anchors";
+export const HOOKS_REL_PATH = ".gamestudio/hooks.json";
+export const TASTE_PROFILE_JSON_REL_PATH = ".gamestudio/taste-profile.json";
+export const TASTE_PROFILE_MD_REL_PATH = ".gamestudio/taste-profile.md";
 
 export const GAMESTUDIO_RUNTIME_SUBDIRS = [
   "worktrees",
@@ -41,6 +46,8 @@ export const GAMESTUDIO_RUNTIME_SUBDIRS = [
   "capability-runs",
   "artifacts",
   "unity-previews",
+  "plans",
+  "anchors",
 ] as const;
 
 export type GamestudioRuntimeSubdir =

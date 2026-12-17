@@ -245,6 +245,71 @@ export function readJobCheckpointExcerpt(
   }
 }
 
+function normalizePosixPath(raw: string): string {
+  return raw
+    .replace(/\\/g, "/")
+    .replace(/^\.\/+/, "")
+    .replace(/\/+/g, "/")
+    .trim();
+}
+
+function matchesProtectedPattern(filePath: string, pattern: string): boolean {
+  const normFile = normalizePosixPath(filePath).toLowerCase();
+  const normPattern = normalizePosixPath(pattern).toLowerCase();
+  if (!normFile || !normPattern) return false;
+  if (normFile === normPattern) return true;
+  if (normPattern.endsWith("/")) {
+    return normFile.startsWith(normPattern);
+  }
+  if (normPattern.includes("*")) {
+    const escaped = normPattern
+      .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/\\\*/g, ".*")
+      .replace(/\*/g, ".*");
+    return new RegExp(`^${escaped}$`, "i").test(normFile);
+  }
+  return normFile.startsWith(`${normPattern}/`);
+}
+
+function collectGitModifiedPaths(rootReal: string, baseGitRef?: string | null): string[] {
+  const paths = new Set<string>();
+  const validBase =
+    baseGitRef && VALID_GIT_SHA_RE.test(baseGitRef.trim()) ? baseGitRef.trim() : null;
+  if (validBase) {
+    const diffOut = runGit(rootReal, ["diff", "--name-only", `${validBase}..HEAD`]);
+    if (diffOut) {
+      for (const line of diffOut.split(/\r?\n/)) {
+        const clean = normalizePosixPath(line);
+        if (clean) paths.add(clean);
+      }
+    }
+  }
+  try {
+    const statusRaw = execFileSync("git", ["status", "--porcelain", "-z"], {
+      cwd: rootReal,
+      timeout: 4000,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const records = statusRaw.split("\0");
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      if (!rec || rec.length < 4) continue;
+      const xy = rec.slice(0, 2);
+      const rawPath = rec.slice(3);
+      const clean = normalizePosixPath(rawPath);
+      if (clean) paths.add(clean);
+      // In -z format, renames/copies (R/C) include a following NUL record for original path
+      if ((xy[0] === "R" || xy[0] === "C") && i + 1 < records.length) {
+        i += 1;
+      }
+    }
+  } catch {
+    // Ignore status scan error
+  }
+  return Array.from(paths);
+}
+
 /**
  * 0-Token 确定性后置门禁：
  * - 不误杀未真实写盘的单元测试或轻量问答任务
@@ -258,6 +323,8 @@ export function runDeterministicPostGate(input: {
   jobCreatedAt: number;
   roleLabel: string;
   deliverablesCount: number;
+  protectedPaths?: string[];
+  baseGitRef?: string | null;
 }): GateReport {
   const ranAt = Date.now();
   const { workspaceRoot } = input;
@@ -365,6 +432,7 @@ export function runDeterministicPostGate(input: {
     : fallbackGateConfigPath && fs.existsSync(fallbackGateConfigPath)
       ? fallbackGateConfigPath
       : localGateConfigPath;
+  const gateProtectedPaths: string[] = [];
   if (
     fs.existsSync(gateConfigPath) &&
     !fs.lstatSync(gateConfigPath).isSymbolicLink()
@@ -372,7 +440,15 @@ export function runDeterministicPostGate(input: {
     try {
       const parsed = JSON.parse(fs.readFileSync(gateConfigPath, "utf8")) as {
         commands?: Array<{ name?: string; command?: string; timeoutSec?: number }>;
+        protected_paths?: unknown;
       };
+      if (Array.isArray(parsed.protected_paths)) {
+        for (const p of parsed.protected_paths) {
+          if (typeof p === "string" && p.trim()) {
+            gateProtectedPaths.push(p.trim());
+          }
+        }
+      }
       const cmds = Array.isArray(parsed.commands) ? parsed.commands.slice(0, 5) : [];
       for (const item of cmds) {
         if (!item?.command || typeof item.command !== "string") continue;
@@ -408,6 +484,30 @@ export function runDeterministicPostGate(input: {
         detail: `.gamestudio/gate.json 解析失败: ${err instanceof Error ? err.message : String(err)}`,
       });
     }
+  }
+
+  // 3.5 受保护路径（Non-Goal 零 Token 确定性防误改门禁）
+  const combinedProtected = Array.from(
+    new Set(
+      [...gateProtectedPaths, ...(input.protectedPaths ?? [])]
+        .map((p) => p.trim())
+        .filter(Boolean),
+    ),
+  );
+  if (combinedProtected.length > 0 && fs.existsSync(path.join(rootReal, ".git"))) {
+    const changed = collectGitModifiedPaths(rootReal, input.baseGitRef);
+    const violations = changed.filter((file) =>
+      combinedProtected.some((pattern) => matchesProtectedPattern(file, pattern)),
+    );
+    checks.push({
+      name: "gate:protected_paths",
+      ok: violations.length === 0,
+      severity: "hard",
+      detail:
+        violations.length === 0
+          ? `未触及受保护路径（共校验 ${combinedProtected.length} 条规则）`
+          : `禁止修改的受保护文件被改动：${violations.join(", ")}`,
+    });
   }
 
   // 4. 知识库岗位交付物存在性体检（仅作 advisory，避免阻塞纯代码小改）

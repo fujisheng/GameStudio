@@ -9,10 +9,15 @@ import {
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
   type ApplyProjectStandardizationBody,
+  type ChatInteractionMode,
   type DispatchAttachment,
   type ExecutionModelSource,
+  type ExplorePlan,
+  type ExplorePlanStatus,
+  type ExploreTodoTask,
   type GetTaskReportDiffRawQuery,
   type GetTaskReportFileDiffQuery,
+  type IntentLane,
   type ListTaskReportsQuery,
   type MandateFidelityMetadata,
   type MergeConflictBrief,
@@ -21,10 +26,13 @@ import {
   type PendingCoordinatorSwitch,
   type ProjectEngineType,
   type ProjectExecutionTrace,
+  type ProjectHookRule,
+  type ProjectHooksConfig,
   type ProjectStructureAudit,
   type QuotaPoolCooldown,
   type SchedulingTaskType,
   type Skill,
+  type SprintContract,
   type StandardizationApplyResult,
   type StandardizationRollbackResult,
   type StudioGlobalBoardQuery,
@@ -34,6 +42,9 @@ import {
   type TaskReportFileDiffResponse,
   type TaskTypeRoutingConfig,
   type TaskTypeRoutingRule,
+  type TasteProfile,
+  type TasteProfileCategory,
+  type TasteProfileScope,
   type UpsertTaskReportInput,
   type WorkerLiveActivityProtocol,
   type WorkerSessionSummary,
@@ -219,6 +230,8 @@ export interface OrcaWorkerJob {
   producerVerbatim?: string | null;
   coordinatorSummary?: string | null;
   mandateFidelity?: MandateFidelityMetadata | null;
+  intentLane?: IntentLane | null;
+  sprintContract?: SprintContract | null;
   dependsOnJobIds: string[];
   attemptNo: number;
   maxAutoHealRounds: number;
@@ -732,6 +745,7 @@ export class DispatcherService {
         skillService: deps.skillService,
         workflowService: this.workflowService,
       });
+    this.schedulingOrchestrator.setEvolutionService(this.evolutionService);
     this.onBroadcastDispatchUpdated = deps.onBroadcastDispatchUpdated;
   }
 
@@ -806,6 +820,14 @@ export class DispatcherService {
         ? normalizeModelFallbackPolicy({
             ...previous.modelFallbackPolicy,
             ...patch.modelFallbackPolicy,
+            ...(patch.modelFallbackPolicy.preMergeReviewMode === undefined &&
+            typeof patch.modelFallbackPolicy.autoPreMergeReviewEnabled === "boolean"
+              ? {
+                  preMergeReviewMode: patch.modelFallbackPolicy.autoPreMergeReviewEnabled
+                    ? "all"
+                    : "off",
+                }
+              : {}),
           })
         : undefined;
     const { clauses, values } = buildUpdateSet([
@@ -2878,7 +2900,17 @@ export class DispatcherService {
     projectId: string,
     text: string,
     attachmentIds: string[] = [],
-  ): { userMessage: DispatchMessage; thread: ProjectDispatchThread } {
+    options?: { mode?: ChatInteractionMode },
+  ): {
+    userMessage: DispatchMessage;
+    thread: ProjectDispatchThread;
+    receipt: {
+      messageId: string;
+      routeTarget: "fast_command" | "explore" | "coordinator";
+      lane: IntentLane;
+      reason: string;
+    };
+  } {
     const cleanText = text.trim();
     if (!cleanText && attachmentIds.length === 0) {
       throw new ServiceError(
@@ -2891,11 +2923,186 @@ export class DispatcherService {
       projectId,
       cleanText,
       attachmentIds,
+      options,
     );
     return {
       userMessage: res.userMessage as unknown as DispatchMessage,
       thread: this.ensureThread(projectId),
+      receipt: res.receipt,
     };
+  }
+
+  getProjectHarnessState(projectId: string) {
+    return this.schedulingOrchestrator.getHarnessState(projectId);
+  }
+
+  updateExplorePlan(
+    projectId: string,
+    planId: string,
+    patch: {
+      title?: string;
+      summary?: string;
+      goals?: string[];
+      nonGoals?: string[];
+      lockedDecisions?: string[];
+      defaultAssumptions?: string[];
+      acceptanceCriteria?: string[];
+      tasks?: ExploreTodoTask[];
+      status?: ExplorePlanStatus;
+    },
+  ): ExplorePlan {
+    this.projectService.requireProjectById(projectId);
+    const existing = this.schedulingOrchestrator.harness.getPlan(planId);
+    if (!existing || existing.projectId !== projectId) {
+      throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
+    }
+    const updated = this.schedulingOrchestrator.harness.updatePlanByUser(planId, patch);
+    this.broadcastUpdate(projectId);
+    return updated;
+  }
+
+  saveExplorePlan(
+    projectId: string,
+    planId: string,
+    options?: { promoteToWiki?: boolean },
+  ): { plan: ExplorePlan; artifactPath: string | null } {
+    return this.schedulingOrchestrator.saveExplorePlan(projectId, planId, options);
+  }
+
+  expandExplorePlan(
+    projectId: string,
+    planId: string,
+    options?: { selectedTaskKeys?: string[] },
+  ) {
+    return this.schedulingOrchestrator.expandExplorePlan(projectId, planId, options);
+  }
+
+  skipExplorePlanToDispatch(projectId: string, planId: string) {
+    return this.schedulingOrchestrator.skipExplorePlanToDispatch(projectId, planId);
+  }
+
+  getProjectHooks(projectId: string): ProjectHooksConfig {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    return this.schedulingOrchestrator.harness.readProjectHooks(workspaceRoot);
+  }
+
+  saveProjectHooks(
+    projectId: string,
+    config: ProjectHooksConfig,
+  ): ProjectHooksConfig {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    if (!workspaceRoot) {
+      throw new ServiceError("当前项目尚未绑定本地工作区目录", 400, "WORKSPACE_REQUIRED");
+    }
+    const saved = this.schedulingOrchestrator.harness.saveProjectHooks(workspaceRoot, config);
+    this.broadcastUpdate(projectId);
+    return saved;
+  }
+
+  upsertProjectHookRule(
+    projectId: string,
+    rule: ProjectHookRule,
+  ): ProjectHooksConfig {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    if (!workspaceRoot) {
+      throw new ServiceError("当前项目尚未绑定本地工作区目录", 400, "WORKSPACE_REQUIRED");
+    }
+    const saved = this.schedulingOrchestrator.harness.upsertProjectHookRule(workspaceRoot, rule);
+    this.broadcastUpdate(projectId);
+    return saved;
+  }
+
+  deleteProjectHookRule(projectId: string, ruleId: string): ProjectHooksConfig {
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
+    if (!workspaceRoot) {
+      throw new ServiceError("当前项目尚未绑定本地工作区目录", 400, "WORKSPACE_REQUIRED");
+    }
+    const saved = this.schedulingOrchestrator.harness.deleteProjectHookRule(workspaceRoot, ruleId);
+    this.broadcastUpdate(projectId);
+    return saved;
+  }
+
+  private resolveTasteWorkspaceRoot(
+    scope: TasteProfileScope,
+    projectId?: string,
+  ): string | null {
+    if (scope === "studio") return null;
+    if (!projectId) {
+      throw new ServiceError("缺少 projectId", 400, "VALIDATION_ERROR");
+    }
+    const project = this.projectService.requireProjectById(projectId);
+    const thread = this.ensureThread(projectId);
+    return resolveProjectWorkspaceRoot(project, thread);
+  }
+
+  getTasteProfile(scope: TasteProfileScope, projectId?: string): TasteProfile {
+    const workspaceRoot = this.resolveTasteWorkspaceRoot(scope, projectId);
+    return this.schedulingOrchestrator.harness.getTasteProfile(scope, workspaceRoot);
+  }
+
+  addTasteItem(
+    scope: TasteProfileScope,
+    projectId: string | undefined,
+    input: {
+      category?: TasteProfileCategory;
+      rule: string;
+      rationale?: string;
+      sourceTicketId?: string;
+    },
+  ): TasteProfile {
+    const workspaceRoot = this.resolveTasteWorkspaceRoot(scope, projectId);
+    const next = this.schedulingOrchestrator.harness.addTasteItem(
+      scope,
+      workspaceRoot,
+      input,
+    );
+    if (projectId) this.broadcastUpdate(projectId);
+    return next;
+  }
+
+  updateTasteItem(
+    scope: TasteProfileScope,
+    projectId: string | undefined,
+    itemId: string,
+    patch: {
+      category?: TasteProfileCategory;
+      rule?: string;
+      rationale?: string;
+      enabled?: boolean;
+    },
+  ): TasteProfile {
+    const workspaceRoot = this.resolveTasteWorkspaceRoot(scope, projectId);
+    const next = this.schedulingOrchestrator.harness.updateTasteItem(
+      scope,
+      workspaceRoot,
+      itemId,
+      patch,
+    );
+    if (projectId) this.broadcastUpdate(projectId);
+    return next;
+  }
+
+  deleteTasteItem(
+    scope: TasteProfileScope,
+    projectId: string | undefined,
+    itemId: string,
+  ): TasteProfile {
+    const workspaceRoot = this.resolveTasteWorkspaceRoot(scope, projectId);
+    const next = this.schedulingOrchestrator.harness.deleteTasteItem(
+      scope,
+      workspaceRoot,
+      itemId,
+    );
+    if (projectId) this.broadcastUpdate(projectId);
+    return next;
   }
 
   async resolveDecision(
@@ -3274,6 +3481,8 @@ export class DispatcherService {
       producerVerbatim?: string | null;
       coordinatorSummary?: string | null;
       mandateFidelity?: MandateFidelityMetadata | null;
+      intentLane?: IntentLane | null;
+      sprintContract?: SprintContract | null;
     } | null,
   ): OrcaWorkerJob {
     const ticket =
@@ -3286,6 +3495,8 @@ export class DispatcherService {
       producerVerbatim: ticket.producerVerbatim ?? null,
       coordinatorSummary: ticket.coordinatorSummary ?? null,
       mandateFidelity: ticket.mandateFidelity ?? null,
+      intentLane: ticket.intentLane ?? null,
+      sprintContract: ticket.sprintContract ?? null,
     };
   }
 

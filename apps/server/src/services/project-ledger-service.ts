@@ -7,6 +7,7 @@ import {
   CANONICAL_LEDGER_DIR_REL,
   resolveLedgerDirRel,
 } from "./gamestudio-paths.js";
+import { detectEngineType } from "./local-skill-scanner.js";
 import { scanProjectKnowledge } from "./project-knowledge-service.js";
 
 export interface DispatchCompactionRecord {
@@ -120,6 +121,54 @@ function safeWriteLedgerFile(rootReal: string, absFile: string, content: string)
   }
 }
 
+function detectUnityEditorVersion(rootReal: string): string | null {
+  const candidates = [
+    path.join(rootReal, "ProjectSettings", "ProjectVersion.txt"),
+    path.join(rootReal, "Client", "ProjectSettings", "ProjectVersion.txt"),
+  ];
+  try {
+    for (const entry of fs.readdirSync(rootReal, { withFileTypes: true })) {
+      if (entry.isDirectory() && !entry.name.startsWith(".")) {
+        candidates.push(
+          path.join(rootReal, entry.name, "ProjectSettings", "ProjectVersion.txt"),
+        );
+      }
+    }
+  } catch {
+    // ignore
+  }
+  for (const cand of candidates) {
+    try {
+      if (fs.existsSync(cand) && fs.statSync(cand).isFile()) {
+        const raw = fs.readFileSync(cand, "utf8");
+        const m = /^m_EditorVersion:\s*(.+)$/m.exec(raw);
+        if (m?.[1]?.trim()) return m[1].trim();
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+function summarizeTopModules(rootReal: string): string[] {
+  const mods: string[] = [];
+  try {
+    for (const entry of fs.readdirSync(rootReal, { withFileTypes: true })) {
+      if (entry.name.startsWith(".") || SKIP_REPO_DIRS.has(entry.name)) continue;
+      if (entry.isDirectory()) {
+        mods.push(`${entry.name}/`);
+      } else if (entry.isFile() && /^(package\.json|AGENTS\.md|README\.md|index\.html)$/i.test(entry.name)) {
+        mods.push(entry.name);
+      }
+      if (mods.length >= 10) break;
+    }
+  } catch {
+    // ignore
+  }
+  return mods;
+}
+
 /** 初始化项目三账本骨架（幂等，绝不覆盖已有约束与手工备注） */
 export function ensureProjectLedgers(
   workspaceRoot: string | null,
@@ -130,14 +179,29 @@ export function ensureProjectLedgers(
   const dirs = ensureSafeLedgerDir(workspaceRoot);
   if (!dirs) return;
 
+  const detectedEngine = detectEngineType(dirs.rootReal);
+  const effectiveEngine =
+    !engineType || engineType === "custom" ? detectedEngine : engineType;
+
   const constraintsFile = path.join(dirs.ledgerReal, CONSTRAINTS_FILE);
-  if (!fs.existsSync(constraintsFile)) {
+  if (!fs.existsSync(constraintsFile) || !safeReadLedgerFile(constraintsFile).trim()) {
+    const engineBaselineBullets: string[] = [];
+    if (effectiveEngine === "unity") {
+      engineBaselineBullets.push(
+        "- **Unity 读写分层保护**：修改 `.unity` / `.prefab` / `.asset` / `ProjectSettings` 等场景元数据需串行独占；纯 C# 逻辑（`Core`）、调研文档与概念设计图可并行执行。",
+      );
+    } else if (effectiveEngine === "web") {
+      engineBaselineBullets.push(
+        "- **Web 工程构建与验证基线**：修改前端或服务端代码后须通过类型检查、单测与真实运行态校验。",
+      );
+    }
     const initial = [
       `# ${projectName} · 不可压缩硬约束与关键决策账本`,
       "",
       "> 本文件由 GameStudio 长周期记忆系统维护，总控与所有 Worker 动工前必读，**永远置顶注入且不参与摘要压缩**。",
       "",
       "## 已锁定的规则与约束",
+      ...engineBaselineBullets,
       "- _（当创作者拍板关键决策或通过进化提案确认规范时，会自动追加至此；也可手动补充）_",
       "",
     ].join("\n");
@@ -145,17 +209,21 @@ export function ensureProjectLedgers(
   }
 
   const repoMapFile = path.join(dirs.ledgerReal, REPO_MAP_FILE);
-  if (!fs.existsSync(repoMapFile)) {
-    refreshProjectRepoMap(workspaceRoot, projectName, engineType);
+  if (!fs.existsSync(repoMapFile) || !safeReadLedgerFile(repoMapFile).trim()) {
+    refreshProjectRepoMap(workspaceRoot, projectName, effectiveEngine);
   }
 
   const stateFile = path.join(dirs.ledgerReal, STATE_DIGEST_FILE);
-  if (!fs.existsSync(stateFile)) {
+  if (!fs.existsSync(stateFile) || !safeReadLedgerFile(stateFile).trim()) {
+    const unityVersion =
+      effectiveEngine === "unity" ? detectUnityEditorVersion(dirs.rootReal) : null;
+    const topMods = summarizeTopModules(dirs.rootReal);
     const initialState = [
       `# ${projectName} · 现行系统状态摘要`,
       "",
-      "- **引擎类型**: " + engineType,
-      "- **状态**: 尚未生成任务执行摘要",
+      `- **引擎类型**: ${effectiveEngine}${unityVersion ? ` (Unity ${unityVersion})` : ""}`,
+      `- **顶层模块概览**: ${topMods.length > 0 ? topMods.map((m) => `\`${m}\``).join("、") : "待初始化"}`,
+      "- **状态**: 冷启动基线已初始化，尚未生成任务执行摘要",
       "",
     ].join("\n");
     safeWriteLedgerFile(dirs.rootReal, stateFile, initialState);

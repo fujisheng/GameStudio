@@ -239,27 +239,104 @@ function inferRequiredLocks(
   return locks;
 }
 
-export function detectEngineType(resolvedPath: string): ProjectEngineType {
+const ENGINE_SCAN_SKIP_DIRS = new Set([
+  ".git",
+  ".gamestudio",
+  "node_modules",
+  "Library",
+  "Temp",
+  "dist",
+  "build",
+  "artifacts",
+  "Logs",
+  "obj",
+]);
+
+function hasUnityMarkers(dirPath: string): boolean {
+  if (fs.existsSync(path.join(dirPath, "ProjectSettings", "ProjectVersion.txt"))) {
+    return true;
+  }
   if (
-    fs.existsSync(path.join(resolvedPath, "ProjectSettings", "ProjectVersion.txt")) ||
-    fs.existsSync(
-      path.join(resolvedPath, "Client", "ProjectSettings", "ProjectVersion.txt"),
-    ) ||
-    fs.existsSync(path.join(resolvedPath, "Client", "Assets"))
+    fs.existsSync(path.join(dirPath, "Assets")) &&
+    fs.existsSync(path.join(dirPath, "ProjectSettings"))
   ) {
+    return true;
+  }
+  const manifestPath = path.join(dirPath, "Packages", "manifest.json");
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const content = fs.readFileSync(manifestPath, "utf8");
+      if (/com\.unity\./i.test(content)) {
+        return true;
+      }
+    } catch {
+      // Ignore unreadable manifest
+    }
+  }
+  return false;
+}
+
+function hasUnrealMarkers(dirPath: string, scanDirectory = true): boolean {
+  if (
+    fs.existsSync(path.join(dirPath, "Config", "DefaultEngine.ini")) &&
+    fs.existsSync(path.join(dirPath, "Content"))
+  ) {
+    return true;
+  }
+  if (!scanDirectory) {
+    return false;
+  }
+  try {
+    const entries = fs.readdirSync(dirPath);
+    return entries.some((name) => name.toLowerCase().endsWith(".uproject"));
+  } catch {
+    return false;
+  }
+}
+
+export function detectEngineType(
+  resolvedPath: string,
+  options?: { scanChildren?: boolean },
+): ProjectEngineType {
+  const scanChildren = options?.scanChildren !== false;
+  if (hasUnityMarkers(resolvedPath)) {
     return "unity";
   }
   if (fs.existsSync(path.join(resolvedPath, "project.godot"))) {
     return "godot";
   }
-  try {
-    const entries = fs.readdirSync(resolvedPath);
-    if (entries.some((name) => name.toLowerCase().endsWith(".uproject"))) {
-      return "unreal";
-    }
-  } catch {
-    // 忽略目录枚举异常
+  if (hasUnrealMarkers(resolvedPath, scanChildren)) {
+    return "unreal";
   }
+
+  // Scan 1-level subdirectories for multi-folder game repos (e.g. Client/, UnityClient/, Game/)
+  if (scanChildren) {
+    try {
+      const entries = fs.readdirSync(resolvedPath, { withFileTypes: true });
+      let checked = 0;
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        if (entry.name.startsWith(".") || ENGINE_SCAN_SKIP_DIRS.has(entry.name)) {
+          continue;
+        }
+        checked += 1;
+        if (checked > 24) break;
+        const subDir = path.join(resolvedPath, entry.name);
+        if (hasUnityMarkers(subDir)) {
+          return "unity";
+        }
+        if (fs.existsSync(path.join(subDir, "project.godot"))) {
+          return "godot";
+        }
+        if (hasUnrealMarkers(subDir)) {
+          return "unreal";
+        }
+      }
+    } catch {
+      // 忽略目录枚举异常
+    }
+  }
+
   if (fs.existsSync(path.join(resolvedPath, "package.json"))) {
     return "web";
   }

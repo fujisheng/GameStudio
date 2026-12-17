@@ -1,7 +1,9 @@
 import type {
   ExecutionModelSource,
+  IntentLane,
   MandateFidelityMetadata,
   SchedulingTaskType,
+  SprintContract,
   TaskReportPayload,
 } from "@gamestudio/protocol";
 
@@ -40,6 +42,7 @@ export type InputKind =
 export type EffectKind =
   | "route_turn"
   | "route_global_turn"
+  | "explore_turn"
   | "launch_assignment"
   | "deliver_input"
   | "merge_ticket"
@@ -122,6 +125,10 @@ export interface SchedulingTicket {
   originScope?: "project" | "studio_global";
   originGlobalMessageId?: string | null;
   globalCapsuleMessageId?: string | null;
+  intentLane?: IntentLane | null;
+  sprintContract?: SprintContract | null;
+  explorePlanId?: string | null;
+  hookDepth?: number;
   liveActivity?: WorkerLiveActivity | null;
   recovery?: TicketRecoveryInfo | null;
   archivedAt?: number | null;
@@ -190,6 +197,10 @@ export type RouteDecisionItem =
       providerId?: string;
       modelId?: string | null;
       priorityHuman?: boolean;
+      intentLane?: IntentLane | null;
+      sprintContract?: SprintContract | null;
+      explorePlanId?: string | null;
+      hookDepth?: number;
     }
   | {
       kind: "attach";

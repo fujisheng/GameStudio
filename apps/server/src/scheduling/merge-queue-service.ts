@@ -958,6 +958,8 @@ export class MergeQueueService {
       workspaceRoot: wtReal,
       gateConfigRoot: rootReal,
       engineType,
+      protectedPaths: ticket.sprintContract?.protectedPaths,
+      baseGitRef: ticket.baseGitRef,
       jobStartedAt: ticket.createdAt,
       jobCreatedAt: ticket.createdAt,
       roleLabel: "code",

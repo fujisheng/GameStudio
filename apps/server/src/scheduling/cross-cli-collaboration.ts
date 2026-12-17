@@ -3,6 +3,7 @@ import fs from "node:fs";
 import {
   buildOutputLanguageDirective,
   compareCapabilityTiers,
+  formatSprintContractPromptSection,
   inferModelCapabilityTier,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
@@ -15,6 +16,7 @@ import {
   type ModelFallbackPolicy,
   type OutputLanguage,
   type SchedulingTaskType,
+  type SprintContract,
   type SubscriptionUsageSummary,
   type TaskTypeRoutingConfig,
   type TaskTypeRoutingRule,
@@ -25,6 +27,7 @@ import {
 } from "./acp-provider-registry.js";
 import type { QuotaCooldownRegistry } from "./model-failover.js";
 import type { DiscoveredProviderInfo } from "./runtime-driver.js";
+import type { WorkspaceMode } from "./types.js";
 
 export interface SelectedPeerTarget {
   providerId: string;
@@ -437,21 +440,33 @@ export function buildBlindReviewPrompt(input: {
   worktreeCwd: string;
   baseGitRef?: string | null;
   focusAreas?: string[];
+  sprintContract?: SprintContract | null;
+  tasteProfileMd?: string;
+  workspaceMode?: WorkspaceMode;
   outputLanguage?: OutputLanguage;
 }): string {
   const outputLanguage = normalizeOutputLanguage(input.outputLanguage);
   const gitInfo = readGitDiffForBlindReview(input.worktreeCwd, input.baseGitRef);
+  const contractSection = input.sprintContract
+    ? formatSprintContractPromptSection(input.sprintContract)
+    : "";
   const sections = [
     `[跨 CLI 异构独立盲审 | 工单 ${input.ticketId}：${input.title}]`,
-    "你正在独立只读盲审沙箱（role=peer）中审查当前 Worktree 产出。",
-    "- 你与原编码者属于不同 CLI/模型家族，请保持完全客观、零客套、严格依据代码事实与原始需求审计，**严禁修改任何文件**。",
-    "- 关注硬缺陷：`hard_fail`（核心需求未实现/构建或逻辑明显破坏/安全漏洞/Mock 假实现）、`p1`（边界漏处理/测试缺失/状态机漏洞）、`p2`（轻量可改进项）。",
+    `你正在独立只读盲审沙箱（role=peer, workspaceMode=${input.workspaceMode ?? "isolated_worktree"}）中审查当前工单产出。`,
+    "- 你与原编码者属于不同 CLI/模型家族，请保持完全客观、零客套、严格依据代码事实、Sprint Contract 与原始需求审计，**严禁修改任何文件**。",
+    "- 关注硬缺陷：`hard_fail`（核心需求未实现/越界修改受保护路径或 Non-Goals/构建或逻辑明显破坏/安全漏洞/Mock 假实现）、`p1`（边界漏处理/测试缺失/状态机漏洞）、`p2`（轻量可改进项）。",
     "",
     buildOutputLanguageDirective(outputLanguage, "peer_review"),
     "",
     "## 原始需求与验收标准（Blind Spec）",
     input.mandate,
   ];
+  if (contractSection) {
+    sections.push("", contractSection);
+  }
+  if (input.tasteProfileMd?.trim()) {
+    sections.push("", input.tasteProfileMd.trim());
+  }
   if (input.focusAreas && input.focusAreas.length > 0) {
     sections.push("", "## 重点审查维度", ...input.focusAreas.map((a) => `- ${a}`));
   }

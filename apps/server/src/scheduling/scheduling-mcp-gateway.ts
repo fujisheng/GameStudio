@@ -3,6 +3,7 @@ import http from "node:http";
 import { z } from "zod";
 import {
   DEFAULT_OUTPUT_LANGUAGE,
+  ExploreTodoTaskSchema,
   GlobalCoordCreateProjectArgsSchema,
   GlobalCoordGetTicketReportArgsSchema,
   GlobalCoordListCapabilitiesArgsSchema,
@@ -18,6 +19,8 @@ import {
   formatCoordinatorBoundaryRejection,
   parseTaskReportPayloadLenient,
   type BlindReviewResult,
+  type ExplorePlan,
+  type ExploreTodoTask,
   type GlobalCoordCreateProjectArgs,
   type GlobalCoordGetTicketReportArgs,
   type GlobalCoordListCapabilitiesArgs,
@@ -231,6 +234,32 @@ export interface SchedulingMcpCallbacks {
     ticketId: string;
     reason: string;
   }) => void;
+  onExplorerUpdatePlan?: (input: {
+    projectId: string;
+    planId?: string;
+    title: string;
+    summary?: string;
+    status?: "exploring" | "ready";
+    lane?: "L3_tech_explore" | "L3_visual_anchor";
+    goals?: string[];
+    nonGoals?: string[];
+    lockedDecisions?: string[];
+    defaultAssumptions?: string[];
+    visualAnchorRefs?: string[];
+    previewHtmlPath?: string | null;
+    acceptanceCriteria?: string[];
+    tasks?: ExploreTodoTask[];
+  }) => Promise<{ plan: ExplorePlan }> | { plan: ExplorePlan };
+  onExplorerAskUser?: (input: {
+    projectId: string;
+    planId?: string;
+    question: string;
+    options: string[];
+  }) => Promise<{ messageId: string }> | { messageId: string };
+  onExplorerReply?: (input: {
+    projectId: string;
+    text: string;
+  }) => Promise<void> | void;
 }
 
 const CoordRouteItemSchema = z.discriminatedUnion("kind", [
@@ -564,6 +593,32 @@ const IntegratorResolvedArgsSchema = z.object({
 
 const IntegratorEscalateArgsSchema = z.object({
   reason: z.string().min(1),
+});
+
+const ExplorerUpdatePlanArgsSchema = z.object({
+  planId: z.string().trim().min(1).optional(),
+  title: z.string().trim().min(1).max(200),
+  summary: z.string().trim().max(4000).optional(),
+  status: z.enum(["exploring", "ready"]).optional(),
+  lane: z.enum(["L3_tech_explore", "L3_visual_anchor"]).optional(),
+  goals: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
+  nonGoals: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
+  lockedDecisions: z.array(z.string().trim().min(1).max(400)).max(30).optional(),
+  defaultAssumptions: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
+  visualAnchorRefs: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
+  previewHtmlPath: z.string().trim().max(400).nullable().optional(),
+  acceptanceCriteria: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
+  tasks: z.array(ExploreTodoTaskSchema).max(30).optional(),
+});
+
+const ExplorerAskUserArgsSchema = z.object({
+  planId: z.string().trim().min(1).optional(),
+  question: z.string().trim().min(1).max(4000),
+  options: z.array(z.string().trim().min(1).max(240)).max(6).optional(),
+});
+
+const ExplorerReplyArgsSchema = z.object({
+  text: z.string().trim().min(1).max(8000),
 });
 
 interface McpToolDefinition {
@@ -1201,9 +1256,81 @@ const INTEGRATOR_TOOLS: McpToolDefinition[] = [
   },
 ];
 
+const EXPLORER_TOOLS: McpToolDefinition[] = [
+  {
+    name: "explorer_update_plan",
+    description:
+      "在 C2 只读探索期间创建或更新当前项目的活方案文档与结构化 Task Todo 清单（写入目标文件范围 targetFiles 以自动检测写冲突并折叠子步骤）。",
+    inputSchema: {
+      type: "object",
+      required: ["title"],
+      properties: {
+        planId: { type: "string" },
+        title: { type: "string" },
+        summary: { type: "string" },
+        status: { type: "string", enum: ["exploring", "ready"] },
+        lane: { type: "string", enum: ["L3_tech_explore", "L3_visual_anchor"] },
+        goals: { type: "array", items: { type: "string" } },
+        nonGoals: { type: "array", items: { type: "string" } },
+        lockedDecisions: { type: "array", items: { type: "string" } },
+        defaultAssumptions: { type: "array", items: { type: "string" } },
+        visualAnchorRefs: { type: "array", items: { type: "string" } },
+        previewHtmlPath: { type: ["string", "null"] },
+        acceptanceCriteria: { type: "array", items: { type: "string" } },
+        tasks: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["key", "title", "goal"],
+            properties: {
+              key: { type: "string" },
+              title: { type: "string" },
+              goal: { type: "string" },
+              roleLabel: { type: "string" },
+              taskType: { type: "string", enum: [...SCHEDULING_TASK_TYPES] },
+              executionGranularity: { type: "string", enum: ["ticket", "substep"] },
+              targetFiles: { type: "array", items: { type: "string" } },
+              dependsOnKeys: { type: "array", items: { type: "string" } },
+              acceptanceCriteria: { type: "array", items: { type: "string" } },
+              verificationCommand: { type: "string" },
+              selected: { type: "boolean" },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: "explorer_ask_user",
+    description:
+      "在方案探索中向制作人发起结构化拍板确认卡（最多 3 个编号关键问题，首个选项附带系统推荐默认）。",
+    inputSchema: {
+      type: "object",
+      required: ["question"],
+      properties: {
+        planId: { type: "string" },
+        question: { type: "string" },
+        options: { type: "array", items: { type: "string" } },
+      },
+    },
+  },
+  {
+    name: "explorer_reply",
+    description: "在探索对话流中直接回复制作人探索进展、方案结论或建议。",
+    inputSchema: {
+      type: "object",
+      required: ["text"],
+      properties: {
+        text: { type: "string" },
+      },
+    },
+  },
+];
+
 const TOOLS_BY_ROLE: Record<SessionRole, McpToolDefinition[]> = {
   coordinator: COORDINATOR_TOOLS,
   global_coordinator: GLOBAL_COORDINATOR_TOOLS,
+  explorer: EXPLORER_TOOLS,
   worker: WORKER_TOOLS,
   integrator: INTEGRATOR_TOOLS,
   peer: PEER_TOOLS,
@@ -1212,6 +1339,7 @@ const TOOLS_BY_ROLE: Record<SessionRole, McpToolDefinition[]> = {
 const TOOL_NAMES_BY_ROLE: Record<SessionRole, Set<string>> = {
   coordinator: new Set(COORDINATOR_TOOLS.map((t) => t.name)),
   global_coordinator: new Set(GLOBAL_COORDINATOR_TOOLS.map((t) => t.name)),
+  explorer: new Set(EXPLORER_TOOLS.map((t) => t.name)),
   worker: new Set(WORKER_TOOLS.map((t) => t.name)),
   integrator: new Set(INTEGRATOR_TOOLS.map((t) => t.name)),
   peer: new Set(PEER_TOOLS.map((t) => t.name)),
@@ -2393,6 +2521,43 @@ export class SchedulingMcpGateway {
             "已安全交棒给下一阶段专业执行器，请立即结束本轮输出且不要再继续修改工作区文件。",
           ...out,
         };
+      }
+
+      case "explorer_update_plan": {
+        const parsed = ExplorerUpdatePlanArgsSchema.parse(rawArgs);
+        if (!this.callbacks.onExplorerUpdatePlan) {
+          throw new Error("Explorer plan handler is not configured");
+        }
+        return this.callbacks.onExplorerUpdatePlan({
+          projectId: session.projectId,
+          ...parsed,
+        });
+      }
+
+      case "explorer_ask_user": {
+        const parsed = ExplorerAskUserArgsSchema.parse(rawArgs);
+        if (!this.callbacks.onExplorerAskUser) {
+          throw new Error("Explorer ask_user handler is not configured");
+        }
+        const out = await this.callbacks.onExplorerAskUser({
+          projectId: session.projectId,
+          planId: parsed.planId,
+          question: parsed.question,
+          options: parsed.options ?? [],
+        });
+        return { ok: true, ...out };
+      }
+
+      case "explorer_reply": {
+        const parsed = ExplorerReplyArgsSchema.parse(rawArgs);
+        if (!this.callbacks.onExplorerReply) {
+          throw new Error("Explorer reply handler is not configured");
+        }
+        await this.callbacks.onExplorerReply({
+          projectId: session.projectId,
+          text: parsed.text,
+        });
+        return { ok: true };
       }
 
       default:

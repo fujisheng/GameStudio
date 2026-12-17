@@ -998,12 +998,12 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         spec.onModelResolved?.(resolvedModelId);
       }
 
-      // Only grant write/build mode to write-capable roles; peer sessions remain read-only
+      // Only grant write/build mode to write-capable roles; peer & explorer sessions remain read-only
       const modeOpt = sess.configOptions.find(
         (c) => c.id === "mode" || c.category === "mode",
       );
       if (modeOpt?.options) {
-        if (spec.role === "peer") {
+        if (spec.role === "peer" || spec.role === "explorer") {
           const readOnlyMode =
             modeOpt.options.find((o) => o.value === "plan")?.value ??
             modeOpt.options.find((o) => o.value === "ask")?.value;
