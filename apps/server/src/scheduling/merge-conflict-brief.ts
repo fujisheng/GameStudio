@@ -236,6 +236,7 @@ function safeGit(cwd: string, args: string[]): string | null {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 1500,
+      windowsHide: true,
     });
   } catch {
     return null;

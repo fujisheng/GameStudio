@@ -1,4 +1,5 @@
 import type {
+  ChatQuote,
   DispatchAttachment,
   ProjectDispatchThread,
   WorkerJob,
@@ -46,6 +47,7 @@ export interface PendingTurnRecord {
   text: string;
   targetProjectIds?: string[];
   attachments?: DispatchAttachment[];
+  quotes?: ChatQuote[];
   sentAt: number;
   deliveryState: TurnReceiptState;
   confirmedMessageId: string | null;
@@ -162,10 +164,24 @@ export function hasMatchingPersistedUserMessage<T extends TurnStatusMessageLike>
 
   const normalized = pending.text.trim();
   const pendingAttIds = (pending.attachments ?? []).map((a) => a.id);
+  const pendingQuoteIds = (pending.quotes ?? []).map((q) => q.id);
   for (let i = startIndex; i < messages.length; i += 1) {
     const msg = messages[i];
     if (msg.role !== "user") {
       continue;
+    }
+    if (pendingQuoteIds.length > 0) {
+      const msgQuotes = Array.isArray(msg.payload?.quotes)
+        ? (msg.payload.quotes as Array<{ id?: string }>)
+            .map((q) => q?.id)
+            .filter((id): id is string => typeof id === "string")
+        : [];
+      const sameQuotes =
+        msgQuotes.length === pendingQuoteIds.length &&
+        pendingQuoteIds.every((id) => msgQuotes.includes(id));
+      if (!sameQuotes) {
+        continue;
+      }
     }
     if (pendingAttIds.length > 0) {
       const msgAtts = Array.isArray(msg.payload?.attachments)

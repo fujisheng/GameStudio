@@ -398,9 +398,17 @@ export function evaluateMobileUpdatePlan(
     }
 
     const normalizedCurrentBuildId = input.currentWebBuildId?.trim() || "";
-    const isWebNewer = normalizedCurrentBuildId
-      ? webBundle.buildId !== normalizedCurrentBuildId
-      : isSemverGreater(webBundle.version, input.currentWebVersion);
+    const sameBuildId = Boolean(
+      normalizedCurrentBuildId && webBundle.buildId === normalizedCurrentBuildId,
+    );
+    const webSemverCmp = compareSemver(webBundle.version, input.currentWebVersion);
+    const isWebNewer = sameBuildId
+      ? false
+      : webSemverCmp > 0
+        ? true
+        : webSemverCmp < 0
+          ? false
+          : Boolean(normalizedCurrentBuildId);
 
     if (isWebNewer) {
       if (

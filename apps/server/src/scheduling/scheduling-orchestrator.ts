@@ -16,10 +16,15 @@ import {
   buildOutputLanguageReminder,
   buildWorkerTaskReportPromptSection,
   classifyIntentLane,
+  composeWorkerDirectMessageWithQuotes,
+  deriveEffectiveTextWithQuotes,
   detectStandingWorkflowRuleIntent,
+  extractChatQuotesFromPayload,
+  formatChatQuotesForPrompt,
   formatCoordinatorBoundaryRejection,
   formatSprintContractPromptSection,
   groupTasksForExpansion,
+  hasSendableChatQuoteContent,
   normalizeDispatchDecisionReply,
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
@@ -28,6 +33,7 @@ import {
   resolveLaneExecutionPolicy,
   type BlindReviewResult,
   type ChatInteractionMode,
+  type ChatQuote,
   type ExplorePlan,
   type GlobalCoordCreateProjectArgs,
   type GlobalCoordReadHistoryArgs,
@@ -236,7 +242,13 @@ function countChangedFilesForTicketMerge(
       const out = execFileSync(
         "git",
         ["show", "--pretty=", "--name-only", mergedCommitSha],
-        { cwd: projectRoot, encoding: "utf8", timeout: 3_000, stdio: ["ignore", "pipe", "pipe"] },
+        {
+          cwd: projectRoot,
+          encoding: "utf8",
+          timeout: 3_000,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        },
       );
       for (const line of out.split(/\r?\n/)) {
         const clean = line.trim();
@@ -249,7 +261,13 @@ function countChangedFilesForTicketMerge(
       const out = execFileSync(
         "git",
         ["diff", "--name-only", `${baseGitRef.trim()}..HEAD`],
-        { cwd: projectRoot, encoding: "utf8", timeout: 3_000, stdio: ["ignore", "pipe", "pipe"] },
+        {
+          cwd: projectRoot,
+          encoding: "utf8",
+          timeout: 3_000,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        },
       );
       for (const line of out.split(/\r?\n/)) {
         const clean = line.trim();
@@ -263,6 +281,7 @@ function countChangedFilesForTicketMerge(
       encoding: "utf8",
       timeout: 3_000,
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
     for (const token of raw.split("\0")) {
       if (token.length > 3) {
@@ -1714,6 +1733,7 @@ export class SchedulingOrchestrator {
           triggerId: string;
           text: string;
           attachmentIds?: string[];
+          quotes?: ChatQuote[];
           isHandback?: boolean;
           fromTicketId?: string;
           reason?: string;
@@ -1731,6 +1751,7 @@ export class SchedulingOrchestrator {
           triggerId: string;
           text: string;
           attachmentIds?: string[];
+          quotes?: ChatQuote[];
           lane?: IntentLane;
         };
         await this.handleExploreTurnEffect(p);
@@ -1746,6 +1767,7 @@ export class SchedulingOrchestrator {
           text: string;
           targetProjectIds?: string[];
           attachmentIds?: string[];
+          quotes?: ChatQuote[];
           allowedProjectIds?: string[] | null;
           authorUserId?: string | null;
           canManageProjects?: boolean;
@@ -3838,11 +3860,34 @@ export class SchedulingOrchestrator {
     }
   }
 
+  private resolveQuotesFromTrigger(
+    scope: "project" | "global",
+    triggerId: string,
+    payloadQuotes?: ChatQuote[],
+  ): ChatQuote[] {
+    if (Array.isArray(payloadQuotes) && payloadQuotes.length > 0) {
+      const normalized = extractChatQuotesFromPayload({ quotes: payloadQuotes });
+      if (normalized.length > 0) {
+        return normalized;
+      }
+    }
+    const table =
+      scope === "global" ? "studio_dispatch_messages" : "dispatch_messages";
+    const row = this.deps.db
+      .prepare(`SELECT payload_json FROM ${table} WHERE id = ?`)
+      .get(triggerId) as { payload_json?: string } | undefined;
+    if (!row?.payload_json) {
+      return [];
+    }
+    return extractChatQuotesFromPayload(parseJsonObjectSafe(row.payload_json));
+  }
+
   async sendWorkerDirectMessage(
     projectId: string,
     ticketId: string,
     message: string,
     interrupt = false,
+    quotes: ChatQuote[] = [],
   ): Promise<{ ticket: SchedulingTicket; entry: WorkerStreamEntry }> {
     const existing = this.engine.getTicket(ticketId);
     if (!existing || existing.projectId !== projectId) {
@@ -3861,6 +3906,14 @@ export class SchedulingOrchestrator {
       );
     }
     const cleanMessage = message.trim();
+    const validQuotes = extractChatQuotesFromPayload({ quotes });
+    if (!hasSendableChatQuoteContent(cleanMessage, validQuotes)) {
+      throw new ServiceError(
+        "请输入消息内容或至少保留一条带批注的引用",
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
     const triggerId = `steer-${crypto.randomUUID().slice(0, 8)}`;
     const entry = this.workerStreams.recordUserMessage({
       projectId,
@@ -3870,12 +3923,17 @@ export class SchedulingOrchestrator {
       body: cleanMessage,
       triggerId,
       deliveryStatus: "queued",
+      ...(validQuotes.length > 0 ? { quotes: validQuotes } : {}),
     });
 
+    const deliveredText = composeWorkerDirectMessageWithQuotes(
+      cleanMessage,
+      validQuotes,
+    );
     const updated = this.engine.deliverHumanReply(
       ticketId,
       triggerId,
-      cleanMessage,
+      deliveredText,
     );
 
     if (interrupt && existing.activeAssignmentId) {
@@ -3897,7 +3955,10 @@ export class SchedulingOrchestrator {
       agentId: "human",
       effectiveModelLabel: "人工纠偏",
       title: "直接会话微调",
-      detailMd: cleanMessage.slice(0, 320),
+      detailMd: deriveEffectiveTextWithQuotes(cleanMessage, validQuotes).slice(
+        0,
+        320,
+      ),
       status: "done",
     });
     this.projectTicketState(ticketId);
@@ -3927,6 +3988,7 @@ export class SchedulingOrchestrator {
       mode?: ChatInteractionMode;
       forceCoordinator?: boolean;
       extraPayload?: Record<string, unknown>;
+      quotes?: ChatQuote[];
     },
   ): {
     userMessage: {
@@ -3945,12 +4007,16 @@ export class SchedulingOrchestrator {
     receipt: DispatchMessageReceipt;
   } {
     const cleanText = text.trim();
+    const quotes = extractChatQuotesFromPayload({ quotes: options?.quotes });
     const project = this.deps.projectService.requireProjectById(projectId);
     const resolvedAttachments = this.attachments.resolveAttachmentsForSend(
       projectId,
       attachmentIds,
     );
-    if (!cleanText && resolvedAttachments.length === 0) {
+    if (
+      !hasSendableChatQuoteContent(cleanText, quotes) &&
+      resolvedAttachments.length === 0
+    ) {
       throw new ServiceError(
         "请输入消息内容或至少附带一张图片",
         400,
@@ -3960,8 +4026,9 @@ export class SchedulingOrchestrator {
     this.ensureThreadRow(projectId);
     const settings = this.readSettingsSnapshot();
     const activeExplorePlan = this.harness.getActivePlanForProject(projectId);
+    const laneText = deriveEffectiveTextWithQuotes(cleanText, quotes);
     const rawClassification = classifyIntentLane({
-      text: cleanText,
+      text: laneText,
       mode: options?.mode,
       trustLevel: settings.trustLevel,
       hasImages: resolvedAttachments.length > 0,
@@ -3979,8 +4046,8 @@ export class SchedulingOrchestrator {
           reason: "由报告批注一键转任务直达项目总控",
         }
       : rawClassification;
-    const standingRuleProposal = cleanText
-      ? detectStandingWorkflowRuleIntent(cleanText)
+    const standingRuleProposal = laneText
+      ? detectStandingWorkflowRuleIntent(laneText)
       : null;
 
     const now = Date.now();
@@ -3988,7 +4055,7 @@ export class SchedulingOrchestrator {
     this.triggerIntentCache.set(userMsgId, {
       lane: classification.lane,
       classification,
-      text: cleanText,
+      text: laneText,
       standingRuleProposal,
     });
     if (this.triggerIntentCache.size > 500) {
@@ -4002,6 +4069,7 @@ export class SchedulingOrchestrator {
     }));
     const payloadObj: Record<string, unknown> = {
       ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
+      ...(quotes.length > 0 ? { quotes } : {}),
       intentLane: classification.lane,
       ...(options?.mode ? { interactionMode: options.mode } : {}),
       ...(standingRuleProposal ? { standingRuleProposal } : {}),
@@ -4027,7 +4095,7 @@ export class SchedulingOrchestrator {
 
     const attachmentSummary = formatDispatchAttachmentSummary(boundAttachments);
     const effectiveSummaryText =
-      cleanText || attachmentSummary || "发送了图片附件";
+      laneText || attachmentSummary || "发送了图片附件";
 
     const isReportReviewConversion = Boolean(
       options?.extraPayload &&
@@ -4048,13 +4116,14 @@ export class SchedulingOrchestrator {
       createdAt: now,
     });
 
-    const fast = options?.forceCoordinator
-      ? ({ handled: false } as const)
-      : this.engine.tryDeterministicFastRoute(
-          projectId,
-          cleanText || attachmentSummary,
-          userMsgId,
-        );
+    const fast =
+      options?.forceCoordinator || quotes.length > 0
+        ? ({ handled: false } as const)
+        : this.engine.tryDeterministicFastRoute(
+            projectId,
+            cleanText || attachmentSummary,
+            userMsgId,
+          );
 
     const routeTarget: DispatchMessageReceipt["routeTarget"] = fast.handled
       ? "fast_command"
@@ -4099,6 +4168,7 @@ export class SchedulingOrchestrator {
           triggerId: userMsgId,
           text: cleanText,
           lane: classification.lane,
+          ...(quotes.length > 0 ? { quotes } : {}),
           ...(boundAttachments.length > 0
             ? { attachmentIds: boundAttachments.map((a) => a.id) }
             : {}),
@@ -4125,6 +4195,7 @@ export class SchedulingOrchestrator {
           projectId,
           triggerId: userMsgId,
           text: cleanText,
+          ...(quotes.length > 0 ? { quotes } : {}),
           ...(boundAttachments.length > 0
             ? { attachmentIds: boundAttachments.map((a) => a.id) }
             : {}),
@@ -4320,6 +4391,7 @@ export class SchedulingOrchestrator {
     text: string;
     targetProjectIds?: string[];
     attachmentIds?: string[];
+    quotes?: ChatQuote[];
     authorUserId?: string | null;
     canManageProjects?: boolean;
     allowedProjectIds: Set<string> | null;
@@ -4341,13 +4413,17 @@ export class SchedulingOrchestrator {
     thread: Record<string, unknown>;
   } {
     const cleanText = params.text.trim();
+    const quotes = extractChatQuotesFromPayload({ quotes: params.quotes });
     const targetProjectIds = Array.from(
       new Set((params.targetProjectIds ?? []).map((id) => id.trim()).filter(Boolean)),
     );
     const resolvedAttachments = this.attachments.resolveGlobalAttachmentsForSend(
       params.attachmentIds ?? [],
     );
-    if (!cleanText && resolvedAttachments.length === 0) {
+    if (
+      !hasSendableChatQuoteContent(cleanText, quotes) &&
+      resolvedAttachments.length === 0
+    ) {
       throw new ServiceError(
         "请输入消息内容或至少附带一张图片",
         400,
@@ -4362,8 +4438,10 @@ export class SchedulingOrchestrator {
       ...att,
       messageId: userMsgId,
     }));
-    const payloadObj: Record<string, unknown> =
-      boundAttachments.length > 0 ? { attachments: boundAttachments } : {};
+    const payloadObj: Record<string, unknown> = {
+      ...(boundAttachments.length > 0 ? { attachments: boundAttachments } : {}),
+      ...(quotes.length > 0 ? { quotes } : {}),
+    };
 
     this.deps.db.transaction(() => {
       this.deps.db
@@ -4391,15 +4469,20 @@ export class SchedulingOrchestrator {
 
     const attachmentSummary = formatDispatchAttachmentSummary(boundAttachments);
     const effectiveSummaryText =
-      cleanText || attachmentSummary || "发送了图片附件";
+      deriveEffectiveTextWithQuotes(cleanText, quotes) ||
+      attachmentSummary ||
+      "发送了图片附件";
     const projectNameById = this.buildProjectNameMap();
 
-    const fast = this.engine.tryDeterministicGlobalFastRoute(
-      cleanText || attachmentSummary,
-      userMsgId,
-      params.allowedProjectIds,
-      projectNameById,
-    );
+    const fast =
+      quotes.length > 0
+        ? ({ handled: false } as const)
+        : this.engine.tryDeterministicGlobalFastRoute(
+            cleanText || attachmentSummary,
+            userMsgId,
+            params.allowedProjectIds,
+            projectNameById,
+          );
 
     if (fast.handled) {
       const affected = new Set<string>();
@@ -4444,6 +4527,7 @@ export class SchedulingOrchestrator {
           triggerId: userMsgId,
           text: cleanText,
           targetProjectIds,
+          ...(quotes.length > 0 ? { quotes } : {}),
           ...(boundAttachments.length > 0
             ? { attachmentIds: boundAttachments.map((a) => a.id) }
             : {}),
@@ -5043,6 +5127,7 @@ export class SchedulingOrchestrator {
     text: string;
     targetProjectIds?: string[];
     attachmentIds?: string[];
+    quotes?: ChatQuote[];
     allowedProjectIds?: string[] | null;
     authorUserId?: string | null;
     canManageProjects?: boolean;
@@ -5113,9 +5198,21 @@ export class SchedulingOrchestrator {
             ),
           ].join("\n")
         : "";
+    const attachedQuotes = this.resolveQuotesFromTrigger(
+      "global",
+      payload.triggerId,
+      payload.quotes,
+    );
+    const quotesContextBlock = formatChatQuotesForPrompt(attachedQuotes, {
+      channel: "global_coordinator",
+    });
     const messageBodyForPrompt =
       payload.text.trim() ||
-      (promptImages.length > 0 ? "（制作人仅发送了图片附件）" : "");
+      (attachedQuotes.length > 0
+        ? deriveEffectiveTextWithQuotes("", attachedQuotes)
+        : promptImages.length > 0
+          ? "（制作人仅发送了图片附件）"
+          : "");
 
     const { explicitProjects, inferredProjects } = matchMentionedProjectsInText(
       messageBodyForPrompt,
@@ -5214,6 +5311,7 @@ export class SchedulingOrchestrator {
           prompt: [
             `[triggerId=${payload.triggerId}] 工作室通用区增量调度消息：`,
             messageBodyForPrompt,
+            quotesContextBlock,
             attachmentContextBlock,
             preloadedDetails,
             "",
@@ -5268,6 +5366,7 @@ export class SchedulingOrchestrator {
           `[triggerId=${payload.triggerId}]`,
           "制作人指令：",
           messageBodyForPrompt,
+          quotesContextBlock,
           attachmentContextBlock,
           contextHistoryBlock,
           preloadedDetails,
@@ -5645,6 +5744,7 @@ export class SchedulingOrchestrator {
     triggerId: string;
     text: string;
     attachmentIds?: string[];
+    quotes?: ChatQuote[];
     isHandback?: boolean;
     fromTicketId?: string;
     reason?: string;
@@ -5718,11 +5818,21 @@ export class SchedulingOrchestrator {
             ),
           ].join("\n")
         : "";
+    const attachedQuotes = this.resolveQuotesFromTrigger(
+      "project",
+      payload.triggerId,
+      payload.quotes,
+    );
+    const quotesContextBlock = formatChatQuotesForPrompt(attachedQuotes, {
+      channel: "coordinator",
+    });
     const messageBodyForPrompt =
       payload.text.trim() ||
-      (promptImages.length > 0
-        ? "（制作人仅发送了图片附件，无附加文字）"
-        : "");
+      (attachedQuotes.length > 0
+        ? deriveEffectiveTextWithQuotes("", attachedQuotes)
+        : promptImages.length > 0
+          ? "（制作人仅发送了图片附件，无附加文字）"
+          : "");
 
     const buildCoordinatorPromptForCurrent = (): string => {
       const liveOutputLanguage = this.readSettingsSnapshot().outputLanguage;
@@ -5737,6 +5847,7 @@ export class SchedulingOrchestrator {
         return [
           `[triggerId=${payload.triggerId}] 增量调度消息：`,
           messageBodyForPrompt,
+          quotesContextBlock,
           attachmentContextBlock,
           handbackNotice,
           "",
@@ -5794,6 +5905,7 @@ export class SchedulingOrchestrator {
         `[triggerId=${payload.triggerId}]`,
         `用户/退回消息：`,
         messageBodyForPrompt,
+        quotesContextBlock,
         attachmentContextBlock,
         handbackNotice,
         contextHistoryBlock,
@@ -6286,6 +6398,7 @@ export class SchedulingOrchestrator {
     triggerId: string;
     text: string;
     attachmentIds?: string[];
+    quotes?: ChatQuote[];
     lane?: IntentLane;
   }): Promise<void> {
     if (this.closed) {
@@ -6360,6 +6473,20 @@ export class SchedulingOrchestrator {
     const activePlan = this.harness.getActivePlanForProject(payload.projectId);
     const lane = payload.lane ?? activePlan?.lane ?? "L3_tech_explore";
 
+    const attachedQuotes = this.resolveQuotesFromTrigger(
+      "project",
+      payload.triggerId,
+      payload.quotes,
+    );
+    const quotesContextBlock = formatChatQuotesForPrompt(attachedQuotes, {
+      channel: "explorer",
+    });
+    const explorerInputText =
+      payload.text.trim() ||
+      (attachedQuotes.length > 0
+        ? deriveEffectiveTextWithQuotes("", attachedQuotes)
+        : "（请先研读现有工程与方案草案并给出探索建议）");
+
     const initialPrompt = [
       `你正在 GameStudio C2 只读探索顾问沙箱（role=explorer）中协助制作人打磨「${project.name}」（引擎：${project.engineType}，轨道：${lane}）的执行方案。`,
       "- **严格只读纪律**：你只能读取工程源码、配置和项目账本以核实事实，**严禁修改任何文件、严禁执行命令或直接派单**。",
@@ -6388,7 +6515,8 @@ export class SchedulingOrchestrator {
         : []),
       "",
       "## 本轮制作人输入",
-      payload.text.trim() || "（请先研读现有工程与方案草案并给出探索建议）",
+      explorerInputText,
+      ...(quotesContextBlock ? ["", quotesContextBlock] : []),
       "",
       buildOutputLanguageReminder(settings.outputLanguage),
     ]

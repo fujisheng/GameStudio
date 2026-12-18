@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { StudioIcon } from "./icons";
-import { isNativeAppRuntime } from "../lib/runtime";
+import {
+  isNativeAppRuntime,
+  subscribeDesktopUpdateProgress,
+  type DesktopUpdateProgressPayload,
+} from "../lib/runtime";
 import {
   applyAndroidApkUpdate,
   applyDesktopUpdate,
@@ -25,8 +29,27 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
   const [outcome, setOutcome] = useState<UpdateCheckOutcome | null>(null);
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
+  const [progressText, setProgressText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [needsUnknownSourcesPerm, setNeedsUnknownSourcesPerm] = useState(false);
+
+  useEffect(() => {
+    if (!applying) {
+      setProgressText(null);
+      return;
+    }
+    return subscribeDesktopUpdateProgress((payload: DesktopUpdateProgressPayload) => {
+      if (payload.phase === "downloading" && payload.totalBytes && payload.totalBytes > 0) {
+        const pct = Math.min(
+          100,
+          Math.round((payload.downloadedBytes / payload.totalBytes) * 100),
+        );
+        setProgressText(`正在下载 v${payload.version ?? ""}（${pct}%）`);
+      } else if (payload.message) {
+        setProgressText(payload.message);
+      }
+    });
+  }, [applying]);
 
   useEffect(() => {
     if (!isNative) return;
@@ -80,7 +103,7 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
   }
 
   const titleText = isDesktopUpdate
-    ? `发现桌面端 v${outcome.desktopUpdate?.version}（重启更新，后台任务不断线）`
+    ? `发现桌面端 v${outcome.desktopUpdate?.version}（原位更新并同步重启本地服务）`
     : isMobileWebOta
       ? `发现新版界面 v${outcome.mobilePlan?.webBundle?.version}（无需重装）`
       : `发现新版 Android 壳 v${outcome.mobilePlan?.androidApk?.version}`;
@@ -97,7 +120,11 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
     setNeedsUnknownSourcesPerm(false);
     try {
       if (isDesktopUpdate) {
-        await applyDesktopUpdate({ relaunch: true });
+        await applyDesktopUpdate({
+          preferredEndpoint: outcome.desktopUpdate?.sourceEndpoint ?? null,
+          expectedVersion: outcome.desktopUpdate?.version ?? null,
+          relaunch: true,
+        });
       } else if (isMobileWebOta && outcome.mobilePlan?.webBundle) {
         await applyMobileWebOtaUpdate(outcome.mobilePlan.webBundle, {
           applyImmediately: true,
@@ -156,6 +183,14 @@ export function NativeUpdateToast({ serverVersion }: NativeUpdateToastProps) {
           <StudioIcon name="close" size="xs" />
         </button>
       </div>
+      {progressText && (
+        <div
+          data-testid="native-update-progress"
+          className="text-[11px] gs-text-muted"
+        >
+          {progressText}
+        </div>
+      )}
       {outcome.requiresMeteredConfirm && (
         <div className="text-[11px] gs-text-muted">
           当前为移动网络，点击上方按钮即确认使用流量下载

@@ -170,6 +170,7 @@ function runGitBuffer(
     const stdout = execFileSync("git", ["-c", "core.quotepath=false", ...args], {
       cwd,
       shell: false,
+      windowsHide: true,
       timeout: options.timeout ?? 10_000,
       maxBuffer: options.maxBuffer ?? TASK_REPORT_DIFF_HARD_BYTE_CAP + 65_536,
       stdio: ["ignore", "pipe", "pipe"],

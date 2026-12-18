@@ -1,6 +1,6 @@
 ---
 status: canonical
-version: 1.0
+version: 1.1
 doc_type: architecture
 wiki: true
 ---
@@ -53,11 +53,12 @@ wiki: true
 
 ## 4. 前端交互与布局约束
 
-- **三种自然批注手势**：
-  1. 正文划词浮现极简 `批注选中内容` 胶囊条（`ReportAnnotationSelectionToolbar`）；
-  2. 任务报告六大区块右上角「批注此段」快捷入口，点击自动填充区块锚点并展开批注面板；
-  3. 批注面板随时提交整篇批注（支持 `Cmd/Ctrl + Enter` 快捷键）。
-- **无遮挡响应式停靠规范**：
-  - 通过单实例断点判定（`useIsXlDesktop`）：在 `>= 1280px` 且全局右侧检查栏（`ExecutionInspectorDrawer`）未打开时，批注面板作为工作区内并排第三栏（`316px`）停靠右侧，左侧列表同步收敛以保证正文可读宽度；
-  - 在 `< 1280px` 或 `ExecutionInspectorDrawer` 打开时，自动收敛为正文上方内联面板，绝不重叠遮挡主画布、绝不产生横向溢出；
-  - 在右侧检查栏 `InspectorTaskReportBody` 内提供紧凑可折叠批注入口，在总控对话气泡顶部为 `reportReviewConversion` 消息渲染来源报告回跳条。
+- **内联 Codex 引用式批注手势**：
+  1. 正文划词或点击六大区块「批注此段」后，直接在正文旁内联浮现 Codex 风格引用批注框（`ReportInlineAnnotationLayer`），展示引用原文并就地录入；
+  2. 保存后立即在正文呈现**引用态虚下划线**与**右侧边注序号图标（`1 / 2 / 3 / 4`）**，通过相对坐标 Overlay 层与归一化文本锚定算法实现，零 DOM 突变且绝不强制弹出侧栏；
+  3. 点击序号图标或正文虚下划线，可就地查看、编辑、解决、删除纯注释，或按需点击「去转任务 →」；
+  4. 左侧批注栏（`ReportAnnotationsPanel`）同时保留整篇级补充批注录入。
+- **左侧按需划出批注栏与无遮挡规范**：
+  - 仅在点击顶部「批注转任务」按钮或内联浮卡「去转任务」时，从任务报告/Wiki 左侧索引 `<aside>` 槽位平滑划出左侧批注栏（`data-placement="left"`；移动端 `< 1024px` 为左滑层并接入 `useBackOverlay`），彻底取消正文右侧额外弹出的批注窗口，也不挤占中间正文或全局右侧检查栏（`ExecutionInspectorDrawer`）空间；
+  - 左侧批注栏以「勾选待转条目（取消勾选即保留为纯注释）→ 总控拆单提交 → 派生工单回溯」为主序列，序号 `1/2/3/4` 与正文边注严格一致；
+  - 在右侧检查栏 `InspectorTaskReportBody` 内保留紧凑可折叠批注入口，在总控对话气泡顶部为 `reportReviewConversion` 消息渲染来源报告回跳条。

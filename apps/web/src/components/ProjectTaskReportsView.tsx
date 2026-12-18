@@ -13,7 +13,7 @@ import {
   type ExcludedKnowledgeCandidate,
   type KnowledgeExclusionReason,
   type ProjectTaskReportsResponse,
-  type ReportAnnotationAnchor,
+  type ReportAnnotation,
   type ReportAnnotationCountEntry,
   type ReportAnnotationTargetKind,
   type TaskReportDiffFileSummary,
@@ -25,10 +25,18 @@ import {
 } from "../lib/api";
 import {
   makeAnnotationCountKey,
-  useIsXlDesktop,
+  useIsLgDesktop,
 } from "../lib/report-annotations-ui";
+import {
+  findQuoteRangeInContainer,
+  findSectionElement,
+} from "../lib/report-annotation-dom";
+import { useTargetReportAnnotations } from "../lib/use-target-report-annotations";
 import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
-import { ReportAnnotationSelectionToolbar } from "./ReportAnnotationSelectionToolbar";
+import {
+  ReportInlineAnnotationLayer,
+  type PendingSectionAnnotationDraft,
+} from "./ReportInlineAnnotationLayer";
 import { reconcileReportChangedFiles } from "../lib/report-diff-utils";
 import { AudioMediaCard, VideoMediaCard } from "../lib/markdown-plugins";
 import { isImagePath, type MediaLightboxItem } from "../lib/media-viewer";
@@ -276,8 +284,18 @@ export function ProjectTaskReportsView({
   const [annotatingArtifactPath, setAnnotatingArtifactPath] = useState<
     string | null
   >(null);
-  const [pendingAnnotationAnchor, setPendingAnnotationAnchor] =
-    useState<ReportAnnotationAnchor | null>(null);
+  const [pendingSectionDraft, setPendingSectionDraft] =
+    useState<PendingSectionAnnotationDraft | null>(null);
+  const [hoveredAnnotationId, setHoveredAnnotationId] = useState<string | null>(
+    null,
+  );
+  const [flashedAnnotationId, setFlashedAnnotationId] = useState<string | null>(
+    null,
+  );
+  const [drawerFocusAnnotationId, setDrawerFocusAnnotationId] = useState<
+    string | null
+  >(null);
+  const sectionDraftNonceRef = useRef(0);
   const [annotationCountsMap, setAnnotationCountsMap] = useState<
     Record<string, ReportAnnotationCountEntry>
   >({});
@@ -287,6 +305,7 @@ export function ProjectTaskReportsView({
   const { scrollRef: listScrollRef } = useScrollFeather<HTMLDivElement>();
   const { scrollRef: mainScrollRef } = useScrollFeather<HTMLElement>();
   const mainContainerRef = useRef<HTMLElement | null>(null);
+  const articleRef = useRef<HTMLElement | null>(null);
   const attachMainRef = useCallback(
     (node: HTMLElement | null) => {
       mainContainerRef.current = node;
@@ -359,7 +378,8 @@ export function ProjectTaskReportsView({
       setEditing(false);
       setPreviewArtifactPath(null);
       setAnnotatingArtifactPath(null);
-      setPendingAnnotationAnchor(null);
+      setPendingSectionDraft(null);
+      setDrawerFocusAnnotationId(null);
       setAnnotationsOpen(false);
       setDiffManifest(null);
       setTarget(
@@ -661,7 +681,8 @@ export function ProjectTaskReportsView({
     setEditing(false);
     setPreviewArtifactPath(null);
     setAnnotatingArtifactPath(null);
-    setPendingAnnotationAnchor(null);
+    setPendingSectionDraft(null);
+    setDrawerFocusAnnotationId(null);
     if (typeof enterMobileSubPane === "function") {
       enterMobileSubPane("reports", taskId);
     } else {
@@ -674,7 +695,8 @@ export function ProjectTaskReportsView({
     setEditing(false);
     setPreviewArtifactPath(null);
     setAnnotatingArtifactPath(null);
-    setPendingAnnotationAnchor(null);
+    setPendingSectionDraft(null);
+    setDrawerFocusAnnotationId(null);
     setAnnotationsOpen(false);
     if (typeof enterMobileSubPane === "function") {
       enterMobileSubPane("reports", null);
@@ -688,7 +710,8 @@ export function ProjectTaskReportsView({
     setSelectedTaskReportId?.(null);
     setEditing(false);
     setAnnotatingArtifactPath(null);
-    setPendingAnnotationAnchor(null);
+    setPendingSectionDraft(null);
+    setDrawerFocusAnnotationId(null);
     if (typeof enterMobileSubPane === "function") {
       enterMobileSubPane("reports", undefined);
     } else {
@@ -783,56 +806,106 @@ export function ProjectTaskReportsView({
     activeLegacyArtifact,
   ]);
 
-  const activeTargetOpenAnnotationCount = activeAnnotationTarget
-    ? (annotationCountsMap[
+  const annotationsController = useTargetReportAnnotations({
+    projectId,
+    target: activeAnnotationTarget,
+    refreshTrigger: dispatchVersion,
+    onCountsChanged: () => void loadAnnotationCounts(),
+  });
+
+  const activeTargetCounts = activeAnnotationTarget
+    ? annotationCountsMap[
         makeAnnotationCountKey(
           activeAnnotationTarget.targetKind,
           activeAnnotationTarget.targetKey,
         )
-      ]?.openCount ?? 0)
-    : 0;
+      ]
+    : undefined;
+  const activeTargetOpenAnnotationCount =
+    annotationsController.annotations.length > 0
+      ? annotationsController.annotations.filter((a) => a.status === "open")
+          .length
+      : (activeTargetCounts?.openCount ?? 0);
+  const activeTargetTotalAnnotationCount =
+    annotationsController.annotations.length > 0
+      ? annotationsController.annotations.length
+      : (activeTargetCounts?.totalCount ?? 0);
 
-  const isXlDesktop = useIsXlDesktop();
-  const showSidebarAnnotations =
-    annotationsOpen &&
-    Boolean(activeAnnotationTarget) &&
-    !executionDrawerOpen &&
-    isXlDesktop;
-  const showInlineAnnotations =
-    annotationsOpen &&
-    Boolean(activeAnnotationTarget) &&
-    (Boolean(executionDrawerOpen) || !isXlDesktop);
+  const toggleButtonLabel =
+    activeTargetOpenAnnotationCount > 0
+      ? `批注转任务 (${activeTargetOpenAnnotationCount})`
+      : activeTargetTotalAnnotationCount > 0
+        ? `批注 (${activeTargetTotalAnnotationCount})`
+        : "批注转任务";
+
+  const isLgDesktop = useIsLgDesktop();
+  const showLeftAnnotationsDrawer =
+    annotationsOpen && Boolean(activeAnnotationTarget);
+
+  useBackOverlay(
+    showLeftAnnotationsDrawer && !isLgDesktop,
+    () => {
+      setAnnotationsOpen(false);
+      setDrawerFocusAnnotationId(null);
+    },
+    "report-annotations",
+  );
 
   const handleOpenSectionAnnotation = (
     sectionKey: string,
     sectionLabel: string,
   ) => {
     setAnnotatingArtifactPath(null);
-    setPendingAnnotationAnchor({ sectionKey, sectionLabel });
+    sectionDraftNonceRef.current += 1;
+    setPendingSectionDraft({
+      sectionKey,
+      sectionLabel,
+      nonce: sectionDraftNonceRef.current,
+    });
+  };
+
+  const handleRequestConvertInDrawer = (annotationId: string) => {
+    setDrawerFocusAnnotationId(annotationId);
     setAnnotationsOpen(true);
   };
 
-  const handleAnnotateSelection = (anchor: ReportAnnotationAnchor) => {
-    setPendingAnnotationAnchor(anchor);
-    setAnnotationsOpen(true);
-  };
+  const handleLocateAnnotation = (ann: ReportAnnotation) => {
+    const container = articleRef.current ?? mainContainerRef.current;
+    if (!container) return;
 
-  const handleLocateAnnotationAnchor = (anchor: ReportAnnotationAnchor) => {
-    const container = mainContainerRef.current;
-    if (!container || !anchor.sectionKey) return;
-    const escaped = anchor.sectionKey.replace(/["\\]/g, "\\$&");
-    const el = container.querySelector(
-      `[data-annotation-section-key="${escaped}"]`,
-    ) as HTMLElement | null;
-    if (el) {
-      el.scrollIntoView?.({ behavior: "smooth", block: "center" });
-      setFlashedSectionKey(anchor.sectionKey);
-      setTimeout(() => {
-        setFlashedSectionKey((cur) =>
-          cur === anchor.sectionKey ? null : cur,
-        );
-      }, 1600);
+    let scrolled = false;
+    if (ann.anchor.quoteText) {
+      const range = findQuoteRangeInContainer(container, ann.anchor);
+      if (range) {
+        const anchorEl =
+          range.startContainer.nodeType === Node.ELEMENT_NODE
+            ? (range.startContainer as HTMLElement)
+            : range.startContainer.parentElement;
+        if (anchorEl) {
+          anchorEl.scrollIntoView?.({ behavior: "smooth", block: "center" });
+          scrolled = true;
+        }
+      }
     }
+    if (!scrolled && ann.anchor.sectionKey) {
+      const secEl = findSectionElement(container, ann.anchor.sectionKey);
+      if (secEl) {
+        secEl.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      }
+    }
+
+    setFlashedAnnotationId(ann.id);
+    if (ann.anchor.sectionKey) {
+      setFlashedSectionKey(ann.anchor.sectionKey);
+    }
+    setTimeout(() => {
+      setFlashedAnnotationId((cur) => (cur === ann.id ? null : cur));
+      if (ann.anchor.sectionKey) {
+        setFlashedSectionKey((cur) =>
+          cur === ann.anchor.sectionKey ? null : cur,
+        );
+      }
+    }, 1600);
   };
 
   const summary = data?.summary;
@@ -844,13 +917,9 @@ export function ProjectTaskReportsView({
       className="gs-split-view gs-split-pane flex flex-1 min-h-0 flex-col lg:flex-row w-full overflow-hidden bg-[var(--gs-bg)]"
     >
       <div className="gs-split-layout gs-split-pane flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row w-full overflow-hidden">
-      {/* 左侧任务报告索引与筛选栏 */}
+      {/* 左侧任务报告索引与筛选栏（需要转任务时从此处平滑划出批注栏） */}
       <aside
-        className={`gs-wiki-sidebar gs-split-aside-wide w-full ${
-          showSidebarAnnotations
-            ? "lg:w-[300px] xl:w-[268px]"
-            : "lg:w-[328px] xl:w-[352px]"
-        } min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r ${
+        className={`gs-wiki-sidebar gs-split-aside-wide relative w-full lg:w-[328px] xl:w-[352px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r ${
           mobilePane === "reader" ? "hidden lg:flex" : "flex flex-1 lg:flex-none"
         }`}
       >
@@ -1210,6 +1279,45 @@ export function ProjectTaskReportsView({
             </section>
           )}
         </div>
+
+        {showLeftAnnotationsDrawer && isLgDesktop && activeAnnotationTarget && (
+          <div
+            data-testid="task-report-annotations-sidebar"
+            data-placement="left"
+            className="gs-left-annotations-drawer absolute inset-0 z-20 flex flex-col min-h-0 bg-[var(--gs-sidebar)]"
+          >
+            <ReportAnnotationsPanel
+              projectId={projectId}
+              targetKind={activeAnnotationTarget.targetKind}
+              targetKey={activeAnnotationTarget.targetKey}
+              targetTitle={activeAnnotationTarget.targetTitle}
+              sourceTaskId={activeAnnotationTarget.sourceTaskId}
+              placement="left"
+              controller={annotationsController}
+              hoveredAnnotationId={hoveredAnnotationId}
+              onHoverAnnotation={setHoveredAnnotationId}
+              focusAnnotationId={drawerFocusAnnotationId}
+              onLocateAnnotation={handleLocateAnnotation}
+              onOpenCoordinatorChat={() =>
+                openProjectView?.(projectId, "chat", {
+                  navigationMode: "drill",
+                })
+              }
+              onOpenTaskReport={(tid) => handleSelectTask(tid)}
+              onOpenWorkerSession={(tid) =>
+                openWorkerLiveSession?.(tid, {
+                  projectId,
+                  returnView: "reports",
+                })
+              }
+              onAnnotationsChanged={() => void loadAnnotationCounts()}
+              onClose={() => {
+                setAnnotationsOpen(false);
+                setDrawerFocusAnnotationId(null);
+              }}
+            />
+          </div>
+        )}
       </aside>
 
       {/* 右侧主画布：项目汇总 / 单任务结构化报告 / 历史过程产物 */}
@@ -1654,8 +1762,9 @@ export function ProjectTaskReportsView({
           const activeTypeIcon = getReportTypeIcon(activeReportType);
           return (
             <article
+              ref={articleRef}
               data-testid="task-report-detail-view"
-              className="mx-auto w-full max-w-[880px] min-w-0 flex flex-col gap-6 pb-10 gs-view-enter"
+              className="relative mx-auto w-full max-w-[880px] min-w-0 flex flex-col gap-6 pb-10 pr-9 sm:pr-10 gs-view-enter"
             >
               {/* 头部信息与操作 */}
               <header className="flex flex-col gap-3 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-5">
@@ -1704,6 +1813,7 @@ export function ProjectTaskReportsView({
                       data-testid="task-report-annotations-toggle"
                       onClick={() => {
                         setAnnotatingArtifactPath(null);
+                        setDrawerFocusAnnotationId(null);
                         setAnnotationsOpen((v) => !v);
                       }}
                       className={`${
@@ -1713,21 +1823,7 @@ export function ProjectTaskReportsView({
                       } inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium`}
                     >
                       <StudioIcon name="edit" size="xs" />
-                      <span>
-                        批注
-                        {(annotationCountsMap[
-                          makeAnnotationCountKey("task_report", activeReport.taskId)
-                        ]?.openCount ?? 0) > 0
-                          ? ` (${
-                              annotationCountsMap[
-                                makeAnnotationCountKey(
-                                  "task_report",
-                                  activeReport.taskId,
-                                )
-                              ]!.openCount
-                            })`
-                          : ""}
-                      </span>
+                      <span>{toggleButtonLabel}</span>
                     </button>
                     <button
                       type="button"
@@ -1831,36 +1927,6 @@ export function ProjectTaskReportsView({
                 )}
               </header>
 
-              {showInlineAnnotations && activeAnnotationTarget && (
-                <div>
-                  <ReportAnnotationsPanel
-                    projectId={projectId}
-                    targetKind={activeAnnotationTarget.targetKind}
-                    targetKey={activeAnnotationTarget.targetKey}
-                    targetTitle={activeAnnotationTarget.targetTitle}
-                    sourceTaskId={activeAnnotationTarget.sourceTaskId}
-                    layout="inline"
-                    pendingAnchor={pendingAnnotationAnchor}
-                    onClearPendingAnchor={() => setPendingAnnotationAnchor(null)}
-                    onLocateAnchor={handleLocateAnnotationAnchor}
-                    onOpenCoordinatorChat={() =>
-                      openProjectView?.(projectId, "chat", {
-                        navigationMode: "drill",
-                      })
-                    }
-                    onOpenTaskReport={(tid) => handleSelectTask(tid)}
-                    onOpenWorkerSession={(tid) =>
-                      openWorkerLiveSession?.(tid, {
-                        projectId,
-                        returnView: "reports",
-                      })
-                    }
-                    onAnnotationsChanged={() => void loadAnnotationCounts()}
-                    onClose={() => setAnnotationsOpen(false)}
-                  />
-                </div>
-              )}
-
               {/* 编辑模式表单 vs 类型化只读版式 */}
               {editing ? (
                 <TaskReportTypedEditor
@@ -1872,50 +1938,68 @@ export function ProjectTaskReportsView({
                   onSave={handleSaveTypedReport}
                 />
               ) : (
-                <TaskReportTypedBody
-                  projectId={projectId}
-                  report={activeReport}
-                  reconciledChangedFiles={reconciledChangedFiles}
-                  diffManifest={diffManifest}
-                  loadingDiffManifest={loadingDiffManifest}
-                  activeDiffFilePath={activeDiffFilePath}
-                  onSelectChangedFile={handleOpenChangedFileDiff}
-                  imageLightboxItems={reportImageLightboxItems}
-                  avArtifacts={reportArtifactPartitions.av}
-                  docArtifacts={reportArtifactPartitions.docs}
-                  previewArtifactPath={previewArtifactPath}
-                  previewArtifactKind={previewArtifactKind}
-                  previewArtifactContent={previewArtifactContent}
-                  loadingArtifact={loadingArtifact}
-                  artifactError={artifactError}
-                  resolveArtifactMediaUrl={resolveArtifactMediaUrl}
-                  onTogglePreviewArtifact={(p) =>
-                    setPreviewArtifactPath(previewArtifactPath === p ? null : p)
-                  }
-                  onOpenImageLightbox={(idx) =>
-                    setLightboxState({
-                      items: reportImageLightboxItems,
-                      index: idx,
-                    })
-                  }
-                  onOpenKnowledgeDoc={(docPath) =>
-                    openKnowledgeDoc(docPath, projectId)
-                  }
-                  onStartEdit={handleStartEdit}
-                  flashedSectionKey={flashedSectionKey}
-                  onAnnotateSection={handleOpenSectionAnnotation}
-                  annotatingArtifactPath={annotatingArtifactPath}
-                  annotationsOpen={annotationsOpen}
-                  onToggleAnnotateArtifact={(artPath) => {
-                    if (annotatingArtifactPath === artPath && annotationsOpen) {
-                      setAnnotatingArtifactPath(null);
-                    } else {
-                      setAnnotatingArtifactPath(artPath);
-                      setPendingAnnotationAnchor(null);
-                      setAnnotationsOpen(true);
+                <>
+                  <TaskReportTypedBody
+                    projectId={projectId}
+                    report={activeReport}
+                    reconciledChangedFiles={reconciledChangedFiles}
+                    diffManifest={diffManifest}
+                    loadingDiffManifest={loadingDiffManifest}
+                    activeDiffFilePath={activeDiffFilePath}
+                    onSelectChangedFile={handleOpenChangedFileDiff}
+                    imageLightboxItems={reportImageLightboxItems}
+                    avArtifacts={reportArtifactPartitions.av}
+                    docArtifacts={reportArtifactPartitions.docs}
+                    previewArtifactPath={previewArtifactPath}
+                    previewArtifactKind={previewArtifactKind}
+                    previewArtifactContent={previewArtifactContent}
+                    loadingArtifact={loadingArtifact}
+                    artifactError={artifactError}
+                    resolveArtifactMediaUrl={resolveArtifactMediaUrl}
+                    onTogglePreviewArtifact={(p) =>
+                      setPreviewArtifactPath(previewArtifactPath === p ? null : p)
                     }
-                  }}
-                />
+                    onOpenImageLightbox={(idx) =>
+                      setLightboxState({
+                        items: reportImageLightboxItems,
+                        index: idx,
+                      })
+                    }
+                    onOpenKnowledgeDoc={(docPath) =>
+                      openKnowledgeDoc(docPath, projectId)
+                    }
+                    onStartEdit={handleStartEdit}
+                    flashedSectionKey={flashedSectionKey}
+                    onAnnotateSection={handleOpenSectionAnnotation}
+                    annotatingArtifactPath={annotatingArtifactPath}
+                    annotationsOpen={annotationsOpen}
+                    onToggleAnnotateArtifact={(artPath) => {
+                      if (annotatingArtifactPath === artPath && annotationsOpen) {
+                        setAnnotatingArtifactPath(null);
+                      } else {
+                        setAnnotatingArtifactPath(artPath);
+                        setPendingSectionDraft(null);
+                        setAnnotationsOpen(true);
+                      }
+                    }}
+                  />
+                  <ReportInlineAnnotationLayer
+                    key={
+                      activeAnnotationTarget
+                        ? `${activeAnnotationTarget.targetKind}:${activeAnnotationTarget.targetKey}`
+                        : "task-report-none"
+                    }
+                    containerRef={articleRef}
+                    active={!editing && !annotatingArtifactPath}
+                    controller={annotationsController}
+                    hoveredAnnotationId={hoveredAnnotationId}
+                    flashedAnnotationId={flashedAnnotationId}
+                    onHoverAnnotation={setHoveredAnnotationId}
+                    pendingSectionDraft={pendingSectionDraft}
+                    onClearPendingSectionDraft={() => setPendingSectionDraft(null)}
+                    onRequestConvertInDrawer={handleRequestConvertInDrawer}
+                  />
+                </>
               )}
             </article>
           );
@@ -1924,8 +2008,9 @@ export function ProjectTaskReportsView({
         {/* ============ 视图 C：历史/未关联过程产物查看 ============ */}
         {target.kind === "legacy_artifact" && activeLegacyArtifact && (
           <article
+            ref={articleRef}
             data-testid="legacy-process-artifact-view"
-            className="mx-auto w-full max-w-[840px] min-w-0 flex flex-col gap-5 pb-10 gs-view-enter"
+            className="relative mx-auto w-full max-w-[840px] min-w-0 flex flex-col gap-5 pb-10 pr-9 sm:pr-10 gs-view-enter"
           >
             <header className="flex flex-col gap-3 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-4">
               <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
@@ -1936,18 +2021,16 @@ export function ProjectTaskReportsView({
                   <button
                     type="button"
                     data-testid="legacy-artifact-annotations-toggle"
-                    onClick={() => setAnnotationsOpen((v) => !v)}
+                    onClick={() => {
+                      setDrawerFocusAnnotationId(null);
+                      setAnnotationsOpen((v) => !v);
+                    }}
                     className={`${
                       annotationsOpen ? "gs-btn-primary" : "gs-btn-ghost border"
                     } inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium`}
                   >
                     <StudioIcon name="edit" size="xs" />
-                    <span>
-                      批注
-                      {activeTargetOpenAnnotationCount > 0
-                        ? ` (${activeTargetOpenAnnotationCount})`
-                        : ""}
-                    </span>
+                    <span>{toggleButtonLabel}</span>
                   </button>
                   {activeLegacyArtifact.kind === "markdown" && (
                     <button
@@ -1976,35 +2059,6 @@ export function ProjectTaskReportsView({
                 {activeLegacyArtifact.exclusionDetail}
               </div>
             </header>
-
-            {showInlineAnnotations && activeAnnotationTarget && (
-              <div>
-                <ReportAnnotationsPanel
-                  projectId={projectId}
-                  targetKind={activeAnnotationTarget.targetKind}
-                  targetKey={activeAnnotationTarget.targetKey}
-                  targetTitle={activeAnnotationTarget.targetTitle}
-                  sourceTaskId={activeAnnotationTarget.sourceTaskId}
-                  layout="inline"
-                  pendingAnchor={pendingAnnotationAnchor}
-                  onClearPendingAnchor={() => setPendingAnnotationAnchor(null)}
-                  onOpenCoordinatorChat={() =>
-                    openProjectView?.(projectId, "chat", {
-                      navigationMode: "drill",
-                    })
-                  }
-                  onOpenTaskReport={(tid) => handleSelectTask(tid)}
-                  onOpenWorkerSession={(tid) =>
-                    openWorkerLiveSession?.(tid, {
-                      projectId,
-                      returnView: "reports",
-                    })
-                  }
-                  onAnnotationsChanged={() => void loadAnnotationCounts()}
-                  onClose={() => setAnnotationsOpen(false)}
-                />
-              </div>
-            )}
 
             {activeLegacyArtifact.kind === "image" ||
             isImagePath(activeLegacyArtifact.path) ? (
@@ -2094,49 +2148,76 @@ export function ProjectTaskReportsView({
                 {previewArtifactContent ?? ""}
               </pre>
             )}
+            <ReportInlineAnnotationLayer
+              key={
+                activeAnnotationTarget
+                  ? `${activeAnnotationTarget.targetKind}:${activeAnnotationTarget.targetKey}`
+                  : "legacy-none"
+              }
+              containerRef={articleRef}
+              active={
+                activeLegacyArtifact.kind === "markdown" &&
+                !loadingArtifact &&
+                !artifactError
+              }
+              controller={annotationsController}
+              hoveredAnnotationId={hoveredAnnotationId}
+              flashedAnnotationId={flashedAnnotationId}
+              onHoverAnnotation={setHoveredAnnotationId}
+              onRequestConvertInDrawer={handleRequestConvertInDrawer}
+            />
           </article>
         )}
       </main>
-
-      {showSidebarAnnotations && activeAnnotationTarget && (
-        <aside
-          data-testid="task-report-annotations-sidebar"
-          className="hidden xl:flex w-[316px] shrink-0 min-h-0 flex-col border-l border-[var(--gs-wiki-hairline)] overflow-hidden"
-        >
-          <ReportAnnotationsPanel
-            projectId={projectId}
-            targetKind={activeAnnotationTarget.targetKind}
-            targetKey={activeAnnotationTarget.targetKey}
-            targetTitle={activeAnnotationTarget.targetTitle}
-            sourceTaskId={activeAnnotationTarget.sourceTaskId}
-            layout="sidebar"
-            pendingAnchor={pendingAnnotationAnchor}
-            onClearPendingAnchor={() => setPendingAnnotationAnchor(null)}
-            onLocateAnchor={handleLocateAnnotationAnchor}
-            onOpenCoordinatorChat={() =>
-              openProjectView?.(projectId, "chat", {
-                navigationMode: "drill",
-              })
-            }
-            onOpenTaskReport={(tid) => handleSelectTask(tid)}
-            onOpenWorkerSession={(tid) =>
-              openWorkerLiveSession?.(tid, {
-                projectId,
-                returnView: "reports",
-              })
-            }
-            onAnnotationsChanged={() => void loadAnnotationCounts()}
-            onClose={() => setAnnotationsOpen(false)}
-          />
-        </aside>
-      )}
       </div>
 
-      <ReportAnnotationSelectionToolbar
-        containerRef={mainContainerRef}
-        active={target.kind === "task" || target.kind === "legacy_artifact"}
-        onAnnotateSelection={handleAnnotateSelection}
-      />
+      {showLeftAnnotationsDrawer && !isLgDesktop && activeAnnotationTarget && (
+        <div
+          className="gs-modal-scrim fixed inset-0 z-40 flex lg:hidden"
+          onClick={() => {
+            setAnnotationsOpen(false);
+            setDrawerFocusAnnotationId(null);
+          }}
+        >
+          <div
+            data-testid="task-report-annotations-sidebar"
+            data-placement="left"
+            onClick={(e) => e.stopPropagation()}
+            className="gs-left-annotations-drawer h-full w-[min(92vw,360px)] border-r border-[var(--gs-border)] flex flex-col min-h-0 bg-[var(--gs-sidebar)]"
+          >
+            <ReportAnnotationsPanel
+              projectId={projectId}
+              targetKind={activeAnnotationTarget.targetKind}
+              targetKey={activeAnnotationTarget.targetKey}
+              targetTitle={activeAnnotationTarget.targetTitle}
+              sourceTaskId={activeAnnotationTarget.sourceTaskId}
+              placement="left"
+              controller={annotationsController}
+              hoveredAnnotationId={hoveredAnnotationId}
+              onHoverAnnotation={setHoveredAnnotationId}
+              focusAnnotationId={drawerFocusAnnotationId}
+              onLocateAnnotation={handleLocateAnnotation}
+              onOpenCoordinatorChat={() =>
+                openProjectView?.(projectId, "chat", {
+                  navigationMode: "drill",
+                })
+              }
+              onOpenTaskReport={(tid) => handleSelectTask(tid)}
+              onOpenWorkerSession={(tid) =>
+                openWorkerLiveSession?.(tid, {
+                  projectId,
+                  returnView: "reports",
+                })
+              }
+              onAnnotationsChanged={() => void loadAnnotationCounts()}
+              onClose={() => {
+                setAnnotationsOpen(false);
+                setDrawerFocusAnnotationId(null);
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <MediaLightbox
         open={Boolean(lightboxState)}

@@ -1,82 +1,137 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ChatInteractionMode } from "../../lib/api";
+import { triggerHapticFeedback } from "../../lib/runtime";
+import { StudioIcon } from "../icons";
+
+export const COMPOSER_MODE_HINT_DURATION_MS = 1400;
 
 export interface ComposerModeSwitchProps {
   mode: ChatInteractionMode;
   onChange: (next: ChatInteractionMode) => void;
   disabled?: boolean;
+  hintDurationMs?: number;
 }
 
 /**
- * 紧凑型「自动 / 探索」交互模式 Switch 开关，置于发送按钮左侧紧邻位置。
+ * 极简纯符号交互模式开关（单颗圆形图标钮：闪电=自动，灯泡=探索），
+ * 按钮自身不渲染任何常驻文字，仅在切换瞬间于上方轻巧提示目标模式。
  */
 export function ComposerModeSwitch({
   mode,
   onChange,
   disabled = false,
+  hintDurationMs = COMPOSER_MODE_HINT_DURATION_MS,
 }: ComposerModeSwitchProps) {
   const isExplore = mode === "explore";
+  const prevModeRef = useRef<ChatInteractionMode>(mode);
+  const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [transientHintMode, setTransientHintMode] =
+    useState<ChatInteractionMode | null>(null);
+  const [hintSeq, setHintSeq] = useState(0);
+
+  useEffect(() => {
+    if (prevModeRef.current === mode) return;
+    prevModeRef.current = mode;
+
+    if (hintTimerRef.current) {
+      clearTimeout(hintTimerRef.current);
+      hintTimerRef.current = null;
+    }
+
+    setTransientHintMode(mode);
+    setHintSeq((seq) => seq + 1);
+
+    hintTimerRef.current = setTimeout(() => {
+      setTransientHintMode(null);
+      hintTimerRef.current = null;
+    }, hintDurationMs);
+  }, [mode, hintDurationMs]);
+
+  useEffect(() => {
+    return () => {
+      if (hintTimerRef.current) {
+        clearTimeout(hintTimerRef.current);
+      }
+    };
+  }, []);
+
+  const selectMode = (next: ChatInteractionMode) => {
+    if (disabled || mode === next) return;
+    void triggerHapticFeedback("selection");
+    onChange(next);
+  };
+
+  const toggleMode = () => {
+    selectMode(isExplore ? "auto" : "explore");
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (disabled) return;
+    if (event.key === "ArrowLeft" || event.key === "Home") {
+      event.preventDefault();
+      selectMode("auto");
+    } else if (event.key === "ArrowRight" || event.key === "End") {
+      event.preventDefault();
+      selectMode("explore");
+    }
+  };
+
+  const accessibleLabel = isExplore
+    ? "当前探索模式，点击切回自动模式 (Shift+Tab)"
+    : "当前自动模式，点击切换探索模式 (Shift+Tab)";
+
+  const titleText = isExplore
+    ? "探索模式（只读梳理方案，不改代码）· 点击切回自动 (Shift+Tab)"
+    : "自动模式（直接拆单执行）· 点击切换探索 (Shift+Tab)";
 
   return (
     <div
-      role="group"
-      aria-label="交互模式切换"
-      data-testid="dispatch-chat-mode-toggle"
-      className="gs-composer-mode-switch inline-flex items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[11.5px] select-none"
+      data-testid="dispatch-chat-mode-control"
+      className="relative inline-flex shrink-0 items-center"
     >
-      <button
-        type="button"
-        data-testid="dispatch-chat-mode-auto"
-        aria-pressed={!isExplore}
-        disabled={disabled}
-        title="自动调度模式：可直接拆单并推进开发 (Shift+Tab)"
-        onClick={() => onChange("auto")}
-        className={`rounded-md px-1 py-0.5 leading-none transition disabled:opacity-50 ${
-          !isExplore
-            ? "font-medium text-[var(--gs-text-strong)]"
-            : "font-normal text-[var(--gs-text-muted)] hover:text-[var(--gs-text-secondary)]"
-        }`}
-      >
-        自动
-      </button>
+      {transientHintMode !== null && (
+        <span
+          key={`${transientHintMode}-${hintSeq}`}
+          role="status"
+          aria-live="polite"
+          data-testid="dispatch-chat-mode-hint"
+          data-mode={transientHintMode}
+          className="gs-composer-mode-hint pointer-events-none absolute bottom-[calc(100%+8px)] right-0 z-30 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap select-none"
+        >
+          <StudioIcon
+            name={transientHintMode === "explore" ? "lightbulb" : "zap"}
+            size="xs"
+            weight={transientHintMode === "explore" ? "duotone" : "regular"}
+            className="shrink-0"
+          />
+          <span>{transientHintMode === "explore" ? "探索" : "自动"}</span>
+        </span>
+      )}
 
       <button
         type="button"
         role="switch"
-        data-testid="dispatch-chat-mode-switch"
-        aria-label="切换自动或探索模式"
         aria-checked={isExplore}
+        aria-label={accessibleLabel}
+        title={titleText}
+        data-testid="dispatch-chat-mode-toggle"
+        data-mode={mode}
+        data-disabled={disabled ? "true" : "false"}
         disabled={disabled}
-        title={
-          isExplore
-            ? "当前为只读探索模式，点击切回自动调度 (Shift+Tab)"
-            : "当前为自动调度模式，点击切换只读探索模式 (Shift+Tab)"
-        }
-        onClick={() => onChange(isExplore ? "auto" : "explore")}
-        className="gs-composer-switch-btn inline-flex items-center justify-center rounded-full p-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
+        onClick={toggleMode}
+        onKeyDown={handleKeyDown}
+        className="gs-composer-mode-btn inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
       >
         <span
-          className="gs-composer-switch-track"
-          data-checked={isExplore ? "true" : "false"}
-          aria-hidden="true"
+          key={mode}
+          className="gs-composer-mode-glyph inline-flex items-center justify-center"
         >
-          <span className="gs-composer-switch-thumb" />
+          <StudioIcon
+            name={isExplore ? "lightbulb" : "zap"}
+            size="md"
+            weight={isExplore ? "duotone" : "regular"}
+          />
         </span>
-      </button>
-
-      <button
-        type="button"
-        data-testid="dispatch-chat-mode-explore"
-        aria-pressed={isExplore}
-        disabled={disabled}
-        title="切换为只读方案探索模式 (Shift+Tab)"
-        onClick={() => onChange("explore")}
-        className={`rounded-md px-1 py-0.5 leading-none transition disabled:opacity-50 ${
-          isExplore
-            ? "font-medium text-[var(--gs-text-strong)]"
-            : "font-normal text-[var(--gs-text-muted)] hover:text-[var(--gs-text-secondary)]"
-        }`}
-      >
-        探索
       </button>
     </div>
   );

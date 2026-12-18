@@ -10,6 +10,7 @@ import { StudioIcon } from "./icons";
 import { StudioSelect } from "./ui/StudioSelect";
 import {
   api,
+  type ChatQuote,
   type DiscoveredProviderInfo,
   type ExplorePlan,
   type MergeQueueItem,
@@ -253,6 +254,7 @@ export function ExecutionInspectorDrawer() {
     useState<WorkerLiveActivity | null>(null);
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [steerText, setSteerText] = useState("");
+  const [steerQuotes, setSteerQuotes] = useState<ChatQuote[]>([]);
   const [busyAction, setBusyAction] = useState(false);
   const [compactingHistory, setCompactingHistory] = useState(false);
   const [reflectingEvolution, setReflectingEvolution] = useState(false);
@@ -988,9 +990,17 @@ export function ExecutionInspectorDrawer() {
     setExpandedWorkerJobId((prev) => (prev === job.id ? null : job.id));
   };
 
-  const handleSteer = async (targetJob?: WorkerJob | null) => {
+  const handleSteer = async (
+    targetJob?: WorkerJob | null,
+    override?: {
+      text: string;
+      quotes: ChatQuote[];
+      preserveComposerDraft?: boolean;
+    },
+  ) => {
     const target = targetJob ?? activeJob;
-    const clean = steerText.trim();
+    const clean = (override?.text ?? steerText).trim();
+    const quotesToSend = override?.quotes ?? steerQuotes;
     const targetTicket = target ? ticketById.get(target.id) : undefined;
     const targetCanSend =
       target && target.id === activeJob?.id
@@ -1008,19 +1018,37 @@ export function ExecutionInspectorDrawer() {
                 "merge_blocked",
               ].includes(target.status ?? targetTicket?.status ?? ""),
           );
-    if (!projectId || !target || !clean || busyAction || !targetCanSend) {
+    if (
+      !projectId ||
+      !target ||
+      (!clean && !quotesToSend.some((q) => Boolean(q.note?.trim()))) ||
+      busyAction ||
+      !targetCanSend
+    ) {
       return;
     }
     setBusyAction(true);
     setActionError(null);
     try {
-      const res = await api.sendDispatchWorkerMessage(
-        projectId,
-        target.id,
-        clean,
-        true,
-      );
-      setSteerText("");
+      const res =
+        quotesToSend.length > 0
+          ? await api.sendDispatchWorkerMessage(
+              projectId,
+              target.id,
+              clean,
+              true,
+              quotesToSend,
+            )
+          : await api.sendDispatchWorkerMessage(
+              projectId,
+              target.id,
+              clean,
+              true,
+            );
+      if (!override?.preserveComposerDraft) {
+        setSteerText("");
+        setSteerQuotes([]);
+      }
       if (res.entry) {
         const sentEntry = res.entry;
         setStreamEntries((prev) => upsertWorkerStreamEntry(prev, sentEntry));
@@ -2737,8 +2765,11 @@ export function ExecutionInspectorDrawer() {
                                   }
                                   draftText={steerText}
                                   onDraftChange={setSteerText}
+                                  pendingQuotes={steerQuotes}
+                                  onPendingQuotesChange={setSteerQuotes}
                                   sending={busyAction}
                                   onSend={() => void handleSteer()}
+                                  onSendWithQuotes={(p) => handleSteer(undefined, p)}
                                   sendShortcut={sendShortcut}
                                   onOpenInCanvas={() =>
                                     openWorkerLiveSession(activeTaskId, {
@@ -2775,8 +2806,11 @@ export function ExecutionInspectorDrawer() {
                         showComposer={showWorkerComposer}
                         draftText={steerText}
                         onDraftChange={setSteerText}
+                        pendingQuotes={steerQuotes}
+                        onPendingQuotesChange={setSteerQuotes}
                         sending={busyAction}
                         onSend={() => void handleSteer()}
+                        onSendWithQuotes={(p) => handleSteer(undefined, p)}
                         sendShortcut={sendShortcut}
                         onOpenInCanvas={() =>
                           openWorkerLiveSession(activeTaskId, {
@@ -3376,8 +3410,11 @@ export function ExecutionInspectorDrawer() {
                                         showComposer={cardShowComposer}
                                         draftText={steerText}
                                         onDraftChange={setSteerText}
+                                        pendingQuotes={steerQuotes}
+                                        onPendingQuotesChange={setSteerQuotes}
                                         sending={busyAction}
                                         onSend={() => void handleSteer(job)}
+                                        onSendWithQuotes={(p) => handleSteer(job, p)}
                                         sendShortcut={sendShortcut}
                                         fallbackEmptySummary={
                                           job.resultSummary ?? null

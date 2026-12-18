@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +23,86 @@ export {
 
 async function startMain(): Promise<void> {
   const config = loadServerConfig();
-  const server = await buildServer(config);
+  let restartRequested = false;
+  let triggerGracefulShutdown: ((signal: string) => Promise<void>) | null = null;
+
+  const scheduleSelfRestart = (reason?: string) => {
+    if (restartRequested) {
+      return {
+        mode: "self_respawn" as const,
+        message: "服务端重启已在执行中，请稍候自动重连",
+      };
+    }
+    restartRequested = true;
+    const isSupervisedByLaunchdOrDocker = Boolean(
+      process.env.LAUNCHED_BY_LAUNCHD ||
+        process.env.STUDIO_SUPERVISED === "1" ||
+        process.env.XPC_SERVICE_NAME?.includes("com.gamestudio.server"),
+    );
+
+    const entryPath = fileURLToPath(import.meta.url);
+    const delayMs = 250;
+    const timer = setTimeout(() => {
+      console.log(
+        `[gamestudio-server] 收到在线更新重启请求 (reason=${reason ?? "update"})，准备优雅重启...`,
+      );
+      if (!isSupervisedByLaunchdOrDocker) {
+        // Spawn a detached silent helper that waits for this PID to exit, then launches the updated entrypoint
+        const helperCode = `
+          const { spawn } = require("node:child_process");
+          const oldPid = Number(process.argv[1]);
+          const nodeBin = process.argv[2];
+          const entry = process.argv[3];
+          const deadline = Date.now() + 10000;
+          const waitAndStart = () => {
+            let alive = false;
+            try { process.kill(oldPid, 0); alive = true; } catch { alive = false; }
+            if (alive && Date.now() < deadline) {
+              setTimeout(waitAndStart, 120);
+              return;
+            }
+            const child = spawn(nodeBin, [entry], {
+              detached: true,
+              stdio: "ignore",
+              windowsHide: true,
+              env: process.env,
+            });
+            child.unref();
+            process.exit(0);
+          };
+          setTimeout(waitAndStart, 180);
+        `;
+        try {
+          const helper = spawn(
+            process.execPath,
+            ["-e", helperCode, String(process.pid), process.execPath, entryPath],
+            {
+              detached: true,
+              stdio: "ignore",
+              windowsHide: true,
+              env: process.env,
+            },
+          );
+          helper.unref();
+        } catch (err) {
+          console.error("[gamestudio-server] 拉起自重启助手失败:", err);
+        }
+      }
+      void triggerGracefulShutdown?.("UPDATE_RESTART");
+    }, delayMs);
+    timer.unref?.();
+
+    return {
+      mode: isSupervisedByLaunchdOrDocker
+        ? ("daemon_restart" as const)
+        : ("self_respawn" as const),
+      message: "服务端正在平滑重启以加载最新版本，请稍候数秒自动重连",
+    };
+  };
+
+  const server = await buildServer(config, {
+    onRequestServerRestart: ({ reason }) => scheduleSelfRestart(reason),
+  });
   const pidFilePath = path.join(config.dataDir, "gamestudio-server.pid");
 
   const removePidFile = () => {
@@ -63,6 +143,7 @@ async function startMain(): Promise<void> {
     }
   };
 
+  triggerGracefulShutdown = shutdown;
   process.once("SIGINT", () => void shutdown("SIGINT"));
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
   process.once("exit", removePidFile);

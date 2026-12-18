@@ -159,6 +159,7 @@ function runGitReadOnly(cwd: string, args: string[]): string | null {
       encoding: "utf8",
       timeout: 3_000,
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     }).trim();
   } catch {
     return null;

@@ -5,12 +5,14 @@ import {
   STUDIO_GLOBAL_SCOPE_ID,
   SchedulingTaskTypeSchema,
   compileReportAnnotationsForCoordinator,
+  hasSendableChatQuoteContent,
   isMergeConflictBrief,
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
   type ApplyProjectStandardizationBody,
   type ChatInteractionMode,
+  type ChatQuote,
   type ConvertReportAnnotationsInput,
   type ConvertReportAnnotationsResponse,
   type CreateReportAnnotationInput,
@@ -1946,6 +1948,7 @@ export class DispatcherService {
     text: string;
     targetProjectIds?: string[];
     attachmentIds?: string[];
+    quotes?: ChatQuote[];
     authorUserId?: string | null;
     canManageProjects?: boolean;
     allowedProjectIds: Set<string> | null;
@@ -3039,7 +3042,7 @@ export class DispatcherService {
     projectId: string,
     text: string,
     attachmentIds: string[] = [],
-    options?: { mode?: ChatInteractionMode },
+    options?: { mode?: ChatInteractionMode; quotes?: ChatQuote[] },
   ): {
     userMessage: DispatchMessage;
     thread: ProjectDispatchThread;
@@ -3051,7 +3054,10 @@ export class DispatcherService {
     };
   } {
     const cleanText = text.trim();
-    if (!cleanText && attachmentIds.length === 0) {
+    if (
+      !hasSendableChatQuoteContent(cleanText, options?.quotes) &&
+      attachmentIds.length === 0
+    ) {
       throw new ServiceError(
         "请输入消息内容或至少附带一张图片",
         400,
@@ -3312,6 +3318,7 @@ export class DispatcherService {
     jobId: string,
     message: string,
     interrupt = false,
+    quotes: ChatQuote[] = [],
   ): Promise<{
     accepted: true;
     job: OrcaWorkerJob;
@@ -3327,6 +3334,7 @@ export class DispatcherService {
       jobId,
       message,
       interrupt,
+      quotes,
     );
     const row = this.db
       .prepare("SELECT * FROM orca_worker_jobs WHERE id = ? AND project_id = ?")
@@ -3354,8 +3362,15 @@ export class DispatcherService {
     jobId: string,
     message: string,
     interrupt = false,
+    quotes: ChatQuote[] = [],
   ): Promise<OrcaWorkerJob> {
-    const res = await this.sendWorkerMessage(projectId, jobId, message, interrupt);
+    const res = await this.sendWorkerMessage(
+      projectId,
+      jobId,
+      message,
+      interrupt,
+      quotes,
+    );
     return res.job;
   }
 

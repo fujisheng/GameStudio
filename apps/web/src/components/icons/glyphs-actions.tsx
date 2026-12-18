@@ -749,6 +749,31 @@ export const ZoomOutGlyph = createStudioGlyph(
   ),
 );
 
+/** 引用 / 双引号：光学对称双逗号弧线（256 网格，支持 duotone 柔和填充） */
+export const QuoteGlyph = createStudioGlyph(
+  "QuoteGlyph",
+  ({ sw, isDuotone, duotoneProps }) => (
+    <>
+      {isDuotone && (
+        <>
+          <rect x="44" y="72" width="68" height="68" rx="14" {...duotoneProps} />
+          <rect x="144" y="72" width="68" height="68" rx="14" {...duotoneProps} />
+        </>
+      )}
+      <path
+        d="M44 132V88a16 16 0 0 1 16-16h36a16 16 0 0 1 16 16v44a48 48 0 0 1-48 48"
+        stroke="currentColor"
+        strokeWidth={sw}
+      />
+      <path
+        d="M144 132V88a16 16 0 0 1 16-16h36a16 16 0 0 1 16 16v44a48 48 0 0 1-48 48"
+        stroke="currentColor"
+        strokeWidth={sw}
+      />
+    </>
+  ),
+);
+
 /** 加载指示环：细轨道 + 240° 圆头开放弧 */
 export const LoaderArcGlyph = createStudioGlyph("LoaderArcGlyph", ({ sw, weight }) => (
   <>

@@ -19,15 +19,20 @@ import {
   type ProjectKnowledgeItem,
   type ProjectKnowledgeListing,
   type ProjectStructureAudit,
-  type ReportAnnotationAnchor,
+  type ReportAnnotation,
   type ReportAnnotationCountEntry,
 } from "../lib/api";
 import {
   makeAnnotationCountKey,
-  useIsXlDesktop,
+  useIsLgDesktop,
 } from "../lib/report-annotations-ui";
+import {
+  findQuoteRangeInContainer,
+  findSectionElement,
+} from "../lib/report-annotation-dom";
+import { useTargetReportAnnotations } from "../lib/use-target-report-annotations";
 import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
-import { ReportAnnotationSelectionToolbar } from "./ReportAnnotationSelectionToolbar";
+import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
 import { resolveMediaUrl } from "../lib/runtime";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
@@ -314,7 +319,6 @@ export function ProjectKnowledgeBaseView({
     openProjectView,
     openTaskReport,
     openWorkerLiveSession,
-    executionDrawerOpen,
     dispatchVersionByProject,
   } = useStudio();
 
@@ -339,6 +343,7 @@ export function ProjectKnowledgeBaseView({
   const { scrollRef: listScrollRef } = useScrollFeather<HTMLDivElement>();
   const { scrollRef: readerScrollRef } = useScrollFeather<HTMLElement>();
   const readerContainerRef = useRef<HTMLElement | null>(null);
+  const articleRef = useRef<HTMLElement | null>(null);
   const attachReaderRef = useCallback(
     (node: HTMLElement | null) => {
       readerContainerRef.current = node;
@@ -428,8 +433,15 @@ export function ProjectKnowledgeBaseView({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [wikiLightboxIdx, setWikiLightboxIdx] = useState<number | null>(null);
   const [annotationsOpen, setAnnotationsOpen] = useState(false);
-  const [pendingAnnotationAnchor, setPendingAnnotationAnchor] =
-    useState<ReportAnnotationAnchor | null>(null);
+  const [hoveredAnnotationId, setHoveredAnnotationId] = useState<string | null>(
+    null,
+  );
+  const [flashedAnnotationId, setFlashedAnnotationId] = useState<string | null>(
+    null,
+  );
+  const [drawerFocusAnnotationId, setDrawerFocusAnnotationId] = useState<
+    string | null
+  >(null);
   const [annotationCountsMap, setAnnotationCountsMap] = useState<
     Record<string, ReportAnnotationCountEntry>
   >({});
@@ -742,7 +754,7 @@ export function ProjectKnowledgeBaseView({
       writePersistedWikiActivePath(projectId, docPath);
       setCreateOpen(false);
       setStructurePanelOpen(false);
-      setPendingAnnotationAnchor(null);
+      setDrawerFocusAnnotationId(null);
       if (typeof enterMobileSubPane === "function") {
         enterMobileSubPane("knowledge", docPath);
       } else {
@@ -1045,23 +1057,104 @@ export function ProjectKnowledgeBaseView({
     );
   };
 
-  const activeDocOpenAnnotationCount = activeItem
-    ? (annotationCountsMap[makeAnnotationCountKey("document", activeItem.path)]
-        ?.openCount ?? 0)
-    : 0;
-  const isXlDesktop = useIsXlDesktop();
+  const isLgDesktop = useIsLgDesktop();
   const canAnnotateActiveDoc = Boolean(
     activeItem && !createOpen && !structurePanelOpen,
   );
-  const showSidebarAnnotations =
-    annotationsOpen &&
-    canAnnotateActiveDoc &&
-    !executionDrawerOpen &&
-    isXlDesktop;
-  const showInlineAnnotations =
-    annotationsOpen &&
-    canAnnotateActiveDoc &&
-    (Boolean(executionDrawerOpen) || !isXlDesktop);
+  const activeWikiAnnotationTarget = useMemo(
+    () =>
+      canAnnotateActiveDoc && activeItem
+        ? {
+            targetKind: "document" as const,
+            targetKey: activeItem.path,
+            targetTitle: activeItem.title,
+            sourceTaskId: activeItem.producedByJobId ?? null,
+          }
+        : null,
+    [canAnnotateActiveDoc, activeItem],
+  );
+  const annotationsController = useTargetReportAnnotations({
+    projectId,
+    target: activeWikiAnnotationTarget,
+    refreshTrigger: dispatchVersion,
+    onCountsChanged: () => void loadAnnotationCounts(),
+  });
+
+  const activeDocCounts = activeItem
+    ? annotationCountsMap[makeAnnotationCountKey("document", activeItem.path)]
+    : undefined;
+  const activeDocOpenAnnotationCount =
+    annotationsController.annotations.length > 0
+      ? annotationsController.annotations.filter((a) => a.status === "open")
+          .length
+      : (activeDocCounts?.openCount ?? 0);
+  const activeDocTotalAnnotationCount =
+    annotationsController.annotations.length > 0
+      ? annotationsController.annotations.length
+      : (activeDocCounts?.totalCount ?? 0);
+
+  const wikiToggleButtonLabel =
+    activeDocOpenAnnotationCount > 0
+      ? `批注转任务 (${activeDocOpenAnnotationCount})`
+      : activeDocTotalAnnotationCount > 0
+        ? `批注 (${activeDocTotalAnnotationCount})`
+        : "批注转任务";
+
+  const showLeftAnnotationsDrawer =
+    annotationsOpen && Boolean(activeWikiAnnotationTarget);
+
+  useBackOverlay(
+    showLeftAnnotationsDrawer && !isLgDesktop,
+    () => {
+      setAnnotationsOpen(false);
+      setDrawerFocusAnnotationId(null);
+    },
+    "wiki-annotations",
+  );
+
+  const handleRequestConvertInDrawer = (annotationId: string) => {
+    setDrawerFocusAnnotationId(annotationId);
+    setAnnotationsOpen(true);
+  };
+
+  const handleLocateWikiAnnotation = (ann: ReportAnnotation) => {
+    const container = articleRef.current ?? readerContainerRef.current;
+    if (!container) return;
+
+    let scrolled = false;
+    if (ann.anchor.quoteText) {
+      const range = findQuoteRangeInContainer(container, ann.anchor);
+      if (range) {
+        const el =
+          range.startContainer.nodeType === Node.ELEMENT_NODE
+            ? (range.startContainer as HTMLElement)
+            : range.startContainer.parentElement;
+        if (el) {
+          el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+          scrolled = true;
+        }
+      }
+    }
+    if (!scrolled && ann.anchor.sectionKey) {
+      const secEl = findSectionElement(container, ann.anchor.sectionKey);
+      if (secEl) {
+        secEl.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        scrolled = true;
+      }
+    }
+    if (!scrolled && ann.anchor.sectionLabel) {
+      const headings = Array.from(container.querySelectorAll("h1, h2, h3, h4"));
+      const matchedHeading = headings.find(
+        (h) => h.textContent?.trim() === ann.anchor.sectionLabel?.trim(),
+      );
+      matchedHeading?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    }
+
+    setFlashedAnnotationId(ann.id);
+    setTimeout(() => {
+      setFlashedAnnotationId((cur) => (cur === ann.id ? null : cur));
+    }, 1600);
+  };
 
   return (
     <div
@@ -1070,13 +1163,9 @@ export function ProjectKnowledgeBaseView({
       className="gs-split-view gs-split-pane flex flex-1 min-h-0 flex-col lg:flex-row w-full overflow-hidden bg-[var(--gs-bg)]"
     >
       <div className="gs-split-layout gs-split-pane flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row w-full overflow-hidden">
-      {/* 左侧 Wiki 目录与多维筛选栏（Notion / Linear / Raycast 对标层次） */}
+      {/* 左侧 Wiki 目录与多维筛选栏（需要转任务时从此处按需划出批注栏） */}
       <aside
-        className={`gs-wiki-sidebar gs-split-aside w-full ${
-          showSidebarAnnotations
-            ? "lg:w-[300px] xl:w-[276px]"
-            : "lg:w-[320px] xl:w-[344px]"
-        } min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r ${
+        className={`gs-wiki-sidebar gs-split-aside relative w-full lg:w-[320px] xl:w-[344px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r ${
           mobilePane === "reader" ? "hidden lg:flex" : "flex flex-1 lg:flex-none"
         }`}
       >
@@ -1713,6 +1802,47 @@ export function ProjectKnowledgeBaseView({
             </>
           )}
         </div>
+
+        {showLeftAnnotationsDrawer &&
+          isLgDesktop &&
+          activeWikiAnnotationTarget && (
+            <div
+              data-testid="wiki-annotations-sidebar"
+              data-placement="left"
+              className="gs-left-annotations-drawer absolute inset-0 z-20 flex flex-col min-h-0 bg-[var(--gs-sidebar)]"
+            >
+              <ReportAnnotationsPanel
+                projectId={projectId}
+                targetKind={activeWikiAnnotationTarget.targetKind}
+                targetKey={activeWikiAnnotationTarget.targetKey}
+                targetTitle={activeWikiAnnotationTarget.targetTitle}
+                sourceTaskId={activeWikiAnnotationTarget.sourceTaskId}
+                placement="left"
+                controller={annotationsController}
+                hoveredAnnotationId={hoveredAnnotationId}
+                onHoverAnnotation={setHoveredAnnotationId}
+                focusAnnotationId={drawerFocusAnnotationId}
+                onLocateAnnotation={handleLocateWikiAnnotation}
+                onOpenCoordinatorChat={() =>
+                  openProjectView?.(projectId, "chat", {
+                    navigationMode: "drill",
+                  })
+                }
+                onOpenTaskReport={(tid) => openTaskReport?.(tid, projectId)}
+                onOpenWorkerSession={(tid) =>
+                  openWorkerLiveSession?.(tid, {
+                    projectId,
+                    returnView: "knowledge",
+                  })
+                }
+                onAnnotationsChanged={() => void loadAnnotationCounts()}
+                onClose={() => {
+                  setAnnotationsOpen(false);
+                  setDrawerFocusAnnotationId(null);
+                }}
+              />
+            </div>
+          )}
       </aside>
 
       {/* 右侧 Stripe Docs 风格正文阅读 / 新建文档画布 */}
@@ -1909,7 +2039,10 @@ export function ProjectKnowledgeBaseView({
               </p>
             </div>
           ) : (
-            <article className="mx-auto w-full max-w-[820px] min-w-0 flex flex-col gap-6 pb-10">
+            <article
+              ref={articleRef}
+              className="relative mx-auto w-full max-w-[820px] min-w-0 flex flex-col gap-6 pb-10 pr-9 sm:pr-10"
+            >
               {/* Stripe Docs 风格文档头部元信息区 */}
               <header className="flex flex-col gap-3 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
@@ -1949,18 +2082,16 @@ export function ProjectKnowledgeBaseView({
                     <button
                       type="button"
                       data-testid="wiki-doc-annotations-toggle"
-                      onClick={() => setAnnotationsOpen((v) => !v)}
+                      onClick={() => {
+                        setDrawerFocusAnnotationId(null);
+                        setAnnotationsOpen((v) => !v);
+                      }}
                       className={`${
                         annotationsOpen ? "gs-btn-primary" : "gs-btn-ghost border"
                       } inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium`}
                     >
                       <StudioIcon name="edit" size="xs" />
-                      <span>
-                        批注
-                        {activeDocOpenAnnotationCount > 0
-                          ? ` (${activeDocOpenAnnotationCount})`
-                          : ""}
-                      </span>
+                      <span>{wikiToggleButtonLabel}</span>
                     </button>
                     {activeItem.kind === "markdown" && !activeItem.isLedger && (
                       <>
@@ -2073,37 +2204,6 @@ export function ProjectKnowledgeBaseView({
                   )}
                 </div>
               </header>
-
-              {showInlineAnnotations && activeItem && (
-                <div>
-                  <ReportAnnotationsPanel
-                    projectId={projectId}
-                    targetKind="document"
-                    targetKey={activeItem.path}
-                    targetTitle={activeItem.title}
-                    sourceTaskId={activeItem.producedByJobId ?? null}
-                    layout="inline"
-                    pendingAnchor={pendingAnnotationAnchor}
-                    onClearPendingAnchor={() => setPendingAnnotationAnchor(null)}
-                    onOpenCoordinatorChat={() =>
-                      openProjectView?.(projectId, "chat", {
-                        navigationMode: "drill",
-                      })
-                    }
-                    onOpenTaskReport={(tid) =>
-                      openTaskReport?.(tid, projectId)
-                    }
-                    onOpenWorkerSession={(tid) =>
-                      openWorkerLiveSession?.(tid, {
-                        projectId,
-                        returnView: "knowledge",
-                      })
-                    }
-                    onAnnotationsChanged={() => void loadAnnotationCounts()}
-                    onClose={() => setAnnotationsOpen(false)}
-                  />
-                </div>
-              )}
 
               {/* 历史文档隔离警示横幅 */}
               {activeIsHistorical && activeItemStatus && (
@@ -2328,52 +2428,80 @@ export function ProjectKnowledgeBaseView({
                   </pre>
                 </div>
               )}
+              <ReportInlineAnnotationLayer
+                key={
+                  activeWikiAnnotationTarget
+                    ? `${activeWikiAnnotationTarget.targetKind}:${activeWikiAnnotationTarget.targetKey}`
+                    : "wiki-none"
+                }
+                containerRef={articleRef}
+                active={
+                  canAnnotateActiveDoc &&
+                  activeItem.kind === "markdown" &&
+                  !loadingFile &&
+                  !fileError
+                }
+                controller={annotationsController}
+                hoveredAnnotationId={hoveredAnnotationId}
+                flashedAnnotationId={flashedAnnotationId}
+                onHoverAnnotation={setHoveredAnnotationId}
+                onRequestConvertInDrawer={handleRequestConvertInDrawer}
+              />
             </article>
           )}
         </div>
       </main>
-
-      {showSidebarAnnotations && activeItem && (
-        <aside
-          data-testid="wiki-annotations-sidebar"
-          className="hidden xl:flex w-[316px] shrink-0 min-h-0 flex-col border-l border-[var(--gs-wiki-hairline)] overflow-hidden"
-        >
-          <ReportAnnotationsPanel
-            projectId={projectId}
-            targetKind="document"
-            targetKey={activeItem.path}
-            targetTitle={activeItem.title}
-            sourceTaskId={activeItem.producedByJobId ?? null}
-            layout="sidebar"
-            pendingAnchor={pendingAnnotationAnchor}
-            onClearPendingAnchor={() => setPendingAnnotationAnchor(null)}
-            onOpenCoordinatorChat={() =>
-              openProjectView?.(projectId, "chat", {
-                navigationMode: "drill",
-              })
-            }
-            onOpenTaskReport={(tid) => openTaskReport?.(tid, projectId)}
-            onOpenWorkerSession={(tid) =>
-              openWorkerLiveSession?.(tid, {
-                projectId,
-                returnView: "knowledge",
-              })
-            }
-            onAnnotationsChanged={() => void loadAnnotationCounts()}
-            onClose={() => setAnnotationsOpen(false)}
-          />
-        </aside>
-      )}
       </div>
 
-      <ReportAnnotationSelectionToolbar
-        containerRef={readerContainerRef}
-        active={canAnnotateActiveDoc && activeItem?.kind === "markdown"}
-        onAnnotateSelection={(anchor) => {
-          setPendingAnnotationAnchor(anchor);
-          setAnnotationsOpen(true);
-        }}
-      />
+      {showLeftAnnotationsDrawer &&
+        !isLgDesktop &&
+        activeWikiAnnotationTarget && (
+          <div
+            className="gs-modal-scrim fixed inset-0 z-40 flex lg:hidden"
+            onClick={() => {
+              setAnnotationsOpen(false);
+              setDrawerFocusAnnotationId(null);
+            }}
+          >
+            <div
+              data-testid="wiki-annotations-sidebar"
+              data-placement="left"
+              onClick={(e) => e.stopPropagation()}
+              className="gs-left-annotations-drawer h-full w-[min(92vw,360px)] border-r border-[var(--gs-border)] flex flex-col min-h-0 bg-[var(--gs-sidebar)]"
+            >
+              <ReportAnnotationsPanel
+                projectId={projectId}
+                targetKind={activeWikiAnnotationTarget.targetKind}
+                targetKey={activeWikiAnnotationTarget.targetKey}
+                targetTitle={activeWikiAnnotationTarget.targetTitle}
+                sourceTaskId={activeWikiAnnotationTarget.sourceTaskId}
+                placement="left"
+                controller={annotationsController}
+                hoveredAnnotationId={hoveredAnnotationId}
+                onHoverAnnotation={setHoveredAnnotationId}
+                focusAnnotationId={drawerFocusAnnotationId}
+                onLocateAnnotation={handleLocateWikiAnnotation}
+                onOpenCoordinatorChat={() =>
+                  openProjectView?.(projectId, "chat", {
+                    navigationMode: "drill",
+                  })
+                }
+                onOpenTaskReport={(tid) => openTaskReport?.(tid, projectId)}
+                onOpenWorkerSession={(tid) =>
+                  openWorkerLiveSession?.(tid, {
+                    projectId,
+                    returnView: "knowledge",
+                  })
+                }
+                onAnnotationsChanged={() => void loadAnnotationCounts()}
+                onClose={() => {
+                  setAnnotationsOpen(false);
+                  setDrawerFocusAnnotationId(null);
+                }}
+              />
+            </div>
+          </div>
+        )}
 
       <MediaLightbox
         open={wikiLightboxIdx !== null && wikiGalleryItems.length > 0}

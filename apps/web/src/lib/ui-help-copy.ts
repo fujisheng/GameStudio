@@ -383,6 +383,6 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
   },
   reportAnnotations: {
     title: "报告批注与总控转任务",
-    body: "支持在任务报告与调研文档上划词、按区块或整篇批注，勾选后可一键交由总控拆分为一个或多个任务执行。",
+    body: "划词或点区块「批注此段」即在正文旁出现 Codex 风格引用输入框；已批注原文带虚下划线与右侧序号标（1/2/3/4），纯注释无需展开列表；需要执行修改时点击顶部「批注转任务」从左侧划出批注栏，勾选后交由总控拆单。",
   },
 };

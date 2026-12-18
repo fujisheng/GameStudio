@@ -134,6 +134,7 @@ export class CapabilityRunnerService {
     const { stdout } = await execFileAsync(process.execPath, args, {
       cwd: this.repoRoot,
       timeout: 15_000,
+      windowsHide: true,
       env: { ...process.env, TMPDIR: EXTERNAL_TMPDIR },
     });
     const parsed = JSON.parse(stdout.trim()) as Record<string, unknown>;
@@ -267,6 +268,7 @@ export class CapabilityRunnerService {
         cwd: this.repoRoot,
         timeout: 30_000,
         maxBuffer: 8 * 1024 * 1024,
+        windowsHide: true,
         env: {
           ...process.env,
           TMPDIR: EXTERNAL_TMPDIR,

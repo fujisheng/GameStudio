@@ -13,6 +13,7 @@ import {
   buildUpdateSources,
   checkForUpdates,
   applyMobileWebOtaUpdate,
+  notifyMobileAppReady,
   rollbackMobileWebBundle,
   getBlacklistedUpdateVersions,
   loadUpdatePreferences,
@@ -512,6 +513,415 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
       expect(within(card).getByTestId("update-version-summary")).toHaveTextContent(
         "桌面端 v0.4.14",
       );
+    });
+  });
+
+  it("mobile checkForUpdates evaluates all sources and picks the highest version instead of short-circuiting on stale LAN", async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+    const spki = publicKey.export({ format: "der", type: "spki" });
+    const pubBase64 = spki.subarray(spki.length - 32).toString("base64");
+
+    const makeManifest = (version: string, buildId: string, versionCode: number, baseUrl: string) => {
+      const webBundle = {
+        version,
+        buildId,
+        url: `${baseUrl}/gamestudio-web-${version}-${buildId}.zip`,
+        sha256: "a".repeat(64),
+        sizeBytes: 1500000,
+        minNativeVersion: "0.4.0",
+        minServerApiVersion: "0.4.0",
+        notes: `Web ${version}`,
+      };
+      const androidApk = {
+        version,
+        versionCode,
+        url: `${baseUrl}/GameStudio-android-v${version}-b${versionCode}.apk`,
+        sha256: "b".repeat(64),
+        sizeBytes: 4700000,
+        minSdkVersion: 23,
+        notes: `APK ${version}`,
+      };
+      return {
+        schemaVersion: 1,
+        channel: "stable",
+        publishedAt: "2026-12-18T10:00:00Z",
+        gitCommit: "abc1234",
+        webBundle: {
+          ...webBundle,
+          signature: crypto
+            .sign(null, Buffer.from(buildWebBundleSigningPayload(webBundle), "utf8"), privateKey)
+            .toString("base64"),
+        },
+        androidApk: {
+          ...androidApk,
+          signature: crypto
+            .sign(null, Buffer.from(buildAndroidApkSigningPayload(androidApk), "utf8"), privateKey)
+            .toString("base64"),
+        },
+        ios: { minVersion: "0.4.0", testflightUrl: "" },
+      };
+    };
+
+    (window as unknown as Record<string, unknown>).__GS_WEB_BUILD_ID__ = "build-0413";
+    (window as unknown as Record<string, unknown>).__GS_APP_VERSION__ = "0.4.13";
+    (window as unknown as Record<string, unknown>).Capacitor = {
+      isNativePlatform: () => true,
+      getPlatform: () => "android",
+      Plugins: {
+        AppUpdater: {
+          getInstalledAppInfo: async () => ({
+            versionName: "0.4.13",
+            versionCode: 19,
+            canRequestPackageInstalls: true,
+            isDirectFlavor: true,
+          }),
+        },
+      },
+    };
+
+    try {
+      // Case 1: LAN is stale (0.4.13 -> up_to_date), GitHub has newer 0.4.15 -> MUST pick GitHub 0.4.15
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("http://192.168.1.25:3900")) {
+          return new Response(
+            JSON.stringify(makeManifest("0.4.13", "build-0413", 19, "http://192.168.1.25:3900/api/updates/artifacts/stable")),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.startsWith("https://github.com/fujisheng/GameStudio")) {
+          return new Response(
+            JSON.stringify(makeManifest("0.4.15", "build-0415", 21, "https://github.com/fujisheng/GameStudio/releases/download/v0.4.15")),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const res1 = await checkForUpdates({
+        lanServerBaseUrl: "http://192.168.1.25:3900",
+        githubRepo: "fujisheng/GameStudio",
+        publicKeyBase64: pubBase64,
+        serverVersion: "0.4.15",
+      });
+      expect(res1.status).toBe("update_available");
+      expect(res1.sourceKind).toBe("github");
+      expect(res1.mobilePlan?.webBundle?.version).toBe("0.4.15");
+
+      // Case 2: LAN has 0.4.14 (newer than 0.4.13), GitHub has 0.4.15 (highest) -> MUST pick GitHub 0.4.15
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("http://192.168.1.25:3900")) {
+          return new Response(
+            JSON.stringify(makeManifest("0.4.14", "build-0414", 20, "http://192.168.1.25:3900/api/updates/artifacts/stable")),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.startsWith("https://github.com/fujisheng/GameStudio")) {
+          return new Response(
+            JSON.stringify(makeManifest("0.4.15", "build-0415", 21, "https://github.com/fujisheng/GameStudio/releases/download/v0.4.15")),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const res2 = await checkForUpdates({
+        lanServerBaseUrl: "http://192.168.1.25:3900",
+        githubRepo: "fujisheng/GameStudio",
+        publicKeyBase64: pubBase64,
+        serverVersion: "0.4.15",
+      });
+      expect(res2.status).toBe("update_available");
+      expect(res2.sourceKind).toBe("github");
+      expect(res2.mobilePlan?.webBundle?.version).toBe("0.4.15");
+
+      // Case 3: Both LAN and GitHub have 0.4.15 -> prefer LAN for fast local download
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.startsWith("http://192.168.1.25:3900")) {
+          return new Response(
+            JSON.stringify(makeManifest("0.4.15", "build-0415", 21, "http://192.168.1.25:3900/api/updates/artifacts/stable")),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        if (url.startsWith("https://github.com/fujisheng/GameStudio")) {
+          return new Response(
+            JSON.stringify(makeManifest("0.4.15", "build-0415", 21, "https://github.com/fujisheng/GameStudio/releases/download/v0.4.15")),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const res3 = await checkForUpdates({
+        lanServerBaseUrl: "http://192.168.1.25:3900",
+        githubRepo: "fujisheng/GameStudio",
+        publicKeyBase64: pubBase64,
+        serverVersion: "0.4.15",
+      });
+      expect(res3.status).toBe("update_available");
+      expect(res3.sourceKind).toBe("lan");
+      expect(res3.mobilePlan?.webBundle?.version).toBe("0.4.15");
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__GS_WEB_BUILD_ID__;
+      delete (window as unknown as Record<string, unknown>).__GS_APP_VERSION__;
+    }
+  });
+
+  it("disambiguates same-semver web-only OTA bundle version tags and verifies buildId in notifyMobileAppReady", async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+    const spki = publicKey.export({ format: "der", type: "spki" });
+    const pubBase64 = spki.subarray(spki.length - 32).toString("base64");
+
+    const webBundle = {
+      version: "0.4.15",
+      buildId: "hotfix-r2",
+      url: "https://github.com/fujisheng/GameStudio/releases/download/ota-0.4.15-r2/gamestudio-web-0.4.15-hotfix-r2.zip",
+      sha256: "c".repeat(64),
+      sizeBytes: 1500000,
+      minNativeVersion: "0.4.0",
+      minServerApiVersion: "0.4.0",
+      notes: "Same semver hotfix",
+    };
+    const validSig = crypto
+      .sign(null, Buffer.from(buildWebBundleSigningPayload(webBundle), "utf8"), privateKey)
+      .toString("base64");
+
+    const downloadSpy = vi.fn(async (opts: { version: string }) => ({
+      id: "bundle-hotfix-r2",
+      version: opts.version,
+    }));
+    const setSpy = vi.fn(async () => undefined);
+    const fakeCapUpdater = {
+      download: downloadSpy,
+      set: setSpy,
+      next: vi.fn(async () => undefined),
+      reset: vi.fn(async () => undefined),
+      notifyAppReady: vi.fn(async () => undefined),
+      current: vi.fn(async () => ({ bundle: { id: "bundle-old", version: "0.4.15" } })),
+    };
+
+    await applyMobileWebOtaUpdate(
+      { ...webBundle, signature: validSig },
+      { publicKeyBase64: pubBase64, capacitorUpdater: fakeCapUpdater, applyImmediately: true },
+    );
+
+    // Since active bundle already had version "0.4.15", download MUST pass unique version tag to avoid stale cache collision
+    expect(downloadSpy).toHaveBeenCalledWith({
+      url: webBundle.url,
+      version: "0.4.15+hotfix-r2",
+      checksum: webBundle.sha256,
+    });
+
+    // Simulate successful boot into hotfix-r2 -> notifyMobileAppReady must NOT falsely blacklist it
+    (window as unknown as Record<string, unknown>).__GS_WEB_BUILD_ID__ = "hotfix-r2";
+    fakeCapUpdater.current = vi.fn(async () => ({
+      bundle: { id: "bundle-hotfix-r2", version: "0.4.15+hotfix-r2" },
+    }));
+    try {
+      const readyRes = await notifyMobileAppReady({ capacitorUpdater: fakeCapUpdater });
+      expect(readyRes.rolledBackVersion).toBeNull();
+      expect(getBlacklistedUpdateVersions()).toEqual([]);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__GS_WEB_BUILD_ID__;
+    }
+  });
+
+  it("passes preferredEndpoint and expectedVersion from NativeUpdateToast to install_desktop_update", async () => {
+    window.localStorage.setItem("gamestudio_server_url", "http://127.0.0.1:3900");
+    const githubEndpoint =
+      "https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json";
+    const invokeSpy = vi.fn(async (cmd: string) => {
+      if (cmd === "check_desktop_update") {
+        return {
+          available: true,
+          currentVersion: "0.4.13",
+          version: "0.4.15",
+          notes: "Latest release",
+          pubDate: "2026-12-18T10:00:00Z",
+          sourceEndpoint: githubEndpoint,
+          checkedEndpoints: [
+            "http://127.0.0.1:3900/api/updates/desktop/windows/x86_64/0.4.13",
+            githubEndpoint,
+          ],
+          errors: [],
+          installDirWritable: true,
+        };
+      }
+      if (cmd === "install_desktop_update") {
+        return "0.4.15";
+      }
+      return null;
+    });
+    (window as unknown as Record<string, unknown>).__TAURI__ = {
+      core: { invoke: invokeSpy },
+    };
+
+    const user = userEvent.setup();
+    render(<NativeUpdateToast serverVersion="0.4.13" />);
+    const toast = await screen.findByTestId("native-update-toast", {}, { timeout: 4500 });
+    await user.click(within(toast).getByTestId("native-update-apply-btn"));
+
+    await waitFor(() => {
+      expect(invokeSpy).toHaveBeenCalledWith(
+        "install_desktop_update",
+        expect.objectContaining({
+          relaunch: true,
+          preferredEndpoint: githubEndpoint,
+          expectedVersion: "0.4.15",
+        }),
+      );
+    });
+  });
+
+  it("shows server restart action in UpdateDistributionSettingsCard when local desktop server is stale or backend reports serverCodeStale", async () => {
+    // 1. Desktop runtime: desktop v0.4.15 > server v0.4.14 -> clicking triggers Tauri restart_local_server
+    window.localStorage.setItem("gamestudio_server_url", "http://127.0.0.1:3900");
+    let restartedLocal = false;
+    const invokeSpy = vi.fn(async (cmd: string) => {
+      if (cmd === "get_desktop_runtime_info") {
+        return {
+          serverUrl: "http://127.0.0.1:3900",
+          managedServer: true,
+          appVersion: "0.4.15",
+          localServerAvailable: true,
+          localServerRunning: true,
+        };
+      }
+      if (cmd === "restart_local_server") {
+        restartedLocal = true;
+        return {
+          serverUrl: "http://127.0.0.1:3900",
+          managedServer: true,
+          appVersion: "0.4.15",
+          localServerAvailable: true,
+          localServerRunning: true,
+        };
+      }
+      return null;
+    });
+    (window as unknown as Record<string, unknown>).__TAURI__ = {
+      core: { invoke: invokeSpy },
+    };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/updates/status")) {
+        return new Response(
+          JSON.stringify({
+            serverVersion: restartedLocal ? "0.4.15" : "0.4.14",
+            channel: "stable",
+            hasDesktopLatest: false,
+            hasMobileManifest: false,
+            desktopLatest: null,
+            mobileManifest: null,
+            history: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/healthz")) {
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            serverVersion: restartedLocal ? "0.4.15" : "0.4.14",
+            uptimeSec: 120,
+            runnersOnline: 0,
+            serverStartedAt: Date.now() - 120000,
+            loadedWebBuildId: "b1",
+            webBuildId: "b1",
+            buildMismatch: false,
+            serverCodeStale: false,
+            pendingMigrationsCount: 0,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const user = userEvent.setup();
+    const notices: string[] = [];
+    const { unmount } = render(
+      <UpdateDistributionSettingsCard
+        canManage={true}
+        onNotice={(m) => notices.push(m)}
+      />,
+    );
+
+    const card = await screen.findByTestId("update-settings-card");
+    const restartBtn = await within(card).findByTestId("update-restart-server-button");
+    await user.click(restartBtn);
+    await waitFor(() => {
+      expect(invokeSpy).toHaveBeenCalledWith("restart_local_server", undefined);
+    });
+    expect(notices.some((n) => n.includes("重启"))).toBe(true);
+    unmount();
+
+    // 2. Browser/remote admin mode: /healthz reports serverCodeStale=true -> clicking triggers POST /api/updates/restart-server
+    delete (window as unknown as Record<string, unknown>).__TAURI__;
+    let remoteRestartCalls = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/updates/status")) {
+        return new Response(
+          JSON.stringify({
+            serverVersion: "0.4.15",
+            channel: "stable",
+            hasDesktopLatest: false,
+            hasMobileManifest: false,
+            desktopLatest: null,
+            mobileManifest: null,
+            history: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/healthz")) {
+        return new Response(
+          JSON.stringify({
+            status: "ok",
+            serverVersion: "0.4.15",
+            uptimeSec: 120,
+            runnersOnline: 0,
+            serverStartedAt: Date.now() - 120000,
+            loadedWebBuildId: "b1",
+            webBuildId: "b2",
+            buildMismatch: true,
+            serverCodeStale: true,
+            pendingMigrationsCount: 1,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/updates/restart-server") && init?.method === "POST") {
+        remoteRestartCalls += 1;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            mode: "self_respawn",
+            scheduledAt: Date.now(),
+            serverVersion: "0.4.15",
+            message: "服务端正在平滑重启",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    render(
+      <UpdateDistributionSettingsCard
+        canManage={true}
+        onNotice={(m) => notices.push(m)}
+      />,
+    );
+    const card2 = await screen.findByTestId("update-settings-card");
+    const remoteRestartBtn = await within(card2).findByTestId("update-restart-server-button");
+    await user.click(remoteRestartBtn);
+    await waitFor(() => {
+      expect(remoteRestartCalls).toBe(1);
     });
   });
 });

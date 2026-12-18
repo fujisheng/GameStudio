@@ -1,7 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import fs from "node:fs";
+import path from "node:path";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Skill, User } from "@gamestudio/protocol";
+import { ComposerModeSwitch } from "../src/components/composer/ComposerModeSwitch";
 import { ProjectDispatcherChatView } from "../src/components/ProjectDispatcherChatView";
 import { StudioGlobalDispatcherChatView } from "../src/components/StudioGlobalDispatcherChatView";
 import type {
@@ -505,7 +508,7 @@ describe("总控对话输入框极简改造（TDD）", () => {
       expect(screen.queryByTestId("dispatch-attach-menu")).toBeNull();
     });
 
-    it("模式 Switch 开关位于发送按钮旁且纯图标发送按钮不含「发送」文本", async () => {
+    it("纯符号模式开关位于发送按钮旁、切换附带轻量提示且同步输入框双态边缘特效", async () => {
       const { projectSentBodies } = setupHarness();
       const user = userEvent.setup();
 
@@ -517,29 +520,54 @@ describe("总控对话输入框极简改造（TDD）", () => {
 
       const shell = await screen.findByTestId("dispatch-composer-shell");
       const sendBtn = within(shell).getByTestId("dispatch-chat-send");
-      const modeGroup = within(shell).getByTestId("dispatch-chat-mode-toggle");
-      const switchBtn = within(modeGroup).getByTestId("dispatch-chat-mode-switch");
-      const autoBtn = within(modeGroup).getByTestId("dispatch-chat-mode-auto");
-      const exploreBtn = within(modeGroup).getByTestId("dispatch-chat-mode-explore");
+      const modeControl = within(shell).getByTestId("dispatch-chat-mode-control");
+      const modeToggle = within(modeControl).getByTestId("dispatch-chat-mode-toggle");
 
-      // 模式 Switch 与发送按钮处于同一右侧动作容器且紧邻发送按钮之前
-      expect(modeGroup.parentElement).toBe(sendBtn.parentElement);
-      expect(modeGroup.nextElementSibling).toBe(sendBtn);
+      // 纯符号开关容器与发送按钮处于同一右侧动作容器且紧邻发送按钮之前
+      expect(modeControl.parentElement).toBe(sendBtn.parentElement);
+      expect(modeControl.nextElementSibling).toBe(sendBtn);
 
-      // 纯图标发送按钮绝不包含「发送」等可见文字
+      // 移除旧的分段胶囊与文字按钮，保持等高圆形纯符号形态
+      expect(within(shell).queryByTestId("dispatch-chat-mode-auto")).toBeNull();
+      expect(within(shell).queryByTestId("dispatch-chat-mode-explore")).toBeNull();
+      expect(within(shell).queryByTestId("dispatch-chat-mode-thumb")).toBeNull();
+      expect(within(shell).queryByTestId("dispatch-chat-mode-switch")).toBeNull();
+
+      expect(modeToggle.tagName).toBe("BUTTON");
+      expect(modeToggle).toHaveAttribute("role", "switch");
+      expect(modeToggle.className.split(/\s+/)).toContain("h-8");
+      expect(modeToggle.className.split(/\s+/)).toContain("w-8");
+      expect(modeToggle.className.split(/\s+/)).toContain("rounded-full");
+      expect(sendBtn.className.split(/\s+/)).toContain("h-8");
+      expect(sendBtn.className.split(/\s+/)).toContain("rounded-full");
+
+      // 开关按钮与发送按钮均无常驻文字
+      expect(modeToggle.textContent?.trim()).toBe("");
       expect(sendBtn.textContent?.trim()).toBe("");
       expect(sendBtn.querySelector('svg[data-studio-icon="arrow-up"]')).not.toBeNull();
       expect(sendBtn.getAttribute("aria-label")).toBeTruthy();
 
-      // Switch 语义与点击切换
-      expect(switchBtn).toHaveAttribute("role", "switch");
-      expect(switchBtn).toHaveAttribute("aria-checked", "false");
-      expect(autoBtn).toHaveAttribute("aria-pressed", "true");
-      expect(exploreBtn).toHaveAttribute("aria-pressed", "false");
+      // 初始为 auto 状态：闪电符号、不显示提示胶囊、输入框边缘处于 auto 态且无脉冲
+      expect(modeToggle).toHaveAttribute("data-mode", "auto");
+      expect(modeToggle).toHaveAttribute("aria-checked", "false");
+      expect(modeToggle.querySelector('svg[data-studio-icon="zap"]')).not.toBeNull();
+      expect(within(modeControl).queryByTestId("dispatch-chat-mode-hint")).toBeNull();
+      expect(shell).toHaveAttribute("data-composer-mode", "auto");
+      expect(shell).not.toHaveAttribute("data-composer-mode-pulse");
 
-      await user.click(switchBtn);
-      expect(switchBtn).toHaveAttribute("aria-checked", "true");
-      expect(exploreBtn).toHaveAttribute("aria-pressed", "true");
+      // 点击切换至 explore：灯泡符号、轻提示出现「探索」、输入框切换 explore 边缘与脉冲态，发送携带 mode="explore"
+      await user.click(modeToggle);
+      expect(modeToggle).toHaveAttribute("data-mode", "explore");
+      expect(modeToggle).toHaveAttribute("aria-checked", "true");
+      expect(modeToggle.textContent?.trim()).toBe("");
+      expect(modeToggle.querySelector('svg[data-studio-icon="lightbulb"]')).not.toBeNull();
+
+      const exploreHint = within(modeControl).getByTestId("dispatch-chat-mode-hint");
+      expect(exploreHint).toHaveAttribute("data-mode", "explore");
+      expect(exploreHint).toHaveTextContent("探索");
+
+      expect(shell).toHaveAttribute("data-composer-mode", "explore");
+      expect(shell).toHaveAttribute("data-composer-mode-pulse", "explore");
 
       const textarea = within(shell).getByTestId("dispatch-chat-input");
       await user.type(textarea, "测试探索模式发送");
@@ -548,9 +576,26 @@ describe("总控对话输入框极简改造（TDD）", () => {
       await waitFor(() => expect(projectSentBodies).toHaveLength(1));
       expect(projectSentBodies[0]!.mode).toBe("explore");
 
-      await user.click(autoBtn);
-      expect(switchBtn).toHaveAttribute("aria-checked", "false");
-      expect(autoBtn).toHaveAttribute("aria-pressed", "true");
+      // 再次点击切回 auto：恢复闪电符号、轻提示「自动」、输入框恢复 auto 并触发 auto 脉冲
+      await user.click(modeToggle);
+      expect(modeToggle).toHaveAttribute("data-mode", "auto");
+      expect(modeToggle).toHaveAttribute("aria-checked", "false");
+      expect(modeToggle.querySelector('svg[data-studio-icon="zap"]')).not.toBeNull();
+
+      const autoHint = within(modeControl).getByTestId("dispatch-chat-mode-hint");
+      expect(autoHint).toHaveAttribute("data-mode", "auto");
+      expect(autoHint).toHaveTextContent("自动");
+
+      expect(shell).toHaveAttribute("data-composer-mode", "auto");
+      expect(shell).toHaveAttribute("data-composer-mode-pulse", "auto");
+
+      // 在输入框按 Shift+Tab 同样同步开关符号、微提示与输入框边缘态
+      textarea.focus();
+      await user.keyboard("{Shift>}{Tab}{/Shift}");
+      expect(modeToggle).toHaveAttribute("data-mode", "explore");
+      expect(modeToggle).toHaveAttribute("aria-checked", "true");
+      expect(within(modeControl).getByTestId("dispatch-chat-mode-hint")).toHaveTextContent("探索");
+      expect(shell).toHaveAttribute("data-composer-mode", "explore");
     });
 
     it("输入多行时自动增高，达到上限锁定并开启内部滚动，清空后回缩初始高度", async () => {
@@ -662,6 +707,282 @@ describe("总控对话输入框极简改造（TDD）", () => {
         expect(textarea.style.height).toBe("220px");
         expect(textarea.style.overflowY).toBe("auto");
       });
+    });
+  });
+
+  describe("4. ComposerModeSwitch 纯符号开关与轻量微提示组件契约", () => {
+    it("单颗按钮仅以符号切换 auto/explore，按钮自身不包含任何可见文本", async () => {
+      const onChange = vi.fn();
+      const user = userEvent.setup();
+
+      const { rerender } = render(
+        <ComposerModeSwitch mode="auto" onChange={onChange} />,
+      );
+
+      const toggle = screen.getByTestId("dispatch-chat-mode-toggle");
+      expect(toggle).toHaveAttribute("role", "switch");
+      expect(toggle).toHaveAttribute("aria-checked", "false");
+      expect(toggle.textContent?.trim()).toBe("");
+      expect(toggle.querySelector('svg[data-studio-icon="zap"]')).not.toBeNull();
+
+      await user.click(toggle);
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith("explore");
+
+      rerender(<ComposerModeSwitch mode="explore" onChange={onChange} />);
+      expect(toggle).toHaveAttribute("aria-checked", "true");
+      expect(toggle.textContent?.trim()).toBe("");
+      expect(toggle.querySelector('svg[data-studio-icon="lightbulb"]')).not.toBeNull();
+
+      await user.click(toggle);
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(onChange).toHaveBeenCalledWith("auto");
+    });
+
+    it("初始挂载不显示提示，仅在模式切换时弹出微提示并在超时后自动隐藏（连点重置计时器）", () => {
+      vi.useFakeTimers();
+      try {
+        const onChange = vi.fn();
+        const { rerender } = render(
+          <ComposerModeSwitch mode="auto" hintDurationMs={1200} onChange={onChange} />,
+        );
+
+        expect(screen.queryByTestId("dispatch-chat-mode-hint")).toBeNull();
+
+        // 外部 prop 变化至 explore -> 立即弹出「探索」微提示
+        rerender(
+          <ComposerModeSwitch mode="explore" hintDurationMs={1200} onChange={onChange} />,
+        );
+        const hint1 = screen.getByTestId("dispatch-chat-mode-hint");
+        expect(hint1).toHaveAttribute("data-mode", "explore");
+        expect(hint1).toHaveTextContent("探索");
+
+        // 800ms 时仍可见，此时切回 auto 应刷新计时器
+        act(() => {
+          vi.advanceTimersByTime(800);
+        });
+        expect(screen.getByTestId("dispatch-chat-mode-hint")).toBeInTheDocument();
+
+        rerender(
+          <ComposerModeSwitch mode="auto" hintDurationMs={1200} onChange={onChange} />,
+        );
+        const hint2 = screen.getByTestId("dispatch-chat-mode-hint");
+        expect(hint2).toHaveAttribute("data-mode", "auto");
+        expect(hint2).toHaveTextContent("自动");
+
+        // 再过 800ms（累计自上次切换 800ms < 1200ms）依然保留
+        act(() => {
+          vi.advanceTimersByTime(800);
+        });
+        expect(screen.getByTestId("dispatch-chat-mode-hint")).toHaveTextContent("自动");
+
+        // 满 1200ms 后自动消失
+        act(() => {
+          vi.advanceTimersByTime(450);
+        });
+        expect(screen.queryByTestId("dispatch-chat-mode-hint")).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("disabled=true 时点击与方向键均不触发切换并标示 data-disabled", async () => {
+      const onChange = vi.fn();
+      const user = userEvent.setup();
+
+      render(<ComposerModeSwitch mode="auto" disabled onChange={onChange} />);
+
+      const toggle = screen.getByTestId("dispatch-chat-mode-toggle");
+      expect(toggle).toHaveAttribute("data-disabled", "true");
+      expect(toggle).toBeDisabled();
+
+      await user.click(toggle);
+      fireEvent.keyDown(toggle, { key: "ArrowRight" });
+      fireEvent.keyDown(toggle, { key: "End" });
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it("支持 ArrowLeft / ArrowRight / Home / End 键盘语义且同态按键不触发冗余回调", () => {
+      const onChange = vi.fn();
+      const { rerender } = render(
+        <ComposerModeSwitch mode="auto" onChange={onChange} />,
+      );
+
+      const toggle = screen.getByTestId("dispatch-chat-mode-toggle");
+      toggle.focus();
+      expect(document.activeElement).toBe(toggle);
+
+      // 已在 auto 态按 ArrowLeft/Home 不触发冗余回调
+      fireEvent.keyDown(toggle, { key: "ArrowLeft" });
+      fireEvent.keyDown(toggle, { key: "Home" });
+      expect(onChange).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(toggle, { key: "ArrowRight" });
+      expect(onChange).toHaveBeenNthCalledWith(1, "explore");
+
+      rerender(<ComposerModeSwitch mode="explore" onChange={onChange} />);
+      // 已在 explore 态按 ArrowRight/End 不触发冗余回调
+      fireEvent.keyDown(toggle, { key: "ArrowRight" });
+      fireEvent.keyDown(toggle, { key: "End" });
+      expect(onChange).toHaveBeenCalledTimes(1);
+
+      fireEvent.keyDown(toggle, { key: "ArrowLeft" });
+      expect(onChange).toHaveBeenNthCalledWith(2, "auto");
+
+      rerender(<ComposerModeSwitch mode="auto" onChange={onChange} />);
+      fireEvent.keyDown(toggle, { key: "End" });
+      expect(onChange).toHaveBeenNthCalledWith(3, "explore");
+
+      rerender(<ComposerModeSwitch mode="explore" onChange={onChange} />);
+      fireEvent.keyDown(toggle, { key: "Home" });
+      expect(onChange).toHaveBeenNthCalledWith(4, "auto");
+    });
+
+    it("CSS 与组件源码契约：使用 --gs-* 变量实现符号开关与输入框双态边缘特效，无旧分段类名或硬编码色值", () => {
+      const webRoot = path.resolve(__dirname, "..");
+      const indexCss = fs.readFileSync(path.join(webRoot, "src/index.css"), "utf8");
+      const mobileCss = fs.readFileSync(path.join(webRoot, "src/styles/mobile-app.css"), "utf8");
+      const switchSource = fs.readFileSync(
+        path.join(webRoot, "src/components/composer/ComposerModeSwitch.tsx"),
+        "utf8",
+      );
+
+      expect(indexCss).toContain(".gs-composer-mode-btn");
+      expect(indexCss).toContain(".gs-composer-mode-glyph");
+      expect(indexCss).toContain(".gs-composer-mode-hint");
+      expect(indexCss).toContain('.gs-composer[data-composer-mode="explore"]');
+      expect(indexCss).toContain('.gs-composer[data-composer-mode-pulse="explore"]');
+      expect(indexCss).toContain('.gs-composer[data-composer-mode-pulse="auto"]');
+      expect(indexCss).toContain(".gs-composer[data-composer-mode-pulse]");
+
+      expect(indexCss).not.toContain(".gs-composer-mode-segmented");
+      expect(indexCss).not.toContain(".gs-composer-mode-thumb");
+      expect(indexCss).not.toContain(".gs-composer-mode-option");
+      expect(indexCss).not.toContain(".gs-composer-switch-track");
+
+      const composerEdgeStart = indexCss.indexOf(".gs-composer[data-composer-mode=\"explore\"]");
+      const composerEdgeEnd = indexCss.indexOf(".gs-terminal", composerEdgeStart);
+      const composerEdgeCss =
+        composerEdgeStart >= 0 && composerEdgeEnd > composerEdgeStart
+          ? indexCss.slice(composerEdgeStart, composerEdgeEnd)
+          : "";
+      expect(composerEdgeCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+
+      const modeSectionStart = indexCss.indexOf(".gs-composer-mode-btn");
+      const modeSectionEnd = indexCss.indexOf("Report & Document Annotations", modeSectionStart);
+      const modeCssSlice =
+        modeSectionStart >= 0 && modeSectionEnd > modeSectionStart
+          ? indexCss.slice(modeSectionStart, modeSectionEnd)
+          : "";
+      expect(modeCssSlice).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+
+      expect(mobileCss).toContain(':not([data-composer-mode="explore"])');
+      expect(switchSource).not.toContain("gs-badge-warning");
+      expect(switchSource).not.toContain("gs-callout-warning");
+      expect(switchSource).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    });
+
+    it("探索模式特效契约：采用克制 1px 边框半流光与极浅顶缘柔晕，无强外发光、无 overflow 裁切、无硬编码色值且遵循减动效", () => {
+      const webRoot = path.resolve(__dirname, "..");
+      const indexCss = fs.readFileSync(path.join(webRoot, "src/index.css"), "utf8");
+
+      const extractRuleBlock = (css: string, selectorPrefix: string, fromIndex = 0): string => {
+        const start = css.indexOf(selectorPrefix, fromIndex);
+        if (start < 0) return "";
+        const openBrace = css.indexOf("{", start);
+        if (openBrace < 0) return "";
+        let depth = 0;
+        for (let i = openBrace; i < css.length; i += 1) {
+          const ch = css[i];
+          if (ch === "{") depth += 1;
+          else if (ch === "}") {
+            depth -= 1;
+            if (depth === 0) {
+              return css.slice(start, i + 1);
+            }
+          }
+        }
+        return "";
+      };
+
+      const composerBaseBlock = extractRuleBlock(indexCss, ".gs-composer {");
+      expect(composerBaseBlock).toBeTruthy();
+      expect(composerBaseBlock).not.toMatch(/overflow\s*:\s*hidden/i);
+
+      const composerEdgeStart = indexCss.indexOf('.gs-composer[data-composer-mode="explore"]');
+      const composerEdgeEnd = indexCss.indexOf(".gs-terminal", composerEdgeStart);
+      expect(composerEdgeStart).toBeGreaterThan(-1);
+      expect(composerEdgeEnd).toBeGreaterThan(composerEdgeStart);
+      const composerEdgeCss = indexCss.slice(composerEdgeStart, composerEdgeEnd);
+
+      expect(composerEdgeCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+      expect(composerEdgeCss).not.toContain("0 0 20px");
+      expect(composerEdgeCss).not.toContain("0 0 24px");
+
+      const sheenKeyframesBlock = extractRuleBlock(indexCss, "@keyframes gsComposerExploreSheen");
+      expect(sheenKeyframesBlock).toContain("background-position");
+      expect(sheenKeyframesBlock).not.toContain("rotate(360deg)");
+
+      const beforeBlock = extractRuleBlock(
+        indexCss,
+        '.gs-composer[data-composer-mode="explore"]::before',
+      );
+      expect(beforeBlock).toContain("inset: -1px");
+      expect(beforeBlock).toContain("border-radius: inherit");
+      expect(beforeBlock).toContain("padding: 1px");
+      expect(beforeBlock).toContain("mask-composite: exclude");
+      expect(beforeBlock).toContain("-webkit-mask-composite: xor");
+      expect(beforeBlock).toContain("radial-gradient");
+      expect(beforeBlock).toContain("background-size");
+      const beforeAnimMatch = /animation:\s*gsComposerExploreSheen\s+([0-9]+(?:\.[0-9]+)?)s/.exec(
+        beforeBlock,
+      );
+      expect(beforeAnimMatch).not.toBeNull();
+      expect(Number(beforeAnimMatch![1])).toBeGreaterThanOrEqual(6);
+
+      const afterBlock = extractRuleBlock(
+        indexCss,
+        '.gs-composer[data-composer-mode="explore"]::after',
+      );
+      expect(afterBlock).toContain("pointer-events: none");
+      expect(afterBlock).toMatch(/filter:\s*blur\(/);
+      expect(afterBlock).toContain("gsComposerExploreSheen");
+      const afterOpacityMatches = Array.from(
+        composerEdgeCss.matchAll(
+          /\.gs-composer\[data-composer-mode="explore"\]::after\s*\{[^}]*?opacity:\s*([0-9]+(?:\.[0-9]+)?)/gs,
+        ),
+      );
+      expect(afterOpacityMatches.length).toBeGreaterThan(0);
+      for (const m of afterOpacityMatches) {
+        expect(Number(m[1])).toBeLessThanOrEqual(0.45);
+      }
+
+      const reducedMotionMediaBlock = extractRuleBlock(
+        indexCss,
+        "@media (prefers-reduced-motion: reduce)",
+      );
+      expect(reducedMotionMediaBlock).toContain(
+        '.gs-composer[data-composer-mode="explore"]::before',
+      );
+      expect(reducedMotionMediaBlock).toContain(
+        '.gs-composer[data-composer-mode="explore"]::after',
+      );
+      expect(reducedMotionMediaBlock).toContain("background-position: 50% 0%");
+
+      const reducedAttrStart = indexCss.indexOf('html[data-reduced-motion="true"]');
+      const reducedAttrEnd = indexCss.indexOf("@keyframes gsJumpHighlight", reducedAttrStart);
+      expect(reducedAttrStart).toBeGreaterThan(-1);
+      expect(reducedAttrEnd).toBeGreaterThan(reducedAttrStart);
+      const reducedAttrSlice = indexCss.slice(reducedAttrStart, reducedAttrEnd);
+      const reducedExploreBlock = extractRuleBlock(
+        reducedAttrSlice,
+        'html[data-reduced-motion="true"] .gs-composer[data-composer-mode="explore"]::before',
+      );
+      expect(reducedExploreBlock).toContain(
+        'html[data-reduced-motion="true"] .gs-composer[data-composer-mode="explore"]::after',
+      );
+      expect(reducedExploreBlock).toContain("animation: none !important");
+      expect(reducedExploreBlock).toContain("background-position: 50% 0%");
     });
   });
 });

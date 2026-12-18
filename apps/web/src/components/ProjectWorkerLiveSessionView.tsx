@@ -5,6 +5,8 @@ import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 import {
   api,
   ApiError,
+  hasSendableChatQuoteContent,
+  type ChatQuote,
   type WorkerJob,
   type WorkerLiveActivity,
   type WorkerLogEntry,
@@ -69,6 +71,7 @@ export function ProjectWorkerLiveSessionView({
   const [cannotSendReason, setCannotSendReason] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [draftText, setDraftText] = useState("");
+  const [pendingQuotes, setPendingQuotes] = useState<ChatQuote[]>([]);
   const [sending, setSending] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -146,6 +149,7 @@ export function ProjectWorkerLiveSessionView({
     setLiveActivity(null);
     setCanSendMessage(null);
     setCannotSendReason(null);
+    setPendingQuotes([]);
   }, [projectId, jobId]);
 
   useEffect(() => {
@@ -240,19 +244,37 @@ export function ProjectWorkerLiveSessionView({
           "merge_blocked",
         ].includes(effectiveStatus);
 
-  const handleSend = async () => {
-    const clean = draftText.trim();
-    if (!clean || sending || !effectiveCanSendMessage) return;
+  const handleSend = async (override?: {
+    text: string;
+    quotes: ChatQuote[];
+    preserveComposerDraft?: boolean;
+  }) => {
+    const clean = (override?.text ?? draftText).trim();
+    const quotesToSend = override?.quotes ?? pendingQuotes;
+    if (
+      !hasSendableChatQuoteContent(clean, quotesToSend) ||
+      sending ||
+      !effectiveCanSendMessage
+    ) {
+      return;
+    }
     setSending(true);
     setError(null);
     try {
-      const res = await api.sendDispatchWorkerMessage(
-        projectId,
-        jobId,
-        clean,
-        true,
-      );
-      setDraftText("");
+      const res =
+        quotesToSend.length > 0
+          ? await api.sendDispatchWorkerMessage(
+              projectId,
+              jobId,
+              clean,
+              true,
+              quotesToSend,
+            )
+          : await api.sendDispatchWorkerMessage(projectId, jobId, clean, true);
+      if (!override?.preserveComposerDraft) {
+        setDraftText("");
+        setPendingQuotes([]);
+      }
       if (res.entry) {
         const sentEntry = res.entry;
         setEntries((prev) => upsertWorkerStreamEntry(prev, sentEntry));
@@ -525,8 +547,11 @@ export function ProjectWorkerLiveSessionView({
         showComposer={effectiveCanSendMessage || Boolean(activeJob?.orcaDispatchId)}
         draftText={draftText}
         onDraftChange={setDraftText}
+        pendingQuotes={pendingQuotes}
+        onPendingQuotesChange={setPendingQuotes}
         sending={sending}
         onSend={() => void handleSend()}
+        onSendWithQuotes={(payload) => handleSend(payload)}
         sendShortcut={sendShortcut}
         fallbackEmptySummary={activeJob?.resultSummary ?? null}
       />

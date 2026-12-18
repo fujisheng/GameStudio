@@ -26,6 +26,7 @@ export async function runGitExec(
         shell: false,
         encoding: "utf8",
         maxBuffer: 10 * 1024 * 1024,
+        windowsHide: true,
         env: {
           ...process.env,
           GIT_TERMINAL_PROMPT: "0",
@@ -621,11 +622,15 @@ export class WorktreeManager {
         120_000,
       );
       try {
-        execFileSync("/bin/sh", ["-c", item.command], {
+        const isWin = process.platform === "win32";
+        const shellBin = isWin ? process.env.ComSpec || "cmd.exe" : "/bin/sh";
+        const shellArgs = isWin ? ["/d", "/s", "/c", item.command] : ["-c", item.command];
+        execFileSync(shellBin, shellArgs, {
           cwd: wtReal,
           timeout: timeoutMs,
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
         });
       } catch (err) {
         throw new Error(

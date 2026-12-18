@@ -2,6 +2,7 @@ import type { HealthzStatus } from "./api";
 import { isCapacitorRuntime, isTauriRuntime } from "./runtime";
 
 declare const __GS_WEB_BUILD_ID__: string | undefined;
+declare const __GS_APP_VERSION__: string | undefined;
 
 export const SW_CACHE_VERSION_PLACEHOLDER = "__GS_SW_CACHE_VERSION__";
 export const SW_CACHE_PREFIX = "gamestudio-shell-";
@@ -36,6 +37,19 @@ export function getClientWebBuildId(): string | null {
   }
   if (typeof __GS_WEB_BUILD_ID__ === "string" && __GS_WEB_BUILD_ID__.trim()) {
     return __GS_WEB_BUILD_ID__.trim();
+  }
+  return null;
+}
+
+export function getClientAppVersion(): string | null {
+  if (typeof window !== "undefined") {
+    const override = (window as unknown as { __GS_APP_VERSION__?: unknown }).__GS_APP_VERSION__;
+    if (typeof override === "string" && override.trim()) {
+      return override.trim();
+    }
+  }
+  if (typeof __GS_APP_VERSION__ === "string" && __GS_APP_VERSION__.trim()) {
+    return __GS_APP_VERSION__.trim();
   }
   return null;
 }

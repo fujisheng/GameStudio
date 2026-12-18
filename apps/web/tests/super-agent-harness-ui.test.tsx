@@ -543,11 +543,13 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
 
     // 3. Composer mode toggle via Shift+Tab -> sends mode="explore"
     const textarea = screen.getByTestId("dispatch-chat-input");
-    const exploreBtn = screen.getByTestId("dispatch-chat-mode-explore");
-    expect(exploreBtn).toHaveAttribute("aria-pressed", "false");
+    const modeToggle = screen.getByTestId("dispatch-chat-mode-toggle");
+    expect(modeToggle).toHaveAttribute("aria-checked", "false");
+    expect(modeToggle).toHaveAttribute("data-mode", "auto");
     textarea.focus();
     await user.keyboard("{Shift>}{Tab}{/Shift}");
-    expect(exploreBtn).toHaveAttribute("aria-pressed", "true");
+    expect(modeToggle).toHaveAttribute("aria-checked", "true");
+    expect(modeToggle).toHaveAttribute("data-mode", "explore");
 
     await user.type(textarea, "先盘一下导出方案");
     await user.click(screen.getByTestId("dispatch-chat-send"));

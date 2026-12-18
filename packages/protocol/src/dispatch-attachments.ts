@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  CHAT_MESSAGE_MAX_QUOTES,
+  ChatQuoteSchema,
+} from "./chat-quotes.js";
 import { ChatInteractionModeSchema } from "./super-agent-harness.js";
 
 export const DISPATCH_IMAGE_ALLOWED_MIME_TYPES = [
@@ -52,14 +56,23 @@ export const SendDispatchMessageSchema = z
       .optional()
       .default([]),
     mode: ChatInteractionModeSchema.optional(),
+    quotes: z
+      .array(ChatQuoteSchema)
+      .max(CHAT_MESSAGE_MAX_QUOTES)
+      .optional()
+      .default([]),
   })
   .transform((data) => ({
     text: data.text.trim(),
     attachmentIds: Array.from(new Set(data.attachmentIds)),
     ...(data.mode !== undefined ? { mode: data.mode } : {}),
+    ...(data.quotes.length > 0 ? { quotes: data.quotes } : {}),
   }))
   .refine(
-    (data) => data.text.length > 0 || data.attachmentIds.length > 0,
+    (data) =>
+      data.text.length > 0 ||
+      data.attachmentIds.length > 0 ||
+      Boolean(data.quotes?.some((q) => Boolean(q.note?.trim()))),
     {
       message: "请输入消息内容或至少附带一张图片",
       path: ["text"],

@@ -157,6 +157,9 @@ export function writeOpenCodeCoordinatorConfig(
 
   const configPath = path.join(coordDir, "opencode.json");
   const payload = {
+    plugins: [],
+    lsp: {},
+    mcp: {},
     agent: {
       "gs-coordinator": {
         description: agentDescription,
@@ -187,7 +190,15 @@ export function writeOpenCodeCoordinatorConfig(
     },
   };
   fs.writeFileSync(configPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-  return { extraEnv: { XDG_CONFIG_HOME: xdgConfigHome } };
+  return {
+    extraEnv: {
+      XDG_CONFIG_HOME: xdgConfigHome,
+      OPENCODE_CONFIG: configPath,
+      OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
+      OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
+      OPENCODE_DISABLE_AUTOUPDATE: "true",
+    },
+  };
 }
 
 const PREFERRED_SUBSCRIPTION_MODELS = [
@@ -337,56 +348,55 @@ export function getBuiltinProviderCandidatePaths(
   const voltaHome = getEnvValueCaseInsensitive(env, "VOLTA_HOME")?.trim();
   const choco = getEnvValueCaseInsensitive(env, "ChocolateyInstall")?.trim();
 
+  const joinWin = path.join;
   const raw: Array<string | null> = [];
   if (command === "opencode") {
     raw.push(
-      path.join(home, ".opencode", "bin", "opencode"),
-      path.join(home, ".local", "bin", "opencode"),
-      appData ? path.join(appData, "npm", "opencode") : null,
-      pnpmHome ? path.join(pnpmHome, "opencode") : null,
-      localAppData ? path.join(localAppData, "pnpm", "opencode") : null,
-      bunInstall ? path.join(bunInstall, "bin", "opencode") : null,
-      path.join(home, ".bun", "bin", "opencode"),
-      scoop ? path.join(scoop, "shims", "opencode") : null,
-      path.join(home, "scoop", "shims", "opencode"),
-      localAppData ? path.join(localAppData, "Programs", "opencode", "opencode") : null,
-      localAppData ? path.join(localAppData, "Programs", "opencode", "bin", "opencode") : null,
-      localAppData ? path.join(localAppData, "opencode", "opencode") : null,
-      programFiles ? path.join(programFiles, "opencode", "opencode") : null,
-      voltaHome ? path.join(voltaHome, "bin", "opencode") : null,
-      choco ? path.join(choco, "bin", "opencode") : null,
+      joinWin(home, ".opencode", "bin", "opencode"),
+      joinWin(home, ".local", "bin", "opencode"),
+      appData ? joinWin(appData, "npm", "opencode") : null,
+      pnpmHome ? joinWin(pnpmHome, "opencode") : null,
+      localAppData ? joinWin(localAppData, "pnpm", "opencode") : null,
+      bunInstall ? joinWin(bunInstall, "bin", "opencode") : null,
+      joinWin(home, ".bun", "bin", "opencode"),
+      scoop ? joinWin(scoop, "shims", "opencode") : null,
+      joinWin(home, "scoop", "shims", "opencode"),
+      localAppData ? joinWin(localAppData, "Programs", "opencode", "bin", "opencode") : null,
+      localAppData ? joinWin(localAppData, "opencode", "bin", "opencode") : null,
+      programFiles ? joinWin(programFiles, "opencode", "bin", "opencode") : null,
+      voltaHome ? joinWin(voltaHome, "bin", "opencode") : null,
+      choco ? joinWin(choco, "bin", "opencode") : null,
       "C:\\ProgramData\\chocolatey\\bin\\opencode",
-      path.join(home, ".cargo", "bin", "opencode"),
-      path.join(home, "go", "bin", "opencode"),
+      joinWin(home, ".cargo", "bin", "opencode"),
+      joinWin(home, "go", "bin", "opencode"),
     );
   } else if (command === "agy") {
     raw.push(
-      path.join(home, ".antigravity", "bin", "agy"),
-      path.join(home, ".gemini", "antigravity-cli", "bin", "agy"),
-      path.join(home, ".local", "bin", "agy"),
-      localAppData ? path.join(localAppData, "Programs", "Antigravity", "bin", "agy") : null,
-      localAppData ? path.join(localAppData, "Programs", "Antigravity", "agy") : null,
-      localAppData ? path.join(localAppData, "Programs", "antigravity", "bin", "agy") : null,
-      localAppData ? path.join(localAppData, "Antigravity", "bin", "agy") : null,
-      programFiles ? path.join(programFiles, "Antigravity", "bin", "agy") : null,
-      programFilesX86 ? path.join(programFilesX86, "Antigravity", "bin", "agy") : null,
-      appData ? path.join(appData, "npm", "agy") : null,
-      pnpmHome ? path.join(pnpmHome, "agy") : null,
-      localAppData ? path.join(localAppData, "pnpm", "agy") : null,
-      bunInstall ? path.join(bunInstall, "bin", "agy") : null,
-      path.join(home, ".bun", "bin", "agy"),
-      scoop ? path.join(scoop, "shims", "agy") : null,
-      path.join(home, "scoop", "shims", "agy"),
-      voltaHome ? path.join(voltaHome, "bin", "agy") : null,
-      choco ? path.join(choco, "bin", "agy") : null,
+      joinWin(home, ".antigravity", "bin", "agy"),
+      joinWin(home, ".gemini", "antigravity-cli", "bin", "agy"),
+      joinWin(home, ".local", "bin", "agy"),
+      localAppData ? joinWin(localAppData, "Programs", "Antigravity", "bin", "agy") : null,
+      localAppData ? joinWin(localAppData, "Programs", "antigravity", "bin", "agy") : null,
+      localAppData ? joinWin(localAppData, "Antigravity", "bin", "agy") : null,
+      programFiles ? joinWin(programFiles, "Antigravity", "bin", "agy") : null,
+      programFilesX86 ? joinWin(programFilesX86, "Antigravity", "bin", "agy") : null,
+      appData ? joinWin(appData, "npm", "agy") : null,
+      pnpmHome ? joinWin(pnpmHome, "agy") : null,
+      localAppData ? joinWin(localAppData, "pnpm", "agy") : null,
+      bunInstall ? joinWin(bunInstall, "bin", "agy") : null,
+      joinWin(home, ".bun", "bin", "agy"),
+      scoop ? joinWin(scoop, "shims", "agy") : null,
+      joinWin(home, "scoop", "shims", "agy"),
+      voltaHome ? joinWin(voltaHome, "bin", "agy") : null,
+      choco ? joinWin(choco, "bin", "agy") : null,
       "C:\\ProgramData\\chocolatey\\bin\\agy",
     );
   } else {
     raw.push(
-      path.join(home, ".local", "bin", command),
-      appData ? path.join(appData, "npm", command) : null,
-      localAppData ? path.join(localAppData, "pnpm", command) : null,
-      path.join(home, "scoop", "shims", command),
+      joinWin(home, ".local", "bin", command),
+      appData ? joinWin(appData, "npm", command) : null,
+      localAppData ? joinWin(localAppData, "pnpm", command) : null,
+      joinWin(home, "scoop", "shims", command),
     );
   }
 
@@ -440,15 +450,49 @@ function isWindowsRunnableExtension(ext: string): boolean {
   return WINDOWS_RUNNABLE_EXTS.has(ext.toLowerCase());
 }
 
-function isPeBinary(filePath: string): boolean {
+const PE_SUBSYSTEM_WINDOWS_GUI = 2;
+
+/**
+ * Inspects a Windows PE header (`MZ` -> `e_lfanew` -> `PE\0\0` -> OptionalHeader.Subsystem).
+ * Returns:
+ * - `{ isPe: false, subsystem: null }` if not a PE file (e.g. POSIX `#!/bin/sh` shim);
+ * - `{ isPe: true, subsystem }` where `2` = Windows GUI desktop app and `3` = Windows CUI console CLI.
+ */
+function inspectPeHeader(filePath: string): { isPe: boolean; subsystem: number | null } {
   let fd: number | null = null;
   try {
     fd = fs.openSync(filePath, "r");
-    const buf = Buffer.alloc(2);
-    const bytesRead = fs.readSync(fd, buf, 0, 2, 0);
-    return bytesRead >= 2 && buf[0] === 0x4d && buf[1] === 0x5a;
+    const dosHeader = Buffer.alloc(64);
+    const dosRead = fs.readSync(fd, dosHeader, 0, 64, 0);
+    if (dosRead < 2 || dosHeader[0] !== 0x4d || dosHeader[1] !== 0x5a) {
+      return { isPe: false, subsystem: null };
+    }
+    if (dosRead < 64) {
+      return { isPe: true, subsystem: null };
+    }
+    const peOffset = dosHeader.readUInt32LE(0x3c);
+    if (peOffset < 0x40 || peOffset > 1024 * 1024) {
+      return { isPe: true, subsystem: null };
+    }
+    const peBuf = Buffer.alloc(0x60);
+    const peRead = fs.readSync(fd, peBuf, 0, peBuf.length, peOffset);
+    if (
+      peRead < 0x5e ||
+      peBuf[0] !== 0x50 ||
+      peBuf[1] !== 0x45 ||
+      peBuf[2] !== 0x00 ||
+      peBuf[3] !== 0x00
+    ) {
+      return { isPe: true, subsystem: null };
+    }
+    const optHeaderMagic = peBuf.readUInt16LE(24);
+    // PE32 (0x10b) and PE32+ (0x20b) both store Subsystem at OptionalHeader + 68 (0x44) -> peBuf + 24 + 68 = 92 (0x5c)
+    if (optHeaderMagic === 0x010b || optHeaderMagic === 0x020b) {
+      return { isPe: true, subsystem: peBuf.readUInt16LE(24 + 68) };
+    }
+    return { isPe: true, subsystem: null };
   } catch {
-    return false;
+    return { isPe: false, subsystem: null };
   } finally {
     if (fd !== null) {
       try {
@@ -456,6 +500,11 @@ function isPeBinary(filePath: string): boolean {
       } catch {}
     }
   }
+}
+
+function isPeBinary(filePath: string): boolean {
+  const info = inspectPeHeader(filePath);
+  return info.isPe && info.subsystem !== PE_SUBSYSTEM_WINDOWS_GUI;
 }
 
 function getWindowsExtensions(env: NodeJS.ProcessEnv): string[] {
@@ -494,11 +543,20 @@ function isExecutable(filePath: string, isWin = process.platform === "win32"): b
       return false;
     }
     const ext = path.extname(filePath).toLowerCase();
+    if (ext === ".exe") {
+      // Reject Windows GUI desktop executables (IMAGE_SUBSYSTEM_WINDOWS_GUI = 2) so probing
+      // `opencode acp` / `agy acp` never accidentally launches GUI app windows in a loop.
+      const pe = inspectPeHeader(filePath);
+      if (pe.isPe && pe.subsystem === PE_SUBSYSTEM_WINDOWS_GUI) {
+        return false;
+      }
+      return true;
+    }
     if (isWindowsRunnableExtension(ext)) {
       return true;
     }
     if (ext === "") {
-      // Only allow extensionless files on Windows if they are genuine PE ("MZ") binaries,
+      // Only allow extensionless files on Windows if they are genuine non-GUI PE ("MZ") binaries,
       // skipping POSIX `#!/bin/sh` shims created by npm/pnpm/Antigravity.
       return isPeBinary(filePath);
     }
@@ -650,6 +708,8 @@ export interface AcpProviderRegistryOptions {
   skipDefaultBuiltins?: boolean;
   cacheTtlMs?: number;
   failureCacheTtlMs?: number;
+  maxFailureBackoffMs?: number;
+  now?: () => number;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
@@ -657,15 +717,18 @@ export interface AcpProviderRegistryOptions {
 
 /**
  * Extensible ACP provider registry with binary resolution, capability auto-discovery,
- * TTL caching, and runtime registration for future CLIs (Claude Code, Codex, etc.).
+ * TTL caching, exponential failure backoff, and runtime registration for future CLIs.
  */
 export class AcpProviderRegistry {
   private readonly descriptors = new Map<string, AcpProviderDescriptor>();
   private readonly cacheTtlMs: number;
   private readonly failureCacheTtlMs: number;
+  private readonly maxFailureBackoffMs: number;
+  private readonly nowFn: () => number;
   private readonly platform: NodeJS.Platform;
   private readonly env: NodeJS.ProcessEnv;
   private readonly degradedModelProbeIds = new Set<string>();
+  private consecutiveFailureCount = 0;
   private cachedAt = 0;
   private cacheExpiresAt = 0;
   private cachedList: DiscoveredProviderInfo[] | null = null;
@@ -674,6 +737,8 @@ export class AcpProviderRegistry {
   constructor(options: AcpProviderRegistryOptions = {}) {
     this.cacheTtlMs = options.cacheTtlMs ?? 300_000;
     this.failureCacheTtlMs = options.failureCacheTtlMs ?? 15_000;
+    this.maxFailureBackoffMs = options.maxFailureBackoffMs ?? 15 * 60_000;
+    this.nowFn = options.now ?? (() => Date.now());
     this.platform = options.platform ?? process.platform;
     this.env = options.env ?? process.env;
     if (!options.skipDefaultBuiltins) {
@@ -730,7 +795,7 @@ export class AcpProviderRegistry {
   ): DiscoveredProviderInfo[] | null {
     const shouldRefresh = options.triggerBackgroundRefresh !== false;
     if (this.cachedList) {
-      if (shouldRefresh && Date.now() >= this.cacheExpiresAt) {
+      if (shouldRefresh && this.nowFn() >= this.cacheExpiresAt) {
         void this.discoverAll({ forceRefresh: false }).catch(() => undefined);
       }
       return this.cachedList;
@@ -744,7 +809,10 @@ export class AcpProviderRegistry {
   async discoverAll(
     options: { forceRefresh?: boolean; skipLiveProbe?: boolean; probeModels?: boolean } = {},
   ): Promise<DiscoveredProviderInfo[]> {
-    const now = Date.now();
+    const now = this.nowFn();
+    if (options.forceRefresh) {
+      this.consecutiveFailureCount = 0;
+    }
     if (
       !options.forceRefresh &&
       this.cachedList &&
@@ -769,17 +837,31 @@ export class AcpProviderRegistry {
         }),
       ),
     ).then((results) => {
-      const useShortTtl =
-        results.every((r) => !r.available) ||
+      const hasProbeFailure =
         results.some((r) => r.resolvedPath !== null && !r.available) ||
         (probeModels &&
           results.some(
             (r) => r.available && this.degradedModelProbeIds.has(r.id),
           ));
-      this.cachedAt = Date.now();
-      this.cacheExpiresAt =
-        this.cachedAt +
-        (useShortTtl ? this.failureCacheTtlMs : this.cacheTtlMs);
+      const allUnavailable = results.every((r) => !r.available);
+      const useShortTtl = allUnavailable || hasProbeFailure;
+
+      let nextTtlMs = this.cacheTtlMs;
+      if (useShortTtl) {
+        this.consecutiveFailureCount += 1;
+        // Exponential backoff (1x -> 4x -> 16x -> capped at maxFailureBackoffMs) so 10s UI polling
+        // never triggers repeated CLI probe storms on broken/uninstalled providers.
+        const multiplier = Math.pow(4, Math.max(0, this.consecutiveFailureCount - 1));
+        nextTtlMs = Math.min(
+          this.maxFailureBackoffMs,
+          Math.max(this.failureCacheTtlMs, Math.round(this.failureCacheTtlMs * multiplier)),
+        );
+      } else {
+        this.consecutiveFailureCount = 0;
+      }
+
+      this.cachedAt = this.nowFn();
+      this.cacheExpiresAt = this.cachedAt + nextTtlMs;
       this.cachedList = results;
       return results;
     });
@@ -850,12 +932,20 @@ export class AcpProviderRegistry {
           probeXdgDir = fs.mkdtempSync(path.join(tempRoot, "gs-oc-probe-xdg-"));
           const xdgOpenCode = path.join(probeXdgDir, "opencode");
           fs.mkdirSync(xdgOpenCode, { recursive: true });
+          const isolatedConfigPath = path.join(xdgOpenCode, "opencode.json");
           fs.writeFileSync(
-            path.join(xdgOpenCode, "opencode.json"),
+            isolatedConfigPath,
             JSON.stringify({ plugins: [], lsp: {}, mcp: {} }),
             "utf8",
           );
-          probeExtraEnv = { ...desc.extraEnv, XDG_CONFIG_HOME: probeXdgDir };
+          probeExtraEnv = {
+            ...desc.extraEnv,
+            XDG_CONFIG_HOME: probeXdgDir,
+            OPENCODE_CONFIG: isolatedConfigPath,
+            OPENCODE_DISABLE_DEFAULT_PLUGINS: "true",
+            OPENCODE_DISABLE_LSP_DOWNLOAD: "true",
+            OPENCODE_DISABLE_AUTOUPDATE: "true",
+          };
         } catch {
           probeXdgDir = null;
         }

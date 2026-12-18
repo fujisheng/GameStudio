@@ -1416,6 +1416,7 @@ window.createUnityInstance = createUnityInstance;
     const child = spawn(selectedEditor.editorPath, args, {
       cwd: inspection.workspacePath,
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
     this.runningProcesses.set(projectId, child);
 

@@ -381,6 +381,7 @@ export async function registerDispatchRoutes(
         text: body.text,
         targetProjectIds: body.targetProjectIds,
         attachmentIds: body.attachmentIds,
+        ...(body.quotes?.length ? { quotes: body.quotes } : {}),
         authorUserId: req.authUser!.id,
         canManageProjects: ctx.authService.hasPermission(
           req.authUser!,
@@ -571,11 +572,18 @@ export async function registerDispatchRoutes(
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "discuss", projectId);
       const body = validateInput(SendDispatchMessageSchema, req.body);
+      const sendOpts =
+        body.mode !== undefined || body.quotes?.length
+          ? {
+              ...(body.mode !== undefined ? { mode: body.mode } : {}),
+              ...(body.quotes?.length ? { quotes: body.quotes } : {}),
+            }
+          : undefined;
       const result = ctx.dispatcherService.sendUserMessage(
         projectId,
         body.text,
         body.attachmentIds,
-        body.mode ? { mode: body.mode } : undefined,
+        sendOpts,
       );
       return reply.status(202).send(result);
     },
@@ -782,6 +790,7 @@ export async function registerDispatchRoutes(
         jobId,
         body.message,
         body.interrupt ?? false,
+        body.quotes ?? [],
       );
     },
   );
@@ -802,6 +811,7 @@ export async function registerDispatchRoutes(
         jobId,
         body.message,
         body.interrupt ?? false,
+        body.quotes ?? [],
       );
     },
   );

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import type {
-  UpdateChannel,
-  UpdateDistributionStatus,
+import {
+  compareSemver,
+  type UpdateChannel,
+  type UpdateDistributionStatus,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import {
@@ -11,16 +12,21 @@ import {
 } from "./settings/SettingsControls";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
-import { api } from "../lib/api";
+import { api, type HealthzStatus } from "../lib/api";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import {
   bootstrapDesktopRuntime,
   getAppPlatformLabel,
+  getRelayAccessToken,
   isCapacitorRuntime,
+  isLocalLoopbackServerUrl,
   isMacDesktopPlatform,
   isTauriRuntime,
+  restartDesktopLocalServer,
+  subscribeDesktopUpdateProgress,
+  type DesktopUpdateProgressPayload,
 } from "../lib/runtime";
-import { getClientWebBuildId } from "../lib/web-build";
+import { getClientAppVersion, getClientWebBuildId } from "../lib/web-build";
 import {
   applyAndroidApkUpdate,
   applyDesktopUpdate,
@@ -60,7 +66,9 @@ export function UpdateDistributionSettingsCard({
   const isMacDesktop = isMacDesktopPlatform();
   const isMobile = isCapacitorRuntime();
   const clientBuildId = getClientWebBuildId();
+  const clientAppVersion = getClientAppVersion();
   const [desktopAppVersion, setDesktopAppVersion] = useState<string | null>(null);
+  const [healthz, setHealthz] = useState<HealthzStatus | null>(null);
 
   const [prefs, setPrefs] = useState<UpdatePreferences>(() =>
     loadUpdatePreferences(),
@@ -72,6 +80,10 @@ export function UpdateDistributionSettingsCard({
   );
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [restartingServer, setRestartingServer] = useState(false);
+  const [updateProgressText, setUpdateProgressText] = useState<string | null>(
+    null,
+  );
   const [rollingBack, setRollingBack] = useState(false);
   const [syncingGithub, setSyncingGithub] = useState(false);
   const [selectedHistoryId, setSelectedHistoryId] = useState("");
@@ -82,8 +94,21 @@ export function UpdateDistributionSettingsCard({
   const loadServerUpdateStatus = useCallback(
     async (channel: UpdateChannel) => {
       try {
-        const res = await api.getUpdateStatus(channel);
-        if (!res || typeof res !== "object") return;
+        const [statusRes, healthzRes] = await Promise.allSettled([
+          api.getUpdateStatus(channel),
+          api.getHealthz(),
+        ]);
+        if (healthzRes.status === "fulfilled" && healthzRes.value) {
+          setHealthz(healthzRes.value);
+        }
+        if (
+          statusRes.status !== "fulfilled" ||
+          !statusRes.value ||
+          typeof statusRes.value !== "object"
+        ) {
+          return;
+        }
+        const res = statusRes.value;
         const normalizedHistory = Array.isArray(res.history) ? res.history : [];
         setServerStatus({
           ...res,
@@ -104,6 +129,24 @@ export function UpdateDistributionSettingsCard({
     },
     [],
   );
+
+  useEffect(() => {
+    if (!applying || !isDesktop) {
+      setUpdateProgressText(null);
+      return;
+    }
+    return subscribeDesktopUpdateProgress((payload: DesktopUpdateProgressPayload) => {
+      if (payload.phase === "downloading" && payload.totalBytes && payload.totalBytes > 0) {
+        const pct = Math.min(
+          100,
+          Math.round((payload.downloadedBytes / payload.totalBytes) * 100),
+        );
+        setUpdateProgressText(`正在下载桌面端 v${payload.version ?? ""}（${pct}%）`);
+      } else if (payload.message) {
+        setUpdateProgressText(payload.message);
+      }
+    });
+  }, [applying, isDesktop]);
 
   useEffect(() => {
     void loadServerUpdateStatus(prefs.channel);
@@ -172,6 +215,8 @@ export function UpdateDistributionSettingsCard({
           channel: prefs.channel,
           mirrorBaseUrl: prefs.mirrorBaseUrl,
           githubRepo: prefs.githubRepo,
+          preferredEndpoint: checkOutcome.desktopUpdate.sourceEndpoint ?? null,
+          expectedVersion: checkOutcome.desktopUpdate.version ?? null,
           relaunch: true,
         });
       } else if (
@@ -254,6 +299,53 @@ export function UpdateDistributionSettingsCard({
     }
   };
 
+  const isLocalDesktopServer =
+    isDesktop && !getRelayAccessToken() && isLocalLoopbackServerUrl();
+  const effectiveServerVersion =
+    serverStatus?.serverVersion ?? healthz?.serverVersion ?? null;
+  const desktopAheadOfServer = Boolean(
+    isLocalDesktopServer &&
+      desktopAppVersion &&
+      effectiveServerVersion &&
+      compareSemver(desktopAppVersion, effectiveServerVersion) > 0,
+  );
+  const serverNeedsRestart = Boolean(
+    desktopAheadOfServer ||
+      healthz?.serverCodeStale ||
+      (healthz?.pendingMigrationsCount ?? 0) > 0 ||
+      healthz?.buildMismatch,
+  );
+  const canRestartServer = Boolean(
+    serverNeedsRestart && (isLocalDesktopServer || canManage),
+  );
+
+  const handleRestartServer = async () => {
+    setRestartingServer(true);
+    try {
+      if (isLocalDesktopServer) {
+        const res = await restartDesktopLocalServer();
+        if (!res.ok) {
+          throw new Error(res.error || "重启本地服务端失败");
+        }
+        onNotice?.("本地服务端已重启并切换至最新运行版本");
+        await loadServerUpdateStatus(prefs.channel);
+      } else {
+        const res = await api.restartServer("update_settings_restart");
+        if (!res.ok) {
+          throw new Error(res.message || "当前部署环境不支持远程自动重启");
+        }
+        onNotice?.(res.message || "服务端正在平滑重启，请稍候数秒自动重连");
+        window.setTimeout(() => {
+          void loadServerUpdateStatus(prefs.channel);
+        }, 2500);
+      }
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : "重启服务端失败");
+    } finally {
+      setRestartingServer(false);
+    }
+  };
+
   const platformLabel =
     platform === "desktop"
       ? "桌面端（Tauri）"
@@ -289,6 +381,24 @@ export function UpdateDistributionSettingsCard({
               <StudioIcon name="refresh" size="xs" spin={checking} />
               <span>{checking ? "检查中..." : "检查更新"}</span>
             </button>
+            {canRestartServer && (
+              <button
+                type="button"
+                data-testid="update-restart-server-button"
+                disabled={restartingServer}
+                onClick={() => void handleRestartServer()}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+              >
+                <StudioIcon name="refresh" size="xs" spin={restartingServer} />
+                <span>
+                  {restartingServer
+                    ? "重启服务端中..."
+                    : isLocalDesktopServer
+                      ? "重启本地服务端"
+                      : "重启服务端"}
+                </span>
+              </button>
+            )}
             {checkOutcome?.status === "update_available" &&
               (isDesktop || isMobile) && (
                 <button
@@ -311,10 +421,33 @@ export function UpdateDistributionSettingsCard({
             className="font-mono text-[11px] text-[var(--gs-text)] tabular-nums"
           >
             {desktopAppVersion ? `桌面端 v${desktopAppVersion} · ` : ""}
-            服务端 v{serverStatus?.serverVersion ?? "—"} · Build{" "}
+            {isMobile && clientAppVersion ? `界面 v${clientAppVersion} · ` : ""}
+            服务端 v{effectiveServerVersion ?? "—"} · Build{" "}
             {clientBuildId ?? "dev"}
           </span>
         </SettingsRow>
+        {updateProgressText && (
+          <div
+            data-testid="update-progress-banner"
+            className="gs-callout-success px-4 py-2 text-[11px] text-[var(--gs-text)]"
+          >
+            {updateProgressText}
+          </div>
+        )}
+        {serverNeedsRestart && (
+          <div
+            data-testid="update-server-stale-banner"
+            className="gs-callout-warning px-4 py-2 text-[11px] text-[var(--gs-text-secondary)]"
+          >
+            {desktopAheadOfServer
+              ? `检测到本地服务端（v${effectiveServerVersion}）落后于当前桌面端（v${desktopAppVersion}），请点击「重启本地服务端」使更新立即生效。`
+              : `检测到服务端代码或数据库迁移尚未加载最新构建${
+                  healthz?.pendingMigrationsCount
+                    ? `（待执行迁移 ${healthz.pendingMigrationsCount} 项）`
+                    : ""
+                }，重启服务端即可生效。`}
+          </div>
+        )}
 
         <SettingsRow
           label="更新源优先级"

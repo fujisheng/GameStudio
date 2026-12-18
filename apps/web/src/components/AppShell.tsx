@@ -25,14 +25,20 @@ import {
   resolveMobileBackAction,
 } from "../lib/mobile-navigation";
 import {
+  bootstrapDesktopRuntime,
+  getRelayAccessToken,
   isCapacitorRuntime,
+  isLocalLoopbackServerUrl,
   isMacDesktopPlatform,
   isNativeAppRuntime,
+  isTauriRuntime,
   minimizeOrExitMobileApp,
+  restartDesktopLocalServer,
   subscribeCapacitorBackButton,
   subscribeMobileKeyboard,
   triggerHapticFeedback,
 } from "../lib/runtime";
+import { compareSemver } from "@gamestudio/protocol";
 import { SETTINGS_SECTION_LABELS } from "../lib/settings-catalog";
 import {
   DEFAULT_LEFT_SIDEBAR_WIDTH,
@@ -208,6 +214,8 @@ export function AppShell() {
   const [dismissedUpdateBuildId, setDismissedUpdateBuildId] = useState<string | null>(null);
   const [dismissedDefaultPwdNotice, setDismissedDefaultPwdNotice] = useState(false);
   const [reloadingLatestWeb, setReloadingLatestWeb] = useState(false);
+  const [restartingBackendServer, setRestartingBackendServer] = useState(false);
+  const [desktopAppVersion, setDesktopAppVersion] = useState<string | null>(null);
   const [projectSearchQuery, setProjectSearchQuery] = useState("");
   const [showArchivedProjects, setShowArchivedProjects] = useState(false);
   const [pinnedProjectIds, setPinnedProjectIds] = useState<string[]>(() => {
@@ -270,11 +278,21 @@ export function AppShell() {
     (hasEverConnectedWsRef.current && wsStatus !== "connected");
   const isMacDesktop = isMacDesktopPlatform();
   const isNativeApp = isNativeAppRuntime();
+  const isLocalDesktopServer =
+    isTauriRuntime() && !getRelayAccessToken() && isLocalLoopbackServerUrl();
   const frontendFreshness = evaluateFrontendFreshness({
     clientBuildId: getClientWebBuildId(),
     healthz,
   });
-  const hasRuntimeDrift = frontendFreshness.hasAnyDrift;
+  const desktopServerVersionLagging = Boolean(
+    isLocalDesktopServer &&
+      desktopAppVersion &&
+      healthz?.serverVersion &&
+      compareSemver(desktopAppVersion, healthz.serverVersion) > 0,
+  );
+  const needsServerRestart =
+    frontendFreshness.serverRestartRecommended || desktopServerVersionLagging;
+  const hasRuntimeDrift = frontendFreshness.hasAnyDrift || desktopServerVersionLagging;
   // 仅浏览器 / PWA 走页面刷新提示；桌面端与手机端由 NativeUpdateToast 走真自更新闭环，杜绝原生壳空转刷新
   const showFrontendUpdateToast = Boolean(
     !isNativeApp &&
@@ -288,6 +306,45 @@ export function AppShell() {
       setReloadingLatestWeb(false);
     });
   };
+  const handleRestartServerFromMenu = async () => {
+    setRestartingBackendServer(true);
+    try {
+      if (isLocalDesktopServer) {
+        const res = await restartDesktopLocalServer();
+        if (res.ok) {
+          const latestHealth = await api.getHealthz().catch(() => null);
+          if (latestHealth) {
+            setHealthz(latestHealth);
+          }
+        }
+      } else {
+        await api.restartServer("menu_stale_warning");
+        window.setTimeout(() => {
+          void api
+            .getHealthz()
+            .then((res) => setHealthz(res))
+            .catch(() => undefined);
+        }, 2500);
+      }
+    } finally {
+      setRestartingBackendServer(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    void bootstrapDesktopRuntime()
+      .then((info) => {
+        if (active && info?.appVersion) {
+          setDesktopAppVersion(info.appVersion);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
   const accountMenuPresence = useAnimatedPresence(
     accountMenuOpen && !leftSidebarCollapsed,
     MOTION_DURATIONS.fast,
@@ -1992,7 +2049,7 @@ export function AppShell() {
                   <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[var(--gs-text-secondary)]">
                     <StudioIcon name="shield-alert" size="sm" tone="warning" className="mt-0.5" />
                     <span>
-                      {frontendFreshness.serverRestartRecommended
+                      {needsServerRestart
                         ? `服务版本与前端/迁移存在滞后，建议重启服务端使新版本生效${
                             healthz?.pendingMigrationsCount
                               ? `（待执行迁移 ${healthz.pendingMigrationsCount} 项）`
@@ -2001,22 +2058,43 @@ export function AppShell() {
                         : "检测到网页端已有新版本构建，刷新页面即可加载最新界面与图标"}
                     </span>
                   </div>
-                  {(frontendFreshness.clientBundleStale ||
-                    frontendFreshness.serverWebBuildMismatch) && (
+                  {needsServerRestart && (isLocalDesktopServer || can("governance_manage")) && (
                     <button
                       type="button"
-                      data-testid="reload-latest-web-button"
-                      disabled={reloadingLatestWeb}
+                      data-testid="restart-server-from-menu-button"
+                      disabled={restartingBackendServer}
                       onClick={() => {
-                        setAccountMenuOpen(false);
-                        handleReloadLatestWeb();
+                        void handleRestartServerFromMenu();
                       }}
-                      className="gs-btn-ghost inline-flex w-full items-center justify-center gap-1 rounded-md border border-[var(--gs-border-strong)] px-2 py-1 text-[11px] font-medium transition disabled:opacity-60"
+                      className="gs-btn-primary inline-flex w-full items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition disabled:opacity-60"
                     >
-                      <StudioIcon name="refresh" size="xs" spin={reloadingLatestWeb} />
-                      <span>{reloadingLatestWeb ? "正在清理缓存并刷新..." : "立即刷新加载新版页面"}</span>
+                      <StudioIcon name="refresh" size="xs" spin={restartingBackendServer} />
+                      <span>
+                        {restartingBackendServer
+                          ? "正在重启服务端..."
+                          : isLocalDesktopServer
+                            ? "立即重启本地服务端"
+                            : "立即重启服务端"}
+                      </span>
                     </button>
                   )}
+                  {!isNativeApp &&
+                    (frontendFreshness.clientBundleStale ||
+                      frontendFreshness.serverWebBuildMismatch) && (
+                      <button
+                        type="button"
+                        data-testid="reload-latest-web-button"
+                        disabled={reloadingLatestWeb}
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          handleReloadLatestWeb();
+                        }}
+                        className="gs-btn-ghost inline-flex w-full items-center justify-center gap-1 rounded-md border border-[var(--gs-border-strong)] px-2 py-1 text-[11px] font-medium transition disabled:opacity-60"
+                      >
+                        <StudioIcon name="refresh" size="xs" spin={reloadingLatestWeb} />
+                        <span>{reloadingLatestWeb ? "正在清理缓存并刷新..." : "立即刷新加载新版页面"}</span>
+                      </button>
+                    )}
                 </div>
               )}
 

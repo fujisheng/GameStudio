@@ -191,6 +191,15 @@ export function resolveWebGlSandboxCspHeader(
 }
 
 /** 全量注入 HTTP 路由共享的应用依赖上下文 */
+export interface ServerRestartResponse {
+  mode: "daemon_restart" | "self_respawn" | "unsupported";
+  message: string;
+}
+
+export type ServerRestartHook = (input: {
+  reason?: string;
+}) => Promise<ServerRestartResponse> | ServerRestartResponse;
+
 export interface AppContext {
   config: ServerConfig;
   db: Database.Database;
@@ -225,6 +234,7 @@ export interface AppContext {
   updateDistributionService: UpdateDistributionService;
   studioPluginService: StudioPluginService;
   unityPreviewService: UnityPreviewService;
+  onRequestServerRestart?: ServerRestartHook;
 }
 
 /** 统一校验请求体或查询参数并抛出 400 ServiceError */

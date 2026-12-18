@@ -115,6 +115,7 @@ export async function runGit(
         shell: false,
         encoding: "utf8",
         maxBuffer: 10 * 1024 * 1024,
+        windowsHide: true,
         env: {
           ...process.env,
           GIT_TERMINAL_PROMPT: "0",

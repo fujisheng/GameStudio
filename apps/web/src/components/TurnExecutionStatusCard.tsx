@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { StudioIcon } from "./icons";
+import { QuoteSourceBadge } from "./quotes";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
+import type { QuotedTargetSummary } from "../lib/chat-quotes-ui";
 import {
   formatElapsedCompact,
   type DerivedTurnExecutionStatus,
@@ -98,7 +100,23 @@ interface TurnExecutionStatusCardProps {
   onOpenWorker?: (jobId: string) => void;
   onOpenTrace?: () => void;
   onSteerWorker?: (jobId: string, message: string) => Promise<void> | void;
+  quoteTargetId?: string;
+  quoteSummary?: QuotedTargetSummary;
+  onQuoteStatusCard?: () => void;
+  onInlineAnnotateStatusCard?: () => void;
+  onQuoteWorkerChip?: (worker: TurnActiveWorkerChip) => void;
+  onJumpToReferencingMessage?: () => void;
+  inlineComposer?: ReactNode;
 }
+
+const EMPTY_STATUS_QUOTE_SUMMARY: QuotedTargetSummary = {
+  state: "none",
+  draftCount: 0,
+  referencedCount: 0,
+  draftQuotes: [],
+  referencedQuotes: [],
+  referencingMessageIds: [],
+};
 
 export function TurnExecutionStatusCard({
   status,
@@ -115,6 +133,13 @@ export function TurnExecutionStatusCard({
   onOpenWorker,
   onOpenTrace,
   onSteerWorker,
+  quoteTargetId = "turn-status-card",
+  quoteSummary = EMPTY_STATUS_QUOTE_SUMMARY,
+  onQuoteStatusCard,
+  onInlineAnnotateStatusCard,
+  onQuoteWorkerChip,
+  onJumpToReferencingMessage,
+  inlineComposer,
 }: TurnExecutionStatusCardProps) {
   const [openSteerJobId, setOpenSteerJobId] = useState<string | null>(null);
   const [inlineSteerText, setInlineSteerText] = useState("");
@@ -178,11 +203,23 @@ export function TurnExecutionStatusCard({
         )
       : null;
 
+  const cardQuoteStateClass =
+    quoteSummary.state === "draft"
+      ? "gs-quoted-target-draft"
+      : quoteSummary.state === "referenced"
+        ? "gs-quoted-target-referenced"
+        : "";
+
   return (
     <div
       data-testid="message-execution-status"
       data-stage={status.stage}
       data-spacing-tier={spacingTier}
+      data-quote-target-id={quoteTargetId}
+      data-quote-target-kind="status_card"
+      data-quote-source-label="执行状态卡"
+      data-quote-title={`${status.stageLabel} · ${status.headline}`}
+      data-quote-state={quoteSummary.state}
       role="status"
       aria-live="polite"
       className="gs-status-enter gs-chat-row flex items-start gap-3"
@@ -209,7 +246,7 @@ export function TurnExecutionStatusCard({
         data-testid={
           status.isPlanningCompat ? "coordinator-planning-indicator" : undefined
         }
-        className={`min-w-0 flex-1 overflow-hidden rounded-2xl border ${cardSurfaceClass}`}
+        className={`min-w-0 flex-1 overflow-hidden rounded-2xl border ${cardSurfaceClass} ${cardQuoteStateClass}`}
       >
         {isActive &&
           (deterministicProgressPct !== null ? (
@@ -236,7 +273,7 @@ export function TurnExecutionStatusCard({
               </span>
             </div>
 
-            <div className="flex items-center gap-2 text-[11px] gs-text-muted tabular-nums shrink-0">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] gs-text-muted tabular-nums shrink-0">
               <span className="hidden sm:inline font-mono">
                 {activeAgent} · {effectiveModelLabel}
               </span>
@@ -254,6 +291,15 @@ export function TurnExecutionStatusCard({
                     <span>协作轨迹</span>
                   </button>
                 )}
+              <QuoteSourceBadge
+                targetId={quoteTargetId}
+                summary={quoteSummary}
+                variant="card"
+                canQuote={Boolean(onQuoteStatusCard || onInlineAnnotateStatusCard)}
+                onQuote={onQuoteStatusCard}
+                onInlineAnnotate={onInlineAnnotateStatusCard}
+                onJumpToReference={onJumpToReferencingMessage}
+              />
             </div>
           </div>
 
@@ -432,6 +478,18 @@ export function TurnExecutionStatusCard({
                         <StudioIcon name="message" size="xs" />
                       </button>
                     )}
+                    {onQuoteWorkerChip && (
+                      <button
+                        type="button"
+                        data-testid={`quote-worker-chip-${w.id}`}
+                        aria-label={`引用任务 ${w.taskTitle}`}
+                        title="引用此 Worker 任务卡"
+                        onClick={() => onQuoteWorkerChip(w)}
+                        className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                      >
+                        <StudioIcon name="quote" size="xs" />
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -511,6 +569,8 @@ export function TurnExecutionStatusCard({
               )}
             </div>
           )}
+
+          {inlineComposer}
         </div>
       </div>
     </div>

@@ -553,6 +553,100 @@ export async function ensureDesktopLocalServer(): Promise<{
   };
 }
 
+export interface DesktopUpdateProgressPayload {
+  phase: "downloading" | "installing" | "installed" | string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  version: string | null;
+  message: string | null;
+}
+
+export async function restartDesktopLocalServer(): Promise<{
+  ok: boolean;
+  runtime?: DesktopRuntimeInfo;
+  error?: string;
+}> {
+  if (
+    !isTauriRuntime() ||
+    Boolean(getRelayAccessToken()) ||
+    !isLocalLoopbackServerUrl()
+  ) {
+    return {
+      ok: false,
+      error: "当前未连接本机桌面控制面服务",
+    };
+  }
+  const invoked = await invokeTauriCommandResult<DesktopRuntimeInfo>(
+    "restart_local_server",
+  );
+  if (!invoked.ok) {
+    return { ok: false, error: invoked.error };
+  }
+  if (typeof invoked.data.serverUrl === "string") {
+    const port = extractPortFromUrl(invoked.data.serverUrl);
+    if (port) {
+      desktopLocalServerPort = port;
+    }
+  }
+  return { ok: true, runtime: invoked.data };
+}
+
+export function subscribeDesktopUpdateProgress(
+  onProgress: (payload: DesktopUpdateProgressPayload) => void,
+): () => void {
+  if (typeof window === "undefined" || !isTauriRuntime()) {
+    return () => {};
+  }
+  const win = window as unknown as {
+    __TAURI__?: {
+      event?: {
+        listen?: (
+          event: string,
+          handler: (ev: { payload?: DesktopUpdateProgressPayload }) => void,
+        ) => Promise<() => void> | (() => void);
+      };
+    };
+  };
+  const listenFn = win.__TAURI__?.event?.listen;
+  if (typeof listenFn !== "function") {
+    return () => {};
+  }
+  let cancelled = false;
+  let unlisten: (() => void) | null = null;
+  try {
+    const maybePromise = listenFn("desktop-update-progress", (ev) => {
+      if (!cancelled && ev?.payload) {
+        onProgress(ev.payload);
+      }
+    });
+    if (typeof maybePromise === "function") {
+      unlisten = maybePromise;
+    } else if (maybePromise && typeof maybePromise.then === "function") {
+      void maybePromise
+        .then((fn) => {
+          if (cancelled) {
+            try {
+              fn();
+            } catch {}
+          } else {
+            unlisten = fn;
+          }
+        })
+        .catch(() => undefined);
+    }
+  } catch {
+    return () => {};
+  }
+  return () => {
+    cancelled = true;
+    if (unlisten) {
+      try {
+        unlisten();
+      } catch {}
+    }
+  };
+}
+
 export function subscribeDesktopServerRecovered(
   onRecovered: () => void,
 ): () => void {

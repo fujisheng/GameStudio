@@ -71,6 +71,7 @@ function readBinaryVersion(bin, versionArgs = ["--version"]) {
       encoding: "utf8",
       timeout: 2500,
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     }).trim();
     const firstLine = out.split(/\r?\n/)[0]?.trim() || "installed";
     const semverMatch = /v?\d+\.\d+(?:\.\d+)?(?:-[a-zA-Z0-9.-]+)?/.exec(firstLine);
@@ -255,6 +256,7 @@ function handleValidate(slug, flags, jsonMode) {
       const out = execFileSync(process.execPath, [script, target || "docs/design/gamestudio-product-plan.md", "--json"], {
         cwd: REPO_ROOT,
         encoding: "utf8",
+        windowsHide: true,
       });
       const parsed = JSON.parse(out.trim());
       printResult({ ...parsed, viewerHint: "decision_room" }, jsonMode, parsed.ok ? 0 : 1);

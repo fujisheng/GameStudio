@@ -36,6 +36,7 @@ import {
   PauseGlyph,
   PlayGlyph,
   PlusGlyph,
+  QuoteGlyph,
   RefreshGlyph,
   RetryGlyph,
   SaveGlyph,
@@ -783,6 +784,14 @@ export const STUDIO_ICON_REGISTRY = {
     sourceName: "ProviderOpenCodeGlyph",
     replacesLegacy: "Custom:ProviderOpenCodeIcon",
     semanticNote: "OpenCode ACP 订阅品牌标识",
+  },
+  quote: {
+    component: QuoteGlyph,
+    source: "studio-craft",
+    category: "action",
+    sourceName: "QuoteGlyph",
+    replacesLegacy: "StudioCraft:Quote",
+    semanticNote: "引用消息与卡片上下文",
   },
   radio: {
     component: RadioGlyph,

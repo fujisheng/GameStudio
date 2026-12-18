@@ -175,15 +175,41 @@ public class AppUpdaterPlugin extends Plugin {
         HttpURLConnection conn = null;
         try {
             emitProgress("downloading", 0L, -1L, 0);
-            URL url = new URL(rawUrl);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-            conn.setReadTimeout(READ_TIMEOUT_MS);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestMethod("GET");
+            URL currentUrl = new URL(rawUrl);
+            int status = -1;
+            for (int redirects = 0; redirects < 6; redirects++) {
+                conn = (HttpURLConnection) currentUrl.openConnection();
+                conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(READ_TIMEOUT_MS);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("Cache-Control", "no-cache");
 
-            int status = conn.getResponseCode();
-            if (status < 200 || status >= 300) {
+                status = conn.getResponseCode();
+                if (status == HttpURLConnection.HTTP_MOVED_PERM
+                    || status == HttpURLConnection.HTTP_MOVED_TEMP
+                    || status == HttpURLConnection.HTTP_SEE_OTHER
+                    || status == 307
+                    || status == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.trim().isEmpty()) {
+                        call.reject("APK 下载重定向缺少目标地址", "DOWNLOAD_REDIRECT_ERROR");
+                        return;
+                    }
+                    URL nextUrl = new URL(currentUrl, location.trim());
+                    String nextProto = nextUrl.getProtocol();
+                    if (!"https".equalsIgnoreCase(nextProto) && !"http".equalsIgnoreCase(nextProto)) {
+                        call.reject("APK 重定向协议非法: " + nextProto, "INVALID_APK_URL");
+                        return;
+                    }
+                    currentUrl = nextUrl;
+                    continue;
+                }
+                break;
+            }
+            if (conn == null || status < 200 || status >= 300) {
                 call.reject("APK 下载失败，HTTP 状态码: " + status, "DOWNLOAD_HTTP_ERROR");
                 return;
             }

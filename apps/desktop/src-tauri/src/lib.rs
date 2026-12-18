@@ -1,7 +1,7 @@
 use serde::Serialize;
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 #[cfg(windows)]
@@ -9,7 +9,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -31,8 +31,11 @@ struct DesktopState {
     managed_server: Mutex<bool>,
     spawn_lock: Mutex<()>,
     user_stopped_server: AtomicBool,
+    is_exiting: AtomicBool,
+    updating: AtomicBool,
     last_server_error: Mutex<Option<String>>,
     server_source: Mutex<Option<String>>,
+    instance_guard: Mutex<Option<DesktopInstanceGuard>>,
 }
 
 #[derive(Serialize)]
@@ -160,6 +163,388 @@ pub struct LocalServerProbeInfo {
     pub probe: LocalServerProbe,
     pub server_version: Option<String>,
     pub web_build_id: Option<String>,
+    pub server_code_stale: bool,
+    pub pending_migrations_count: u64,
+    pub build_mismatch: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundledRuntimeFingerprint {
+    pub server_version: Option<String>,
+    pub web_build_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopUpdateCandidateMeta {
+    pub endpoint_index: usize,
+    pub version: String,
+    pub endpoint: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExistingInstanceAction {
+    FocusExistingAndExit,
+    ReplaceExisting,
+}
+
+pub struct DesktopInstanceGuard {
+    lock_path: PathBuf,
+    port: u16,
+    stop_flag: Arc<AtomicBool>,
+    released: AtomicBool,
+}
+
+impl DesktopInstanceGuard {
+    pub fn release(&self) {
+        if self.released.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.stop_flag.store(true, Ordering::SeqCst);
+        let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
+        let _ = TcpStream::connect_timeout(&addr, Duration::from_millis(120));
+        if let Ok(raw) = fs::read_to_string(&self.lock_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                let recorded = val.get("pid").and_then(|v| v.as_u64());
+                if recorded == Some(u64::from(std::process::id())) {
+                    let _ = fs::remove_file(&self.lock_path);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for DesktopInstanceGuard {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+pub enum SingleInstanceOutcome {
+    Acquired(DesktopInstanceGuard),
+    HandedOffToExisting,
+}
+
+/// Windows 后台脱离式子进程创建标志：
+/// - 必须携带 `CREATE_NO_WINDOW` (0x08000000) 隐藏控制台窗口并让子进程继承隐藏控制台；
+/// - 必须携带 `CREATE_NEW_PROCESS_GROUP` (0x00000200) 避免桌面端退出/信号波及后台服务端；
+/// - 严禁与 `DETACHED_PROCESS` (0x00000008) 联用（Win32 规范下两者互斥且会忽略 CREATE_NO_WINDOW）。
+pub fn windows_detached_server_creation_flags() -> u32 {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+}
+
+pub fn should_hide_instead_of_close(is_exiting: bool) -> bool {
+    !is_exiting
+}
+
+pub fn pick_best_desktop_update_index(
+    candidates: &[DesktopUpdateCandidateMeta],
+    preferred_endpoint: Option<&str>,
+) -> Option<usize> {
+    if candidates.is_empty() {
+        return None;
+    }
+    let preferred_trimmed = preferred_endpoint.map(str::trim).filter(|s| !s.is_empty());
+    let mut best_idx: usize = 0;
+    for idx in 1..candidates.len() {
+        let cur = &candidates[idx];
+        let best = &candidates[best_idx];
+        let cur_ver = parse_node_semver(&cur.version);
+        let best_ver = parse_node_semver(&best.version);
+        let cmp = cur_ver.cmp(&best_ver);
+        if cmp == std::cmp::Ordering::Greater {
+            best_idx = idx;
+            continue;
+        }
+        if cmp == std::cmp::Ordering::Equal {
+            let cur_is_pref = preferred_trimmed.is_some_and(|p| cur.endpoint == p);
+            let best_is_pref = preferred_trimmed.is_some_and(|p| best.endpoint == p);
+            if cur_is_pref && !best_is_pref {
+                best_idx = idx;
+            } else if cur_is_pref == best_is_pref && cur.endpoint_index < best.endpoint_index {
+                best_idx = idx;
+            }
+        }
+    }
+    Some(best_idx)
+}
+
+pub fn decide_existing_instance_action(
+    existing_version: &str,
+    new_version: &str,
+    force_replace: bool,
+) -> ExistingInstanceAction {
+    if force_replace {
+        return ExistingInstanceAction::ReplaceExisting;
+    }
+    if let (Some(existing), Some(incoming)) = (
+        parse_node_semver(existing_version),
+        parse_node_semver(new_version),
+    ) {
+        if incoming > existing {
+            return ExistingInstanceAction::ReplaceExisting;
+        }
+    }
+    ExistingInstanceAction::FocusExistingAndExit
+}
+
+fn desktop_instance_lock_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("desktop-instance.json")
+}
+
+fn pending_server_upgrade_marker_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("pending-server-upgrade.json")
+}
+
+fn write_pending_server_upgrade_marker(data_dir: &Path, target_version: &str) {
+    let _ = fs::create_dir_all(data_dir);
+    let path = pending_server_upgrade_marker_path(data_dir);
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let payload = serde_json::json!({
+        "targetVersion": target_version,
+        "requestedAt": ts,
+    });
+    let _ = fs::write(path, payload.to_string());
+}
+
+fn has_pending_server_upgrade_marker(data_dir: &Path) -> bool {
+    pending_server_upgrade_marker_path(data_dir).is_file()
+}
+
+fn clear_pending_server_upgrade_marker(data_dir: &Path) {
+    let _ = fs::remove_file(pending_server_upgrade_marker_path(data_dir));
+}
+
+pub fn notify_existing_instance_at(
+    data_dir: &Path,
+    new_version: &str,
+    force_replace: bool,
+) -> Option<ExistingInstanceAction> {
+    let lock_path = desktop_instance_lock_path(data_dir);
+    let raw = fs::read_to_string(&lock_path).ok()?;
+    let val = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    let pid = val.get("pid").and_then(|v| v.as_u64()).and_then(|n| u32::try_from(n).ok())?;
+    let port = val.get("port").and_then(|v| v.as_u64()).and_then(|n| u16::try_from(n).ok())?;
+    let token = val.get("token").and_then(|v| v.as_str())?;
+    let existing_ver = val
+        .get("version")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0.0.0");
+
+    if pid == 0 || port == 0 || token.trim().is_empty() {
+        return None;
+    }
+    if pid != std::process::id() && !is_pid_alive(pid) {
+        return None;
+    }
+
+    let action = decide_existing_instance_action(existing_ver, new_version, force_replace);
+    let cmd_word = match action {
+        ExistingInstanceAction::FocusExistingAndExit => "FOCUS",
+        ExistingInstanceAction::ReplaceExisting => "QUIT_FOR_UPDATE",
+    };
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    stream
+        .write_all(format!("{cmd_word} {token}\n").as_bytes())
+        .ok()?;
+    let mut resp = String::new();
+    let _ = BufReader::new(stream).read_line(&mut resp);
+    if resp.trim() == "OK" {
+        Some(action)
+    } else {
+        None
+    }
+}
+
+pub fn acquire_or_handoff_single_instance<F1, F2>(
+    data_dir: &Path,
+    app_version: &str,
+    force_replace: bool,
+    on_focus: F1,
+    on_quit_for_update: F2,
+) -> SingleInstanceOutcome
+where
+    F1: Fn() + Send + Sync + 'static,
+    F2: Fn() + Send + Sync + 'static,
+{
+    let lock_path = desktop_instance_lock_path(data_dir);
+    let existing_pid = fs::read_to_string(&lock_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| v.get("pid").and_then(|p| p.as_u64()))
+        .and_then(|n| u32::try_from(n).ok());
+
+    if let Some(action) = notify_existing_instance_at(data_dir, app_version, force_replace) {
+        match action {
+            ExistingInstanceAction::FocusExistingAndExit => {
+                return SingleInstanceOutcome::HandedOffToExisting;
+            }
+            ExistingInstanceAction::ReplaceExisting => {
+                if let Some(old_pid) = existing_pid.filter(|&p| p > 0 && p != std::process::id()) {
+                    let deadline = Instant::now() + Duration::from_secs(4);
+                    while Instant::now() < deadline && is_pid_alive(old_pid) {
+                        std::thread::sleep(Duration::from_millis(80));
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = fs::create_dir_all(data_dir);
+    let listener = match TcpListener::bind("127.0.0.1:0") {
+        Ok(l) => l,
+        Err(_) => {
+            return SingleInstanceOutcome::Acquired(DesktopInstanceGuard {
+                lock_path,
+                port: 0,
+                stop_flag: Arc::new(AtomicBool::new(true)),
+                released: AtomicBool::new(true),
+            });
+        }
+    };
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let token = format!("gs-{}-{nanos}", std::process::id());
+    let payload = serde_json::json!({
+        "pid": std::process::id(),
+        "port": port,
+        "version": app_version,
+        "token": token,
+    });
+    let tmp_lock = lock_path.with_extension(format!("{}.tmp", std::process::id()));
+    if fs::write(&tmp_lock, payload.to_string()).is_ok() {
+        let _ = fs::rename(&tmp_lock, &lock_path);
+    } else {
+        let _ = fs::write(&lock_path, payload.to_string());
+    }
+
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let stop_for_thread = stop_flag.clone();
+    let expected_token = token;
+    let on_focus = Arc::new(on_focus);
+    let on_quit = Arc::new(on_quit_for_update);
+
+    std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if stop_for_thread.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(stream) = incoming else {
+                continue;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+            let mut line = String::new();
+            let mut reader = BufReader::new(stream.try_clone().unwrap_or_else(|_| stream));
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let trimmed = line.trim();
+            let mut parts = trimmed.splitn(2, ' ');
+            let cmd = parts.next().unwrap_or("");
+            let tok = parts.next().unwrap_or("").trim();
+            if tok != expected_token {
+                let _ = reader.into_inner().write_all(b"ERR\n");
+                continue;
+            }
+            match cmd {
+                "FOCUS" => {
+                    let _ = reader.into_inner().write_all(b"OK\n");
+                    on_focus();
+                }
+                "QUIT_FOR_UPDATE" => {
+                    let _ = reader.into_inner().write_all(b"OK\n");
+                    stop_for_thread.store(true, Ordering::SeqCst);
+                    on_quit();
+                    break;
+                }
+                _ => {
+                    let _ = reader.into_inner().write_all(b"ERR\n");
+                }
+            }
+        }
+    });
+
+    SingleInstanceOutcome::Acquired(DesktopInstanceGuard {
+        lock_path,
+        port,
+        stop_flag,
+        released: AtomicBool::new(false),
+    })
+}
+
+pub fn read_bundled_runtime_fingerprint(studio_root: &Path) -> BundledRuntimeFingerprint {
+    let server_version = fs::read_to_string(studio_root.join("apps/server/package.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| {
+            v.get("version")
+                .and_then(|s| s.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    let web_build_id = fs::read_to_string(studio_root.join("apps/web/dist/build-meta.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .and_then(|v| {
+            v.get("buildId")
+                .and_then(|s| s.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    BundledRuntimeFingerprint {
+        server_version,
+        web_build_id,
+    }
+}
+
+pub fn should_restart_local_server_for_update(
+    probe: &LocalServerProbeInfo,
+    app_version: &str,
+    bundled: Option<&BundledRuntimeFingerprint>,
+    has_pending_upgrade_marker: bool,
+) -> bool {
+    if probe.probe != LocalServerProbe::Healthy {
+        return false;
+    }
+    if has_pending_upgrade_marker {
+        return true;
+    }
+    if probe.server_code_stale || probe.pending_migrations_count > 0 || probe.build_mismatch {
+        return true;
+    }
+    if is_server_version_older_than_app(probe.server_version.as_deref(), app_version) {
+        return true;
+    }
+    if let Some(fp) = bundled {
+        if let Some(target_ver) = fp.server_version.as_deref() {
+            if is_server_version_older_than_app(probe.server_version.as_deref(), target_ver) {
+                return true;
+            }
+        }
+        if let (Some(running_build), Some(target_build)) = (
+            probe.web_build_id.as_deref(),
+            fp.web_build_id.as_deref(),
+        ) {
+            if !running_build.is_empty()
+                && !target_build.is_empty()
+                && running_build != target_build
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,11 +585,17 @@ pub fn probe_local_server_info(port: u16) -> LocalServerProbeInfo {
         probe: LocalServerProbe::Down,
         server_version: None,
         web_build_id: None,
+        server_code_stale: false,
+        pending_migrations_count: 0,
+        build_mismatch: false,
     };
     let occupied = LocalServerProbeInfo {
         probe: LocalServerProbe::PortOccupiedByOther,
         server_version: None,
         web_build_id: None,
+        server_code_stale: false,
+        pending_migrations_count: 0,
+        build_mismatch: false,
     };
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -269,10 +660,25 @@ pub fn probe_local_server_info(port: u16) -> LocalServerProbeInfo {
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
+            let server_code_stale = json
+                .get("serverCodeStale")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let pending_migrations_count = json
+                .get("pendingMigrationsCount")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let build_mismatch = json
+                .get("buildMismatch")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             return LocalServerProbeInfo {
                 probe: LocalServerProbe::Healthy,
                 server_version,
                 web_build_id,
+                server_code_stale,
+                pending_migrations_count,
+                build_mismatch,
             };
         }
     }
@@ -281,6 +687,9 @@ pub fn probe_local_server_info(port: u16) -> LocalServerProbeInfo {
             probe: LocalServerProbe::Healthy,
             server_version: None,
             web_build_id: None,
+            server_code_stale: false,
+            pending_migrations_count: 0,
+            build_mismatch: false,
         };
     }
     occupied
@@ -1164,9 +1573,7 @@ fn spawn_local_server_on_port_with_context(
 
     #[cfg(windows)]
     {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        cmd.creation_flags(windows_detached_server_creation_flags());
     }
 
     let mut child = cmd
@@ -1570,7 +1977,24 @@ pub fn should_attempt_server_revive(
     user_stopped: bool,
     secs_since_last_attempt: Option<u64>,
 ) -> bool {
-    if is_listening || user_stopped || consecutive_down < 2 {
+    should_attempt_server_revive_with_update(
+        is_listening,
+        consecutive_down,
+        user_stopped,
+        false,
+        secs_since_last_attempt,
+    )
+}
+
+/// 看门狗自愈判定（含在线更新期保护）：更新安装/停服期间严禁看门狗提前复活旧版服务端。
+pub fn should_attempt_server_revive_with_update(
+    is_listening: bool,
+    consecutive_down: u32,
+    user_stopped: bool,
+    is_updating: bool,
+    secs_since_last_attempt: Option<u64>,
+) -> bool {
+    if is_listening || user_stopped || is_updating || consecutive_down < 2 {
         return false;
     }
     match secs_since_last_attempt {
@@ -1585,14 +2009,23 @@ fn ensure_local_server_inner(
 ) -> Result<bool, String> {
     let port = resolve_server_port();
     let app_version = env!("CARGO_PKG_VERSION");
+    let data_dir = resolve_data_dir();
+    let resolved_root = resolve_studio_root(resource_dir);
+    let bundled_fp = resolved_root
+        .as_ref()
+        .map(|r| read_bundled_runtime_fingerprint(&r.root));
+    let pending_upgrade = has_pending_server_upgrade_marker(&data_dir);
     let probe_info = probe_local_server_info(port);
     if probe_info.probe == LocalServerProbe::Healthy {
-        let stale_server = is_server_version_older_than_app(
-            probe_info.server_version.as_deref(),
-            app_version,
-        ) && resolve_studio_root(resource_dir).is_some();
+        let needs_restart = resolved_root.is_some()
+            && should_restart_local_server_for_update(
+                &probe_info,
+                app_version,
+                bundled_fp.as_ref(),
+                pending_upgrade,
+            );
 
-        if !stale_server {
+        if !needs_restart {
             if state.daemon_pid.lock().map(|g| g.is_none()).unwrap_or(false) {
                 if let Some(pid) = find_listening_gamestudio_pid(port) {
                     if let Ok(mut pid_guard) = state.daemon_pid.lock() {
@@ -1616,13 +2049,18 @@ fn ensure_local_server_inner(
         .spawn_lock
         .lock()
         .map_err(|_| "服务启动锁异常".to_string())?;
-    let data_dir = resolve_data_dir();
+    let mut skip_launch_agent = false;
     let recheck = probe_local_server_info(port);
     if recheck.probe == LocalServerProbe::Healthy {
-        let stale_server =
-            is_server_version_older_than_app(recheck.server_version.as_deref(), app_version)
-                && resolve_studio_root(resource_dir).is_some();
-        if !stale_server {
+        let pending_upgrade_recheck = has_pending_server_upgrade_marker(&data_dir);
+        let needs_restart = resolved_root.is_some()
+            && should_restart_local_server_for_update(
+                &recheck,
+                app_version,
+                bundled_fp.as_ref(),
+                pending_upgrade_recheck,
+            );
+        if !needs_restart {
             if let Ok(mut err_guard) = state.last_server_error.lock() {
                 *err_guard = None;
             }
@@ -1631,18 +2069,26 @@ fn ensure_local_server_inner(
         append_desktop_launch_log(
             &data_dir,
             &format!(
-                "stopping stale local server v{} on :{port} before launching v{app_version}",
-                recheck.server_version.as_deref().unwrap_or("unknown")
+                "stopping stale local server v{} (webBuildId={:?}, stale={}, migrations={}, pendingUpgrade={}) on :{port} before launching v{app_version}",
+                recheck.server_version.as_deref().unwrap_or("unknown"),
+                recheck.web_build_id,
+                recheck.server_code_stale,
+                recheck.pending_migrations_count,
+                pending_upgrade_recheck,
             ),
         );
         #[cfg(target_os = "macos")]
         {
             if try_restart_via_launch_agent(port) {
                 let recheck_after_restart = probe_local_server_info(port);
-                if !is_server_version_older_than_app(
-                    recheck_after_restart.server_version.as_deref(),
+                let still_needs_restart = should_restart_local_server_for_update(
+                    &recheck_after_restart,
                     app_version,
-                ) {
+                    bundled_fp.as_ref(),
+                    false,
+                );
+                if !still_needs_restart {
+                    clear_pending_server_upgrade_marker(&data_dir);
                     let pid = find_listening_gamestudio_pid(port);
                     if let Ok(mut pid_guard) = state.daemon_pid.lock() {
                         *pid_guard = pid;
@@ -1658,6 +2104,14 @@ fn ensure_local_server_inner(
                     }
                     return Ok(true);
                 }
+                // LaunchAgent plist points to an outdated server runtime: boot it out so KeepAlive
+                // does not resurrect the old server, then launch this desktop app's bundled runtime.
+                append_desktop_launch_log(
+                    &data_dir,
+                    "LaunchAgent restarted an outdated server runtime; booting out LaunchAgent and switching to bundled runtime",
+                );
+                try_bootout_launch_agent();
+                skip_launch_agent = true;
             }
         }
         stop_daemon_server_gracefully(state);
@@ -1667,30 +2121,44 @@ fn ensure_local_server_inner(
 
     #[cfg(target_os = "macos")]
     {
-        if try_start_via_launch_agent(port) {
-            let pid = find_listening_gamestudio_pid(port);
-            if let Ok(mut pid_guard) = state.daemon_pid.lock() {
-                *pid_guard = pid;
+        if !skip_launch_agent && try_start_via_launch_agent(port) {
+            let launched_probe = probe_local_server_info(port);
+            let launched_stale = resolved_root.is_some()
+                && should_restart_local_server_for_update(
+                    &launched_probe,
+                    app_version,
+                    bundled_fp.as_ref(),
+                    false,
+                );
+            if !launched_stale {
+                clear_pending_server_upgrade_marker(&data_dir);
+                let pid = find_listening_gamestudio_pid(port);
+                if let Ok(mut pid_guard) = state.daemon_pid.lock() {
+                    *pid_guard = pid;
+                }
+                if let Ok(mut managed) = state.managed_server.lock() {
+                    *managed = false;
+                }
+                if let Ok(mut src) = state.server_source.lock() {
+                    *src = Some("launch_agent".to_string());
+                }
+                if let Ok(mut err_guard) = state.last_server_error.lock() {
+                    *err_guard = None;
+                }
+                append_desktop_launch_log(
+                    &data_dir,
+                    &format!("started local server via LaunchAgent on :{port}"),
+                );
+                return Ok(true);
             }
-            if let Ok(mut managed) = state.managed_server.lock() {
-                *managed = false;
-            }
-            if let Ok(mut src) = state.server_source.lock() {
-                *src = Some("launch_agent".to_string());
-            }
-            if let Ok(mut err_guard) = state.last_server_error.lock() {
-                *err_guard = None;
-            }
-            append_desktop_launch_log(
-                &data_dir,
-                &format!("started local server via LaunchAgent on :{port}"),
-            );
-            return Ok(true);
+            try_bootout_launch_agent();
+            stop_daemon_server_gracefully(state);
         }
     }
 
     match spawn_local_server_on_port_with(state, port, resource_dir, Duration::from_secs(15)) {
         Ok(started) => {
+            clear_pending_server_upgrade_marker(&data_dir);
             if let Ok(mut err_guard) = state.last_server_error.lock() {
                 *err_guard = None;
             }
@@ -1781,7 +2249,14 @@ async fn check_desktop_update(
     let mut errors = Vec::new();
     let mut first_up_to_date_source: Option<String> = None;
 
-    for raw in endpoints {
+    struct CheckedDesktopUpdate {
+        meta: DesktopUpdateCandidateMeta,
+        notes: Option<String>,
+        pub_date: Option<String>,
+    }
+    let mut candidates: Vec<CheckedDesktopUpdate> = Vec::new();
+
+    for (endpoint_index, raw) in endpoints.into_iter().enumerate() {
         let policy = match classify_update_endpoint(&raw) {
             Ok(p) => p,
             Err(err) => {
@@ -1810,16 +2285,14 @@ async fn check_desktop_update(
                         errors.push(format!("{url_str} (download_url): {dl_err}"));
                         continue;
                     }
-                    return Ok(DesktopUpdateCheckResult {
-                        available: true,
-                        current_version,
-                        version: Some(update.version),
+                    candidates.push(CheckedDesktopUpdate {
+                        meta: DesktopUpdateCandidateMeta {
+                            endpoint_index,
+                            version: update.version,
+                            endpoint: url_str,
+                        },
                         notes: update.body,
                         pub_date: update.date.map(|d| d.to_string()),
-                        source_endpoint: Some(url_str),
-                        checked_endpoints,
-                        errors,
-                        install_dir_writable: writable,
                     });
                 }
                 Ok(None) => {
@@ -1841,6 +2314,23 @@ async fn check_desktop_update(
         }
     }
 
+    let metas: Vec<DesktopUpdateCandidateMeta> =
+        candidates.iter().map(|c| c.meta.clone()).collect();
+    if let Some(best_idx) = pick_best_desktop_update_index(&metas, None) {
+        let best = &candidates[best_idx];
+        return Ok(DesktopUpdateCheckResult {
+            available: true,
+            current_version,
+            version: Some(best.meta.version.clone()),
+            notes: best.notes.clone(),
+            pub_date: best.pub_date.clone(),
+            source_endpoint: Some(best.meta.endpoint.clone()),
+            checked_endpoints,
+            errors,
+            install_dir_writable: writable,
+        });
+    }
+
     Ok(DesktopUpdateCheckResult {
         available: false,
         current_version,
@@ -1854,10 +2344,86 @@ async fn check_desktop_update(
     })
 }
 
+fn relaunch_desktop_in_place(app: &AppHandle, _data_dir: &Path) {
+    let state = app.state::<DesktopState>();
+    state.is_exiting.store(true, Ordering::SeqCst);
+
+    if let Ok(mut guard_slot) = state.instance_guard.lock() {
+        if let Some(guard) = guard_slot.take() {
+            guard.release();
+        }
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+
+    let current_pid = std::process::id();
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(bundle_path) = current_app_bundle_path() {
+            if bundle_path.extension().and_then(|e| e.to_str()) == Some("app") {
+                let mut cmd = Command::new("/bin/sh");
+                cmd.args([
+                    "-c",
+                    r#"pid="$1"; bundle="$2"; i=0; while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i+1)); done; open "$bundle" --args --replace-existing"#,
+                    "_",
+                    &current_pid.to_string(),
+                    &bundle_path.to_string_lossy(),
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+                cmd.process_group(0);
+                if cmd.spawn().is_ok() {
+                    app.exit(0);
+                    return;
+                }
+            }
+        }
+        app.restart();
+    }
+
+    #[cfg(windows)]
+    {
+        if let Ok(exe_path) = std::env::current_exe() {
+            let lock_path = desktop_instance_lock_path(_data_dir);
+            let script = format!(
+                "$oldPid={current_pid}; $exe='{}'; $lock='{}'; \
+                 for ($i=0; $i -lt 80; $i++) {{ if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {{ break }}; Start-Sleep -Milliseconds 100 }}; \
+                 Start-Sleep -Milliseconds 900; \
+                 if (Test-Path $lock) {{ try {{ $j = Get-Content $lock -Raw | ConvertFrom-Json; if ($j.pid -and $j.pid -ne $oldPid -and (Get-Process -Id ([int]$j.pid) -ErrorAction SilentlyContinue)) {{ exit 0 }} }} catch {{}} }}; \
+                 Start-Process -FilePath $exe -ArgumentList '--replace-existing'",
+                exe_path.to_string_lossy().replace('\'', "''"),
+                lock_path.to_string_lossy().replace('\'', "''"),
+            );
+            let mut cmd = Command::new("powershell");
+            cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            cmd.creation_flags(windows_detached_server_creation_flags());
+            if cmd.spawn().is_ok() {
+                app.exit(0);
+                return;
+            }
+        }
+        app.restart();
+    }
+
+    #[cfg(all(not(target_os = "macos"), not(windows)))]
+    {
+        let _ = (current_pid, _data_dir);
+        app.restart();
+    }
+}
+
 #[tauri::command]
 async fn install_desktop_update(
     app: AppHandle,
     endpoints: Vec<String>,
+    preferred_endpoint: Option<String>,
+    expected_version: Option<String>,
     relaunch: Option<bool>,
 ) -> Result<String, String> {
     if !is_install_dir_writable() {
@@ -1879,7 +2445,10 @@ async fn install_desktop_update(
 
     let mut errors = Vec::new();
     let mut saw_up_to_date = false;
-    for raw in endpoints {
+    let mut available_updates: Vec<(DesktopUpdateCandidateMeta, tauri_plugin_updater::Update)> =
+        Vec::new();
+
+    for (endpoint_index, raw) in endpoints.into_iter().enumerate() {
         let policy = match classify_update_endpoint(&raw) {
             Ok(p) => p,
             Err(err) => {
@@ -1912,91 +2481,137 @@ async fn install_desktop_update(
                     errors.push(format!("{url_str} (download_url): {dl_err}"));
                     continue;
                 }
-                let target_version = update.version.clone();
-                let mut downloaded: u64 = 0;
-                let app_for_progress = app.clone();
-                let version_for_progress = target_version.clone();
-                let app_for_finish = app.clone();
-                let version_for_finish = target_version.clone();
-
-                let _ = app.emit(
-                    "desktop-update-progress",
-                    DesktopUpdateProgressEvent {
-                        phase: "downloading".to_string(),
-                        downloaded_bytes: 0,
-                        total_bytes: None,
-                        version: Some(target_version.clone()),
-                        message: Some(format!("正在下载并校验桌面端 v{target_version}...")),
-                    },
-                );
-
-                #[cfg(windows)]
-                {
-                    // Stop bundled local server daemon before NSIS overwrites server-runtime\bin\node.exe
-                    // and native .node addons to avoid ERROR_SHARING_VIOLATION file locks on Windows.
-                    let state = app.state::<DesktopState>();
-                    stop_daemon_server_gracefully(&state);
-                }
-
-                update
-                    .download_and_install(
-                        move |chunk_length, content_length| {
-                            downloaded = downloaded.saturating_add(chunk_length as u64);
-                            let _ = app_for_progress.emit(
-                                "desktop-update-progress",
-                                DesktopUpdateProgressEvent {
-                                    phase: "downloading".to_string(),
-                                    downloaded_bytes: downloaded,
-                                    total_bytes: content_length,
-                                    version: Some(version_for_progress.clone()),
-                                    message: None,
-                                },
-                            );
-                        },
-                        move || {
-                            let _ = app_for_finish.emit(
-                                "desktop-update-progress",
-                                DesktopUpdateProgressEvent {
-                                    phase: "installing".to_string(),
-                                    downloaded_bytes: 0,
-                                    total_bytes: None,
-                                    version: Some(version_for_finish.clone()),
-                                    message: Some("Minisign 验签通过，正在替换应用包...".to_string()),
-                                },
-                            );
-                        },
-                    )
-                    .await
-                    .map_err(|e| format!("桌面端更新下载或验签安装失败（当前版本未受损）: {e}"))?;
-
-                let _ = app.emit(
-                    "desktop-update-progress",
-                    DesktopUpdateProgressEvent {
-                        phase: "installed".to_string(),
-                        downloaded_bytes: 0,
-                        total_bytes: None,
-                        version: Some(target_version.clone()),
-                        message: Some(format!("v{target_version} 安装完成，即将重启桌面端（后台服务保持运行）")),
-                    },
-                );
-
-                if relaunch.unwrap_or(true) {
-                    // Background apps/server lives in detached process_group(0) and survives restart seamlessly.
-                    app.restart();
-                }
-                return Ok(target_version);
+                let meta = DesktopUpdateCandidateMeta {
+                    endpoint_index,
+                    version: update.version.clone(),
+                    endpoint: url_str,
+                };
+                available_updates.push((meta, update));
             }
             Ok(None) => {
                 saw_up_to_date = true;
                 if should_continue_after_no_update_response() {
                     continue;
                 }
-                return Err("当前桌面端已是最新版本".to_string());
+                break;
             }
             Err(err) => {
                 errors.push(format!("{url_str}: {err}"));
             }
         }
+    }
+
+    let metas: Vec<DesktopUpdateCandidateMeta> =
+        available_updates.iter().map(|(m, _)| m.clone()).collect();
+    if let Some(best_idx) = pick_best_desktop_update_index(&metas, preferred_endpoint.as_deref()) {
+        let (_, update) = available_updates.swap_remove(best_idx);
+        let target_version = update.version.clone();
+        if let Some(exp) = expected_version.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let (Some(exp_sv), Some(got_sv)) =
+                (parse_node_semver(exp), parse_node_semver(&target_version))
+            {
+                if got_sv < exp_sv {
+                    return Err(format!(
+                        "更新源返回的版本 v{target_version} 低于预期最新版本 v{exp}，已中止安装以避免回退"
+                    ));
+                }
+            }
+        }
+
+        let data_dir = resolve_data_dir();
+        let state = app.state::<DesktopState>();
+        state.updating.store(true, Ordering::SeqCst);
+        write_pending_server_upgrade_marker(&data_dir, &target_version);
+
+        let mut downloaded: u64 = 0;
+        let app_for_progress = app.clone();
+        let version_for_progress = target_version.clone();
+        let app_for_finish = app.clone();
+        let version_for_finish = target_version.clone();
+
+        let _ = app.emit(
+            "desktop-update-progress",
+            DesktopUpdateProgressEvent {
+                phase: "downloading".to_string(),
+                downloaded_bytes: 0,
+                total_bytes: None,
+                version: Some(target_version.clone()),
+                message: Some(format!("正在下载并校验桌面端 v{target_version}...")),
+            },
+        );
+
+        #[cfg(windows)]
+        {
+            // Stop bundled local server daemon and allow WM_CLOSE before NSIS overwrites
+            // GameStudio.exe / server-runtime\bin\node.exe to avoid sharing violations or dual windows.
+            state.is_exiting.store(true, Ordering::SeqCst);
+            stop_daemon_server_gracefully(&state);
+        }
+
+        let install_res = update
+            .download_and_install(
+                move |chunk_length, content_length| {
+                    downloaded = downloaded.saturating_add(chunk_length as u64);
+                    let _ = app_for_progress.emit(
+                        "desktop-update-progress",
+                        DesktopUpdateProgressEvent {
+                            phase: "downloading".to_string(),
+                            downloaded_bytes: downloaded,
+                            total_bytes: content_length,
+                            version: Some(version_for_progress.clone()),
+                            message: None,
+                        },
+                    );
+                },
+                move || {
+                    let _ = app_for_finish.emit(
+                        "desktop-update-progress",
+                        DesktopUpdateProgressEvent {
+                            phase: "installing".to_string(),
+                            downloaded_bytes: 0,
+                            total_bytes: None,
+                            version: Some(version_for_finish.clone()),
+                            message: Some("Minisign 验签通过，正在替换应用包并准备重启服务端...".to_string()),
+                        },
+                    );
+                },
+            )
+            .await;
+
+        if let Err(e) = install_res {
+            state.updating.store(false, Ordering::SeqCst);
+            state.is_exiting.store(false, Ordering::SeqCst);
+            clear_pending_server_upgrade_marker(&data_dir);
+            #[cfg(windows)]
+            {
+                let res_dir = app.path().resource_dir().ok();
+                let _ = ensure_local_server_inner(&state, res_dir.as_deref());
+            }
+            return Err(format!("桌面端更新下载或验签安装失败（当前版本未受损）: {e}"));
+        }
+
+        // Stop outdated local server so the relaunched new desktop app immediately boots
+        // the updated bundled server runtime without serving stale backend code or webBuildId.
+        stop_daemon_server_gracefully(&state);
+
+        let _ = app.emit(
+            "desktop-update-progress",
+            DesktopUpdateProgressEvent {
+                phase: "installed".to_string(),
+                downloaded_bytes: 0,
+                total_bytes: None,
+                version: Some(target_version.clone()),
+                message: Some(format!("v{target_version} 安装完成，正在原位重启桌面端与本地服务端...")),
+            },
+        );
+
+        if relaunch.unwrap_or(true) {
+            relaunch_desktop_in_place(&app, &data_dir);
+        } else {
+            state.updating.store(false, Ordering::SeqCst);
+            state.is_exiting.store(false, Ordering::SeqCst);
+        }
+        return Ok(target_version);
     }
 
     if saw_up_to_date && errors.is_empty() {
@@ -2027,22 +2642,32 @@ fn send_native_notification(app: AppHandle, title: String, body: String) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
 
-#[tauri::command]
-async fn restart_local_server(app: AppHandle) -> Result<DesktopRuntimeInfo, String> {
-    let app_clone = app.clone();
-    let resource_dir = app.path().resource_dir().ok();
-    tauri::async_runtime::spawn_blocking(move || {
-        let port = resolve_server_port();
-        let state = app_clone.state::<DesktopState>();
-        let _guard = state
-            .spawn_lock
-            .lock()
-            .map_err(|_| "服务启动锁异常".to_string())?;
-        state.user_stopped_server.store(false, Ordering::SeqCst);
+fn force_restart_local_server_locked(
+    state: &DesktopState,
+    resource_dir: Option<&Path>,
+) -> Result<(), String> {
+    let port = resolve_server_port();
+    let app_version = env!("CARGO_PKG_VERSION");
+    let data_dir = resolve_data_dir();
+    let resolved_root = resolve_studio_root(resource_dir);
+    let bundled_fp = resolved_root
+        .as_ref()
+        .map(|r| read_bundled_runtime_fingerprint(&r.root));
+    state.user_stopped_server.store(false, Ordering::SeqCst);
 
-        #[cfg(target_os = "macos")]
-        {
-            if try_restart_via_launch_agent(port) {
+    #[cfg(target_os = "macos")]
+    {
+        if try_restart_via_launch_agent(port) {
+            let recheck = probe_local_server_info(port);
+            let still_stale = resolved_root.is_some()
+                && should_restart_local_server_for_update(
+                    &recheck,
+                    app_version,
+                    bundled_fp.as_ref(),
+                    false,
+                );
+            if !still_stale {
+                clear_pending_server_upgrade_marker(&data_dir);
                 let pid = find_listening_gamestudio_pid(port);
                 if let Ok(mut pid_guard) = state.daemon_pid.lock() {
                     *pid_guard = pid;
@@ -2056,16 +2681,30 @@ async fn restart_local_server(app: AppHandle) -> Result<DesktopRuntimeInfo, Stri
                 if let Ok(mut err_guard) = state.last_server_error.lock() {
                     *err_guard = None;
                 }
-                let _ = app_clone.emit(
-                    "local-server-recovered",
-                    serde_json::json!({ "port": port }),
-                );
-                return Ok(build_desktop_runtime_info(&state, resource_dir.as_deref()));
+                return Ok(());
             }
+            try_bootout_launch_agent();
         }
+    }
 
-        stop_daemon_server_gracefully(&state);
-        if let Err(err) = spawn_local_server(&state, resource_dir.as_deref()) {
+    stop_daemon_server_gracefully(state);
+    spawn_local_server(state, resource_dir)?;
+    clear_pending_server_upgrade_marker(&data_dir);
+    Ok(())
+}
+
+#[tauri::command]
+async fn restart_local_server(app: AppHandle) -> Result<DesktopRuntimeInfo, String> {
+    let app_clone = app.clone();
+    let resource_dir = app.path().resource_dir().ok();
+    tauri::async_runtime::spawn_blocking(move || {
+        let port = resolve_server_port();
+        let state = app_clone.state::<DesktopState>();
+        let _guard = state
+            .spawn_lock
+            .lock()
+            .map_err(|_| "服务启动锁异常".to_string())?;
+        if let Err(err) = force_restart_local_server_locked(&state, resource_dir.as_deref()) {
             if let Ok(mut err_guard) = state.last_server_error.lock() {
                 *err_guard = Some(err.clone());
             }
@@ -2112,6 +2751,7 @@ fn set_window_appearance(app: AppHandle, theme: String, bg_hex: Option<String>) 
 
 fn focus_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
     }
@@ -2119,6 +2759,34 @@ fn focus_main_window(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let force_replace = std::env::args().any(|a| a == "--replace-existing");
+    let app_version = env!("CARGO_PKG_VERSION");
+    let data_dir = resolve_data_dir();
+
+    // Cross-platform single-instance preflight BEFORE creating any WebView window:
+    // - Same/older relaunch focuses the existing window and exits immediately (no duplicate windows);
+    // - Newer version or `--replace-existing` asks the older instance to quit cleanly and takes over.
+    if let Some(action) = notify_existing_instance_at(&data_dir, app_version, force_replace) {
+        match action {
+            ExistingInstanceAction::FocusExistingAndExit => return,
+            ExistingInstanceAction::ReplaceExisting => {
+                if let Ok(raw) = fs::read_to_string(desktop_instance_lock_path(&data_dir)) {
+                    if let Some(old_pid) = serde_json::from_str::<serde_json::Value>(&raw)
+                        .ok()
+                        .and_then(|v| v.get("pid").and_then(|p| p.as_u64()))
+                        .and_then(|n| u32::try_from(n).ok())
+                        .filter(|&p| p > 0 && p != std::process::id())
+                    {
+                        let deadline = Instant::now() + Duration::from_secs(4);
+                        while Instant::now() < deadline && is_pid_alive(old_pid) {
+                            std::thread::sleep(Duration::from_millis(80));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let desktop_state = DesktopState::default();
 
     let app = tauri::Builder::default()
@@ -2126,7 +2794,37 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
+            let app_for_focus = app.handle().clone();
+            let app_for_quit = app.handle().clone();
+            match acquire_or_handoff_single_instance(
+                &data_dir,
+                app_version,
+                force_replace,
+                move || focus_main_window(&app_for_focus),
+                move || {
+                    let st = app_for_quit.state::<DesktopState>();
+                    st.is_exiting.store(true, Ordering::SeqCst);
+                    if let Some(win) = app_for_quit.get_webview_window("main") {
+                        let _ = win.hide();
+                    }
+                    app_for_quit.exit(0);
+                },
+            ) {
+                SingleInstanceOutcome::Acquired(guard) => {
+                    let st = app.state::<DesktopState>();
+                    if let Ok(mut slot) = st.instance_guard.lock() {
+                        *slot = Some(guard);
+                    };
+                }
+                SingleInstanceOutcome::HandedOffToExisting => {
+                    let st = app.state::<DesktopState>();
+                    st.is_exiting.store(true, Ordering::SeqCst);
+                    app.handle().exit(0);
+                    return Ok(());
+                }
+            }
+
             let resource_dir = app.path().resource_dir().ok();
             let app_handle_for_server = app.handle().clone();
             let resource_dir_for_server = resource_dir.clone();
@@ -2152,6 +2850,7 @@ pub fn run() {
                     let port = resolve_server_port();
                     let state = app_handle_for_watchdog.state::<DesktopState>();
                     let user_stopped = state.user_stopped_server.load(Ordering::SeqCst);
+                    let is_updating = state.updating.load(Ordering::SeqCst);
                     let listening = is_local_server_listening(port);
                     if listening {
                         consecutive_down = 0;
@@ -2159,10 +2858,11 @@ pub fn run() {
                     }
                     consecutive_down = consecutive_down.saturating_add(1);
                     let secs_since_last = last_revive_attempt.map(|t| t.elapsed().as_secs());
-                    if should_attempt_server_revive(
+                    if should_attempt_server_revive_with_update(
                         listening,
                         consecutive_down,
                         user_stopped,
+                        is_updating,
                         secs_since_last,
                     ) {
                         last_revive_attempt = Some(Instant::now());
@@ -2222,17 +2922,9 @@ pub fn run() {
                                 Ok(guard) => guard,
                                 Err(_) => return,
                             };
-                            state.user_stopped_server.store(false, Ordering::SeqCst);
-                            #[cfg(target_os = "macos")]
-                            if try_restart_via_launch_agent(port) {
-                                let _ = app_handle.emit(
-                                    "local-server-recovered",
-                                    serde_json::json!({ "port": port }),
-                                );
-                                return;
-                            }
-                            stop_daemon_server_gracefully(&state);
-                            if spawn_local_server(&state, resource_dir.as_deref()).is_ok() {
+                            if force_restart_local_server_locked(&state, resource_dir.as_deref())
+                                .is_ok()
+                            {
                                 let _ = app_handle.emit(
                                     "local-server-recovered",
                                     serde_json::json!({ "port": port }),
@@ -2241,10 +2933,13 @@ pub fn run() {
                         });
                     }
                     "quit" => {
+                        let state = app.state::<DesktopState>();
+                        state.is_exiting.store(true, Ordering::SeqCst);
                         app.exit(0);
                     }
                     "quit_all" => {
                         let state = app.state::<DesktopState>();
+                        state.is_exiting.store(true, Ordering::SeqCst);
                         state.user_stopped_server.store(true, Ordering::SeqCst);
                         try_bootout_launch_agent();
                         stop_daemon_server_gracefully(&state);
@@ -2271,8 +2966,15 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
+                let is_exiting = window
+                    .app_handle()
+                    .state::<DesktopState>()
+                    .is_exiting
+                    .load(Ordering::SeqCst);
+                if should_hide_instead_of_close(is_exiting) {
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -2288,10 +2990,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building GameStudio desktop application");
 
-    app.run(|_app_handle, event| {
+    app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            let state = app_handle.state::<DesktopState>();
+            if let Ok(mut guard_slot) = state.instance_guard.lock() {
+                if let Some(guard) = guard_slot.take() {
+                    guard.release();
+                }
+            };
             // Intentionally keep the detached background daemon running across desktop app
-            // quits, reinstalls, and upgrades; users can stop it via tray "退出并停止后台服务".
+            // quits; users can stop it via tray "退出并停止后台服务".
         }
     });
 }
@@ -2867,5 +3575,204 @@ Active Connections
             up_to_date_source.as_deref(),
             Some("http://127.0.0.1:3900/api/updates/desktop/windows/x86_64/0.4.12")
         );
+    }
+
+    #[test]
+    fn windows_detached_server_flags_hide_console_without_conflicting_detached_flag() {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+        let flags = windows_detached_server_creation_flags();
+        assert_ne!(flags & CREATE_NO_WINDOW, 0, "must set CREATE_NO_WINDOW");
+        assert_ne!(
+            flags & CREATE_NEW_PROCESS_GROUP,
+            0,
+            "must set CREATE_NEW_PROCESS_GROUP"
+        );
+        assert_eq!(
+            flags & DETACHED_PROCESS,
+            0,
+            "must NOT combine DETACHED_PROCESS with CREATE_NO_WINDOW (Win32 ignores CREATE_NO_WINDOW)"
+        );
+    }
+
+    #[test]
+    fn picks_highest_semver_across_all_desktop_update_endpoints_and_prefers_lan_on_tie() {
+        let candidates = vec![
+            DesktopUpdateCandidateMeta {
+                endpoint_index: 0,
+                version: "0.4.13".to_string(),
+                endpoint: "http://127.0.0.1:3900/api/updates/desktop/windows/x86_64/0.4.12"
+                    .to_string(),
+            },
+            DesktopUpdateCandidateMeta {
+                endpoint_index: 1,
+                version: "0.4.15".to_string(),
+                endpoint: "https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json"
+                    .to_string(),
+            },
+        ];
+        // GitHub 0.4.15 MUST beat stale LAN 0.4.13
+        assert_eq!(pick_best_desktop_update_index(&candidates, None), Some(1));
+
+        let tied_candidates = vec![
+            DesktopUpdateCandidateMeta {
+                endpoint_index: 0,
+                version: "0.4.15".to_string(),
+                endpoint: "http://127.0.0.1:3900/api/updates/desktop/windows/x86_64/0.4.12"
+                    .to_string(),
+            },
+            DesktopUpdateCandidateMeta {
+                endpoint_index: 1,
+                version: "0.4.15".to_string(),
+                endpoint: "https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json"
+                    .to_string(),
+            },
+        ];
+        // When versions tie, LAN (index 0) wins unless preferred_endpoint explicitly selects index 1
+        assert_eq!(pick_best_desktop_update_index(&tied_candidates, None), Some(0));
+        assert_eq!(
+            pick_best_desktop_update_index(
+                &tied_candidates,
+                Some("https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json")
+            ),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn detects_server_restart_for_stale_code_migrations_build_id_or_upgrade_marker() {
+        let healthy_matching = LocalServerProbeInfo {
+            probe: LocalServerProbe::Healthy,
+            server_version: Some("0.4.15".to_string()),
+            web_build_id: Some("build-new".to_string()),
+            server_code_stale: false,
+            pending_migrations_count: 0,
+            build_mismatch: false,
+        };
+        let bundled_same = BundledRuntimeFingerprint {
+            server_version: Some("0.4.15".to_string()),
+            web_build_id: Some("build-new".to_string()),
+        };
+        assert!(!should_restart_local_server_for_update(
+            &healthy_matching,
+            "0.4.15",
+            Some(&bundled_same),
+            false
+        ));
+
+        // Same SemVer but newer bundled webBuildId -> MUST restart server
+        let bundled_hotfix = BundledRuntimeFingerprint {
+            server_version: Some("0.4.15".to_string()),
+            web_build_id: Some("build-hotfix-r2".to_string()),
+        };
+        assert!(should_restart_local_server_for_update(
+            &healthy_matching,
+            "0.4.15",
+            Some(&bundled_hotfix),
+            false
+        ));
+
+        // Pending desktop upgrade marker -> MUST restart server
+        assert!(should_restart_local_server_for_update(
+            &healthy_matching,
+            "0.4.15",
+            Some(&bundled_same),
+            true
+        ));
+
+        // Server reports serverCodeStale or pendingMigrationsCount > 0 -> MUST restart server
+        let stale_code = LocalServerProbeInfo {
+            server_code_stale: true,
+            ..healthy_matching.clone()
+        };
+        assert!(should_restart_local_server_for_update(
+            &stale_code,
+            "0.4.15",
+            Some(&bundled_same),
+            false
+        ));
+
+        let pending_mig = LocalServerProbeInfo {
+            pending_migrations_count: 2,
+            ..healthy_matching
+        };
+        assert!(should_restart_local_server_for_update(
+            &pending_mig,
+            "0.4.15",
+            Some(&bundled_same),
+            false
+        ));
+    }
+
+    #[test]
+    fn single_instance_handoff_focuses_same_version_and_replaces_older_version() {
+        assert_eq!(
+            decide_existing_instance_action("0.4.15", "0.4.15", false),
+            ExistingInstanceAction::FocusExistingAndExit
+        );
+        assert_eq!(
+            decide_existing_instance_action("0.4.14", "0.4.15", false),
+            ExistingInstanceAction::ReplaceExisting
+        );
+        assert_eq!(
+            decide_existing_instance_action("0.4.15", "0.4.15", true),
+            ExistingInstanceAction::ReplaceExisting
+        );
+        assert!(should_hide_instead_of_close(false));
+        assert!(!should_hide_instead_of_close(true));
+        assert!(!should_attempt_server_revive_with_update(
+            false,
+            5,
+            false,
+            true,
+            Some(30)
+        ));
+
+        // End-to-end loopback single-instance IPC test
+        let tmp = std::env::temp_dir().join(format!("gs-single-inst-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let focused = std::sync::Arc::new(AtomicBool::new(false));
+        let quit_requested = std::sync::Arc::new(AtomicBool::new(false));
+        let focused_cb = focused.clone();
+        let quit_cb = quit_requested.clone();
+
+        let guard = match acquire_or_handoff_single_instance(
+            &tmp,
+            "0.4.14",
+            false,
+            move || focused_cb.store(true, Ordering::SeqCst),
+            move || quit_cb.store(true, Ordering::SeqCst),
+        ) {
+            SingleInstanceOutcome::Acquired(g) => g,
+            SingleInstanceOutcome::HandedOffToExisting => panic!("first instance must acquire"),
+        };
+
+        // Second launch with same version MUST focus existing and exit
+        let second = acquire_or_handoff_single_instance(&tmp, "0.4.14", false, || {}, || {});
+        assert!(matches!(second, SingleInstanceOutcome::HandedOffToExisting));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !focused.load(Ordering::SeqCst) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(focused.load(Ordering::SeqCst), "existing instance must receive FOCUS");
+
+        // Launch with newer version MUST request QUIT_FOR_UPDATE on old instance
+        let sent_quit = notify_existing_instance_at(&tmp, "0.4.15", false);
+        assert_eq!(sent_quit, Some(ExistingInstanceAction::ReplaceExisting));
+        let deadline2 = Instant::now() + Duration::from_secs(2);
+        while !quit_requested.load(Ordering::SeqCst) && Instant::now() < deadline2 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            quit_requested.load(Ordering::SeqCst),
+            "older instance must receive QUIT_FOR_UPDATE"
+        );
+
+        drop(guard);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

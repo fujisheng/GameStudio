@@ -119,10 +119,11 @@ html[data-theme="dark"] .gs-mobile-grouped-list {
     backdrop-filter: blur(10px) saturate(125%);
     border-radius: 20px;
     padding: 10px 12px 10px 14px;
-    box-shadow: none;
   }
 
-  html[data-theme="dark"] .gs-mobile-composer-shell {
+  .gs-mobile-composer-shell:not([data-composer-mode="explore"]):not([data-composer-mode-pulse]),
+  html[data-theme="dark"]
+    .gs-mobile-composer-shell:not([data-composer-mode="explore"]):not([data-composer-mode-pulse]) {
     box-shadow: none;
   }
 }

@@ -160,4 +160,35 @@ export async function registerUpdateRoutes(
       );
     },
   );
+
+  app.post(
+    "/api/updates/restart-server",
+    { preHandler: manageGuard },
+    async (req, reply) => {
+      const body = (req.body ?? {}) as { reason?: unknown };
+      const reason =
+        typeof body.reason === "string" && body.reason.trim()
+          ? body.reason.trim().slice(0, 120)
+          : "manual_update_restart";
+      reply.header("Cache-Control", "no-store, no-cache, must-revalidate");
+      const scheduledAt = Date.now();
+      if (!ctx.onRequestServerRestart) {
+        return {
+          ok: false,
+          mode: "unsupported" as const,
+          scheduledAt,
+          serverVersion: ctx.updateDistributionService.serverVersion,
+          message: "当前运行模式未挂载自动重启控制器，请在桌面端托盘或部署宿主中手动重启服务端",
+        };
+      }
+      const res = await ctx.onRequestServerRestart({ reason });
+      return {
+        ok: res.mode !== "unsupported",
+        mode: res.mode,
+        scheduledAt,
+        serverVersion: ctx.updateDistributionService.serverVersion,
+        message: res.message,
+      };
+    },
+  );
 }

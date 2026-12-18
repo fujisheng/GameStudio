@@ -1,11 +1,13 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
-import type {
-  WorkerStreamDeliveryStatus,
-  WorkerStreamEntry,
-  WorkerStreamEntryKind,
-  WorkerStreamRole,
-  WorkerToolCallStatus,
+import {
+  extractChatQuotesFromPayload,
+  type ChatQuote,
+  type WorkerStreamDeliveryStatus,
+  type WorkerStreamEntry,
+  type WorkerStreamEntryKind,
+  type WorkerStreamRole,
+  type WorkerToolCallStatus,
 } from "@gamestudio/protocol";
 import type { DriverUpdateEvent } from "./runtime-driver.js";
 import type { SchedulingInput, WorkerLiveActivity } from "./types.js";
@@ -35,6 +37,7 @@ interface StreamRow {
   tool_output_preview: string | null;
   delivery_status: WorkerStreamDeliveryStatus | null;
   trigger_id: string | null;
+  quotes_json?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -60,6 +63,18 @@ function newEntryId(): string {
 }
 
 function mapStreamRow(row: StreamRow): WorkerStreamEntry {
+  let quotes: ChatQuote[] | undefined;
+  if (row.quotes_json) {
+    try {
+      const parsed = JSON.parse(row.quotes_json) as unknown;
+      const valid = extractChatQuotesFromPayload({ quotes: parsed });
+      if (valid.length > 0) {
+        quotes = valid;
+      }
+    } catch {
+      // 忽略畸形 quotes_json，保证历史日志流可正常回放
+    }
+  }
   return {
     id: row.id,
     ticketId: row.ticket_id,
@@ -78,6 +93,7 @@ function mapStreamRow(row: StreamRow): WorkerStreamEntry {
     toolOutputPreview: row.tool_output_preview,
     deliveryStatus: row.delivery_status,
     triggerId: row.trigger_id,
+    ...(quotes ? { quotes } : {}),
     streaming: false,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -316,13 +332,17 @@ export class WorkerStreamStore {
   }
 
   private persistEntry(projectId: string, entry: WorkerStreamEntry): void {
+    const quotesJson =
+      entry.quotes && entry.quotes.length > 0
+        ? JSON.stringify(entry.quotes)
+        : null;
     this.db
       .prepare(
         `INSERT INTO worker_stream_entries (
            id, project_id, ticket_id, assignment_id, seq, role, kind, subject, body,
            tool_call_id, tool_title, tool_kind, tool_status, tool_input_summary,
-           tool_duration_ms, tool_output_preview, delivery_status, trigger_id, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           tool_duration_ms, tool_output_preview, delivery_status, trigger_id, quotes_json, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            body = excluded.body,
            tool_title = COALESCE(excluded.tool_title, worker_stream_entries.tool_title),
@@ -332,6 +352,7 @@ export class WorkerStreamStore {
            tool_duration_ms = COALESCE(excluded.tool_duration_ms, worker_stream_entries.tool_duration_ms),
            tool_output_preview = COALESCE(excluded.tool_output_preview, worker_stream_entries.tool_output_preview),
            delivery_status = COALESCE(excluded.delivery_status, worker_stream_entries.delivery_status),
+           quotes_json = COALESCE(excluded.quotes_json, worker_stream_entries.quotes_json),
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -353,6 +374,7 @@ export class WorkerStreamStore {
         entry.toolOutputPreview ?? null,
         entry.deliveryStatus ?? null,
         entry.triggerId ?? null,
+        quotesJson,
         entry.createdAt,
         entry.updatedAt,
       );
@@ -402,11 +424,14 @@ export class WorkerStreamStore {
     body: string;
     triggerId?: string | null;
     deliveryStatus?: WorkerStreamDeliveryStatus;
+    quotes?: ChatQuote[];
     createdAt?: number;
   }): WorkerStreamEntry {
     this.flushBuffer(this.activeThinkingBuf, params.ticketId);
     this.flushBuffer(this.activeAssistantBuf, params.ticketId);
     const now = params.createdAt ?? Date.now();
+    const quotes =
+      params.quotes && params.quotes.length > 0 ? params.quotes : undefined;
     const entry: WorkerStreamEntry = {
       id: newEntryId(),
       ticketId: params.ticketId,
@@ -418,6 +443,7 @@ export class WorkerStreamStore {
       body: params.body.trim(),
       deliveryStatus: params.deliveryStatus ?? "queued",
       triggerId: params.triggerId ?? null,
+      ...(quotes ? { quotes } : {}),
       streaming: false,
       createdAt: now,
       updatedAt: now,

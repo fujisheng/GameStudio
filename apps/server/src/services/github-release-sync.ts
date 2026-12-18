@@ -109,6 +109,7 @@ export function resolveGithubAuthToken(explicitToken?: string | null): string | 
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 3000,
+      windowsHide: true,
     }).trim();
     return out || null;
   } catch {

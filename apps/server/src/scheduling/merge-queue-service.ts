@@ -784,6 +784,7 @@ export class MergeQueueService {
       const targetRaw = execFileSync("git", ["cat-file", "blob", entry.newSha], {
         cwd: wtReal,
         encoding: "utf8",
+        windowsHide: true,
       }).trim();
       const resolvedTarget = path.resolve(wtReal, targetRaw);
       const rootNm = path.join(rootReal, "node_modules");
@@ -1172,7 +1173,7 @@ export class MergeQueueService {
     const diffBuf = execFileSync(
       "git",
       ["diff", "--raw", "--no-abbrev", "-z", "--no-renames", baseCommit, targetCommit],
-      { cwd: wtReal, maxBuffer: 64 * 1024 * 1024 },
+      { cwd: wtReal, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
     );
     const tokens = diffBuf.toString("utf8").split("\0");
     const entries: Array<{
@@ -1218,6 +1219,7 @@ export class MergeQueueService {
         cwd: rootReal,
         input: linkTarget,
         encoding: "utf8",
+        windowsHide: true,
       }).trim();
       return { exists: true, isSymlink: true, hash };
     }
@@ -1225,6 +1227,7 @@ export class MergeQueueService {
       const hash = execFileSync("git", ["hash-object", "--", absPath], {
         cwd: rootReal,
         encoding: "utf8",
+        windowsHide: true,
       }).trim();
       return { exists: true, isSymlink: false, hash };
     }
@@ -1285,6 +1288,7 @@ export class MergeQueueService {
         const blobBuf = execFileSync("git", ["cat-file", "blob", entry.newSha], {
           cwd: wtReal,
           maxBuffer: 64 * 1024 * 1024,
+          windowsHide: true,
         });
         resolvedOps.push({ dstPath, status: entry.status, newMode: entry.newMode, blobBuf });
       }

@@ -653,15 +653,25 @@ export function scaffoldStarterWebGame(params: {
   const hadGitRepo = fs.existsSync(path.join(dirPath, ".git"));
   if (!hadGitRepo) {
     try {
-      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dirPath });
+      execFileSync("git", ["init", "-q", "-b", "main"], {
+        cwd: dirPath,
+        windowsHide: true,
+      });
     } catch {
-      execFileSync("git", ["init", "-q"], { cwd: dirPath });
-      execFileSync("git", ["checkout", "-B", "main"], { cwd: dirPath });
+      execFileSync("git", ["init", "-q"], { cwd: dirPath, windowsHide: true });
+      execFileSync("git", ["checkout", "-B", "main"], {
+        cwd: dirPath,
+        windowsHide: true,
+      });
     }
     execFileSync("git", ["config", "user.email", "studio@gamestudio.local"], {
       cwd: dirPath,
+      windowsHide: true,
     });
-    execFileSync("git", ["config", "user.name", "GameStudio"], { cwd: dirPath });
+    execFileSync("git", ["config", "user.name", "GameStudio"], {
+      cwd: dirPath,
+      windowsHide: true,
+    });
   }
 
   applyProjectStandardization(dirPath, {
@@ -673,9 +683,10 @@ export function scaffoldStarterWebGame(params: {
   });
 
   if (!hadGitRepo) {
-    execFileSync("git", ["add", "."], { cwd: dirPath });
+    execFileSync("git", ["add", "."], { cwd: dirPath, windowsHide: true });
     execFileSync("git", ["commit", "-q", "-m", "chore: init starter game"], {
       cwd: dirPath,
+      windowsHide: true,
     });
   }
 

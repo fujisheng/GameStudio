@@ -7,6 +7,7 @@ import type {
   ReportAnnotationStatus,
   ReportAnnotationTargetKind,
 } from "../lib/api";
+import { isNodeInsideAnnotationUi } from "./report-annotation-dom";
 
 export const ANNOTATION_KIND_ORDER: ReadonlyArray<ReportAnnotationKind> = [
   "issue",
@@ -136,6 +137,23 @@ export function useIsXlDesktop(): boolean {
   return isXl;
 }
 
+/** 检测是否处于 >= 1024px 桌面分栏（用于决定左侧按需批注栏停靠左栏或移动端左滑覆盖） */
+export function useIsLgDesktop(): boolean {
+  const [isLg, setIsLg] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => setIsLg(window.innerWidth >= 1024);
+    sync();
+    window.addEventListener("resize", sync);
+    return () => window.removeEventListener("resize", sync);
+  }, []);
+
+  return isLg;
+}
+
 function getElementFromNode(node: Node | null): Element | null {
   if (!node) return null;
   if (node.nodeType === Node.ELEMENT_NODE) return node as Element;
@@ -178,6 +196,13 @@ export function extractSelectionAnchorFromContainer(
   if (
     !container.contains(range.startContainer) ||
     !container.contains(range.endContainer)
+  ) {
+    return null;
+  }
+  if (
+    isNodeInsideAnnotationUi(range.startContainer) ||
+    isNodeInsideAnnotationUi(range.endContainer) ||
+    isNodeInsideAnnotationUi(range.commonAncestorContainer)
   ) {
     return null;
   }

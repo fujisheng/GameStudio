@@ -151,25 +151,28 @@ export interface CachedQuotaProbeOptions {
   onlyWhenEnabled?: boolean;
   cacheTtlMs?: number;
   errorCacheTtlMs?: number;
+  maxErrorBackoffMs?: number;
   now?: () => number;
   fetcher: () => Promise<ProviderQuotaSnapshotEntry | null>;
 }
 
 /**
- * Wraps a provider quota fetcher with TTL caching and single-flight deduplication
- * so frequent UI polling never spams CLI subprocesses or remote quota endpoints.
+ * Wraps a provider quota fetcher with TTL caching, exponential error backoff, and single-flight
+ * deduplication so frequent UI polling never spams CLI subprocesses or remote quota endpoints.
  */
 export function createCachedQuotaProbe(
   options: CachedQuotaProbeOptions,
 ): SubscriptionQuotaProbe {
   const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
   const errorCacheTtlMs = options.errorCacheTtlMs ?? DEFAULT_ERROR_CACHE_TTL_MS;
+  const maxErrorBackoffMs = options.maxErrorBackoffMs ?? 15 * 60_000;
   const nowFn = options.now ?? (() => Date.now());
 
   let hasCache = false;
   let cachedAt = 0;
   let cachedValue: ProviderQuotaSnapshotEntry | null = null;
   let cachedError: Error | null = null;
+  let consecutiveErrors = 0;
   let inFlight: Promise<ProviderQuotaSnapshotEntry | null> | null = null;
 
   return {
@@ -178,8 +181,15 @@ export function createCachedQuotaProbe(
     onlyWhenEnabled: options.onlyWhenEnabled,
     async probe({ forceRefresh } = {}) {
       const now = nowFn();
+      if (forceRefresh) {
+        consecutiveErrors = 0;
+      }
       if (!forceRefresh && hasCache && cacheTtlMs > 0) {
-        const ttl = cachedError ? errorCacheTtlMs : cacheTtlMs;
+        const errorBackoffTtl = Math.min(
+          maxErrorBackoffMs,
+          Math.round(errorCacheTtlMs * Math.pow(4, Math.max(0, consecutiveErrors - 1))),
+        );
+        const ttl = cachedError ? errorBackoffTtl : cacheTtlMs;
         if (now - cachedAt < ttl) {
           if (cachedError) {
             throw cachedError;
@@ -196,6 +206,7 @@ export function createCachedQuotaProbe(
       run = (async () => {
         try {
           const result = await options.fetcher();
+          consecutiveErrors = 0;
           if (cacheTtlMs > 0) {
             hasCache = true;
             cachedAt = nowFn();
@@ -206,6 +217,7 @@ export function createCachedQuotaProbe(
         } catch (err) {
           const normalized =
             err instanceof Error ? err : new Error(String(err));
+          consecutiveErrors += 1;
           if (cacheTtlMs > 0 && errorCacheTtlMs > 0) {
             hasCache = true;
             cachedAt = nowFn();

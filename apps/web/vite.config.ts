@@ -12,7 +12,22 @@ function generateWebBuildId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function writeBuildMetaPlugin(buildId: string): Plugin {
+function readWebAppVersion(): string {
+  try {
+    const pkgPath = path.resolve(__dirname, "package.json");
+    const parsed = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
+      version?: unknown;
+    };
+    if (typeof parsed.version === "string" && parsed.version.trim()) {
+      return parsed.version.trim();
+    }
+  } catch {
+    // ignore
+  }
+  return "0.4.0";
+}
+
+function writeBuildMetaPlugin(buildId: string, appVersion: string): Plugin {
   let resolvedOutDir = "";
   return {
     name: "gamestudio-write-build-meta",
@@ -24,7 +39,7 @@ function writeBuildMetaPlugin(buildId: string): Plugin {
       fs.mkdirSync(resolvedOutDir, { recursive: true });
       fs.writeFileSync(
         path.join(resolvedOutDir, "build-meta.json"),
-        `${JSON.stringify({ buildId, builtAt: new Date().toISOString() }, null, 2)}\n`,
+        `${JSON.stringify({ buildId, appVersion, builtAt: new Date().toISOString() }, null, 2)}\n`,
         "utf8",
       );
       const swPath = path.join(resolvedOutDir, "sw.js");
@@ -41,10 +56,12 @@ function writeBuildMetaPlugin(buildId: string): Plugin {
 }
 
 const webBuildId = generateWebBuildId();
+const webAppVersion = readWebAppVersion();
 
 export default defineConfig({
   define: {
     __GS_WEB_BUILD_ID__: JSON.stringify(webBuildId),
+    __GS_APP_VERSION__: JSON.stringify(webAppVersion),
   },
   resolve: {
     alias: {
@@ -54,7 +71,7 @@ export default defineConfig({
       ),
     },
   },
-  plugins: [react(), tailwindcss(), writeBuildMetaPlugin(webBuildId)],
+  plugins: [react(), tailwindcss(), writeBuildMetaPlugin(webBuildId, webAppVersion)],
   server: {
     port: 5173,
     proxy: {

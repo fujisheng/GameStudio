@@ -40,12 +40,31 @@ import {
 } from "./MergeConflictCardBody";
 import {
   api,
+  extractChatQuotesFromPayload,
+  hasSendableChatQuoteContent,
+  type ChatQuote,
   type DispatchAttachment,
   type DispatchMessagePagination,
   type DispatchOutlineItem,
   type StudioGlobalDispatchMessage,
   type StudioGlobalThread,
 } from "../lib/api";
+import {
+  appendPendingChatQuote,
+  buildDispatchMessageQuote,
+  buildQuotedTargetIndex,
+  buildStatusCardQuote,
+  buildWorkerChipCardQuote,
+  getQuotedTargetSummary,
+} from "../lib/chat-quotes-ui";
+import {
+  ChatInlineQuoteComposer,
+  ChatQuoteSelectionToolbar,
+  ComposerPendingQuotesBar,
+  MessageQuoteList,
+  QuoteSourceBadge,
+  useChatQuoteHighlights,
+} from "./quotes";
 import { formatTimeShort } from "../lib/format";
 import { getWorkerStatusLabel, getWorkerStatusTone } from "../lib/inspector-ordering";
 import {
@@ -154,6 +173,10 @@ export function StudioGlobalDispatcherChatView({
     DispatchAttachment[]
   >([]);
   const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
+  const [pendingQuotes, setPendingQuotes] = useState<ChatQuote[]>([]);
+  const [inlineQuoteTarget, setInlineQuoteTarget] = useState<ChatQuote | null>(
+    null,
+  );
   const [uploadingImage, setUploadingImage] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -185,6 +208,7 @@ export function StudioGlobalDispatcherChatView({
   ]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
   const messageElRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const sendControllerRef = useRef<AbortController | null>(null);
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -302,19 +326,26 @@ export function StudioGlobalDispatcherChatView({
     overrideText?: string,
     overrideTargetIds?: string[],
     overrideAttachments?: DispatchAttachment[],
+    overrideQuotes?: ChatQuote[],
   ) => {
     const rawText = overrideText ?? text;
     const isFromComposer =
       overrideText === undefined &&
       overrideTargetIds === undefined &&
-      overrideAttachments === undefined;
+      overrideAttachments === undefined &&
+      overrideQuotes === undefined;
     const trimmed = isFromComposer
       ? composeMessageTextWithLinks(rawText, pendingLinks)
       : rawText.trim();
     const targetsToSend = overrideTargetIds ?? selectedTargetIds;
     const attachmentsToSend = overrideAttachments ?? pendingAttachments;
+    const quotesToSend = overrideQuotes ?? (isFromComposer ? pendingQuotes : []);
 
-    if ((!trimmed && attachmentsToSend.length === 0) || sending) {
+    if (
+      (!hasSendableChatQuoteContent(trimmed, quotesToSend) &&
+        attachmentsToSend.length === 0) ||
+      sending
+    ) {
       return;
     }
 
@@ -327,6 +358,7 @@ export function StudioGlobalDispatcherChatView({
       setText("");
       setPendingAttachments([]);
       setPendingLinks([]);
+      setPendingQuotes([]);
       setMentionPopoverOpen(false);
     }
 
@@ -352,6 +384,7 @@ export function StudioGlobalDispatcherChatView({
         targetsToSend.length > 0 ? [...targetsToSend] : undefined,
       attachments:
         attachmentsToSend.length > 0 ? [...attachmentsToSend] : undefined,
+      quotes: quotesToSend.length > 0 ? [...quotesToSend] : undefined,
       sentAt,
       deliveryState: "sending",
       confirmedMessageId: null,
@@ -380,6 +413,7 @@ export function StudioGlobalDispatcherChatView({
         text: trimmed,
         targetProjectIds: targetsToSend,
         attachmentIds: attachmentsToSend.map((a) => a.id),
+        ...(quotesToSend.length > 0 ? { quotes: quotesToSend } : {}),
         signal: controller.signal,
       });
       setPendingTurn((cur) => {
@@ -436,11 +470,18 @@ export function StudioGlobalDispatcherChatView({
   const handleRetryTurn = async () => {
     if (!derivedStatus?.canRetry) return;
     const retryText = derivedStatus.retryText ?? pendingTurn?.text ?? "";
-    if (!retryText && !(pendingTurn?.attachments?.length ?? 0)) return;
+    if (
+      !retryText &&
+      !(pendingTurn?.attachments?.length ?? 0) &&
+      !(pendingTurn?.quotes?.length ?? 0)
+    ) {
+      return;
+    }
     await handleSend(
       retryText,
       pendingTurn?.targetProjectIds ?? selectedTargetIds,
       pendingTurn?.attachments,
+      pendingTurn?.quotes,
     );
   };
 
@@ -452,6 +493,9 @@ export function StudioGlobalDispatcherChatView({
     }
     if (pendingTurn.attachments?.length) {
       setPendingAttachments(pendingTurn.attachments);
+    }
+    if (pendingTurn.quotes?.length) {
+      setPendingQuotes(pendingTurn.quotes);
     }
     setPendingTurn(null);
     inputRef.current?.focus();
@@ -513,9 +557,61 @@ export function StudioGlobalDispatcherChatView({
     setActiveOutlineId(messageId);
     setHighlightedMsgId(messageId);
     const el = messageElRefs.current.get(messageId);
-    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    el?.scrollIntoView?.({ behavior: "smooth", block: "center" });
     setTimeout(() => setHighlightedMsgId(null), 1600);
   };
+
+  const handleStageQuote = useCallback((quote: ChatQuote) => {
+    setPendingQuotes((prev) => appendPendingChatQuote(prev, quote));
+    inputRef.current?.focus();
+  }, []);
+
+  const handleOpenInlineQuote = useCallback((quote: ChatQuote) => {
+    setInlineQuoteTarget(quote);
+  }, []);
+
+  const handleSendInlineQuote = async (updatedQuote: ChatQuote) => {
+    setInlineQuoteTarget(null);
+    await handleSend("", undefined, undefined, [updatedQuote]);
+  };
+
+  const handleJumpToQuotedSource = useCallback(
+    (quote: ChatQuote) => {
+      if (quote.targetKind === "status_card") {
+        const el = streamRef.current?.querySelector(
+          `[data-quote-target-id="${quote.targetId}"]`,
+        ) as HTMLElement | null;
+        el?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+        return;
+      }
+      handleSelectOutlineItem(quote.targetId);
+    },
+    [],
+  );
+
+  const quotedTargetIndex = useMemo(
+    () => buildQuotedTargetIndex(messages, pendingQuotes),
+    [messages, pendingQuotes],
+  );
+  const draftSelectionQuotes = useMemo(
+    () => pendingQuotes.filter((q) => q.scope === "selection"),
+    [pendingQuotes],
+  );
+  const referencedSelectionQuotes = useMemo(() => {
+    const out: ChatQuote[] = [];
+    for (const m of messages) {
+      for (const q of extractChatQuotesFromPayload(m.payload)) {
+        if (q.scope === "selection") out.push(q);
+      }
+    }
+    return out;
+  }, [messages]);
+  useChatQuoteHighlights(
+    streamRef,
+    draftSelectionQuotes,
+    referencedSelectionQuotes,
+    `global:${messages.length}:${pendingQuotes.length}`,
+  );
 
   const loadedMessageIds = useMemo(
     () => new Set(messages.map((m) => m.id)),
@@ -629,6 +725,7 @@ export function StudioGlobalDispatcherChatView({
             className={CHAT_CANVAS_SCROLL_CLASS}
           >
             <div
+              ref={streamRef}
               data-testid="global-chat-stream"
               className={`gs-chat-stream ${CHAT_CANVAS_MAX_WIDTH_CLASS}`}
             >
@@ -774,10 +871,32 @@ export function StudioGlobalDispatcherChatView({
                   const highlightClass = isHighlighted
                     ? "gs-message-jump-highlight"
                     : "";
+                  const msgQuoteSummary = getQuotedTargetSummary(
+                    quotedTargetIndex,
+                    msg.id,
+                  );
+                  const msgQuoteStateClass =
+                    msgQuoteSummary.state === "draft"
+                      ? "gs-quoted-target-draft"
+                      : msgQuoteSummary.state === "referenced"
+                        ? "gs-quoted-target-referenced"
+                        : "";
+                  const jumpToRefMsg = () => {
+                    if (msgQuoteSummary.state === "draft") {
+                      inputRef.current?.focus();
+                    } else if (msgQuoteSummary.referencingMessageIds.length > 0) {
+                      handleSelectOutlineItem(
+                        msgQuoteSummary.referencingMessageIds[
+                          msgQuoteSummary.referencingMessageIds.length - 1
+                        ]!,
+                      );
+                    }
+                  };
 
                   if (msg.role === "user") {
                     const isTrackedUserMsg =
                       persistedTrackedUserMsg?.id === msg.id;
+                    const msgQuotes = extractChatQuotesFromPayload(msg.payload);
                     const hasText = Boolean(msg.contentMd.trim());
                     return (
                       <div
@@ -788,9 +907,17 @@ export function StudioGlobalDispatcherChatView({
                         }}
                         data-testid={`global-msg-${msg.id}`}
                         data-spacing-tier={spacing.tier}
-                        className={`gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end transition ${highlightClass}`}
+                        data-quote-target-id={msg.id}
+                        data-quote-target-kind="user_message"
+                        data-quote-source-label="制作人消息"
+                        data-quote-state={msgQuoteSummary.state}
+                        className={`group gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end transition ${highlightClass}`}
                       >
-                        <div className={CHAT_USER_BUBBLE_CANVAS_CLASS}>
+                        <div className={`${CHAT_USER_BUBBLE_CANVAS_CLASS} ${msgQuoteStateClass}`}>
+                          <MessageQuoteList
+                            quotes={msgQuotes}
+                            onJumpToSource={handleJumpToQuotedSource}
+                          />
                           {msg.targetProjectIds.length > 0 && (
                             <div
                               className={`flex flex-wrap items-center gap-1.5 ${
@@ -844,12 +971,43 @@ export function StudioGlobalDispatcherChatView({
                           })()}
                           {hasText && <div>{msg.contentMd}</div>}
                         </div>
-                        <div className="flex items-center gap-1.5 px-1 text-[10.5px] gs-text-muted tabular-nums">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 px-1 text-[10.5px] gs-text-muted tabular-nums">
+                          <QuoteSourceBadge
+                            targetId={msg.id}
+                            summary={msgQuoteSummary}
+                            variant="message"
+                            onQuote={() =>
+                              handleStageQuote(
+                                buildDispatchMessageQuote(msg, "global_dispatch"),
+                              )
+                            }
+                            onInlineAnnotate={() =>
+                              handleOpenInlineQuote(
+                                buildDispatchMessageQuote(msg, "global_dispatch"),
+                              )
+                            }
+                            onJumpToReference={jumpToRefMsg}
+                          />
                           {isTrackedUserMsg && pendingTurn && (
                             <MessageReceiptBadge state={pendingTurn.deliveryState} />
                           )}
                           <span>{formatTimeShort(msg.createdAt)}</span>
                         </div>
+                        {inlineQuoteTarget?.targetId === msg.id && (
+                          <div className="w-full max-w-[86%] sm:max-w-[78%]">
+                            <ChatInlineQuoteComposer
+                              quote={inlineQuoteTarget}
+                              sessionKind="coordinator"
+                              submitting={sending}
+                              onStageToComposer={(q) => {
+                                handleStageQuote(q);
+                                setInlineQuoteTarget(null);
+                              }}
+                              onSendImmediately={handleSendInlineQuote}
+                              onCancel={() => setInlineQuoteTarget(null)}
+                            />
+                          </div>
+                        )}
                       </div>
                     );
                   }
@@ -859,8 +1017,23 @@ export function StudioGlobalDispatcherChatView({
                     return (
                       <div
                         key={msg.id}
+                        ref={(el) => {
+                          if (el) messageElRefs.current.set(msg.id, el);
+                          else messageElRefs.current.delete(msg.id);
+                        }}
                         data-testid={`global-msg-${msg.id}`}
                         data-spacing-tier={spacing.tier}
+                        data-quote-target-id={msg.id}
+                        data-quote-target-kind={
+                          isOutcome ? "outcome_card" : "progress_capsule"
+                        }
+                        data-quote-source-label={
+                          isOutcome ? "跨项目成果汇总" : "跨项目调度进度"
+                        }
+                        data-quote-title={
+                          isOutcome ? "跨项目成果汇总" : "跨项目调度进度"
+                        }
+                        data-quote-state={msgQuoteSummary.state}
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
@@ -869,14 +1042,34 @@ export function StudioGlobalDispatcherChatView({
                             size="sm"
                           />
                         </div>
-                        <div className="gs-card gs-stack-tight min-w-0 flex-1 rounded-2xl border p-4 space-y-3">
-                          <div className="flex items-center justify-between gap-2">
+                        <div
+                          className={`gs-card gs-stack-tight min-w-0 flex-1 rounded-2xl border p-4 space-y-3 ${msgQuoteStateClass}`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-xs font-semibold text-[var(--gs-text-strong)] truncate">
                               {isOutcome ? "跨项目成果汇总" : "跨项目调度进度"}
                             </span>
-                            <span className="text-[11px] gs-text-muted tabular-nums shrink-0">
-                              {formatTimeShort(msg.createdAt)}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <QuoteSourceBadge
+                                targetId={msg.id}
+                                summary={msgQuoteSummary}
+                                variant="card"
+                                onQuote={() =>
+                                  handleStageQuote(
+                                    buildDispatchMessageQuote(msg, "global_dispatch"),
+                                  )
+                                }
+                                onInlineAnnotate={() =>
+                                  handleOpenInlineQuote(
+                                    buildDispatchMessageQuote(msg, "global_dispatch"),
+                                  )
+                                }
+                                onJumpToReference={jumpToRefMsg}
+                              />
+                              <span className="text-[11px] gs-text-muted tabular-nums shrink-0">
+                                {formatTimeShort(msg.createdAt)}
+                              </span>
+                            </div>
                           </div>
 
                           {msg.contentMd && (
@@ -947,6 +1140,28 @@ export function StudioGlobalDispatcherChatView({
                                       </span>
                                       <button
                                         type="button"
+                                        data-testid={`quote-global-job-${job.id}`}
+                                        aria-label={`引用任务 ${job.taskTitle}`}
+                                        title="引用此任务卡"
+                                        onClick={() =>
+                                          handleStageQuote(
+                                            buildWorkerChipCardQuote({
+                                              sourceSession: "global_dispatch",
+                                              parentCardId: msg.id,
+                                              workerId: job.id,
+                                              projectName: projLabel,
+                                              roleLabel: job.roleLabel || "Worker",
+                                              taskTitle: job.taskTitle,
+                                              status: job.status,
+                                            }),
+                                          )
+                                        }
+                                        className="gs-btn-ghost inline-flex h-6 w-6 items-center justify-center rounded-md border gs-text-muted transition hover:text-[var(--gs-text)]"
+                                      >
+                                        <StudioIcon name="quote" size="xs" />
+                                      </button>
+                                      <button
+                                        type="button"
                                         data-testid={`global-capsule-job-chat-${job.id}`}
                                         aria-label={`查看 ${job.taskTitle} 对话详情`}
                                         title="查看对话详情（进入子 Worker 实时会话）"
@@ -979,6 +1194,19 @@ export function StudioGlobalDispatcherChatView({
                               })}
                             </div>
                           )}
+                          {inlineQuoteTarget?.targetId === msg.id && (
+                            <ChatInlineQuoteComposer
+                              quote={inlineQuoteTarget}
+                              sessionKind="coordinator"
+                              submitting={sending}
+                              onStageToComposer={(q) => {
+                                handleStageQuote(q);
+                                setInlineQuoteTarget(null);
+                              }}
+                              onSendImmediately={handleSendInlineQuote}
+                              onCancel={() => setInlineQuoteTarget(null)}
+                            />
+                          )}
                         </div>
                       </div>
                     );
@@ -1003,8 +1231,17 @@ export function StudioGlobalDispatcherChatView({
                     return (
                       <div
                         key={msg.id}
+                        ref={(el) => {
+                          if (el) messageElRefs.current.set(msg.id, el);
+                          else messageElRefs.current.delete(msg.id);
+                        }}
                         data-testid={`global-decision-card-${msg.id}`}
                         data-spacing-tier={spacing.tier}
+                        data-quote-target-id={msg.id}
+                        data-quote-target-kind="decision_card"
+                        data-quote-source-label="跨项目决策卡"
+                        data-quote-title={title}
+                        data-quote-state={msgQuoteSummary.state}
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
@@ -1025,7 +1262,7 @@ export function StudioGlobalDispatcherChatView({
                             isPending
                               ? "gs-editorial-card gs-editorial-card-warning"
                               : "gs-surface-subtle border opacity-85"
-                          }`}
+                          } ${msgQuoteStateClass}`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 min-w-0">
@@ -1047,9 +1284,27 @@ export function StudioGlobalDispatcherChatView({
                                 {title}
                               </span>
                             </div>
-                            <span className="text-[11px] gs-text-muted tabular-nums">
-                              {formatTimeShort(msg.createdAt)}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <QuoteSourceBadge
+                                targetId={msg.id}
+                                summary={msgQuoteSummary}
+                                variant="card"
+                                onQuote={() =>
+                                  handleStageQuote(
+                                    buildDispatchMessageQuote(msg, "global_dispatch"),
+                                  )
+                                }
+                                onInlineAnnotate={() =>
+                                  handleOpenInlineQuote(
+                                    buildDispatchMessageQuote(msg, "global_dispatch"),
+                                  )
+                                }
+                                onJumpToReference={jumpToRefMsg}
+                              />
+                              <span className="text-[11px] gs-text-muted tabular-nums">
+                                {formatTimeShort(msg.createdAt)}
+                              </span>
+                            </div>
                           </div>
 
                           {isMergeConflictPayload(msg.payload) ? (
@@ -1088,6 +1343,19 @@ export function StudioGlobalDispatcherChatView({
                               </span>
                             </div>
                           )}
+                          {inlineQuoteTarget?.targetId === msg.id && (
+                            <ChatInlineQuoteComposer
+                              quote={inlineQuoteTarget}
+                              sessionKind="coordinator"
+                              submitting={sending}
+                              onStageToComposer={(q) => {
+                                handleStageQuote(q);
+                                setInlineQuoteTarget(null);
+                              }}
+                              onSendImmediately={handleSendInlineQuote}
+                              onCancel={() => setInlineQuoteTarget(null)}
+                            />
+                          )}
                         </div>
                       </div>
                     );
@@ -1113,8 +1381,18 @@ export function StudioGlobalDispatcherChatView({
                     return (
                       <div
                         key={msg.id}
+                        ref={(el) => {
+                          if (el) messageElRefs.current.set(msg.id, el);
+                          else messageElRefs.current.delete(msg.id);
+                        }}
                         data-testid={`global-msg-${msg.id}`}
                         data-spacing-tier={spacing.tier}
+                        data-quote-target-id={msg.id}
+                        data-quote-target-kind="error_card"
+                        data-quote-source-label={
+                          msg.role === "system" ? "系统守卫" : "工作室通用总控"
+                        }
+                        data-quote-state={msgQuoteSummary.state}
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
@@ -1134,9 +1412,9 @@ export function StudioGlobalDispatcherChatView({
                             isError
                               ? "gs-editorial-card-danger"
                               : "gs-editorial-card-warning"
-                          } min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 space-y-1.5`}
+                          } min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 space-y-1.5 ${msgQuoteStateClass}`}
                         >
-                          <div className="flex items-center justify-between gap-2 text-[11px] gs-text-muted">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] gs-text-muted">
                             <div className="flex items-center gap-1.5">
                               <span className="font-medium text-[var(--gs-text-secondary)]">
                                 {msg.role === "system" ? "系统守卫" : "工作室通用总控"}
@@ -1148,9 +1426,27 @@ export function StudioGlobalDispatcherChatView({
                                 />
                               )}
                             </div>
-                            <span className="tabular-nums">
-                              {formatTimeShort(msg.createdAt)}
-                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <QuoteSourceBadge
+                                targetId={msg.id}
+                                summary={msgQuoteSummary}
+                                variant="card"
+                                onQuote={() =>
+                                  handleStageQuote(
+                                    buildDispatchMessageQuote(msg, "global_dispatch"),
+                                  )
+                                }
+                                onInlineAnnotate={() =>
+                                  handleOpenInlineQuote(
+                                    buildDispatchMessageQuote(msg, "global_dispatch"),
+                                  )
+                                }
+                                onJumpToReference={jumpToRefMsg}
+                              />
+                              <span className="tabular-nums">
+                                {formatTimeShort(msg.createdAt)}
+                              </span>
+                            </div>
                           </div>
                           <div className="text-[var(--gs-text)]">
                             <MarkdownContent
@@ -1158,6 +1454,19 @@ export function StudioGlobalDispatcherChatView({
                               context={{ surface: "chat", projectId: null }}
                             />
                           </div>
+                          {inlineQuoteTarget?.targetId === msg.id && (
+                            <ChatInlineQuoteComposer
+                              quote={inlineQuoteTarget}
+                              sessionKind="coordinator"
+                              submitting={sending}
+                              onStageToComposer={(q) => {
+                                handleStageQuote(q);
+                                setInlineQuoteTarget(null);
+                              }}
+                              onSendImmediately={handleSendInlineQuote}
+                              onCancel={() => setInlineQuoteTarget(null)}
+                            />
+                          )}
                         </div>
                       </div>
                     );
@@ -1167,14 +1476,22 @@ export function StudioGlobalDispatcherChatView({
                   return (
                     <div
                       key={msg.id}
+                      ref={(el) => {
+                        if (el) messageElRefs.current.set(msg.id, el);
+                        else messageElRefs.current.delete(msg.id);
+                      }}
                       data-testid={`global-msg-${msg.id}`}
                       data-spacing-tier={spacing.tier}
-                      className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
+                      data-quote-target-id={msg.id}
+                      data-quote-target-kind="assistant_message"
+                      data-quote-source-label="通用总控回复"
+                      data-quote-state={msgQuoteSummary.state}
+                      className={`group gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                     >
                       <div className={CHAT_ASSISTANT_AVATAR_CLASS}>
                         <StudioIcon name="bot" size="sm" />
                       </div>
-                      <div className="min-w-0 flex-1 space-y-2">
+                      <div className={`min-w-0 flex-1 space-y-2 ${msgQuoteStateClass}`}>
                         <MarkdownContent
                           content={msg.contentMd}
                           context={{ surface: "chat", projectId: null }}
@@ -1219,6 +1536,37 @@ export function StudioGlobalDispatcherChatView({
                             </button>
                           </div>
                         )}
+                        <div className="flex items-center justify-end gap-1.5">
+                          <QuoteSourceBadge
+                            targetId={msg.id}
+                            summary={msgQuoteSummary}
+                            variant="message"
+                            onQuote={() =>
+                              handleStageQuote(
+                                buildDispatchMessageQuote(msg, "global_dispatch"),
+                              )
+                            }
+                            onInlineAnnotate={() =>
+                              handleOpenInlineQuote(
+                                buildDispatchMessageQuote(msg, "global_dispatch"),
+                              )
+                            }
+                            onJumpToReference={jumpToRefMsg}
+                          />
+                        </div>
+                        {inlineQuoteTarget?.targetId === msg.id && (
+                          <ChatInlineQuoteComposer
+                            quote={inlineQuoteTarget}
+                            sessionKind="coordinator"
+                            submitting={sending}
+                            onStageToComposer={(q) => {
+                              handleStageQuote(q);
+                              setInlineQuoteTarget(null);
+                            }}
+                            onSendImmediately={handleSendInlineQuote}
+                            onCancel={() => setInlineQuoteTarget(null)}
+                          />
+                        )}
                       </div>
                     </div>
                   );
@@ -1242,6 +1590,12 @@ export function StudioGlobalDispatcherChatView({
                     data-testid="optimistic-user-message"
                     className={CHAT_USER_BUBBLE_CANVAS_CLASS}
                   >
+                    {pendingTurn.quotes && pendingTurn.quotes.length > 0 && (
+                      <MessageQuoteList
+                        quotes={pendingTurn.quotes}
+                        onJumpToSource={handleJumpToQuotedSource}
+                      />
+                    )}
                     {(pendingTurn.targetProjectIds?.length ?? 0) > 0 && (
                       <div
                         className={`flex flex-wrap items-center gap-1.5 ${
@@ -1280,35 +1634,90 @@ export function StudioGlobalDispatcherChatView({
                   <MessageReceiptBadge state={pendingTurn.deliveryState} />
                 </div>
               )}
-              {shouldShowStatusCard && derivedStatus && (
-                <TurnExecutionStatusCard
-                  status={derivedStatus}
-                  spacingTier={classifyTrailingBlockSpacing(
-                    pendingTurn && !persistedTrackedUserMsg
-                      ? {
-                          role: "user",
-                          kind: "text",
-                          createdAt: pendingTurn.sentAt,
-                        }
-                      : lastPersistedMessage
+              {shouldShowStatusCard && derivedStatus && (() => {
+                const statusQuoteSummary = getQuotedTargetSummary(
+                  quotedTargetIndex,
+                  "global-turn-status-card",
+                );
+                const statusQuote = buildStatusCardQuote({
+                  id: "global-turn-status-card",
+                  sourceSession: "global_dispatch",
+                  stageLabel: derivedStatus.stageLabel,
+                  headline: derivedStatus.headline,
+                  detail: derivedStatus.detail,
+                });
+                return (
+                  <TurnExecutionStatusCard
+                    status={derivedStatus}
+                    spacingTier={classifyTrailingBlockSpacing(
+                      pendingTurn && !persistedTrackedUserMsg
                         ? {
-                            role: lastPersistedMessage.role,
-                            kind: lastPersistedMessage.kind,
-                            createdAt: lastPersistedMessage.createdAt,
+                            role: "user",
+                            kind: "text",
+                            createdAt: pendingTurn.sentAt,
                           }
-                        : null,
-                    "status_card",
-                  )}
-                  activeAgent={activeAgent}
-                  effectiveModelLabel={effectiveDispatcherModelLabel}
-                  pendingSwitch={thread?.pendingCoordinatorSwitch ?? null}
-                  retrying={sending}
-                  onRetry={() => void handleRetryTurn()}
-                  onRestoreDraft={handleRestoreFailedDraft}
-                />
-              )}
+                        : lastPersistedMessage
+                          ? {
+                              role: lastPersistedMessage.role,
+                              kind: lastPersistedMessage.kind,
+                              createdAt: lastPersistedMessage.createdAt,
+                            }
+                          : null,
+                      "status_card",
+                    )}
+                    activeAgent={activeAgent}
+                    effectiveModelLabel={effectiveDispatcherModelLabel}
+                    pendingSwitch={thread?.pendingCoordinatorSwitch ?? null}
+                    retrying={sending}
+                    onRetry={() => void handleRetryTurn()}
+                    onRestoreDraft={handleRestoreFailedDraft}
+                    quoteTargetId="global-turn-status-card"
+                    quoteSummary={statusQuoteSummary}
+                    onQuoteStatusCard={() => handleStageQuote(statusQuote)}
+                    onInlineAnnotateStatusCard={() =>
+                      handleOpenInlineQuote(statusQuote)
+                    }
+                    onJumpToReferencingMessage={() => {
+                      if (statusQuoteSummary.state === "draft") {
+                        inputRef.current?.focus();
+                      } else if (
+                        statusQuoteSummary.referencingMessageIds.length > 0
+                      ) {
+                        handleSelectOutlineItem(
+                          statusQuoteSummary.referencingMessageIds[
+                            statusQuoteSummary.referencingMessageIds.length - 1
+                          ]!,
+                        );
+                      }
+                    }}
+                    inlineComposer={
+                      inlineQuoteTarget?.targetId === "global-turn-status-card" ? (
+                        <ChatInlineQuoteComposer
+                          quote={inlineQuoteTarget}
+                          sessionKind="coordinator"
+                          submitting={sending}
+                          onStageToComposer={(q) => {
+                            handleStageQuote(q);
+                            setInlineQuoteTarget(null);
+                          }}
+                          onSendImmediately={handleSendInlineQuote}
+                          onCancel={() => setInlineQuoteTarget(null)}
+                        />
+                      ) : undefined
+                    }
+                  />
+                );
+              })()}
             </div>
           </div>
+
+          <ChatQuoteSelectionToolbar
+            containerRef={streamRef}
+            sourceSession="global_dispatch"
+            active
+            onQuoteSelection={handleStageQuote}
+            onAnnotateSelection={handleOpenInlineQuote}
+          />
 
           <ChatScrollToBottomButton
             visible={showScrollToBottom}
@@ -1450,6 +1859,21 @@ export function StudioGlobalDispatcherChatView({
             }
           />
 
+          <ComposerPendingQuotesBar
+            testId="global-pending-quotes"
+            quotes={pendingQuotes}
+            onUpdateQuote={(quoteId, patch) =>
+              setPendingQuotes((prev) =>
+                prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
+              )
+            }
+            onRemoveQuote={(quoteId) =>
+              setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
+            }
+            onClearAll={() => setPendingQuotes([])}
+            onLocateSource={handleJumpToQuotedSource}
+          />
+
           {sendError && (
             <div className="px-1 text-[11px] gs-status-text-danger">
               {sendError}
@@ -1535,7 +1959,7 @@ export function StudioGlobalDispatcherChatView({
               disabled={
                 sending ||
                 uploadingImage ||
-                (!text.trim() &&
+                (!hasSendableChatQuoteContent(text, pendingQuotes) &&
                   pendingAttachments.length === 0 &&
                   pendingLinks.length === 0)
               }

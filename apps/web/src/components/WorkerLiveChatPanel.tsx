@@ -1,8 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { parseFidelityMandate } from "@gamestudio/protocol";
 import { FidelityMandateView } from "./FidelityMandateView";
 import { StudioIcon } from "./icons";
 import { MarkdownContent } from "./MarkdownContent";
+import {
+  ChatInlineQuoteComposer,
+  ChatQuoteSelectionToolbar,
+  ComposerPendingQuotesBar,
+  MessageQuoteList,
+  QuoteSourceBadge,
+  useChatQuoteHighlights,
+} from "./quotes";
 import { ChatComposerShell } from "./ui/ChatComposerShell";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
@@ -10,11 +18,19 @@ import {
   CHAT_COMPOSER_SEND_BTN_CANVAS_CLASS,
   CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS,
 } from "../lib/chat-surface";
-import type {
-  WorkerJobStatus,
-  WorkerLiveActivity,
-  WorkerLogEntry,
-  WorkerStreamEntry,
+import {
+  appendPendingChatQuote,
+  buildQuotedTargetIndex,
+  buildWorkerEntryQuote,
+  getQuotedTargetSummary,
+} from "../lib/chat-quotes-ui";
+import {
+  hasSendableChatQuoteContent,
+  type ChatQuote,
+  type WorkerJobStatus,
+  type WorkerLiveActivity,
+  type WorkerLogEntry,
+  type WorkerStreamEntry,
 } from "../lib/api";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
@@ -68,6 +84,13 @@ export interface WorkerLiveChatPanelProps {
   onExpandFocused?: () => void;
   onOpenInCanvas?: () => void;
   sendShortcut?: "enter" | "mod_enter";
+  pendingQuotes?: ChatQuote[];
+  onPendingQuotesChange?: (next: ChatQuote[]) => void;
+  onSendWithQuotes?: (params: {
+    text: string;
+    quotes: ChatQuote[];
+    preserveComposerDraft?: boolean;
+  }) => Promise<void> | void;
 }
 
 function formatEntryClock(ts?: number | string | null): string {
@@ -271,7 +294,13 @@ function BorderlessToolRow({
       </button>
 
       {expanded && desc.cleanedOutput && (
-        <div className="gs-stream-reveal mt-1.5 space-y-1 pl-5">
+        <div
+          className="gs-stream-reveal mt-1.5 space-y-1 pl-5"
+          data-quote-target-id={entry.id}
+          data-quote-target-kind="worker_tool"
+          data-quote-source-label="工具执行输出"
+          data-quote-title={desc.target}
+        >
           <div className="flex items-center justify-between text-[10px] gs-text-muted">
             <span>输出摘要</span>
             <button
@@ -384,8 +413,12 @@ export function WorkerLiveChatPanel({
   onExpandFocused,
   onOpenInCanvas,
   sendShortcut = "enter",
+  pendingQuotes: controlledPendingQuotes,
+  onPendingQuotesChange,
+  onSendWithQuotes,
 }: WorkerLiveChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const streamInnerRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const { scrollRef: featherScrollRef } = useScrollFeather(scrollRef, [
     entries.length,
@@ -402,12 +435,38 @@ export function WorkerLiveChatPanel({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
   const [justSentPulse, setJustSentPulse] = useState(false);
+  const [uncontrolledQuotes, setUncontrolledQuotes] = useState<ChatQuote[]>([]);
+  const [inlineQuoteTarget, setInlineQuoteTarget] = useState<ChatQuote | null>(
+    null,
+  );
+  const [highlightedEntryId, setHighlightedEntryId] = useState<string | null>(
+    null,
+  );
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const pendingQuotes = controlledPendingQuotes ?? uncontrolledQuotes;
+  const setPendingQuotes = useCallback(
+    (updater: ChatQuote[] | ((prev: ChatQuote[]) => ChatQuote[])) => {
+      const next =
+        typeof updater === "function" ? updater(pendingQuotes) : updater;
+      if (onPendingQuotesChange) {
+        onPendingQuotesChange(next);
+      } else {
+        setUncontrolledQuotes(next);
+      }
+    },
+    [onPendingQuotesChange, pendingQuotes],
+  );
 
   useEffect(() => {
     return () => {
       if (sendPulseTimerRef.current !== null) {
         clearTimeout(sendPulseTimerRef.current);
+      }
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
       }
     };
   }, []);
@@ -468,7 +527,74 @@ export function WorkerLiveChatPanel({
     setShowScrollToBottom(false);
   };
 
-  const triggerSend = () => {
+  const quotedTargetIndex = useMemo(
+    () => buildQuotedTargetIndex(displayEntries, pendingQuotes),
+    [displayEntries, pendingQuotes],
+  );
+  const draftSelectionQuotes = useMemo(
+    () => pendingQuotes.filter((q) => q.scope === "selection"),
+    [pendingQuotes],
+  );
+  const referencedSelectionQuotes = useMemo(() => {
+    const out: ChatQuote[] = [];
+    for (const e of displayEntries) {
+      for (const q of e.quotes ?? []) {
+        if (q.scope === "selection") out.push(q);
+      }
+    }
+    return out;
+  }, [displayEntries]);
+  useChatQuoteHighlights(
+    streamInnerRef,
+    draftSelectionQuotes,
+    referencedSelectionQuotes,
+    `worker:${displayEntries.length}:${pendingQuotes.length}`,
+  );
+
+  const jumpToWorkerTarget = useCallback((targetId: string) => {
+    const container = scrollRef.current;
+    if (!container) return;
+    const escaped =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(targetId)
+        : targetId.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const target = container.querySelector(
+      `[data-quote-target-id="${escaped}"]`,
+    ) as HTMLElement | null;
+    if (!target) return;
+    stickToBottomRef.current = false;
+    target.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    setHighlightedEntryId(targetId);
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedEntryId((cur) => (cur === targetId ? null : cur));
+    }, 1800);
+  }, []);
+
+  const handleStageQuote = useCallback(
+    (quote: ChatQuote) => {
+      if (!canSendMessage) return;
+      setPendingQuotes((prev) => appendPendingChatQuote(prev, quote));
+      inputRef.current?.focus();
+    },
+    [canSendMessage, setPendingQuotes],
+  );
+
+  const handleOpenInlineQuote = useCallback(
+    (quote: ChatQuote) => {
+      if (!canSendMessage) return;
+      setInlineQuoteTarget(quote);
+    },
+    [canSendMessage],
+  );
+
+  const triggerSend = (override?: {
+    text: string;
+    quotes: ChatQuote[];
+    preserveComposerDraft?: boolean;
+  }) => {
     stickToBottomRef.current = true;
     setShowScrollToBottom(false);
     scrollToBottom("auto");
@@ -479,7 +605,25 @@ export function WorkerLiveChatPanel({
     sendPulseTimerRef.current = setTimeout(() => {
       setJustSentPulse(false);
     }, 280);
-    onSend();
+    if (onSendWithQuotes) {
+      const payload = override ?? { text: draftText, quotes: pendingQuotes };
+      void onSendWithQuotes(payload);
+    } else {
+      onSend();
+    }
+  };
+
+  const handleSendInlineQuote = async (updatedQuote: ChatQuote) => {
+    setInlineQuoteTarget(null);
+    if (onSendWithQuotes) {
+      triggerSend({
+        text: "",
+        quotes: [updatedQuote],
+        preserveComposerDraft: true,
+      });
+      return;
+    }
+    handleStageQuote(updatedQuote);
   };
 
   const lastEntryFingerprint = useMemo(() => {
@@ -719,7 +863,7 @@ export function WorkerLiveChatPanel({
               isCanvas ? "px-3.5 sm:px-8 py-4 sm:py-6" : "px-3.5 py-3"
             }`}
           >
-            <div className={innerColumnClass}>
+            <div ref={streamInnerRef} className={innerColumnClass}>
               {loading && displayEntries.length === 0 ? (
                 <div className="flex items-center justify-center gap-2 py-10 text-xs gs-text-muted">
                   <StudioIcon name="loader" size="xs" spin />
@@ -774,7 +918,12 @@ export function WorkerLiveChatPanel({
                           </span>
                         </button>
                         {expanded && (
-                          <div className="gs-stream-reveal gs-worker-plain-prose pl-3 border-l border-[var(--gs-hairline)] text-[12.5px] text-[var(--gs-text-secondary)] break-words">
+                          <div
+                            className="gs-stream-reveal gs-worker-plain-prose pl-3 border-l border-[var(--gs-hairline)] text-[12.5px] text-[var(--gs-text-secondary)] break-words"
+                            data-quote-target-id={entry.id}
+                            data-quote-target-kind="worker_origin"
+                            data-quote-source-label="任务目标"
+                          >
                             <FidelityMandateView
                               rawText={entry.body}
                               variant="stream"
@@ -789,6 +938,17 @@ export function WorkerLiveChatPanel({
                   if (block.type === "user_message") {
                     const entry = block.entry;
                     const delivery = formatDeliveryLabel(entry.deliveryStatus);
+                    const entryQuoteSummary = getQuotedTargetSummary(
+                      quotedTargetIndex,
+                      entry.id,
+                    );
+                    const entryQuoteStateClass =
+                      entryQuoteSummary.state === "draft"
+                        ? "gs-quoted-target-draft"
+                        : entryQuoteSummary.state === "referenced"
+                          ? "gs-quoted-target-referenced"
+                          : "";
+                    const isEntryHighlighted = highlightedEntryId === entry.id;
                     const parsedAttach =
                       entry.subject === "attach"
                         ? parseFidelityMandate(entry.body)
@@ -797,7 +957,13 @@ export function WorkerLiveChatPanel({
                       <div
                         key={entry.id}
                         data-testid={`worker-user-msg-${entry.id}`}
-                        className="flex flex-col items-end gap-1"
+                        data-quote-target-id={entry.id}
+                        data-quote-target-kind="worker_user"
+                        data-quote-source-label="制作人纠偏"
+                        data-quote-state={entryQuoteSummary.state}
+                        className={`group flex flex-col items-end gap-1 transition ${
+                          isEntryHighlighted ? "gs-message-jump-highlight" : ""
+                        } ${entryQuoteStateClass}`}
                       >
                         <div
                           className={`gs-user-bubble gs-selectable gs-worker-plain-prose break-words ${
@@ -806,12 +972,20 @@ export function WorkerLiveChatPanel({
                               : "gs-chat-prose-compact max-w-[88%] rounded-[16px] rounded-br-[4px] px-3.5 py-2"
                           }`}
                         >
+                          {entry.quotes && entry.quotes.length > 0 && (
+                            <MessageQuoteList
+                              quotes={entry.quotes}
+                              compact={!isCanvas}
+                              onJumpToSource={(q) => jumpToWorkerTarget(q.targetId)}
+                            />
+                          )}
                           {parsedAttach?.isStructured ? (
                             <FidelityMandateView
                               rawText={entry.body}
                               variant="stream"
                             />
                           ) : (
+                            entry.body.trim() &&
                             splitPlainProseParagraphs(entry.body).map((para, idx) => (
                               <p key={idx} className="whitespace-pre-wrap">
                                 {para}
@@ -819,7 +993,36 @@ export function WorkerLiveChatPanel({
                             ))
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 px-1 text-[10px] tabular-nums">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 px-1 text-[10px] tabular-nums">
+                          <QuoteSourceBadge
+                            targetId={entry.id}
+                            summary={entryQuoteSummary}
+                            variant="message"
+                            canQuote={canSendMessage}
+                            onQuote={() =>
+                              handleStageQuote(
+                                buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
+                              )
+                            }
+                            onInlineAnnotate={() =>
+                              handleOpenInlineQuote(
+                                buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
+                              )
+                            }
+                            onJumpToReference={() => {
+                              if (entryQuoteSummary.state === "draft") {
+                                inputRef.current?.focus();
+                              } else if (
+                                entryQuoteSummary.referencingMessageIds.length > 0
+                              ) {
+                                jumpToWorkerTarget(
+                                  entryQuoteSummary.referencingMessageIds[
+                                    entryQuoteSummary.referencingMessageIds.length - 1
+                                  ]!,
+                                );
+                              }
+                            }}
+                          />
                           {delivery && (
                             <span
                               data-testid={`worker-msg-delivery-${entry.id}`}
@@ -834,6 +1037,21 @@ export function WorkerLiveChatPanel({
                             </span>
                           )}
                         </div>
+                        {inlineQuoteTarget?.targetId === entry.id && (
+                          <div className="w-full max-w-[88%]">
+                            <ChatInlineQuoteComposer
+                              quote={inlineQuoteTarget}
+                              sessionKind="worker"
+                              submitting={sending}
+                              onStageToComposer={(q) => {
+                                handleStageQuote(q);
+                                setInlineQuoteTarget(null);
+                              }}
+                              onSendImmediately={handleSendInlineQuote}
+                              onCancel={() => setInlineQuoteTarget(null)}
+                            />
+                          </div>
+                        )}
                       </div>
                     );
                   }
@@ -1096,6 +1314,17 @@ export function WorkerLiveChatPanel({
                   // 4) Progress / Plan / Attention / Failure reports
                   if (block.type === "progress_report") {
                     const entry = block.entry;
+                    const entryQuoteSummary = getQuotedTargetSummary(
+                      quotedTargetIndex,
+                      entry.id,
+                    );
+                    const entryQuoteStateClass =
+                      entryQuoteSummary.state === "draft"
+                        ? "gs-quoted-target-draft"
+                        : entryQuoteSummary.state === "referenced"
+                          ? "gs-quoted-target-referenced"
+                          : "";
+                    const isEntryHighlighted = highlightedEntryId === entry.id;
                     const planStats =
                       entry.subject === "plan"
                         ? parsePlanChecklistStats(entry.body)
@@ -1113,9 +1342,15 @@ export function WorkerLiveChatPanel({
                       <div
                         key={entry.id}
                         data-testid={`worker-progress-${entry.id}`}
-                        className={containerClass}
+                        data-quote-target-id={entry.id}
+                        data-quote-target-kind="worker_progress"
+                        data-quote-source-label={formatProgressSubjectLabel(entry.subject)}
+                        data-quote-state={entryQuoteSummary.state}
+                        className={`group transition ${containerClass} ${
+                          isEntryHighlighted ? "gs-message-jump-highlight" : ""
+                        } ${entryQuoteStateClass}`}
                       >
-                        <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
                           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text-secondary)]">
                             <StudioIcon
                               name={
@@ -1143,17 +1378,61 @@ export function WorkerLiveChatPanel({
                               </span>
                             )}
                           </span>
-                          {formatEntryClock(entry.createdAt) && (
-                            <span className="gs-text-muted tabular-nums text-[10.5px]">
-                              {formatEntryClock(entry.createdAt)}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <QuoteSourceBadge
+                              targetId={entry.id}
+                              summary={entryQuoteSummary}
+                              variant="message"
+                              canQuote={canSendMessage}
+                              onQuote={() =>
+                                handleStageQuote(
+                                  buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
+                                )
+                              }
+                              onInlineAnnotate={() =>
+                                handleOpenInlineQuote(
+                                  buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
+                                )
+                              }
+                              onJumpToReference={() => {
+                                if (entryQuoteSummary.state === "draft") {
+                                  inputRef.current?.focus();
+                                } else if (
+                                  entryQuoteSummary.referencingMessageIds.length > 0
+                                ) {
+                                  jumpToWorkerTarget(
+                                    entryQuoteSummary.referencingMessageIds[
+                                      entryQuoteSummary.referencingMessageIds.length - 1
+                                    ]!,
+                                  );
+                                }
+                              }}
+                            />
+                            {formatEntryClock(entry.createdAt) && (
+                              <span className="gs-text-muted tabular-nums text-[10.5px]">
+                                {formatEntryClock(entry.createdAt)}
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <MarkdownContent
                           content={normalizeWorkerProseMarkdown(entry.body)}
                           context={{ surface: "chat", projectId }}
                           className="gs-chat-prose-compact gs-worker-prose"
                         />
+                        {inlineQuoteTarget?.targetId === entry.id && (
+                          <ChatInlineQuoteComposer
+                            quote={inlineQuoteTarget}
+                            sessionKind="worker"
+                            submitting={sending}
+                            onStageToComposer={(q) => {
+                              handleStageQuote(q);
+                              setInlineQuoteTarget(null);
+                            }}
+                            onSendImmediately={handleSendInlineQuote}
+                            onCancel={() => setInlineQuoteTarget(null)}
+                          />
+                        )}
                       </div>
                     );
                   }
@@ -1227,16 +1506,35 @@ export function WorkerLiveChatPanel({
                   // 6) Assistant / Worker Markdown prose (clean borderless editorial flow matching reference)
                   const entry = block.entry;
                   const entryClock = formatEntryClock(entry.createdAt);
+                  const entryQuoteSummary = getQuotedTargetSummary(
+                    quotedTargetIndex,
+                    entry.id,
+                  );
+                  const entryQuoteStateClass =
+                    entryQuoteSummary.state === "draft"
+                      ? "gs-quoted-target-draft"
+                      : entryQuoteSummary.state === "referenced"
+                        ? "gs-quoted-target-referenced"
+                        : "";
+                  const isEntryHighlighted = highlightedEntryId === entry.id;
                   return (
                     <div
                       key={entry.id}
                       data-testid={`worker-assistant-msg-${entry.id}`}
+                      data-quote-target-id={entry.id}
+                      data-quote-target-kind="worker_assistant"
+                      data-quote-source-label={
+                        roleLabel ? `${roleLabel} 回复` : "Worker 回复"
+                      }
+                      data-quote-state={entryQuoteSummary.state}
                       title={
                         entryClock
                           ? `${roleLabel} Worker · ${entryClock}`
                           : undefined
                       }
-                      className="space-y-1.5"
+                      className={`group space-y-1.5 transition ${
+                        isEntryHighlighted ? "gs-message-jump-highlight" : ""
+                      } ${entryQuoteStateClass}`}
                     >
                       {entry.streaming && !isTerminalJob && (
                         <div className="flex items-center gap-2 text-[11.5px] gs-text-muted">
@@ -1257,6 +1555,50 @@ export function WorkerLiveChatPanel({
                           }
                         />
                       </div>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <QuoteSourceBadge
+                          targetId={entry.id}
+                          summary={entryQuoteSummary}
+                          variant="message"
+                          canQuote={canSendMessage}
+                          onQuote={() =>
+                            handleStageQuote(
+                              buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
+                            )
+                          }
+                          onInlineAnnotate={() =>
+                            handleOpenInlineQuote(
+                              buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
+                            )
+                          }
+                          onJumpToReference={() => {
+                            if (entryQuoteSummary.state === "draft") {
+                              inputRef.current?.focus();
+                            } else if (
+                              entryQuoteSummary.referencingMessageIds.length > 0
+                            ) {
+                              jumpToWorkerTarget(
+                                entryQuoteSummary.referencingMessageIds[
+                                  entryQuoteSummary.referencingMessageIds.length - 1
+                                ]!,
+                              );
+                            }
+                          }}
+                        />
+                      </div>
+                      {inlineQuoteTarget?.targetId === entry.id && (
+                        <ChatInlineQuoteComposer
+                          quote={inlineQuoteTarget}
+                          sessionKind="worker"
+                          submitting={sending}
+                          onStageToComposer={(q) => {
+                            handleStageQuote(q);
+                            setInlineQuoteTarget(null);
+                          }}
+                          onSendImmediately={handleSendInlineQuote}
+                          onCancel={() => setInlineQuoteTarget(null)}
+                        />
+                      )}
                     </div>
                   );
                 })
@@ -1299,6 +1641,14 @@ export function WorkerLiveChatPanel({
             </div>
           </div>
 
+        <ChatQuoteSelectionToolbar
+          containerRef={streamInnerRef}
+          sourceSession="worker_session"
+          active={canSendMessage}
+          onQuoteSelection={handleStageQuote}
+          onAnnotateSelection={handleOpenInlineQuote}
+        />
+
         {/* 向上阅读历史时的新消息回到底部圆形悬浮钮 */}
         <ChatScrollToBottomButton
           visible={showScrollToBottom}
@@ -1317,7 +1667,23 @@ export function WorkerLiveChatPanel({
           shellTestId="worker-chat-composer-shell"
           shellClassName={!canSendMessage ? "opacity-75" : ""}
         >
+            <ComposerPendingQuotesBar
+              testId="worker-pending-quotes"
+              quotes={pendingQuotes}
+              onUpdateQuote={(quoteId, patch) =>
+                setPendingQuotes((prev) =>
+                  prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
+                )
+              }
+              onRemoveQuote={(quoteId) =>
+                setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
+              }
+              onClearAll={() => setPendingQuotes([])}
+              onLocateSource={(q) => jumpToWorkerTarget(q.targetId)}
+            />
+
             <textarea
+              ref={inputRef}
               data-testid="drawer-steer-input"
               rows={compact ? 1 : 2}
               value={draftText}
@@ -1330,7 +1696,7 @@ export function WorkerLiveChatPanel({
                   composing ||
                   e.nativeEvent.isComposing ||
                   !canSendMessage ||
-                  !draftText.trim() ||
+                  !hasSendableChatQuoteContent(draftText, pendingQuotes) ||
                   sending
                 ) {
                   return;
@@ -1378,8 +1744,12 @@ export function WorkerLiveChatPanel({
                 <button
                   type="button"
                   data-testid="drawer-steer-send"
-                  disabled={!canSendMessage || sending || !draftText.trim()}
-                  onClick={triggerSend}
+                  disabled={
+                    !canSendMessage ||
+                    sending ||
+                    !hasSendableChatQuoteContent(draftText, pendingQuotes)
+                  }
+                  onClick={() => triggerSend()}
                   className={`${
                     isCanvas
                       ? CHAT_COMPOSER_SEND_BTN_CANVAS_CLASS

@@ -411,6 +411,7 @@ function readGitDiffForBlindReview(cwd: string, baseGitRef?: string | null): {
         encoding: "utf8",
         timeout: 3_000,
         stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
       }).trim();
     } catch {
       return "";

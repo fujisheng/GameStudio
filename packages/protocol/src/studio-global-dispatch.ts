@@ -1,5 +1,9 @@
 import { z } from "zod";
 import {
+  CHAT_MESSAGE_MAX_QUOTES,
+  ChatQuoteSchema,
+} from "./chat-quotes.js";
+import {
   DISPATCH_MESSAGE_MAX_ATTACHMENTS,
   DispatchAttachmentSchema,
 } from "./dispatch-attachments.js";
@@ -191,14 +195,23 @@ export const SendGlobalDispatchMessageSchema = z
       .max(DISPATCH_MESSAGE_MAX_ATTACHMENTS)
       .optional()
       .default([]),
+    quotes: z
+      .array(ChatQuoteSchema)
+      .max(CHAT_MESSAGE_MAX_QUOTES)
+      .optional()
+      .default([]),
   })
   .transform((data) => ({
     text: data.text.trim(),
     targetProjectIds: Array.from(new Set(data.targetProjectIds)),
     attachmentIds: Array.from(new Set(data.attachmentIds)),
+    ...(data.quotes.length > 0 ? { quotes: data.quotes } : {}),
   }))
   .refine(
-    (data) => data.text.length > 0 || data.attachmentIds.length > 0,
+    (data) =>
+      data.text.length > 0 ||
+      data.attachmentIds.length > 0 ||
+      Boolean(data.quotes?.some((q) => Boolean(q.note?.trim()))),
     {
       message: "请输入消息内容或至少附带一张图片",
       path: ["text"],

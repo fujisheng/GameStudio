@@ -254,6 +254,33 @@ describe("@gamestudio/protocol update distribution schemas & logic", () => {
       blacklistedVersions: [],
     });
     expect(postOtaNoNewerApk.action).toBe("up_to_date");
+
+    // Stale LAN manifest with OLDER SemVer (0.4.2 < currentWebVersion 0.4.15) MUST NOT downgrade
+    // even though buildId differs!
+    const staleLanNoDowngrade = evaluateMobileUpdatePlan({
+      manifest,
+      platform: "android",
+      installedNativeVersion: "0.4.0",
+      installedVersionCode: 6,
+      currentWebBuildId: "build-0415-latest",
+      currentWebVersion: "0.4.15",
+      serverVersion: "0.4.15",
+      blacklistedVersions: [],
+    });
+    expect(staleLanNoDowngrade.action).toBe("up_to_date");
+
+    // Same SemVer (0.4.2 === 0.4.2) with a different buildId (web-only hotfix) still allows web_ota
+    const sameSemverHotfix = evaluateMobileUpdatePlan({
+      manifest,
+      platform: "android",
+      installedNativeVersion: "0.4.0",
+      installedVersionCode: 6,
+      currentWebBuildId: "build-042-old",
+      currentWebVersion: "0.4.2",
+      serverVersion: "0.4.2",
+      blacklistedVersions: [],
+    });
+    expect(sameSemverHotfix.action).toBe("web_ota");
   });
 
   it("verifies real Ed25519 signatures for webBundle and androidApk payloads and rejects tampered payloads", async () => {

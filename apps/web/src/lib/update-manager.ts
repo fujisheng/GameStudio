@@ -4,6 +4,7 @@ import {
   UPDATE_MANIFEST_PUBLIC_KEY_B64,
   buildAndroidApkSigningPayload,
   buildWebBundleSigningPayload,
+  compareSemver,
   evaluateMobileUpdatePlan,
   isAllowedUpdateEndpointUrl,
   isSafeLanDiscoveryUrl,
@@ -22,7 +23,7 @@ import {
   isCapacitorRuntime,
   isTauriRuntime,
 } from "./runtime";
-import { getClientWebBuildId } from "./web-build";
+import { getClientAppVersion, getClientWebBuildId } from "./web-build";
 
 export { UPDATE_MANIFEST_PUBLIC_KEY_B64 };
 
@@ -435,11 +436,21 @@ export async function notifyMobileAppReady(deps?: {
       if (pendingRaw) {
         const pending = JSON.parse(pendingRaw) as {
           version?: string;
+          downloadVersion?: string;
           buildId?: string;
         };
         const currentRes = await updater.current?.();
         const activeVersion = currentRes?.bundle?.version ?? "";
-        if (pending.version && activeVersion && activeVersion !== pending.version) {
+        const runningBuildId = getClientWebBuildId();
+        const buildMatched = Boolean(
+          pending.buildId && runningBuildId && runningBuildId === pending.buildId,
+        );
+        const versionMatched = Boolean(
+          activeVersion &&
+            (activeVersion === pending.downloadVersion ||
+              activeVersion === pending.version),
+        );
+        if (pending.version && activeVersion && !buildMatched && !versionMatched) {
           addBlacklistedUpdateVersion(pending.version);
           if (pending.buildId) addBlacklistedUpdateVersion(pending.buildId);
           rolledBackVersion = pending.version;
@@ -599,8 +610,21 @@ export async function checkForUpdates(options?: {
 
     const errors: string[] = [];
     const pubKey = options?.publicKeyBase64 ?? UPDATE_MANIFEST_PUBLIC_KEY_B64;
+    const currentWebVersion = getClientAppVersion() ?? mobileAppInfo.versionName;
 
-    for (const source of sources) {
+    interface EvaluatedMobileCandidate {
+      source: ResolvedUpdateSource;
+      sourceIndex: number;
+      manifest: MobileUpdateManifest;
+      plan: MobileUpdatePlan;
+      status: "update_available" | "blocked_incompatible" | "up_to_date";
+      requiresMeteredConfirm: boolean;
+    }
+
+    const candidates: EvaluatedMobileCandidate[] = [];
+
+    for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex += 1) {
+      const source = sources[sourceIndex]!;
       try {
         const raw = await fetchJsonWithTimeout(
           source.mobileManifestUrl,
@@ -618,7 +642,7 @@ export async function checkForUpdates(options?: {
           installedNativeVersion: mobileAppInfo.versionName,
           installedVersionCode: mobileAppInfo.versionCode,
           currentWebBuildId,
-          currentWebVersion: mobileAppInfo.versionName,
+          currentWebVersion,
           serverVersion: options?.serverVersion ?? null,
           blacklistedVersions: getBlacklistedUpdateVersions(),
         });
@@ -671,30 +695,84 @@ export async function checkForUpdates(options?: {
           plan.action === "server_upgrade_required" ||
           plan.action === "blocked_blacklisted";
 
-        return {
-          platform: "mobile",
+        candidates.push({
+          source,
+          sourceIndex,
+          manifest,
+          plan,
           status: isActionable
             ? "update_available"
             : isBlocked
               ? "blocked_incompatible"
               : "up_to_date",
-          sourceKind: source.kind,
-          sourceLabel: source.label,
-          checkedAt,
-          currentVersion: mobileAppInfo.versionName,
-          currentWebBuildId,
-          mobileManifest: manifest,
-          mobilePlan: plan,
-          mobileAppInfo,
           requiresMeteredConfirm,
-          message: plan.reason,
-          errors,
-        };
+        });
       } catch (err) {
         errors.push(
           `${source.label}: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    }
+
+    if (candidates.length > 0) {
+      const candidateRank = (c: EvaluatedMobileCandidate): number => {
+        if (c.status === "update_available") return 3;
+        if (c.status === "blocked_incompatible") return 2;
+        return 1;
+      };
+      const candidateTargetVersion = (c: EvaluatedMobileCandidate): string => {
+        if (c.plan.action === "web_ota" && c.plan.webBundle) {
+          return c.plan.webBundle.version;
+        }
+        if (
+          (c.plan.action === "native_apk_required" ||
+            c.plan.action === "native_apk_available") &&
+          c.plan.androidApk
+        ) {
+          return c.plan.androidApk.version;
+        }
+        return (
+          c.manifest.webBundle?.version ??
+          c.manifest.androidApk?.version ??
+          "0.0.0"
+        );
+      };
+      const candidateVersionCode = (c: EvaluatedMobileCandidate): number =>
+        c.plan.androidApk?.versionCode ?? c.manifest.androidApk?.versionCode ?? 0;
+
+      candidates.sort((a, b) => {
+        const rankDiff = candidateRank(b) - candidateRank(a);
+        if (rankDiff !== 0) return rankDiff;
+
+        const verDiff = compareSemver(
+          candidateTargetVersion(b),
+          candidateTargetVersion(a),
+        );
+        if (verDiff !== 0) return verDiff;
+
+        const codeDiff = candidateVersionCode(b) - candidateVersionCode(a);
+        if (codeDiff !== 0) return codeDiff;
+
+        // 相同版本时优先使用更靠前的更新源（如局域网控制面内网直连）
+        return a.sourceIndex - b.sourceIndex;
+      });
+
+      const best = candidates[0]!;
+      return {
+        platform: "mobile",
+        status: best.status,
+        sourceKind: best.source.kind,
+        sourceLabel: best.source.label,
+        checkedAt,
+        currentVersion: mobileAppInfo.versionName,
+        currentWebBuildId,
+        mobileManifest: best.manifest,
+        mobilePlan: best.plan,
+        mobileAppInfo,
+        requiresMeteredConfirm: best.requiresMeteredConfirm,
+        message: best.plan.reason,
+        errors,
+      };
     }
 
     return {
@@ -724,12 +802,14 @@ export async function checkForUpdates(options?: {
   };
 }
 
-/** 桌面端一键下载、Minisign 验签并重启更新（后台 apps/server 独立进程组保持不中断） */
+/** 桌面端一键下载、Minisign 验签并重启更新（自动在所有更新源中选择最高版本，原位重启并同步刷新本地服务端） */
 export async function applyDesktopUpdate(options?: {
   channel?: UpdateChannel;
   lanServerBaseUrl?: string;
   mirrorBaseUrl?: string;
   githubRepo?: string;
+  preferredEndpoint?: string | null;
+  expectedVersion?: string | null;
   relaunch?: boolean;
 }): Promise<string> {
   const sources = buildUpdateSources({
@@ -741,8 +821,15 @@ export async function applyDesktopUpdate(options?: {
   if (sources.length === 0) {
     throw new Error("未配置可用的桌面端更新源");
   }
+  const endpoints = sources.map((s) => s.desktopEndpointUrl);
   return invokeTauriRaw<string>("install_desktop_update", {
-    endpoints: sources.map((s) => s.desktopEndpointUrl),
+    endpoints,
+    ...(options?.preferredEndpoint
+      ? { preferredEndpoint: options.preferredEndpoint }
+      : {}),
+    ...(options?.expectedVersion
+      ? { expectedVersion: options.expectedVersion }
+      : {}),
     relaunch: options?.relaunch ?? true,
   });
 }
@@ -774,9 +861,25 @@ export async function applyMobileWebOtaUpdate(
     throw new Error("当前运行环境未挂载 CapacitorUpdater 原生插件");
   }
 
+  // 同 SemVer 的 web-only OTA（如 0.4.15 连续热修）若与当前激活 bundle 版本号相同，
+  // 附加 +buildId 防止 @capgo/capacitor-updater 命中旧缓存而不切换。
+  let activeBundleVersion = "";
+  try {
+    const cur = await updater.current?.();
+    activeBundleVersion = cur?.bundle?.version?.trim() ?? "";
+  } catch {
+    // ignore
+  }
+  const downloadVersion =
+    activeBundleVersion &&
+    (activeBundleVersion === bundle.version ||
+      activeBundleVersion.startsWith(`${bundle.version}+`))
+      ? `${bundle.version}+${bundle.buildId}`
+      : bundle.version;
+
   const downloaded = await updater.download({
     url: bundle.url,
-    version: bundle.version,
+    version: downloadVersion,
     checksum: bundle.sha256,
   });
 
@@ -786,6 +889,7 @@ export async function applyMobileWebOtaUpdate(
         UPDATE_BOOT_PENDING_KEY,
         JSON.stringify({
           version: bundle.version,
+          downloadVersion,
           buildId: bundle.buildId,
           startedAt: Date.now(),
         }),

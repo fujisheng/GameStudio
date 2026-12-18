@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  CHAT_MESSAGE_MAX_QUOTES,
+  ChatQuoteSchema,
+} from "./chat-quotes.js";
 
 /** Worker 实时对话流条目类型 */
 export const WorkerStreamEntryKindSchema = z.enum([
@@ -76,6 +80,7 @@ export const WorkerStreamEntrySchema = z.object({
   toolOutputPreview: z.string().nullable().optional(),
   deliveryStatus: WorkerStreamDeliveryStatusSchema.nullable().optional(),
   triggerId: z.string().nullable().optional(),
+  quotes: z.array(ChatQuoteSchema).optional(),
   streaming: z.boolean().optional(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
@@ -116,10 +121,30 @@ export const WorkerSessionSummarySchema = z.object({
 export type WorkerSessionSummary = z.infer<typeof WorkerSessionSummarySchema>;
 
 /** 向运行中 Worker 直接发送会话消息请求体 */
-export const SendWorkerMessageSchema = z.object({
-  message: z.string().trim().min(1, "消息内容不能为空").max(4000),
-  interrupt: z.boolean().optional().default(false),
-});
+export const SendWorkerMessageSchema = z
+  .object({
+    message: z.string().max(4000).optional().default(""),
+    interrupt: z.boolean().optional().default(false),
+    quotes: z
+      .array(ChatQuoteSchema)
+      .max(CHAT_MESSAGE_MAX_QUOTES)
+      .optional()
+      .default([]),
+  })
+  .transform((data) => ({
+    message: data.message.trim(),
+    interrupt: data.interrupt,
+    ...(data.quotes.length > 0 ? { quotes: data.quotes } : {}),
+  }))
+  .refine(
+    (data) =>
+      data.message.length > 0 ||
+      Boolean(data.quotes?.some((q) => Boolean(q.note?.trim()))),
+    {
+      message: "消息内容不能为空",
+      path: ["message"],
+    },
+  );
 export type SendWorkerMessageInput = z.infer<typeof SendWorkerMessageSchema>;
 
 /** 查询 Worker 实时对话与输出流参数 */

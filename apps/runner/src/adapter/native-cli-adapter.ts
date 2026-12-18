@@ -936,6 +936,7 @@ export class NativeCliAdapter implements ExecutionAdapter {
       env,
       shell: false,
       detached: process.platform !== "win32",
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
 

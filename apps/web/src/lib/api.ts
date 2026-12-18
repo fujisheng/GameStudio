@@ -6,6 +6,11 @@ import type {
   Blocker,
   CapabilityCategory,
   ChatInteractionMode,
+  ChatQuote,
+  ChatQuoteIntent,
+  ChatQuoteScope,
+  ChatQuoteSourceSession,
+  ChatQuoteTargetKind,
   ClassifiedProjectDoc,
   Conversation,
   ConversationKind,
@@ -231,11 +236,27 @@ import {
   setAppSessionToken,
   usesAppBearerAuth,
 } from "./runtime";
-import { validateRelayUrl } from "@gamestudio/protocol";
+import {
+  CHAT_MESSAGE_MAX_QUOTES,
+  extractChatQuotesFromPayload,
+  hasSendableChatQuoteContent,
+  validateRelayUrl,
+} from "@gamestudio/protocol";
+
+export {
+  CHAT_MESSAGE_MAX_QUOTES,
+  extractChatQuotesFromPayload,
+  hasSendableChatQuoteContent,
+};
 
 export type {
   BlindReviewResult,
   ChatInteractionMode,
+  ChatQuote,
+  ChatQuoteIntent,
+  ChatQuoteScope,
+  ChatQuoteSourceSession,
+  ChatQuoteTargetKind,
   ExecutionModelSource,
   ExecutionTraceBatchSummary,
   ExplorePlan,
@@ -2932,6 +2953,19 @@ export const api = {
     });
   },
 
+  restartServer(reason = "update_apply") {
+    return requestJson<{
+      ok: boolean;
+      mode: "daemon_restart" | "self_respawn" | "unsupported";
+      scheduledAt: number;
+      serverVersion: string;
+      message: string;
+    }>("/api/updates/restart-server", {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+
   getRuntimeStatus(refresh = false) {
     const query = refresh ? "?refresh=1" : "";
     return requestJson<{ status: RuntimeStatus }>(`/api/runtime/status${query}`);
@@ -3178,14 +3212,17 @@ export const api = {
     text: string;
     targetProjectIds?: string[];
     attachmentIds?: string[];
+    quotes?: ChatQuote[];
     signal?: AbortSignal;
   }) {
     const attachmentIds = params.attachmentIds?.filter(Boolean) ?? [];
     const targetProjectIds = params.targetProjectIds?.filter(Boolean) ?? [];
+    const quotes = params.quotes?.filter(Boolean) ?? [];
     const payload = {
       text: params.text,
       targetProjectIds,
       ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+      ...(quotes.length > 0 ? { quotes } : {}),
     };
     return requestJson<{
       userMessage: StudioGlobalDispatchMessage;
@@ -3378,13 +3415,16 @@ export const api = {
       signal?: AbortSignal;
       attachmentIds?: string[];
       mode?: ChatInteractionMode;
+      quotes?: ChatQuote[];
     },
   ) {
     const attachmentIds = options?.attachmentIds?.filter(Boolean) ?? [];
+    const quotes = options?.quotes?.filter(Boolean) ?? [];
     const payload: Record<string, unknown> = {
       text,
       ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
       ...(options?.mode === "explore" ? { mode: "explore" } : {}),
+      ...(quotes.length > 0 ? { quotes } : {}),
     };
     return requestJson<{
       userMessage: DispatchMessage;
@@ -3489,12 +3529,18 @@ export const api = {
     jobId: string,
     message: string,
     interrupt = false,
+    quotes?: ChatQuote[],
   ) {
+    const validQuotes = quotes?.filter(Boolean) ?? [];
+    const body =
+      validQuotes.length > 0
+        ? { message, interrupt, quotes: validQuotes }
+        : { message, interrupt };
     return requestJson<SendWorkerMessageResponse>(
       `/api/projects/${encodeURIComponent(projectId)}/dispatch/workers/${encodeURIComponent(jobId)}/messages`,
       {
         method: "POST",
-        body: JSON.stringify({ message, interrupt }),
+        body: JSON.stringify(body),
       },
     );
   },
@@ -3504,12 +3550,18 @@ export const api = {
     jobId: string,
     message: string,
     interrupt = false,
+    quotes?: ChatQuote[],
   ) {
+    const validQuotes = quotes?.filter(Boolean) ?? [];
+    const body =
+      validQuotes.length > 0
+        ? { message, interrupt, quotes: validQuotes }
+        : { message, interrupt };
     return requestJson<SendWorkerMessageResponse>(
       `/api/projects/${encodeURIComponent(projectId)}/dispatch/workers/${encodeURIComponent(jobId)}/steer`,
       {
         method: "POST",
-        body: JSON.stringify({ message, interrupt }),
+        body: JSON.stringify(body),
       },
     );
   },

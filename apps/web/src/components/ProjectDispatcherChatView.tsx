@@ -23,13 +23,33 @@ import {
   CHAT_CANVAS_SCROLL_CLASS,
   CHAT_LOAD_OLDER_PILL_CLASS,
 } from "../lib/chat-surface";
+import {
+  appendPendingChatQuote,
+  buildDispatchMessageQuote,
+  buildExplorePlanQuote,
+  buildQuotedTargetIndex,
+  buildStatusCardQuote,
+  buildWorkerChipCardQuote,
+  getQuotedTargetSummary,
+} from "../lib/chat-quotes-ui";
+import {
+  ChatInlineQuoteComposer,
+  ChatQuoteSelectionToolbar,
+  ComposerPendingQuotesBar,
+  MessageQuoteList,
+  QuoteSourceBadge,
+  useChatQuoteHighlights,
+} from "./quotes";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import {
   ApiError,
   api,
   dispatchAttachmentUrl,
+  extractChatQuotesFromPayload,
+  hasSendableChatQuoteContent,
   type ChatInteractionMode,
+  type ChatQuote,
   type DispatchAttachment,
   type DispatchMessage,
   type DispatchMessagePagination,
@@ -264,6 +284,9 @@ export function ProjectDispatcherChatView({
   );
   const [cuiPaletteOpen, setCuiPaletteOpen] = useState(false);
   const [chatMode, setChatMode] = useState<ChatInteractionMode>("auto");
+  const [modePulse, setModePulse] = useState<ChatInteractionMode | null>(null);
+  const prevChatModeRef = useRef<ChatInteractionMode>(chatMode);
+  const modePulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeExplorePlan, setActiveExplorePlan] = useState<ExplorePlan | null>(
     null,
   );
@@ -275,6 +298,10 @@ export function ProjectDispatcherChatView({
     PendingImageAttachment[]
   >([]);
   const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
+  const [pendingQuotes, setPendingQuotes] = useState<ChatQuote[]>([]);
+  const [inlineQuoteTarget, setInlineQuoteTarget] = useState<ChatQuote | null>(
+    null,
+  );
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isDraggingImages, setIsDraggingImages] = useState(false);
   const [lightboxState, setLightboxState] = useState<LightboxGalleryState | null>(
@@ -395,8 +422,25 @@ export function ProjectDispatcherChatView({
   }, []);
 
   useEffect(() => {
+    if (prevChatModeRef.current === chatMode) return;
+    prevChatModeRef.current = chatMode;
+    if (modePulseTimerRef.current) {
+      clearTimeout(modePulseTimerRef.current);
+      modePulseTimerRef.current = null;
+    }
+    setModePulse(chatMode);
+    modePulseTimerRef.current = setTimeout(() => {
+      setModePulse(null);
+      modePulseTimerRef.current = null;
+    }, 560);
+  }, [chatMode]);
+
+  useEffect(() => {
     return () => {
       sendControllerRef.current?.abort();
+      if (modePulseTimerRef.current) {
+        clearTimeout(modePulseTimerRef.current);
+      }
       if (sendPulseTimerRef.current) {
         clearTimeout(sendPulseTimerRef.current);
       }
@@ -433,6 +477,8 @@ export function ProjectDispatcherChatView({
     setShowScrollToBottom(false);
     setMobileOutlineOpen(false);
     setUserToggledDesktopOutline(null);
+    setPendingQuotes([]);
+    setInlineQuoteTarget(null);
     loadingOlderRef.current = false;
     loadingNewerRef.current = false;
     if (loadedProjectIdRef.current !== projectId) {
@@ -1194,18 +1240,25 @@ export function ProjectDispatcherChatView({
   const handleSendMessage = async (
     overrideText?: string,
     overrideAttachments?: DispatchAttachment[],
+    overrideQuotes?: ChatQuote[],
+    overrideMode?: ChatInteractionMode,
   ) => {
     const rawInput = overrideText ?? draftText;
     const isFromComposer =
-      overrideText === undefined && overrideAttachments === undefined;
+      overrideText === undefined &&
+      overrideAttachments === undefined &&
+      overrideQuotes === undefined;
     const text = isFromComposer
       ? composeMessageTextWithLinks(rawInput, pendingLinks)
       : rawInput.trim();
     const attachmentsToSend = overrideAttachments ?? readyAttachments;
+    const quotesToSend = overrideQuotes ?? (isFromComposer ? pendingQuotes : []);
+    const modeToSend = overrideMode ?? (isFromComposer ? chatMode : undefined);
 
     if (
       !projectId ||
-      (!text && attachmentsToSend.length === 0) ||
+      (!hasSendableChatQuoteContent(text, quotesToSend) &&
+        attachmentsToSend.length === 0) ||
       sending ||
       (isFromComposer && hasUploadingAttachments) ||
       state?.thread.status === "planning"
@@ -1230,6 +1283,7 @@ export function ProjectDispatcherChatView({
       setDraftText("");
       clearPendingAttachments();
       setPendingLinks([]);
+      setPendingQuotes([]);
     }
     setSending(true);
     setError(null);
@@ -1252,6 +1306,7 @@ export function ProjectDispatcherChatView({
         projectId,
         text,
         attachments: attachmentsToSend.length > 0 ? attachmentsToSend : undefined,
+        quotes: quotesToSend.length > 0 ? quotesToSend : undefined,
         sentAt,
         deliveryState: "sending",
         confirmedMessageId: null,
@@ -1274,10 +1329,11 @@ export function ProjectDispatcherChatView({
     try {
       const sent = await api.sendDispatchMessage(projectId, text, {
         signal: controller.signal,
-        ...(isFromComposer ? { mode: chatMode } : {}),
+        ...(modeToSend ? { mode: modeToSend } : {}),
         ...(attachmentsToSend.length > 0
           ? { attachmentIds: attachmentsToSend.map((a) => a.id) }
           : {}),
+        ...(quotesToSend.length > 0 ? { quotes: quotesToSend } : {}),
       });
       setPendingTurnByProject((prev) => {
         const cur = prev[projectId];
@@ -1542,6 +1598,29 @@ export function ProjectDispatcherChatView({
   const visibleMessages = useMemo(
     () => filterVisibleDispatchMessages(messages),
     [messages],
+  );
+  const quotedTargetIndex = useMemo(
+    () => buildQuotedTargetIndex(messages, pendingQuotes),
+    [messages, pendingQuotes],
+  );
+  const draftSelectionQuotes = useMemo(
+    () => pendingQuotes.filter((q) => q.scope === "selection"),
+    [pendingQuotes],
+  );
+  const referencedSelectionQuotes = useMemo(() => {
+    const out: ChatQuote[] = [];
+    for (const m of visibleMessages) {
+      for (const q of extractChatQuotesFromPayload(m.payload)) {
+        if (q.scope === "selection") out.push(q);
+      }
+    }
+    return out;
+  }, [visibleMessages]);
+  useChatQuoteHighlights(
+    messagesInnerRef,
+    draftSelectionQuotes,
+    referencedSelectionQuotes,
+    `${projectId ?? ""}:${visibleMessages.length}:${pendingQuotes.length}`,
   );
   const lastVisibleMessage =
     visibleMessages.length > 0
@@ -1969,6 +2048,48 @@ export function ProjectDispatcherChatView({
       isDesktopViewport,
       scrollMessageElementIntoView,
     ],
+  );
+
+  const handleStageQuote = useCallback((quote: ChatQuote) => {
+    setPendingQuotes((prev) => appendPendingChatQuote(prev, quote));
+    textareaRef.current?.focus();
+  }, []);
+
+  const handleOpenInlineQuote = useCallback((quote: ChatQuote) => {
+    setInlineQuoteTarget(quote);
+  }, []);
+
+  const handleSendInlineQuote = async (updatedQuote: ChatQuote) => {
+    setInlineQuoteTarget(null);
+    const nextMode: ChatInteractionMode =
+      updatedQuote.intent === "note" ? "explore" : "auto";
+    await handleSendMessage("", undefined, [updatedQuote], nextMode);
+  };
+
+  const handleJumpToQuotedSource = useCallback(
+    (quote: ChatQuote) => {
+      if (
+        quote.targetKind === "status_card" ||
+        quote.targetKind === "worker_card" ||
+        quote.targetKind === "explore_plan"
+      ) {
+        const container = scrollContainerRef.current;
+        const target = container?.querySelector(
+          `[data-quote-target-id="${escapeCssAttributeValue(quote.targetId)}"]`,
+        ) as HTMLElement | null;
+        if (target) {
+          target.scrollIntoView?.({
+            behavior: getPrefersReducedMotion() ? "auto" : "smooth",
+            block: "center",
+          });
+          target.classList.add("gs-annotation-flash");
+          setTimeout(() => target.classList.remove("gs-annotation-flash"), 1600);
+          return;
+        }
+      }
+      void handleSelectOutlineMessage(quote.targetId);
+    },
+    [handleSelectOutlineMessage],
   );
 
   const updateScrollSpyActiveUser = useCallback(() => {
@@ -2404,10 +2525,15 @@ export function ProjectDispatcherChatView({
       await handleRecoverInterrupted();
       return;
     }
-    if (derivedStatus.retryText || activePendingTurn?.attachments?.length) {
+    if (
+      derivedStatus.retryText ||
+      activePendingTurn?.attachments?.length ||
+      activePendingTurn?.quotes?.length
+    ) {
       await handleSendMessage(
         derivedStatus.retryText ?? activePendingTurn?.text ?? "",
         activePendingTurn?.attachments,
+        activePendingTurn?.quotes,
       );
     }
   };
@@ -2417,6 +2543,9 @@ export function ProjectDispatcherChatView({
       return;
     }
     setDraftText(activePendingTurn.text);
+    if (activePendingTurn.quotes && activePendingTurn.quotes.length > 0) {
+      setPendingQuotes(activePendingTurn.quotes);
+    }
     if (activePendingTurn.attachments && activePendingTurn.attachments.length > 0) {
       setPendingAttachments(
         activePendingTurn.attachments.map((att) => ({
@@ -2739,10 +2868,33 @@ export function ProjectDispatcherChatView({
                     ? "gs-message-jump-highlight"
                     : "";
 
+                  const msgQuoteSummary = getQuotedTargetSummary(
+                    quotedTargetIndex,
+                    msg.id,
+                  );
+                  const msgQuoteStateClass =
+                    msgQuoteSummary.state === "draft"
+                      ? "gs-quoted-target-draft"
+                      : msgQuoteSummary.state === "referenced"
+                        ? "gs-quoted-target-referenced"
+                        : "";
+                  const jumpToRefMsg = () => {
+                    if (msgQuoteSummary.state === "draft") {
+                      textareaRef.current?.focus();
+                    } else if (msgQuoteSummary.referencingMessageIds.length > 0) {
+                      void handleSelectOutlineMessage(
+                        msgQuoteSummary.referencingMessageIds[
+                          msgQuoteSummary.referencingMessageIds.length - 1
+                        ]!,
+                      );
+                    }
+                  };
+
                   if (msg.role === "user") {
                     const isTrackedUserMsg =
                       persistedTrackedUserMsg?.id === msg.id;
                     const msgAttachments = extractMessageAttachments(msg);
+                    const msgQuotes = extractChatQuotesFromPayload(msg.payload);
                     const hasText = Boolean(msg.contentMd.trim());
                     const standingProposal =
                       msg.payload &&
@@ -2767,7 +2919,11 @@ export function ProjectDispatcherChatView({
                         data-message-role={msg.role}
                         data-highlighted={highlightAttr}
                         data-spacing-tier={spacing.tier}
-                        className={`gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end transition ${highlightClass}`}
+                        data-quote-target-id={msg.id}
+                        data-quote-target-kind="user_message"
+                        data-quote-source-label="制作人消息"
+                        data-quote-state={msgQuoteSummary.state}
+                        className={`group gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end transition ${highlightClass}`}
                       >
                         {reportConversion && (
                           <button
@@ -2798,7 +2954,11 @@ export function ProjectDispatcherChatView({
                             <StudioIcon name="arrow-up-right" size="xs" className="shrink-0" />
                           </button>
                         )}
-                        <div className="gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[18px] rounded-br-[5px] px-4 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                        <div className={`gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[18px] rounded-br-[5px] px-4 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msgQuoteStateClass}`}>
+                          <MessageQuoteList
+                            quotes={msgQuotes}
+                            onJumpToSource={handleJumpToQuotedSource}
+                          />
                           {msgAttachments.length > 0 && (() => {
                             const galleryItems: MediaLightboxItem[] = msgAttachments.map(
                               (att) => {
@@ -2846,6 +3006,39 @@ export function ProjectDispatcherChatView({
                           })()}
                           {hasText && <div>{msg.contentMd}</div>}
                         </div>
+                        <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1.5 max-w-[86%] sm:max-w-[78%]">
+                          <QuoteSourceBadge
+                            targetId={msg.id}
+                            summary={msgQuoteSummary}
+                            variant="message"
+                            onQuote={() =>
+                              handleStageQuote(
+                                buildDispatchMessageQuote(msg, "project_dispatch"),
+                              )
+                            }
+                            onInlineAnnotate={() =>
+                              handleOpenInlineQuote(
+                                buildDispatchMessageQuote(msg, "project_dispatch"),
+                              )
+                            }
+                            onJumpToReference={jumpToRefMsg}
+                          />
+                        </div>
+                        {inlineQuoteTarget?.targetId === msg.id && (
+                          <div className="w-full max-w-[86%] sm:max-w-[78%]">
+                            <ChatInlineQuoteComposer
+                              quote={inlineQuoteTarget}
+                              sessionKind="coordinator"
+                              submitting={sending}
+                              onStageToComposer={(q) => {
+                                handleStageQuote(q);
+                                setInlineQuoteTarget(null);
+                              }}
+                              onSendImmediately={handleSendInlineQuote}
+                              onCancel={() => setInlineQuoteTarget(null)}
+                            />
+                          </div>
+                        )}
                         {standingProposal && (
                           <div
                             data-testid="standing-rule-proposal-banner"
@@ -2926,6 +3119,11 @@ export function ProjectDispatcherChatView({
                         data-message-role={msg.role}
                         data-highlighted={highlightAttr}
                         data-spacing-tier={spacing.tier}
+                        data-quote-target-id={msg.id}
+                        data-quote-target-kind="decision_card"
+                        data-quote-source-label="决策确认卡"
+                        data-quote-title={title}
+                        data-quote-state={msgQuoteSummary.state}
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
@@ -2948,7 +3146,7 @@ export function ProjectDispatcherChatView({
                             isPending
                               ? "gs-editorial-card gs-editorial-card-warning"
                               : "gs-surface-subtle border opacity-85"
-                          }`}
+                          } ${msgQuoteStateClass}`}
                         >
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <span
@@ -2960,25 +3158,43 @@ export function ProjectDispatcherChatView({
                             >
                               {title}
                             </span>
-                            {isResolved && (
-                              <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] gs-text-secondary font-medium">
-                                <StudioIcon name="check-circle" size="sm" className="mt-0.5" />
-                                <span className="min-w-0 break-words">
-                                  已回复：{msg.decisionChoice}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {isResolved && (
+                                <span className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] gs-text-secondary font-medium">
+                                  <StudioIcon name="check-circle" size="sm" className="mt-0.5" />
+                                  <span className="min-w-0 break-words">
+                                    已回复：{msg.decisionChoice}
+                                  </span>
                                 </span>
-                              </span>
-                            )}
-                            {isSuperseded && (
-                              <span
-                                data-testid={`decision-superseded-${msg.id}`}
-                                className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] gs-text-muted font-medium"
-                              >
-                                <StudioIcon name="check-circle" size="sm" className="mt-0.5" />
-                                <span className="min-w-0 break-words">
-                                  {supersededReason}
+                              )}
+                              {isSuperseded && (
+                                <span
+                                  data-testid={`decision-superseded-${msg.id}`}
+                                  className="inline-flex min-w-0 max-w-full items-start gap-1 text-[11px] gs-text-muted font-medium"
+                                >
+                                  <StudioIcon name="check-circle" size="sm" className="mt-0.5" />
+                                  <span className="min-w-0 break-words">
+                                    {supersededReason}
+                                  </span>
                                 </span>
-                              </span>
-                            )}
+                              )}
+                              <QuoteSourceBadge
+                                targetId={msg.id}
+                                summary={msgQuoteSummary}
+                                variant="card"
+                                onQuote={() =>
+                                  handleStageQuote(
+                                    buildDispatchMessageQuote(msg, "project_dispatch"),
+                                  )
+                                }
+                                onInlineAnnotate={() =>
+                                  handleOpenInlineQuote(
+                                    buildDispatchMessageQuote(msg, "project_dispatch"),
+                                  )
+                                }
+                                onJumpToReference={jumpToRefMsg}
+                              />
+                            </div>
                           </div>
                           {isMergeConflictPayload(msg.payload) ? (
                             <MergeConflictCardBody
@@ -3018,6 +3234,20 @@ export function ProjectDispatcherChatView({
                               }
                             />
                           )}
+
+                          {inlineQuoteTarget?.targetId === msg.id && (
+                            <ChatInlineQuoteComposer
+                              quote={inlineQuoteTarget}
+                              sessionKind="coordinator"
+                              submitting={sending}
+                              onStageToComposer={(q) => {
+                                handleStageQuote(q);
+                                setInlineQuoteTarget(null);
+                              }}
+                              onSendImmediately={handleSendInlineQuote}
+                              onCancel={() => setInlineQuoteTarget(null)}
+                            />
+                          )}
                         </div>
                       </div>
                     );
@@ -3044,6 +3274,15 @@ export function ProjectDispatcherChatView({
                         data-message-role={msg.role}
                         data-highlighted={highlightAttr}
                         data-spacing-tier={spacing.tier}
+                        data-quote-target-id={msg.id}
+                        data-quote-target-kind="outcome_card"
+                        data-quote-source-label={
+                          anyFailed ? "阶段汇报（部分受阻）" : "成果验收卡"
+                        }
+                        data-quote-title={
+                          anyFailed ? "阶段汇报（部分受阻）" : "成果验收卡"
+                        }
+                        data-quote-state={msgQuoteSummary.state}
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
@@ -3061,7 +3300,7 @@ export function ProjectDispatcherChatView({
                             anyFailed
                               ? "gs-editorial-card gs-editorial-card-warning"
                               : "gs-card border"
-                          }`}
+                          } ${msgQuoteStateClass}`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span
@@ -3074,6 +3313,22 @@ export function ProjectDispatcherChatView({
                               {anyFailed ? "阶段汇报（部分受阻）" : "成果验收卡"}
                             </span>
                             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <QuoteSourceBadge
+                                targetId={msg.id}
+                                summary={msgQuoteSummary}
+                                variant="card"
+                                onQuote={() =>
+                                  handleStageQuote(
+                                    buildDispatchMessageQuote(msg, "project_dispatch"),
+                                  )
+                                }
+                                onInlineAnnotate={() =>
+                                  handleOpenInlineQuote(
+                                    buildDispatchMessageQuote(msg, "project_dispatch"),
+                                  )
+                                }
+                                onJumpToReference={jumpToRefMsg}
+                              />
                               <button
                                 type="button"
                                 data-testid={`outcome-open-trace-${msg.id}`}
@@ -3134,6 +3389,19 @@ export function ProjectDispatcherChatView({
                             content={msg.contentMd}
                             context={{ surface: "chat", projectId }}
                           />
+                          {inlineQuoteTarget?.targetId === msg.id && (
+                            <ChatInlineQuoteComposer
+                              quote={inlineQuoteTarget}
+                              sessionKind="coordinator"
+                              submitting={sending}
+                              onStageToComposer={(q) => {
+                                handleStageQuote(q);
+                                setInlineQuoteTarget(null);
+                              }}
+                              onSendImmediately={handleSendInlineQuote}
+                              onCancel={() => setInlineQuoteTarget(null)}
+                            />
+                          )}
                         </div>
                       </div>
                     );
@@ -3147,13 +3415,53 @@ export function ProjectDispatcherChatView({
                         data-message-role={msg.role}
                         data-highlighted={highlightAttr}
                         data-spacing-tier={spacing.tier}
+                        data-quote-target-id={msg.id}
+                        data-quote-target-kind="error_card"
+                        data-quote-source-label="异常提示卡"
+                        data-quote-state={msgQuoteSummary.state}
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-danger-soft)] border border-[var(--gs-danger-border)] gs-status-text-danger">
                           <StudioIcon name="alert-triangle" size="sm" />
                         </div>
-                        <div className="gs-editorial-card gs-editorial-card-danger gs-chat-prose-compact min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 text-[var(--gs-text)]">
-                          {msg.contentMd}
+                        <div
+                          className={`gs-editorial-card gs-editorial-card-danger gs-chat-prose-compact min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 text-[var(--gs-text)] ${msgQuoteStateClass}`}
+                        >
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-semibold gs-status-text-danger">
+                              调度提示
+                            </span>
+                            <QuoteSourceBadge
+                              targetId={msg.id}
+                              summary={msgQuoteSummary}
+                              variant="card"
+                              onQuote={() =>
+                                handleStageQuote(
+                                  buildDispatchMessageQuote(msg, "project_dispatch"),
+                                )
+                              }
+                              onInlineAnnotate={() =>
+                                handleOpenInlineQuote(
+                                  buildDispatchMessageQuote(msg, "project_dispatch"),
+                                )
+                              }
+                              onJumpToReference={jumpToRefMsg}
+                            />
+                          </div>
+                          <div>{msg.contentMd}</div>
+                          {inlineQuoteTarget?.targetId === msg.id && (
+                            <ChatInlineQuoteComposer
+                              quote={inlineQuoteTarget}
+                              sessionKind="coordinator"
+                              submitting={sending}
+                              onStageToComposer={(q) => {
+                                handleStageQuote(q);
+                                setInlineQuoteTarget(null);
+                              }}
+                              onSendImmediately={handleSendInlineQuote}
+                              onCancel={() => setInlineQuoteTarget(null)}
+                            />
+                          )}
                         </div>
                       </div>
                     );
@@ -3167,16 +3475,51 @@ export function ProjectDispatcherChatView({
                       data-message-role={msg.role}
                       data-highlighted={highlightAttr}
                       data-spacing-tier={spacing.tier}
-                      className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
+                      data-quote-target-id={msg.id}
+                      data-quote-target-kind="assistant_message"
+                      data-quote-source-label="总控回复"
+                      data-quote-state={msgQuoteSummary.state}
+                      className={`group gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                     >
                       <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
                         <StudioIcon name="bot" size="sm" />
                       </div>
-                      <div className="min-w-0 flex-1">
+                      <div className={`min-w-0 flex-1 ${msgQuoteStateClass}`}>
                         <MarkdownContent
                           content={msg.contentMd}
                           context={{ surface: "chat", projectId }}
                         />
+                        <div className="mt-1 flex items-center justify-end gap-1.5">
+                          <QuoteSourceBadge
+                            targetId={msg.id}
+                            summary={msgQuoteSummary}
+                            variant="message"
+                            onQuote={() =>
+                              handleStageQuote(
+                                buildDispatchMessageQuote(msg, "project_dispatch"),
+                              )
+                            }
+                            onInlineAnnotate={() =>
+                              handleOpenInlineQuote(
+                                buildDispatchMessageQuote(msg, "project_dispatch"),
+                              )
+                            }
+                            onJumpToReference={jumpToRefMsg}
+                          />
+                        </div>
+                        {inlineQuoteTarget?.targetId === msg.id && (
+                          <ChatInlineQuoteComposer
+                            quote={inlineQuoteTarget}
+                            sessionKind="coordinator"
+                            submitting={sending}
+                            onStageToComposer={(q) => {
+                              handleStageQuote(q);
+                              setInlineQuoteTarget(null);
+                            }}
+                            onSendImmediately={handleSendInlineQuote}
+                            onCancel={() => setInlineQuoteTarget(null)}
+                          />
+                        )}
                       </div>
                     </div>
                   );
@@ -3215,6 +3558,13 @@ export function ProjectDispatcherChatView({
                     data-testid="optimistic-user-message"
                     className="gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[18px] rounded-br-[5px] px-4 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
                   >
+                    {activePendingTurn.quotes &&
+                      activePendingTurn.quotes.length > 0 && (
+                        <MessageQuoteList
+                          quotes={activePendingTurn.quotes}
+                          onJumpToSource={handleJumpToQuotedSource}
+                        />
+                      )}
                     {activePendingTurn.attachments &&
                       activePendingTurn.attachments.length > 0 && (
                         <div
@@ -3241,52 +3591,120 @@ export function ProjectDispatcherChatView({
                   <MessageReceiptBadge state={activePendingTurn.deliveryState} />
                 </div>
               )}
-              {derivedStatus && (
-                <TurnExecutionStatusCard
-                  status={derivedStatus}
-                  spacingTier={classifyTrailingBlockSpacing(
-                    activePendingTurn && !persistedTrackedUserMsg
-                      ? {
-                          role: "user",
-                          kind: "text",
-                          createdAt: activePendingTurn.sentAt,
-                        }
-                      : lastVisibleMessage,
-                    "status_card",
-                  )}
-                  activeAgent={activeAgent}
-                  effectiveModelLabel={effectiveDispatcherModelLabel}
-                  pendingSwitch={thread?.pendingCoordinatorSwitch ?? null}
-                  activeWorkers={activeTurnWorkers}
-                  l2ContractHint={activeL2ContractHint}
-                  retrying={sending || recoveringTurn}
-                  onRetry={() => void handleRetryTurn()}
-                  onRestoreDraft={handleRestoreFailedDraft}
-                  onInspectTask={(jobId, dispatchMessageId) =>
-                    openExecutionDrawer("report", jobId, dispatchMessageId ?? null)
-                  }
-                  onOpenWorker={(jobId) =>
-                    openWorkerLiveSession(jobId, {
-                      projectId: activeProject.id,
-                      returnView: "chat",
-                    })
-                  }
-                  onOpenTrace={() =>
-                    openExecutionDrawer("trace", null, latestActiveCapsuleId)
-                  }
-                  onSteerWorker={async (jobId, message) => {
-                    await api.steerDispatchWorker(
-                      activeProject.id,
-                      jobId,
-                      message,
-                    );
-                    await loadDispatch({ resetWindow: false });
-                  }}
-                />
-              )}
+              {derivedStatus && (() => {
+                const statusQuoteSummary = getQuotedTargetSummary(
+                  quotedTargetIndex,
+                  "turn-status-card",
+                );
+                const statusQuote = buildStatusCardQuote({
+                  sourceSession: "project_dispatch",
+                  stageLabel: derivedStatus.stageLabel,
+                  headline: derivedStatus.headline,
+                  detail: derivedStatus.detail,
+                  activeWorkers: activeTurnWorkers,
+                });
+                return (
+                  <TurnExecutionStatusCard
+                    status={derivedStatus}
+                    spacingTier={classifyTrailingBlockSpacing(
+                      activePendingTurn && !persistedTrackedUserMsg
+                        ? {
+                            role: "user",
+                            kind: "text",
+                            createdAt: activePendingTurn.sentAt,
+                          }
+                        : lastVisibleMessage,
+                      "status_card",
+                    )}
+                    activeAgent={activeAgent}
+                    effectiveModelLabel={effectiveDispatcherModelLabel}
+                    pendingSwitch={thread?.pendingCoordinatorSwitch ?? null}
+                    activeWorkers={activeTurnWorkers}
+                    l2ContractHint={activeL2ContractHint}
+                    retrying={sending || recoveringTurn}
+                    onRetry={() => void handleRetryTurn()}
+                    onRestoreDraft={handleRestoreFailedDraft}
+                    onInspectTask={(jobId, dispatchMessageId) =>
+                      openExecutionDrawer("report", jobId, dispatchMessageId ?? null)
+                    }
+                    onOpenWorker={(jobId) =>
+                      openWorkerLiveSession(jobId, {
+                        projectId: activeProject.id,
+                        returnView: "chat",
+                      })
+                    }
+                    onOpenTrace={() =>
+                      openExecutionDrawer("trace", null, latestActiveCapsuleId)
+                    }
+                    onSteerWorker={async (jobId, message) => {
+                      await api.steerDispatchWorker(
+                        activeProject.id,
+                        jobId,
+                        message,
+                      );
+                      await loadDispatch({ resetWindow: false });
+                    }}
+                    quoteTargetId="turn-status-card"
+                    quoteSummary={statusQuoteSummary}
+                    onQuoteStatusCard={() => handleStageQuote(statusQuote)}
+                    onInlineAnnotateStatusCard={() =>
+                      handleOpenInlineQuote(statusQuote)
+                    }
+                    onQuoteWorkerChip={(w) =>
+                      handleStageQuote(
+                        buildWorkerChipCardQuote({
+                          sourceSession: "project_dispatch",
+                          parentCardId: "turn-status-card",
+                          workerId: w.id,
+                          roleLabel: w.roleLabel,
+                          taskTitle: w.taskTitle,
+                          status: w.status,
+                          livePhaseText: w.livePhaseText,
+                        }),
+                      )
+                    }
+                    onJumpToReferencingMessage={() => {
+                      if (statusQuoteSummary.state === "draft") {
+                        textareaRef.current?.focus();
+                      } else if (
+                        statusQuoteSummary.referencingMessageIds.length > 0
+                      ) {
+                        void handleSelectOutlineMessage(
+                          statusQuoteSummary.referencingMessageIds[
+                            statusQuoteSummary.referencingMessageIds.length - 1
+                          ]!,
+                        );
+                      }
+                    }}
+                    inlineComposer={
+                      inlineQuoteTarget?.targetId === "turn-status-card" ? (
+                        <ChatInlineQuoteComposer
+                          quote={inlineQuoteTarget}
+                          sessionKind="coordinator"
+                          submitting={sending}
+                          onStageToComposer={(q) => {
+                            handleStageQuote(q);
+                            setInlineQuoteTarget(null);
+                          }}
+                          onSendImmediately={handleSendInlineQuote}
+                          onCancel={() => setInlineQuoteTarget(null)}
+                        />
+                      ) : undefined
+                    }
+                  />
+                );
+              })()}
               </div>
               <div ref={bottomRef} className="h-px shrink-0" aria-hidden="true" />
               </div>
+
+              <ChatQuoteSelectionToolbar
+                containerRef={messagesInnerRef}
+                sourceSession="project_dispatch"
+                active={Boolean(projectId)}
+                onQuoteSelection={handleStageQuote}
+                onAnnotateSelection={handleOpenInlineQuote}
+              />
 
               <ChatScrollToBottomButton
                 visible={isDetachedHistory || showScrollToBottom}
@@ -3370,26 +3788,61 @@ export function ProjectDispatcherChatView({
           <ChatComposerShell
             variant="canvas"
             shellTestId="dispatch-composer-shell"
+            composerMode={chatMode}
+            composerModePulse={modePulse}
             shellClassName={isDraggingImages ? "border-[var(--gs-accent)]" : ""}
             onDragOver={handleComposerDragOver}
             onDragLeave={handleComposerDragLeave}
             onDrop={handleComposerDrop}
             aboveShell={
-              activeExplorePlan ? (
-                <div className="mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] gs-text-secondary">
-                  <span className="truncate">
-                    探索方案草案就绪：{activeExplorePlan.title}（{activeExplorePlan.tasks.length} 项待展开）
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="open-active-explore-plan-btn"
-                    onClick={() => openExecutionDrawer("report", null, null)}
-                    className="gs-btn-ghost shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+              activeExplorePlan ? (() => {
+                const planTargetId = `explore-plan:${activeExplorePlan.id}`;
+                const planQuoteSummary = getQuotedTargetSummary(
+                  quotedTargetIndex,
+                  planTargetId,
+                );
+                return (
+                  <div
+                    data-quote-target-id={planTargetId}
+                    data-quote-target-kind="explore_plan"
+                    data-quote-source-label="探索方案草案"
+                    data-quote-title={activeExplorePlan.title}
+                    data-quote-state={planQuoteSummary.state}
+                    className={`mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] gs-text-secondary ${
+                      planQuoteSummary.state === "draft"
+                        ? "gs-quoted-target-draft"
+                        : planQuoteSummary.state === "referenced"
+                          ? "gs-quoted-target-referenced"
+                          : ""
+                    }`}
                   >
-                    查看与展开工单
-                  </button>
-                </div>
-              ) : undefined
+                    <span className="truncate">
+                      探索方案草案就绪：{activeExplorePlan.title}（{activeExplorePlan.tasks.length} 项待展开）
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        data-testid={`quote-trigger-explore-plan-${activeExplorePlan.id}`}
+                        onClick={() =>
+                          handleStageQuote(buildExplorePlanQuote(activeExplorePlan))
+                        }
+                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+                      >
+                        <StudioIcon name="quote" size="xs" />
+                        <span>引用草案</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="open-active-explore-plan-btn"
+                        onClick={() => openExecutionDrawer("report", null, null)}
+                        className="gs-btn-ghost shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+                      >
+                        查看与展开工单
+                      </button>
+                    </div>
+                  </div>
+                );
+              })() : undefined
             }
           >
               <input
@@ -3553,6 +4006,21 @@ export function ProjectDispatcherChatView({
                 }
               />
 
+              <ComposerPendingQuotesBar
+                testId="dispatch-pending-quotes"
+                quotes={pendingQuotes}
+                onUpdateQuote={(quoteId, patch) =>
+                  setPendingQuotes((prev) =>
+                    prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
+                  )
+                }
+                onRemoveQuote={(quoteId) =>
+                  setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
+                }
+                onClearAll={() => setPendingQuotes([])}
+                onLocateSource={handleJumpToQuotedSource}
+              />
+
               {(cuiPaletteOpen || /^\/[a-z0-9-]*$/i.test(draftText.trim())) && (
                 <CapabilityCuiPalette
                   skills={skills}
@@ -3662,7 +4130,7 @@ export function ProjectDispatcherChatView({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2.5 shrink-0">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <ComposerModeSwitch
                     mode={chatMode}
                     disabled={sending}
@@ -3674,7 +4142,7 @@ export function ProjectDispatcherChatView({
                       sending ||
                       hasUploadingAttachments ||
                       thread?.status === "planning" ||
-                      (!draftText.trim() &&
+                      (!hasSendableChatQuoteContent(draftText, pendingQuotes) &&
                         readyAttachments.length === 0 &&
                         pendingLinks.length === 0)
                     }

@@ -37,6 +37,7 @@ function runGit(cwd: string, args: string[], timeoutMs = 4000): string | null {
       timeout: timeoutMs,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     }).trim();
   } catch {
     return null;
@@ -153,6 +154,7 @@ export function rollbackWorkspaceToBaseline(
       cwd: rootReal,
       timeout: 6000,
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
     });
     return { ok: true, detail: `工作区已恢复至基线 ${baseGitRef.slice(0, 8)}` };
   } catch (err) {
@@ -290,6 +292,7 @@ function collectGitModifiedPaths(rootReal: string, baseGitRef?: string | null): 
       timeout: 4000,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     });
     const records = statusRaw.split("\0");
     for (let i = 0; i < records.length; i += 1) {
@@ -455,11 +458,15 @@ export function runDeterministicPostGate(input: {
         const name = item.name?.trim() || item.command.slice(0, 32);
         const timeoutMs = Math.min(Math.max((item.timeoutSec ?? 25) * 1000, 1000), 30_000);
         try {
-          execFileSync("/bin/sh", ["-c", item.command], {
+          const isWin = process.platform === "win32";
+          const shellBin = isWin ? process.env.ComSpec || "cmd.exe" : "/bin/sh";
+          const shellArgs = isWin ? ["/d", "/s", "/c", item.command] : ["-c", item.command];
+          execFileSync(shellBin, shellArgs, {
             cwd: rootReal,
             timeout: timeoutMs,
             encoding: "utf8",
             stdio: ["ignore", "pipe", "pipe"],
+            windowsHide: true,
           });
           checks.push({
             name: `gate:${name}`,

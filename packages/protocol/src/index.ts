@@ -15,6 +15,7 @@ export * from "./subscription-usage.js";
 export * from "./lan-discovery.js";
 export * from "./scheduling-routing.js";
 export * from "./dispatch-attachments.js";
+export * from "./chat-quotes.js";
 export * from "./project-standardization.js";
 export * from "./capabilities-v2.js";
 export * from "./worker-stream.js";

@@ -7,6 +7,8 @@ export interface ChatComposerShellProps {
   shellTestId?: string;
   wrapperClassName?: string;
   shellClassName?: string;
+  composerMode?: "auto" | "explore";
+  composerModePulse?: "auto" | "explore" | null;
   aboveShell?: ReactNode;
   relativeInner?: boolean;
   onDragOver?: DragEventHandler<HTMLDivElement>;
@@ -26,6 +28,8 @@ export function ChatComposerShell({
   shellTestId,
   wrapperClassName = "",
   shellClassName = "",
+  composerMode,
+  composerModePulse = null,
   aboveShell,
   relativeInner = false,
   onDragOver,
@@ -48,6 +52,8 @@ export function ChatComposerShell({
       data-testid={shellTestId}
       data-chat-composer-shell="true"
       data-chat-composer-variant={variant}
+      data-composer-mode={composerMode}
+      data-composer-mode-pulse={composerModePulse ?? undefined}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}

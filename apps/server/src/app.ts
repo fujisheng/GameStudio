@@ -432,6 +432,7 @@ export interface BuildServerOptions {
   schedulingOptions?: SchedulingResilienceOptions;
   subscriptionQuotaProbes?: SubscriptionQuotaProbe[];
   enableStartupWarmup?: boolean;
+  onRequestServerRestart?: import("./http/middleware.js").ServerRestartHook;
 }
 
 export interface BuiltServer {
@@ -849,6 +850,7 @@ export async function buildServer(
       updateDistributionService,
       studioPluginService,
       unityPreviewService,
+      onRequestServerRestart: options?.onRequestServerRestart,
     };
 
     const serverStartedAt = Date.now();

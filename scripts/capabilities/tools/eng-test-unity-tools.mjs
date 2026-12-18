@@ -117,7 +117,10 @@ export function runGenerateTestReceipt(params, outDir) {
 
   let gitSha = "unknown";
   try {
-    gitSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
+    gitSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
   } catch {
     // ignore outside git repo
   }

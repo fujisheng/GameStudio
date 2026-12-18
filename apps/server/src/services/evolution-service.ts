@@ -125,6 +125,7 @@ function verifyScriptSyntaxSafely(
           execFileSync(process.execPath, ["--check", tmpFile], {
             cwd: rootReal,
             timeout: 5000,
+            windowsHide: true,
             stdio: ["ignore", "pipe", "pipe"],
           });
           return { ok: true, log: "node --check 语法干跑验证通过" };
