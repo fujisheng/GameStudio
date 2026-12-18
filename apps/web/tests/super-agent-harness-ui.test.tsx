@@ -522,12 +522,22 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
     await user.click(solidifyBtn);
     await waitFor(() => expect(hookRuleCalls).toHaveLength(1));
 
-    // 2. Inline worker steer from progress capsule
-    const steerBtn = await screen.findByTestId(`capsule-job-steer-btn-${liveJob.id}`);
+    // 2. Inline worker steer from trailing summary status card (progress capsule is hidden)
+    expect(screen.queryByTestId("progress-capsule-m-cap-1")).toBeNull();
+    expect(
+      await screen.findByTestId("turn-status-contract-hint"),
+    ).toHaveTextContent("默认假设推进");
+    const steerBtn = await screen.findByTestId(
+      `turn-status-worker-steer-btn-${liveJob.id}`,
+    );
     await user.click(steerBtn);
-    const steerInput = await screen.findByTestId(`capsule-job-steer-input-${liveJob.id}`);
+    const steerInput = await screen.findByTestId(
+      `turn-status-worker-steer-input-${liveJob.id}`,
+    );
     await user.type(steerInput, "主按钮保持黑色中性");
-    await user.click(screen.getByTestId(`capsule-job-steer-submit-${liveJob.id}`));
+    await user.click(
+      screen.getByTestId(`turn-status-worker-steer-submit-${liveJob.id}`),
+    );
     await waitFor(() => expect(steerCalls).toHaveLength(1));
     expect(steerCalls[0]!.body.message).toBe("主按钮保持黑色中性");
 

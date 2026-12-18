@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import { StudioIcon } from "./icons";
 import {
   CAPABILITY_ENGINE_ROLE_META,
@@ -25,6 +31,7 @@ import {
 } from "../lib/capability-tools";
 import { CAPABILITY_CATEGORY_LABELS, ENGINE_TYPE_LABELS } from "../lib/format";
 import { useStudio } from "../lib/store";
+import { useBackOverlay } from "../lib/back-overlay-registry";
 import { CapabilityResultViewer } from "./CapabilityResultViewer";
 import { MarkdownContent } from "./MarkdownContent";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
@@ -142,6 +149,12 @@ export function ProjectCapabilitiesView({
     setActiveTab,
     setActiveCapabilityRun,
     openExecutionDrawer,
+    selectedCapabilityId,
+    setSelectedCapabilityId,
+    capabilitiesMobilePane,
+    setCapabilitiesMobilePane,
+    enterMobileSubPane,
+    exitMobileSubPane,
   } = useStudio();
 
   const isStudioMode = viewMode === "studio";
@@ -197,8 +210,72 @@ export function ProjectCapabilitiesView({
   );
   const [syncing, setSyncing] = useState(false);
 
-  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
+  const [localSelectedSkillId, setLocalSelectedSkillId] = useState<
+    string | null
+  >(null);
+  const [localCapabilitiesPane, setLocalCapabilitiesPane] = useState<
+    "list" | "reader"
+  >("list");
+  const selectedSkillId =
+    typeof setSelectedCapabilityId === "function"
+      ? selectedCapabilityId
+      : localSelectedSkillId;
+  const setSelectedSkillId = useCallback(
+    (id: string | null) => {
+      if (typeof setSelectedCapabilityId === "function") {
+        setSelectedCapabilityId(id);
+      } else {
+        setLocalSelectedSkillId(id);
+      }
+    },
+    [setSelectedCapabilityId],
+  );
+  const effectiveCapabilitiesPane =
+    typeof setCapabilitiesMobilePane === "function"
+      ? (capabilitiesMobilePane ?? "list")
+      : localCapabilitiesPane;
+  const applyCapabilitiesPane = useCallback(
+    (pane: "list" | "reader") => {
+      if (typeof setCapabilitiesMobilePane === "function") {
+        setCapabilitiesMobilePane(pane);
+      } else {
+        setLocalCapabilitiesPane(pane);
+      }
+    },
+    [setCapabilitiesMobilePane],
+  );
+  const handleSelectCapability = useCallback(
+    (id: string) => {
+      if (typeof enterMobileSubPane === "function") {
+        enterMobileSubPane("capabilities", id);
+      } else {
+        setSelectedSkillId(id);
+        applyCapabilitiesPane("reader");
+      }
+    },
+    [enterMobileSubPane, setSelectedSkillId, applyCapabilitiesPane],
+  );
+  const handleBackToCapabilitiesList = useCallback(() => {
+    if (typeof exitMobileSubPane === "function") {
+      exitMobileSubPane("capabilities");
+    } else {
+      applyCapabilitiesPane("list");
+    }
+  }, [exitMobileSubPane, applyCapabilitiesPane]);
+
   const [editorOpen, setEditorOpen] = useState(false);
+  useBackOverlay(editorOpen, () => setEditorOpen(false), "capability-editor");
+  useBackOverlay(
+    filtersPopoverOpen,
+    () => setFiltersPopoverOpen(false),
+    "capability-filters",
+  );
+  useEffect(() => {
+    return () => {
+      // 离开能力视图时还原列表态，防止下次进入直接跳过列表
+      applyCapabilitiesPane("list");
+    };
+  }, [applyCapabilitiesPane]);
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
@@ -910,7 +987,9 @@ export function ProjectCapabilitiesView({
               <button
                 type="button"
                 data-testid="jump-to-global-capabilities-btn"
-                onClick={() => setActiveTab("capabilities")}
+                onClick={() =>
+                  setActiveTab("capabilities", { navigationMode: "drill" })
+                }
                 className="gs-btn-ghost inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11.5px] font-medium"
               >
                 <StudioIcon name="blocks" size="xs" tone="muted" />
@@ -1233,7 +1312,9 @@ export function ProjectCapabilitiesView({
                 <>
                   <button
                     type="button"
-                    onClick={() => setActiveTab("capabilities")}
+                    onClick={() =>
+                      setActiveTab("capabilities", { navigationMode: "drill" })
+                    }
                     className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
                   >
                     <StudioIcon name="blocks" size="xs" />
@@ -1283,12 +1364,20 @@ export function ProjectCapabilitiesView({
           </div>
         </div>
       ) : (
-        <div className="gs-split-grid-wrap flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div
+          data-testid="capabilities-split-wrap"
+          data-mobile-pane={effectiveCapabilitiesPane}
+          className="gs-split-grid-wrap flex-1 min-h-0 flex flex-col overflow-hidden"
+        >
         <div className="gs-split-grid gs-split-grid-pane flex-1 min-h-0 overflow-hidden">
           {/* 左侧精炼概览目录：低噪克制，每项仅保留标题 + 简述 + 3 项关键信号 */}
           <div
             ref={listScrollRef}
-            className="gs-wiki-sidebar min-w-0 border-b lg:border-b-0 lg:border-r overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-2.5 space-y-1"
+            className={`gs-wiki-sidebar min-w-0 border-b lg:border-b-0 lg:border-r overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-2.5 space-y-1 ${
+              effectiveCapabilitiesPane === "reader"
+                ? "hidden lg:block"
+                : "block"
+            }`}
           >
             {(() => {
               const seenSlugs = new Set<string>();
@@ -1319,7 +1408,7 @@ export function ProjectCapabilitiesView({
                         : `capability-card-${sk.slug}`
                     }
                     data-selected={isSelected ? "true" : "false"}
-                    onClick={() => setSelectedSkillId(sk.id)}
+                    onClick={() => handleSelectCapability(sk.id)}
                     title={resolveDisplaySkillTitle(sk)}
                     className="gs-cap-list-item flex w-full min-w-0 max-w-full flex-col items-stretch overflow-hidden rounded-xl px-3.5 py-3 text-left space-y-1.5"
                   >
@@ -1413,8 +1502,23 @@ export function ProjectCapabilitiesView({
           {/* 右侧沉浸式完整详情阅读器：完整规范 + 统一工具清单 + 可交互运行台 + L2 深度参考全文 */}
           <div
             ref={detailScrollRef}
-            className="min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-5 sm:p-6"
+            className={`min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-5 sm:p-6 ${
+              effectiveCapabilitiesPane === "list"
+                ? "hidden lg:block"
+                : "block"
+            }`}
           >
+            <div className="mb-3 flex items-center justify-between gap-2 lg:hidden">
+              <button
+                type="button"
+                data-testid="capabilities-mobile-back-to-list"
+                onClick={handleBackToCapabilitiesList}
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
+              >
+                <StudioIcon name="arrow-left" size="sm" />
+                <span>返回能力列表</span>
+              </button>
+            </div>
             {activeSkill && activeInventory && (
               <div
                 data-testid="capability-detail-pane"

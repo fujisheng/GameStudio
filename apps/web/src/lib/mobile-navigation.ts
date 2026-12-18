@@ -142,6 +142,11 @@ export interface MobileHeaderContextInput {
   projectName: string | null;
   connectionChannel: ConnectionChannel;
   wsStatus: WsConnectionStatus;
+  inWorkerLiveSession?: boolean;
+  workerRoleLabel?: string | null;
+  workerTaskTitle?: string | null;
+  mobileSubPane?: "list" | "reader";
+  activeDocumentTitle?: string | null;
 }
 
 export interface MobileHeaderContext {
@@ -199,9 +204,24 @@ export function getMobileHeaderContext(
 
   const projectPrimary = input.projectName ?? "GameStudio";
   if (input.activeTab === "chat") {
+    if (input.inWorkerLiveSession) {
+      return {
+        primary: projectPrimary,
+        secondary: input.workerRoleLabel?.trim() || "Worker 会话",
+        isGlobalHome: false,
+        showInspectorTrigger: Boolean(input.projectName),
+        showTopAccountTrigger: !input.projectName,
+        connectionLabel,
+      };
+    }
+    const baseSubLabel = PROJECT_VIEW_LABELS[input.projectViewMode] ?? "总控对话";
+    const readerLabel =
+      input.mobileSubPane === "reader" && input.activeDocumentTitle?.trim()
+        ? input.activeDocumentTitle.trim()
+        : baseSubLabel;
     return {
       primary: projectPrimary,
-      secondary: PROJECT_VIEW_LABELS[input.projectViewMode] ?? "总控对话",
+      secondary: readerLabel,
       isGlobalHome: false,
       showInspectorTrigger: Boolean(input.projectName),
       showTopAccountTrigger: !input.projectName,
@@ -220,6 +240,7 @@ export function getMobileHeaderContext(
 }
 
 export interface MobileBackState {
+  hasActiveOverlay?: boolean;
   mobileQuotaPopoverOpen: boolean;
   mobileTopAccountMenuOpen: boolean;
   mobileDrawerAccountMenuOpen: boolean;
@@ -227,24 +248,35 @@ export interface MobileBackState {
   quotaPopoverOpen: boolean;
   accountMenuOpen: boolean;
   executionDrawerOpen: boolean;
+  executionDiffOpen?: boolean;
   activeInspectorTaskId: string | null;
   createProjectModalOpen: boolean;
   accountModalOpen: boolean;
+  launchWorkflowModalOpen?: boolean;
+  focusedWorkerSessionJobId?: string | null;
+  activeMobileSubPane?: "list" | "reader";
+  canGoBackNavigation?: boolean;
   activeTab: StudioTab;
   projectViewMode: ProjectViewMode;
 }
 
 export type MobileBackAction =
+  | "close_active_overlay"
   | "close_mobile_quota_popover"
   | "close_mobile_top_account_menu"
   | "close_mobile_drawer_account_menu"
   | "close_mobile_drawer"
   | "close_quota_popover"
   | "close_account_menu"
+  | "close_execution_diff"
   | "close_execution_drawer"
   | "close_task_inspector"
   | "close_create_project_modal"
   | "close_account_modal"
+  | "close_launch_workflow_modal"
+  | "navigate_history_back"
+  | "close_worker_live_session"
+  | "exit_mobile_sub_pane"
   | "return_chat_view"
   | "return_global_home"
   | "none";
@@ -252,16 +284,22 @@ export type MobileBackAction =
 export function resolveMobileBackAction(
   state: MobileBackState,
 ): MobileBackAction {
+  if (state.hasActiveOverlay) return "close_active_overlay";
   if (state.mobileQuotaPopoverOpen) return "close_mobile_quota_popover";
   if (state.mobileTopAccountMenuOpen) return "close_mobile_top_account_menu";
   if (state.mobileDrawerAccountMenuOpen) return "close_mobile_drawer_account_menu";
   if (state.mobileDrawerOpen) return "close_mobile_drawer";
   if (state.quotaPopoverOpen) return "close_quota_popover";
   if (state.accountMenuOpen) return "close_account_menu";
+  if (state.executionDrawerOpen && state.executionDiffOpen) return "close_execution_diff";
   if (state.executionDrawerOpen) return "close_execution_drawer";
   if (state.activeInspectorTaskId) return "close_task_inspector";
   if (state.createProjectModalOpen) return "close_create_project_modal";
   if (state.accountModalOpen) return "close_account_modal";
+  if (state.launchWorkflowModalOpen) return "close_launch_workflow_modal";
+  if (state.canGoBackNavigation) return "navigate_history_back";
+  if (state.focusedWorkerSessionJobId) return "close_worker_live_session";
+  if (state.activeMobileSubPane === "reader") return "exit_mobile_sub_pane";
   if (state.activeTab === "chat" && state.projectViewMode !== "chat") {
     return "return_chat_view";
   }

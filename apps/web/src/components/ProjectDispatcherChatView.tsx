@@ -14,10 +14,15 @@ import {
   validateDispatchImageMeta,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
-import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
+import { useBackOverlay } from "../lib/back-overlay-registry";
+import { ChatComposerShell } from "./ui/ChatComposerShell";
+import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { WorkspaceDirectoryPicker } from "./WorkspaceDirectoryPicker";
-import { resolveWorkerJobSignal } from "../lib/status-signals";
+import {
+  CHAT_CANVAS_SCROLL_CLASS,
+  CHAT_LOAD_OLDER_PILL_CLASS,
+} from "../lib/chat-surface";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import {
@@ -30,9 +35,13 @@ import {
   type DispatchMessagePagination,
   type ExplorePlan,
   type ProjectDispatchState,
-  type SprintContract,
+  type ReportReviewConversionPayload,
   type StandingRuleProposal,
+  type WorkerJob,
 } from "../lib/api";
+
+const EMPTY_MESSAGES: DispatchMessage[] = [];
+const EMPTY_JOBS: WorkerJob[] = [];
 import {
   appendNewerMessages,
   buildClientPaginationMeta,
@@ -48,10 +57,15 @@ import {
   classifyTrailingBlockSpacing,
 } from "../lib/chat-spacing";
 import {
+  buildActiveTurnWorkerChips,
+  extractActiveL2ContractHint,
+  filterVisibleDispatchMessages,
+  resolveLatestActiveCapsuleId,
+} from "../lib/chat-stream-cards";
+import {
   DEFAULT_PLANNING_TIMEOUT_MS,
   DEFAULT_SEND_REQUEST_TIMEOUT_MS,
   deriveTurnExecutionStatus,
-  getWorkerJobStatusMeta,
   hasMatchingPersistedUserMessage,
   isTimeoutErrorMessage,
   type PendingTurnRecord,
@@ -66,6 +80,16 @@ import {
   writeCachedProjectDispatch,
 } from "../lib/workspace-snapshot";
 import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
+import { ComposerAttachMenu } from "./composer/ComposerAttachMenu";
+import { ComposerModeSwitch } from "./composer/ComposerModeSwitch";
+import { ComposerPendingLinksBar } from "./composer/ComposerPendingLinksBar";
+import { ComposerSendButton } from "./composer/ComposerSendButton";
+import {
+  COMPOSER_MAX_LINK_ATTACHMENTS,
+  composeMessageTextWithLinks,
+  useAutoResizeTextarea,
+  type PendingLinkAttachment,
+} from "../lib/composer-controls";
 import { ChatOutlineNav } from "./ChatOutlineNav";
 import {
   DecisionCardReplyControls,
@@ -80,7 +104,6 @@ import {
 } from "./MergeConflictCardBody";
 import { ProjectCapabilitiesView } from "./ProjectCapabilitiesView";
 import { ProjectKnowledgeBaseView } from "./ProjectKnowledgeBaseView";
-import { formatLiveActivityHeadline } from "../lib/worker-stream-presenter";
 import { ProjectTaskReportsView } from "./ProjectTaskReportsView";
 import { ProjectPreviewView } from "./ProjectPreviewView";
 import { ProjectWorkerLiveSessionView } from "./ProjectWorkerLiveSessionView";
@@ -192,6 +215,7 @@ export function ProjectDispatcherChatView({
     liveWorkerActivityByTicketId,
     setActiveCapabilityRun,
     openKnowledgeDoc,
+    openTaskReport,
     openProjectView,
     openTaskInspector,
     setProjectKnowledgeCount,
@@ -246,13 +270,11 @@ export function ProjectDispatcherChatView({
   const [solidifiedProposalIds, setSolidifiedProposalIds] = useState<
     Record<string, boolean>
   >({});
-  const [openSteerJobId, setOpenSteerJobId] = useState<string | null>(null);
-  const [inlineSteerText, setInlineSteerText] = useState("");
-  const [submittingSteer, setSubmittingSteer] = useState(false);
   const [sending, setSending] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<
     PendingImageAttachment[]
   >([]);
+  const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isDraggingImages, setIsDraggingImages] = useState(false);
   const [lightboxState, setLightboxState] = useState<LightboxGalleryState | null>(
@@ -310,6 +332,16 @@ export function ProjectDispatcherChatView({
     boolean | null
   >(null);
   const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
+  useBackOverlay(
+    mobileOutlineOpen,
+    () => setMobileOutlineOpen(false),
+    "chat-mobile-outline",
+  );
+  useBackOverlay(
+    cuiPaletteOpen,
+    () => setCuiPaletteOpen(false),
+    "chat-cui-palette",
+  );
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -319,6 +351,7 @@ export function ProjectDispatcherChatView({
   const loadedProjectIdRef = useRef<string | null>(null);
   const sendControllerRef = useRef<AbortController | null>(null);
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const pendingAttachmentsRef = useRef<PendingImageAttachment[]>([]);
   pendingAttachmentsRef.current = pendingAttachments;
@@ -942,8 +975,11 @@ export function ProjectDispatcherChatView({
 
   useEffect(() => {
     clearPendingAttachments();
+    setPendingLinks([]);
     setLightboxState(null);
   }, [projectId, clearPendingAttachments]);
+
+  useAutoResizeTextarea(textareaRef, draftText);
 
   const uploadSinglePendingAttachment = useCallback(
     async (targetProjectId: string, localId: string, file: File) => {
@@ -1160,9 +1196,11 @@ export function ProjectDispatcherChatView({
     overrideAttachments?: DispatchAttachment[],
   ) => {
     const rawInput = overrideText ?? draftText;
-    const text = rawInput.trim();
     const isFromComposer =
       overrideText === undefined && overrideAttachments === undefined;
+    const text = isFromComposer
+      ? composeMessageTextWithLinks(rawInput, pendingLinks)
+      : rawInput.trim();
     const attachmentsToSend = overrideAttachments ?? readyAttachments;
 
     if (
@@ -1191,6 +1229,7 @@ export function ProjectDispatcherChatView({
     if (isFromComposer) {
       setDraftText("");
       clearPendingAttachments();
+      setPendingLinks([]);
     }
     setSending(true);
     setError(null);
@@ -1470,12 +1509,12 @@ export function ProjectDispatcherChatView({
   };
 
   const thread = state?.thread;
-  const messages = state?.messages ?? [];
+  const messages = state?.messages ?? EMPTY_MESSAGES;
   const { scrollRef: featherChatScrollRef } = useScrollFeather(scrollContainerRef, [
     messages.length,
     loading,
   ]);
-  const rawJobs = state?.jobs ?? [];
+  const rawJobs = state?.jobs ?? EMPTY_JOBS;
   const jobs = useMemo(
     () =>
       rawJobs.map((job) => {
@@ -1500,28 +1539,31 @@ export function ProjectDispatcherChatView({
       }),
     [rawJobs, liveWorkerActivityByTicketId],
   );
+  const visibleMessages = useMemo(
+    () => filterVisibleDispatchMessages(messages),
+    [messages],
+  );
+  const lastVisibleMessage =
+    visibleMessages.length > 0
+      ? visibleMessages[visibleMessages.length - 1]!
+      : null;
   const activeTurnWorkers = useMemo(
     () =>
-      jobs
-        .filter(
-          (j) =>
-            j.status === "queued" ||
-            j.status === "starting" ||
-            j.status === "running" ||
-            j.status === "needs_input",
-        )
-        .map((j) => ({
-          id: j.id,
-          dispatchMessageId: j.dispatchMessageId ?? null,
-          roleLabel: j.roleLabel,
-          taskTitle: j.taskTitle,
-          status: j.status,
-          livePhaseText: formatLiveActivityHeadline(j.liveActivity),
-        })),
-    [jobs],
+      buildActiveTurnWorkerChips(
+        jobs,
+        messages,
+        studioSettings?.workerAgent,
+      ),
+    [jobs, messages, studioSettings?.workerAgent],
   );
-  const lastPersistedMessage =
-    messages.length > 0 ? messages[messages.length - 1]! : null;
+  const latestActiveCapsuleId = useMemo(
+    () => resolveLatestActiveCapsuleId(jobs, messages),
+    [jobs, messages],
+  );
+  const activeL2ContractHint = useMemo(
+    () => extractActiveL2ContractHint(activeTurnWorkers),
+    [activeTurnWorkers],
+  );
   const outlineItems = useMemo(
     () => state?.userMessageOutline ?? buildOutlineFromMessages(messages),
     [state?.userMessageOutline, messages],
@@ -2462,7 +2504,9 @@ export function ProjectDispatcherChatView({
             onRestoreItems={handleRestoreBoardItems}
             onLoadArchivedItems={handleLoadArchivedBoardItems}
             onSelectDagTask={(taskId) => openTaskInspector(taskId)}
-            onOpenKnowledgePath={(docPath) => openKnowledgeDoc(docPath)}
+            onOpenKnowledgePath={(docPath) =>
+              openKnowledgeDoc(docPath, activeProject.id)
+            }
             onBackToChat={() => setProjectViewMode("chat")}
           />
         </div>
@@ -2581,26 +2625,27 @@ export function ProjectDispatcherChatView({
               </div>
             )}
             {/* 纯净无边框对话流：上方零堆叠 */}
-            <div
-              ref={featherChatScrollRef}
-              data-testid="dispatch-chat-scroll-container"
-              onScroll={handleScrollContainerScroll}
-              className="gs-scroll-feather flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-3.5 sm:px-8 py-4 sm:py-6"
-            >
+            <div className="relative flex flex-1 min-w-0 min-h-0 flex-col">
               <div
-                ref={messagesInnerRef}
-                data-testid="dispatch-chat-stream"
-                className={`gs-chat-stream mx-auto w-full max-w-[760px] ${outlineItems.length > 0 ? "pt-8" : ""}`}
+                ref={featherChatScrollRef}
+                data-testid="dispatch-chat-scroll-container"
+                onScroll={handleScrollContainerScroll}
+                className={CHAT_CANVAS_SCROLL_CLASS}
               >
-                {pagination?.hasMoreOlder && (
-                  <div className="flex justify-center pt-1 pb-2">
-                    <button
-                      type="button"
-                      data-testid="chat-load-older-button"
-                      disabled={loadingOlder}
-                      onClick={() => void handleLoadOlder()}
-                      className="gs-surface-subtle inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border)] px-3.5 py-1.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] disabled:opacity-50 transition"
-                    >
+                <div
+                  ref={messagesInnerRef}
+                  data-testid="dispatch-chat-stream"
+                  className={`gs-chat-stream mx-auto w-full max-w-[760px] ${outlineItems.length > 0 ? "pt-8" : ""}`}
+                >
+                  {pagination?.hasMoreOlder && (
+                    <div className="flex justify-center pt-1 pb-2">
+                      <button
+                        type="button"
+                        data-testid="chat-load-older-button"
+                        disabled={loadingOlder}
+                        onClick={() => void handleLoadOlder()}
+                        className={CHAT_LOAD_OLDER_PILL_CLASS}
+                      >
                       {loadingOlder ? (
                         <StudioIcon name="loader" size="xs" spin />
                       ) : (
@@ -2648,7 +2693,7 @@ export function ProjectDispatcherChatView({
                     <span>重新加载对话</span>
                   </button>
                 </div>
-              ) : messages.length === 0 && !activePendingTurn ? (
+              ) : visibleMessages.length === 0 && !activePendingTurn && !derivedStatus ? (
                 <div className="@container w-full mx-auto max-w-[560px] py-8 sm:py-20 text-center space-y-4 sm:space-y-6">
                   <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl gs-brand-mark">
                     <StudioIcon name="brand-mark" size="xl" weight="fill" />
@@ -2685,8 +2730,8 @@ export function ProjectDispatcherChatView({
                   </div>
                 </div>
               ) : (
-                messages.map((msg, idx) => {
-                  const prevMsg = idx > 0 ? messages[idx - 1]! : null;
+                visibleMessages.map((msg, idx) => {
+                  const prevMsg = idx > 0 ? visibleMessages[idx - 1]! : null;
                   const spacing = classifyChatMessageSpacing(prevMsg, msg);
                   const isHighlighted = highlightedMessageId === msg.id;
                   const highlightAttr = isHighlighted ? "true" : "false";
@@ -2705,6 +2750,13 @@ export function ProjectDispatcherChatView({
                       msg.payload.standingRuleProposal !== null
                         ? (msg.payload.standingRuleProposal as StandingRuleProposal)
                         : null;
+                    const reportConversion =
+                      msg.payload &&
+                      typeof msg.payload.reportReviewConversion === "object" &&
+                      msg.payload.reportReviewConversion !== null
+                        ? (msg.payload
+                            .reportReviewConversion as ReportReviewConversionPayload)
+                        : null;
                     const isSolidified = standingProposal
                       ? Boolean(solidifiedProposalIds[msg.id])
                       : false;
@@ -2717,6 +2769,35 @@ export function ProjectDispatcherChatView({
                         data-spacing-tier={spacing.tier}
                         className={`gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end transition ${highlightClass}`}
                       >
+                        {reportConversion && (
+                          <button
+                            type="button"
+                            data-testid={`dispatch-msg-report-conversion-${msg.id}`}
+                            onClick={() => {
+                              if (reportConversion.targetKind === "task_report") {
+                                openTaskReport?.(
+                                  reportConversion.targetKey,
+                                  activeProject?.id,
+                                );
+                              } else if (reportConversion.sourceTaskId) {
+                                openTaskReport?.(
+                                  reportConversion.sourceTaskId,
+                                  activeProject?.id,
+                                );
+                              } else {
+                                openKnowledgeDoc?.(reportConversion.targetKey);
+                              }
+                            }}
+                            className="mb-1 inline-flex max-w-[86%] sm:max-w-[78%] items-center gap-1.5 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                          >
+                            <StudioIcon name="file-text" size="xs" className="shrink-0" />
+                            <span className="truncate">
+                              来自报告批注 · 《{reportConversion.targetTitle}》 ·{" "}
+                              {reportConversion.annotationCount} 条
+                            </span>
+                            <StudioIcon name="arrow-up-right" size="xs" className="shrink-0" />
+                          </button>
+                        )}
                         <div className="gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[18px] rounded-br-[5px] px-4 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                           {msgAttachments.length > 0 && (() => {
                             const galleryItems: MediaLightboxItem[] = msgAttachments.map(
@@ -2809,359 +2890,6 @@ export function ProjectDispatcherChatView({
                             state={activePendingTurn.deliveryState}
                           />
                         )}
-                      </div>
-                    );
-                  }
-
-                  if (msg.kind === "progress_capsule") {
-                    const payloadJobs = Array.isArray(msg.payload.jobs)
-                      ? (msg.payload.jobs as Array<{
-                          id?: string;
-                          taskTitle: string;
-                          roleLabel: string;
-                          status: string;
-                          attemptNo?: number;
-                          agentId?: string;
-                          modelId?: string | null;
-                          effectiveModelLabel?: string;
-                          modelTier?: string;
-                          intentLane?: string | null;
-                          sprintContract?: SprintContract | null;
-                          lastError?: string | null;
-                          recoveryState?: "waiting_network" | "auto_retrying" | null;
-                          nextRetryAt?: number | null;
-                        }>)
-                      : [];
-                    const l2ContractHint = payloadJobs
-                      .map((j) => {
-                        const contract = j.sprintContract ?? (j.id ? jobs.find((item) => item.id === j.id)?.sprintContract : null);
-                        if (!contract || contract.lane !== "L2_optimistic") return null;
-                        const firstGuard = contract.nonGoalsAndProtectedInvariants[0];
-                        return firstGuard ? `默认假设推进（保护边界：${firstGuard}）` : null;
-                      })
-                      .find(Boolean);
-                    const capAgent =
-                      typeof msg.payload.dispatcherAgent === "string" &&
-                      msg.payload.dispatcherAgent.trim()
-                        ? msg.payload.dispatcherAgent.trim()
-                        : activeAgent;
-                    const capModelLabel =
-                      typeof msg.payload.dispatcherModelLabel === "string" &&
-                      msg.payload.dispatcherModelLabel.trim()
-                        ? msg.payload.dispatcherModelLabel.trim()
-                        : typeof msg.payload.dispatcherModel === "string" &&
-                            msg.payload.dispatcherModel.trim()
-                          ? msg.payload.dispatcherModel.trim()
-                          : effectiveDispatcherModelLabel;
-                    return (
-                      <div
-                        key={msg.id}
-                        data-message-id={msg.id}
-                        data-message-role={msg.role}
-                        data-highlighted={highlightAttr}
-                        data-spacing-tier={spacing.tier}
-                        className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
-                      >
-                        <div className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
-                          <StudioIcon name="layers" size="sm" />
-                        </div>
-                        <div
-                          data-testid={`progress-capsule-${msg.id}`}
-                          onClick={() => openExecutionDrawer("trace", null, msg.id)}
-                          className="gs-card gs-card-interactive gs-stack-tight min-w-0 flex-1 cursor-pointer rounded-2xl border px-4 py-3 text-left transition"
-                        >
-                          <div className="flex items-center justify-between gap-2 text-[12.5px] font-medium">
-                            <span className="text-[var(--gs-text)] tracking-[-0.01em]">
-                              {msg.contentMd}
-                            </span>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {payloadJobs.some((j) => {
-                                const liveStatus =
-                                  (j.id
-                                    ? jobs.find((item) => item.id === j.id)
-                                        ?.status
-                                    : undefined) ?? j.status;
-                                return [
-                                  "queued",
-                                  "starting",
-                                  "running",
-                                  "needs_input",
-                                ].includes(liveStatus);
-                              }) && (
-                                <button
-                                  type="button"
-                                  data-testid={`open-capsule-workers-${msg.id}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openExecutionDrawer("workers", null, msg.id);
-                                  }}
-                                  className="inline-flex items-center gap-1 rounded-full bg-[var(--gs-surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition shrink-0"
-                                >
-                                  <StudioIcon name="cpu" size="xs" />
-                                  <span>Worker ({payloadJobs.length})</span>
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                data-testid={`open-execution-trace-${msg.id}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  openExecutionDrawer("trace", null, msg.id);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-full bg-[var(--gs-surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition shrink-0"
-                              >
-                                <StudioIcon name="network" size="xs" />
-                                <span>协作轨迹</span>
-                                <StudioIcon
-                                  name="chevron-right"
-                                  size="xs"
-                                  className="opacity-70"
-                                />
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] gs-text-muted opacity-70">
-                            <span
-                              data-testid={`capsule-coordinator-badge-${msg.id}`}
-                              className="inline-flex items-center gap-1 font-mono"
-                            >
-                              <span>主代理 {capAgent}</span>
-                              <span>· {capModelLabel}</span>
-                            </span>
-                          </div>
-
-                          {payloadJobs.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-[var(--gs-hairline)]">
-                              {payloadJobs.map((j, i) => {
-                                const liveJob = j.id
-                                  ? jobs.find((item) => item.id === j.id)
-                                  : undefined;
-                                const jobAgent =
-                                  typeof j.agentId === "string" &&
-                                  j.agentId.trim()
-                                    ? j.agentId.trim()
-                                    : (liveJob?.agentId ??
-                                      studioSettings?.workerAgent ??
-                                      "antigravity");
-                                const jobModelLabel =
-                                  typeof j.effectiveModelLabel === "string" &&
-                                  j.effectiveModelLabel.trim()
-                                    ? j.effectiveModelLabel.trim()
-                                    : (liveJob?.effectiveModelLabel ??
-                                      (typeof j.modelId === "string" &&
-                                      j.modelId.trim()
-                                        ? j.modelId.trim()
-                                        : liveJob?.modelId?.trim() ||
-                                          "默认模型"));
-                                const jobTier =
-                                  typeof j.modelTier === "string" &&
-                                  j.modelTier.trim()
-                                    ? j.modelTier.trim()
-                                    : liveJob?.modelTier;
-                                const effectiveStatus = liveJob?.status ?? j.status;
-                                const isChipLive =
-                                  effectiveStatus === "running" ||
-                                  effectiveStatus === "starting" ||
-                                  effectiveStatus === "queued" ||
-                                  effectiveStatus === "needs_input";
-                                const chipPhaseText = isChipLive
-                                  ? formatLiveActivityHeadline(liveJob?.liveActivity)
-                                  : null;
-                                const jobSignal = resolveWorkerJobSignal(effectiveStatus, {
-                                  recoveryState: j.recoveryState,
-                                  unreadCompletion: j.id
-                                    ? (isCompletedJobUnread?.(activeProject.id, {
-                                        id: j.id,
-                                        status: effectiveStatus,
-                                        finishedAt: liveJob?.finishedAt ?? null,
-                                        updatedAt: liveJob?.updatedAt ?? null,
-                                      }) ?? false)
-                                    : false,
-                                });
-                                const jobStatusMeta = getWorkerJobStatusMeta(
-                                  effectiveStatus,
-                                  j.recoveryState,
-                                  {
-                                    unreadCompletion:
-                                      jobSignal.kind === "unread_completion",
-                                  },
-                                );
-                                return (
-                                  <div
-                                    key={j.id ?? i}
-                                    onClick={(e) => e.stopPropagation()}
-                                    className="inline-flex max-w-full items-stretch overflow-hidden rounded-lg bg-[var(--gs-surface-subtle)]/85 text-[11px] gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
-                                  >
-                                    <button
-                                      type="button"
-                                      data-testid={
-                                        j.id ? `capsule-job-chip-${j.id}` : undefined
-                                      }
-                                      title={
-                                        j.lastError ??
-                                        liveJob?.lastError ??
-                                        "点击查看任务状态与报告"
-                                      }
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (j.id) {
-                                          markCompletedJobSeen?.(activeProject.id, {
-                                            id: j.id,
-                                            status: effectiveStatus,
-                                            finishedAt: liveJob?.finishedAt ?? null,
-                                            updatedAt: liveJob?.updatedAt ?? null,
-                                          });
-                                        }
-                                        openExecutionDrawer(
-                                          "report",
-                                          j.id ?? null,
-                                          msg.id,
-                                        );
-                                      }}
-                                      className="inline-flex min-w-0 flex-wrap items-center gap-1.5 px-2.5 py-1 text-left"
-                                    >
-                                      <StatusSignalIndicator
-                                        signal={jobSignal}
-                                        showQuietIcon
-                                      />
-                                      <span className="font-semibold text-[var(--gs-text)]">
-                                        {j.roleLabel}
-                                      </span>
-                                      <span
-                                        title={j.taskTitle}
-                                        className="truncate max-w-[160px] text-[var(--gs-text-secondary)]"
-                                      >
-                                        {j.taskTitle}
-                                      </span>
-                                      <span
-                                        className={`text-[10px] font-medium ${jobStatusMeta.textClass}`}
-                                      >
-                                        {chipPhaseText ?? jobStatusMeta.label}
-                                      </span>
-                                      <span
-                                        data-testid={
-                                          j.id
-                                            ? `capsule-job-runtime-${j.id}`
-                                            : undefined
-                                        }
-                                        className="font-mono text-[9.5px] gs-text-muted opacity-65"
-                                      >
-                                        · {jobAgent} / {jobModelLabel}
-                                        {jobTier ? ` (${jobTier.toUpperCase()})` : ""}
-                                      </span>
-                                      {j.attemptNo && j.attemptNo > 1 && (
-                                        <span className="gs-status-text-warning font-medium">
-                                          · 自愈#{j.attemptNo}
-                                        </span>
-                                      )}
-                                    </button>
-                                    {j.id && isChipLive && (
-                                      <button
-                                        type="button"
-                                        data-testid={`capsule-job-steer-btn-${j.id}`}
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setOpenSteerJobId((prev) =>
-                                            prev === j.id ? null : (j.id ?? null),
-                                          );
-                                          setInlineSteerText("");
-                                        }}
-                                        className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 text-[10.5px] font-medium gs-text-muted transition hover:text-[var(--gs-text)]"
-                                      >
-                                        纠偏
-                                      </button>
-                                    )}
-                                    {j.id && (
-                                      <button
-                                        type="button"
-                                        data-testid={`capsule-job-chat-${j.id}`}
-                                        aria-label={`查看 ${j.taskTitle} 对话详情`}
-                                        title="查看对话详情（进入子 Worker 实时会话）"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          openWorkerLiveSession(j.id!, {
-                                            projectId: activeProject.id,
-                                            returnView: "chat",
-                                          });
-                                        }}
-                                        className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 gs-text-muted transition hover:text-[var(--gs-text)]"
-                                      >
-                                        <StudioIcon name="message" size="xs" />
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                          {l2ContractHint && (
-                            <div
-                              data-testid={`capsule-contract-hint-${msg.id}`}
-                              className="text-[11px] gs-text-muted truncate"
-                            >
-                              {l2ContractHint}
-                            </div>
-                          )}
-                          {openSteerJobId &&
-                            payloadJobs.some((j) => j.id === openSteerJobId) && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="flex items-center gap-1.5 pt-1.5 border-t border-[var(--gs-hairline)]"
-                              >
-                                <input
-                                  type="text"
-                                  data-testid={`capsule-job-steer-input-${openSteerJobId}`}
-                                  value={inlineSteerText}
-                                  onChange={(e) => setInlineSteerText(e.target.value)}
-                                  onKeyDown={async (e) => {
-                                    if (e.key === "Enter" && inlineSteerText.trim() && !submittingSteer) {
-                                      e.preventDefault();
-                                      setSubmittingSteer(true);
-                                      try {
-                                        await api.steerDispatchWorker(
-                                          activeProject.id,
-                                          openSteerJobId,
-                                          inlineSteerText.trim(),
-                                        );
-                                        setInlineSteerText("");
-                                        setOpenSteerJobId(null);
-                                        await loadDispatch({ resetWindow: false });
-                                      } finally {
-                                        setSubmittingSteer(false);
-                                      }
-                                    }
-                                  }}
-                                  placeholder="输入定向纠偏说明并回车下发…"
-                                  className="gs-input flex-1 h-7 px-2 text-[11px]"
-                                />
-                                <button
-                                  type="button"
-                                  data-testid={`capsule-job-steer-submit-${openSteerJobId}`}
-                                  disabled={!inlineSteerText.trim() || submittingSteer}
-                                  onClick={async () => {
-                                    if (!inlineSteerText.trim() || submittingSteer) return;
-                                    setSubmittingSteer(true);
-                                    try {
-                                      await api.steerDispatchWorker(
-                                        activeProject.id,
-                                        openSteerJobId,
-                                        inlineSteerText.trim(),
-                                      );
-                                      setInlineSteerText("");
-                                      setOpenSteerJobId(null);
-                                      await loadDispatch({ resetWindow: false });
-                                    } finally {
-                                      setSubmittingSteer(false);
-                                    }
-                                  }}
-                                  className="gs-btn-primary h-7 shrink-0 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-40"
-                                >
-                                  发送纠偏
-                                </button>
-                              </div>
-                            )}
-                        </div>
                       </div>
                     );
                   }
@@ -3389,7 +3117,9 @@ export function ProjectDispatcherChatView({
                                   data-navigation-kind="page-jump"
                                   title="切换至实时预览页试玩"
                                   onClick={() =>
-                                    openProjectView(projectId, "preview")
+                                    openProjectView(projectId, "preview", {
+                                      navigationMode: "drill",
+                                    })
                                   }
                                   className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition"
                                 >
@@ -3476,7 +3206,7 @@ export function ProjectDispatcherChatView({
               {activePendingTurn && !persistedTrackedUserMsg && (
                 <div
                   data-spacing-tier={classifyTrailingBlockSpacing(
-                    lastPersistedMessage,
+                    lastVisibleMessage,
                     "optimistic_user",
                   )}
                   className="gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end"
@@ -3521,13 +3251,14 @@ export function ProjectDispatcherChatView({
                           kind: "text",
                           createdAt: activePendingTurn.sentAt,
                         }
-                      : lastPersistedMessage,
+                      : lastVisibleMessage,
                     "status_card",
                   )}
                   activeAgent={activeAgent}
                   effectiveModelLabel={effectiveDispatcherModelLabel}
                   pendingSwitch={thread?.pendingCoordinatorSwitch ?? null}
                   activeWorkers={activeTurnWorkers}
+                  l2ContractHint={activeL2ContractHint}
                   retrying={sending || recoveringTurn}
                   onRetry={() => void handleRetryTurn()}
                   onRestoreDraft={handleRestoreFailedDraft}
@@ -3540,39 +3271,41 @@ export function ProjectDispatcherChatView({
                       returnView: "chat",
                     })
                   }
+                  onOpenTrace={() =>
+                    openExecutionDrawer("trace", null, latestActiveCapsuleId)
+                  }
+                  onSteerWorker={async (jobId, message) => {
+                    await api.steerDispatchWorker(
+                      activeProject.id,
+                      jobId,
+                      message,
+                    );
+                    await loadDispatch({ resetWindow: false });
+                  }}
                 />
               )}
               </div>
               <div ref={bottomRef} className="h-px shrink-0" aria-hidden="true" />
-            </div>
-
-            {(isDetachedHistory || showScrollToBottom) && (
-              <div className="shrink-0 px-3 sm:px-8 pb-1.5">
-                <div className="mx-auto flex w-full max-w-[760px] items-center justify-end gap-2">
-                  {isDetachedHistory ? (
-                    <button
-                      type="button"
-                      data-testid="chat-jump-latest-button"
-                      onClick={() => void handleJumpToLatest()}
-                      className="gs-floating inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-glass-border)] px-3 py-1 text-[11px] font-medium text-[var(--gs-text-strong)] hover:bg-[var(--gs-surface-hover)] transition"
-                    >
-                      <StudioIcon name="arrow-down" size="xs" />
-                      <span>回到最新消息</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      data-testid="chat-scroll-to-bottom"
-                      onClick={() => pinScrollContainerToBottom()}
-                      className="gs-floating inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-glass-border)] px-3 py-1 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition"
-                    >
-                      <StudioIcon name="arrow-down" size="xs" />
-                      <span>回到底部</span>
-                    </button>
-                  )}
-                </div>
               </div>
-            )}
+
+              <ChatScrollToBottomButton
+                visible={isDetachedHistory || showScrollToBottom}
+                testId={
+                  isDetachedHistory
+                    ? "chat-jump-latest-button"
+                    : "chat-scroll-to-bottom"
+                }
+                ariaLabel={isDetachedHistory ? "回到最新消息" : "回到底部"}
+                title={isDetachedHistory ? "回到最新消息" : "回到底部"}
+                onClick={() => {
+                  if (isDetachedHistory) {
+                    void handleJumpToLatest();
+                  } else {
+                    pinScrollContainerToBottom();
+                  }
+                }}
+              />
+            </div>
 
             {!isDesktopViewport && mobileOutlineOpen && outlineItems.length > 0 && (
               <ChatOutlineNav
@@ -3634,33 +3367,31 @@ export function ProjectDispatcherChatView({
           )}
 
           {/* 底部悬浮一体化输入条 */}
-          <div className="shrink-0 px-3 sm:px-8 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:pb-5 pt-1.5 sm:pt-2">
-            {activeExplorePlan && (
-              <div className="mx-auto mb-1.5 flex w-full max-w-[760px] items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] gs-text-secondary">
-                <span className="truncate">
-                  探索方案草案就绪：{activeExplorePlan.title}（{activeExplorePlan.tasks.length} 项待展开）
-                </span>
-                <button
-                  type="button"
-                  data-testid="open-active-explore-plan-btn"
-                  onClick={() => openExecutionDrawer("report", null, null)}
-                  className="gs-btn-ghost shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
-                >
-                  查看与展开工单
-                </button>
-              </div>
-            )}
-            <div
-              data-testid="dispatch-composer-shell"
-              onDragOver={handleComposerDragOver}
-              onDragLeave={handleComposerDragLeave}
-              onDrop={handleComposerDrop}
-              className={`gs-composer gs-mobile-composer-shell mx-auto w-full max-w-[760px] rounded-[20px] border px-3.5 sm:px-4 pt-2.5 sm:pt-3 pb-2.5 transition ${
-                isDraggingImages
-                  ? "border-[var(--gs-accent)]"
-                  : ""
-              }`}
-            >
+          <ChatComposerShell
+            variant="canvas"
+            shellTestId="dispatch-composer-shell"
+            shellClassName={isDraggingImages ? "border-[var(--gs-accent)]" : ""}
+            onDragOver={handleComposerDragOver}
+            onDragLeave={handleComposerDragLeave}
+            onDrop={handleComposerDrop}
+            aboveShell={
+              activeExplorePlan ? (
+                <div className="mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] gs-text-secondary">
+                  <span className="truncate">
+                    探索方案草案就绪：{activeExplorePlan.title}（{activeExplorePlan.tasks.length} 项待展开）
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="open-active-explore-plan-btn"
+                    onClick={() => openExecutionDrawer("report", null, null)}
+                    className="gs-btn-ghost shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+                  >
+                    查看与展开工单
+                  </button>
+                </div>
+              ) : undefined
+            }
+          >
               <input
                 ref={imageInputRef}
                 type="file"
@@ -3815,6 +3546,13 @@ export function ProjectDispatcherChatView({
                 </div>
               )}
 
+              <ComposerPendingLinksBar
+                links={pendingLinks}
+                onRemove={(linkId) =>
+                  setPendingLinks((prev) => prev.filter((item) => item.id !== linkId))
+                }
+              />
+
               {(cuiPaletteOpen || /^\/[a-z0-9-]*$/i.test(draftText.trim())) && (
                 <CapabilityCuiPalette
                   skills={skills}
@@ -3836,7 +3574,8 @@ export function ProjectDispatcherChatView({
               )}
 
               <textarea
-                rows={2}
+                ref={textareaRef}
+                rows={1}
                 data-testid="dispatch-chat-input"
                 value={draftText}
                 onChange={(e) => setDraftText(e.target.value)}
@@ -3862,80 +3601,23 @@ export function ProjectDispatcherChatView({
                     ? `只读探索模式（不改代码）：描述目标或疑问，一起梳理「${activeProject.name}」执行方案…`
                     : `给「${activeProject.name}」发消息，或键入 / 调用能力…`
                 }
-                className="gs-chat-input w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)]"
+                className="gs-chat-input gs-composer-textarea w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)]"
               />
-              <div className="mt-1.5 flex items-center justify-between gap-2 pt-1.5">
-                <div className="flex items-center gap-1 min-w-0">
-                  <button
-                    type="button"
-                    data-testid="dispatch-image-upload-btn"
-                    aria-label="上传图片"
-                    disabled={
-                      sending ||
-                      pendingAttachments.length >= DISPATCH_MESSAGE_MAX_ATTACHMENTS
-                    }
-                    onClick={() => imageInputRef.current?.click()}
-                    title="上传参考图或截图（也支持粘贴或拖拽）"
-                    className="gs-icon-btn relative inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)] disabled:opacity-40 transition"
-                  >
-                    <StudioIcon name="image" size="sm" />
-                    {readyAttachments.length > 0 && (
-                      <span className="absolute -top-0.5 -right-0.5 min-w-[14px] rounded-full bg-[var(--gs-accent)] px-1 text-[9.5px] font-semibold leading-[14px] text-[var(--gs-accent-fg)] tabular-nums">
-                        {readyAttachments.length}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="cui-slash-trigger-btn"
-                    aria-label="能力指令"
-                    aria-expanded={cuiPaletteOpen}
+              <div className="mt-1.5 flex items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <ComposerAttachMenu
                     disabled={sending}
-                    onClick={() => setCuiPaletteOpen((prev) => !prev)}
-                    title="能力包指令与工具（也可直接键入 /）"
-                    className={`gs-icon-btn inline-flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg disabled:opacity-40 transition ${
-                      cuiPaletteOpen
-                        ? "bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                        : "gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
-                    }`}
-                  >
-                    <StudioIcon name="plus" size="sm" />
-                  </button>
-
-                  <div
-                    role="group"
-                    aria-label="交互模式切换"
-                    data-testid="dispatch-chat-mode-toggle"
-                    className="inline-flex items-center rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-0.5 text-[11px]"
-                  >
-                    <button
-                      type="button"
-                      data-testid="dispatch-chat-mode-auto"
-                      aria-pressed={chatMode === "auto"}
-                      onClick={() => setChatMode("auto")}
-                      className={`rounded-md px-2 py-0.5 font-medium transition ${
-                        chatMode === "auto"
-                          ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-strong)]"
-                          : "gs-text-muted hover:text-[var(--gs-text)]"
-                      }`}
-                    >
-                      自动
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="dispatch-chat-mode-explore"
-                      aria-pressed={chatMode === "explore"}
-                      title="切换为只读方案探索模式 (Shift+Tab)"
-                      onClick={() => setChatMode("explore")}
-                      className={`rounded-md px-2 py-0.5 font-medium transition ${
-                        chatMode === "explore"
-                          ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-strong)]"
-                          : "gs-text-muted hover:text-[var(--gs-text)]"
-                      }`}
-                    >
-                      探索
-                    </button>
-                  </div>
+                    imageCount={pendingAttachments.length}
+                    maxImages={DISPATCH_MESSAGE_MAX_ATTACHMENTS}
+                    linkCount={pendingLinks.length}
+                    maxLinks={COMPOSER_MAX_LINK_ATTACHMENTS}
+                    slashOpen={cuiPaletteOpen}
+                    onPickImages={() => imageInputRef.current?.click()}
+                    onAddLink={(link) =>
+                      setPendingLinks((prev) => [...prev, link].slice(0, COMPOSER_MAX_LINK_ATTACHMENTS))
+                    }
+                    onOpenSlashCommands={() => setCuiPaletteOpen((prev) => !prev)}
+                  />
 
                   {(sending ||
                     derivedStatus?.stage === "received" ||
@@ -3945,7 +3627,7 @@ export function ProjectDispatcherChatView({
                     derivedStatus?.stage === "failed") && (
                     <span
                       data-testid="dispatch-composer-transient-status"
-                      className="ml-1 inline-flex items-center gap-1 text-[11px] min-w-0 overflow-hidden"
+                      className="ml-0.5 inline-flex items-center gap-1 text-[11px] min-w-0 overflow-hidden"
                     >
                       {sending ? (
                         <span className="inline-flex items-center gap-1 text-[var(--gs-text)] font-medium">
@@ -3980,32 +3662,30 @@ export function ProjectDispatcherChatView({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    data-testid="dispatch-chat-send"
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <ComposerModeSwitch
+                    mode={chatMode}
+                    disabled={sending}
+                    onChange={setChatMode}
+                  />
+                  <ComposerSendButton
+                    testId="dispatch-chat-send"
                     disabled={
                       sending ||
                       hasUploadingAttachments ||
                       thread?.status === "planning" ||
-                      (!draftText.trim() && readyAttachments.length === 0)
+                      (!draftText.trim() &&
+                        readyAttachments.length === 0 &&
+                        pendingLinks.length === 0)
                     }
+                    sending={sending}
+                    justSentPulse={justSentPulse}
+                    sendShortcut={sendShortcut}
                     onClick={() => void handleSendMessage()}
-                    className={`gs-btn-primary inline-flex h-8 sm:h-7 shrink-0 items-center gap-1.5 rounded-xl px-3.5 sm:px-3 text-[12.5px] sm:text-xs font-semibold disabled:opacity-40 transition ${
-                      justSentPulse ? "gs-send-feedback-pulse" : ""
-                    }`}
-                  >
-                    {sending ? (
-                      <StudioIcon name="loader" size="sm" spin />
-                    ) : (
-                      <StudioIcon name="send" size="sm" weight="fill" />
-                    )}
-                    <span>{sending ? "发送中" : "发送"}</span>
-                  </button>
+                  />
                 </div>
               </div>
-            </div>
-          </div>
+            </ChatComposerShell>
           </div>
 
           {isDesktopViewport && desktopOutlineExpanded && outlineItems.length > 0 && (

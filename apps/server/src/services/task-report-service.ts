@@ -2,11 +2,18 @@ import fs from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
 import {
+  SchedulingTaskTypeSchema,
+  TASK_REPORT_TYPES,
   TaskReportPayloadSchema,
+  classifySchedulingTaskType,
   computeTaskReportCompleteness,
+  getTaskReportTypeSpec,
+  normalizeTaskReportType,
   parseFidelityMandate,
   parseTaskReportPayloadLenient,
+  resolveTaskReportType,
   type ListTaskReportsQuery,
+  type SchedulingTaskType,
   type TaskReportArchitecture,
   type TaskReportCompleteness,
   type TaskReportDecisionItem,
@@ -15,6 +22,8 @@ import {
   type TaskReportPayload,
   type TaskReportSource,
   type TaskReportTechnicalChoice,
+  type TaskReportType,
+  type TaskReportTypedData,
 } from "@gamestudio/protocol";
 import { parseJson, ServiceError, stringifyJson } from "./json-helpers.js";
 import { ensureProjectGitExcludeEntries } from "./gamestudio-paths.js";
@@ -36,12 +45,14 @@ interface TaskReportRow {
   title: string;
   role_label: string;
   source: TaskReportSource;
+  report_type: string | null;
   executive_summary: string;
   decisions_json: string;
   technical_choices_json: string;
   architecture_json: string;
   implementation_json: string;
   outcome_json: string;
+  typed_data_json: string | null;
   process_artifacts_json: string;
   wiki_docs_updated_json: string;
   report_md_path: string | null;
@@ -54,6 +65,7 @@ interface WorkerJobRecordRow {
   project_id: string;
   task_title: string;
   role_label: string;
+  task_type: string | null;
   agent_id: string;
   model_id: string | null;
   model_tier: string | null;
@@ -101,6 +113,9 @@ export interface TaskReportRecord {
   projectId: string;
   title: string;
   roleLabel: string;
+  taskType: SchedulingTaskType;
+  reportType: TaskReportType;
+  reportTypeInferred: boolean;
   status: string;
   source: TaskReportSource;
   agentId: string | null;
@@ -116,6 +131,7 @@ export interface TaskReportRecord {
   architecture: TaskReportArchitecture;
   implementation: TaskReportImplementation;
   outcome: TaskReportOutcome;
+  typedData: TaskReportTypedData;
   gateReport: GateReport | null;
   processArtifacts: TaskReportProcessArtifact[];
   wikiDocsUpdated: KnowledgeItemRef[];
@@ -159,6 +175,38 @@ export interface ProjectRollupArchitectureHighlight {
   updatedAt: number;
 }
 
+export interface ProjectRollupVisualDeliverableItem {
+  taskId: string;
+  taskTitle: string;
+  roleLabel: string;
+  reportType: TaskReportType;
+  summary: string;
+  previewImageUrl?: string;
+  assetCount: number;
+  updatedAt: number;
+}
+
+export interface ProjectRollupDesignResearchItem {
+  taskId: string;
+  taskTitle: string;
+  roleLabel: string;
+  reportType: TaskReportType;
+  headline: string;
+  detail: string;
+  updatedAt: number;
+}
+
+export interface ProjectRollupQaBugfixItem {
+  taskId: string;
+  taskTitle: string;
+  roleLabel: string;
+  reportType: TaskReportType;
+  badgeLabel: string;
+  headline: string;
+  detail: string;
+  updatedAt: number;
+}
+
 export interface ProjectTaskReportsSummary {
   totalTasks: number;
   completedTasks: number;
@@ -170,9 +218,13 @@ export interface ProjectTaskReportsSummary {
   totalDecisionsCount: number;
   totalTechChoicesCount: number;
   totalProcessArtifactsCount: number;
+  reportTypeCounts: Record<TaskReportType, number>;
   recentDecisions: ProjectRollupDecisionItem[];
   recentTechChoices: ProjectRollupTechChoiceItem[];
   architectureHighlights: ProjectRollupArchitectureHighlight[];
+  recentVisualDeliverables: ProjectRollupVisualDeliverableItem[];
+  recentDesignAndResearchHighlights: ProjectRollupDesignResearchItem[];
+  recentQaAndBugfixHighlights: ProjectRollupQaBugfixItem[];
 }
 
 export interface ProjectTaskReportsResponse {
@@ -359,14 +411,96 @@ function extractFilePaths(text: string, limit = 40): string[] {
   return out;
 }
 
-/** 将结构化任务报告渲染为自包含 Markdown 文本（用于导出与 .gamestudio/task-reports 快照） */
+function appendCommonDecisionsMarkdown(
+  lines: string[],
+  report: Omit<TaskReportRecord, "markdownContent">,
+  heading = "## 关键决策",
+) {
+  lines.push("", heading);
+  if (report.decisions.length === 0) {
+    lines.push("_暂无记录的关键决策_");
+    return;
+  }
+  for (const d of report.decisions) {
+    lines.push(`- **${d.title}**（${d.owner}）：${d.decision}`);
+    if (d.rationale) lines.push(`  - 依据：${d.rationale}`);
+    if (d.alternatives.length > 0) {
+      lines.push(`  - 未采纳备选：${d.alternatives.join("；")}`);
+    }
+  }
+}
+
+function appendCommonImplementationMarkdown(
+  lines: string[],
+  report: Omit<TaskReportRecord, "markdownContent">,
+  heading = "## 实施方案与产出",
+) {
+  lines.push("", heading);
+  if (report.implementation.approach) {
+    lines.push(report.implementation.approach);
+  }
+  if (report.implementation.steps.length > 0) {
+    lines.push("", "### 实施步骤");
+    report.implementation.steps.forEach((step, idx) => {
+      lines.push(`${idx + 1}. ${step}`);
+    });
+  }
+  if (report.implementation.changedFiles.length > 0) {
+    lines.push("", "### 关键改动文件");
+    for (const f of report.implementation.changedFiles) {
+      lines.push(`- \`${f}\``);
+    }
+  }
+  if (report.processArtifacts.length > 0) {
+    lines.push("", "### 关联过程产物（已隔离出 Wiki）");
+    for (const a of report.processArtifacts) {
+      lines.push(`- \`${a.path}\` — ${a.title}`);
+    }
+  }
+  if (report.wikiDocsUpdated.length > 0) {
+    lines.push("", "### 同步固化的 Wiki 核心文档");
+    for (const w of report.wikiDocsUpdated) {
+      lines.push(`- \`${w.path}\` — ${w.title}`);
+    }
+  }
+}
+
+function appendCommonOutcomeMarkdown(
+  lines: string[],
+  report: Omit<TaskReportRecord, "markdownContent">,
+  heading = "## 达成效果与验收证据",
+) {
+  lines.push("", heading);
+  if (report.outcome.achieved) {
+    lines.push(report.outcome.achieved);
+  }
+  if (report.outcome.metrics.length > 0) {
+    lines.push("", "### 关键成效");
+    for (const metric of report.outcome.metrics) {
+      lines.push(`- ${metric}`);
+    }
+  }
+  if (report.outcome.verification) {
+    lines.push("", "### 验证与门禁证据", report.outcome.verification);
+  }
+  if (report.outcome.risksOrFollowups.length > 0) {
+    lines.push("", "### 风险与后续事项");
+    for (const risk of report.outcome.risksOrFollowups) {
+      lines.push(`- ${risk}`);
+    }
+  }
+}
+
+/** 将结构化任务报告按其 reportType 渲染为行业原生的自包含 Markdown 文本 */
 export function renderTaskReportMarkdown(
   report: Omit<TaskReportRecord, "markdownContent">,
 ): string {
+  const typeSpec = getTaskReportTypeSpec(report.reportType);
   const lines: string[] = [
     `# 任务报告：${report.title}`,
     "",
     `- **任务 ID**: \`${report.taskId}\``,
+    `- **报告类型**: ${typeSpec.label} (\`${report.reportType}\`)`,
     `- **岗位**: ${report.roleLabel}`,
     `- **状态**: ${report.status}`,
     `- **报告来源**: ${
@@ -376,7 +510,7 @@ export function renderTaskReportMarkdown(
           ? "人工修订"
           : "系统自动合成"
     }`,
-    `- **五维完整度**: ${report.completeness.score}/${report.completeness.total}`,
+    `- **核心完整度**: ${report.completeness.score}/${report.completeness.total}`,
     ...(report.agentId
       ? [`- **执行器 / 模型**: \`${report.agentId}\` · \`${report.modelId ?? "默认模型"}\``]
       : []),
@@ -387,21 +521,268 @@ export function renderTaskReportMarkdown(
     "",
     "## 执行摘要",
     report.executiveSummary || "_暂无摘要_",
-    "",
-    "## 1. 采用的关键决策",
   ];
 
-  if (report.decisions.length === 0) {
-    lines.push("_暂无记录的关键决策_");
-  } else {
-    for (const d of report.decisions) {
-      lines.push(`- **${d.title}**（${d.owner}）：${d.decision}`);
-      if (d.rationale) lines.push(`  - 理由：${d.rationale}`);
-      if (d.alternatives.length > 0) {
-        lines.push(`  - 备选方案：${d.alternatives.join("；")}`);
+  const td = report.typedData ?? {};
+
+  if (report.reportType === "bugfix_investigation") {
+    const bug = td.bugfix;
+    lines.push("", "## 1. 问题现象与复现路径");
+    if (bug?.symptom) lines.push(bug.symptom);
+    if (bug?.reproductionSteps.length) {
+      lines.push("", "### 复现步骤");
+      bug.reproductionSteps.forEach((step, idx) => lines.push(`${idx + 1}. ${step}`));
+    }
+    lines.push("", "## 2. 根因定位");
+    lines.push(bug?.rootCause || "_待补充根因定位_");
+    lines.push("", "## 3. 修复策略与实施");
+    if (bug?.fixStrategy) lines.push(bug.fixStrategy);
+    if (bug?.blastRadius) lines.push("", `**影响面评估**：${bug.blastRadius}`);
+    appendCommonImplementationMarkdown(lines, report, "### 具体改动与过程产物");
+    if (report.decisions.length > 0) {
+      appendCommonDecisionsMarkdown(lines, report, "## 4. 修复决策与取舍");
+    }
+    lines.push("", "## 5. 回归验证与验收结论");
+    if (bug?.regressionChecks.length) {
+      lines.push("### 回归校验项");
+      bug.regressionChecks.forEach((chk) => lines.push(`- [x] ${chk}`));
+    }
+    appendCommonOutcomeMarkdown(lines, report, "### 最终效果与门禁");
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  if (report.reportType === "art_asset") {
+    const art = td.artAudio;
+    lines.push("", "## 1. 风格方向与创作依据");
+    if (art?.creativeDirection) lines.push(`**美术方向**：${art.creativeDirection}`);
+    if (art?.styleRationale) lines.push("", `**创作依据**：${art.styleRationale}`);
+    lines.push("", "## 2. 视听资产规格清单");
+    if (art?.assetSpecs.length) {
+      lines.push("| 资产名称 | 类别 | 路径 | 规格与预算 | 备注 |");
+      lines.push("| :--- | :--- | :--- | :--- | :--- |");
+      for (const a of art.assetSpecs) {
+        lines.push(
+          `| ${a.name} | \`${a.assetType}\` | ${a.path ? `\`${a.path}\`` : "-"} | ${a.specs || "-"} | ${a.notes || "-"} |`,
+        );
+      }
+    } else if (report.processArtifacts.length === 0) {
+      lines.push("_暂无记录的资产规格清单_");
+    }
+    if (report.processArtifacts.length > 0) {
+      lines.push("", "### 关联视听成品与参考文件");
+      for (const a of report.processArtifacts) {
+        lines.push(`- \`${a.path}\` — ${a.title}`);
       }
     }
+    lines.push("", "## 3. 制作管线与引擎集成");
+    if (art?.productionPipeline) lines.push(art.productionPipeline);
+    if (art?.engineIntegrationNotes) {
+      lines.push("", `**引擎集成说明**：${art.engineIntegrationNotes}`);
+    }
+    if (report.decisions.length > 0) {
+      appendCommonDecisionsMarkdown(lines, report, "### 关键创作决策");
+    }
+    lines.push("", "## 4. 视听质检与验收结论");
+    if (art?.reviewChecklist.length) {
+      art.reviewChecklist.forEach((chk) => lines.push(`- [x] ${chk}`));
+    }
+    appendCommonOutcomeMarkdown(lines, report, "### 验收效果");
+    lines.push("");
+    return lines.join("\n");
   }
+
+  if (report.reportType === "ui_ux_craft") {
+    const ui = td.uiUx;
+    lines.push("", "## 1. 视觉风格与交互变更对比");
+    if (ui?.visualDirection) lines.push(`**视觉方向**：${ui.visualDirection}`);
+    if (ui?.interactionChanges.length) {
+      lines.push("");
+      for (const ch of ui.interactionChanges) {
+        lines.push(`- **${ch.area}**：${ch.before ? `由「${ch.before}」改为` : "调整为"}「${ch.after}」`);
+        if (ch.rationale) lines.push(`  - 依据：${ch.rationale}`);
+      }
+    }
+    if (ui?.designTokensOrStyles.length) {
+      lines.push("", "### 设计令牌与样式规范");
+      ui.designTokensOrStyles.forEach((t) => lines.push(`- ${t}`));
+    }
+    if (report.decisions.length > 0) {
+      appendCommonDecisionsMarkdown(lines, report, "## 2. 交互与布局决策");
+    }
+    appendCommonImplementationMarkdown(lines, report, "## 3. 组件落地与视觉截图");
+    lines.push("", "## 4. 双主题与多端实机验收");
+    if (ui?.responsiveAndThemeChecks.length) {
+      ui.responsiveAndThemeChecks.forEach((chk) => lines.push(`- [x] ${chk}`));
+    }
+    appendCommonOutcomeMarkdown(lines, report, "### 达成效果与验证");
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  if (report.reportType === "game_design") {
+    const des = td.design;
+    lines.push("", "## 1. 设计目标与核心体验");
+    if (des?.designGoals.length) {
+      des.designGoals.forEach((g) => lines.push(`- ${g}`));
+    }
+    if (des?.coreMechanics) {
+      lines.push("", "## 2. 核心机制与规则");
+      lines.push(des.coreMechanics);
+    }
+    if (des?.balanceAndFormulas) {
+      lines.push("", "### 数值平衡与核心公式");
+      lines.push(des.balanceAndFormulas);
+    }
+    if (des?.playerFlowOrScenarios.length) {
+      lines.push("", "### 核心玩家动线与场景");
+      des.playerFlowOrScenarios.forEach((s, idx) => lines.push(`${idx + 1}. ${s}`));
+    }
+    if (des?.requirementStates.length) {
+      lines.push("", "## 3. 三态需求锁定清单");
+      lines.push("| 需求项 | 状态 | 说明 |");
+      lines.push("| :--- | :--- | :--- |");
+      for (const req of des.requirementStates) {
+        lines.push(`| ${req.item} | \`[${req.state}]\` | ${req.note || "-"} |`);
+      }
+    }
+    if (report.decisions.length > 0) {
+      appendCommonDecisionsMarkdown(lines, report, "## 4. 关键策划决策");
+    }
+    appendCommonImplementationMarkdown(lines, report, "## 5. 策划案与关联产物");
+    if (des?.openQuestions.length) {
+      lines.push("", "### 待拍板与开放问题");
+      des.openQuestions.forEach((q) => lines.push(`- [ ] ${q}`));
+    }
+    appendCommonOutcomeMarkdown(lines, report, "## 6. 推演校验与效果");
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  if (report.reportType === "research_evaluation") {
+    const res = td.research;
+    if (res?.recommendation) {
+      lines.push("", "## 1. 最终推荐结论", res.recommendation);
+    }
+    if (res?.nextActions.length) {
+      lines.push("", "### 建议下一步行动");
+      res.nextActions.forEach((a, idx) => lines.push(`${idx + 1}. ${a}`));
+    }
+    if (res?.optionsComparison.length) {
+      lines.push("", "## 2. 候选方案横向对比");
+      for (const opt of res.optionsComparison) {
+        const verdictText =
+          opt.verdict === "recommended"
+            ? "推荐采用"
+            : opt.verdict === "rejected"
+              ? "淘汰"
+              : "可行备选";
+        lines.push(`- **${opt.option}**（${verdictText}）`);
+        if (opt.pros.length) lines.push(`  - 优势：${opt.pros.join("；")}`);
+        if (opt.cons.length) lines.push(`  - 局限：${opt.cons.join("；")}`);
+      }
+    }
+    if (res?.findings.length) {
+      lines.push("", "## 3. 关键发现与证据账本");
+      for (const f of res.findings) {
+        const confText =
+          f.confidence === "verified"
+            ? "[已实证]"
+            : f.confidence === "pending"
+              ? "[待验证]"
+              : "[推断]";
+        lines.push(`- ${confText} **${f.claim}**${f.evidence ? ` — 依据：${f.evidence}` : ""}`);
+      }
+    }
+    if (res?.researchQuestions.length || res?.methodology) {
+      lines.push("", "## 4. 调研范围与方法");
+      if (res.methodology) lines.push(res.methodology);
+      if (res.researchQuestions.length) {
+        lines.push("", "### 核心调研问题");
+        res.researchQuestions.forEach((q) => lines.push(`- ${q}`));
+      }
+    }
+    if (report.decisions.length > 0) {
+      appendCommonDecisionsMarkdown(lines, report, "### 评估裁决记录");
+    }
+    appendCommonImplementationMarkdown(lines, report, "## 5. 调研产出文档");
+    appendCommonOutcomeMarkdown(lines, report, "## 6. 达成效果与待验项");
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  if (report.reportType === "qa_verification") {
+    const qa = td.qa;
+    const verdictLabel =
+      qa?.verdict === "fail"
+        ? "拦截退回 (fail)"
+        : qa?.verdict === "conditional_pass"
+          ? "有条件放行 (conditional_pass)"
+          : "验收通过 (pass)";
+    lines.push("", "## 1. 放行判定与验收范围");
+    lines.push(`- **最终结论**：${verdictLabel}`);
+    if (qa?.testScope) lines.push(`- **验收范围**：${qa.testScope}`);
+    if (qa?.coverageSummary) lines.push(`- **覆盖率摘要**：${qa.coverageSummary}`);
+    if (qa?.defects.length) {
+      lines.push("", "## 2. 缺陷清单");
+      for (const d of qa.defects) {
+        lines.push(`- \`[${d.severity}]\` (${d.status}) **${d.title}**${d.detail ? `：${d.detail}` : ""}`);
+      }
+    }
+    if (qa?.testMatrix.length) {
+      lines.push("", "## 3. 测试覆盖矩阵");
+      lines.push("| 测试域 | 测试手段 | 结果 | 留证 |");
+      lines.push("| :--- | :--- | :--- | :--- |");
+      for (const m of qa.testMatrix) {
+        lines.push(`| ${m.area} | ${m.method || "-"} | \`${m.result}\` | ${m.evidence || "-"} |`);
+      }
+    }
+    if (report.decisions.length > 0) {
+      appendCommonDecisionsMarkdown(lines, report, "## 4. 质量裁决说明");
+    }
+    appendCommonOutcomeMarkdown(lines, report, "## 5. 确定性门禁与验收证据");
+    if (report.processArtifacts.length > 0 || report.implementation.changedFiles.length > 0) {
+      appendCommonImplementationMarkdown(lines, report, "## 6. 留证产物与相关改动");
+    }
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  if (report.reportType === "release_ops") {
+    const rel = td.releaseOps;
+    lines.push("", "## 1. 发布/整理范围与变更清单");
+    if (rel?.releaseScope) lines.push(rel.releaseScope);
+    if (rel?.changeLog.length) {
+      lines.push("", "### 变更摘要");
+      rel.changeLog.forEach((c) => lines.push(`- ${c}`));
+    }
+    if (rel?.artifacts.length) {
+      lines.push("", "## 2. 交付目标与分发状态");
+      lines.push("| 产物/目标 | 渠道/位置 | 状态 | 说明 |");
+      lines.push("| :--- | :--- | :--- | :--- |");
+      for (const a of rel.artifacts) {
+        lines.push(`| ${a.name} | ${a.target || "-"} | ${a.status || "-"} | ${a.notes || "-"} |`);
+      }
+    }
+    if (report.decisions.length > 0) {
+      appendCommonDecisionsMarkdown(lines, report, "## 3. 策略决策");
+    }
+    lines.push("", "## 4. 执行步骤与产物");
+    if (rel?.operationsSteps.length) {
+      rel.operationsSteps.forEach((s, idx) => lines.push(`${idx + 1}. ${s}`));
+    }
+    appendCommonImplementationMarkdown(lines, report, "### 关联文件与 Wiki 文档");
+    lines.push("", "## 5. 校验结果与回滚预案");
+    if (rel?.rollbackPlan) {
+      lines.push(`**回滚预案**：${rel.rollbackPlan}`, "");
+    }
+    appendCommonOutcomeMarkdown(lines, report, "### 验收与门禁结果");
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  // 默认：engineering_feature 经典五维工程报告
+  appendCommonDecisionsMarkdown(lines, report, "## 1. 采用的关键决策");
 
   lines.push("", "## 2. 技术方案与选型理由");
   if (report.technicalChoices.length === 0) {
@@ -453,54 +834,8 @@ export function renderTaskReportMarkdown(
     }
   }
 
-  lines.push("", "## 4. 最终实施方案");
-  if (report.implementation.approach) {
-    lines.push(report.implementation.approach);
-  }
-  if (report.implementation.steps.length > 0) {
-    lines.push("", "### 实施步骤");
-    report.implementation.steps.forEach((step, idx) => {
-      lines.push(`${idx + 1}. ${step}`);
-    });
-  }
-  if (report.implementation.changedFiles.length > 0) {
-    lines.push("", "### 关键改动文件");
-    for (const f of report.implementation.changedFiles) {
-      lines.push(`- \`${f}\``);
-    }
-  }
-  if (report.processArtifacts.length > 0) {
-    lines.push("", "### 关联过程产物（已隔离出 Wiki）");
-    for (const a of report.processArtifacts) {
-      lines.push(`- \`${a.path}\` — ${a.title}`);
-    }
-  }
-  if (report.wikiDocsUpdated.length > 0) {
-    lines.push("", "### 同步固化的 Wiki 核心文档");
-    for (const w of report.wikiDocsUpdated) {
-      lines.push(`- \`${w.path}\` — ${w.title}`);
-    }
-  }
-
-  lines.push("", "## 5. 最终达成效果与验收证据");
-  if (report.outcome.achieved) {
-    lines.push(report.outcome.achieved);
-  }
-  if (report.outcome.metrics.length > 0) {
-    lines.push("", "### 关键成效");
-    for (const metric of report.outcome.metrics) {
-      lines.push(`- ${metric}`);
-    }
-  }
-  if (report.outcome.verification) {
-    lines.push("", "### 验证与门禁证据", report.outcome.verification);
-  }
-  if (report.outcome.risksOrFollowups.length > 0) {
-    lines.push("", "### 风险与后续事项");
-    for (const risk of report.outcome.risksOrFollowups) {
-      lines.push(`- ${risk}`);
-    }
-  }
+  appendCommonImplementationMarkdown(lines, report, "## 4. 最终实施方案");
+  appendCommonOutcomeMarkdown(lines, report, "## 5. 最终达成效果与验收证据");
   lines.push("");
   return lines.join("\n");
 }
@@ -644,6 +979,266 @@ function synthesizePayloadFromJob(input: {
       ? "任务正在执行中，完成后将自动生成完整结构化报告。"
       : specFallbackText);
 
+  const resolvedTypeInfo = resolveTaskReportType({
+    taskType: input.job.task_type,
+    roleLabel: input.job.role_label,
+    title: input.job.task_title,
+    mandate: input.job.spec_md,
+    processArtifactKinds: input.processArtifacts.map((a) => a.kind),
+  });
+  const inferredReportType = resolvedTypeInfo.reportType;
+  const typedData: TaskReportTypedData = {};
+
+  if (inferredReportType === "bugfix_investigation") {
+    let symptom = "";
+    const reproductionSteps: string[] = [];
+    let rootCause = "";
+    let fixStrategy = "";
+    const regressionChecks: string[] = [];
+    let blastRadius = "";
+    for (const sec of sections) {
+      const h = sec.heading.toLowerCase();
+      const body = sec.body.trim();
+      if (!body) continue;
+      if (/现象|症状|复现|symptom|repro/.test(h)) {
+        symptom = [symptom, body].filter(Boolean).join("\n\n").slice(0, 1800);
+        reproductionSteps.push(...extractBulletPoints(body, 10));
+      } else if (/根因|定位|原因|root.?cause|cause/.test(h)) {
+        rootCause = [rootCause, body].filter(Boolean).join("\n\n").slice(0, 2600);
+      } else if (/修复|解决|改动|方案|fix/.test(h)) {
+        fixStrategy = [fixStrategy, body].filter(Boolean).join("\n\n").slice(0, 2600);
+      } else if (/回归|验证|测试|regression|verification/.test(h)) {
+        regressionChecks.push(...extractBulletPoints(body, 10));
+      } else if (/影响|波及|范围|blast|impact/.test(h)) {
+        blastRadius = [blastRadius, body].filter(Boolean).join("\n\n").slice(0, 1200);
+      }
+    }
+    if (!fixStrategy && implApproach) fixStrategy = implApproach;
+    if (regressionChecks.length === 0 && verification) {
+      regressionChecks.push(verification.slice(0, 380));
+    }
+    typedData.bugfix = {
+      symptom: symptom || specFallbackText,
+      reproductionSteps,
+      rootCause,
+      fixStrategy,
+      regressionChecks,
+      blastRadius,
+    };
+  } else if (inferredReportType === "art_asset") {
+    let creativeDirection = "";
+    let styleRationale = "";
+    let productionPipeline = "";
+    let engineIntegrationNotes = "";
+    const reviewChecklist: string[] = [];
+    for (const sec of sections) {
+      const h = sec.heading.toLowerCase();
+      const body = sec.body.trim();
+      if (!body) continue;
+      if (/风格|方向|美术|视觉|creative|direction|style/.test(h)) {
+        creativeDirection = [creativeDirection, body].filter(Boolean).join("\n\n").slice(0, 1800);
+      } else if (/依据|理由|rationale|参考/.test(h)) {
+        styleRationale = [styleRationale, body].filter(Boolean).join("\n\n").slice(0, 1800);
+      } else if (/管线|制作|流程|shader|pipeline/.test(h)) {
+        productionPipeline = [productionPipeline, body].filter(Boolean).join("\n\n").slice(0, 2200);
+      } else if (/集成|引擎|挂点|导出|integration/.test(h)) {
+        engineIntegrationNotes = [engineIntegrationNotes, body].filter(Boolean).join("\n\n").slice(0, 1800);
+      } else if (/质检|验收|规范|checklist|check/.test(h)) {
+        reviewChecklist.push(...extractBulletPoints(body, 10));
+      }
+    }
+    const assetSpecs = input.processArtifacts
+      .filter((a) => a.kind === "image" || a.kind === "audio" || a.kind === "video")
+      .slice(0, 20)
+      .map((a) => ({
+        name: a.title || a.name,
+        assetType: (a.kind === "audio" ? "audio" : "2d") as "audio" | "2d",
+        path: a.path,
+        specs: "",
+        notes: "",
+      }));
+    typedData.artAudio = {
+      creativeDirection,
+      styleRationale,
+      assetSpecs,
+      productionPipeline: productionPipeline || implApproach,
+      engineIntegrationNotes,
+      reviewChecklist,
+    };
+  } else if (inferredReportType === "ui_ux_craft") {
+    let visualDirection = "";
+    const designTokensOrStyles: string[] = [];
+    const responsiveAndThemeChecks: string[] = [];
+    for (const sec of sections) {
+      const h = sec.heading.toLowerCase();
+      const body = sec.body.trim();
+      if (!body) continue;
+      if (/视觉|风格|布局|交互|visual|ui|ux/.test(h)) {
+        visualDirection = [visualDirection, body].filter(Boolean).join("\n\n").slice(0, 1800);
+      } else if (/令牌|样式|规范|token|css/.test(h)) {
+        designTokensOrStyles.push(...extractBulletPoints(body, 10));
+      } else if (/主题|多端|响应式|验收|playwright|theme/.test(h)) {
+        responsiveAndThemeChecks.push(...extractBulletPoints(body, 10));
+      }
+    }
+    const visualShowcasePaths = input.processArtifacts
+      .filter((a) => a.kind === "image")
+      .map((a) => a.path)
+      .slice(0, 20);
+    typedData.uiUx = {
+      visualDirection,
+      interactionChanges: [],
+      designTokensOrStyles,
+      responsiveAndThemeChecks,
+      visualShowcasePaths,
+    };
+  } else if (inferredReportType === "game_design") {
+    const designGoals: string[] = [];
+    let coreMechanics = "";
+    let balanceAndFormulas = "";
+    const playerFlowOrScenarios: string[] = [];
+    const openQuestions: string[] = [];
+    for (const sec of sections) {
+      const h = sec.heading.toLowerCase();
+      const body = sec.body.trim();
+      if (!body) continue;
+      if (/目标|定位|goal/.test(h)) {
+        designGoals.push(...extractBulletPoints(body, 8));
+      } else if (/机制|玩法|循环|系统|mechanic|loop/.test(h)) {
+        coreMechanics = [coreMechanics, body].filter(Boolean).join("\n\n").slice(0, 3000);
+      } else if (/数值|公式|平衡|balance|formula/.test(h)) {
+        balanceAndFormulas = [balanceAndFormulas, body].filter(Boolean).join("\n\n").slice(0, 2600);
+      } else if (/流程|场景|动线|flow|scenario/.test(h)) {
+        playerFlowOrScenarios.push(...extractBulletPoints(body, 8));
+      } else if (/待拍板|问题|疑问|question/.test(h)) {
+        openQuestions.push(...extractBulletPoints(body, 8));
+      }
+    }
+    const requirementStates: Array<{
+      item: string;
+      state: "locked" | "target" | "assumption";
+      note: string;
+    }> = [];
+    for (const line of summaryText.split(/\r?\n/)) {
+      const m = line.match(/\[(locked|target|assumption)\]\s*(.+)/i);
+      if (m?.[1] && m?.[2] && requirementStates.length < 20) {
+        requirementStates.push({
+          item: m[2].replace(/\*\*/g, "").trim().slice(0, 320),
+          state: m[1].toLowerCase() as "locked" | "target" | "assumption",
+          note: "",
+        });
+      }
+    }
+    typedData.design = {
+      designGoals,
+      coreMechanics: coreMechanics || implApproach,
+      balanceAndFormulas,
+      requirementStates,
+      playerFlowOrScenarios,
+      openQuestions,
+    };
+  } else if (inferredReportType === "research_evaluation") {
+    const researchQuestions: string[] = [];
+    let methodology = "";
+    let recommendation = "";
+    const nextActions: string[] = [];
+    for (const sec of sections) {
+      const h = sec.heading.toLowerCase();
+      const body = sec.body.trim();
+      if (!body) continue;
+      if (/问题|范围|question|scope/.test(h)) {
+        researchQuestions.push(...extractBulletPoints(body, 8));
+      } else if (/方法|调研|对比|method/.test(h)) {
+        methodology = [methodology, body].filter(Boolean).join("\n\n").slice(0, 1800);
+      } else if (/推荐|结论|recommendation|conclusion/.test(h)) {
+        recommendation = [recommendation, body].filter(Boolean).join("\n\n").slice(0, 2200);
+      } else if (/下一步|行动|next/.test(h)) {
+        nextActions.push(...extractBulletPoints(body, 8));
+      }
+    }
+    const findings: Array<{
+      claim: string;
+      evidence: string;
+      confidence: "verified" | "inferred" | "pending";
+    }> = [];
+    for (const line of summaryText.split(/\r?\n/)) {
+      const m = line.match(/\[(已实证|推断|待验证)\]\s*(.+)/);
+      if (m?.[1] && m?.[2] && findings.length < 20) {
+        const conf =
+          m[1] === "已实证" ? "verified" : m[1] === "待验证" ? "pending" : "inferred";
+        findings.push({
+          claim: m[2].replace(/\*\*/g, "").trim().slice(0, 600),
+          evidence: "",
+          confidence: conf,
+        });
+      }
+    }
+    typedData.research = {
+      researchQuestions,
+      methodology: methodology || implApproach,
+      findings,
+      optionsComparison: [],
+      recommendation: recommendation || achieved,
+      nextActions,
+    };
+  } else if (inferredReportType === "qa_verification") {
+    let testScope = "";
+    let coverageSummary = "";
+    const hasFailedGate = Boolean(
+      input.gateReport?.checks.some((c) => !c.ok) || input.job.status === "failed",
+    );
+    const verdict = hasFailedGate ? "fail" : "pass";
+    for (const sec of sections) {
+      const h = sec.heading.toLowerCase();
+      const body = sec.body.trim();
+      if (!body) continue;
+      if (/范围|scope/.test(h)) {
+        testScope = [testScope, body].filter(Boolean).join("\n\n").slice(0, 1800);
+      } else if (/覆盖|coverage/.test(h)) {
+        coverageSummary = [coverageSummary, body].filter(Boolean).join("\n\n").slice(0, 1200);
+      }
+    }
+    const testMatrix = (input.gateReport?.checks ?? []).map((chk) => ({
+      area: chk.name,
+      method: "确定性门禁",
+      result: (chk.ok ? "pass" : "fail") as "pass" | "fail",
+      evidence: chk.detail,
+    }));
+    typedData.qa = {
+      verdict,
+      testScope: testScope || specFallbackText,
+      testMatrix,
+      defects: [],
+      coverageSummary,
+    };
+  } else if (inferredReportType === "release_ops") {
+    let releaseScope = "";
+    const changeLog: string[] = [];
+    const operationsSteps: string[] = [];
+    let rollbackPlan = "";
+    for (const sec of sections) {
+      const h = sec.heading.toLowerCase();
+      const body = sec.body.trim();
+      if (!body) continue;
+      if (/范围|目标|scope/.test(h)) {
+        releaseScope = [releaseScope, body].filter(Boolean).join("\n\n").slice(0, 1800);
+      } else if (/变更|清单|changelog|change/.test(h)) {
+        changeLog.push(...extractBulletPoints(body, 12));
+      } else if (/步骤|操作|发布|step/.test(h)) {
+        operationsSteps.push(...extractBulletPoints(body, 12));
+      } else if (/回滚|rollback/.test(h)) {
+        rollbackPlan = [rollbackPlan, body].filter(Boolean).join("\n\n").slice(0, 1800);
+      }
+    }
+    typedData.releaseOps = {
+      releaseScope: releaseScope || specFallbackText,
+      changeLog,
+      artifacts: [],
+      operationsSteps: operationsSteps.length > 0 ? operationsSteps : implSteps,
+      rollbackPlan,
+    };
+  }
+
   return parseTaskReportPayloadLenient({
     executiveSummary,
     decisions,
@@ -665,6 +1260,7 @@ function synthesizePayloadFromJob(input: {
       verification,
       risksOrFollowups: Array.from(new Set(risks)).slice(0, 8),
     },
+    typedData,
     processArtifactPaths: input.processArtifacts.map((a) => a.path),
     wikiDocsUpdated: input.wikiDocsUpdated.map((w) => w.path),
   });
@@ -680,6 +1276,7 @@ export class TaskReportService {
     source: TaskReportSource;
     title?: string;
     roleLabel?: string;
+    taskType?: SchedulingTaskType;
     workspaceRoot?: string | null;
   }): TaskReportRecord {
     const parsed = TaskReportPayloadSchema.parse(input.payload);
@@ -710,26 +1307,33 @@ export class TaskReportService {
       jobRow?.role_label ||
       existingRow?.role_label ||
       "开发";
+    const resolvedReportType = parsed.reportType
+      ? parsed.reportType
+      : existingRow?.report_type
+        ? (normalizeTaskReportType(existingRow.report_type) ?? "")
+        : "";
 
     this.db
       .prepare(
         `INSERT INTO task_reports (
-           task_id, project_id, title, role_label, source,
+           task_id, project_id, title, role_label, source, report_type,
            executive_summary, decisions_json, technical_choices_json,
-           architecture_json, implementation_json, outcome_json,
+           architecture_json, implementation_json, outcome_json, typed_data_json,
            process_artifacts_json, wiki_docs_updated_json, report_md_path,
            created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(task_id) DO UPDATE SET
            title = excluded.title,
            role_label = excluded.role_label,
            source = excluded.source,
+           report_type = excluded.report_type,
            executive_summary = excluded.executive_summary,
            decisions_json = excluded.decisions_json,
            technical_choices_json = excluded.technical_choices_json,
            architecture_json = excluded.architecture_json,
            implementation_json = excluded.implementation_json,
            outcome_json = excluded.outcome_json,
+           typed_data_json = excluded.typed_data_json,
            process_artifacts_json = excluded.process_artifacts_json,
            wiki_docs_updated_json = excluded.wiki_docs_updated_json,
            updated_at = excluded.updated_at`,
@@ -740,12 +1344,14 @@ export class TaskReportService {
         title,
         roleLabel,
         input.source,
+        resolvedReportType,
         parsed.executiveSummary,
         stringifyJson(parsed.decisions),
         stringifyJson(parsed.technicalChoices),
         stringifyJson(parsed.architecture),
         stringifyJson(parsed.implementation),
         stringifyJson(parsed.outcome),
+        stringifyJson(parsed.typedData ?? {}),
         stringifyJson(parsed.processArtifactPaths),
         stringifyJson(parsed.wikiDocsUpdated),
         existingRow?.report_md_path ?? null,
@@ -906,12 +1512,14 @@ export class TaskReportService {
       if (persisted) {
         source = persisted.source;
         payload = parseTaskReportPayloadLenient({
+          reportType: persisted.report_type || undefined,
           executiveSummary: persisted.executive_summary,
           decisions: parseJson(persisted.decisions_json, []),
           technicalChoices: parseJson(persisted.technical_choices_json, []),
           architecture: parseJson(persisted.architecture_json, {}),
           implementation: parseJson(persisted.implementation_json, {}),
           outcome: parseJson(persisted.outcome_json, {}),
+          typedData: parseJson(persisted.typed_data_json, {}),
           processArtifactPaths: parseJson(persisted.process_artifacts_json, []),
           wikiDocsUpdated: parseJson(persisted.wiki_docs_updated_json, []),
         });
@@ -990,7 +1598,32 @@ export class TaskReportService {
         }
       }
 
-      const completeness = computeTaskReportCompleteness(payload);
+      const processArtifactsList = Array.from(processArtifactMap.values());
+      const resolvedTaskTypeParsed = SchedulingTaskTypeSchema.safeParse(job?.task_type);
+      const resolvedTitle = persisted?.title || job?.task_title || taskId;
+      const resolvedRoleLabel = persisted?.role_label || job?.role_label || "开发";
+      const resolvedTaskType: SchedulingTaskType = resolvedTaskTypeParsed.success
+        ? resolvedTaskTypeParsed.data
+        : classifySchedulingTaskType({
+            roleLabel: resolvedRoleLabel,
+            title: resolvedTitle,
+            mandate: job?.spec_md ?? "",
+          });
+
+      const typeResolution = resolveTaskReportType({
+        explicitReportType: persisted?.report_type || payload.reportType,
+        typedData: payload.typedData,
+        taskType: resolvedTaskType,
+        roleLabel: resolvedRoleLabel,
+        title: resolvedTitle,
+        mandate: job?.spec_md ?? "",
+        processArtifactKinds: processArtifactsList.map((a) => a.kind),
+      });
+
+      const completeness = computeTaskReportCompleteness(
+        payload,
+        typeResolution.reportType,
+      );
       const startedAnchor = job?.started_at ?? job?.created_at ?? null;
       const durationMs =
         startedAnchor && job?.finished_at
@@ -1000,8 +1633,11 @@ export class TaskReportService {
       const baseRecord: Omit<TaskReportRecord, "markdownContent"> = {
         taskId,
         projectId,
-        title: persisted?.title || job?.task_title || taskId,
-        roleLabel: persisted?.role_label || job?.role_label || "开发",
+        title: resolvedTitle,
+        roleLabel: resolvedRoleLabel,
+        taskType: resolvedTaskType,
+        reportType: typeResolution.reportType,
+        reportTypeInferred: typeResolution.inferred,
         status: job?.status ?? "done",
         source,
         agentId: job?.agent_id ?? null,
@@ -1017,8 +1653,9 @@ export class TaskReportService {
         architecture: payload.architecture,
         implementation: payload.implementation,
         outcome: payload.outcome,
+        typedData: payload.typedData ?? {},
         gateReport,
-        processArtifacts: Array.from(processArtifactMap.values()),
+        processArtifacts: processArtifactsList,
         wikiDocsUpdated: Array.from(wikiDocMap.values()),
         completeness,
         reportMdPath: persisted?.report_md_path ?? null,
@@ -1067,10 +1704,18 @@ export class TaskReportService {
     const recentDecisions: ProjectRollupDecisionItem[] = [];
     const recentTechChoices: ProjectRollupTechChoiceItem[] = [];
     const architectureHighlights: ProjectRollupArchitectureHighlight[] = [];
+    const recentVisualDeliverables: ProjectRollupVisualDeliverableItem[] = [];
+    const recentDesignAndResearchHighlights: ProjectRollupDesignResearchItem[] = [];
+    const recentQaAndBugfixHighlights: ProjectRollupQaBugfixItem[] = [];
+    const reportTypeCounts = {} as Record<TaskReportType, number>;
+    for (const rt of TASK_REPORT_TYPES) {
+      reportTypeCounts[rt] = 0;
+    }
     let totalDecisionsCount = 0;
     let totalTechChoicesCount = 0;
 
     for (const rep of allReports) {
+      reportTypeCounts[rep.reportType] = (reportTypeCounts[rep.reportType] ?? 0) + 1;
       totalDecisionsCount += rep.decisions.length;
       totalTechChoicesCount += rep.technicalChoices.length;
 
@@ -1118,6 +1763,93 @@ export class TaskReportService {
           updatedAt: rep.updatedAt,
         });
       }
+
+      if (
+        (rep.reportType === "art_asset" || rep.reportType === "ui_ux_craft") &&
+        recentVisualDeliverables.length < 8
+      ) {
+        const previewArt = rep.processArtifacts.find(
+          (a) => a.kind === "image" && a.rawUrl,
+        );
+        const artSpecsCount = rep.typedData.artAudio?.assetSpecs.length ?? 0;
+        const uiChangesCount = rep.typedData.uiUx?.interactionChanges.length ?? 0;
+        recentVisualDeliverables.push({
+          taskId: rep.taskId,
+          taskTitle: rep.title,
+          roleLabel: rep.roleLabel,
+          reportType: rep.reportType,
+          summary:
+            rep.typedData.artAudio?.creativeDirection ||
+            rep.typedData.uiUx?.visualDirection ||
+            rep.executiveSummary,
+          ...(previewArt?.rawUrl ? { previewImageUrl: previewArt.rawUrl } : {}),
+          assetCount: Math.max(
+            rep.processArtifacts.length,
+            artSpecsCount,
+            uiChangesCount,
+          ),
+          updatedAt: rep.updatedAt,
+        });
+      }
+
+      if (
+        (rep.reportType === "game_design" || rep.reportType === "research_evaluation") &&
+        recentDesignAndResearchHighlights.length < 8
+      ) {
+        const headline =
+          rep.reportType === "research_evaluation"
+            ? rep.typedData.research?.recommendation || rep.executiveSummary
+            : rep.typedData.design?.designGoals[0] || rep.executiveSummary;
+        const detail =
+          rep.reportType === "research_evaluation"
+            ? rep.typedData.research?.methodology ||
+              `${rep.typedData.research?.optionsComparison.length ?? 0} 项方案对比`
+            : rep.typedData.design?.coreMechanics ||
+              `${rep.typedData.design?.requirementStates.length ?? 0} 项需求状态锁定`;
+        recentDesignAndResearchHighlights.push({
+          taskId: rep.taskId,
+          taskTitle: rep.title,
+          roleLabel: rep.roleLabel,
+          reportType: rep.reportType,
+          headline,
+          detail,
+          updatedAt: rep.updatedAt,
+        });
+      }
+
+      if (
+        (rep.reportType === "qa_verification" || rep.reportType === "bugfix_investigation") &&
+        recentQaAndBugfixHighlights.length < 8
+      ) {
+        if (rep.reportType === "qa_verification") {
+          const v = rep.typedData.qa?.verdict ?? "pass";
+          const badgeLabel =
+            v === "fail" ? "拦截" : v === "conditional_pass" ? "有条件放行" : "验收通过";
+          recentQaAndBugfixHighlights.push({
+            taskId: rep.taskId,
+            taskTitle: rep.title,
+            roleLabel: rep.roleLabel,
+            reportType: rep.reportType,
+            badgeLabel,
+            headline: rep.executiveSummary || rep.typedData.qa?.testScope || "QA 质量审计",
+            detail:
+              rep.typedData.qa?.coverageSummary ||
+              `缺陷 ${rep.typedData.qa?.defects.length ?? 0} 项`,
+            updatedAt: rep.updatedAt,
+          });
+        } else {
+          recentQaAndBugfixHighlights.push({
+            taskId: rep.taskId,
+            taskTitle: rep.title,
+            roleLabel: rep.roleLabel,
+            reportType: rep.reportType,
+            badgeLabel: "缺陷根因",
+            headline: rep.typedData.bugfix?.rootCause || rep.executiveSummary,
+            detail: rep.typedData.bugfix?.fixStrategy || rep.implementation.approach,
+            updatedAt: rep.updatedAt,
+          });
+        }
+      }
     }
 
     const totalProcessArtifactsCount =
@@ -1134,9 +1866,13 @@ export class TaskReportService {
       totalDecisionsCount,
       totalTechChoicesCount,
       totalProcessArtifactsCount,
+      reportTypeCounts,
       recentDecisions,
       recentTechChoices,
       architectureHighlights,
+      recentVisualDeliverables,
+      recentDesignAndResearchHighlights,
+      recentQaAndBugfixHighlights,
     };
 
     const q = query?.q?.trim().toLowerCase() ?? "";
@@ -1164,6 +1900,13 @@ export class TaskReportService {
         return false;
       }
       if (
+        query?.reportType &&
+        query.reportType !== "all" &&
+        rep.reportType !== query.reportType
+      ) {
+        return false;
+      }
+      if (
         query?.role &&
         query.role.trim() &&
         !rep.roleLabel.toLowerCase().includes(query.role.trim().toLowerCase())
@@ -1175,6 +1918,8 @@ export class TaskReportService {
           rep.title,
           rep.taskId,
           rep.roleLabel,
+          rep.reportType,
+          getTaskReportTypeSpec(rep.reportType).label,
           rep.executiveSummary,
           ...rep.decisions.map((d) => `${d.title} ${d.decision} ${d.rationale}`),
           ...rep.technicalChoices.map(
@@ -1183,6 +1928,7 @@ export class TaskReportService {
           rep.architecture.overview,
           rep.implementation.approach,
           rep.outcome.achieved,
+          JSON.stringify(rep.typedData),
         ]
           .join("\n")
           .toLowerCase();

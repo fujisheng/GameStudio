@@ -15,6 +15,7 @@ import {
   resolveProjectDispatchSignal,
   resolveWorkerJobSignal,
 } from "../lib/status-signals";
+import { getTaskReportTypeSpec } from "../lib/task-report-presentation";
 import { useStudio } from "../lib/store";
 
 type BoardViewMode = "by_project" | "kanban" | "reports";
@@ -229,7 +230,9 @@ export function StudioGlobalBoardView() {
           <button
             type="button"
             data-testid="global-board-open-chat"
-            onClick={() => setActiveTab("global_chat")}
+            onClick={() =>
+              setActiveTab("global_chat", { navigationMode: "drill" })
+            }
             className="gs-btn-primary inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition"
           >
             <StudioIcon name="sparkles" size="xs" />
@@ -638,7 +641,9 @@ export function StudioGlobalBoardView() {
                       data-testid={`global-project-enter-${pulse.projectId}`}
                       onClick={() => {
                         markProjectOutcomeSeen?.(pulse.projectId);
-                        openProjectChat(pulse.projectId);
+                        openProjectChat(pulse.projectId, {
+                          navigationMode: "drill",
+                        });
                       }}
                       className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11.5px] font-medium text-[var(--gs-text)] transition"
                     >
@@ -861,11 +866,16 @@ export function StudioGlobalBoardView() {
                     <span className="min-w-0 max-w-full text-[13.5px] font-semibold text-[var(--gs-text)] group-hover:underline break-words [overflow-wrap:anywhere]">
                       {report.title}
                     </span>
+                    {report.reportType && (
+                      <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10.5px]">
+                        {getTaskReportTypeSpec(report.reportType).shortLabel}
+                      </span>
+                    )}
                     <span className="text-[11px] gs-text-muted max-w-[140px] truncate">
                       {report.roleLabel}
                     </span>
                     <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10.5px] tabular-nums">
-                      五维完整度 {report.completenessScore}/{report.completenessTotal}
+                      完整度 {report.completenessScore}/{report.completenessTotal}
                     </span>
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--gs-text-secondary)] break-words [overflow-wrap:anywhere]">

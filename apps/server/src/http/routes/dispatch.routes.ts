@@ -5,6 +5,8 @@ import { z } from "zod";
 import {
   ArchiveBoardItemSchema,
   BatchCleanupBoardItemsSchema,
+  ConvertReportAnnotationsInputSchema,
+  CreateReportAnnotationInputSchema,
   DISPATCH_IMAGE_MAX_BYTES,
   ExplorePlanStatusSchema,
   ExploreTodoTaskSchema,
@@ -16,6 +18,7 @@ import {
   GetTaskReportFileDiffQuerySchema,
   GetWorkerLogsQuerySchema,
   ListGlobalDispatchMessagesQuerySchema,
+  ListReportAnnotationsQuerySchema,
   ListTaskReportsQuerySchema,
   ManualHandoffRequestSchema,
   ModelFallbackPolicySchema,
@@ -34,6 +37,7 @@ import {
   TasteProfileCategorySchema,
   UpdateKnowledgeAdmissionSchema,
   UpdateKnowledgeStatusSchema,
+  UpdateReportAnnotationInputSchema,
   UpdateSubscriptionQuotaConfigSchema,
   UpsertTaskReportSchema,
 } from "@gamestudio/protocol";
@@ -1212,6 +1216,98 @@ export async function registerDispatchRoutes(
       reply.header("Content-Security-Policy", "sandbox; default-src 'none'");
       reply.header("Cache-Control", "private, max-age=300");
       return reply.send(blob.buffer);
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/report-annotations/counts",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return ctx.dispatcherService.getProjectReportAnnotationCounts(projectId);
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/report-annotations",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      const query = validateInput(ListReportAnnotationsQuerySchema, req.query ?? {});
+      return ctx.dispatcherService.listReportAnnotations(projectId, query);
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/report-annotations",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(CreateReportAnnotationInputSchema, req.body);
+      const res = ctx.dispatcherService.createReportAnnotation(
+        projectId,
+        body,
+        req.authUser?.username,
+      );
+      return reply.status(201).send(res);
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/report-annotations/convert",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId } = req.params as { projectId: string };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(ConvertReportAnnotationsInputSchema, req.body);
+      const res = ctx.dispatcherService.convertReportAnnotationsToTasks(
+        projectId,
+        body,
+      );
+      return reply.status(202).send(res);
+    },
+  );
+
+  app.patch(
+    "/api/projects/:projectId/report-annotations/:annotationId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, annotationId } = req.params as {
+        projectId: string;
+        annotationId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(UpdateReportAnnotationInputSchema, req.body);
+      return ctx.dispatcherService.updateReportAnnotation(
+        projectId,
+        annotationId,
+        body,
+      );
+    },
+  );
+
+  app.delete(
+    "/api/projects/:projectId/report-annotations/:annotationId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, annotationId } = req.params as {
+        projectId: string;
+        annotationId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      return ctx.dispatcherService.deleteReportAnnotation(
+        projectId,
+        annotationId,
+      );
     },
   );
 

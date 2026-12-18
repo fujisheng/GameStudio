@@ -282,15 +282,6 @@ export function ProjectPreviewView({
               <span>最新报告</span>
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={onBackToChat}
-            className="gs-btn-ghost lg:hidden inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
-          >
-            <StudioIcon name="message" size="xs" />
-            <span>对话</span>
-          </button>
         </div>
       </div>
 

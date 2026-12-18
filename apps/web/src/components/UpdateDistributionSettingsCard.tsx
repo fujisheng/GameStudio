@@ -14,8 +14,10 @@ import { StudioSelect } from "./ui/StudioSelect";
 import { api } from "../lib/api";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import {
+  bootstrapDesktopRuntime,
   getAppPlatformLabel,
   isCapacitorRuntime,
+  isMacDesktopPlatform,
   isTauriRuntime,
 } from "../lib/runtime";
 import { getClientWebBuildId } from "../lib/web-build";
@@ -55,8 +57,10 @@ export function UpdateDistributionSettingsCard({
 }: UpdateDistributionSettingsCardProps) {
   const platform = getAppPlatformLabel();
   const isDesktop = isTauriRuntime();
+  const isMacDesktop = isMacDesktopPlatform();
   const isMobile = isCapacitorRuntime();
   const clientBuildId = getClientWebBuildId();
+  const [desktopAppVersion, setDesktopAppVersion] = useState<string | null>(null);
 
   const [prefs, setPrefs] = useState<UpdatePreferences>(() =>
     loadUpdatePreferences(),
@@ -104,6 +108,21 @@ export function UpdateDistributionSettingsCard({
   useEffect(() => {
     void loadServerUpdateStatus(prefs.channel);
   }, [loadServerUpdateStatus, prefs.channel]);
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    let active = true;
+    void bootstrapDesktopRuntime()
+      .then((info) => {
+        if (active && info?.appVersion) {
+          setDesktopAppVersion(info.appVersion);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [isDesktop]);
 
   const activeSources = buildUpdateSources({
     channel: prefs.channel,
@@ -291,6 +310,7 @@ export function UpdateDistributionSettingsCard({
             data-testid="update-version-summary"
             className="font-mono text-[11px] text-[var(--gs-text)] tabular-nums"
           >
+            {desktopAppVersion ? `桌面端 v${desktopAppVersion} · ` : ""}
             服务端 v{serverStatus?.serverVersion ?? "—"} · Build{" "}
             {clientBuildId ?? "dev"}
           </span>
@@ -330,7 +350,9 @@ export function UpdateDistributionSettingsCard({
             {checkOutcome.desktopUpdate &&
               !checkOutcome.desktopUpdate.installDirWritable && (
                 <div className="mt-1 text-[var(--gs-warning)]">
-                  应用目录不可写，请移至 ~/Applications/ 后重试更新。
+                  {isMacDesktop
+                    ? "应用目录不可写，请移至 ~/Applications/ 后重试更新。"
+                    : "应用安装目录不可写，请以管理员身份运行或从 GitHub Releases 下载最新安装包覆盖安装。"}
                 </div>
               )}
           </div>

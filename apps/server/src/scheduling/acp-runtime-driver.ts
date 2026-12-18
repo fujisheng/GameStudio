@@ -292,7 +292,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     return path.join(this.options.dataDir, "coordinators", projectId);
   }
 
-  hasWarmCoordinator(
+  private hasReusableWarmEntry(
     projectId: string,
     providerId: string,
     modelId?: string | null,
@@ -310,6 +310,18 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         entry.modelId === normalizedModel &&
         entry.turnCount < maxTurns,
     );
+  }
+
+  hasWarmCoordinator(
+    projectId: string,
+    providerId: string,
+    modelId?: string | null,
+  ): boolean {
+    if (!this.hasReusableWarmEntry(projectId, providerId, modelId)) {
+      return false;
+    }
+    const entry = this.warmCoordinators.get(projectId);
+    return Boolean(entry && entry.turnCount > 0);
   }
 
   getWarmCoordinatorInfo(projectId: string): WarmCoordinatorInfo | null {
@@ -540,7 +552,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         ? "global_coordinator"
         : "coordinator");
     const normalizedModel = spec.modelId?.trim() || null;
-    if (this.hasWarmCoordinator(spec.projectId, spec.providerId, normalizedModel)) {
+    if (this.hasReusableWarmEntry(spec.projectId, spec.providerId, normalizedModel)) {
       return;
     }
     const existingWarmup = this.pendingWarmups.get(spec.projectId);

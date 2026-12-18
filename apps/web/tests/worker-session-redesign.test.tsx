@@ -531,8 +531,10 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
     expect(within(breadcrumb).getByTestId("worker-breadcrumb-task")).toHaveTextContent("Worker 会话详情页重设计");
     expect(within(breadcrumb).getByTestId("worker-breadcrumb-worker")).toHaveTextContent("Session Detail Designer");
 
-    // No duplicate topbar back button or topbar progress pill cluttering the header
-    expect(screen.queryByTestId("topbar-back-button")).toBeNull();
+    // Topbar drill back button uses icon-only affordance (no verbose text capsule) pointing to source view
+    const backBtn = screen.getByTestId("topbar-back-button");
+    expect(backBtn.textContent?.trim()).toBe("");
+    expect(backBtn).toHaveAttribute("aria-label", expect.stringContaining("任务看板"));
     expect(screen.queryByTestId("topbar-progress-pill")).toBeNull();
 
     // Open worker breadcrumb switcher menu to switch sibling Worker cleanly

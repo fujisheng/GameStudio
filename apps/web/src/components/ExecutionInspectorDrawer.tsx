@@ -196,7 +196,16 @@ export function ExecutionInspectorDrawer() {
     sendShortcut,
   } = useStudio();
 
-  const isInGlobalView = activeTab === "global_board" || activeTab === "global_chat";
+  const closeDrawerOnMobile = useCallback(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      closeExecutionDrawer();
+    }
+  }, [closeExecutionDrawer]);
+
+  const isInGlobalView =
+    activeTab === "global_board" ||
+    activeTab === "global_chat" ||
+    activeTab === "global_home";
   const isGlobalQueueMode =
     executionDrawerScope === "global_queue" && !selectedExecutionJobId;
   const inspectedProjectId =
@@ -1514,7 +1523,12 @@ export function ExecutionInspectorDrawer() {
                   type="button"
                   data-tauri-drag-region="false"
                   data-testid="drawer-enter-focused-project"
-                  onClick={() => openProjectView(activeProject.id, "chat")}
+                  onClick={() => {
+                    openProjectView(activeProject.id, "chat", {
+                      navigationMode: "drill",
+                    });
+                    closeExecutionDrawer();
+                  }}
                   className="gs-btn-ghost inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
                 >
                   <span>进项目</span>
@@ -1805,7 +1819,12 @@ export function ExecutionInspectorDrawer() {
                   {projectId && activeJob?.previewUrl && (
                     <button
                       type="button"
-                      onClick={() => openProjectView(projectId, "preview")}
+                      onClick={() => {
+                        openProjectView(projectId, "preview", {
+                          navigationMode: "drill",
+                        });
+                        closeDrawerOnMobile();
+                      }}
                       className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
                     >
                       <StudioIcon name="gamepad" size="xs" />
@@ -2136,7 +2155,21 @@ export function ExecutionInspectorDrawer() {
                         })
                       }
                       onOpenFullTaskReport={openTaskReport}
-                      onOpenKnowledgeDoc={openKnowledgeDoc}
+                      onOpenKnowledgeDoc={(docPath) =>
+                        openKnowledgeDoc(docPath, projectId ?? undefined)
+                      }
+                      onOpenCoordinatorChat={() => {
+                        if (!projectId) return;
+                        openProjectView(projectId, "chat", {
+                          navigationMode: "drill",
+                        });
+                        closeDrawerOnMobile();
+                      }}
+                      onOpenWorkerSession={(tid) =>
+                        openWorkerLiveSession(tid, {
+                          projectId: projectId ?? undefined,
+                        })
+                      }
                     />
                   ) : (
                     <>
@@ -2421,6 +2454,14 @@ export function ExecutionInspectorDrawer() {
                             }
                             onOpenFullTaskReport={openTaskReport}
                             onOpenKnowledgeDoc={openKnowledgeDoc}
+                            onOpenCoordinatorChat={() =>
+                              projectId && openProjectView(projectId, "chat")
+                            }
+                            onOpenWorkerSession={(tid) =>
+                              openWorkerLiveSession(tid, {
+                                projectId: projectId ?? undefined,
+                              })
+                            }
                           />
                         </>
                       )}
@@ -2820,7 +2861,12 @@ export function ExecutionInspectorDrawer() {
                       {projectId && (
                         <button
                           type="button"
-                          onClick={() => openProjectView(projectId, "board")}
+                          onClick={() => {
+                            openProjectView(projectId, "board", {
+                              navigationMode: "drill",
+                            });
+                            closeDrawerOnMobile();
+                          }}
                           className="inline-flex items-center gap-1 shrink-0 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
                         >
                           <StudioIcon name="kanban" size="xs" />

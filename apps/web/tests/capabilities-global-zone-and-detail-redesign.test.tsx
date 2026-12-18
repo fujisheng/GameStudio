@@ -357,7 +357,9 @@ describe("Capability Tool Inventory Helper & Complete Detail + Scope Separation 
     // Shows clear CTA to jump to global 通用能力库
     const jumpBtn = screen.getByTestId("jump-to-global-capabilities-btn");
     await user.click(jumpBtn);
-    expect(mockSetActiveTab).toHaveBeenCalledWith("capabilities");
+    expect(mockSetActiveTab).toHaveBeenCalledWith("capabilities", {
+      navigationMode: "drill",
+    });
   });
 
   it("4. enforces strict --gs-* token hygiene (zero hardcoded hex colors) in new capability-tools module", () => {

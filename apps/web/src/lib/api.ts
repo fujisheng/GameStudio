@@ -69,6 +69,24 @@ import type {
   RelayPublicConfig,
   RelayRuntimeStatus,
   RepoKind,
+  ReportAnnotation,
+  ReportAnnotationAnchor,
+  ReportAnnotationConversion,
+  ReportAnnotationConversionDispatchState,
+  ReportAnnotationCountEntry,
+  ReportAnnotationCountsResponse,
+  ReportAnnotationDerivedTicket,
+  ReportAnnotationKind,
+  ReportAnnotationSplitStrategy,
+  ReportAnnotationStatus,
+  ReportAnnotationTargetKind,
+  ReportAnnotationsResponse,
+  ReportReviewConversionPayload,
+  ConvertReportAnnotationsInput,
+  ConvertReportAnnotationsResponse,
+  CreateReportAnnotationInput,
+  ListReportAnnotationsQuery,
+  UpdateReportAnnotationInput,
   ResourceLock,
   RoleDepartment,
   RolePermissions,
@@ -119,9 +137,14 @@ import type {
   TaskPriority,
   TaskReportArchitecture,
   TaskReportArchitectureModule,
+  TaskReportArtAssetKind,
+  TaskReportArtAssetSpec,
+  TaskReportArtAudioData,
+  TaskReportBugfixData,
   TaskReportCompleteness,
   TaskReportDecisionItem,
   TaskReportDecisionOwner,
+  TaskReportDesignData,
   TaskReportDiffFileStatus,
   TaskReportDiffFileSummary,
   TaskReportDiffFilesResponse,
@@ -131,11 +154,31 @@ import type {
   TaskReportDiffSourceKind,
   TaskReportFileDiffResponse,
   TaskReportFileDiffState,
+  TaskReportFindingConfidence,
   TaskReportImplementation,
+  TaskReportOptionVerdict,
   TaskReportOutcome,
   TaskReportPayload,
+  TaskReportQaCaseResult,
+  TaskReportQaData,
+  TaskReportQaDefectItem,
+  TaskReportQaDefectSeverity,
+  TaskReportQaDefectStatus,
+  TaskReportQaMatrixItem,
+  TaskReportQaVerdict,
+  TaskReportReleaseArtifact,
+  TaskReportReleaseOpsData,
+  TaskReportRequirementStateItem,
+  TaskReportRequirementStateValue,
+  TaskReportResearchData,
+  TaskReportResearchFinding,
+  TaskReportResearchOption,
   TaskReportSource,
   TaskReportTechnicalChoice,
+  TaskReportType,
+  TaskReportTypedData,
+  TaskReportUiInteractionChange,
+  TaskReportUiUxData,
   TaskRun,
   TaskStatus,
   TaskType,
@@ -839,6 +882,24 @@ export type {
   ProjectStructureAudit,
   ProjectStructureManifest,
   ProtectedZone,
+  ReportAnnotation,
+  ReportAnnotationAnchor,
+  ReportAnnotationConversion,
+  ReportAnnotationConversionDispatchState,
+  ReportAnnotationCountEntry,
+  ReportAnnotationCountsResponse,
+  ReportAnnotationDerivedTicket,
+  ReportAnnotationKind,
+  ReportAnnotationSplitStrategy,
+  ReportAnnotationStatus,
+  ReportAnnotationTargetKind,
+  ReportAnnotationsResponse,
+  ReportReviewConversionPayload,
+  ConvertReportAnnotationsInput,
+  ConvertReportAnnotationsResponse,
+  CreateReportAnnotationInput,
+  ListReportAnnotationsQuery,
+  UpdateReportAnnotationInput,
   StandardizationApplyResult,
   StandardizationBackupSummary,
   StandardizationCheckItem,
@@ -847,9 +908,14 @@ export type {
   StandardizationRollbackResult,
   TaskReportArchitecture,
   TaskReportArchitectureModule,
+  TaskReportArtAssetKind,
+  TaskReportArtAssetSpec,
+  TaskReportArtAudioData,
+  TaskReportBugfixData,
   TaskReportCompleteness,
   TaskReportDecisionItem,
   TaskReportDecisionOwner,
+  TaskReportDesignData,
   TaskReportDiffFileStatus,
   TaskReportDiffFileSummary,
   TaskReportDiffFilesResponse,
@@ -859,11 +925,31 @@ export type {
   TaskReportDiffSourceKind,
   TaskReportFileDiffResponse,
   TaskReportFileDiffState,
+  TaskReportFindingConfidence,
   TaskReportImplementation,
+  TaskReportOptionVerdict,
   TaskReportOutcome,
   TaskReportPayload,
+  TaskReportQaCaseResult,
+  TaskReportQaData,
+  TaskReportQaDefectItem,
+  TaskReportQaDefectSeverity,
+  TaskReportQaDefectStatus,
+  TaskReportQaMatrixItem,
+  TaskReportQaVerdict,
+  TaskReportReleaseArtifact,
+  TaskReportReleaseOpsData,
+  TaskReportRequirementStateItem,
+  TaskReportRequirementStateValue,
+  TaskReportResearchData,
+  TaskReportResearchFinding,
+  TaskReportResearchOption,
   TaskReportSource,
   TaskReportTechnicalChoice,
+  TaskReportType,
+  TaskReportTypedData,
+  TaskReportUiInteractionChange,
+  TaskReportUiUxData,
   UpsertTaskReportInput,
 };
 
@@ -950,6 +1036,9 @@ export interface TaskReportRecord {
   projectId: string;
   title: string;
   roleLabel: string;
+  taskType?: SchedulingTaskType;
+  reportType?: TaskReportType;
+  reportTypeInferred?: boolean;
   status: string;
   source: TaskReportSource;
   agentId: string | null;
@@ -965,6 +1054,7 @@ export interface TaskReportRecord {
   architecture: TaskReportArchitecture;
   implementation: TaskReportImplementation;
   outcome: TaskReportOutcome;
+  typedData?: TaskReportTypedData;
   gateReport: GateReport | null;
   processArtifacts: TaskReportProcessArtifact[];
   wikiDocsUpdated: KnowledgeItemRef[];
@@ -1008,6 +1098,38 @@ export interface ProjectRollupArchitectureHighlight {
   updatedAt: number;
 }
 
+export interface ProjectRollupVisualDeliverableItem {
+  taskId: string;
+  taskTitle: string;
+  roleLabel: string;
+  reportType: TaskReportType;
+  summary: string;
+  previewImageUrl?: string;
+  assetCount: number;
+  updatedAt: number;
+}
+
+export interface ProjectRollupDesignResearchItem {
+  taskId: string;
+  taskTitle: string;
+  roleLabel: string;
+  reportType: TaskReportType;
+  headline: string;
+  detail: string;
+  updatedAt: number;
+}
+
+export interface ProjectRollupQaBugfixItem {
+  taskId: string;
+  taskTitle: string;
+  roleLabel: string;
+  reportType: TaskReportType;
+  badgeLabel: string;
+  headline: string;
+  detail: string;
+  updatedAt: number;
+}
+
 export interface ProjectTaskReportsSummary {
   totalTasks: number;
   completedTasks: number;
@@ -1019,9 +1141,13 @@ export interface ProjectTaskReportsSummary {
   totalDecisionsCount: number;
   totalTechChoicesCount: number;
   totalProcessArtifactsCount: number;
+  reportTypeCounts?: Partial<Record<TaskReportType, number>>;
   recentDecisions: ProjectRollupDecisionItem[];
   recentTechChoices: ProjectRollupTechChoiceItem[];
   architectureHighlights: ProjectRollupArchitectureHighlight[];
+  recentVisualDeliverables?: ProjectRollupVisualDeliverableItem[];
+  recentDesignAndResearchHighlights?: ProjectRollupDesignResearchItem[];
+  recentQaAndBugfixHighlights?: ProjectRollupQaBugfixItem[];
 }
 
 export interface ProjectTaskReportsResponse {
@@ -3643,6 +3769,9 @@ export const api = {
     const qs = new URLSearchParams();
     if (query?.status && query.status !== "all") qs.set("status", query.status);
     if (query?.source && query.source !== "all") qs.set("source", query.source);
+    if (query?.reportType && query.reportType !== "all") {
+      qs.set("reportType", query.reportType);
+    }
     if (query?.role) qs.set("role", query.role);
     if (query?.q) qs.set("q", query.q);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
@@ -4103,6 +4232,75 @@ export const api = {
     return requestJson<{ profile: TasteProfile }>(
       `/api/harness/taste-profile/${encodeURIComponent(itemId)}`,
       { method: "DELETE" },
+    );
+  },
+
+  listReportAnnotations(
+    projectId: string,
+    query?: ListReportAnnotationsQuery,
+  ) {
+    const qs = new URLSearchParams();
+    if (query?.targetKind) qs.set("targetKind", query.targetKind);
+    if (query?.targetKey) qs.set("targetKey", query.targetKey);
+    if (query?.status && query.status !== "all") qs.set("status", query.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<ReportAnnotationsResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/report-annotations${suffix}`,
+    );
+  },
+
+  getProjectReportAnnotationCounts(projectId: string) {
+    return requestJson<ReportAnnotationCountsResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/report-annotations/counts`,
+    );
+  },
+
+  createReportAnnotation(
+    projectId: string,
+    input: CreateReportAnnotationInput,
+  ) {
+    return requestJson<{ annotation: ReportAnnotation }>(
+      `/api/projects/${encodeURIComponent(projectId)}/report-annotations`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  updateReportAnnotation(
+    projectId: string,
+    annotationId: string,
+    patch: UpdateReportAnnotationInput,
+  ) {
+    return requestJson<{ annotation: ReportAnnotation }>(
+      `/api/projects/${encodeURIComponent(projectId)}/report-annotations/${encodeURIComponent(annotationId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      },
+    );
+  },
+
+  deleteReportAnnotation(projectId: string, annotationId: string) {
+    return requestJson<{ ok: true }>(
+      `/api/projects/${encodeURIComponent(projectId)}/report-annotations/${encodeURIComponent(annotationId)}`,
+      {
+        method: "DELETE",
+      },
+    );
+  },
+
+  convertReportAnnotations(
+    projectId: string,
+    input: ConvertReportAnnotationsInput,
+  ) {
+    return requestJson<ConvertReportAnnotationsResponse>(
+      `/api/projects/${encodeURIComponent(projectId)}/report-annotations/convert`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
     );
   },
 };

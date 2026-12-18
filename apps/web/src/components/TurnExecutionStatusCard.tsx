@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
@@ -7,7 +8,7 @@ import {
   type TurnReceiptState,
 } from "../lib/dispatch-turn-status";
 import type { ChatSpacingTier } from "../lib/chat-spacing";
-import type { PendingCoordinatorSwitch } from "../lib/api";
+import type { PendingCoordinatorSwitch, SprintContract } from "../lib/api";
 import "../styles/message-feedback.css";
 
 interface MessageReceiptBadgeProps {
@@ -73,6 +74,13 @@ export interface TurnActiveWorkerChip {
   taskTitle: string;
   status?: string;
   livePhaseText?: string | null;
+  recoveryState?: "waiting_network" | "auto_retrying" | null;
+  attemptNo?: number;
+  lastError?: string | null;
+  agentId?: string;
+  effectiveModelLabel?: string;
+  modelTier?: string;
+  sprintContract?: SprintContract | null;
 }
 
 interface TurnExecutionStatusCardProps {
@@ -82,11 +90,14 @@ interface TurnExecutionStatusCardProps {
   effectiveModelLabel: string;
   pendingSwitch?: PendingCoordinatorSwitch | null;
   activeWorkers?: TurnActiveWorkerChip[];
+  l2ContractHint?: string | null;
   retrying?: boolean;
   onRetry?: () => void;
   onRestoreDraft?: () => void;
   onInspectTask?: (jobId: string, dispatchMessageId?: string | null) => void;
   onOpenWorker?: (jobId: string) => void;
+  onOpenTrace?: () => void;
+  onSteerWorker?: (jobId: string, message: string) => Promise<void> | void;
 }
 
 export function TurnExecutionStatusCard({
@@ -96,12 +107,33 @@ export function TurnExecutionStatusCard({
   effectiveModelLabel,
   pendingSwitch = null,
   activeWorkers = [],
+  l2ContractHint = null,
   retrying = false,
   onRetry,
   onRestoreDraft,
   onInspectTask,
   onOpenWorker,
+  onOpenTrace,
+  onSteerWorker,
 }: TurnExecutionStatusCardProps) {
+  const [openSteerJobId, setOpenSteerJobId] = useState<string | null>(null);
+  const [inlineSteerText, setInlineSteerText] = useState("");
+  const [submittingSteer, setSubmittingSteer] = useState(false);
+
+  const handleSubmitSteer = async () => {
+    const trimmed = inlineSteerText.trim();
+    if (!openSteerJobId || !trimmed || submittingSteer || !onSteerWorker) {
+      return;
+    }
+    setSubmittingSteer(true);
+    try {
+      await onSteerWorker(openSteerJobId, trimmed);
+      setInlineSteerText("");
+      setOpenSteerJobId(null);
+    } finally {
+      setSubmittingSteer(false);
+    }
+  };
   const isActive =
     status.stage === "received" ||
     status.stage === "planning" ||
@@ -209,6 +241,19 @@ export function TurnExecutionStatusCard({
                 {activeAgent} · {effectiveModelLabel}
               </span>
               <span>已耗时 {formatElapsedCompact(status.elapsedMs)}</span>
+              {onOpenTrace &&
+                (status.stage === "working" || activeWorkers.length > 0) && (
+                  <button
+                    type="button"
+                    data-testid="turn-status-open-trace"
+                    onClick={onOpenTrace}
+                    title="在右侧检查栏查看协作轨迹与执行步骤"
+                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-full border border-[var(--gs-border)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                  >
+                    <StudioIcon name="network" size="xs" />
+                    <span>协作轨迹</span>
+                  </button>
+                )}
             </div>
           </div>
 
@@ -273,65 +318,164 @@ export function TurnExecutionStatusCard({
 
           {activeWorkers.length > 0 && (onInspectTask || onOpenWorker) && (
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {activeWorkers.map((w) => (
-                <div
-                  key={w.id}
-                  data-testid={`turn-status-worker-item-${w.id}`}
-                  className="inline-flex max-w-full items-stretch overflow-hidden rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] text-[var(--gs-text)] transition hover:border-[var(--gs-border-strong)]"
-                >
-                  <button
-                    type="button"
-                    data-testid={`turn-status-worker-chip-${w.id}`}
-                    onClick={() =>
-                      (onInspectTask ?? onOpenWorker)?.(
-                        w.id,
-                        w.dispatchMessageId ?? null,
-                      )
-                    }
-                    title="点击查看任务状态与报告"
-                    className="inline-flex min-w-0 items-center gap-1.5 px-2 py-1 text-left transition hover:bg-[var(--gs-surface-hover)]"
+              {activeWorkers.map((w) => {
+                const workerSignal = resolveWorkerJobSignal(
+                  w.status ?? "running",
+                  { recoveryState: w.recoveryState },
+                );
+                const showRecoveryLabel =
+                  w.recoveryState === "waiting_network" ||
+                  w.recoveryState === "auto_retrying";
+                const runtimeTitle =
+                  w.agentId || w.effectiveModelLabel
+                    ? `（${w.agentId ?? "antigravity"} / ${w.effectiveModelLabel ?? "默认模型"}${w.modelTier ? ` ${w.modelTier.toUpperCase()}` : ""}）`
+                    : "";
+                const chipTitle =
+                  w.lastError ??
+                  `${w.roleLabel} · ${w.taskTitle}${runtimeTitle} · 点击查看任务状态与报告`;
+                return (
+                  <div
+                    key={w.id}
+                    data-testid={`turn-status-worker-item-${w.id}`}
+                    className="inline-flex max-w-full items-stretch overflow-hidden rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] text-[var(--gs-text)] transition hover:border-[var(--gs-border-strong)]"
                   >
-                    <StatusSignalIndicator
-                      signal={resolveWorkerJobSignal(w.status ?? "running")}
-                      showQuietIcon
-                    />
-                    <span
-                      title={w.roleLabel}
-                      className="font-semibold shrink-0 max-w-[100px] truncate"
-                    >
-                      {w.roleLabel}
-                    </span>
-                    <span
-                      title={w.taskTitle}
-                      className="truncate max-w-[140px] gs-text-secondary"
-                    >
-                      {w.taskTitle}
-                    </span>
-                    {w.livePhaseText && (
-                      <span
-                        title={w.livePhaseText}
-                        className="truncate max-w-[140px] gs-text-muted"
-                      >
-                        · {w.livePhaseText}
-                      </span>
-                    )}
-                  </button>
-                  {onOpenWorker && (
                     <button
                       type="button"
-                      data-testid={`turn-status-worker-chat-${w.id}`}
-                      aria-label={`查看 ${w.taskTitle} 对话详情`}
-                      title="查看对话详情（进入子 Worker 实时会话）"
-                      onClick={() => onOpenWorker(w.id)}
-                      className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                      data-testid={`turn-status-worker-chip-${w.id}`}
+                      onClick={() =>
+                        (onInspectTask ?? onOpenWorker)?.(
+                          w.id,
+                          w.dispatchMessageId ?? null,
+                        )
+                      }
+                      title={chipTitle}
+                      className="inline-flex min-w-0 flex-wrap items-center gap-1.5 px-2 py-1 text-left transition hover:bg-[var(--gs-surface-hover)]"
                     >
-                      <StudioIcon name="message" size="xs" />
+                      <StatusSignalIndicator
+                        signal={workerSignal}
+                        showQuietIcon
+                      />
+                      <span
+                        title={w.roleLabel}
+                        className="font-semibold shrink-0 max-w-[100px] truncate"
+                      >
+                        {w.roleLabel}
+                      </span>
+                      <span
+                        title={w.taskTitle}
+                        className="truncate max-w-[140px] gs-text-secondary"
+                      >
+                        {w.taskTitle}
+                      </span>
+                      {showRecoveryLabel ? (
+                        <span
+                          className={`text-[10px] font-medium shrink-0 ${workerSignal.textClass}`}
+                        >
+                          {workerSignal.label}
+                        </span>
+                      ) : w.livePhaseText ? (
+                        <span
+                          title={w.livePhaseText}
+                          className="truncate max-w-[140px] gs-text-muted"
+                        >
+                          · {w.livePhaseText}
+                        </span>
+                      ) : (
+                        <span
+                          className={`text-[10px] font-medium shrink-0 ${workerSignal.textClass}`}
+                        >
+                          {workerSignal.label}
+                        </span>
+                      )}
+                      {(w.agentId || w.effectiveModelLabel) && (
+                        <span
+                          data-testid={`turn-status-worker-runtime-${w.id}`}
+                          className="hidden sm:inline font-mono text-[9.5px] gs-text-muted opacity-70 shrink-0"
+                        >
+                          · {w.agentId ?? "antigravity"} /{" "}
+                          {w.effectiveModelLabel ?? "默认模型"}
+                          {w.modelTier ? ` (${w.modelTier.toUpperCase()})` : ""}
+                        </span>
+                      )}
+                      {w.attemptNo && w.attemptNo > 1 && (
+                        <span className="gs-status-text-warning font-medium shrink-0">
+                          · 自愈#{w.attemptNo}
+                        </span>
+                      )}
                     </button>
-                  )}
-                </div>
-              ))}
+                    {onSteerWorker && (
+                      <button
+                        type="button"
+                        data-testid={`turn-status-worker-steer-btn-${w.id}`}
+                        aria-expanded={openSteerJobId === w.id}
+                        title={`向 ${w.taskTitle} 发送定向纠偏`}
+                        onClick={() => {
+                          setOpenSteerJobId((prev) =>
+                            prev === w.id ? null : w.id,
+                          );
+                          setInlineSteerText("");
+                        }}
+                        className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 text-[10.5px] font-medium gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                      >
+                        纠偏
+                      </button>
+                    )}
+                    {onOpenWorker && (
+                      <button
+                        type="button"
+                        data-testid={`turn-status-worker-chat-${w.id}`}
+                        aria-label={`查看 ${w.taskTitle} 对话详情`}
+                        title="查看对话详情（进入子 Worker 实时会话）"
+                        onClick={() => onOpenWorker(w.id)}
+                        className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                      >
+                        <StudioIcon name="message" size="xs" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
+
+          {isActive && l2ContractHint && (
+            <div
+              data-testid="turn-status-contract-hint"
+              className="text-[11px] gs-text-muted truncate"
+            >
+              {l2ContractHint}
+            </div>
+          )}
+
+          {openSteerJobId &&
+            onSteerWorker &&
+            activeWorkers.some((w) => w.id === openSteerJobId) && (
+              <div className="flex items-center gap-1.5 pt-1 border-t border-[var(--gs-hairline)]">
+                <input
+                  type="text"
+                  data-testid={`turn-status-worker-steer-input-${openSteerJobId}`}
+                  value={inlineSteerText}
+                  onChange={(e) => setInlineSteerText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSubmitSteer();
+                    }
+                  }}
+                  placeholder="输入定向纠偏说明并回车下发…"
+                  className="gs-input flex-1 h-7 px-2 text-[11px]"
+                />
+                <button
+                  type="button"
+                  data-testid={`turn-status-worker-steer-submit-${openSteerJobId}`}
+                  disabled={!inlineSteerText.trim() || submittingSteer}
+                  onClick={() => void handleSubmitSteer()}
+                  className="gs-btn-primary h-7 shrink-0 rounded-lg px-2.5 text-[11px] font-semibold disabled:opacity-40"
+                >
+                  发送纠偏
+                </button>
+              </div>
+            )}
 
           {((status.canRetry && onRetry) ||
             (status.canRestoreDraft && onRestoreDraft)) && (

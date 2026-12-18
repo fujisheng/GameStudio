@@ -676,7 +676,8 @@ describe("Studio Global Workspace UI: Universal Dispatcher + Global Board + Cros
     await user.click(within(boardView).getByTestId("global-project-enter-proj-alpha"));
     expect(await screen.findByTestId("dispatch-chat-input")).toBeInTheDocument();
     const backBtn = await screen.findByTestId("topbar-back-button");
-    expect(backBtn).toHaveTextContent("返回 项目总览");
+    expect(backBtn.textContent?.trim()).toBe("");
+    expect(backBtn).toHaveAttribute("aria-label", expect.stringContaining("返回 项目总览"));
 
     // Clicking back returns cleanly to 项目总览
     await user.click(backBtn);

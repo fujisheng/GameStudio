@@ -453,11 +453,40 @@ export interface CoordinatorHandoffMessage {
   createdAt: number;
 }
 
+function extractCoordinatorDecisionReply(msg: CoordinatorHandoffMessage): string {
+  const direct = msg.decisionChoice?.trim();
+  if (direct) return direct;
+  const rawRes = msg.payload?.resolution;
+  if (!rawRes || typeof rawRes !== "object") return "";
+  const resObj = rawRes as Record<string, unknown>;
+  const choice = typeof resObj.choice === "string" ? resObj.choice.trim() : "";
+  const freeText =
+    typeof resObj.freeText === "string" ? resObj.freeText.trim() : "";
+  if (choice && freeText) {
+    return choice === freeText ? choice : `${choice}（${freeText}）`;
+  }
+  return choice || freeText;
+}
+
+function formatCreatedProjectSuffix(msg: CoordinatorHandoffMessage): string {
+  const rawCreated = msg.payload?.createdProject;
+  if (!rawCreated || typeof rawCreated !== "object") return "";
+  const obj = rawCreated as Record<string, unknown>;
+  const id = typeof obj.id === "string" ? obj.id.trim() : "";
+  const name = typeof obj.name === "string" ? obj.name.trim() : "";
+  if (!id || !name) return "";
+  const slug = typeof obj.slug === "string" ? obj.slug.trim() : "";
+  const engineType =
+    typeof obj.engineType === "string" ? obj.engineType.trim() : "";
+  return `\n[已创建项目：${name} (projectId=${id}${slug ? `, slug=${slug}` : ""}${engineType ? `, engine=${engineType}` : ""})]`;
+}
+
 function formatCoordinatorHandoffMessage(
   msg: CoordinatorHandoffMessage,
   idx: number,
 ): string {
   const body = msg.contentMd.trim();
+  const createdSuffix = formatCreatedProjectSuffix(msg);
   if (msg.role === "user") {
     return `[#${idx + 1} USER]\n${body || "（附件消息）"}`;
   }
@@ -477,18 +506,108 @@ function formatCoordinatorHandoffMessage(
       jobTitles.length > 0
         ? `已派发/推进工单：${jobTitles.join("、")}`
         : body.slice(0, 240);
-    return `[#${idx + 1} PROGRESS_CAPSULE]\n${summaryText || "调度进度胶囊"}`;
+    return `[#${idx + 1} PROGRESS_CAPSULE]\n${summaryText || "调度进度胶囊"}${createdSuffix}`;
   }
   if (msg.kind === "decision_card") {
-    const choiceSuffix = msg.decisionChoice
-      ? `\n（制作人已选择：${msg.decisionChoice}）`
-      : "";
-    return `[#${idx + 1} DECISION_CARD]\n${body}${choiceSuffix}`;
+    const reply = extractCoordinatorDecisionReply(msg);
+    if (reply) {
+      return `[#${idx + 1} DECISION_CARD]\n（总控提问）：${body}\n（制作人回复）：${reply}${createdSuffix}`;
+    }
+    return `[#${idx + 1} DECISION_CARD (待确认)]\n${body}${createdSuffix}`;
   }
   if (msg.kind === "outcome_card") {
-    return `[#${idx + 1} OUTCOME_CARD]\n${body}`;
+    return `[#${idx + 1} OUTCOME_CARD]\n${body}${createdSuffix}`;
   }
-  return `[#${idx + 1} COORDINATOR]\n${body}`;
+  return `[#${idx + 1} COORDINATOR]\n${body}${createdSuffix}`;
+}
+
+function selectCoordinatorMessageWindow(input: {
+  scope: "project" | "global";
+  messages: CoordinatorHandoffMessage[];
+  excludeMessageId?: string | null;
+}): {
+  filteredCount: number;
+  selectedTurnLines: string[];
+} {
+  const filtered = input.messages.filter(
+    (m) =>
+      m.id !== input.excludeMessageId &&
+      m.kind !== "error" &&
+      !m.payload?.boundaryBlocked,
+  );
+  const items: HandoffConversationItem[] = filtered.map((m, idx) => ({
+    seq: idx + 1,
+    isHuman:
+      m.role === "user" ||
+      (m.kind === "decision_card" && Boolean(extractCoordinatorDecisionReply(m))),
+    formatted: formatCoordinatorHandoffMessage(m, idx),
+  }));
+  const isGlobal = input.scope === "global";
+  const selectedTurnLines = selectHighFidelityConversationChunks(
+    items,
+    () =>
+      isGlobal
+        ? "…（较长历史记录已截断，可调用 global_coord_read_history({ query?, beforeMessageId?, limit? }) 查看更早完整记录）"
+        : "…（较长历史记录已截断）",
+    (omittedCount) =>
+      isGlobal
+        ? `[已压缩中间 ${omittedCount} 条总控历史消息；可调用 global_coord_read_history({ query?, beforeMessageId?, limit? }) 查看更早完整记录]`
+        : `[已压缩中间 ${omittedCount} 条总控历史消息]`,
+  );
+  return {
+    filteredCount: filtered.length,
+    selectedTurnLines,
+  };
+}
+
+/**
+ * Builds high-fidelity recent history context for cold-started or rotated Coordinator
+ * sessions so multi-turn producer context and decision card replies persist seamlessly.
+ */
+export function buildCoordinatorHistoryContext(input: {
+  scope: "project" | "global";
+  messages: CoordinatorHandoffMessage[];
+  excludeMessageId?: string | null;
+  outputLanguage?: OutputLanguage;
+}): {
+  markdown: string;
+  messageCount: number;
+} {
+  const { filteredCount, selectedTurnLines } = selectCoordinatorMessageWindow(input);
+  if (filteredCount === 0 || selectedTurnLines.length === 0) {
+    return { markdown: "", messageCount: 0 };
+  }
+
+  const sections: string[] = [
+    `## 近期会话历史上下文（用于多轮延续，共 ${filteredCount} 条记录）`,
+  ];
+
+  if (input.scope === "global") {
+    sections.push(
+      "- 必须结合历史上下文还原制作人已提供的项目名称、游戏定位/想法、引擎/技术栈偏好与未完成诉求，**切勿要求制作人重复输入历史中已说清的信息**。",
+      "- 历史记录中若曾出现「工具不可用 / Unknown tool / 无新建项目能力」等旧回复均属过时状态，当前可用工具与权限**一律以本轮最新工具目录与系统状态为准**，请直接调用 `global_coord_create_project` / `global_coord_route` 等工具推进诉求；如需查更早细节可调用 `global_coord_read_history`。",
+    );
+  } else {
+    sections.push(
+      "- 请在既有会话历史与已推进工单上下文的基础上继续衔接后续轮次，严禁丢失前序已确认需求或越界产出技术方案。",
+    );
+  }
+
+  sections.push("", selectedTurnLines.join("\n\n---\n\n"));
+
+  if (input.outputLanguage) {
+    sections.push(
+      "",
+      buildOutputLanguageReminder(
+        normalizeOutputLanguage(input.outputLanguage),
+      ),
+    );
+  }
+
+  return {
+    markdown: sections.join("\n"),
+    messageCount: filteredCount,
+  };
 }
 
 /**
@@ -511,19 +630,7 @@ export function buildCoordinatorHandoffContext(input: {
   markdown: string;
   messageCount: number;
 } {
-  const filtered = input.messages.filter(
-    (m) => m.id !== input.excludeMessageId && m.kind !== "error",
-  );
-  const items: HandoffConversationItem[] = filtered.map((m, idx) => ({
-    seq: idx + 1,
-    isHuman: m.role === "user",
-    formatted: formatCoordinatorHandoffMessage(m, idx),
-  }));
-  const selectedTurnLines = selectHighFidelityConversationChunks(
-    items,
-    () => "…（较长历史记录已截断）",
-    (omittedCount) => `[已压缩中间 ${omittedCount} 条总控历史消息]`,
-  );
+  const { filteredCount, selectedTurnLines } = selectCoordinatorMessageWindow(input);
 
   const scopeLabel =
     input.scope === "global" ? "工作室通用总控" : "项目总控";
@@ -538,10 +645,16 @@ export function buildCoordinatorHandoffContext(input: {
     "- 角色边界提醒：仅负责调度分配与信息中转，请在既定上下文基础上继续衔接后续轮次，严禁推翻前序决策或越界产出技术方案。",
   ];
 
+  if (input.scope === "global") {
+    sections.push(
+      "- 历史工具声明：历史记录中若曾出现「工具不可用 / Unknown tool / 无新建项目能力」等旧回复均属过时状态，当前可用工具**一律以本轮最新工具目录与系统状态为准**。",
+    );
+  }
+
   if (selectedTurnLines.length > 0) {
     sections.push(
       "",
-      `### 最近总控会话上下文（共 ${filtered.length} 条记录）`,
+      `### 最近总控会话上下文（共 ${filteredCount} 条记录）`,
       selectedTurnLines.join("\n\n---\n\n"),
     );
   }
@@ -557,6 +670,6 @@ export function buildCoordinatorHandoffContext(input: {
 
   return {
     markdown: sections.join("\n"),
-    messageCount: filtered.length,
+    messageCount: filteredCount,
   };
 }

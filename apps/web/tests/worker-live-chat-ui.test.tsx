@@ -842,11 +842,9 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     );
     await user.click(screen.getByTestId("worker-breadcrumb-project"));
 
-    const capsuleWorkersBtn = await screen.findByTestId(
-      "open-capsule-workers-cap-live-1",
-    );
-    expect(capsuleWorkersBtn).toHaveTextContent("Worker (2)");
-    await user.click(capsuleWorkersBtn);
+    expect(screen.queryByTestId("progress-capsule-cap-live-1")).toBeNull();
+    const topbarWorkersBtn = await screen.findByTestId("topbar-progress-pill");
+    await user.click(topbarWorkersBtn);
     const reopenedDrawer = await screen.findByTestId("execution-inspector-drawer");
     expect(reopenedDrawer).toHaveAttribute("data-inspector-scope", "project");
     expect(

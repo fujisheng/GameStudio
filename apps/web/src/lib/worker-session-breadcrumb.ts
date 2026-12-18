@@ -39,8 +39,8 @@ export function buildWorkerSessionBreadcrumb(
   const workerLabel = input.roleLabel?.trim() || "Worker";
 
   const taskTargetView = resolveWorkerBreadcrumbTarget("task", input.returnView);
-  const taskReturnPrefix =
-    taskTargetView === "reports" ? "返回任务报告" : "返回任务看板";
+  const taskGoPrefix =
+    taskTargetView === "reports" ? "前往任务报告" : "前往任务看板";
 
   return [
     {
@@ -50,7 +50,7 @@ export function buildWorkerSessionBreadcrumb(
       clickable: true,
       isCurrent: false,
       targetView: resolveWorkerBreadcrumbTarget("project", input.returnView),
-      tooltip: `返回项目总控对话 · ${projectLabel}`,
+      tooltip: `前往项目总控对话 · ${projectLabel}`,
     },
     {
       id: "task",
@@ -59,7 +59,7 @@ export function buildWorkerSessionBreadcrumb(
       clickable: true,
       isCurrent: false,
       targetView: taskTargetView,
-      tooltip: `${taskReturnPrefix} · ${taskLabel}`,
+      tooltip: `${taskGoPrefix} · ${taskLabel}`,
     },
     {
       id: "worker",

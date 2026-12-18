@@ -954,22 +954,10 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       ).toBeInTheDocument();
       await user.click(screen.getByTestId("worker-breadcrumb-project"));
 
-      // Surface 2: progress_capsule running task chip opens report drawer; chat icon opens live session
-      await user.click(await screen.findByTestId("capsule-job-chip-tkt-release"));
-      const drawer2 = await screen.findByTestId("execution-inspector-drawer");
-      expect(
-        await within(drawer2).findByTestId("drawer-task-report-view"),
-      ).toBeInTheDocument();
-      await user.click(screen.getByTestId("open-execution-drawer-button"));
-      await waitFor(() => {
-        expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-      });
-
-      await user.click(await screen.findByTestId("capsule-job-chat-tkt-release"));
-      expect(
-        await screen.findByTestId("worker-live-session-canvas"),
-      ).toBeInTheDocument();
-      await user.click(screen.getByTestId("worker-breadcrumb-project"));
+      // Surface 2: redundant progress_capsule cards are removed from chat stream (all active routing lives in Surface 1)
+      expect(screen.queryByTestId("progress-capsule-cap-1")).toBeNull();
+      expect(screen.queryByTestId("progress-capsule-cap-2")).toBeNull();
+      expect(screen.queryByTestId("capsule-job-chip-tkt-release")).toBeNull();
 
       // Surface 3: StudioGlobalDispatcherChatView
       await user.click(screen.getByTestId("nav-global-chat"));

@@ -4554,6 +4554,21 @@ describe("@gamestudio/web PWA & Workbench", () => {
             createdAt: now - 10_000,
             resolvedAt: null,
           },
+          {
+            id: "msg-out-17",
+            projectId: "proj-frosttd",
+            role: "dispatcher",
+            kind: "outcome_card",
+            contentMd: "塔防策划案已完成并归档。",
+            payload: {
+              ticketId: "job-17-a",
+              capsuleMessageId: "msg-cap-17",
+            },
+            status: "sent",
+            decisionChoice: null,
+            createdAt: now - 5_000,
+            resolvedAt: null,
+          },
         ],
         jobs: [
           {
@@ -4637,10 +4652,11 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. 当前项目默认展开子树；点击进度胶囊中的任务芯片直接推开并排右侧栏并聚焦任务报告
+    // 1. 当前项目默认展开子树；冗余进度胶囊已移除，点击成果验收卡直接推开并排右侧栏并聚焦任务报告
     expect(await screen.findByTestId("sidebar-project-tree-frost-td")).toBeInTheDocument();
-    const jobChip = await screen.findByTestId("capsule-job-chip-job-17-a");
-    await user.click(jobChip);
+    expect(screen.queryByTestId("progress-capsule-msg-cap-17")).toBeNull();
+    const outcomeReportBtn = await screen.findByTestId("outcome-open-report-msg-out-17");
+    await user.click(outcomeReportBtn);
 
     const dockedPanel = await screen.findByTestId("execution-inspector-drawer");
     expect(dockedPanel).toHaveAttribute("data-docked", "true");
@@ -5394,17 +5410,16 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // 1. 点击前就在任务启动胶囊中直接可见主代理和各子代理的执行器与模型
-    const capsule = await screen.findByTestId("progress-capsule-msg-cap-20");
-    expect(within(capsule).getByTestId("capsule-coordinator-badge-msg-cap-20")).toHaveTextContent(/opencode2/);
-    expect(within(capsule).getByTestId("capsule-coordinator-badge-msg-cap-20")).toHaveTextContent(/gpt-4\.1/);
-    expect(within(capsule).getByTestId("capsule-job-runtime-job-20-design")).toHaveTextContent(/claude/);
-    expect(within(capsule).getByTestId("capsule-job-runtime-job-20-design")).toHaveTextContent(/claude-sonnet-4/);
-    expect(within(capsule).getByTestId("capsule-job-runtime-job-20-tech")).toHaveTextContent(/antigravity/);
-    expect(within(capsule).getByTestId("capsule-job-runtime-job-20-tech")).toHaveTextContent(/默认模型/);
+    // 1. 冗余进度胶囊不再渲染；在末尾进行中汇总卡片直接可见主代理和活跃子代理的执行器与模型
+    const statusCard = await screen.findByTestId("message-execution-status");
+    expect(screen.queryByTestId("progress-capsule-msg-cap-20")).toBeNull();
+    expect(statusCard).toHaveTextContent(/opencode2/);
+    expect(statusCard).toHaveTextContent(/gpt-4\.1/);
+    expect(within(statusCard).getByTestId("turn-status-worker-runtime-job-20-tech")).toHaveTextContent(/antigravity/);
+    expect(within(statusCard).getByTestId("turn-status-worker-runtime-job-20-tech")).toHaveTextContent(/默认模型/);
 
-    // 2. 点击任务启动入口直达应用内非遮挡右侧停靠栏「协作网与执行步骤」视图
-    await user.click(within(capsule).getByTestId("open-execution-trace-msg-cap-20"));
+    // 2. 点击末尾汇总卡片协作轨迹入口直达应用内非遮挡右侧停靠栏「协作网与执行步骤」视图
+    await user.click(within(statusCard).getByTestId("turn-status-open-trace"));
 
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
@@ -5442,8 +5457,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const edgesTable = await within(traceView).findByTestId("trace-edges-table");
     expect(edgesTable).toHaveTextContent(/上游交付依赖/);
 
-    // 5. 回归：直接点击单个子代理芯片仍可直接查看任务报告
-    await user.click(within(capsule).getByTestId("capsule-job-chip-job-20-design"));
+    // 5. 回归：直接点击末尾汇总卡片中的子代理芯片仍可直接查看任务报告
+    await user.click(within(statusCard).getByTestId("turn-status-worker-chip-job-20-tech"));
     expect(await within(drawer).findByTestId("drawer-task-report-view")).toBeInTheDocument();
   });
 
@@ -6180,7 +6195,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const chip = await screen.findByTestId("capsule-job-chip-tkt-net-1");
+    const chip = await screen.findByTestId("turn-status-worker-chip-tkt-net-1");
+    expect(screen.queryByTestId("progress-capsule-msg-cap-net-1")).toBeNull();
     expect(chip).toHaveTextContent("等待网络恢复");
 
     await user.click(await screen.findByTestId("open-execution-drawer-button"));

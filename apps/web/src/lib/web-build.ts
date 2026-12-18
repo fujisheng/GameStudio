@@ -1,4 +1,5 @@
 import type { HealthzStatus } from "./api";
+import { isCapacitorRuntime, isTauriRuntime } from "./runtime";
 
 declare const __GS_WEB_BUILD_ID__: string | undefined;
 
@@ -134,11 +135,44 @@ export function registerStudioServiceWorker(): void {
   }
 
   if (
-    !import.meta.env.PROD ||
     typeof window === "undefined" ||
     typeof navigator === "undefined" ||
     !("serviceWorker" in navigator)
   ) {
+    return;
+  }
+
+  // 原生壳（Windows WebView2 / macOS WKWebView / Capacitor）加载自带离线资源包，禁止注册 SW 以免升级后命中旧缓存
+  if (isTauriRuntime() || isCapacitorRuntime()) {
+    const cleanupNativeSw = () => {
+      if (typeof navigator.serviceWorker.getRegistrations === "function") {
+        void navigator.serviceWorker
+          .getRegistrations()
+          .then((regs) => Promise.all(regs.map((reg) => reg.unregister().catch(() => false))))
+          .catch(() => undefined);
+      }
+      if (typeof caches !== "undefined") {
+        void caches
+          .keys()
+          .then((keys) =>
+            Promise.all(
+              keys
+                .filter((key) => key.startsWith(SW_CACHE_PREFIX))
+                .map((key) => caches.delete(key)),
+            ),
+          )
+          .catch(() => undefined);
+      }
+    };
+    if (document.readyState === "complete") {
+      cleanupNativeSw();
+    } else {
+      window.addEventListener("load", cleanupNativeSw, { once: true });
+    }
+    return;
+  }
+
+  if (!import.meta.env.PROD) {
     return;
   }
 

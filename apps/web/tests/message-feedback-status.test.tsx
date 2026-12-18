@@ -616,15 +616,16 @@ describe("Message send instant feedback & live execution status visibility (TDD)
         "working",
       );
     });
+    expect(screen.queryByTestId("progress-capsule-msg-cap-1")).toBeNull();
     expect(screen.getByTestId("message-execution-status")).toHaveTextContent(
       /执行中|进行中/,
     );
-    expect(screen.getByTestId("capsule-job-chip-job-tech-1")).toHaveTextContent(
-      "执行中",
-    );
-    expect(screen.getByTestId("capsule-job-chip-job-qa-1")).toHaveTextContent(
-      "排队中",
-    );
+    expect(
+      screen.getByTestId("turn-status-worker-chip-job-tech-1"),
+    ).toHaveTextContent("执行中");
+    expect(
+      screen.getByTestId("turn-status-worker-chip-job-qa-1"),
+    ).toHaveTextContent("排队中");
 
     // 推进到 completed：new_outcome
     const jobsDone = jobsWorking.map((j) => ({

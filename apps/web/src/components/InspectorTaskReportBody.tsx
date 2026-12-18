@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { parseFidelityMandate } from "@gamestudio/protocol";
 import { FidelityMandateView } from "./FidelityMandateView";
 import { StudioIcon } from "./icons";
@@ -13,6 +13,14 @@ import {
 import { reconcileReportChangedFiles } from "../lib/report-diff-utils";
 import { formatLiveActivityHeadline } from "../lib/worker-stream-presenter";
 import { mergeTaskDeliverables } from "../lib/inspector-focus";
+import {
+  getClientTypedData,
+  getQaVerdictMeta,
+  getReportDimensionLabel,
+  getReportTypeIcon,
+  getTaskReportTypeSpec,
+  resolveClientReportType,
+} from "../lib/task-report-presentation";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { resolveMediaUrl } from "../lib/runtime";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
@@ -22,6 +30,7 @@ import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import type { WorkerLiveActivity } from "../lib/api";
+import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
 
 type DimensionKey =
   | "decisions"
@@ -53,14 +62,6 @@ const OWNER_LABEL_MAP: Readonly<Record<string, string>> = {
   team: "团队共识",
 };
 
-const SECTION_LABELS: Readonly<Record<string, string>> = {
-  decisions: "关键决策",
-  technicalChoices: "技术选型",
-  architecture: "架构设计",
-  implementation: "实施方案",
-  outcome: "达成效果",
-};
-
 export interface InspectorTaskReportBodyProps {
   projectId: string | null;
   taskId: string;
@@ -77,6 +78,8 @@ export interface InspectorTaskReportBodyProps {
   onOpenLiveSession?: () => void;
   onOpenFullTaskReport?: (taskId: string, projectId: string) => void;
   onOpenKnowledgeDoc: (path: string) => void;
+  onOpenCoordinatorChat?: () => void;
+  onOpenWorkerSession?: (taskId: string) => void;
 }
 
 export function InspectorTaskReportBody({
@@ -95,8 +98,13 @@ export function InspectorTaskReportBody({
   onOpenLiveSession,
   onOpenFullTaskReport,
   onOpenKnowledgeDoc,
+  onOpenCoordinatorChat,
+  onOpenWorkerSession,
 }: InspectorTaskReportBodyProps) {
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [annotationsExpanded, setAnnotationsExpanded] = useState(false);
+  const [openAnnotationCount, setOpenAnnotationCount] = useState(0);
+  const [annotationRefreshNonce, setAnnotationRefreshNonce] = useState(0);
   const [selectedReportDocPath, setSelectedReportDocPath] = useState<
     string | null
   >(null);
@@ -109,6 +117,8 @@ export function InspectorTaskReportBody({
   const [expandedDims, setExpandedDims] = useState<
     Partial<Record<DimensionKey, boolean>>
   >({});
+  const [implFilesExpanded, setImplFilesExpanded] = useState(false);
+  const implFilesPanelId = useId();
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   const mergedDeliverables = useMemo(
@@ -191,8 +201,41 @@ export function InspectorTaskReportBody({
     setSpecExpanded(false);
     setCopiedSummary(false);
     setExpandedDims({});
+    setImplFilesExpanded(false);
     setLightboxIdx(null);
+    setAnnotationsExpanded(false);
   }, [taskId]);
+
+  useEffect(() => {
+    if (
+      !projectId ||
+      !taskId ||
+      typeof api.listReportAnnotations !== "function"
+    ) {
+      setOpenAnnotationCount(0);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .listReportAnnotations(projectId, {
+        targetKind: "task_report",
+        targetKey: taskId,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          const openCount = (res?.annotations ?? []).filter(
+            (a) => a.status === "open",
+          ).length;
+          setOpenAnnotationCount(openCount);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOpenAnnotationCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, taskId, annotationRefreshNonce]);
 
   // Smart default: auto-open the first populated structured dimension once report loads
   useEffect(() => {
@@ -283,6 +326,62 @@ export function InspectorTaskReportBody({
   const hasSpecSection = referencedDocs.length > 0 || Boolean(job?.specMd?.trim());
 
   const status = job?.status ?? structuredReport?.status ?? "done";
+  const resolvedTypeInfo = useMemo(() => {
+    if (structuredReport) {
+      return resolveClientReportType(structuredReport);
+    }
+    return resolveClientReportType({
+      reportType: undefined,
+      reportTypeInferred: true,
+      typedData: undefined,
+      taskType: job?.taskType,
+      roleLabel: job?.roleLabel ?? "开发",
+      title: job?.taskTitle ?? taskId,
+      processArtifacts: [],
+    });
+  }, [structuredReport, job, taskId]);
+  const activeReportType = resolvedTypeInfo.reportType;
+  const activeTypeSpec = getTaskReportTypeSpec(activeReportType);
+  const activeTypeIcon = getReportTypeIcon(activeReportType);
+  const typedData = useMemo(
+    () => (structuredReport ? getClientTypedData(structuredReport) : {}),
+    [structuredReport],
+  );
+  const isVisualFirstType =
+    (activeReportType === "art_asset" || activeReportType === "ui_ux_craft") &&
+    imageLightboxItems.length > 0;
+  const hasTypedHighlight = (() => {
+    if (activeReportType === "art_asset") {
+      return isVisualFirstType || Boolean(structuredReport && typedData.artAudio?.creativeDirection);
+    }
+    if (activeReportType === "ui_ux_craft") {
+      return isVisualFirstType || Boolean(structuredReport && typedData.uiUx?.visualDirection);
+    }
+    if (!structuredReport) return false;
+    if (activeReportType === "bugfix_investigation") {
+      return Boolean(typedData.bugfix?.rootCause || typedData.bugfix?.fixStrategy);
+    }
+    if (activeReportType === "qa_verification") {
+      return Boolean(typedData.qa);
+    }
+    if (activeReportType === "research_evaluation") {
+      return Boolean(
+        typedData.research?.recommendation ||
+          (typedData.research?.optionsComparison.length ?? 0) > 0,
+      );
+    }
+    if (activeReportType === "game_design") {
+      return Boolean(
+        typedData.design?.coreMechanics ||
+          (typedData.design?.designGoals.length ?? 0) > 0 ||
+          (typedData.design?.requirementStates.length ?? 0) > 0,
+      );
+    }
+    if (activeReportType === "release_ops") {
+      return Boolean(typedData.releaseOps?.releaseScope || typedData.releaseOps?.rollbackPlan);
+    }
+    return false;
+  })();
   const isRunning =
     status === "running" ||
     status === "starting" ||
@@ -324,12 +423,19 @@ export function InspectorTaskReportBody({
             {structuredReport && (
               <>
                 <span
+                  data-testid="drawer-report-type-badge"
+                  className="gs-badge gs-badge-neutral inline-flex items-center gap-1 px-1.5 py-0 text-[10px]"
+                >
+                  <StudioIcon name={activeTypeIcon} size="xs" />
+                  <span>{activeTypeSpec.shortLabel}</span>
+                </span>
+                <span
                   className={`${SOURCE_META[structuredReport.source].badgeClass} px-1.5 py-0 text-[10px]`}
                 >
                   {SOURCE_META[structuredReport.source].label}
                 </span>
                 <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-mono tabular-nums">
-                  五维 {structuredReport.completeness.score}/
+                  完整度 {structuredReport.completeness.score}/
                   {structuredReport.completeness.total}
                 </span>
                 <StudioHelpTip
@@ -477,6 +583,212 @@ export function InspectorTaskReportBody({
         )}
       </section>
 
+      {/* ============ 1.2 类型专属首屏高亮（按任务类型直达核心看点） ============ */}
+      {hasTypedHighlight && (
+          <section
+            data-testid="drawer-typed-highlight"
+            className="gs-doc-section space-y-2.5"
+          >
+            {(activeReportType === "art_asset" || activeReportType === "ui_ux_craft") && (
+              <>
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name={activeTypeIcon} size="sm" tone="muted" />
+                  <span>
+                    {activeReportType === "art_asset" ? "视听方向与成品预览" : "视觉方向与交互效果"}
+                  </span>
+                </div>
+                {(typedData.artAudio?.creativeDirection || typedData.uiUx?.visualDirection) && (
+                  <p className="text-[11.5px] text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
+                    {typedData.artAudio?.creativeDirection || typedData.uiUx?.visualDirection}
+                  </p>
+                )}
+                {isVisualFirstType && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {imageLightboxItems.map((imgItem, idx) => (
+                      <InlineMediaThumbnail
+                        key={imgItem.id}
+                        item={imgItem}
+                        variant="grid"
+                        buttonTestId={`inspector-visual-shot-${imgItem.sourcePath ?? imgItem.id}`}
+                        onOpen={() => setLightboxIdx(idx)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {activeReportType === "bugfix_investigation" && typedData.bugfix && (
+              <>
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="wrench" size="sm" tone="muted" />
+                  <span>根因与修复诊断</span>
+                </div>
+                {typedData.bugfix.rootCause && (
+                  <div className="text-[11.5px] text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
+                    <span className="font-semibold text-[var(--gs-text-strong)]">根因：</span>
+                    {typedData.bugfix.rootCause}
+                  </div>
+                )}
+                {typedData.bugfix.fixStrategy && (
+                  <div className="text-[11.5px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
+                    <span className="font-semibold text-[var(--gs-text-strong)]">修复：</span>
+                    {typedData.bugfix.fixStrategy}
+                  </div>
+                )}
+              </>
+            )}
+
+            {activeReportType === "qa_verification" && typedData.qa && (() => {
+              const qMeta = getQaVerdictMeta(typedData.qa.verdict);
+              return (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
+                      <StudioIcon name={qMeta.icon} size="sm" tone="muted" />
+                      <span>QA 质量门禁结论</span>
+                    </span>
+                    <span className={`${qMeta.badgeClass} px-2 py-0 text-[10px]`}>
+                      {qMeta.label}
+                    </span>
+                  </div>
+                  {typedData.qa.testScope && (
+                    <p className="text-[11.5px] text-[var(--gs-text)] break-words">
+                      {typedData.qa.testScope}
+                    </p>
+                  )}
+                  {typedData.qa.defects.length > 0 && (
+                    <div className="text-[11px] gs-text-muted">
+                      缺陷总数 {typedData.qa.defects.length} 项
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+
+            {activeReportType === "research_evaluation" && typedData.research && (
+              <>
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="search-check" size="sm" tone="muted" />
+                  <span>推荐结论</span>
+                </div>
+                {typedData.research.recommendation && (
+                  <p className="text-[11.5px] text-[var(--gs-text)] leading-relaxed break-words">
+                    {typedData.research.recommendation}
+                  </p>
+                )}
+                {typedData.research.optionsComparison.length > 0 && (
+                  <div className="text-[11px] gs-text-muted">
+                    已横向对比 {typedData.research.optionsComparison.length} 个候选方案
+                  </div>
+                )}
+              </>
+            )}
+
+            {activeReportType === "game_design" && typedData.design && (
+              <>
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="lightbulb" size="sm" tone="muted" />
+                  <span>策划核心与需求锁定</span>
+                </div>
+                {typedData.design.designGoals[0] && (
+                  <p className="text-[11.5px] text-[var(--gs-text)] break-words">
+                    {typedData.design.designGoals[0]}
+                  </p>
+                )}
+                {typedData.design.requirementStates.length > 0 && (
+                  <div className="text-[11px] gs-text-muted">
+                    已锁定 {typedData.design.requirementStates.filter((r) => r.state === "locked").length} / 共 {typedData.design.requirementStates.length} 项需求
+                  </div>
+                )}
+              </>
+            )}
+
+            {activeReportType === "release_ops" && typedData.releaseOps && (
+              <>
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)]">
+                  <StudioIcon name="rocket" size="sm" tone="muted" />
+                  <span>发布范围与回滚预案</span>
+                </div>
+                {typedData.releaseOps.releaseScope && (
+                  <p className="text-[11.5px] text-[var(--gs-text)] break-words">
+                    {typedData.releaseOps.releaseScope}
+                  </p>
+                )}
+                {typedData.releaseOps.rollbackPlan && (
+                  <p className="text-[11px] gs-text-muted break-words">
+                    回滚：{typedData.releaseOps.rollbackPlan}
+                  </p>
+                )}
+              </>
+            )}
+          </section>
+        )}
+
+      {/* ============ 1.3 快速评论批注与一键转总控任务 ============ */}
+      {projectId && (
+        <section
+          data-testid="drawer-report-annotations-section"
+          className="gs-doc-section space-y-2"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              data-testid="inspector-annotations-toggle"
+              aria-expanded={annotationsExpanded}
+              onClick={() => setAnnotationsExpanded((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--gs-text-strong)] hover:text-[var(--gs-text)]"
+            >
+              <StudioIcon
+                name="chevron-right"
+                size="sm"
+                className="gs-chevron"
+                data-open={annotationsExpanded ? "true" : "false"}
+              />
+              <span>报告批注与转任务</span>
+              {openAnnotationCount > 0 && (
+                <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[10px] tabular-nums">
+                  {openAnnotationCount}
+                </span>
+              )}
+            </button>
+            {onOpenFullTaskReport && (
+              <button
+                type="button"
+                onClick={() => onOpenFullTaskReport(taskId, projectId)}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
+              >
+                <StudioIcon name="edit" size="xs" />
+                <span>精读划词批注</span>
+              </button>
+            )}
+          </div>
+
+          {annotationsExpanded && (
+            <ReportAnnotationsPanel
+              projectId={projectId}
+              targetKind="task_report"
+              targetKey={taskId}
+              targetTitle={
+                structuredReport?.title || job?.taskTitle || taskId
+              }
+              sourceTaskId={taskId}
+              layout="compact"
+              onOpenCoordinatorChat={onOpenCoordinatorChat}
+              onOpenTaskReport={
+                onOpenFullTaskReport
+                  ? (tid) => onOpenFullTaskReport(tid, projectId)
+                  : undefined
+              }
+              onOpenWorkerSession={onOpenWorkerSession}
+              onAnnotationsChanged={() =>
+                setAnnotationRefreshNonce((n) => n + 1)
+              }
+            />
+          )}
+        </section>
+      )}
+
       {/* ============ 1.5 轻量任务契约与边界保护（Sprint Contract） ============ */}
       {job?.sprintContract && (
         <section
@@ -616,6 +928,7 @@ export function InspectorTaskReportBody({
             loading={loadingDiffFiles}
             totals={diffTotals}
             unavailableReason={diffUnavailableReason}
+            resetKey={taskId}
             onSelectFile={(file) => onOpenFileDiff?.(file)}
           />
         </section>
@@ -886,36 +1199,84 @@ export function InspectorTaskReportBody({
                       </ol>
                     )}
                     {structuredReport.implementation.changedFiles.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-0.5">
-                        {structuredReport.implementation.changedFiles.map(
-                          (filePath) => (
-                            <button
-                              key={filePath}
-                              type="button"
-                              onClick={() => {
-                                const matched =
-                                  effectiveDiffFiles.find(
-                                    (f) => f.path === filePath,
-                                  ) ??
-                                  ({
-                                    path: filePath,
-                                    status: "modified",
-                                    additions: 0,
-                                    deletions: 0,
-                                    isBinary: false,
-                                    isImage: false,
-                                    inReport: true,
-                                    inGit: false,
-                                  } satisfies TaskReportDiffFileSummary);
-                                onOpenFileDiff?.(matched);
-                              }}
-                              title={`点击查看 ${filePath} 的 Diff`}
-                              className="inline-flex items-center gap-1 rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] break-all transition cursor-pointer"
-                            >
-                              <StudioIcon name="file-code" size="xs" tone="muted" className="shrink-0" />
-                              <span>{filePath}</span>
-                            </button>
-                          ),
+                      <div className="flex flex-col gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          data-testid="inspector-impl-changed-files-toggle"
+                          aria-expanded={implFilesExpanded}
+                          aria-controls={implFilesPanelId}
+                          data-open={implFilesExpanded ? "true" : "false"}
+                          onClick={() => setImplFilesExpanded((v) => !v)}
+                          className="gs-changed-files-toggle py-1.5 px-2.5"
+                        >
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--gs-text-strong)]">
+                            <StudioIcon
+                              name="file-code"
+                              size="xs"
+                              tone="muted"
+                              className="shrink-0"
+                            />
+                            <span>
+                              改动文件 (
+                              {structuredReport.implementation.changedFiles.length}
+                              )
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 shrink-0">
+                            <span className="text-[10.5px] font-medium gs-text-muted">
+                              {implFilesExpanded ? "折叠" : "展开"}
+                            </span>
+                            <StudioIcon
+                              name="chevron-right"
+                              size="xs"
+                              tone="muted"
+                              className="gs-chevron shrink-0"
+                              data-open={implFilesExpanded ? "true" : "false"}
+                            />
+                          </span>
+                        </button>
+                        {implFilesExpanded && (
+                          <div
+                            id={implFilesPanelId}
+                            data-testid="inspector-impl-changed-files-panel"
+                            className="flex flex-wrap gap-1 pt-0.5"
+                          >
+                            {structuredReport.implementation.changedFiles.map(
+                              (filePath) => (
+                                <button
+                                  key={filePath}
+                                  type="button"
+                                  onClick={() => {
+                                    const matched =
+                                      effectiveDiffFiles.find(
+                                        (f) => f.path === filePath,
+                                      ) ??
+                                      ({
+                                        path: filePath,
+                                        status: "modified",
+                                        additions: 0,
+                                        deletions: 0,
+                                        isBinary: false,
+                                        isImage: false,
+                                        inReport: true,
+                                        inGit: false,
+                                      } satisfies TaskReportDiffFileSummary);
+                                    onOpenFileDiff?.(matched);
+                                  }}
+                                  title={`点击查看 ${filePath} 的 Diff`}
+                                  className="inline-flex items-center gap-1 rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] break-all transition cursor-pointer"
+                                >
+                                  <StudioIcon
+                                    name="file-code"
+                                    size="xs"
+                                    tone="muted"
+                                    className="shrink-0"
+                                  />
+                                  <span>{filePath}</span>
+                                </button>
+                              ),
+                            )}
+                          </div>
                         )}
                       </div>
                     )}
@@ -933,7 +1294,7 @@ export function InspectorTaskReportBody({
                 <span className="truncate">
                   待补充：
                   {structuredReport.completeness.missingSections
-                    .map((s) => SECTION_LABELS[s] ?? s)
+                    .map((s) => getReportDimensionLabel(activeReportType, s))
                     .join("、")}
                 </span>
                 <button
@@ -1052,7 +1413,7 @@ export function InspectorTaskReportBody({
             </div>
           )}
 
-          {imageLightboxItems.length > 0 && (
+          {imageLightboxItems.length > 0 && !isVisualFirstType && (
             <div className="space-y-2">
               <div className="flex items-center gap-1.5 text-[11px] font-medium gs-text-muted">
                 <StudioIcon name="image" size="sm" />

@@ -148,11 +148,18 @@ pub fn classify_update_endpoint(raw: &str) -> Result<EndpointTransportPolicy, St
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalServerProbe {
     Down,
     Healthy,
     PortOccupiedByOther,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalServerProbeInfo {
+    pub probe: LocalServerProbe,
+    pub server_version: Option<String>,
+    pub web_build_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,10 +181,35 @@ fn resolve_server_port() -> u16 {
     DEFAULT_PORT
 }
 
-pub fn probe_local_server_health(port: u16) -> LocalServerProbe {
+pub fn is_server_version_older_than_app(server_version: Option<&str>, app_version: &str) -> bool {
+    let Some(srv_ver) = server_version.and_then(parse_node_semver) else {
+        return false;
+    };
+    let Some(app_ver) = parse_node_semver(app_version) else {
+        return false;
+    };
+    srv_ver < app_ver
+}
+
+pub fn should_continue_after_no_update_response() -> bool {
+    true
+}
+
+pub fn probe_local_server_info(port: u16) -> LocalServerProbeInfo {
+    let down = LocalServerProbeInfo {
+        probe: LocalServerProbe::Down,
+        server_version: None,
+        web_build_id: None,
+    };
+    let occupied = LocalServerProbeInfo {
+        probe: LocalServerProbe::PortOccupiedByOther,
+        server_version: None,
+        web_build_id: None,
+    };
+
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) else {
-        return LocalServerProbe::Down;
+        return down;
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
@@ -186,7 +218,7 @@ pub fn probe_local_server_health(port: u16) -> LocalServerProbe {
         "GET /healthz HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: application/json\r\n\r\n"
     );
     if stream.write_all(req.as_bytes()).is_err() {
-        return LocalServerProbe::PortOccupiedByOther;
+        return occupied;
     }
 
     let mut raw = Vec::new();
@@ -207,9 +239,9 @@ pub fn probe_local_server_health(port: u16) -> LocalServerProbe {
                 if !raw.is_empty() {
                     break;
                 }
-                return LocalServerProbe::PortOccupiedByOther;
+                return occupied;
             }
-            Err(_) => return LocalServerProbe::PortOccupiedByOther,
+            Err(_) => return occupied,
         }
     }
 
@@ -218,22 +250,44 @@ pub fn probe_local_server_health(port: u16) -> LocalServerProbe {
         .split_once("\r\n\r\n")
         .or_else(|| text.split_once("\n\n"))
     else {
-        return LocalServerProbe::PortOccupiedByOther;
+        return occupied;
     };
     let status_line = headers.lines().next().unwrap_or("");
     if !status_line.starts_with("HTTP/1.") || !status_line.contains(" 200") {
-        return LocalServerProbe::PortOccupiedByOther;
+        return occupied;
     }
     let body_trimmed = body.trim();
     if let Ok(json) = serde_json::from_str::<serde_json::Value>(body_trimmed) {
         if json.get("status").and_then(|v| v.as_str()) == Some("ok") {
-            return LocalServerProbe::Healthy;
+            let server_version = json
+                .get("serverVersion")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let web_build_id = json
+                .get("webBuildId")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            return LocalServerProbeInfo {
+                probe: LocalServerProbe::Healthy,
+                server_version,
+                web_build_id,
+            };
         }
     }
     if body_trimmed.contains("\"status\":\"ok\"") || body_trimmed.contains("\"status\": \"ok\"") {
-        return LocalServerProbe::Healthy;
+        return LocalServerProbeInfo {
+            probe: LocalServerProbe::Healthy,
+            server_version: None,
+            web_build_id: None,
+        };
     }
-    LocalServerProbe::PortOccupiedByOther
+    occupied
+}
+
+pub fn probe_local_server_health(port: u16) -> LocalServerProbe {
+    probe_local_server_info(port).probe
 }
 
 fn is_local_server_listening(port: u16) -> bool {
@@ -353,17 +407,83 @@ fn read_log_tail(log_path: &Path, max_lines: usize) -> String {
     lines[start..].join(" | ")
 }
 
+pub fn parse_windows_netstat_listening_pids(output: &str, port: u16) -> Vec<u32> {
+    let port_suffix = format!(":{port}");
+    let mut pids = Vec::new();
+    for line in output.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 5 {
+            continue;
+        }
+        if !cols[0].eq_ignore_ascii_case("TCP") {
+            continue;
+        }
+        if !cols[1].ends_with(&port_suffix) {
+            continue;
+        }
+        if !cols[3].eq_ignore_ascii_case("LISTENING") {
+            continue;
+        }
+        if let Ok(pid) = cols[4].parse::<u32>() {
+            if pid > 0 && !pids.contains(&pid) {
+                pids.push(pid);
+            }
+        }
+    }
+    pids
+}
+
+pub fn parse_windows_tasklist_has_pid(output: &str, pid: u32) -> bool {
+    let pid_str = pid.to_string();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('"') {
+            continue;
+        }
+        let mut fields = trimmed.split("\",\"");
+        let _image = fields.next();
+        if let Some(pid_field) = fields.next() {
+            if pid_field.trim_matches('"').trim() == pid_str {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+fn apply_no_window_flags(cmd: &mut Command) {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+}
+
 fn is_pid_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
-    Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("tasklist");
+        cmd.args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"]);
+        apply_no_window_flags(&mut cmd);
+        let Ok(out) = cmd.output() else {
+            return false;
+        };
+        if !out.status.success() {
+            return false;
+        }
+        return parse_windows_tasklist_has_pid(&String::from_utf8_lossy(&out.stdout), pid);
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    }
 }
 
 fn read_daemon_pid_for_port(data_dir: &Path, expected_port: u16) -> Option<u32> {
@@ -395,36 +515,88 @@ fn is_gamestudio_pid(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
-    let Ok(out) = Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "command="])
-        .output()
-    else {
-        return false;
-    };
-    if !out.status.success() {
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!(
+                "(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine"
+            ),
+        ]);
+        apply_no_window_flags(&mut cmd);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let cmdline = String::from_utf8_lossy(&out.stdout).to_lowercase();
+                if cmdline.contains("apps\\server\\dist\\index.js")
+                    || cmdline.contains("apps/server/dist/index.js")
+                    || cmdline.contains("gamestudio")
+                {
+                    return true;
+                }
+            }
+        }
         return false;
     }
-    let cmd = String::from_utf8_lossy(&out.stdout).to_lowercase();
-    cmd.contains("apps/server/dist/index.js") || cmd.contains("gamestudio")
+    #[cfg(not(windows))]
+    {
+        let Ok(out) = Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "command="])
+            .output()
+        else {
+            return false;
+        };
+        if !out.status.success() {
+            return false;
+        }
+        let cmd = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        cmd.contains("apps/server/dist/index.js") || cmd.contains("gamestudio")
+    }
 }
 
 fn find_listening_gamestudio_pid(port: u16) -> Option<u32> {
-    let arg = format!("-tiTCP:{port}");
-    let out = Command::new("lsof")
-        .args(["-nP", &arg, "-sTCP:LISTEN"])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
-        if let Ok(pid) = line.trim().parse::<u32>() {
-            if is_gamestudio_pid(pid) {
-                return Some(pid);
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("netstat");
+        cmd.args(["-ano", "-p", "TCP"]);
+        apply_no_window_flags(&mut cmd);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let pids = parse_windows_netstat_listening_pids(
+                    &String::from_utf8_lossy(&out.stdout),
+                    port,
+                );
+                let recorded_pid = read_daemon_pid_for_port(&resolve_data_dir(), port);
+                for pid in &pids {
+                    if recorded_pid == Some(*pid) || is_gamestudio_pid(*pid) {
+                        return Some(*pid);
+                    }
+                }
             }
         }
+        return read_daemon_pid_for_port(&resolve_data_dir(), port);
     }
-    None
+    #[cfg(not(windows))]
+    {
+        let arg = format!("-tiTCP:{port}");
+        let out = Command::new("lsof")
+            .args(["-nP", &arg, "-sTCP:LISTEN"])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        for line in String::from_utf8_lossy(&out.stdout).lines() {
+            if let Ok(pid) = line.trim().parse::<u32>() {
+                if is_gamestudio_pid(pid) {
+                    return Some(pid);
+                }
+            }
+        }
+        None
+    }
 }
 
 fn parent_dir_str(raw: &str, is_windows: bool) -> Option<String> {
@@ -1079,32 +1251,71 @@ fn stop_daemon_server_gracefully(state: &DesktopState) {
 
     if let Some(pid) = target_pid.filter(|&p| p > 0) {
         let pid_str = pid.to_string();
-        let _ = Command::new("kill")
-            .args(["-TERM", &pid_str])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        #[cfg(windows)]
+        {
+            let mut graceful = Command::new("taskkill");
+            graceful
+                .args(["/PID", &pid_str, "/T"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            apply_no_window_flags(&mut graceful);
+            let _ = graceful.status();
 
-        let deadline = Instant::now() + Duration::from_secs(8);
-        while Instant::now() < deadline {
-            if !is_pid_alive(pid) && !is_local_server_listening(port) {
-                break;
+            let deadline = Instant::now() + Duration::from_secs(4);
+            while Instant::now() < deadline {
+                if !is_pid_alive(pid) && !is_local_server_listening(port) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(120));
             }
-            std::thread::sleep(Duration::from_millis(120));
+
+            if is_pid_alive(pid) || is_local_server_listening(port) {
+                let mut forced = Command::new("taskkill");
+                forced
+                    .args(["/PID", &pid_str, "/T", "/F"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                apply_no_window_flags(&mut forced);
+                let _ = forced.status();
+                let kill_deadline = Instant::now() + Duration::from_millis(1200);
+                while Instant::now() < kill_deadline {
+                    if !is_pid_alive(pid) && !is_local_server_listening(port) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+            }
         }
 
-        if is_pid_alive(pid) {
+        #[cfg(not(windows))]
+        {
             let _ = Command::new("kill")
-                .args(["-KILL", &pid_str])
+                .args(["-TERM", &pid_str])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
-            let kill_deadline = Instant::now() + Duration::from_millis(600);
-            while Instant::now() < kill_deadline {
-                if !is_pid_alive(pid) {
+
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while Instant::now() < deadline {
+                if !is_pid_alive(pid) && !is_local_server_listening(port) {
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(60));
+                std::thread::sleep(Duration::from_millis(120));
+            }
+
+            if is_pid_alive(pid) {
+                let _ = Command::new("kill")
+                    .args(["-KILL", &pid_str])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+                let kill_deadline = Instant::now() + Duration::from_millis(600);
+                while Instant::now() < kill_deadline {
+                    if !is_pid_alive(pid) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(60));
+                }
             }
         }
     }
@@ -1373,38 +1584,86 @@ fn ensure_local_server_inner(
     resource_dir: Option<&Path>,
 ) -> Result<bool, String> {
     let port = resolve_server_port();
-    if probe_local_server_health(port) == LocalServerProbe::Healthy {
-        if state.daemon_pid.lock().map(|g| g.is_none()).unwrap_or(false) {
-            if let Some(pid) = find_listening_gamestudio_pid(port) {
-                if let Ok(mut pid_guard) = state.daemon_pid.lock() {
-                    *pid_guard = Some(pid);
+    let app_version = env!("CARGO_PKG_VERSION");
+    let probe_info = probe_local_server_info(port);
+    if probe_info.probe == LocalServerProbe::Healthy {
+        let stale_server = is_server_version_older_than_app(
+            probe_info.server_version.as_deref(),
+            app_version,
+        ) && resolve_studio_root(resource_dir).is_some();
+
+        if !stale_server {
+            if state.daemon_pid.lock().map(|g| g.is_none()).unwrap_or(false) {
+                if let Some(pid) = find_listening_gamestudio_pid(port) {
+                    if let Ok(mut pid_guard) = state.daemon_pid.lock() {
+                        *pid_guard = Some(pid);
+                    }
                 }
             }
-        }
-        if let Ok(mut src) = state.server_source.lock() {
-            if src.is_none() {
-                *src = Some("already_running".to_string());
+            if let Ok(mut src) = state.server_source.lock() {
+                if src.is_none() {
+                    *src = Some("already_running".to_string());
+                }
             }
+            if let Ok(mut err_guard) = state.last_server_error.lock() {
+                *err_guard = None;
+            }
+            return Ok(false);
         }
-        if let Ok(mut err_guard) = state.last_server_error.lock() {
-            *err_guard = None;
-        }
-        return Ok(false);
     }
 
     let _guard = state
         .spawn_lock
         .lock()
         .map_err(|_| "服务启动锁异常".to_string())?;
-    if probe_local_server_health(port) == LocalServerProbe::Healthy {
-        if let Ok(mut err_guard) = state.last_server_error.lock() {
-            *err_guard = None;
+    let data_dir = resolve_data_dir();
+    let recheck = probe_local_server_info(port);
+    if recheck.probe == LocalServerProbe::Healthy {
+        let stale_server =
+            is_server_version_older_than_app(recheck.server_version.as_deref(), app_version)
+                && resolve_studio_root(resource_dir).is_some();
+        if !stale_server {
+            if let Ok(mut err_guard) = state.last_server_error.lock() {
+                *err_guard = None;
+            }
+            return Ok(false);
         }
-        return Ok(false);
+        append_desktop_launch_log(
+            &data_dir,
+            &format!(
+                "stopping stale local server v{} on :{port} before launching v{app_version}",
+                recheck.server_version.as_deref().unwrap_or("unknown")
+            ),
+        );
+        #[cfg(target_os = "macos")]
+        {
+            if try_restart_via_launch_agent(port) {
+                let recheck_after_restart = probe_local_server_info(port);
+                if !is_server_version_older_than_app(
+                    recheck_after_restart.server_version.as_deref(),
+                    app_version,
+                ) {
+                    let pid = find_listening_gamestudio_pid(port);
+                    if let Ok(mut pid_guard) = state.daemon_pid.lock() {
+                        *pid_guard = pid;
+                    }
+                    if let Ok(mut managed) = state.managed_server.lock() {
+                        *managed = false;
+                    }
+                    if let Ok(mut src) = state.server_source.lock() {
+                        *src = Some("launch_agent".to_string());
+                    }
+                    if let Ok(mut err_guard) = state.last_server_error.lock() {
+                        *err_guard = None;
+                    }
+                    return Ok(true);
+                }
+            }
+        }
+        stop_daemon_server_gracefully(state);
     }
 
     state.user_stopped_server.store(false, Ordering::SeqCst);
-    let data_dir = resolve_data_dir();
 
     #[cfg(target_os = "macos")]
     {
@@ -1520,6 +1779,7 @@ async fn check_desktop_update(
     let writable = is_install_dir_writable();
     let mut checked_endpoints = Vec::new();
     let mut errors = Vec::new();
+    let mut first_up_to_date_source: Option<String> = None;
 
     for raw in endpoints {
         let policy = match classify_update_endpoint(&raw) {
@@ -1563,19 +1823,13 @@ async fn check_desktop_update(
                     });
                 }
                 Ok(None) => {
-                    // This reachable source confirmed we are up-to-date; continue checking fallback only if needed?
-                    // Return up-to-date immediately when highest-priority reachable source responds cleanly.
-                    return Ok(DesktopUpdateCheckResult {
-                        available: false,
-                        current_version,
-                        version: None,
-                        notes: None,
-                        pub_date: None,
-                        source_endpoint: Some(url_str),
-                        checked_endpoints,
-                        errors,
-                        install_dir_writable: writable,
-                    });
+                    if first_up_to_date_source.is_none() {
+                        first_up_to_date_source = Some(url_str);
+                    }
+                    if should_continue_after_no_update_response() {
+                        continue;
+                    }
+                    break;
                 }
                 Err(err) => {
                     errors.push(format!("{url_str}: {err}"));
@@ -1593,7 +1847,7 @@ async fn check_desktop_update(
         version: None,
         notes: None,
         pub_date: None,
-        source_endpoint: None,
+        source_endpoint: first_up_to_date_source,
         checked_endpoints,
         errors,
         install_dir_writable: writable,
@@ -1607,13 +1861,24 @@ async fn install_desktop_update(
     relaunch: Option<bool>,
 ) -> Result<String, String> {
     if !is_install_dir_writable() {
-        return Err(
-            "当前 GameStudio.app 所在目录不可写，无法原地覆盖更新。请先将 GameStudio.app 移至 ~/Applications/ 后重试。"
-                .to_string(),
-        );
+        #[cfg(target_os = "macos")]
+        {
+            return Err(
+                "当前 GameStudio.app 所在目录不可写，无法原地覆盖更新。请先将 GameStudio.app 移至 ~/Applications/ 后重试。"
+                    .to_string(),
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            return Err(
+                "当前应用安装目录不可写，无法原地覆盖更新。请以管理员身份运行或从 GitHub Releases 下载最新安装包覆盖安装。"
+                    .to_string(),
+            );
+        }
     }
 
     let mut errors = Vec::new();
+    let mut saw_up_to_date = false;
     for raw in endpoints {
         let policy = match classify_update_endpoint(&raw) {
             Ok(p) => p,
@@ -1665,6 +1930,14 @@ async fn install_desktop_update(
                     },
                 );
 
+                #[cfg(windows)]
+                {
+                    // Stop bundled local server daemon before NSIS overwrites server-runtime\bin\node.exe
+                    // and native .node addons to avoid ERROR_SHARING_VIOLATION file locks on Windows.
+                    let state = app.state::<DesktopState>();
+                    stop_daemon_server_gracefully(&state);
+                }
+
                 update
                     .download_and_install(
                         move |chunk_length, content_length| {
@@ -1714,12 +1987,20 @@ async fn install_desktop_update(
                 return Ok(target_version);
             }
             Ok(None) => {
+                saw_up_to_date = true;
+                if should_continue_after_no_update_response() {
+                    continue;
+                }
                 return Err("当前桌面端已是最新版本".to_string());
             }
             Err(err) => {
                 errors.push(format!("{url_str}: {err}"));
             }
         }
+    }
+
+    if saw_up_to_date && errors.is_empty() {
+        return Err("当前桌面端已是最新版本".to_string());
     }
 
     Err(if errors.is_empty() {
@@ -2491,5 +2772,100 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         assert!(!plist_program_arguments_exist(&stale_plist));
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn detects_stale_local_server_version_for_upgrade_and_ignores_matching_or_newer() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf);
+                let body = r#"{"status":"ok","serverVersion":"0.4.12","webBuildId":"old123"}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let info = probe_local_server_info(port);
+        assert_eq!(info.probe, LocalServerProbe::Healthy);
+        assert_eq!(info.server_version.as_deref(), Some("0.4.12"));
+        assert_eq!(info.web_build_id.as_deref(), Some("old123"));
+        let _ = handle.join();
+
+        assert!(is_server_version_older_than_app(Some("0.4.12"), "0.4.14"));
+        assert!(is_server_version_older_than_app(Some("v0.4.13"), "0.4.14"));
+        assert!(!is_server_version_older_than_app(Some("0.4.14"), "0.4.14"));
+        assert!(!is_server_version_older_than_app(Some("0.4.15"), "0.4.14"));
+        assert!(!is_server_version_older_than_app(None, "0.4.14"));
+    }
+
+    #[test]
+    fn parses_windows_netstat_and_tasklist_for_daemon_lifecycle() {
+        let netstat_sample = "\
+Active Connections
+
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1120
+  TCP    0.0.0.0:3900           0.0.0.0:0              LISTENING       24680
+  TCP    127.0.0.1:39001        0.0.0.0:0              LISTENING       99999
+  TCP    127.0.0.1:3900         127.0.0.1:51234        ESTABLISHED     24680
+  TCP    [::]:3900              [::]:0                 LISTENING       35791
+";
+        assert_eq!(
+            parse_windows_netstat_listening_pids(netstat_sample, 3900),
+            vec![24680, 35791]
+        );
+        assert!(parse_windows_netstat_listening_pids(netstat_sample, 4000).is_empty());
+
+        let tasklist_sample = "\"node.exe\",\"24680\",\"Console\",\"1\",\"64,120 K\"\r\n";
+        assert!(parse_windows_tasklist_has_pid(tasklist_sample, 24680));
+        assert!(!parse_windows_tasklist_has_pid(tasklist_sample, 2468));
+
+        let no_tasks = "INFO: No tasks are running which match the specified criteria.\r\n";
+        assert!(!parse_windows_tasklist_has_pid(no_tasks, 24680));
+    }
+
+    #[test]
+    fn desktop_update_check_continues_fallback_when_earlier_source_returns_none() {
+        // When LAN endpoint returns 204 (Ok(None)), updater loop must continue to Mirror/GitHub
+        let outcomes = vec![
+            ("http://127.0.0.1:3900/api/updates/desktop/windows/x86_64/0.4.12", None),
+            (
+                "https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json",
+                Some("0.4.14"),
+            ),
+        ];
+        let mut up_to_date_source: Option<String> = None;
+        let mut found: Option<(&str, &str)> = None;
+        for (url, maybe_ver) in outcomes {
+            if let Some(ver) = maybe_ver {
+                found = Some((url, ver));
+                break;
+            }
+            if should_continue_after_no_update_response() {
+                up_to_date_source = Some(url.to_string());
+            } else {
+                break;
+            }
+        }
+        assert_eq!(
+            found,
+            Some((
+                "https://github.com/fujisheng/GameStudio/releases/latest/download/latest.json",
+                "0.4.14"
+            ))
+        );
+        assert_eq!(
+            up_to_date_source.as_deref(),
+            Some("http://127.0.0.1:3900/api/updates/desktop/windows/x86_64/0.4.12")
+        );
     }
 }

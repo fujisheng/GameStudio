@@ -145,7 +145,7 @@ function getRoleOutputScopeNote(
 
   switch (role) {
     case "worker":
-      return `Scope: ALL assistant messages, thinking summaries, MCP tool outputs (\`worker_report\`, \`worker_request_merge\`, \`worker_handback\`, \`taskReport\` fields \`executiveSummary\` / \`decisions\` / \`technicalChoices\` / \`architecture\` / \`implementation\` / \`outcome\`), and any newly written documentation must use ${targetDesc}.`;
+      return `Scope: ALL assistant messages, thinking summaries, MCP tool outputs (\`worker_report\`, \`worker_request_merge\`, \`worker_handback\`, \`taskReport\` fields \`executiveSummary\` / \`decisions\` / \`technicalChoices\` / \`architecture\` / \`implementation\` / \`outcome\` / \`typedData\`), and any newly written documentation must use ${targetDesc}.`;
     case "coordinator":
       return `Scope: ALL \`coord_reply\`, \`coord_ask_user\`, \`coord_note\`, and \`coord_route\` natural-language fields (\`title\`, \`mandate\`, \`note\`, \`replyText\`, \`reason\`) must use ${targetDesc}.`;
     case "global_coordinator":

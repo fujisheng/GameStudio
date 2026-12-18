@@ -3,7 +3,13 @@ import { parseFidelityMandate } from "@gamestudio/protocol";
 import { FidelityMandateView } from "./FidelityMandateView";
 import { StudioIcon } from "./icons";
 import { MarkdownContent } from "./MarkdownContent";
+import { ChatComposerShell } from "./ui/ChatComposerShell";
+import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
+import {
+  CHAT_COMPOSER_SEND_BTN_CANVAS_CLASS,
+  CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS,
+} from "../lib/chat-surface";
 import type {
   WorkerJobStatus,
   WorkerLiveActivity,
@@ -386,7 +392,7 @@ export function WorkerLiveChatPanel({
     rawLogs.length,
     loading,
   ]);
-  const [hasUnreadBelow, setHasUnreadBelow] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>(
     {},
   );
@@ -459,12 +465,12 @@ export function WorkerLiveChatPanel({
       }
     }
     stickToBottomRef.current = true;
-    setHasUnreadBelow(false);
+    setShowScrollToBottom(false);
   };
 
   const triggerSend = () => {
     stickToBottomRef.current = true;
-    setHasUnreadBelow(false);
+    setShowScrollToBottom(false);
     scrollToBottom("auto");
     setJustSentPulse(true);
     if (sendPulseTimerRef.current !== null) {
@@ -486,7 +492,7 @@ export function WorkerLiveChatPanel({
     if (stickToBottomRef.current) {
       scrollToBottom("auto");
     } else if (displayEntries.length > 0) {
-      setHasUnreadBelow(true);
+      setShowScrollToBottom(true);
     }
   }, [lastEntryFingerprint, sending]);
 
@@ -496,9 +502,7 @@ export function WorkerLiveChatPanel({
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distanceFromBottom <= 48;
     stickToBottomRef.current = nearBottom;
-    if (nearBottom) {
-      setHasUnreadBelow(false);
-    }
+    setShowScrollToBottom(!nearBottom);
   };
 
   const toggleExpanded = (id: string) => {
@@ -796,10 +800,10 @@ export function WorkerLiveChatPanel({
                         className="flex flex-col items-end gap-1"
                       >
                         <div
-                          className={`gs-user-bubble gs-worker-plain-prose rounded-[16px] rounded-br-[4px] break-words ${
+                          className={`gs-user-bubble gs-selectable gs-worker-plain-prose break-words ${
                             isCanvas
-                              ? "gs-chat-prose max-w-[86%] sm:max-w-[76%] px-4 py-2.5"
-                              : "gs-chat-prose-compact max-w-[88%] px-3.5 py-2"
+                              ? "gs-chat-prose max-w-[86%] sm:max-w-[76%] rounded-[18px] rounded-br-[5px] px-4 py-2.5"
+                              : "gs-chat-prose-compact max-w-[88%] rounded-[16px] rounded-br-[4px] px-3.5 py-2"
                           }`}
                         >
                           {parsedAttach?.isStructured ? (
@@ -1296,42 +1300,23 @@ export function WorkerLiveChatPanel({
           </div>
 
         {/* 向上阅读历史时的新消息回到底部圆形悬浮钮 */}
-        {hasUnreadBelow && (
-          <button
-            type="button"
-            data-testid="worker-scroll-to-bottom"
-            aria-label="回到底部"
-            title="回到底部"
-            onClick={() => scrollToBottom("smooth")}
-            className="gs-floating absolute bottom-3 left-1/2 -translate-x-1/2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-[var(--gs-glass-border)] text-[var(--gs-text-muted)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] transition"
-          >
-            <StudioIcon name="arrow-down" size="xs" />
-          </button>
-        )}
+        <ChatScrollToBottomButton
+          visible={showScrollToBottom}
+          testId="worker-scroll-to-bottom"
+          ariaLabel="回到底部"
+          title="回到底部"
+          onClick={() => scrollToBottom("smooth")}
+        />
       </div>
 
       {/* 直接向 Worker 发送双向消息输入框（统一悬浮圆角卡片） */}
       {showComposer && (
-        <div
-          data-testid="worker-chat-composer"
-          className={
-            isCanvas
-              ? "shrink-0 bg-[var(--gs-bg)] px-3 sm:px-8 pb-2.5 sm:pb-5 pt-1.5 sm:pt-2"
-              : "shrink-0 bg-[var(--gs-bg)] px-2.5 pb-2.5 pt-1.5"
-          }
+        <ChatComposerShell
+          variant={isCanvas ? "canvas" : "drawer"}
+          wrapperTestId="worker-chat-composer"
+          shellTestId="worker-chat-composer-shell"
+          shellClassName={!canSendMessage ? "opacity-75" : ""}
         >
-          <div
-            data-testid="worker-chat-composer-shell"
-            className={
-              isCanvas
-                ? `gs-composer gs-mobile-composer-shell mx-auto w-full max-w-[760px] rounded-[20px] border px-3.5 sm:px-4 pt-2.5 sm:pt-3 pb-2.5 transition ${
-                    !canSendMessage ? "opacity-75" : ""
-                  }`
-                : `gs-composer w-full rounded-[16px] border px-3 pt-2 pb-2 transition ${
-                    !canSendMessage ? "opacity-75" : ""
-                  }`
-            }
-          >
             <textarea
               data-testid="drawer-steer-input"
               rows={compact ? 1 : 2}
@@ -1395,10 +1380,10 @@ export function WorkerLiveChatPanel({
                   data-testid="drawer-steer-send"
                   disabled={!canSendMessage || sending || !draftText.trim()}
                   onClick={triggerSend}
-                  className={`gs-btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-xl font-semibold disabled:opacity-40 transition ${
+                  className={`${
                     isCanvas
-                      ? "h-8 sm:h-7 px-3.5 sm:px-3 text-[12.5px] sm:text-xs"
-                      : "h-7 px-3 text-xs"
+                      ? CHAT_COMPOSER_SEND_BTN_CANVAS_CLASS
+                      : CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS
                   } ${justSentPulse ? "gs-send-feedback-pulse" : ""}`}
                 >
                   {sending ? (
@@ -1414,8 +1399,7 @@ export function WorkerLiveChatPanel({
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+        </ChatComposerShell>
       )}
 
       {!showComposer && sessionMetaNode && (

@@ -3,6 +3,7 @@ import http from "node:http";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { STUDIO_GLOBAL_SCOPE_ID } from "@gamestudio/protocol";
 import { openDatabase, runMigrations } from "../src/db/database.js";
 import { EffectsQueue } from "../src/scheduling/effects-queue.js";
 import { WorkerSlots } from "../src/scheduling/worker-slots.js";
@@ -977,6 +978,69 @@ process.stdin.on("data", (chunk) => {
       } finally {
         await driver.close();
       }
+
+      // 4. Prewarmed empty coordinator (turnCount === 0) must NOT count as warm until Turn 1 completes,
+      //    while Turn 1 still reuses the prewarmed process and ACP session without spawning a 2nd child.
+      const prewarmAgentPath = path.join(tmpRoot, "prewarm-acp.cjs");
+      const prewarmPidLog = path.join(tmpRoot, "prewarm-pids.log");
+      writeFakeAcpScript(prewarmAgentPath, { httpMcp: true, pidLogFile: prewarmPidLog });
+      const prewarmRegistry = new AcpProviderRegistry({ skipDefaultBuiltins: true });
+      prewarmRegistry.registerProvider({
+        id: "opencode2",
+        displayName: "Fake OpenCode ACP",
+        command: process.execPath,
+        args: [prewarmAgentPath],
+        coordinatorModeId: "gs-coordinator",
+      });
+      const prewarmDriver = new AcpRuntimeDriver({
+        dataDir: path.join(tmpRoot, "data-prewarm"),
+        registry: prewarmRegistry,
+        mcpGateway: gwWithReply,
+      });
+      try {
+        await prewarmDriver.prewarmCoordinator({
+          projectId: STUDIO_GLOBAL_SCOPE_ID,
+          role: "global_coordinator",
+          providerId: "opencode2",
+          modelId: null,
+        });
+        expect(
+          prewarmDriver.hasWarmCoordinator(STUDIO_GLOBAL_SCOPE_ID, "opencode2", null),
+        ).toBe(false);
+
+        await prewarmDriver.prewarmCoordinator({
+          projectId: STUDIO_GLOBAL_SCOPE_ID,
+          role: "global_coordinator",
+          providerId: "opencode2",
+          modelId: null,
+        });
+        const pidsAfterDoublePrewarm = fs
+          .readFileSync(prewarmPidLog, "utf8")
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean);
+        expect(pidsAfterDoublePrewarm).toHaveLength(1);
+
+        const turn1 = await prewarmDriver.startCoordinatorTurn({
+          projectId: STUDIO_GLOBAL_SCOPE_ID,
+          role: "global_coordinator",
+          providerId: "opencode2",
+          modelId: null,
+          prompt: "first real turn after prewarm",
+        });
+        expect(turn1.sessionId).toBeTruthy();
+        const pidsAfterTurn1 = fs
+          .readFileSync(prewarmPidLog, "utf8")
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean);
+        expect(pidsAfterTurn1).toHaveLength(1);
+        expect(
+          prewarmDriver.hasWarmCoordinator(STUDIO_GLOBAL_SCOPE_ID, "opencode2", null),
+        ).toBe(true);
+      } finally {
+        await prewarmDriver.close();
+      }
     } finally {
       await gwWithReply.stop();
     }
@@ -1365,5 +1429,125 @@ process.stdin.on("data", (chunk) => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  it("exposes typed taskReport MCP schema (0 union arrays), injects per-ticket guidance in tools/list, and forwards typedData", async () => {
+    const coordToken = gateway.issueToken({ role: "coordinator", projectId });
+    const coordUrl = gateway.getHttpMcpUrl(coordToken);
+
+    const routeRes = await fetch(coordUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 10,
+        method: "tools/call",
+        params: {
+          name: "coord_route",
+          arguments: {
+            decisions: [
+              {
+                kind: "accept",
+                triggerId: "tr-art-typed-1",
+                title: "Boss 斩击粒子特效与贴图制作",
+                roleLabel: "VFX Artist",
+                taskType: "art_audio",
+                mandate: "制作 Boss 斩击粒子特效并交付预览截图",
+                workspaceMode: "serial_shared",
+              },
+            ],
+          },
+        },
+      }),
+    });
+    const routeJson = (await routeRes.json()) as {
+      result: { content: Array<{ text: string }> };
+    };
+    const artTicketId = JSON.parse(routeJson.result.content[0]!.text).results[0]!.ticketId as string;
+    const artPending = engine.listPendingInputs(artTicketId);
+    engine.markInputsDelivered(artTicketId, artPending.map((p) => p.id));
+
+    const artToken = gateway.issueToken({
+      role: "worker",
+      projectId,
+      ticketId: artTicketId,
+    });
+    const artUrl = gateway.getHttpMcpUrl(artToken);
+
+    const listRes = await fetch(artUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/list" }),
+    });
+    const listJson = (await listRes.json()) as {
+      result: { tools: Array<{ name: string; inputSchema: Record<string, any> }> };
+    };
+    const workerReportTool = listJson.result.tools.find((t) => t.name === "worker_report")!;
+    const trProps = workerReportTool.inputSchema.properties.taskReport.properties;
+    expect(trProps.reportType).toMatchObject({ type: "string" });
+    expect(trProps.typedData.properties).toMatchObject({
+      bugfix: expect.any(Object),
+      uiUx: expect.any(Object),
+      artAudio: expect.any(Object),
+      design: expect.any(Object),
+      research: expect.any(Object),
+      qa: expect.any(Object),
+      releaseOps: expect.any(Object),
+    });
+    expect(workerReportTool.inputSchema.properties.taskReport.description).toContain("art_asset");
+
+    const hasUnionTypeArray = (node: unknown): boolean => {
+      if (!node || typeof node !== "object") return false;
+      if (Array.isArray(node)) return node.some(hasUnionTypeArray);
+      const rec = node as Record<string, unknown>;
+      if (Array.isArray(rec.type)) return true;
+      return Object.values(rec).some(hasUnionTypeArray);
+    };
+    for (const tool of listJson.result.tools) {
+      expect(hasUnionTypeArray(tool.inputSchema)).toBe(false);
+    }
+
+    const reportRes = await fetch(artUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 12,
+        method: "tools/call",
+        params: {
+          name: "worker_report",
+          arguments: {
+            state: "ready",
+            summary: "完成 Boss 特效与 6 宫格预览",
+            taskReport: {
+              reportType: "art_asset",
+              executiveSummary: "完成 Boss 蓄力斩击粒子与材质",
+              typedData: {
+                artAudio: {
+                  creativeDirection: "冷青金属锋芒配合琥珀拖尾",
+                  assetSpecs: [
+                    {
+                      name: "BossSlashVFX",
+                      assetType: "vfx",
+                      path: "artifacts/vfx/slash.png",
+                      specs: "120 particles max",
+                    },
+                  ],
+                },
+              },
+              outcome: {
+                achieved: "已提交暗亮双底预览",
+                verification: "像素零过曝",
+              },
+            },
+          },
+        },
+      }),
+    });
+    const reportJson = (await reportRes.json()) as { result?: { content: Array<{ text: string }> }; error?: unknown };
+    expect(reportJson.error).toBeUndefined();
+    const persistedTicket = engine.getTicket(artTicketId);
+    expect(persistedTicket?.latestReport?.taskReport?.reportType).toBe("art_asset");
+    expect(persistedTicket?.latestReport?.taskReport?.typedData?.artAudio?.assetSpecs[0]?.name).toBe("BossSlashVFX");
   });
 });

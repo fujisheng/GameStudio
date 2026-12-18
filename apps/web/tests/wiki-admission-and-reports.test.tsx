@@ -317,7 +317,9 @@ describe("Wiki Admission Governance UI & Structured Task Reports Hub", () => {
     expect(panel).toHaveTextContent("会话分页技术实现报告");
 
     await user.click(within(panel).getByTestId("wiki-goto-task-reports"));
-    expect(mockOpenProjectView).toHaveBeenCalledWith("proj-1", "reports");
+    expect(mockOpenProjectView).toHaveBeenCalledWith("proj-1", "reports", {
+      navigationMode: "drill",
+    });
 
     const promoteButtons = within(panel).getAllByTestId("wiki-promote-doc-btn");
     await user.click(promoteButtons[0]!);

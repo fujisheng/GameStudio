@@ -1,0 +1,667 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Project, Skill, User } from "@gamestudio/protocol";
+import { ProjectDispatcherChatView } from "../src/components/ProjectDispatcherChatView";
+import { StudioGlobalDispatcherChatView } from "../src/components/StudioGlobalDispatcherChatView";
+import type {
+  DispatchMessage,
+  ProjectDispatchState,
+  ProjectDispatchThread,
+  StudioGlobalDispatchState,
+  StudioGlobalThread,
+} from "../src/lib/api";
+import {
+  COMPOSER_TEXTAREA_MAX_HEIGHT_PX,
+  COMPOSER_TEXTAREA_MIN_HEIGHT_PX,
+  composeMessageTextWithLinks,
+  computeComposerTextareaLayout,
+  normalizeComposerLinkInput,
+  resolveComposerMaxHeightPx,
+} from "../src/lib/composer-controls";
+import { StudioProvider } from "../src/lib/store";
+
+class MockWebSocket {
+  readyState = 1;
+  onopen: ((ev: Event) => void) | null = null;
+  onmessage: ((ev: MessageEvent) => void) | null = null;
+  onerror: ((ev: Event) => void) | null = null;
+  onclose: ((ev: CloseEvent) => void) | null = null;
+
+  constructor(public readonly url: string) {
+    queueMicrotask(() => this.onopen?.(new Event("open")));
+  }
+
+  send(): void {}
+  close(): void {
+    this.readyState = 3;
+    this.onclose?.(new CloseEvent("close"));
+  }
+}
+
+function jsonResponse(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function makeUser(): User {
+  const now = 1_765_000_000_000;
+  return {
+    id: "user-producer",
+    username: "producer",
+    displayName: "制作人",
+    role: "producer",
+    isActive: true,
+    mustChangePassword: false,
+    allProjects: true,
+    permissions: [
+      "view",
+      "discuss",
+      "task_manage",
+      "review_approve",
+      "capability_manage",
+      "project_manage",
+      "governance_manage",
+      "user_manage",
+    ],
+    projectAccess: [],
+    createdAt: now,
+  };
+}
+
+function makeProject(): Project {
+  const now = 1_765_000_000_000;
+  return {
+    id: "proj-composer",
+    slug: "composer-demo",
+    name: "ComposerDemo",
+    description: "极简输入框验收项目",
+    engineType: "web",
+    priority: 90,
+    status: "active",
+    defaultWorkspaceMode: "shared_locked",
+    baseBranch: "main",
+    gitRemote: "origin",
+    artifactRetentionDays: 30,
+    settings: {},
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function setupHarness() {
+  const now = 1_765_000_000_000;
+  const user = makeUser();
+  const project = makeProject();
+  const projectMessages: DispatchMessage[] = [];
+  const projectSentBodies: Array<{
+    text: string;
+    mode?: string;
+    attachmentIds?: string[];
+  }> = [];
+  const globalSentBodies: Array<{
+    text: string;
+    targetProjectIds?: string[];
+    attachmentIds?: string[];
+  }> = [];
+
+  const thread: ProjectDispatchThread = {
+    projectId: project.id,
+    orcaEnvironment: "local",
+    orcaRepoId: "repo-1",
+    orcaRepoPath: "/Volumes/FData/ComposerDemo",
+    orcaRunId: "run-1",
+    dispatcherAgent: "opencode2",
+    dispatcherModel: "",
+    effectiveDispatcherAgent: "opencode2",
+    effectiveDispatcherModelLabel: "默认模型",
+    status: "idle",
+    activeGoal: "",
+    latestDigest: "",
+    lastError: null,
+    interruptedTurn: null,
+    compactionCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const globalThread: StudioGlobalThread = {
+    id: "global",
+    dispatcherAgent: "opencode2",
+    dispatcherModel: "",
+    effectiveDispatcherAgent: "opencode2",
+    effectiveDispatcherModel: null,
+    effectiveDispatcherModelLabel: "默认模型",
+    status: "idle",
+    activeGoal: "",
+    latestDigest: "",
+    lastError: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const sampleSkill: Skill = {
+    id: "sk-proto",
+    slug: "gs-web-rapid-prototype",
+    scope: "studio",
+    projectId: null,
+    name: "Web 极速原型",
+    description: "生成可玩 Web 原型",
+    version: 1,
+    contentMd: "# proto",
+    bundlePath: null,
+    contentHash: "h1",
+    requiredTools: [],
+    requiredLocks: [],
+    category: "engineering",
+    preferredAgentId: null,
+    status: "active",
+    cuiSpec: {
+      slashCommand: "/proto-web",
+      aliases: [],
+      approvalCards: [],
+    },
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const dispatchState = (): ProjectDispatchState => ({
+    thread,
+    messages: [...projectMessages],
+    jobs: [],
+    skills: [sampleSkill],
+    userMessageOutline: [],
+    messagePagination: {
+      totalCount: projectMessages.length,
+      hasMoreOlder: false,
+      hasMoreNewer: false,
+      oldestCursor: null,
+      newestCursor: null,
+    },
+  });
+
+  const globalState = (): StudioGlobalDispatchState => ({
+    thread: globalThread,
+    messages: [],
+    messagePagination: {
+      totalCount: 0,
+      hasMoreOlder: false,
+      hasMoreNewer: false,
+      oldestCursor: null,
+      newestCursor: null,
+    },
+    userMessageOutline: [],
+    activeTickets: [],
+  });
+
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const rawUrl = typeof input === "string" ? input : input.toString();
+    const url = new URL(rawUrl, "http://127.0.0.1:3900");
+    const method = (init?.method ?? "GET").toUpperCase();
+    const pathname = url.pathname;
+
+    if (pathname === "/api/auth/me") {
+      return jsonResponse({ authenticated: true, user, producerMemberId: "mem-1" });
+    }
+    if (pathname === "/api/projects") {
+      return jsonResponse({ projects: [project] });
+    }
+    if (pathname === "/api/studio/settings") {
+      return jsonResponse({
+        settings: {
+          dispatcherAgent: "opencode2",
+          dispatcherModel: "",
+          workerAgent: "opencode2",
+          workerModel: "",
+          trustLevel: "key_decisions",
+          maxAutoHealRounds: 2,
+          sendShortcut: "enter",
+        },
+      });
+    }
+    if (pathname === "/api/runtime/status") {
+      return jsonResponse({
+        status: {
+          available: true,
+          appRunning: true,
+          reachable: true,
+          driverName: "acp",
+          runtimeId: "acp-local",
+          appVersion: "1.0.0",
+          hosts: [],
+          agents: [{ id: "opencode2", name: "OpenCode", default: true }],
+          providers: [],
+          error: null,
+        },
+      });
+    }
+    if (pathname === "/api/runtime/usage") {
+      return jsonResponse({
+        usage: { overallLevel: "comfortable", providers: [], updatedAt: now },
+      });
+    }
+    if (pathname === "/api/dispatch/overview") {
+      return jsonResponse({
+        projects: [],
+        threads: [thread],
+        activeJobsCount: 0,
+        pendingDecisions: [],
+        pendingEvolutionCount: 0,
+        pendingEvolutions: [],
+      });
+    }
+    if (pathname === "/api/skills") {
+      return jsonResponse({ skills: [sampleSkill] });
+    }
+    if (pathname === "/api/dispatch/global/messages" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        text?: string;
+        targetProjectIds?: string[];
+        attachmentIds?: string[];
+      };
+      globalSentBodies.push({
+        text: body.text ?? "",
+        targetProjectIds: body.targetProjectIds,
+        attachmentIds: body.attachmentIds,
+      });
+      return jsonResponse(
+        {
+          thread: globalThread,
+          userMessage: {
+            id: `gm-${globalSentBodies.length}`,
+            role: "user",
+            kind: "text",
+            contentMd: body.text ?? "",
+            targetProjectIds: body.targetProjectIds ?? [],
+            payload: {},
+            status: "sent",
+            decisionChoice: null,
+            createdAt: Date.now(),
+            resolvedAt: null,
+          },
+        },
+        202,
+      );
+    }
+    if (pathname === "/api/dispatch/global") {
+      return jsonResponse(globalState());
+    }
+    if (pathname === `/api/projects/${project.id}/dispatch/messages` && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        text?: string;
+        mode?: string;
+        attachmentIds?: string[];
+      };
+      projectSentBodies.push({
+        text: body.text ?? "",
+        mode: body.mode,
+        attachmentIds: body.attachmentIds,
+      });
+      const userMessage: DispatchMessage = {
+        id: `msg-${projectMessages.length + 1}`,
+        projectId: project.id,
+        role: "user",
+        kind: "text",
+        contentMd: body.text ?? "",
+        payload: {},
+        status: "sent",
+        decisionChoice: null,
+        createdAt: Date.now(),
+        resolvedAt: null,
+      };
+      projectMessages.push(userMessage);
+      return jsonResponse({ userMessage, thread }, 202);
+    }
+    if (pathname === `/api/projects/${project.id}/dispatch`) {
+      return jsonResponse(dispatchState());
+    }
+    return jsonResponse({
+      items: [],
+      discussions: [],
+      workflows: [],
+      roles: [],
+      runners: [],
+      chats: [],
+      tasks: [],
+      locks: [],
+      templates: [],
+      runs: [],
+      blockers: [],
+      gates: [],
+    });
+  });
+
+  vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
+  return { projectSentBodies, globalSentBodies };
+}
+
+describe("总控对话输入框极简改造（TDD）", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  describe("1. 纯逻辑：输入框自适应增高、上限与链接附件规范化", () => {
+    it("未达高度上限时随 scrollHeight 增高且禁用内部滚动，超限后锁定上限并开启内部滚动", () => {
+      expect(COMPOSER_TEXTAREA_MIN_HEIGHT_PX).toBe(36);
+      expect(COMPOSER_TEXTAREA_MAX_HEIGHT_PX).toBe(220);
+
+      expect(
+        computeComposerTextareaLayout({
+          scrollHeight: 24,
+          minHeight: 36,
+          maxHeight: 220,
+        }),
+      ).toEqual({
+        heightPx: 36,
+        overflowY: "hidden",
+        capped: false,
+      });
+
+      expect(
+        computeComposerTextareaLayout({
+          scrollHeight: 112,
+          minHeight: 36,
+          maxHeight: 220,
+        }),
+      ).toEqual({
+        heightPx: 112,
+        overflowY: "hidden",
+        capped: false,
+      });
+
+      expect(
+        computeComposerTextareaLayout({
+          scrollHeight: 340,
+          minHeight: 36,
+          maxHeight: 220,
+        }),
+      ).toEqual({
+        heightPx: 220,
+        overflowY: "auto",
+        capped: true,
+      });
+    });
+
+    it("按视口高度安全钳制输入框最大高度", () => {
+      expect(resolveComposerMaxHeightPx(860)).toBe(220);
+      expect(resolveComposerMaxHeightPx(500)).toBe(160);
+      expect(resolveComposerMaxHeightPx(300)).toBe(120);
+    });
+
+    it("规范化参考链接输入：支持自动补全 https://、自定义标题，拒绝非法协议或空输入", () => {
+      const bare = normalizeComposerLinkInput("docs.gamestudio.dev/spec");
+      expect(bare.ok).toBe(true);
+      if (bare.ok) {
+        expect(bare.link.url).toBe("https://docs.gamestudio.dev/spec");
+        expect(bare.link.label).toBe("docs.gamestudio.dev/spec");
+      }
+
+      const titled = normalizeComposerLinkInput("https://example.com/ref?id=1", "参考关卡");
+      expect(titled.ok).toBe(true);
+      if (titled.ok) {
+        expect(titled.link.url).toBe("https://example.com/ref?id=1");
+        expect(titled.link.label).toBe("参考关卡");
+      }
+
+      expect(normalizeComposerLinkInput("   ").ok).toBe(false);
+      expect(normalizeComposerLinkInput("javascript:alert(1)").ok).toBe(false);
+      expect(normalizeComposerLinkInput("ftp://files.local/a").ok).toBe(false);
+    });
+
+    it("正确拼接正文与附加链接，并支持纯链接无正文发送", () => {
+      const links = [
+        { id: "lnk-1", url: "https://example.com/ui", label: "UI 参考" },
+        { id: "lnk-2", url: "https://example.com/audio", label: "https://example.com/audio" },
+      ];
+      expect(composeMessageTextWithLinks("请参考下面链接", links)).toBe(
+        "请参考下面链接\n\n参考链接：\n- [UI 参考](https://example.com/ui)\n- https://example.com/audio",
+      );
+      expect(composeMessageTextWithLinks("   ", [links[0]!])).toBe(
+        "参考链接：\n- [UI 参考](https://example.com/ui)",
+      );
+      expect(composeMessageTextWithLinks("纯文本", [])).toBe("纯文本");
+    });
+  });
+
+  describe("2. 项目总控输入区集成契约（ProjectDispatcherChatView）", () => {
+    it("移除左侧独立图片按钮，将上传图片、添加链接与能力指令收进加号菜单", async () => {
+      const { projectSentBodies } = setupHarness();
+      const user = userEvent.setup();
+
+      render(
+        <StudioProvider>
+          <ProjectDispatcherChatView />
+        </StudioProvider>,
+      );
+
+      const shell = await screen.findByTestId("dispatch-composer-shell");
+      expect(within(shell).queryByTestId("dispatch-image-upload-btn")).toBeNull();
+
+      const plusBtn = within(shell).getByTestId("dispatch-attach-trigger-btn");
+      await user.click(plusBtn);
+
+      const menu = await screen.findByTestId("dispatch-attach-menu");
+      const imageItem = within(menu).getByTestId("dispatch-attach-image-item");
+      const linkItem = within(menu).getByTestId("dispatch-attach-link-item");
+      const slashItem = within(menu).getByTestId("cui-slash-trigger-btn");
+      expect(imageItem).toHaveTextContent("上传图片");
+      expect(linkItem).toHaveTextContent("添加链接");
+      expect(slashItem).toHaveTextContent("能力指令");
+
+      // 点上传图片会触发隐藏 file input 点击
+      const hiddenFileInput = within(shell).getByTestId("dispatch-image-input") as HTMLInputElement;
+      const inputClickSpy = vi.spyOn(hiddenFileInput, "click").mockImplementation(() => {});
+      await user.click(imageItem);
+      expect(inputClickSpy).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId("dispatch-attach-menu")).toBeNull();
+
+      // 再次打开加号菜单 -> 添加链接 -> 生成胶囊并允许纯链接发送
+      await user.click(plusBtn);
+      await user.click(await screen.findByTestId("dispatch-attach-link-item"));
+      const linkForm = await screen.findByTestId("dispatch-link-form");
+      await user.type(within(linkForm).getByTestId("dispatch-link-url-input"), "example.com/design");
+      await user.type(within(linkForm).getByTestId("dispatch-link-title-input"), "设计参考");
+      await user.click(within(linkForm).getByTestId("dispatch-link-submit-btn"));
+
+      const pendingLinks = await screen.findByTestId("dispatch-pending-links");
+      expect(pendingLinks).toHaveTextContent("设计参考");
+
+      const sendBtn = within(shell).getByTestId("dispatch-chat-send");
+      await waitFor(() => expect(sendBtn).not.toBeDisabled());
+      await user.click(sendBtn);
+
+      await waitFor(() => expect(projectSentBodies).toHaveLength(1));
+      expect(projectSentBodies[0]!.text).toContain("https://example.com/design");
+      expect(screen.queryByTestId("dispatch-pending-links")).toBeNull();
+
+      // 再次添加后支持点击移除
+      await user.click(plusBtn);
+      await user.click(await screen.findByTestId("dispatch-attach-link-item"));
+      await user.type(
+        await screen.findByTestId("dispatch-link-url-input"),
+        "https://example.com/remove-me",
+      );
+      await user.click(screen.getByTestId("dispatch-link-submit-btn"));
+      expect(await screen.findByTestId("dispatch-pending-links")).toBeInTheDocument();
+      await user.click(screen.getByTestId("remove-pending-link"));
+      expect(screen.queryByTestId("dispatch-pending-links")).toBeNull();
+
+      // 加号菜单内能力指令可正常打开斜杠面板
+      await user.click(plusBtn);
+      await user.click(await screen.findByTestId("cui-slash-trigger-btn"));
+      expect(await screen.findByTestId("cui-slash-palette")).toBeInTheDocument();
+
+      // Escape 可关闭加号菜单
+      await user.click(plusBtn);
+      expect(await screen.findByTestId("dispatch-attach-menu")).toBeInTheDocument();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByTestId("dispatch-attach-menu")).toBeNull();
+    });
+
+    it("模式 Switch 开关位于发送按钮旁且纯图标发送按钮不含「发送」文本", async () => {
+      const { projectSentBodies } = setupHarness();
+      const user = userEvent.setup();
+
+      render(
+        <StudioProvider>
+          <ProjectDispatcherChatView />
+        </StudioProvider>,
+      );
+
+      const shell = await screen.findByTestId("dispatch-composer-shell");
+      const sendBtn = within(shell).getByTestId("dispatch-chat-send");
+      const modeGroup = within(shell).getByTestId("dispatch-chat-mode-toggle");
+      const switchBtn = within(modeGroup).getByTestId("dispatch-chat-mode-switch");
+      const autoBtn = within(modeGroup).getByTestId("dispatch-chat-mode-auto");
+      const exploreBtn = within(modeGroup).getByTestId("dispatch-chat-mode-explore");
+
+      // 模式 Switch 与发送按钮处于同一右侧动作容器且紧邻发送按钮之前
+      expect(modeGroup.parentElement).toBe(sendBtn.parentElement);
+      expect(modeGroup.nextElementSibling).toBe(sendBtn);
+
+      // 纯图标发送按钮绝不包含「发送」等可见文字
+      expect(sendBtn.textContent?.trim()).toBe("");
+      expect(sendBtn.querySelector('svg[data-studio-icon="arrow-up"]')).not.toBeNull();
+      expect(sendBtn.getAttribute("aria-label")).toBeTruthy();
+
+      // Switch 语义与点击切换
+      expect(switchBtn).toHaveAttribute("role", "switch");
+      expect(switchBtn).toHaveAttribute("aria-checked", "false");
+      expect(autoBtn).toHaveAttribute("aria-pressed", "true");
+      expect(exploreBtn).toHaveAttribute("aria-pressed", "false");
+
+      await user.click(switchBtn);
+      expect(switchBtn).toHaveAttribute("aria-checked", "true");
+      expect(exploreBtn).toHaveAttribute("aria-pressed", "true");
+
+      const textarea = within(shell).getByTestId("dispatch-chat-input");
+      await user.type(textarea, "测试探索模式发送");
+      await user.click(sendBtn);
+
+      await waitFor(() => expect(projectSentBodies).toHaveLength(1));
+      expect(projectSentBodies[0]!.mode).toBe("explore");
+
+      await user.click(autoBtn);
+      expect(switchBtn).toHaveAttribute("aria-checked", "false");
+      expect(autoBtn).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("输入多行时自动增高，达到上限锁定并开启内部滚动，清空后回缩初始高度", async () => {
+      setupHarness();
+      const user = userEvent.setup();
+
+      render(
+        <StudioProvider>
+          <ProjectDispatcherChatView />
+        </StudioProvider>,
+      );
+
+      const textarea = (await screen.findByTestId(
+        "dispatch-chat-input",
+      )) as HTMLTextAreaElement;
+
+      let mockScrollHeight = 36;
+      Object.defineProperty(textarea, "scrollHeight", {
+        configurable: true,
+        get: () => mockScrollHeight,
+      });
+
+      // 输入 3 行未超限：增高且 overflowY 为 hidden
+      mockScrollHeight = 96;
+      fireEvent.change(textarea, { target: { value: "第一行\n第二行\n第三行" } });
+      await waitFor(() => {
+        expect(textarea.style.height).toBe("96px");
+        expect(textarea.style.overflowY).toBe("hidden");
+        expect(textarea.dataset.autosizeCapped).toBe("false");
+      });
+
+      // 输入超长文本超过上限：锁定 220px 且切换为 auto
+      mockScrollHeight = 340;
+      fireEvent.change(textarea, {
+        target: { value: Array.from({ length: 16 }, (_, i) => `第 ${i + 1} 行`).join("\n") },
+      });
+      await waitFor(() => {
+        expect(textarea.style.height).toBe("220px");
+        expect(textarea.style.overflowY).toBe("auto");
+        expect(textarea.dataset.autosizeCapped).toBe("true");
+      });
+
+      // 发送清空后回缩至最小高度
+      mockScrollHeight = 36;
+      await user.click(screen.getByTestId("dispatch-chat-send"));
+      await waitFor(() => {
+        expect(textarea.value).toBe("");
+        expect(textarea.style.height).toBe("36px");
+        expect(textarea.style.overflowY).toBe("hidden");
+        expect(textarea.dataset.autosizeCapped).toBe("false");
+      });
+    });
+  });
+
+  describe("3. 全局总控输入区集成契约（StudioGlobalDispatcherChatView）", () => {
+    it("聚合图片与链接入口进加号菜单、纯图标发送按钮且支持自适应增高", async () => {
+      const { globalSentBodies } = setupHarness();
+      const user = userEvent.setup();
+
+      render(
+        <StudioProvider>
+          <StudioGlobalDispatcherChatView />
+        </StudioProvider>,
+      );
+
+      const shell = await screen.findByTestId("global-composer-shell");
+      expect(within(shell).queryByLabelText("上传图片")).toBeNull();
+
+      const plusBtn = within(shell).getByTestId("global-attach-trigger-btn");
+      await user.click(plusBtn);
+      const menu = await screen.findByTestId("global-attach-menu");
+      expect(within(menu).getByTestId("global-attach-image-item")).toHaveTextContent("上传图片");
+      expect(within(menu).getByTestId("global-attach-link-item")).toHaveTextContent("添加链接");
+
+      // 添加链接并仅链接发送
+      await user.click(within(menu).getByTestId("global-attach-link-item"));
+      const linkForm = await screen.findByTestId("global-link-form");
+      await user.type(within(linkForm).getByTestId("dispatch-link-url-input"), "https://global.example.com");
+      await user.click(within(linkForm).getByTestId("dispatch-link-submit-btn"));
+
+      const sendBtn = within(shell).getByTestId("global-dispatch-send-btn");
+      expect(sendBtn.textContent?.trim()).toBe("");
+      expect(sendBtn.querySelector('svg[data-studio-icon="arrow-up"]')).not.toBeNull();
+
+      await user.click(sendBtn);
+      await waitFor(() => expect(globalSentBodies).toHaveLength(1));
+      expect(globalSentBodies[0]!.text).toContain("https://global.example.com");
+
+      // 全局输入框自适应增高
+      const textarea = within(shell).getByTestId(
+        "global-dispatch-chat-input",
+      ) as HTMLTextAreaElement;
+      let mockScrollHeight = 40;
+      Object.defineProperty(textarea, "scrollHeight", {
+        configurable: true,
+        get: () => mockScrollHeight,
+      });
+
+      mockScrollHeight = 148;
+      fireEvent.change(textarea, { target: { value: "跨项目长指令\n第二行\n第三行" } });
+      await waitFor(() => {
+        expect(textarea.style.height).toBe("148px");
+        expect(textarea.style.overflowY).toBe("hidden");
+      });
+
+      mockScrollHeight = 320;
+      fireEvent.change(textarea, { target: { value: "超长全局指令".repeat(20) } });
+      await waitFor(() => {
+        expect(textarea.style.height).toBe("220px");
+        expect(textarea.style.overflowY).toBe("auto");
+      });
+    });
+  });
+});

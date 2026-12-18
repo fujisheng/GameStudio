@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildAndroidApkSigningPayload,
   buildWebBundleSigningPayload,
+  DEFAULT_GITHUB_UPDATE_REPO,
 } from "@gamestudio/protocol";
 import { UpdateDistributionSettingsCard } from "../src/components/UpdateDistributionSettingsCard";
 import { NativeUpdateToast } from "../src/components/NativeUpdateToast";
@@ -16,7 +17,9 @@ import {
   getBlacklistedUpdateVersions,
   loadUpdatePreferences,
   saveUpdatePreferences,
+  DEFAULT_UPDATE_PREFERENCES,
 } from "../src/lib/update-manager";
+import { registerStudioServiceWorker } from "../src/lib/web-build";
 
 describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollback & Offline)", () => {
   const originalFetch = globalThis.fetch;
@@ -291,10 +294,9 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
       within(card).getByTestId("update-mirror-url-input"),
       "https://updates.example.com",
     );
-    await user.type(
-      within(card).getByTestId("update-github-repo-input"),
-      "gamestudio/gamestudio",
-    );
+    const githubInput = within(card).getByTestId("update-github-repo-input");
+    await user.clear(githubInput);
+    await user.type(githubInput, "gamestudio/gamestudio");
     await user.click(within(card).getByTestId("update-save-prefs-button"));
 
     expect(loadUpdatePreferences().mirrorBaseUrl).toBe("https://updates.example.com");
@@ -436,6 +438,79 @@ describe("Unified Client Update Manager (LAN -> Mirror -> GitHub, L1/L2, Rollbac
       expect(invokeSpy).toHaveBeenCalledWith(
         "install_desktop_update",
         expect.objectContaining({ relaunch: true }),
+      );
+    });
+  });
+
+  it("defaults githubRepo to fujisheng/GameStudio so fresh desktop builds check GitHub Releases automatically, and skips SW registration inside Tauri", async () => {
+    expect(DEFAULT_UPDATE_PREFERENCES.githubRepo).toBe(DEFAULT_GITHUB_UPDATE_REPO);
+    const defaultSources = buildUpdateSources({
+      channel: "stable",
+      lanServerBaseUrl: "http://127.0.0.1:3900",
+    });
+    expect(defaultSources.map((s) => s.kind)).toEqual(["lan", "github"]);
+    expect(defaultSources[1]?.desktopEndpointUrl).toBe(
+      `https://github.com/${DEFAULT_GITHUB_UPDATE_REPO}/releases/latest/download/latest.json`,
+    );
+
+    // Inside Tauri WebView, registerStudioServiceWorker must NOT register /sw.js (avoids stale WebView2 cache)
+    const registerSpy = vi.fn(async () => ({ unregister: vi.fn() }));
+    const unregisterSpy = vi.fn(async () => true);
+    const getRegistrationsSpy = vi.fn(async () => [{ unregister: unregisterSpy }]);
+    Object.defineProperty(window.navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        register: registerSpy,
+        getRegistrations: getRegistrationsSpy,
+      },
+    });
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (cmd: string) => {
+        if (cmd === "get_desktop_runtime_info") {
+          return {
+            serverUrl: "http://127.0.0.1:3900",
+            managedServer: true,
+            appVersion: "0.4.14",
+            localServerAvailable: true,
+          };
+        }
+        return null;
+      }),
+    };
+
+    registerStudioServiceWorker();
+    window.dispatchEvent(new Event("load"));
+    await waitFor(() => {
+      expect(getRegistrationsSpy).toHaveBeenCalled();
+    });
+    expect(registerSpy).not.toHaveBeenCalled();
+    expect(unregisterSpy).toHaveBeenCalled();
+
+    // UpdateDistributionSettingsCard displays desktop shell version alongside serverVersion
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/updates/status")) {
+        return new Response(
+          JSON.stringify({
+            serverVersion: "0.4.14",
+            channel: "stable",
+            hasDesktopLatest: false,
+            hasMobileManifest: false,
+            desktopLatest: null,
+            mobileManifest: null,
+            history: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    render(<UpdateDistributionSettingsCard canManage={true} />);
+    const card = await screen.findByTestId("update-settings-card");
+    await waitFor(() => {
+      expect(within(card).getByTestId("update-version-summary")).toHaveTextContent(
+        "桌面端 v0.4.14",
       );
     });
   });

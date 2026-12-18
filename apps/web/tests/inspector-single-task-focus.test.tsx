@@ -664,6 +664,21 @@ function makeMessages(projectId: string): DispatchMessage[] {
       createdAt: t0 + 26_000,
       resolvedAt: null,
     },
+    {
+      id: "m-outcome-sibling-newer",
+      projectId,
+      role: "dispatcher",
+      kind: "outcome_card",
+      contentMd: "同批次打击音效合成已完成并归档。",
+      payload: {
+        ticketId: "job-sibling-newer",
+        capsuleMessageId: "cap-shared",
+      },
+      status: "sent",
+      decisionChoice: null,
+      createdAt: t0 + 28_000,
+      resolvedAt: null,
+    },
   ];
 }
 
@@ -1092,7 +1107,8 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     expect(
       await within(reportView).findByText(/彻底消除 rAF 每帧 DOM 抖动/),
     ).toBeInTheDocument();
-    expect(within(reportView).getByText("五维 5/5")).toBeInTheDocument();
+    expect(within(reportView).getByTestId("drawer-report-type-badge")).toHaveTextContent("界面交互");
+    expect(within(reportView).getByText("完整度 5/5")).toBeInTheDocument();
     expect(within(reportView).getByText("结构化提交")).toBeInTheDocument();
 
     // Structured dimensions are accessible inside drawer
@@ -1183,8 +1199,11 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
       await within(drawer).findByTestId("drawer-focused-task-header"),
     ).toHaveTextContent("核心战斗 HUD 重构与动效打磨");
 
-    // Click sibling job chip -> seamlessly refocuses onto job-sibling-newer without showing job-target-a
-    await user.click(screen.getByTestId("capsule-job-chip-job-sibling-newer"));
+    expect(screen.queryByTestId("progress-capsule-cap-shared")).toBeNull();
+    // Click sibling outcome card -> seamlessly refocuses onto job-sibling-newer without showing job-target-a
+    await user.click(
+      screen.getByTestId("outcome-open-report-m-outcome-sibling-newer"),
+    );
     await waitFor(() => {
       expect(fetchedReportTaskIds).toContain("job-sibling-newer");
     });
@@ -1228,6 +1247,7 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     ).toBeNull();
 
     // 2. Run a capability tool via CUI slash palette -> switches to project overview and shows capability preview
+    await user.click(screen.getByTestId("dispatch-attach-trigger-btn"));
     await user.click(screen.getByTestId("cui-slash-trigger-btn"));
     await user.click(
       await screen.findByTestId("cui-slash-item-gs-vfx-unity-authoring"),

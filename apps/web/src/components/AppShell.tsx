@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { StudioIcon } from "./icons";
 import { PanelResizeHandle } from "./ui/PanelResizeHandle";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
@@ -8,17 +15,25 @@ import {
   resolveProjectDispatchSignal,
 } from "../lib/status-signals";
 import { api, type HealthzStatus } from "../lib/api";
+import {
+  consumeTopBackOverlay,
+  hasActiveBackOverlay,
+} from "../lib/back-overlay-registry";
 import { MOTION_DURATIONS, useAnimatedPresence } from "../lib/motion";
 import {
   formatMobileConnectionLabel,
   resolveMobileBackAction,
 } from "../lib/mobile-navigation";
 import {
+  isCapacitorRuntime,
+  isMacDesktopPlatform,
   isNativeAppRuntime,
-  isTauriRuntime,
+  minimizeOrExitMobileApp,
   subscribeCapacitorBackButton,
   subscribeMobileKeyboard,
+  triggerHapticFeedback,
 } from "../lib/runtime";
+import { SETTINGS_SECTION_LABELS } from "../lib/settings-catalog";
 import {
   DEFAULT_LEFT_SIDEBAR_WIDTH,
   MIN_LEFT_SIDEBAR_WIDTH,
@@ -115,13 +130,21 @@ export function AppShell() {
     refreshSubscriptionUsage,
     openSettings,
     navigationBackTarget,
+    anyNavigationBackTarget,
+    canGoBackNavigation,
     goBackNavigation,
+    goForwardNavigation,
+    clearNavigationBackTarget,
     dispatchOverview,
     globalBoardVersion,
     bumpGlobalDispatchVersion,
     markDecisionResolved,
     projectViewMode,
     setProjectViewMode,
+    knowledgeMobilePane,
+    reportsMobilePane,
+    capabilitiesMobilePane,
+    exitMobileSubPane,
     focusedWorkerSessionJobId,
     workerSessionReturnView,
     activeWorkerSessionHeader,
@@ -135,6 +158,8 @@ export function AppShell() {
     isGlobalOutcomeUnread,
     markProjectOutcomeSeen,
     executionDrawerOpen,
+    selectedExecutionDiffFilePath,
+    clearReportFileDiff,
     openExecutionDrawer,
     toggleExecutionDrawer,
     closeExecutionDrawer,
@@ -144,6 +169,8 @@ export function AppShell() {
     setCreateProjectModalOpen,
     accountModalOpen,
     setAccountModalOpen,
+    launchWorkflowModalState,
+    setLaunchWorkflowModalState,
     loadingData,
     syncStatus,
     syncError,
@@ -173,6 +200,9 @@ export function AppShell() {
   const [mobileDrawerAccountMenuOpen, setMobileDrawerAccountMenuOpen] = useState(false);
   const [mobileDrawerQuotaPopoverOpen, setMobileDrawerQuotaPopoverOpen] = useState(false);
   const [mobileTopAccountMenuOpen, setMobileTopAccountMenuOpen] = useState(false);
+  const [mobileExitHintVisible, setMobileExitHintVisible] = useState(false);
+  const lastRootBackAtRef = useRef<number>(0);
+  const mobileExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mobileEdgeTouchRef = useRef<{ x: number; y: number } | null>(null);
   const [healthz, setHealthz] = useState<HealthzStatus | null>(null);
   const [dismissedUpdateBuildId, setDismissedUpdateBuildId] = useState<string | null>(null);
@@ -238,7 +268,7 @@ export function AppShell() {
   const showConnectionSyncBanner =
     syncStatus === "error" ||
     (hasEverConnectedWsRef.current && wsStatus !== "connected");
-  const isDesktop = isTauriRuntime();
+  const isMacDesktop = isMacDesktopPlatform();
   const isNativeApp = isNativeAppRuntime();
   const frontendFreshness = evaluateFrontendFreshness({
     clientBuildId: getClientWebBuildId(),
@@ -350,6 +380,19 @@ export function AppShell() {
     return subscribeMobileKeyboard(() => undefined);
   }, []);
 
+  const activeMobileSubPane: "list" | "reader" =
+    activeTab === "chat"
+      ? projectViewMode === "knowledge"
+        ? knowledgeMobilePane
+        : projectViewMode === "reports"
+          ? reportsMobilePane
+          : projectViewMode === "skills"
+            ? capabilitiesMobilePane
+            : "list"
+      : activeTab === "capabilities"
+        ? capabilitiesMobilePane
+        : "list";
+
   const backStateRef = useRef({
     mobileQuotaPopoverOpen,
     mobileTopAccountMenuOpen,
@@ -358,9 +401,14 @@ export function AppShell() {
     quotaPopoverOpen,
     accountMenuOpen,
     executionDrawerOpen,
+    executionDiffOpen: Boolean(executionDrawerOpen && selectedExecutionDiffFilePath),
     activeInspectorTaskId,
     createProjectModalOpen,
     accountModalOpen,
+    launchWorkflowModalOpen: launchWorkflowModalState.open,
+    focusedWorkerSessionJobId,
+    activeMobileSubPane,
+    canGoBackNavigation,
     activeTab,
     projectViewMode,
   });
@@ -372,68 +420,154 @@ export function AppShell() {
     quotaPopoverOpen,
     accountMenuOpen,
     executionDrawerOpen,
+    executionDiffOpen: Boolean(executionDrawerOpen && selectedExecutionDiffFilePath),
     activeInspectorTaskId,
     createProjectModalOpen,
     accountModalOpen,
+    launchWorkflowModalOpen: launchWorkflowModalState.open,
+    focusedWorkerSessionJobId,
+    activeMobileSubPane,
+    canGoBackNavigation,
     activeTab,
     projectViewMode,
   };
 
   useEffect(() => {
-    return subscribeCapacitorBackButton(() => {
-      const action = resolveMobileBackAction(backStateRef.current);
-      switch (action) {
-        case "close_mobile_quota_popover":
-          setMobileQuotaPopoverOpen(false);
-          break;
-        case "close_mobile_top_account_menu":
-          setMobileTopAccountMenuOpen(false);
-          break;
-        case "close_mobile_drawer_account_menu":
-          setMobileDrawerAccountMenuOpen(false);
-          break;
-        case "close_mobile_drawer":
-          setMobileDrawerAccountMenuOpen(false);
-          setMobileDrawerOpen(false);
-          break;
-        case "close_quota_popover":
-          setQuotaPopoverOpen(false);
-          break;
-        case "close_account_menu":
-          setAccountMenuOpen(false);
-          break;
-        case "close_execution_drawer":
-          closeExecutionDrawer();
-          break;
-        case "close_task_inspector":
-          setActiveInspectorTaskId(null);
-          break;
-        case "close_create_project_modal":
-          setCreateProjectModalOpen(false);
-          break;
-        case "close_account_modal":
-          setAccountModalOpen(false);
-          break;
-        case "return_chat_view":
-          setProjectViewMode("chat");
-          break;
-        case "return_global_home":
-          setActiveTab("global_home");
-          break;
-        case "none":
-          break;
+    return () => {
+      if (mobileExitTimerRef.current) {
+        clearTimeout(mobileExitTimerRef.current);
       }
+    };
+  }, []);
+
+  const handleUnifiedMobileBack = useCallback(() => {
+    const cur = backStateRef.current;
+    const action = resolveMobileBackAction({
+      ...cur,
+      hasActiveOverlay: hasActiveBackOverlay(),
     });
+    switch (action) {
+      case "close_active_overlay":
+        consumeTopBackOverlay();
+        break;
+      case "close_mobile_quota_popover":
+        setMobileQuotaPopoverOpen(false);
+        break;
+      case "close_mobile_top_account_menu":
+        setMobileTopAccountMenuOpen(false);
+        break;
+      case "close_mobile_drawer_account_menu":
+        setMobileDrawerAccountMenuOpen(false);
+        break;
+      case "close_mobile_drawer":
+        setMobileDrawerAccountMenuOpen(false);
+        setMobileDrawerOpen(false);
+        break;
+      case "close_quota_popover":
+        setQuotaPopoverOpen(false);
+        break;
+      case "close_account_menu":
+        setAccountMenuOpen(false);
+        break;
+      case "close_execution_diff":
+        clearReportFileDiff();
+        break;
+      case "close_execution_drawer":
+        closeExecutionDrawer();
+        break;
+      case "close_task_inspector":
+        setActiveInspectorTaskId(null);
+        break;
+      case "close_create_project_modal":
+        setCreateProjectModalOpen(false);
+        break;
+      case "close_account_modal":
+        setAccountModalOpen(false);
+        break;
+      case "close_launch_workflow_modal":
+        setLaunchWorkflowModalState({ open: false });
+        break;
+      case "navigate_history_back":
+        goBackNavigation();
+        break;
+      case "close_worker_live_session":
+        closeWorkerLiveSession();
+        break;
+      case "exit_mobile_sub_pane":
+        if (cur.activeTab === "capabilities" || cur.projectViewMode === "skills") {
+          exitMobileSubPane("capabilities");
+        } else if (cur.projectViewMode === "knowledge") {
+          exitMobileSubPane("knowledge");
+        } else if (cur.projectViewMode === "reports") {
+          exitMobileSubPane("reports");
+        }
+        break;
+      case "return_chat_view":
+        setProjectViewMode("chat");
+        break;
+      case "return_global_home":
+        setActiveTab("global_home", { navigationMode: "peer" });
+        clearNavigationBackTarget();
+        break;
+      case "none": {
+        if (isCapacitorRuntime()) {
+          const now = Date.now();
+          if (now - lastRootBackAtRef.current <= 2000) {
+            lastRootBackAtRef.current = 0;
+            setMobileExitHintVisible(false);
+            if (mobileExitTimerRef.current) {
+              clearTimeout(mobileExitTimerRef.current);
+              mobileExitTimerRef.current = null;
+            }
+            void minimizeOrExitMobileApp();
+          } else {
+            lastRootBackAtRef.current = now;
+            setMobileExitHintVisible(true);
+            if (mobileExitTimerRef.current) {
+              clearTimeout(mobileExitTimerRef.current);
+            }
+            mobileExitTimerRef.current = setTimeout(() => {
+              setMobileExitHintVisible(false);
+              mobileExitTimerRef.current = null;
+            }, 2000);
+          }
+        }
+        break;
+      }
+    }
   }, [
+    clearNavigationBackTarget,
+    clearReportFileDiff,
     closeExecutionDrawer,
+    closeWorkerLiveSession,
+    exitMobileSubPane,
+    goBackNavigation,
     setAccountModalOpen,
     setActiveInspectorTaskId,
     setActiveTab,
     setCreateProjectModalOpen,
+    setLaunchWorkflowModalState,
     setProjectViewMode,
   ]);
 
   useEffect(() => {
+    return subscribeCapacitorBackButton(() => {
+      handleUnifiedMobileBack();
+    });
+  }, [handleUnifiedMobileBack]);
+
+  useEffect(() => {
+    const isEditableElement = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      return (
+        el.tagName === "INPUT" ||
+        el.tagName === "TEXTAREA" ||
+        el.tagName === "SELECT" ||
+        el.isContentEditable
+      );
+    };
+
     const handleShortcut = (event: KeyboardEvent) => {
       if (
         (event.metaKey || event.ctrlKey) &&
@@ -471,6 +605,28 @@ export function AppShell() {
           return next;
         });
       } else if (
+        ((event.metaKey && !event.ctrlKey && !event.altKey && event.key === "[") ||
+          (event.altKey &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            event.key === "ArrowLeft")) &&
+        !event.shiftKey &&
+        !isEditableElement(event.target)
+      ) {
+        event.preventDefault();
+        goBackNavigation();
+      } else if (
+        ((event.metaKey && !event.ctrlKey && !event.altKey && event.key === "]") ||
+          (event.altKey &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            event.key === "ArrowRight")) &&
+        !event.shiftKey &&
+        !isEditableElement(event.target)
+      ) {
+        event.preventDefault();
+        goForwardNavigation();
+      } else if (
         event.key === "Escape" &&
         !event.defaultPrevented &&
         !event.isComposing
@@ -492,9 +648,31 @@ export function AppShell() {
         }
       }
     };
+
+    const handleMouseUp = (event: MouseEvent) => {
+      if (event.button === 3) {
+        event.preventDefault();
+        goBackNavigation();
+      } else if (event.button === 4) {
+        event.preventDefault();
+        goForwardNavigation();
+      }
+    };
+
     window.addEventListener("keydown", handleShortcut);
-    return () => window.removeEventListener("keydown", handleShortcut);
-  }, [closeExecutionDrawer, effectiveProjectId, toggleExecutionDrawer]);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("keydown", handleShortcut);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [
+    closeExecutionDrawer,
+    effectiveProjectId,
+    goBackNavigation,
+    goForwardNavigation,
+    setLeftSidebarCollapsed,
+    toggleExecutionDrawer,
+  ]);
 
   const inboxCount = inbox.blockers.length + inbox.gates.length;
   const triageCount =
@@ -674,9 +852,11 @@ export function AppShell() {
               setMobileTopAccountMenuOpen(false);
               setMobileDrawerOpen(true);
             }}
-            onSetActiveTab={setActiveTab}
+            onSetActiveTab={(tab) => setActiveTab(tab, { navigationMode: "drill" })}
             onOpenSettings={openSettings}
-            onOpenProjectView={openProjectView}
+            onOpenProjectView={(projectId, mode) =>
+              openProjectView(projectId, mode, { navigationMode: "drill" })
+            }
             onInspectTask={(task) => {
               markProjectOutcomeSeen?.(task.projectId);
               openExecutionDrawer(
@@ -793,10 +973,27 @@ export function AppShell() {
         if (!t) return;
         const dx = t.clientX - start.x;
         const dy = Math.abs(t.clientY - start.y);
-        if (!mobileDrawerOpen && start.x <= 36 && dx > 52 && dy < 48) {
-          setMobileQuotaPopoverOpen(false);
-          setMobileTopAccountMenuOpen(false);
-          setMobileDrawerOpen(true);
+        if (
+          !mobileDrawerOpen &&
+          !hasActiveBackOverlay() &&
+          start.x <= 36 &&
+          dx > 52 &&
+          dy < 48
+        ) {
+          const isDeepMobileView =
+            inWorkerLiveSession ||
+            activeMobileSubPane === "reader" ||
+            activeTab === "settings" ||
+            (activeTab !== "global_home" &&
+              anyNavigationBackTarget?.trigger === "drill");
+          if (isDeepMobileView) {
+            void triggerHapticFeedback("light");
+            handleUnifiedMobileBack();
+          } else {
+            setMobileQuotaPopoverOpen(false);
+            setMobileTopAccountMenuOpen(false);
+            setMobileDrawerOpen(true);
+          }
         }
       }}
       className="gs-page h-dvh w-full overflow-hidden flex flex-col lg:flex-row"
@@ -826,7 +1023,7 @@ export function AppShell() {
         <div
           data-tauri-drag-region
           className={`flex h-11 shrink-0 items-center justify-between gap-2 min-w-0 overflow-hidden ${
-            isDesktop ? "pl-[78px]" : "pl-3.5"
+            isMacDesktop ? "pl-[78px]" : "pl-3.5"
           } pr-3`}
         >
           <div data-tauri-drag-region className="flex items-center gap-2 min-w-0 shrink-0">
@@ -1829,7 +2026,7 @@ export function AppShell() {
                 data-testid="nav-settings"
                 onClick={() => {
                   setAccountMenuOpen(false);
-                  setActiveTab("settings");
+                  openSettings("general");
                 }}
                 className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition ${
                   activeTab === "settings" ? "gs-nav-item-active" : "gs-nav-item"
@@ -1986,7 +2183,7 @@ export function AppShell() {
         <header
           data-tauri-drag-region
           className={`gs-topbar gs-chrome hidden lg:flex h-11 shrink-0 items-center justify-between gap-3 border-b overflow-hidden ${
-            isDesktop && leftSidebarCollapsed ? "pl-[78px]" : "pl-3.5"
+            isMacDesktop && leftSidebarCollapsed ? "pl-[78px]" : "pl-3.5"
           } pr-5 text-xs transition-[padding-left] duration-[var(--gs-dur-panel)]`}
         >
           <div data-tauri-drag-region className="flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
@@ -2021,18 +2218,24 @@ export function AppShell() {
                 <StudioIcon name="panel-left-close" size="md" weight="duotone" />
               )}
             </button>
-            {!inWorkerLiveSession && navigationBackTarget && (
-              <button
-                type="button"
-                data-tauri-drag-region="false"
-                data-testid="topbar-back-button"
-                title={`返回 ${navigationBackTarget.label}`}
-                onClick={goBackNavigation}
-                className="gs-btn-ghost inline-flex h-7 max-w-[160px] min-w-0 shrink items-center gap-1 rounded-lg border px-2 text-[11.5px] font-medium text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
-              >
-                <StudioIcon name="arrow-left" size="xs" />
-                <span className="truncate">返回 {navigationBackTarget.label}</span>
-              </button>
+            {navigationBackTarget && (
+              <>
+                <button
+                  type="button"
+                  data-tauri-drag-region="false"
+                  data-testid="topbar-back-button"
+                  aria-label={`返回 ${navigationBackTarget.label}`}
+                  title={`返回 ${navigationBackTarget.label} (${isMacDesktop ? "⌘[" : "Alt+←"})`}
+                  onClick={() => goBackNavigation()}
+                  className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                >
+                  <StudioIcon name="arrow-left" size="sm" />
+                </button>
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-px shrink-0 bg-[var(--gs-hairline)]"
+                />
+              </>
             )}
             {inWorkerLiveSession && effectiveProject && focusedWorkerSessionJobId ? (
               <WorkerSessionBreadcrumb
@@ -2059,6 +2262,7 @@ export function AppShell() {
                       "project",
                       workerSessionReturnView ?? null,
                     ),
+                    { navigationMode: "peer" },
                   )
                 }
                 onNavigateTask={() =>
@@ -2068,12 +2272,14 @@ export function AppShell() {
                       "task",
                       workerSessionReturnView ?? null,
                     ),
+                    { navigationMode: "peer" },
                   )
                 }
                 onSwitchSiblingJob={(nextJobId) =>
                   openWorkerLiveSession?.(nextJobId, {
                     projectId: effectiveProject.id,
                     returnView: workerSessionReturnView ?? "board",
+                    replace: true,
                   })
                 }
                 onSelectAssignment={(assignmentId) =>
@@ -2084,13 +2290,30 @@ export function AppShell() {
               />
             ) : activeTab === "chat" && effectiveProject ? (
               <>
-                <span
-                  data-tauri-drag-region
-                  title={effectiveProject.name}
-                  className="text-[13px] font-semibold tracking-[-0.015em] min-w-0 truncate max-w-[220px]"
-                >
-                  {effectiveProject.name}
-                </span>
+                {projectViewMode !== "chat" ? (
+                  <button
+                    type="button"
+                    data-tauri-drag-region="false"
+                    data-testid="topbar-breadcrumb-project"
+                    title={`前往 ${effectiveProject.name} 总控对话`}
+                    onClick={() =>
+                      openProjectView(effectiveProject.id, "chat", {
+                        navigationMode: "peer",
+                      })
+                    }
+                    className="rounded-md px-1.5 py-0.5 text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition min-w-0 truncate max-w-[220px]"
+                  >
+                    {effectiveProject.name}
+                  </button>
+                ) : (
+                  <span
+                    data-tauri-drag-region
+                    title={effectiveProject.name}
+                    className="text-[13px] font-semibold tracking-[-0.015em] min-w-0 truncate max-w-[220px]"
+                  >
+                    {effectiveProject.name}
+                  </span>
+                )}
                 <StudioIcon
                   name="chevron-right"
                   size="xs"
@@ -2112,7 +2335,28 @@ export function AppShell() {
                   </span>
                 )}
               </>
-            ) : inGlobalView ? (
+            ) : activeTab === "settings" ? (
+              <>
+                <span
+                  data-tauri-drag-region
+                  className="text-[13px] font-semibold tracking-[-0.015em]"
+                >
+                  设置中心
+                </span>
+                <StudioIcon
+                  name="chevron-right"
+                  size="xs"
+                  tone="muted"
+                  className="opacity-55 shrink-0"
+                />
+                <span data-tauri-drag-region className="gs-text-muted font-medium">
+                  {SETTINGS_SECTION_LABELS[settingsSection] ?? "常规"}
+                </span>
+              </>
+            ) : inGlobalView ||
+              activeTab === "triage" ||
+              activeTab === "inbox" ||
+              activeTab === "capabilities" ? (
               <>
                 <span
                   data-tauri-drag-region
@@ -2154,9 +2398,6 @@ export function AppShell() {
                   {TAB_TITLES[activeTab]}
                 </span>
                 {activeTab !== "dashboard" &&
-                  activeTab !== "settings" &&
-                  activeTab !== "triage" &&
-                  activeTab !== "capabilities" &&
                   effectiveProject && (
                     <>
                       <StudioIcon
@@ -2371,7 +2612,25 @@ export function AppShell() {
           onOpenAccountModal={() => setAccountModalOpen(true)}
           onRefreshAll={() => void refreshAll()}
           onLogout={() => void logout()}
-          onReturnGlobalHome={() => setActiveTab("global_home")}
+          canGoBack={Boolean(
+            (activeTab !== "global_home" ||
+              inWorkerLiveSession ||
+              activeMobileSubPane === "reader") &&
+              (canGoBackNavigation ||
+                inWorkerLiveSession ||
+                activeMobileSubPane === "reader" ||
+                activeTab !== "global_home"),
+          )}
+          backLabel={anyNavigationBackTarget?.label ?? null}
+          onNavigateBack={handleUnifiedMobileBack}
+          onReturnGlobalHome={() => {
+            setActiveTab("global_home", { navigationMode: "peer" });
+            clearNavigationBackTarget();
+          }}
+          inWorkerLiveSession={inWorkerLiveSession}
+          workerRoleLabel={activeWorkerSessionHeader?.roleLabel ?? null}
+          workerTaskTitle={activeWorkerSessionHeader?.taskTitle ?? null}
+          mobileSubPane={activeMobileSubPane}
         />
 
         {/* 断线重连 / 同步异常轻提示条（正常在线时零渲染，不增加顶栏负担） */}
@@ -2446,6 +2705,16 @@ export function AppShell() {
       <LaunchWorkflowModal />
       <LanPairingApprovalToast />
       <NativeUpdateToast serverVersion={healthz?.serverVersion ?? null} />
+      {mobileExitHintVisible && (
+        <div
+          data-testid="mobile-exit-toast"
+          role="status"
+          aria-live="polite"
+          className="gs-surface-elevated gs-floating pointer-events-none fixed bottom-6 left-1/2 z-50 -translate-x-1/2 rounded-full border border-[var(--gs-border-strong)] px-3.5 py-1.5 text-xs font-medium text-[var(--gs-text)] lg:hidden"
+        >
+          再按一次返回退出 GameStudio
+        </div>
+      )}
       {showFrontendUpdateToast && (
         <div
           data-testid="frontend-update-toast"
@@ -2498,7 +2767,10 @@ export function AppShell() {
         isProjectSubviewUnread={isProjectSubviewUnread}
         markProjectOutcomeSeen={markProjectOutcomeSeen}
         markProjectSubviewSeen={markProjectSubviewSeen}
-        onOpenGlobalHome={() => setActiveTab("global_home")}
+        onOpenGlobalHome={() => {
+          setActiveTab("global_home", { navigationMode: "peer" });
+          clearNavigationBackTarget();
+        }}
         onSelectProjectChat={openProjectChat}
         onOpenProjectView={openProjectView}
         onRefreshRuntime={() => void handleRefreshRuntime()}

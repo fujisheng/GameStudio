@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { StudioIcon } from "../icons";
+import { useBackOverlay } from "../../lib/back-overlay-registry";
 import { formatBytes } from "../../lib/format";
 import { usePrefersReducedMotion } from "../../lib/motion";
 import {
@@ -77,6 +78,7 @@ export function MediaLightbox({
   const safeIndex =
     items.length > 0 ? Math.min(Math.max(0, index), items.length - 1) : 0;
   const activeItem = open && items.length > 0 ? (items[safeIndex] ?? null) : null;
+  useBackOverlay(Boolean(activeItem), onClose, "media-lightbox");
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);

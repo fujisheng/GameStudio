@@ -807,4 +807,355 @@ describe("Wiki Admission Governance & Structured Task Report System", () => {
     expect(persisted?.outcome.metrics[0]?.length).toBeLessThanOrEqual(400);
     expect(persisted?.architecture.boundaries[0]?.length).toBeLessThanOrEqual(400);
   });
+
+  it("5. supports typed task reports across art/design/bugfix/research/qa, type filtering, domain highlights, synthesis, and type switching", async () => {
+    const workspace = createTempDir("gs-typed-reports-ws-");
+    seedLegacyImportedWorkspace(workspace);
+    const tinyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+      "base64",
+    );
+    fs.mkdirSync(path.join(workspace, "artifacts/vfx"), { recursive: true });
+    fs.writeFileSync(path.join(workspace, "artifacts/vfx/boss-slash.png"), tinyPng);
+
+    const { server, cookie } = await setupServer();
+    const projRes = await server.app.inject({
+      method: "POST",
+      url: "/api/dispatch/projects",
+      headers: { cookie },
+      payload: {
+        name: "TypedReportsGame",
+        idea: "测试任务报告类型化存储、筛选、合成与差异化渲染",
+        localPath: workspace,
+        autoStart: false,
+      },
+    });
+    expect(projRes.statusCode).toBe(201);
+    const { project } = projRes.json() as { project: { id: string } };
+    const now = Date.now();
+
+    const insertJob = server.db.prepare(
+      `INSERT INTO orca_worker_jobs (
+         id, project_id, task_title, role_label, task_type, agent_id, model_id,
+         worktree_mode, spec_md, status, result_summary,
+         created_at, updated_at, finished_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+
+    insertJob.run(
+      "job-art-1",
+      project.id,
+      "Boss 蓄力斩击粒子与音效制作",
+      "VFX Artist",
+      "art_audio",
+      "codex",
+      "gpt-5",
+      "isolated_worktree",
+      "制作 Boss 斩击粒子特效并输出 6 宫格预览图",
+      "done",
+      "已输出粒子特效预览图。",
+      now - 50_000,
+      now - 10_000,
+      now - 10_000,
+    );
+    insertJob.run(
+      "job-design-1",
+      project.id,
+      "核心体力和抽卡保底系统策划案",
+      "System Designer",
+      "design",
+      "claude",
+      "claude-sonnet-4-6",
+      "serial_shared",
+      "编写体力与抽卡保底策划",
+      "done",
+      "已完成策划。",
+      now - 45_000,
+      now - 9_000,
+      now - 9_000,
+    );
+    insertJob.run(
+      "job-bug-synth-1",
+      project.id,
+      "修复任务切换时报告编辑草稿未清空的问题",
+      "Bug Fix Engineer",
+      "coding",
+      "opencode",
+      "gemini-4",
+      "isolated_worktree",
+      "修复任务切换草稿串联",
+      "done",
+      [
+        "## 问题现象",
+        "编辑 A 任务报告后点击 B 任务，编辑器仍保留 A 的草稿。",
+        "",
+        "## 根因定位",
+        "切换 taskId 时仅更新了 targetId，未重置 draft 状态。",
+        "",
+        "## 修复实施方案",
+        "- 在 handleSelectTask 与 effect 中同步清空 draft 并退出编辑态",
+        "",
+        "## 回归验证",
+        "- Vitest 单测与 Playwright 验证全部通过",
+      ].join("\n"),
+      now - 40_000,
+      now - 8_000,
+      now - 8_000,
+    );
+    insertJob.run(
+      "job-research-1",
+      project.id,
+      "Web 游戏音效方案对比调研",
+      "Audio Researcher",
+      "design",
+      "antigravity",
+      "gemini",
+      "serial_shared",
+      "调研打击音效实现方案",
+      "done",
+      "完成对比调研。",
+      now - 35_000,
+      now - 7_000,
+      now - 7_000,
+    );
+    insertJob.run(
+      "job-qa-1",
+      project.id,
+      "v0.4.15 实机盲审与回归验收",
+      "QA Auditor",
+      "qa_verify",
+      "claude",
+      "claude-sonnet-4-6",
+      "serial_shared",
+      "独立盲审验证",
+      "done",
+      "完成独立盲审。",
+      now - 30_000,
+      now - 6_000,
+      now - 6_000,
+    );
+
+    // 提交美术类型报告（无技术选型/架构设计，也应满 4/4）
+    const putArt = await server.app.inject({
+      method: "PUT",
+      url: `/api/projects/${project.id}/task-reports/job-art-1`,
+      headers: { cookie },
+      payload: {
+        reportType: "art_asset",
+        executiveSummary: "交付 Boss 蓄力斩击粒子与 6 宫格暗亮对比预览",
+        typedData: {
+          artAudio: {
+            creativeDirection: "冷青主锋搭配高对比琥珀残影",
+            styleRationale: "贴合赛博水墨暗调场景，保证 0.3s 蓄力前摇清晰可读",
+            assetSpecs: [
+              {
+                name: "Boss 斩击特效",
+                assetType: "vfx",
+                path: "artifacts/vfx/boss-slash.png",
+                specs: "Particle <= 120, 60fps 稳定",
+                notes: "暗/亮双底无过曝",
+              },
+            ],
+            productionPipeline: "程序化噪声贴图 + URP Shader + 序列帧导出",
+            engineIntegrationNotes: "挂载至 weapon_tip 骨骼节点",
+            reviewChecklist: ["6 宫格连拍无裁切", "暗亮双底均清晰可见"],
+          },
+        },
+        outcome: {
+          achieved: "美术资产一次过审入库",
+          verification: "Playwright 实机预览确认清晰",
+        },
+        processArtifactPaths: ["artifacts/vfx/boss-slash.png"],
+      },
+    });
+    expect(putArt.statusCode).toBe(200);
+    const artBody = putArt.json() as {
+      report: {
+        reportType: string;
+        completeness: { score: number; total: number; missingSections: string[] };
+        markdownContent: string;
+      };
+    };
+    expect(artBody.report.reportType).toBe("art_asset");
+    expect(artBody.report.completeness.score).toBe(4);
+    expect(artBody.report.completeness.total).toBe(4);
+    expect(artBody.report.completeness.missingSections).toEqual([]);
+    expect(artBody.report.markdownContent).toContain("风格方向与创作依据");
+    expect(artBody.report.markdownContent).toContain("视听资产规格清单");
+    expect(artBody.report.markdownContent).not.toContain("整体架构设计");
+
+    // 提交策划、调研与 QA 报告
+    await server.app.inject({
+      method: "PUT",
+      url: `/api/projects/${project.id}/task-reports/job-design-1`,
+      headers: { cookie },
+      payload: {
+        reportType: "game_design",
+        executiveSummary: "锁定 90 抽大保底与 6 分钟一点体力恢复规则",
+        decisions: [
+          {
+            title: "保底阈值设定",
+            decision: "采用 80 抽小保底 + 160 抽必中",
+            rationale: "兼顾零氪首周体验与中氪预期",
+            owner: "producer",
+          },
+        ],
+        typedData: {
+          design: {
+            designGoals: ["确保首周即可完成首次十连验证"],
+            coreMechanics: "体力随时间恢复，抽卡采用递增概率软保底。",
+            balanceAndFormulas: "第 70 抽起每抽概率 +6%",
+            requirementStates: [
+              { item: "保底继承跨池", state: "locked", note: "制作人拍板" },
+              { item: "月卡每日返还", state: "assumption", note: "待经济仿真复核" },
+            ],
+            playerFlowOrScenarios: ["日常体力消耗 -> 副本掉落 -> 卡池抽取"],
+            openQuestions: ["限定皮肤是否计入保底积分？"],
+          },
+        },
+        wikiDocsUpdated: ["docs/design/gamestudio-product-plan.md"],
+        outcome: { achieved: "策划案已固化进 Wiki", verification: "GDD 结构校验通过" },
+      },
+    });
+
+    await server.app.inject({
+      method: "PUT",
+      url: `/api/projects/${project.id}/task-reports/job-research-1`,
+      headers: { cookie },
+      payload: {
+        reportType: "research_evaluation",
+        executiveSummary: "推荐 UI 与打击音效采用程序化 Web Audio 合成",
+        typedData: {
+          research: {
+            researchQuestions: ["如何零体积依赖播放清脆打击音效？"],
+            methodology: "对比预烘 WAV、外部音效库与 Web Audio 程序化合成",
+            findings: [
+              { claim: "Web Audio 支持毫秒级变调且零资源体积", evidence: "实测包体 0KB", confidence: "verified" },
+            ],
+            optionsComparison: [
+              { option: "Web Audio 程序化合成", pros: ["零包体", "高可调"], cons: ["写实人声弱"], verdict: "recommended" },
+              { option: "整包 WAV 内嵌", pros: ["音色直观"], cons: ["包体增重 12MB"], verdict: "rejected" },
+            ],
+            recommendation: "UI 与短打击音效走 Web Audio，长 BGM 走压缩 OGG",
+            nextActions: ["封装轻量音频合成器模块"],
+          },
+        },
+        outcome: { achieved: "调研结论已对齐", verification: "实机音质对比完成" },
+      },
+    });
+
+    await server.app.inject({
+      method: "PUT",
+      url: `/api/projects/${project.id}/task-reports/job-qa-1`,
+      headers: { cookie },
+      payload: {
+        reportType: "qa_verification",
+        executiveSummary: "全量测试通过，仅遗留 1 项 P2 文案微调，建议有条件放行",
+        typedData: {
+          qa: {
+            verdict: "conditional_pass",
+            testScope: "服务端 API 与 Web 1360x860 双主题实机验收",
+            testMatrix: [
+              { area: "任务报告列表筛选", method: "Playwright", result: "pass", evidence: "0 console errors" },
+            ],
+            defects: [
+              { severity: "p2", title: "长英文路径换行微调", detail: "极窄抽屉下折行", status: "open" },
+            ],
+            coverageSummary: "核心路径 100% 实机覆盖",
+          },
+        },
+        outcome: { achieved: "达到合入标准", verification: "Playwright 实机验证通过" },
+      },
+    });
+
+    // 校验全量列表、类型统计与自动合成的缺陷报告
+    const listRes = await server.app.inject({
+      method: "GET",
+      url: `/api/projects/${project.id}/task-reports`,
+      headers: { cookie },
+    });
+    expect(listRes.statusCode).toBe(200);
+    const listBody = listRes.json() as {
+      summary: {
+        totalTasks: number;
+        reportTypeCounts: Record<string, number>;
+        recentVisualDeliverables: Array<{ taskId: string; reportType: string }>;
+        recentDesignAndResearchHighlights: Array<{ taskId: string; reportType: string }>;
+        recentQaAndBugfixHighlights: Array<{ taskId: string; reportType: string }>;
+      };
+      reports: Array<{
+        taskId: string;
+        reportType: string;
+        reportTypeInferred: boolean;
+        typedData: { bugfix?: { rootCause: string } };
+        markdownContent: string;
+        completeness: { score: number; total: number };
+      }>;
+    };
+
+    expect(listBody.summary.totalTasks).toBe(5);
+    expect(listBody.summary.reportTypeCounts.art_asset).toBe(1);
+    expect(listBody.summary.reportTypeCounts.game_design).toBe(1);
+    expect(listBody.summary.reportTypeCounts.research_evaluation).toBe(1);
+    expect(listBody.summary.reportTypeCounts.qa_verification).toBe(1);
+    expect(listBody.summary.reportTypeCounts.bugfix_investigation).toBe(1);
+
+    expect(listBody.summary.recentVisualDeliverables.some((i) => i.taskId === "job-art-1")).toBe(true);
+    expect(listBody.summary.recentDesignAndResearchHighlights.length).toBeGreaterThanOrEqual(2);
+    expect(listBody.summary.recentQaAndBugfixHighlights.length).toBeGreaterThanOrEqual(2);
+
+    const synthBug = listBody.reports.find((r) => r.taskId === "job-bug-synth-1");
+    expect(synthBug?.reportType).toBe("bugfix_investigation");
+    expect(synthBug?.reportTypeInferred).toBe(true);
+    expect(synthBug?.typedData.bugfix?.rootCause).toContain("draft");
+    expect(synthBug?.markdownContent).toContain("根因定位");
+    expect(synthBug?.completeness.total).toBe(4);
+
+    // 按 ?reportType=art_asset 筛选
+    const filteredRes = await server.app.inject({
+      method: "GET",
+      url: `/api/projects/${project.id}/task-reports?reportType=art_asset`,
+      headers: { cookie },
+    });
+    expect(filteredRes.statusCode).toBe(200);
+    const filteredBody = filteredRes.json() as { reports: Array<{ taskId: string }> };
+    expect(filteredBody.reports.map((r) => r.taskId)).toEqual(["job-art-1"]);
+
+    // 切换报告类型（art_asset -> ui_ux_craft）并保留通用字段无损
+    const switchRes = await server.app.inject({
+      method: "PUT",
+      url: `/api/projects/${project.id}/task-reports/job-art-1`,
+      headers: { cookie },
+      payload: {
+        reportType: "ui_ux_craft",
+        executiveSummary: "切换为界面与交互报告，保留原验收摘要",
+        typedData: {
+          uiUx: {
+            visualDirection: "冷青与琥珀高亮卡片",
+            interactionChanges: [
+              {
+                area: "特效预览弹窗",
+                before: "仅静态文本路径",
+                after: "支持暗亮双底并排预览",
+                rationale: "直观检验边缘发光是否过曝",
+              },
+            ],
+            responsiveAndThemeChecks: ["Light/Dark 双主题 0 溢出"],
+          },
+        },
+        outcome: { achieved: "美术资产一次过审入库", verification: "Playwright 实机预览确认清晰" },
+      },
+    });
+    expect(switchRes.statusCode).toBe(200);
+    const switchedBody = switchRes.json() as {
+      report: {
+        reportType: string;
+        outcome: { achieved: string };
+        typedData: { uiUx?: { interactionChanges: Array<{ area: string }> } };
+      };
+    };
+    expect(switchedBody.report.reportType).toBe("ui_ux_craft");
+    expect(switchedBody.report.outcome.achieved).toBe("美术资产一次过审入库");
+    expect(switchedBody.report.typedData.uiUx?.interactionChanges[0]?.area).toBe("特效预览弹窗");
+  });
 });

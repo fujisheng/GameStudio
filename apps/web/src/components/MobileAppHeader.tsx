@@ -46,7 +46,15 @@ export interface MobileAppHeaderProps {
   onOpenAccountModal: () => void;
   onRefreshAll: () => void;
   onLogout: () => void;
+  canGoBack?: boolean;
+  backLabel?: string | null;
+  onNavigateBack?: () => void;
   onReturnGlobalHome?: () => void;
+  inWorkerLiveSession?: boolean;
+  workerRoleLabel?: string | null;
+  workerTaskTitle?: string | null;
+  mobileSubPane?: "list" | "reader";
+  activeDocumentTitle?: string | null;
 }
 
 export function MobileAppHeader({
@@ -81,7 +89,15 @@ export function MobileAppHeader({
   onOpenAccountModal,
   onRefreshAll,
   onLogout,
+  canGoBack = false,
+  backLabel = null,
+  onNavigateBack,
   onReturnGlobalHome,
+  inWorkerLiveSession = false,
+  workerRoleLabel = null,
+  workerTaskTitle = null,
+  mobileSubPane = "list",
+  activeDocumentTitle = null,
 }: MobileAppHeaderProps) {
   const ctx = getMobileHeaderContext({
     activeTab,
@@ -90,6 +106,11 @@ export function MobileAppHeader({
     projectName,
     connectionChannel,
     wsStatus,
+    inWorkerLiveSession,
+    workerRoleLabel,
+    workerTaskTitle,
+    mobileSubPane,
+    activeDocumentTitle,
   });
 
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -122,9 +143,16 @@ export function MobileAppHeader({
 
   const showInspectorButton =
     ctx.showInspectorTrigger || executionDrawerOpen;
-  const showGlobalHomeBack = Boolean(
-    onReturnGlobalHome && !ctx.isGlobalHome && activeTab !== "chat",
+  const showBackButton = Boolean(
+    (onNavigateBack && canGoBack) ||
+      (onReturnGlobalHome && !ctx.isGlobalHome && activeTab !== "chat"),
   );
+  const backButtonLabel =
+    onNavigateBack && canGoBack
+      ? backLabel
+        ? `返回 ${backLabel}`
+        : "返回上一页"
+      : "返回全局中心";
   const showConnectionDot =
     wsStatus === "connecting" || wsStatus === "disconnected";
 
@@ -134,7 +162,7 @@ export function MobileAppHeader({
       className="gs-mobile-header gs-chrome relative shrink-0 border-b pt-safe lg:hidden"
     >
       <div className="flex h-[48px] items-center justify-between gap-2 px-2.5">
-        {/* Left: Drawer Trigger + Optional Home Back + Minimalist Plain Text Breadcrumb */}
+        {/* Left: Drawer Trigger + Unified Smart Back + Minimalist Plain Text Breadcrumb */}
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
           <button
             type="button"
@@ -161,15 +189,19 @@ export function MobileAppHeader({
             )}
           </button>
 
-          {showGlobalHomeBack && (
+          {showBackButton && (
             <button
               type="button"
-              data-testid="mobile-header-home-back"
-              title="返回全局中心"
-              aria-label="返回全局中心"
+              data-testid="mobile-header-back"
+              title={backButtonLabel}
+              aria-label={backButtonLabel}
               onClick={() => {
                 void triggerHapticFeedback("light");
-                onReturnGlobalHome?.();
+                if (onNavigateBack && canGoBack) {
+                  onNavigateBack();
+                } else {
+                  onReturnGlobalHome?.();
+                }
               }}
               className="gs-icon-btn inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-[var(--gs-text-secondary)] transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] active:scale-95"
             >

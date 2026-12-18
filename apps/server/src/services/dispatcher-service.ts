@@ -4,12 +4,16 @@ import type Database from "better-sqlite3";
 import {
   STUDIO_GLOBAL_SCOPE_ID,
   SchedulingTaskTypeSchema,
+  compileReportAnnotationsForCoordinator,
   isMergeConflictBrief,
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
   type ApplyProjectStandardizationBody,
   type ChatInteractionMode,
+  type ConvertReportAnnotationsInput,
+  type ConvertReportAnnotationsResponse,
+  type CreateReportAnnotationInput,
   type DispatchAttachment,
   type ExecutionModelSource,
   type ExplorePlan,
@@ -18,6 +22,7 @@ import {
   type GetTaskReportDiffRawQuery,
   type GetTaskReportFileDiffQuery,
   type IntentLane,
+  type ListReportAnnotationsQuery,
   type ListTaskReportsQuery,
   type MandateFidelityMetadata,
   type MergeConflictBrief,
@@ -30,6 +35,10 @@ import {
   type ProjectHooksConfig,
   type ProjectStructureAudit,
   type QuotaPoolCooldown,
+  type ReportAnnotation,
+  type ReportAnnotationCountsResponse,
+  type ReportAnnotationsResponse,
+  type ReportReviewConversionPayload,
   type SchedulingTaskType,
   type Skill,
   type SprintContract,
@@ -45,6 +54,7 @@ import {
   type TasteProfile,
   type TasteProfileCategory,
   type TasteProfileScope,
+  type UpdateReportAnnotationInput,
   type UpsertTaskReportInput,
   type WorkerLiveActivityProtocol,
   type WorkerSessionSummary,
@@ -93,6 +103,7 @@ import {
   type TaskReportRecord,
 } from "./task-report-service.js";
 import { TaskReportDiffService } from "./task-report-diff-service.js";
+import { ReportAnnotationService } from "./report-annotation-service.js";
 import {
   applyProjectStandardization as applyWorkspaceStandardization,
   auditProjectStructure,
@@ -716,6 +727,7 @@ export class DispatcherService {
   private readonly evolutionService: EvolutionService;
   private readonly taskReportService: TaskReportService;
   private readonly taskReportDiffService: TaskReportDiffService;
+  private readonly reportAnnotationService: ReportAnnotationService;
   private readonly globalBoardService: GlobalBoardService;
   private readonly schedulingOrchestrator: SchedulingOrchestrator;
   private readonly onBroadcastDispatchUpdated?: (projectId: string) => void;
@@ -729,6 +741,7 @@ export class DispatcherService {
     this.schedulingOrchestrator = deps.schedulingOrchestrator;
     this.taskReportService = new TaskReportService(deps.db);
     this.taskReportDiffService = new TaskReportDiffService(deps.db);
+    this.reportAnnotationService = new ReportAnnotationService(deps.db);
     this.globalBoardService = new GlobalBoardService(
       this.db,
       this.projectService,
@@ -2696,6 +2709,132 @@ export class DispatcherService {
     });
     this.broadcastUpdate(projectId);
     return { report };
+  }
+
+  listReportAnnotations(
+    projectId: string,
+    query?: ListReportAnnotationsQuery,
+  ): ReportAnnotationsResponse {
+    this.projectService.requireProjectById(projectId);
+    return this.reportAnnotationService.listAnnotations(projectId, query);
+  }
+
+  getProjectReportAnnotationCounts(
+    projectId: string,
+  ): ReportAnnotationCountsResponse {
+    this.projectService.requireProjectById(projectId);
+    return {
+      counts: this.reportAnnotationService.getProjectAnnotationCounts(projectId),
+    };
+  }
+
+  createReportAnnotation(
+    projectId: string,
+    input: CreateReportAnnotationInput,
+    authorName?: string,
+  ): { annotation: ReportAnnotation } {
+    this.projectService.requireProjectById(projectId);
+    const annotation = this.reportAnnotationService.createAnnotation(
+      projectId,
+      input,
+      authorName,
+    );
+    this.broadcastUpdate(projectId);
+    return { annotation };
+  }
+
+  updateReportAnnotation(
+    projectId: string,
+    annotationId: string,
+    patch: UpdateReportAnnotationInput,
+  ): { annotation: ReportAnnotation } {
+    this.projectService.requireProjectById(projectId);
+    const annotation = this.reportAnnotationService.updateAnnotation(
+      projectId,
+      annotationId,
+      patch,
+    );
+    this.broadcastUpdate(projectId);
+    return { annotation };
+  }
+
+  deleteReportAnnotation(projectId: string, annotationId: string): { ok: true } {
+    this.projectService.requireProjectById(projectId);
+    this.reportAnnotationService.deleteAnnotation(projectId, annotationId);
+    this.broadcastUpdate(projectId);
+    return { ok: true };
+  }
+
+  convertReportAnnotationsToTasks(
+    projectId: string,
+    input: ConvertReportAnnotationsInput,
+  ): ConvertReportAnnotationsResponse {
+    this.projectService.requireProjectById(projectId);
+    const resolved = this.reportAnnotationService.resolveAnnotationsForConversion(
+      projectId,
+      input,
+    );
+    const conversionId = `conv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const splitStrategy = input.splitStrategy ?? "auto";
+    const producerNote = input.producerNote?.trim() ?? "";
+
+    const compiledPromptMd = compileReportAnnotationsForCoordinator({
+      targetKind: input.targetKind,
+      targetKey: resolved.normalizedKey,
+      targetTitle: resolved.targetTitle,
+      sourceTaskId: resolved.sourceTaskId,
+      splitStrategy,
+      producerNote,
+      annotations: resolved.annotations.map((a) => ({
+        id: a.id,
+        kind: a.kind,
+        commentMd: a.commentMd,
+        anchor: a.anchor,
+      })),
+    });
+
+    const conversionPayload: ReportReviewConversionPayload = {
+      conversionId,
+      targetKind: input.targetKind,
+      targetKey: resolved.normalizedKey,
+      targetTitle: resolved.targetTitle,
+      sourceTaskId: resolved.sourceTaskId,
+      splitStrategy,
+      annotationIds: resolved.annotations.map((a) => a.id),
+      annotationCount: resolved.annotations.length,
+      ...(producerNote ? { producerNote } : {}),
+    };
+
+    const sent = this.schedulingOrchestrator.sendUserMessage(
+      projectId,
+      compiledPromptMd,
+      [],
+      {
+        forceCoordinator: true,
+        extraPayload: { reportReviewConversion: conversionPayload },
+      },
+    );
+
+    const recorded = this.reportAnnotationService.recordConversion({
+      conversionId,
+      projectId,
+      targetKind: input.targetKind,
+      targetKey: resolved.normalizedKey,
+      targetTitle: resolved.targetTitle,
+      dispatchMessageId: sent.userMessage.id,
+      annotationIds: resolved.annotations.map((a) => a.id),
+      splitStrategy,
+      producerNote,
+      compiledPromptMd,
+    });
+
+    this.broadcastUpdate(projectId);
+    return {
+      conversion: recorded.conversion,
+      updatedAnnotations: recorded.updatedAnnotations,
+      dispatchMessageId: sent.userMessage.id,
+      receipt: sent.receipt,
+    };
   }
 
   private resolveTaskDiffInputs(

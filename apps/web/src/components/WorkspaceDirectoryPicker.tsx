@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { StudioIcon } from "./icons";
+import { useBackOverlay } from "../lib/back-overlay-registry";
 import {
   ApiError,
   api,
@@ -106,6 +107,8 @@ export function WorkspaceDirectoryPicker({
     return () =>
       window.removeEventListener("keydown", handleKeyDown, { capture: true });
   }, [open, onClose]);
+
+  useBackOverlay(open, onClose, "workspace-dir-picker");
 
   const filteredEntries = useMemo<WorkspaceDirEntry[]>(() => {
     const list = data?.entries ?? [];

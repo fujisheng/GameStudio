@@ -19,6 +19,8 @@ import {
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
 import { upsertWorkerStreamEntry } from "../lib/worker-stream-presenter";
 
+const EMPTY_WORKER_SESSIONS: WorkerSessionSummary[] = [];
+
 export interface ProjectWorkerLiveSessionViewProps {
   projectId: string;
   projectName?: string;
@@ -217,7 +219,10 @@ export function ProjectWorkerLiveSessionView({
   }, [isJobActive, loadLogs]);
 
   const effectiveWorkers = useMemo(
-    () => (workers.length > 0 ? workers : activeJob?.workerSessions ?? []),
+    () =>
+      workers.length > 0
+        ? workers
+        : activeJob?.workerSessions ?? EMPTY_WORKER_SESSIONS,
     [workers, activeJob?.workerSessions],
   );
   const effectiveLiveActivity = liveActivity ?? activeJob?.liveActivity ?? null;
@@ -283,12 +288,15 @@ export function ProjectWorkerLiveSessionView({
       "workers",
       jobId,
       activeJob?.dispatchMessageId ?? null,
+      projectId,
+      "project",
     );
   }, [
     activeJob?.dispatchMessageId,
     closeWorkerLiveSession,
     jobId,
     openExecutionDrawer,
+    projectId,
   ]);
 
   const canStop = Boolean(isPreMergeActive && onStopJob);
@@ -422,6 +430,7 @@ export function ProjectWorkerLiveSessionView({
                   "project",
                   workerSessionReturnView ?? null,
                 ),
+                { navigationMode: "peer" },
               );
             } else {
               closeWorkerLiveSession();
@@ -435,6 +444,7 @@ export function ProjectWorkerLiveSessionView({
                   "task",
                   workerSessionReturnView ?? null,
                 ),
+                { navigationMode: "peer" },
               );
             } else {
               closeWorkerLiveSession();
@@ -444,6 +454,7 @@ export function ProjectWorkerLiveSessionView({
             openWorkerLiveSession(nextJobId, {
               projectId,
               returnView: workerSessionReturnView ?? "board",
+              replace: true,
             })
           }
           onSelectAssignment={setSelectedAssignmentId}

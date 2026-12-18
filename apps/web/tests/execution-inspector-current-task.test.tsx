@@ -1154,9 +1154,10 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const user = userEvent.setup();
     render(<App />);
 
-    // Open single-task focus on job-multi-sess via capsule chip (opens report tab first, then switch to workers tab)
+    // Open single-task focus on job-multi-sess via trailing status card worker chip (opens report tab first, then switch to workers tab)
+    expect(screen.queryByTestId("progress-capsule-cap-curr")).toBeNull();
     await user.click(
-      await screen.findByTestId("capsule-job-chip-job-multi-sess"),
+      await screen.findByTestId("turn-status-worker-chip-job-multi-sess"),
     );
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-inspector-scope", "task");
@@ -1229,10 +1230,15 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     expect(drawer).not.toHaveTextContent("历史旧报告任务");
     expect(drawer).toHaveTextContent("当前任务报告与 Diff");
 
-    // Changed file click still opens TaskReportFileDiffPanel cleanly
+    // Changed file list starts collapsed; expanding it lets click open TaskReportFileDiffPanel cleanly
     const filesSection = await within(drawer).findByTestId(
       "drawer-report-changed-files-section",
     );
+    const filesToggle = within(filesSection).getByTestId(
+      "report-changed-files-toggle",
+    );
+    expect(filesToggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(filesToggle);
     const fileItem = within(filesSection).getByTestId("report-changed-file-item");
     await user.click(fileItem);
 

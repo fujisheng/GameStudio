@@ -7,10 +7,15 @@ import {
   useState,
 } from "react";
 import { StudioIcon } from "./icons";
+import { ChatComposerShell } from "./ui/ChatComposerShell";
+import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import type { ConversationKind, Message, TaskStatus } from "@gamestudio/protocol";
 import { api } from "../lib/api";
+import { isNearScrollBottom } from "../lib/chat-pagination";
+import { CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS } from "../lib/chat-surface";
 import { TASK_STATUS_LABELS, formatTimeShort } from "../lib/format";
 import { useStudio, type TranscriptDeltaEntry } from "../lib/store";
+import { useScrollFeather } from "../lib/use-scroll-feather";
 import { MarkdownContent } from "./MarkdownContent";
 
 interface TaskChatPanelProps {
@@ -111,6 +116,7 @@ export function TaskChatPanel({
   );
   const [replyErrors, setReplyErrors] = useState<Record<string, string>>({});
   const [feedbackBanner, setFeedbackBanner] = useState<string | null>(null);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
 
   if (trackedTaskId !== taskId) {
     setTrackedTaskId(taskId);
@@ -129,6 +135,11 @@ export function TaskChatPanel({
   const settledRunIdsRef = useRef(settledRunIds);
   settledRunIdsRef.current = settledRunIds;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const { scrollRef: featherScrollRef } = useScrollFeather(scrollContainerRef, [
+    msgState.items.length,
+    msgState.visibleCount,
+    loading,
+  ]);
   const pendingBottomPinRef = useRef(true);
   const pendingPrependScrollRef = useRef<{
     prevScrollHeight: number;
@@ -376,8 +387,26 @@ export function TaskChatPanel({
     if (pendingBottomPinRef.current && !loading) {
       pendingBottomPinRef.current = false;
       el.scrollTop = el.scrollHeight;
+      setShowScrollToBottom(false);
     }
   }, [taskId, threadKind, loading, msgState.items.length, msgState.visibleCount]);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (behavior === "smooth" && typeof el.scrollTo === "function") {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+    setShowScrollToBottom(false);
+  }, []);
+
+  const handleScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    setShowScrollToBottom(!isNearScrollBottom(el, 48));
+  }, []);
 
   const messages = msgState.items;
   const visibleCount = msgState.visibleCount;
@@ -647,11 +676,13 @@ export function TaskChatPanel({
         </button>
       </div>
 
-      <div
-        ref={scrollContainerRef}
-        data-testid="task-chat-scroll-container"
-        className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden gs-scroll-pane p-3.5"
-      >
+      <div className="relative flex flex-1 min-h-0 flex-col">
+        <div
+          ref={featherScrollRef}
+          data-testid="task-chat-scroll-container"
+          onScroll={handleScroll}
+          className="gs-scroll-feather flex-1 min-w-0 overflow-y-auto overflow-x-hidden gs-scroll-pane bg-[var(--gs-bg)] p-3.5"
+        >
         <div className="gs-stack-list">
         {(hiddenEarlierCount > 0 || nextCursor) && (
           <div className="flex justify-center pb-1">
@@ -752,9 +783,9 @@ export function TaskChatPanel({
               className={`flex flex-col ${isHuman ? "items-end" : "items-start"}`}
             >
               <div
-                className={`max-w-[88%] rounded-2xl px-3.5 py-2 space-y-1.5 ${
+                className={`max-w-[88%] rounded-[16px] px-3.5 py-2 space-y-1.5 ${
                   isHuman
-                    ? "gs-user-bubble"
+                    ? "gs-user-bubble rounded-br-[4px]"
                     : "gs-surface-subtle border text-[var(--gs-text)]"
                 }`}
               >
@@ -901,57 +932,76 @@ export function TaskChatPanel({
           </div>
         )}
         </div>
+        </div>
+
+        <ChatScrollToBottomButton
+          visible={showScrollToBottom}
+          testId="task-chat-scroll-to-bottom"
+          ariaLabel="回到底部"
+          title="回到底部"
+          onClick={() => scrollToBottom("smooth")}
+        />
       </div>
 
-      <div className="shrink-0 bg-[var(--gs-bg)] px-2.5 pb-2.5 pt-1.5 space-y-2">
-        {feedbackBanner && (
-          <div
-            role="status"
-            className="gs-callout gs-callout-info rounded-lg px-2.5 py-1 text-[11px]"
-          >
-            {feedbackBanner}
+      {threadKind === "task_session" ? (
+        <ChatComposerShell
+          variant="drawer"
+          shellTestId="task-chat-composer-shell"
+          aboveShell={
+            feedbackBanner ? (
+              <div
+                role="status"
+                className="mb-2 gs-callout gs-callout-info rounded-lg px-2.5 py-1 text-[11px]"
+              >
+                {feedbackBanner}
+              </div>
+            ) : undefined
+          }
+        >
+          <textarea
+            rows={2}
+            aria-label="发送指令给 Agent"
+            value={composerText}
+            onChange={(e) => setComposerText(e.target.value)}
+            placeholder="输入指导意见、纠偏命令或追问内容…"
+            className="gs-chat-input gs-chat-prose-compact w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)]"
+          />
+          <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5 pt-1">
+            <button
+              type="button"
+              disabled={sending || !composerText.trim()}
+              onClick={() => void handleSendChat("interrupt")}
+              className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium disabled:opacity-40 transition"
+            >
+              <StudioIcon name="zap" size="xs" />
+              <span>立即中断转向</span>
+            </button>
+            <button
+              type="button"
+              disabled={sending || !composerText.trim()}
+              onClick={() => void handleSendChat("queue")}
+              className={CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS}
+            >
+              <StudioIcon name="send" size="xs" weight="fill" />
+              <span>排队发送</span>
+            </button>
           </div>
-        )}
-        {threadKind === "task_session" ? (
-          <div
-            data-testid="task-chat-composer-shell"
-            className="gs-composer w-full rounded-[16px] border px-3 pt-2 pb-2 transition"
-          >
-            <textarea
-              rows={2}
-              aria-label="发送指令给 Agent"
-              value={composerText}
-              onChange={(e) => setComposerText(e.target.value)}
-              placeholder="输入指导意见、纠偏命令或追问内容…"
-              className="gs-chat-input gs-chat-prose-compact w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)]"
-            />
-            <div className="mt-1 flex flex-wrap items-center justify-end gap-1.5 pt-1">
-              <button
-                type="button"
-                disabled={sending || !composerText.trim()}
-                onClick={() => void handleSendChat("interrupt")}
-                className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium disabled:opacity-40 transition"
-              >
-                <StudioIcon name="zap" size="xs" />
-                <span>立即中断转向</span>
-              </button>
-              <button
-                type="button"
-                disabled={sending || !composerText.trim()}
-                onClick={() => void handleSendChat("queue")}
-                className="gs-btn-primary inline-flex h-7 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold disabled:opacity-40 transition"
-              >
-                <StudioIcon name="send" size="xs" weight="fill" />
-                <span>排队发送</span>
-              </button>
+        </ChatComposerShell>
+      ) : (
+        <div className="shrink-0 bg-[var(--gs-bg)] px-2.5 pb-2.5 pt-1.5 space-y-2">
+          {feedbackBanner && (
+            <div
+              role="status"
+              className="gs-callout gs-callout-info rounded-lg px-2.5 py-1 text-[11px]"
+            >
+              {feedbackBanner}
             </div>
-          </div>
-        ) : (
+          )}
           <p className="text-[11px] gs-text-muted">
             跨成员协商线程展示结构化提问与交接记录；如有待回复提问，请直接在消息卡片内填写并提交回复。
           </p>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

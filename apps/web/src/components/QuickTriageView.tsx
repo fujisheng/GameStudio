@@ -189,8 +189,10 @@ export function QuickTriageView() {
                   type="button"
                   onClick={() =>
                     isGlobal
-                      ? setActiveTab("global_chat")
-                      : openProjectChat(item.projectId)
+                      ? setActiveTab("global_chat", { navigationMode: "drill" })
+                      : openProjectChat(item.projectId, {
+                          navigationMode: "drill",
+                        })
                   }
                   className="inline-flex items-center gap-1 text-xs text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] hover:underline"
                 >
@@ -313,7 +315,11 @@ export function QuickTriageView() {
                 {evo.projectId && (
                   <button
                     type="button"
-                    onClick={() => openProjectChat(evo.projectId!)}
+                    onClick={() =>
+                      openProjectChat(evo.projectId!, {
+                        navigationMode: "drill",
+                      })
+                    }
                     className="inline-flex items-center gap-1 text-xs text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] hover:underline"
                   >
                     <span>进入项目</span>

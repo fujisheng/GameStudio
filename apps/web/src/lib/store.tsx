@@ -118,10 +118,24 @@ import {
   type ExecutionDrawerTab,
 } from "./execution-drawer-state";
 import {
+  consumeTopBackOverlay,
+} from "./back-overlay-registry";
+import {
+  createInitialNavigationHistoryState,
+  createNavigationSnapshotId,
   formatNavigationLocationLabel,
-  isSameNavigationLocation,
-  pushNavigationHistory,
+  getAnyBackTarget,
+  getTopbarDrillBackTarget,
+  goBackInHistory,
+  goForwardInHistory,
+  isSameNavigationSnapshot,
+  pushNavigationSnapshot,
+  type MobileSubPane,
+  type NavigationDrawerSnapshot,
+  type NavigationHistoryState,
   type NavigationLocation,
+  type NavigationSnapshot,
+  type NavigationTrigger,
 } from "./navigation-history";
 import {
   buildProjectSubviewSignals,
@@ -358,7 +372,10 @@ interface StudioContextValue {
   leftSidebarMaxAllowed: number;
   rightPanelMaxAllowed: number;
   activeTab: StudioTab;
-  setActiveTab: (tab: StudioTab) => void;
+  setActiveTab: (
+    tab: StudioTab | ((prev: StudioTab) => StudioTab),
+    options?: { navigationMode?: NavigationTrigger },
+  ) => void;
   governanceSection: GovernanceSection;
   setGovernanceSection: (section: GovernanceSection) => void;
   navigateGovernance: (section: GovernanceSection) => void;
@@ -457,7 +474,11 @@ interface StudioContextValue {
   clearSettingsAnchorId: () => void;
   openSettings: (section?: SettingsSection, anchorId?: string | null) => void;
   navigationBackTarget: NavigationLocation | null;
-  goBackNavigation: () => void;
+  anyNavigationBackTarget: NavigationLocation | null;
+  canGoBackNavigation: boolean;
+  canGoForwardNavigation: boolean;
+  goBackNavigation: (options?: { fromPopstate?: boolean }) => void;
+  goForwardNavigation: (options?: { fromPopstate?: boolean }) => void;
   clearNavigationBackTarget: () => void;
   dispatchOverview: DispatchOverview;
   dispatchVersionByProject: Record<string, number>;
@@ -498,11 +519,39 @@ interface StudioContextValue {
   setProjectViewMode: (mode: ProjectViewMode) => void;
   selectedKnowledgePath: string | null;
   setSelectedKnowledgePath: (path: string | null) => void;
-  openKnowledgeDoc: (filePath: string) => void;
+  knowledgeMobilePane: MobileSubPane;
+  setKnowledgeMobilePane: (pane: MobileSubPane) => void;
+  knowledgeNavNonce: number;
+  openKnowledgeDoc: (
+    filePath: string,
+    projectId?: string,
+    options?: { navigationMode?: NavigationTrigger },
+  ) => void;
   selectedTaskReportId: string | null;
   setSelectedTaskReportId: (taskId: string | null) => void;
-  openTaskReport: (taskId: string | null, projectId?: string) => void;
-  openProjectView: (projectId: string, mode: ProjectViewMode) => void;
+  reportsMobilePane: MobileSubPane;
+  setReportsMobilePane: (pane: MobileSubPane) => void;
+  reportsNavNonce: number;
+  openTaskReport: (
+    taskId: string | null,
+    projectId?: string,
+    options?: { navigationMode?: NavigationTrigger },
+  ) => void;
+  selectedCapabilityId: string | null;
+  setSelectedCapabilityId: (id: string | null) => void;
+  capabilitiesMobilePane: MobileSubPane;
+  setCapabilitiesMobilePane: (pane: MobileSubPane) => void;
+  capabilitiesNavNonce: number;
+  enterMobileSubPane: (
+    view: "knowledge" | "reports" | "capabilities",
+    itemId?: string | null,
+  ) => void;
+  exitMobileSubPane: (view: "knowledge" | "reports" | "capabilities") => void;
+  openProjectView: (
+    projectId: string,
+    mode: ProjectViewMode,
+    options?: { navigationMode?: NavigationTrigger },
+  ) => void;
   knowledgeCountByProject: Record<string, number>;
   setProjectKnowledgeCount: (projectId: string, count: number) => void;
   reportProjectSubviewSignals: (
@@ -532,7 +581,10 @@ interface StudioContextValue {
   refreshRuntimeAndDispatch: (options?: {
     forceRefreshRuntime?: boolean;
   }) => Promise<void>;
-  openProjectChat: (projectId: string) => void;
+  openProjectChat: (
+    projectId: string,
+    options?: { navigationMode?: NavigationTrigger },
+  ) => void;
   clearTranscriptDeltas: (runId: string, upToSeq?: number) => void;
   clearDiscussionDeltas: (discussionId: string) => void;
   liveWorkerActivityByTicketId: Record<string, LiveWorkerActivitySnapshot>;
@@ -544,7 +596,12 @@ interface StudioContextValue {
   ) => void;
   openWorkerLiveSession: (
     jobId: string,
-    options?: { projectId?: string; returnView?: ProjectViewMode },
+    options?: {
+      projectId?: string;
+      returnView?: ProjectViewMode;
+      replace?: boolean;
+      navigationMode?: NavigationTrigger;
+    },
   ) => void;
   closeWorkerLiveSession: () => void;
   subscribeWorkerStream: (
@@ -862,31 +919,179 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
   const [settingsSection, setSettingsSectionState] =
     useState<SettingsSection>("general");
+  const settingsSectionRef = useRef<SettingsSection>("general");
+  settingsSectionRef.current = settingsSection;
   const setSettingsSection = useCallback((section: SettingsSection) => {
-    setSettingsSectionState(normalizeSettingsSection(section));
+    const normalized = normalizeSettingsSection(section);
+    settingsSectionRef.current = normalized;
+    setSettingsSectionState(normalized);
   }, []);
   const [settingsAnchorId, setSettingsAnchorId] = useState<string | null>(null);
   const clearSettingsAnchorId = useCallback(() => setSettingsAnchorId(null), []);
-  const [navigationHistory, setNavigationHistory] = useState<NavigationLocation[]>([]);
-  const [governanceSection, setGovernanceSection] =
+  const [navigationHistory, setNavigationHistory] =
+    useState<NavigationHistoryState>(() => createInitialNavigationHistoryState());
+  const navigationHistoryRef = useRef<NavigationHistoryState>(navigationHistory);
+  navigationHistoryRef.current = navigationHistory;
+  const historyCursorRef = useRef(0);
+  const historyEpochRef = useRef(
+    typeof window !== "undefined" ? Date.now() : 1,
+  );
+  const historyInitializedRef = useRef(false);
+  const expectedPopstateCursorsRef = useRef<number[]>([]);
+  const [governanceSection, setGovernanceSectionState] =
     useState<GovernanceSection>("runners");
-  const [focusedWorkerSessionJobId, setFocusedWorkerSessionJobId] = useState<
-    string | null
-  >(null);
-  const [workerSessionReturnView, setWorkerSessionReturnView] =
+  const governanceSectionRef = useRef<GovernanceSection>("runners");
+  governanceSectionRef.current = governanceSection;
+  const setGovernanceSection = useCallback((section: GovernanceSection) => {
+    governanceSectionRef.current = section;
+    setGovernanceSectionState(section);
+  }, []);
+  const [focusedWorkerSessionJobId, setFocusedWorkerSessionJobIdState] =
+    useState<string | null>(null);
+  const focusedWorkerSessionJobIdRef = useRef<string | null>(null);
+  focusedWorkerSessionJobIdRef.current = focusedWorkerSessionJobId;
+  const setFocusedWorkerSessionJobId = useCallback((jobId: string | null) => {
+    focusedWorkerSessionJobIdRef.current = jobId;
+    setFocusedWorkerSessionJobIdState(jobId);
+  }, []);
+  const [workerSessionReturnView, setWorkerSessionReturnViewState] =
     useState<ProjectViewMode | null>(null);
-  const [activeWorkerSessionHeader, setActiveWorkerSessionHeader] =
-    useState<ActiveWorkerSessionHeaderContext | null>(null);
   const workerSessionReturnViewRef = useRef<ProjectViewMode | null>(null);
   workerSessionReturnViewRef.current = workerSessionReturnView;
+  const setWorkerSessionReturnView = useCallback(
+    (view: ProjectViewMode | null) => {
+      workerSessionReturnViewRef.current = view;
+      setWorkerSessionReturnViewState(view);
+    },
+    [],
+  );
+  const [activeWorkerSessionHeader, setActiveWorkerSessionHeaderState] =
+    useState<ActiveWorkerSessionHeaderContext | null>(null);
+  const setActiveWorkerSessionHeader = useCallback(
+    (next: ActiveWorkerSessionHeaderContext | null) => {
+      setActiveWorkerSessionHeaderState((prev) => {
+        if (prev === next) return prev;
+        if (!prev || !next) return next;
+        if (
+          prev.projectId === next.projectId &&
+          prev.projectName === next.projectName &&
+          prev.jobId === next.jobId &&
+          prev.taskTitle === next.taskTitle &&
+          prev.roleLabel === next.roleLabel &&
+          prev.status === next.status &&
+          prev.canStop === next.canStop &&
+          prev.canRetry === next.canRetry &&
+          prev.busyAction === next.busyAction &&
+          prev.selectedAssignmentId === next.selectedAssignmentId &&
+          prev.actionsRef === next.actionsRef &&
+          prev.siblingJobs.length === next.siblingJobs.length &&
+          prev.workers.length === next.workers.length &&
+          prev.siblingJobs.every(
+            (s, i) =>
+              s.id === next.siblingJobs[i]?.id &&
+              s.status === next.siblingJobs[i]?.status &&
+              s.roleLabel === next.siblingJobs[i]?.roleLabel,
+          ) &&
+          prev.workers.every(
+            (w, i) =>
+              w.assignmentId === next.workers[i]?.assignmentId &&
+              w.status === next.workers[i]?.status,
+          )
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    },
+    [],
+  );
   const clearWorkerSessionFocus = useCallback(() => {
     setFocusedWorkerSessionJobId(null);
     setWorkerSessionReturnView(null);
-    setActiveWorkerSessionHeader(null);
+    setActiveWorkerSessionHeaderState(null);
+  }, [setFocusedWorkerSessionJobId, setWorkerSessionReturnView]);
+  const [selectedKnowledgePath, setSelectedKnowledgePathState] = useState<
+    string | null
+  >(null);
+  const selectedKnowledgePathRef = useRef<string | null>(null);
+  selectedKnowledgePathRef.current = selectedKnowledgePath;
+  const setSelectedKnowledgePath = useCallback((path: string | null) => {
+    selectedKnowledgePathRef.current = path;
+    setSelectedKnowledgePathState(path);
   }, []);
+  const [knowledgeMobilePane, setKnowledgeMobilePaneState] =
+    useState<MobileSubPane>("list");
+  const knowledgeMobilePaneRef = useRef<MobileSubPane>("list");
+  knowledgeMobilePaneRef.current = knowledgeMobilePane;
+  const setKnowledgeMobilePane = useCallback((pane: MobileSubPane) => {
+    knowledgeMobilePaneRef.current = pane;
+    setKnowledgeMobilePaneState(pane);
+  }, []);
+  const [knowledgeNavNonce, setKnowledgeNavNonce] = useState(0);
+
+  const [selectedTaskReportId, setSelectedTaskReportIdState] = useState<
+    string | null
+  >(null);
+  const selectedTaskReportIdRef = useRef<string | null>(null);
+  selectedTaskReportIdRef.current = selectedTaskReportId;
+  const setSelectedTaskReportId = useCallback((taskId: string | null) => {
+    selectedTaskReportIdRef.current = taskId;
+    setSelectedTaskReportIdState(taskId);
+  }, []);
+  const [reportsMobilePane, setReportsMobilePaneState] =
+    useState<MobileSubPane>("list");
+  const reportsMobilePaneRef = useRef<MobileSubPane>("list");
+  reportsMobilePaneRef.current = reportsMobilePane;
+  const setReportsMobilePane = useCallback((pane: MobileSubPane) => {
+    reportsMobilePaneRef.current = pane;
+    setReportsMobilePaneState(pane);
+  }, []);
+  const [reportsNavNonce, setReportsNavNonce] = useState(0);
+
+  const [selectedCapabilityId, setSelectedCapabilityIdState] = useState<
+    string | null
+  >(null);
+  const selectedCapabilityIdRef = useRef<string | null>(null);
+  selectedCapabilityIdRef.current = selectedCapabilityId;
+  const setSelectedCapabilityId = useCallback((id: string | null) => {
+    selectedCapabilityIdRef.current = id;
+    setSelectedCapabilityIdState(id);
+  }, []);
+  const [capabilitiesMobilePane, setCapabilitiesMobilePaneState] =
+    useState<MobileSubPane>("list");
+  const capabilitiesMobilePaneRef = useRef<MobileSubPane>("list");
+  capabilitiesMobilePaneRef.current = capabilitiesMobilePane;
+  const setCapabilitiesMobilePane = useCallback((pane: MobileSubPane) => {
+    capabilitiesMobilePaneRef.current = pane;
+    setCapabilitiesMobilePaneState(pane);
+  }, []);
+  const [capabilitiesNavNonce, setCapabilitiesNavNonce] = useState(0);
+
   const [selectedProjectId, setSelectedProjectIdState] = useState<
     "all" | string
   >(() => readPersistedSelectedProjectId());
+  const selectedProjectIdRef = useRef<"all" | string>(selectedProjectId);
+  selectedProjectIdRef.current = selectedProjectId;
+  const applySelectedProjectIdOnly = useCallback(
+    (
+      next:
+        | "all"
+        | string
+        | ((prev: "all" | string) => "all" | string),
+    ) => {
+      const prev = selectedProjectIdRef.current;
+      const resolved = typeof next === "function" ? next(prev) : next;
+      selectedProjectIdRef.current = resolved;
+      setSelectedProjectIdState(resolved);
+      writePersistedSelectedProjectId(resolved);
+      if (resolved !== prev) {
+        setKnowledgeMobilePane("list");
+        setReportsMobilePane("list");
+        setCapabilitiesMobilePane("list");
+      }
+    },
+    [setCapabilitiesMobilePane, setKnowledgeMobilePane, setReportsMobilePane],
+  );
   const setSelectedProjectId = useCallback(
     (
       next:
@@ -894,16 +1099,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         | string
         | ((prev: "all" | string) => "all" | string),
     ) => {
-      setSelectedProjectIdState((prev) => {
-        const resolved = typeof next === "function" ? next(prev) : next;
-        if (resolved !== prev) {
-          clearWorkerSessionFocus();
-        }
-        writePersistedSelectedProjectId(resolved);
-        return resolved;
-      });
+      const prev = selectedProjectIdRef.current;
+      const resolved = typeof next === "function" ? next(prev) : next;
+      if (resolved !== prev) {
+        clearWorkerSessionFocus();
+        applySelectedProjectIdOnly(resolved);
+      }
     },
-    [clearWorkerSessionFocus],
+    [applySelectedProjectIdOnly, clearWorkerSessionFocus],
   );
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
   const [studioSettings, setStudioSettings] = useState<StudioSettings | null>(
@@ -954,12 +1157,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     executionDrawer.selectedDiffFilePath ?? null;
   const [activeCapabilityRun, setActiveCapabilityRun] =
     useState<CapabilityRunResult | null>(null);
-  const [selectedKnowledgePath, setSelectedKnowledgePath] = useState<
-    string | null
-  >(null);
-  const [selectedTaskReportId, setSelectedTaskReportId] = useState<
-    string | null
-  >(null);
   const [knowledgeCountByProject, setKnowledgeCountByProject] = useState<
     Record<string, number>
   >({});
@@ -1003,95 +1200,151 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const executionDrawerRef = useRef(executionDrawer);
   executionDrawerRef.current = executionDrawer;
 
-  const recordNavigationBeforeJump = useCallback(
-    (
-      nextTarget: {
-        activeTab: StudioTab;
-        projectId?: "all" | string;
-        projectViewMode?: ProjectViewMode;
-      },
-      opts?: { preserveDrawerSnapshot?: boolean },
-    ) => {
+  const buildCurrentNavigationSnapshot = useCallback(
+    (opts?: {
+      trigger?: NavigationTrigger;
+      preserveDrawerSnapshot?: boolean;
+    }): NavigationSnapshot => {
       const curTab = activeTabRef.current;
       const curProjId = selectedProjectIdRef.current;
       const curViewMode = projectViewModeRef.current;
-      const resolvedNextProj = nextTarget.projectId ?? curProjId;
-      const resolvedNextView = nextTarget.projectViewMode ?? curViewMode;
-      if (
-        isSameNavigationLocation(
-          { activeTab: curTab, projectId: curProjId, projectViewMode: curViewMode },
-          {
-            activeTab: nextTarget.activeTab,
-            projectId: resolvedNextProj,
-            projectViewMode: resolvedNextView,
-          },
-        )
-      ) {
-        return;
-      }
       const curProject =
         curProjId !== "all"
           ? projectsRef.current.find((p) => p.id === curProjId) ??
             projectsRef.current[0] ??
             null
           : projectsRef.current[0] ?? null;
+      const resolvedProjId =
+        curTab === "chat" ? (curProject?.id ?? curProjId) : curProjId;
       const drawer = executionDrawerRef.current;
-      const entry: NavigationLocation = {
+      const drawerSnapshot: NavigationDrawerSnapshot | null =
+        opts?.preserveDrawerSnapshot && drawer.open
+          ? {
+              open: true,
+              tab: drawer.tab,
+              selectedJobId: drawer.selectedJobId,
+              selectedCapsuleId: drawer.selectedCapsuleId,
+              selectedProjectId: drawer.selectedProjectId ?? null,
+              scope: drawer.scope ?? "project",
+              selectedDiffFilePath: drawer.selectedDiffFilePath ?? null,
+            }
+          : null;
+      return {
+        id: createNavigationSnapshotId(),
         activeTab: curTab,
-        projectId: curProject?.id ?? curProjId,
+        projectId: resolvedProjId,
         projectViewMode: curViewMode,
-        ...(opts?.preserveDrawerSnapshot && drawer.open
+        focusedWorkerSessionJobId: focusedWorkerSessionJobIdRef.current,
+        workerSessionReturnView: workerSessionReturnViewRef.current,
+        selectedKnowledgePath: selectedKnowledgePathRef.current,
+        knowledgeMobilePane: knowledgeMobilePaneRef.current,
+        selectedTaskReportId: selectedTaskReportIdRef.current,
+        reportsMobilePane: reportsMobilePaneRef.current,
+        selectedCapabilityId: selectedCapabilityIdRef.current,
+        capabilitiesMobilePane: capabilitiesMobilePaneRef.current,
+        settingsSection: settingsSectionRef.current,
+        governanceSection: governanceSectionRef.current,
+        drawerSnapshot,
+        ...(drawerSnapshot
           ? {
               executionDrawerOpen: true,
-              executionDrawerTab: drawer.tab,
-              selectedExecutionJobId: drawer.selectedJobId,
-              selectedExecutionCapsuleId: drawer.selectedCapsuleId,
-              selectedExecutionProjectId: drawer.selectedProjectId ?? null,
-              executionDrawerScope: drawer.scope ?? "project",
-              selectedExecutionDiffFilePath: drawer.selectedDiffFilePath ?? null,
+              executionDrawerTab: drawerSnapshot.tab,
+              selectedExecutionJobId: drawerSnapshot.selectedJobId ?? null,
+              selectedExecutionCapsuleId: drawerSnapshot.selectedCapsuleId ?? null,
+              selectedExecutionProjectId: drawerSnapshot.selectedProjectId ?? null,
+              executionDrawerScope: drawerSnapshot.scope ?? "project",
+              selectedExecutionDiffFilePath:
+                drawerSnapshot.selectedDiffFilePath ?? null,
             }
           : {}),
+        trigger: opts?.trigger ?? "peer",
         label: formatNavigationLocationLabel({
           activeTab: curTab,
           projectName: curProject?.name ?? null,
           projectViewMode: curViewMode,
+          focusedWorkerSessionJobId: focusedWorkerSessionJobIdRef.current,
+          knowledgeMobilePane: knowledgeMobilePaneRef.current,
+          reportsMobilePane: reportsMobilePaneRef.current,
+          capabilitiesMobilePane: capabilitiesMobilePaneRef.current,
+          selectedKnowledgePath: selectedKnowledgePathRef.current,
+          selectedTaskReportId: selectedTaskReportIdRef.current,
         }),
       };
-      setNavigationHistory((prev) => pushNavigationHistory(prev, entry));
     },
     [],
   );
 
-  const setActiveTab = useCallback(
-    (next: StudioTab | ((prev: StudioTab) => StudioTab)) => {
-      const resolved =
-        typeof next === "function" ? next(activeTabRef.current) : next;
-      clearWorkerSessionFocus();
-      recordNavigationBeforeJump({ activeTab: resolved });
-      if (resolved === "global_chat") {
-        markOutcomeKeySeenRef.current(GLOBAL_OUTCOME_KEY);
-      }
-      setActiveTabState(resolved);
-    },
-    [clearWorkerSessionFocus, recordNavigationBeforeJump],
-  );
-
-  const clearNavigationBackTarget = useCallback(() => {
-    setNavigationHistory([]);
-  }, []);
-
-  const goBackNavigation = useCallback(() => {
-    clearWorkerSessionFocus();
-    setNavigationHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const target = prev[prev.length - 1]!;
-      const rest = prev.slice(0, -1);
+  const applyNavigationSnapshot = useCallback(
+    (target: NavigationSnapshot) => {
       if (target.projectId) {
-        setSelectedProjectId(target.projectId);
+        applySelectedProjectIdOnly(target.projectId);
       }
-      setProjectViewMode(target.projectViewMode);
+      setFocusedWorkerSessionJobId(target.focusedWorkerSessionJobId ?? null);
+      setWorkerSessionReturnView(target.workerSessionReturnView ?? null);
+      if (!target.focusedWorkerSessionJobId) {
+        setActiveWorkerSessionHeader(null);
+      }
+      if (target.selectedKnowledgePath !== undefined) {
+        setSelectedKnowledgePath(target.selectedKnowledgePath ?? null);
+      }
+      if (target.knowledgeMobilePane) {
+        setKnowledgeMobilePane(target.knowledgeMobilePane);
+      }
+      if (target.selectedTaskReportId !== undefined) {
+        setSelectedTaskReportId(target.selectedTaskReportId ?? null);
+      }
+      if (target.reportsMobilePane) {
+        setReportsMobilePane(target.reportsMobilePane);
+      }
+      if (target.selectedCapabilityId !== undefined) {
+        setSelectedCapabilityId(target.selectedCapabilityId ?? null);
+      }
+      if (target.capabilitiesMobilePane) {
+        setCapabilitiesMobilePane(target.capabilitiesMobilePane);
+      }
+      if (target.settingsSection) {
+        setSettingsSection(target.settingsSection);
+      }
+      if (target.governanceSection) {
+        setGovernanceSection(target.governanceSection as GovernanceSection);
+      }
+
+      setProjectViewModeState(target.projectViewMode);
+      try {
+        window.localStorage.setItem(
+          "gamestudio_project_view",
+          target.projectViewMode,
+        );
+      } catch {
+        // ignore storage errors
+      }
       setActiveTabState(target.activeTab);
-      if (target.executionDrawerOpen) {
+
+      if (target.projectViewMode === "knowledge" && target.selectedKnowledgePath) {
+        setKnowledgeNavNonce((n) => n + 1);
+      }
+      if (target.projectViewMode === "reports") {
+        setReportsNavNonce((n) => n + 1);
+      }
+      if (
+        target.projectViewMode === "skills" ||
+        target.activeTab === "capabilities"
+      ) {
+        setCapabilitiesNavNonce((n) => n + 1);
+      }
+
+      const drawerSnap = target.drawerSnapshot;
+      if (drawerSnap?.open) {
+        dispatchExecutionDrawer({
+          type: "open",
+          tab: drawerSnap.tab,
+          jobId: drawerSnap.selectedJobId ?? null,
+          capsuleMessageId: drawerSnap.selectedCapsuleId ?? null,
+          projectId: drawerSnap.selectedProjectId ?? null,
+          scope: drawerSnap.scope ?? "project",
+          diffFilePath: drawerSnap.selectedDiffFilePath ?? null,
+        });
+      } else if (target.executionDrawerOpen) {
         dispatchExecutionDrawer({
           type: "open",
           tab: target.executionDrawerTab ?? "workers",
@@ -1101,71 +1354,493 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           scope: target.executionDrawerScope ?? "project",
           diffFilePath: target.selectedExecutionDiffFilePath ?? null,
         });
+      } else {
+        dispatchExecutionDrawer({ type: "close" });
       }
-      return rest;
-    });
-  }, [setProjectViewMode, setSelectedProjectId]);
+    },
+    [
+      applySelectedProjectIdOnly,
+      setActiveTabState,
+      setCapabilitiesMobilePane,
+      setFocusedWorkerSessionJobId,
+      setGovernanceSection,
+      setKnowledgeMobilePane,
+      setReportsMobilePane,
+      setSelectedCapabilityId,
+      setSelectedKnowledgePath,
+      setSelectedTaskReportId,
+      setSettingsSection,
+      setWorkerSessionReturnView,
+    ],
+  );
+
+  const recordNavigationBeforeJump = useCallback(
+    (
+      nextTarget: {
+        activeTab: StudioTab;
+        projectId?: "all" | string;
+        projectViewMode?: ProjectViewMode;
+        focusedWorkerSessionJobId?: string | null;
+        selectedKnowledgePath?: string | null;
+        knowledgeMobilePane?: MobileSubPane;
+        selectedTaskReportId?: string | null;
+        reportsMobilePane?: MobileSubPane;
+        selectedCapabilityId?: string | null;
+        capabilitiesMobilePane?: MobileSubPane;
+      },
+      opts?: {
+        navigationMode?: NavigationTrigger;
+        preserveDrawerSnapshot?: boolean;
+      },
+    ) => {
+      const currentSnapshot = buildCurrentNavigationSnapshot({
+        trigger: opts?.navigationMode ?? "peer",
+        preserveDrawerSnapshot: opts?.preserveDrawerSnapshot,
+      });
+      const resolvedNextProj = nextTarget.projectId ?? currentSnapshot.projectId;
+      const resolvedNextView =
+        nextTarget.projectViewMode ?? currentSnapshot.projectViewMode;
+      if (
+        isSameNavigationSnapshot(currentSnapshot, {
+          activeTab: nextTarget.activeTab,
+          projectId: resolvedNextProj,
+          projectViewMode: resolvedNextView,
+          focusedWorkerSessionJobId:
+            nextTarget.focusedWorkerSessionJobId !== undefined
+              ? nextTarget.focusedWorkerSessionJobId
+              : null,
+          selectedKnowledgePath:
+            nextTarget.selectedKnowledgePath !== undefined
+              ? nextTarget.selectedKnowledgePath
+              : currentSnapshot.selectedKnowledgePath,
+          knowledgeMobilePane:
+            nextTarget.knowledgeMobilePane !== undefined
+              ? nextTarget.knowledgeMobilePane
+              : currentSnapshot.knowledgeMobilePane,
+          selectedTaskReportId:
+            nextTarget.selectedTaskReportId !== undefined
+              ? nextTarget.selectedTaskReportId
+              : currentSnapshot.selectedTaskReportId,
+          reportsMobilePane:
+            nextTarget.reportsMobilePane !== undefined
+              ? nextTarget.reportsMobilePane
+              : currentSnapshot.reportsMobilePane,
+          selectedCapabilityId:
+            nextTarget.selectedCapabilityId !== undefined
+              ? nextTarget.selectedCapabilityId
+              : currentSnapshot.selectedCapabilityId,
+          capabilitiesMobilePane:
+            nextTarget.capabilitiesMobilePane !== undefined
+              ? nextTarget.capabilitiesMobilePane
+              : currentSnapshot.capabilitiesMobilePane,
+        })
+      ) {
+        return;
+      }
+
+      const prevHistory = navigationHistoryRef.current;
+      const prevTop = prevHistory.backStack[prevHistory.backStack.length - 1];
+      const isNewStep =
+        !prevTop || !isSameNavigationSnapshot(prevTop, currentSnapshot);
+      const nextHistory = pushNavigationSnapshot(prevHistory, currentSnapshot);
+      navigationHistoryRef.current = nextHistory;
+      setNavigationHistory(nextHistory);
+
+      if (
+        isNewStep &&
+        typeof window !== "undefined" &&
+        authStatusRef.current === "authenticated"
+      ) {
+        historyCursorRef.current += 1;
+        try {
+          window.history.pushState(
+            {
+              __gsNav: true,
+              epoch: historyEpochRef.current,
+              cursor: historyCursorRef.current,
+            },
+            "",
+          );
+        } catch {
+          // ignore restricted history environments
+        }
+      }
+    },
+    [buildCurrentNavigationSnapshot],
+  );
+
+  const setActiveTab = useCallback(
+    (
+      next: StudioTab | ((prev: StudioTab) => StudioTab),
+      options?: { navigationMode?: NavigationTrigger },
+    ) => {
+      const resolved =
+        typeof next === "function" ? next(activeTabRef.current) : next;
+      const mode = options?.navigationMode ?? "peer";
+      recordNavigationBeforeJump(
+        { activeTab: resolved },
+        { navigationMode: mode },
+      );
+      clearWorkerSessionFocus();
+      if (resolved === "global_chat") {
+        markOutcomeKeySeenRef.current(GLOBAL_OUTCOME_KEY);
+      }
+      setActiveTabState(resolved);
+    },
+    [clearWorkerSessionFocus, recordNavigationBeforeJump, setActiveTabState],
+  );
+
+  const clearNavigationBackTarget = useCallback(() => {
+    const empty = createInitialNavigationHistoryState();
+    navigationHistoryRef.current = empty;
+    setNavigationHistory(empty);
+  }, []);
+
+  const goBackNavigation = useCallback(
+    (options?: { fromPopstate?: boolean }) => {
+      const curSnapshot = buildCurrentNavigationSnapshot();
+      const { state: nextHistory, target } = goBackInHistory(
+        navigationHistoryRef.current,
+        curSnapshot,
+      );
+      if (!target) {
+        return;
+      }
+      navigationHistoryRef.current = nextHistory;
+      setNavigationHistory(nextHistory);
+      applyNavigationSnapshot(target);
+
+      if (!options?.fromPopstate && typeof window !== "undefined") {
+        const st = window.history.state as {
+          __gsNav?: boolean;
+          epoch?: number;
+          cursor?: number;
+        } | null;
+        if (historyCursorRef.current > 0) {
+          const nextCursor = Math.max(0, historyCursorRef.current - 1);
+          historyCursorRef.current = nextCursor;
+          if (
+            st &&
+            st.__gsNav &&
+            st.epoch === historyEpochRef.current
+          ) {
+            expectedPopstateCursorsRef.current.push(nextCursor);
+            try {
+              window.history.back();
+            } catch {
+              expectedPopstateCursorsRef.current.pop();
+            }
+          }
+        }
+      }
+    },
+    [applyNavigationSnapshot, buildCurrentNavigationSnapshot],
+  );
+
+  const goForwardNavigation = useCallback(
+    (options?: { fromPopstate?: boolean }) => {
+      const curSnapshot = buildCurrentNavigationSnapshot();
+      const { state: nextHistory, target } = goForwardInHistory(
+        navigationHistoryRef.current,
+        curSnapshot,
+      );
+      if (!target) {
+        return;
+      }
+      navigationHistoryRef.current = nextHistory;
+      setNavigationHistory(nextHistory);
+      applyNavigationSnapshot(target);
+
+      if (!options?.fromPopstate && typeof window !== "undefined") {
+        const st = window.history.state as {
+          __gsNav?: boolean;
+          epoch?: number;
+          cursor?: number;
+        } | null;
+        const nextCursor = historyCursorRef.current + 1;
+        historyCursorRef.current = nextCursor;
+        if (st && st.__gsNav && st.epoch === historyEpochRef.current) {
+          expectedPopstateCursorsRef.current.push(nextCursor);
+          try {
+            window.history.forward();
+          } catch {
+            expectedPopstateCursorsRef.current.pop();
+          }
+        }
+      }
+    },
+    [applyNavigationSnapshot, buildCurrentNavigationSnapshot],
+  );
 
   const openKnowledgeDoc = useCallback(
-    (filePath: string) => {
-      clearWorkerSessionFocus();
+    (
+      filePath: string,
+      projectId?: string,
+      options?: { navigationMode?: NavigationTrigger },
+    ) => {
+      const targetPid = projectId ?? selectedProjectIdRef.current;
       recordNavigationBeforeJump(
-        { activeTab: "chat", projectViewMode: "knowledge" },
-        { preserveDrawerSnapshot: true },
+        {
+          activeTab: "chat",
+          projectId: targetPid,
+          projectViewMode: "knowledge",
+          selectedKnowledgePath: filePath,
+          knowledgeMobilePane: "reader",
+        },
+        {
+          navigationMode: options?.navigationMode ?? "drill",
+          preserveDrawerSnapshot: true,
+        },
       );
+      clearWorkerSessionFocus();
+      if (projectId) {
+        applySelectedProjectIdOnly(projectId);
+      }
       setSelectedKnowledgePath(filePath);
+      setKnowledgeMobilePane("reader");
+      setKnowledgeNavNonce((n) => n + 1);
       setProjectViewMode("knowledge");
       setActiveTabState("chat");
       dispatchExecutionDrawer({ type: "close" });
     },
-    [clearWorkerSessionFocus, recordNavigationBeforeJump, setProjectViewMode],
+    [
+      applySelectedProjectIdOnly,
+      clearWorkerSessionFocus,
+      recordNavigationBeforeJump,
+      setActiveTabState,
+      setKnowledgeMobilePane,
+      setProjectViewMode,
+      setSelectedKnowledgePath,
+    ],
   );
 
   const openTaskReport = useCallback(
-    (taskId: string | null, projectId?: string) => {
-      clearWorkerSessionFocus();
+    (
+      taskId: string | null,
+      projectId?: string,
+      options?: { navigationMode?: NavigationTrigger },
+    ) => {
+      const targetPid = projectId ?? selectedProjectIdRef.current;
       recordNavigationBeforeJump(
         {
           activeTab: "chat",
-          projectId: projectId ?? selectedProjectIdRef.current,
+          projectId: targetPid,
           projectViewMode: "reports",
+          selectedTaskReportId: taskId,
+          reportsMobilePane: "reader",
         },
-        { preserveDrawerSnapshot: true },
+        {
+          navigationMode: options?.navigationMode ?? "drill",
+          preserveDrawerSnapshot: true,
+        },
       );
+      clearWorkerSessionFocus();
       if (projectId) {
-        setSelectedProjectId(projectId);
+        applySelectedProjectIdOnly(projectId);
       }
-      const targetPid = projectId ?? selectedProjectIdRef.current;
       if (targetPid && targetPid !== "all") {
         markOutcomeKeySeenRef.current(targetPid);
       }
       setSelectedTaskReportId(taskId);
+      setReportsMobilePane("reader");
+      setReportsNavNonce((n) => n + 1);
       setProjectViewMode("reports");
       setActiveTabState("chat");
       dispatchExecutionDrawer({ type: "close" });
     },
-    [clearWorkerSessionFocus, recordNavigationBeforeJump, setProjectViewMode, setSelectedProjectId],
+    [
+      applySelectedProjectIdOnly,
+      clearWorkerSessionFocus,
+      recordNavigationBeforeJump,
+      setActiveTabState,
+      setProjectViewMode,
+      setReportsMobilePane,
+      setSelectedTaskReportId,
+    ],
+  );
+
+  const enterMobileSubPane = useCallback(
+    (view: "knowledge" | "reports" | "capabilities", itemId?: string | null) => {
+      const isMobile =
+        typeof window !== "undefined" && window.innerWidth < 1024;
+      if (view === "knowledge") {
+        if (
+          isMobile &&
+          (knowledgeMobilePaneRef.current === "list" ||
+            itemId !== selectedKnowledgePathRef.current)
+        ) {
+          recordNavigationBeforeJump(
+            {
+              activeTab: "chat",
+              projectViewMode: "knowledge",
+              selectedKnowledgePath: itemId ?? selectedKnowledgePathRef.current,
+              knowledgeMobilePane: "reader",
+            },
+            { navigationMode: "drill" },
+          );
+        }
+        if (itemId !== undefined) {
+          setSelectedKnowledgePath(itemId);
+        }
+        if (isMobile) {
+          setKnowledgeMobilePane("reader");
+        }
+        return;
+      }
+
+      if (view === "reports") {
+        const nextTaskId = itemId !== undefined ? itemId : selectedTaskReportIdRef.current;
+        if (
+          isMobile &&
+          (reportsMobilePaneRef.current === "list" ||
+            nextTaskId !== selectedTaskReportIdRef.current)
+        ) {
+          recordNavigationBeforeJump(
+            {
+              activeTab: "chat",
+              projectViewMode: "reports",
+              selectedTaskReportId: nextTaskId,
+              reportsMobilePane: "reader",
+            },
+            { navigationMode: "drill" },
+          );
+        }
+        if (itemId !== undefined) {
+          setSelectedTaskReportId(itemId);
+        }
+        if (isMobile) {
+          setReportsMobilePane("reader");
+        }
+        return;
+      }
+
+      const nextTab = activeTabRef.current === "capabilities" ? "capabilities" : "chat";
+      if (
+        isMobile &&
+        (capabilitiesMobilePaneRef.current === "list" ||
+          itemId !== selectedCapabilityIdRef.current)
+      ) {
+        recordNavigationBeforeJump(
+          {
+            activeTab: nextTab,
+            projectViewMode: nextTab === "chat" ? "skills" : projectViewModeRef.current,
+            selectedCapabilityId: itemId ?? selectedCapabilityIdRef.current,
+            capabilitiesMobilePane: "reader",
+          },
+          { navigationMode: "drill" },
+        );
+      }
+      if (itemId !== undefined) {
+        setSelectedCapabilityId(itemId);
+      }
+      if (isMobile) {
+        setCapabilitiesMobilePane("reader");
+      }
+    },
+    [
+      recordNavigationBeforeJump,
+      setCapabilitiesMobilePane,
+      setKnowledgeMobilePane,
+      setReportsMobilePane,
+      setSelectedCapabilityId,
+      setSelectedKnowledgePath,
+      setSelectedTaskReportId,
+    ],
+  );
+
+  const exitMobileSubPane = useCallback(
+    (view: "knowledge" | "reports" | "capabilities") => {
+      const top =
+        navigationHistoryRef.current.backStack[
+          navigationHistoryRef.current.backStack.length - 1
+        ];
+      if (view === "knowledge") {
+        if (
+          top &&
+          top.activeTab === "chat" &&
+          top.projectViewMode === "knowledge" &&
+          top.knowledgeMobilePane === "list"
+        ) {
+          goBackNavigation();
+          return;
+        }
+        setKnowledgeMobilePane("list");
+        return;
+      }
+      if (view === "reports") {
+        if (
+          top &&
+          top.activeTab === "chat" &&
+          top.projectViewMode === "reports" &&
+          top.reportsMobilePane === "list"
+        ) {
+          goBackNavigation();
+          return;
+        }
+        setReportsMobilePane("list");
+        return;
+      }
+      if (
+        top &&
+        ((top.activeTab === "chat" && top.projectViewMode === "skills") ||
+          top.activeTab === "capabilities") &&
+        top.capabilitiesMobilePane === "list"
+      ) {
+        goBackNavigation();
+        return;
+      }
+      setCapabilitiesMobilePane("list");
+    },
+    [
+      goBackNavigation,
+      setCapabilitiesMobilePane,
+      setKnowledgeMobilePane,
+      setReportsMobilePane,
+    ],
   );
 
   const openProjectView = useCallback(
-    (projectId: string, mode: ProjectViewMode) => {
-      clearWorkerSessionFocus();
-      const fromDrawer = executionDrawerRef.current.open && mode !== "chat" && mode !== "board";
+    (
+      projectId: string,
+      mode: ProjectViewMode,
+      options?: { navigationMode?: NavigationTrigger },
+    ) => {
+      const fromDrawer =
+        executionDrawerRef.current.open && mode !== "chat" && mode !== "board";
+      const navMode =
+        options?.navigationMode ?? (fromDrawer ? "drill" : "peer");
       recordNavigationBeforeJump(
         { activeTab: "chat", projectId, projectViewMode: mode },
-        { preserveDrawerSnapshot: fromDrawer },
+        { navigationMode: navMode, preserveDrawerSnapshot: fromDrawer },
       );
+      clearWorkerSessionFocus();
       if (mode === "chat" || mode === "board" || mode === "reports") {
         markOutcomeKeySeenRef.current(projectId);
       }
-      setSelectedProjectId(projectId);
+      applySelectedProjectIdOnly(projectId);
+      if (mode === "knowledge") {
+        setKnowledgeMobilePane("list");
+      } else if (mode === "reports") {
+        setReportsMobilePane("list");
+      } else if (mode === "skills") {
+        setCapabilitiesMobilePane("list");
+      }
       setProjectViewMode(mode);
       setActiveTabState("chat");
       if (fromDrawer) {
         dispatchExecutionDrawer({ type: "close" });
       }
     },
-    [clearWorkerSessionFocus, recordNavigationBeforeJump, setProjectViewMode, setSelectedProjectId],
+    [
+      applySelectedProjectIdOnly,
+      clearWorkerSessionFocus,
+      recordNavigationBeforeJump,
+      setActiveTabState,
+      setCapabilitiesMobilePane,
+      setKnowledgeMobilePane,
+      setProjectViewMode,
+      setReportsMobilePane,
+    ],
   );
 
   const setProjectKnowledgeCount = useCallback(
@@ -1181,23 +1856,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
 
   const [projects, setProjects] = useState<Project[]>([]);
-  const navigationBackTarget = useMemo<NavigationLocation | null>(() => {
-    if (navigationHistory.length === 0) return null;
-    const top = navigationHistory[navigationHistory.length - 1]!;
-    if (
-      isSameNavigationLocation(top, {
-        activeTab,
-        projectId:
-          selectedProjectId !== "all"
-            ? selectedProjectId
-            : projects[0]?.id ?? "all",
-        projectViewMode,
-      })
-    ) {
-      return null;
-    }
-    return top;
-  }, [navigationHistory, activeTab, selectedProjectId, projects, projectViewMode]);
+  const navigationBackTarget = useMemo<NavigationLocation | null>(
+    () => getTopbarDrillBackTarget(navigationHistory),
+    [navigationHistory],
+  );
+  const anyNavigationBackTarget = useMemo<NavigationLocation | null>(
+    () => getAnyBackTarget(navigationHistory),
+    [navigationHistory],
+  );
+  const canGoBackNavigation = navigationHistory.backStack.length > 0;
+  const canGoForwardNavigation = navigationHistory.forwardStack.length > 0;
   const [inbox, setInbox] = useState<{
     blockers: BlockerInboxItem[];
     gates: GateInboxItem[];
@@ -1307,7 +1975,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const dagCacheKeysRef = useRef<Set<string>>(new Set());
   const prevWsStatusRef = useRef<WsConnectionStatus>("disconnected");
   const hasConnectedOnceRef = useRef(false);
-  const selectedProjectIdRef = useRef<"all" | string>(selectedProjectId);
   const projectsRef = useRef<Project[]>(projects);
   const dispatchOverviewRef = useRef<DispatchOverview>(dispatchOverview);
   const producerMemberIdRef = useRef<string | null>(producerMemberId);
@@ -1334,7 +2001,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const autoRetryAttemptRef = useRef(0);
   const recoverInFlightRef = useRef<Promise<void> | null>(null);
 
-  selectedProjectIdRef.current = selectedProjectId;
   projectsRef.current = projects;
   dispatchOverviewRef.current = dispatchOverview;
   producerMemberIdRef.current = producerMemberId;
@@ -1459,15 +2125,26 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const openSettings = useCallback(
     (section?: SettingsSection, anchorId?: string | null) => {
+      if (activeTabRef.current !== "settings") {
+        recordNavigationBeforeJump(
+          { activeTab: "settings" },
+          { navigationMode: "drill", preserveDrawerSnapshot: true },
+        );
+      }
       clearWorkerSessionFocus();
-      recordNavigationBeforeJump({ activeTab: "settings" });
       if (section) {
-        setSettingsSectionState(normalizeSettingsSection(section));
+        setSettingsSection(section);
       }
       setSettingsAnchorId(anchorId ?? null);
       setActiveTabState("settings");
+      dispatchExecutionDrawer({ type: "close" });
     },
-    [clearWorkerSessionFocus, recordNavigationBeforeJump],
+    [
+      clearWorkerSessionFocus,
+      recordNavigationBeforeJump,
+      setActiveTabState,
+      setSettingsSection,
+    ],
   );
 
   const applyDispatchOverview = useCallback((raw: DispatchOverview) => {
@@ -3149,7 +3826,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setSyncError(null);
     setLastSyncedAt(null);
     setSelectedProjectId("all");
-    setActiveTab(isMobileLandingContext() ? "global_home" : "chat");
+    setActiveTabState(isMobileLandingContext() ? "global_home" : "chat");
+    clearNavigationBackTarget();
+    setSelectedKnowledgePath(null);
+    setSelectedTaskReportId(null);
+    setSelectedCapabilityId(null);
+    setKnowledgeMobilePane("list");
+    setReportsMobilePane("list");
+    setCapabilitiesMobilePane("list");
+    historyCursorRef.current = 0;
+    historyInitializedRef.current = false;
+    expectedPopstateCursorsRef.current = [];
     try {
       window.localStorage.removeItem("gamestudio_active_tab");
     } catch {
@@ -3194,7 +3881,19 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setLiveWorkerActivityByTicketId({});
     clearWorkerSessionFocus();
     prevLanPendingCountRef.current = null;
-  }, [clearScheduledRefreshes, clearWorkerSessionFocus, setSelectedProjectId]);
+  }, [
+    clearNavigationBackTarget,
+    clearScheduledRefreshes,
+    clearWorkerSessionFocus,
+    setActiveTabState,
+    setCapabilitiesMobilePane,
+    setKnowledgeMobilePane,
+    setReportsMobilePane,
+    setSelectedCapabilityId,
+    setSelectedKnowledgePath,
+    setSelectedProjectId,
+    setSelectedTaskReportId,
+  ]);
 
   const navigateGovernance = useCallback((section: GovernanceSection) => {
     setGovernanceSection(section);
@@ -3311,23 +4010,42 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setPendingGlobalMentionProjectIds(
         Array.from(new Set(projectIds.filter(Boolean))),
       );
-      recordNavigationBeforeJump({ activeTab: "global_chat" });
+      recordNavigationBeforeJump(
+        { activeTab: "global_chat" },
+        { navigationMode: "drill" },
+      );
+      clearWorkerSessionFocus();
       markOutcomeKeySeenRef.current(GLOBAL_OUTCOME_KEY);
       setActiveTabState("global_chat");
     },
-    [recordNavigationBeforeJump, setActiveTabState],
+    [clearWorkerSessionFocus, recordNavigationBeforeJump, setActiveTabState],
   );
 
   const openProjectChat = useCallback(
-    (projectId: string) => {
+    (projectId: string, options?: { navigationMode?: NavigationTrigger }) => {
+      if (projectId && !projectsRef.current.some((p) => p.id === projectId)) {
+        void api
+          .listProjects()
+          .then((projRes) => {
+            if (Array.isArray(projRes?.projects)) {
+              projectsRef.current = projRes.projects;
+              setProjects(projRes.projects);
+            }
+          })
+          .catch(() => undefined);
+        scheduleRefreshDispatch();
+      }
+      recordNavigationBeforeJump(
+        {
+          activeTab: "chat",
+          projectId,
+          projectViewMode: "chat",
+        },
+        { navigationMode: options?.navigationMode ?? "peer" },
+      );
       clearWorkerSessionFocus();
-      recordNavigationBeforeJump({
-        activeTab: "chat",
-        projectId,
-        projectViewMode: "chat",
-      });
       markOutcomeKeySeenRef.current(projectId);
-      setSelectedProjectId(projectId);
+      applySelectedProjectIdOnly(projectId);
       setProjectViewMode("chat");
       setActiveTabState("chat");
       if (
@@ -3347,32 +4065,71 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
     },
     [
+      applySelectedProjectIdOnly,
       clearWorkerSessionFocus,
       recordNavigationBeforeJump,
+      scheduleRefreshDispatch,
       setActiveTabState,
       setProjectViewMode,
-      setSelectedProjectId,
     ],
   );
 
   const openWorkerLiveSession = useCallback(
     (
       jobId: string,
-      options?: { projectId?: string; returnView?: ProjectViewMode },
+      options?: {
+        projectId?: string;
+        returnView?: ProjectViewMode;
+        replace?: boolean;
+        navigationMode?: NavigationTrigger;
+      },
     ) => {
-      if (options?.projectId) {
-        setSelectedProjectId(options.projectId);
-      }
+      const targetProj = options?.projectId ?? selectedProjectIdRef.current;
       const nextReturn = options?.returnView ?? projectViewModeRef.current;
+      if (!options?.replace && !focusedWorkerSessionJobIdRef.current) {
+        recordNavigationBeforeJump(
+          {
+            activeTab: "chat",
+            projectId: targetProj,
+            projectViewMode: nextReturn,
+            focusedWorkerSessionJobId: jobId,
+          },
+          {
+            navigationMode: options?.navigationMode ?? "drill",
+            preserveDrawerSnapshot: true,
+          },
+        );
+      }
+      if (options?.projectId) {
+        applySelectedProjectIdOnly(options.projectId);
+      }
       setWorkerSessionReturnView(nextReturn);
       setFocusedWorkerSessionJobId(jobId);
       setActiveTabState("chat");
       dispatchExecutionDrawer({ type: "close" });
     },
-    [setSelectedProjectId],
+    [
+      applySelectedProjectIdOnly,
+      recordNavigationBeforeJump,
+      setActiveTabState,
+      setFocusedWorkerSessionJobId,
+      setWorkerSessionReturnView,
+    ],
   );
 
   const closeWorkerLiveSession = useCallback(() => {
+    const backTop =
+      navigationHistoryRef.current.backStack[
+        navigationHistoryRef.current.backStack.length - 1
+      ];
+    if (
+      backTop &&
+      backTop.trigger === "drill" &&
+      !backTop.focusedWorkerSessionJobId
+    ) {
+      goBackNavigation();
+      return;
+    }
     const restoreView = workerSessionReturnViewRef.current;
     clearWorkerSessionFocus();
     if (restoreView) {
@@ -3383,7 +4140,98 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         // ignore storage errors
       }
     }
-  }, [clearWorkerSessionFocus]);
+  }, [clearWorkerSessionFocus, goBackNavigation]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    if (authStatus !== "authenticated") {
+      historyInitializedRef.current = false;
+      return;
+    }
+    if (!historyInitializedRef.current) {
+      historyInitializedRef.current = true;
+      historyCursorRef.current = 0;
+      try {
+        window.history.replaceState(
+          {
+            __gsNav: true,
+            epoch: historyEpochRef.current,
+            cursor: 0,
+          },
+          "",
+          window.location.pathname +
+            window.location.search +
+            window.location.hash,
+        );
+      } catch {
+        // ignore restricted history environments
+      }
+    }
+    const handlePopstate = (event: PopStateEvent) => {
+      if (authStatusRef.current !== "authenticated") {
+        return;
+      }
+      if (consumeTopBackOverlay()) {
+        try {
+          window.history.pushState(
+            {
+              __gsNav: true,
+              epoch: historyEpochRef.current,
+              cursor: historyCursorRef.current,
+            },
+            "",
+          );
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      const st = event.state as {
+        __gsNav?: boolean;
+        epoch?: number;
+        cursor?: number;
+      } | null;
+      if (
+        st &&
+        st.__gsNav &&
+        st.epoch === historyEpochRef.current &&
+        typeof st.cursor === "number"
+      ) {
+        if (expectedPopstateCursorsRef.current[0] === st.cursor) {
+          expectedPopstateCursorsRef.current.shift();
+          return;
+        }
+        if (st.cursor === historyCursorRef.current) {
+          return;
+        }
+        if (st.cursor < historyCursorRef.current) {
+          const steps = Math.min(historyCursorRef.current - st.cursor, 30);
+          historyCursorRef.current = st.cursor;
+          for (let i = 0; i < steps; i += 1) {
+            goBackNavigation({ fromPopstate: true });
+          }
+          return;
+        }
+        if (st.cursor > historyCursorRef.current) {
+          const steps = Math.min(st.cursor - historyCursorRef.current, 30);
+          historyCursorRef.current = st.cursor;
+          for (let i = 0; i < steps; i += 1) {
+            goForwardNavigation({ fromPopstate: true });
+          }
+          return;
+        }
+      } else if (navigationHistoryRef.current.backStack.length > 0) {
+        historyCursorRef.current = Math.max(0, historyCursorRef.current - 1);
+        goBackNavigation({ fromPopstate: true });
+      }
+    };
+    window.addEventListener("popstate", handlePopstate);
+    return () => {
+      window.removeEventListener("popstate", handlePopstate);
+    };
+  }, [authStatus, goBackNavigation, goForwardNavigation]);
 
   const clearTranscriptDeltas = useCallback(
     (runId: string, upToSeq?: number) => {
@@ -3944,7 +4792,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearSettingsAnchorId,
       openSettings,
       navigationBackTarget,
+      anyNavigationBackTarget,
+      canGoBackNavigation,
+      canGoForwardNavigation,
       goBackNavigation,
+      goForwardNavigation,
       clearNavigationBackTarget,
       dispatchOverview,
       dispatchVersionByProject,
@@ -3972,10 +4824,23 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setProjectViewMode,
       selectedKnowledgePath,
       setSelectedKnowledgePath,
+      knowledgeMobilePane,
+      setKnowledgeMobilePane,
+      knowledgeNavNonce,
       openKnowledgeDoc,
       selectedTaskReportId,
       setSelectedTaskReportId,
+      reportsMobilePane,
+      setReportsMobilePane,
+      reportsNavNonce,
       openTaskReport,
+      selectedCapabilityId,
+      setSelectedCapabilityId,
+      capabilitiesMobilePane,
+      setCapabilitiesMobilePane,
+      capabilitiesNavNonce,
+      enterMobileSubPane,
+      exitMobileSubPane,
       openProjectView,
       knowledgeCountByProject,
       setProjectKnowledgeCount,
@@ -4118,7 +4983,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearSettingsAnchorId,
       openSettings,
       navigationBackTarget,
+      anyNavigationBackTarget,
+      canGoBackNavigation,
+      canGoForwardNavigation,
       goBackNavigation,
+      goForwardNavigation,
       clearNavigationBackTarget,
       dispatchOverview,
       dispatchVersionByProject,
@@ -4144,10 +5013,23 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setProjectViewMode,
       selectedKnowledgePath,
       setSelectedKnowledgePath,
+      knowledgeMobilePane,
+      setKnowledgeMobilePane,
+      knowledgeNavNonce,
       openKnowledgeDoc,
       selectedTaskReportId,
       setSelectedTaskReportId,
+      reportsMobilePane,
+      setReportsMobilePane,
+      reportsNavNonce,
       openTaskReport,
+      selectedCapabilityId,
+      setSelectedCapabilityId,
+      capabilitiesMobilePane,
+      setCapabilitiesMobilePane,
+      capabilitiesNavNonce,
+      enterMobileSubPane,
+      exitMobileSubPane,
       openProjectView,
       knowledgeCountByProject,
       setProjectKnowledgeCount,

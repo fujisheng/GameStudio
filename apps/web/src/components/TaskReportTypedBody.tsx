@@ -1,0 +1,1748 @@
+import { StudioIcon } from "./icons";
+import {
+  type TaskReportDiffFileSummary,
+  type TaskReportDiffFilesResponse,
+  type TaskReportProcessArtifact,
+  type TaskReportRecord,
+} from "../lib/api";
+import { AudioMediaCard, VideoMediaCard } from "../lib/markdown-plugins";
+import type { MediaLightboxItem } from "../lib/media-viewer";
+import {
+  ART_ASSET_KIND_LABEL_MAP,
+  REPORT_OWNER_LABEL_MAP,
+  getClientTypedData,
+  getOptionVerdictMeta,
+  getQaCaseResultMeta,
+  getQaDefectSeverityMeta,
+  getQaDefectStatusLabel,
+  getQaVerdictMeta,
+  getReportTypeIcon,
+  getRequirementStateMeta,
+  getResearchConfidenceMeta,
+  getTaskReportTypeSpec,
+  resolveClientReportType,
+} from "../lib/task-report-presentation";
+import { UI_HELP_COPY } from "../lib/ui-help-copy";
+import { InlineMediaThumbnail } from "./media";
+import { MarkdownContent } from "./MarkdownContent";
+import { TaskReportChangedFilesList } from "./TaskReportChangedFilesList";
+import { StudioHelpTip } from "./ui/StudioHelpTip";
+
+export interface TaskReportTypedBodyProps {
+  projectId: string;
+  report: TaskReportRecord;
+  reconciledChangedFiles: TaskReportDiffFileSummary[];
+  diffManifest: TaskReportDiffFilesResponse | null;
+  loadingDiffManifest: boolean;
+  activeDiffFilePath: string | null;
+  onSelectChangedFile: (file: TaskReportDiffFileSummary) => void;
+  imageLightboxItems: MediaLightboxItem[];
+  avArtifacts: TaskReportProcessArtifact[];
+  docArtifacts: TaskReportProcessArtifact[];
+  previewArtifactPath: string | null;
+  previewArtifactKind: string;
+  previewArtifactContent: string | null;
+  loadingArtifact: boolean;
+  artifactError: string | null;
+  resolveArtifactMediaUrl: (path: string, rawUrl?: string | null) => string;
+  onTogglePreviewArtifact: (path: string) => void;
+  onOpenImageLightbox: (index: number) => void;
+  onOpenKnowledgeDoc: (path: string) => void;
+  onStartEdit: () => void;
+  flashedSectionKey?: string | null;
+  onAnnotateSection?: (sectionKey: string, sectionLabel: string) => void;
+  annotatingArtifactPath?: string | null;
+  annotationsOpen?: boolean;
+  onToggleAnnotateArtifact?: (path: string) => void;
+}
+
+export function TaskReportTypedBody({
+  projectId,
+  report,
+  reconciledChangedFiles,
+  diffManifest,
+  loadingDiffManifest,
+  activeDiffFilePath,
+  onSelectChangedFile,
+  imageLightboxItems,
+  avArtifacts,
+  docArtifacts,
+  previewArtifactPath,
+  previewArtifactKind,
+  previewArtifactContent,
+  loadingArtifact,
+  artifactError,
+  resolveArtifactMediaUrl,
+  onTogglePreviewArtifact,
+  onOpenImageLightbox,
+  onOpenKnowledgeDoc,
+  onStartEdit,
+  flashedSectionKey = null,
+  onAnnotateSection,
+  annotatingArtifactPath = null,
+  annotationsOpen = false,
+  onToggleAnnotateArtifact,
+}: TaskReportTypedBodyProps) {
+  const { reportType } = resolveClientReportType(report);
+  const spec = getTaskReportTypeSpec(reportType);
+  const typedData = getClientTypedData(report);
+
+  const sectionAnnotationAttrs = (sectionKey: string, sectionLabel: string) => ({
+    "data-annotation-section-key": sectionKey,
+    "data-annotation-section-label": sectionLabel,
+  });
+
+  const flashClass = (sectionKey: string) =>
+    flashedSectionKey === sectionKey ? "gs-annotation-flash" : "";
+
+  const renderAnnotateButton = (sectionKey: string, sectionLabel: string) => {
+    if (!onAnnotateSection) return null;
+    return (
+      <button
+        type="button"
+        data-testid={`section-annotate-trigger-${sectionKey}`}
+        onClick={() => onAnnotateSection(sectionKey, sectionLabel)}
+        className="gs-annotation-section-trigger gs-btn-ghost inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] shrink-0"
+      >
+        <StudioIcon name="edit" size="xs" />
+        <span>批注此段</span>
+      </button>
+    );
+  };
+
+  const hasArchContent = Boolean(
+    report.architecture.overview.trim() ||
+      report.architecture.modules.length > 0 ||
+      report.architecture.dataFlow.trim() ||
+      report.architecture.boundaries.length > 0 ||
+      report.architecture.diagramMermaid?.trim(),
+  );
+
+  const renderDecisionsSection = (
+    heading = "采用的决策与取舍",
+    showEmptyHint = false,
+  ) => {
+    if (report.decisions.length === 0 && !showEmptyHint) return null;
+    return (
+      <section
+        {...sectionAnnotationAttrs("decisions", heading)}
+        className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("decisions")}`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+            <StudioIcon name="shield-check" size="sm" tone="muted" />
+            <span>{heading}</span>
+            <span className="gs-wiki-count-badge">{report.decisions.length}</span>
+          </h3>
+          {renderAnnotateButton("decisions", heading)}
+        </div>
+        {report.decisions.length === 0 ? (
+          <p className="text-xs gs-text-muted">
+            暂无记录，可点击上方「编辑/补充」完善。
+          </p>
+        ) : (
+          <div className="gs-doc-entry-list flex flex-col gap-3 min-w-0">
+            {report.decisions.map((d, idx) => (
+              <div
+                key={idx}
+                className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0"
+              >
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                    {d.title}
+                  </span>
+                  <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
+                    {REPORT_OWNER_LABEL_MAP[d.owner] ?? d.owner}
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
+                  {d.decision}
+                </p>
+                {d.rationale && (
+                  <p className="text-[11.5px] gs-text-muted leading-relaxed break-words [overflow-wrap:anywhere]">
+                    依据：{d.rationale}
+                  </p>
+                )}
+                {d.alternatives.length > 0 && (
+                  <div className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere]">
+                    未采纳备选：{d.alternatives.join("；")}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  const renderTechChoicesSection = (
+    heading = "2. 技术方案与选型理由",
+    showEmptyHint = false,
+  ) => {
+    if (report.technicalChoices.length === 0 && !showEmptyHint) return null;
+    return (
+      <section
+        {...sectionAnnotationAttrs("technicalChoices", heading)}
+        className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("technicalChoices")}`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+            <StudioIcon name="cpu" size="sm" tone="muted" />
+            <span>{heading}</span>
+            <span className="gs-wiki-count-badge">
+              {report.technicalChoices.length}
+            </span>
+          </h3>
+          {renderAnnotateButton("technicalChoices", heading)}
+        </div>
+        {report.technicalChoices.length === 0 ? (
+          <p className="text-xs gs-text-muted">暂未记录技术选型。</p>
+        ) : (
+          <div className="gs-doc-entry-list flex flex-col gap-3 min-w-0">
+            {report.technicalChoices.map((tc, idx) => (
+              <div
+                key={idx}
+                className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <span className="min-w-0 max-w-full text-[13px] font-semibold text-[var(--gs-text-strong)] break-words [overflow-wrap:anywhere]">
+                    {tc.topic}
+                  </span>
+                  <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10.5px]">
+                    选定方案
+                  </span>
+                </div>
+                <p className="text-xs font-medium text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                  {tc.chosen}
+                </p>
+                <p className="text-[11.5px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
+                  选型理由：{tc.rationale}
+                </p>
+                {tc.alternatives.length > 0 && (
+                  <div className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere]">
+                    备选方案对比：{tc.alternatives.join(" / ")}
+                  </div>
+                )}
+                {tc.tradeoffs && (
+                  <div className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere]">
+                    权衡取舍：{tc.tradeoffs}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  const renderArchitectureSection = (
+    heading = "3. 整体架构设计",
+    showEmptyHint = false,
+  ) => {
+    if (!hasArchContent && !showEmptyHint) return null;
+    const mermaidBlock = report.architecture.diagramMermaid?.trim()
+      ? `\`\`\`mermaid\n${report.architecture.diagramMermaid.trim()}\n\`\`\``
+      : "";
+    return (
+      <section
+        {...sectionAnnotationAttrs("architecture", heading)}
+        className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("architecture")}`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+            <StudioIcon name="network" size="sm" tone="muted" />
+            <span>{heading}</span>
+          </h3>
+          {renderAnnotateButton("architecture", heading)}
+        </div>
+        {!hasArchContent ? (
+          <p className="text-xs gs-text-muted">暂未记录架构设计。</p>
+        ) : (
+          <div className="flex flex-col gap-3 min-w-0">
+            {report.architecture.overview && (
+              <MarkdownContent
+                content={report.architecture.overview}
+                className="gs-wiki-prose text-xs"
+                context={{ surface: "report", projectId }}
+              />
+            )}
+            {mermaidBlock && (
+              <div className="min-w-0 overflow-hidden">
+                <MarkdownContent
+                  content={mermaidBlock}
+                  className="gs-wiki-prose text-xs"
+                  context={{ surface: "report", projectId }}
+                />
+              </div>
+            )}
+            {report.architecture.modules.length > 0 && (
+              <div className="gs-report-two-col min-w-0">
+                {report.architecture.modules.map((mod, idx) => (
+                  <div
+                    key={idx}
+                    className="gs-doc-entry py-1 flex flex-col gap-1 min-w-0"
+                  >
+                    <div className="min-w-0 break-words [overflow-wrap:anywhere] text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
+                      {mod.name}
+                    </div>
+                    <p className="text-[11.5px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
+                      {mod.responsibility}
+                    </p>
+                    {mod.paths.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5 min-w-0">
+                        {mod.paths.map((p) => (
+                          <code
+                            key={p}
+                            className="max-w-full break-all rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] gs-text-muted"
+                          >
+                            {p}
+                          </code>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {report.architecture.dataFlow && (
+              <div className="gs-doc-entry py-1 text-xs min-w-0 break-words">
+                <span className="font-semibold text-[var(--gs-text-strong)]">
+                  数据与状态流转：
+                </span>
+                <span className="font-mono text-[11.5px] gs-text-secondary">
+                  {report.architecture.dataFlow}
+                </span>
+              </div>
+            )}
+            {report.architecture.boundaries.length > 0 && (
+              <div className="flex flex-col gap-1">
+                <div className="text-[11px] font-semibold gs-text-muted">
+                  架构边界与约束
+                </div>
+                <ul className="list-disc pl-5 text-xs gs-text-secondary space-y-1">
+                  {report.architecture.boundaries.map((b, i) => (
+                    <li key={i}>{b}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  const renderVisualMediaGallery = (
+    titleLabel = "关联视觉与视听成果",
+    testId?: string,
+  ) => {
+    const hasMedia = imageLightboxItems.length > 0 || avArtifacts.length > 0;
+    if (!hasMedia) return null;
+    return (
+      <div
+        data-testid={testId}
+        className="flex flex-col gap-3 min-w-0"
+      >
+        <div className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--gs-text-strong)]">
+          <StudioIcon name="image" size="xs" tone="muted" />
+          <span>{titleLabel}</span>
+          <span className="gs-wiki-count-badge">
+            {imageLightboxItems.length + avArtifacts.length}
+          </span>
+        </div>
+
+        {imageLightboxItems.length > 0 && (
+          <div
+            data-testid="task-report-image-artifacts"
+            className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 min-w-0"
+          >
+            {imageLightboxItems.map((imgItem, idx) => (
+              <InlineMediaThumbnail
+                key={imgItem.id}
+                item={imgItem}
+                variant="grid"
+                onOpen={() => onOpenImageLightbox(idx)}
+              />
+            ))}
+          </div>
+        )}
+
+        {avArtifacts.length > 0 && (
+          <div className="space-y-2 min-w-0">
+            {avArtifacts.map((art) => {
+              const mediaUrl = resolveArtifactMediaUrl(art.path, art.rawUrl);
+              return art.kind === "audio" ? (
+                <AudioMediaCard
+                  key={art.path}
+                  src={mediaUrl}
+                  title={art.title || art.name}
+                />
+              ) : (
+                <VideoMediaCard
+                  key={art.path}
+                  src={mediaUrl}
+                  title={art.title || art.name}
+                />
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderProcessDocsAndWiki = (includeMedia = true) => {
+    const hasAnything =
+      (includeMedia && (imageLightboxItems.length > 0 || avArtifacts.length > 0)) ||
+      docArtifacts.length > 0 ||
+      report.wikiDocsUpdated.length > 0;
+    if (!hasAnything) return null;
+
+    return (
+      <div className="flex flex-col gap-3 min-w-0 pt-2 border-t border-[var(--gs-wiki-hairline)]">
+        {includeMedia && renderVisualMediaGallery("关联视觉与视听产物")}
+
+        {docArtifacts.length > 0 && (
+          <div className="flex flex-col gap-2.5 min-w-0">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold gs-text-muted">
+              <span>关联过程文档（已隔离出 Wiki）</span>
+              <StudioHelpTip
+                testId="report-process-artifacts-help"
+                title={UI_HELP_COPY.processArchiveIsolation.title}
+                content={UI_HELP_COPY.processArchiveIsolation.body}
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5 min-w-0">
+              {docArtifacts.map((art) => {
+                const selected = previewArtifactPath === art.path;
+                return (
+                  <button
+                    key={art.path}
+                    type="button"
+                    title={art.path}
+                    data-active={selected ? "true" : "false"}
+                    onClick={() => onTogglePreviewArtifact(art.path)}
+                    className="gs-wiki-pill inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-left text-[11px] font-mono"
+                  >
+                    <StudioIcon name="file-text" size="xs" className="shrink-0" />
+                    <span className="truncate">{art.path}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {previewArtifactPath && (
+              <div className="border-t border-[var(--gs-hairline)] pt-3 max-h-96 overflow-y-auto gs-scroll-pane flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[10.5px] gs-text-muted truncate">
+                    {previewArtifactPath}
+                  </span>
+                  {onToggleAnnotateArtifact && (
+                    <button
+                      type="button"
+                      data-testid="process-artifact-annotate-btn"
+                      onClick={() => onToggleAnnotateArtifact(previewArtifactPath)}
+                      className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
+                    >
+                      <StudioIcon name="edit" size="xs" />
+                      <span>
+                        {annotatingArtifactPath === previewArtifactPath && annotationsOpen
+                          ? "切回主报告批注"
+                          : "批注此文档"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+                {loadingArtifact ? (
+                  <div className="text-xs gs-text-muted">正在加载过程产物…</div>
+                ) : artifactError ? (
+                  <div className="text-xs gs-status-text-danger">{artifactError}</div>
+                ) : previewArtifactKind === "markdown" ? (
+                  <MarkdownContent
+                    content={previewArtifactContent ?? ""}
+                    className="gs-wiki-prose text-xs"
+                    context={{
+                      surface: "report",
+                      projectId,
+                      docPath: previewArtifactPath,
+                    }}
+                  />
+                ) : (
+                  <pre className="font-mono text-[11px] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                    {previewArtifactContent ?? ""}
+                  </pre>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {report.wikiDocsUpdated.length > 0 && (
+          <div className="flex flex-col gap-2 min-w-0">
+            <div className="text-[11px] font-semibold gs-text-muted">
+              同步固化的核心 Wiki 资产
+            </div>
+            <div className="flex flex-wrap gap-1.5 min-w-0">
+              {report.wikiDocsUpdated.map((doc) => (
+                <button
+                  key={doc.path}
+                  type="button"
+                  data-testid={`report-wiki-doc-${doc.path}`}
+                  title={`${doc.title} (${doc.path})`}
+                  onClick={() => onOpenKnowledgeDoc(doc.path)}
+                  className="gs-btn-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px]"
+                >
+                  <StudioIcon name="book-open" size="xs" className="shrink-0" />
+                  <span className="min-w-0 truncate">{doc.title}</span>
+                  <span className="min-w-0 max-w-[45%] shrink-0 truncate font-mono text-[10px] gs-text-muted">
+                    ({doc.path})
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderImplementationSection = (
+    heading = "实施做法与改动范围",
+    options?: { showEmptyHint?: boolean; includeMedia?: boolean },
+  ) => {
+    const showEmptyHint = options?.showEmptyHint ?? false;
+    const includeMedia = options?.includeMedia ?? true;
+    const hasImpl = Boolean(
+      report.implementation.approach.trim() ||
+        report.implementation.steps.length > 0 ||
+        reconciledChangedFiles.length > 0 ||
+        docArtifacts.length > 0 ||
+        report.wikiDocsUpdated.length > 0 ||
+        (includeMedia && (imageLightboxItems.length > 0 || avArtifacts.length > 0)),
+    );
+    if (!hasImpl && !showEmptyHint) return null;
+
+    return (
+      <section
+        {...sectionAnnotationAttrs("implementation", heading)}
+        className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("implementation")}`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+            <StudioIcon name="wrench" size="sm" tone="muted" />
+            <span>{heading}</span>
+          </h3>
+          {renderAnnotateButton("implementation", heading)}
+        </div>
+
+        {report.implementation.approach ? (
+          <MarkdownContent
+            content={report.implementation.approach}
+            className="gs-wiki-prose text-xs"
+            context={{ surface: "report", projectId }}
+          />
+        ) : showEmptyHint ? (
+          <p className="text-xs gs-text-muted">暂无实施过程说明。</p>
+        ) : null}
+
+        {report.implementation.steps.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <div className="text-[11px] font-semibold gs-text-muted">实施步骤</div>
+            <ol className="list-decimal pl-5 text-xs text-[var(--gs-text)] space-y-1">
+              {report.implementation.steps.map((s, i) => (
+                <li key={i}>{s}</li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        {reconciledChangedFiles.length > 0 && (
+          <TaskReportChangedFilesList
+            files={reconciledChangedFiles}
+            activeFilePath={activeDiffFilePath}
+            loading={loadingDiffManifest}
+            totals={
+              diffManifest?.taskId === report.taskId ? diffManifest.totals : null
+            }
+            unavailableReason={
+              diffManifest?.taskId === report.taskId
+                ? diffManifest.unavailableReason
+                : null
+            }
+            resetKey={report.taskId}
+            onSelectFile={onSelectChangedFile}
+          />
+        )}
+
+        {renderProcessDocsAndWiki(includeMedia)}
+      </section>
+    );
+  };
+
+  const renderOutcomeSection = (
+    heading = "达成效果与验收证据",
+    showEmptyHint = false,
+  ) => {
+    const hasOut = Boolean(
+      report.outcome.achieved.trim() ||
+        report.outcome.metrics.length > 0 ||
+        (report.gateReport?.checks.length ?? 0) > 0 ||
+        report.outcome.verification.trim() ||
+        report.outcome.risksOrFollowups.length > 0,
+    );
+    if (!hasOut && !showEmptyHint) return null;
+
+    return (
+      <section
+        {...sectionAnnotationAttrs("outcome", heading)}
+        className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("outcome")}`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+            <StudioIcon name="check-circle" size="sm" tone="muted" />
+            <span>{heading}</span>
+          </h3>
+          {renderAnnotateButton("outcome", heading)}
+        </div>
+
+        {report.outcome.achieved ? (
+          <MarkdownContent
+            content={report.outcome.achieved}
+            className="gs-wiki-prose text-xs"
+            context={{ surface: "report", projectId }}
+          />
+        ) : showEmptyHint ? (
+          <p className="text-xs gs-text-muted">暂无达成效果摘要。</p>
+        ) : null}
+
+        {report.outcome.metrics.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 min-w-0">
+            {report.outcome.metrics.map((m, idx) => (
+              <span
+                key={idx}
+                className="gs-badge gs-badge-neutral !whitespace-normal break-words [overflow-wrap:anywhere] text-left px-2.5 py-0.5 text-[11px]"
+              >
+                {m}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {report.gateReport && report.gateReport.checks.length > 0 && (
+          <div className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--gs-text-strong)]">
+              <span>确定性门禁校验</span>
+              <StudioHelpTip
+                testId="report-gate-help"
+                title={UI_HELP_COPY.deterministicGate.title}
+                content={UI_HELP_COPY.deterministicGate.body}
+              />
+            </div>
+            {report.gateReport.checks.map((chk) => (
+              <div
+                key={chk.name}
+                className="flex items-start justify-between gap-2 text-[11px] min-w-0"
+              >
+                <span className="inline-flex items-center gap-1.5 font-mono min-w-0">
+                  <StudioIcon
+                    name={chk.ok ? "check-circle" : "alert-triangle"}
+                    size="xs"
+                    tone={chk.ok ? "success" : "danger"}
+                    className="shrink-0"
+                  />
+                  <span className="truncate">{chk.name}</span>
+                </span>
+                <span className="min-w-0 max-w-[55%] break-words text-right gs-text-muted">
+                  {chk.detail}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {report.outcome.verification && (
+          <div className="gs-doc-entry py-1 text-xs leading-relaxed text-[var(--gs-text-secondary)] min-w-0">
+            <div className="text-[11px] font-semibold text-[var(--gs-text-strong)] mb-1">
+              验证与自测证据
+            </div>
+            <MarkdownContent
+              content={report.outcome.verification}
+              className="gs-wiki-prose text-xs"
+              context={{ surface: "report", projectId }}
+            />
+          </div>
+        )}
+
+        {report.outcome.risksOrFollowups.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <div className="text-[11px] font-semibold gs-text-muted">
+              已知风险与后续事项
+            </div>
+            <ul className="list-disc pl-5 text-xs gs-text-secondary space-y-1">
+              {report.outcome.risksOrFollowups.map((r, i) => (
+                <li key={i}>{r}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  const renderExecutiveSummaryBlock = () => (
+    <section
+      {...sectionAnnotationAttrs("executiveSummary", "执行摘要")}
+      className={`gs-doc-surface pt-1 flex flex-col gap-2 min-w-0 ${flashClass("executiveSummary")}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 gs-section-label">
+          <StudioIcon name={getReportTypeIcon(reportType)} size="xs" tone="muted" />
+          <span>执行摘要</span>
+        </span>
+        <div className="inline-flex items-center gap-2">
+          <span className="text-[11px] gs-text-muted">{spec.tagline}</span>
+          {renderAnnotateButton("executiveSummary", "执行摘要")}
+        </div>
+      </div>
+      {report.executiveSummary ? (
+        <MarkdownContent
+          content={report.executiveSummary}
+          className="gs-wiki-prose text-[13.5px] leading-relaxed"
+          context={{ surface: "report", projectId }}
+        />
+      ) : (
+        <p className="text-[13.5px] leading-relaxed gs-text-muted">暂无执行摘要</p>
+      )}
+    </section>
+  );
+
+  // ============ 按 8 类报告渲染行业原生专属版式 ============
+
+  if (reportType === "art_asset") {
+    const art = typedData.artAudio;
+    return (
+      <div
+        data-testid="typed-report-body"
+        data-report-type={reportType}
+        className="flex flex-col gap-6 min-w-0"
+      >
+        {renderExecutiveSummaryBlock()}
+
+        {/* 1. 视听成品展台置顶 */}
+        {(imageLightboxItems.length > 0 || avArtifacts.length > 0) && (
+          <section
+            data-testid="typed-art-showcase"
+            {...sectionAnnotationAttrs("artShowcase", "视听成品展台")}
+            className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("artShowcase")}`}
+          >
+            <div className="flex items-center justify-end">
+              {renderAnnotateButton("artShowcase", "视听成品展台")}
+            </div>
+            {renderVisualMediaGallery("视听成品展台")}
+          </section>
+        )}
+
+        {/* 2. 资产规格清单 */}
+        {(art?.assetSpecs.length ?? 0) > 0 && (
+          <section
+            data-testid="typed-art-specs-table"
+            {...sectionAnnotationAttrs("artSpecs", "视听资产规格清单")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("artSpecs")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="table" size="sm" tone="muted" />
+                <span>视听资产规格清单</span>
+                <span className="gs-wiki-count-badge">{art!.assetSpecs.length}</span>
+              </h3>
+              {renderAnnotateButton("artSpecs", "视听资产规格清单")}
+            </div>
+            <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
+              {art!.assetSpecs.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="gs-doc-entry py-1 flex flex-col gap-1 min-w-0"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <span className="min-w-0 break-words text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                      {item.name}
+                    </span>
+                    <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
+                      {ART_ASSET_KIND_LABEL_MAP[item.assetType] ?? item.assetType}
+                    </span>
+                  </div>
+                  {item.specs && (
+                    <div className="text-xs text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                      规格与预算：{item.specs}
+                    </div>
+                  )}
+                  {item.path && (
+                    <code className="max-w-full break-all font-mono text-[10.5px] gs-text-muted">
+                      {item.path}
+                    </code>
+                  )}
+                  {item.notes && (
+                    <div className="text-[11.5px] gs-text-secondary break-words [overflow-wrap:anywhere]">
+                      {item.notes}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 3. 风格方向与创作依据 */}
+        {(art?.creativeDirection || art?.styleRationale) && (
+          <section
+            {...sectionAnnotationAttrs("artCreative", "风格方向与创作依据")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("artCreative")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="palette" size="sm" tone="muted" />
+                <span>风格方向与创作依据</span>
+              </h3>
+              {renderAnnotateButton("artCreative", "风格方向与创作依据")}
+            </div>
+            {art.creativeDirection && (
+              <div className="text-xs leading-relaxed text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                <span className="font-semibold text-[var(--gs-text-strong)]">美术方向：</span>
+                {art.creativeDirection}
+              </div>
+            )}
+            {art.styleRationale && (
+              <div className="text-xs leading-relaxed gs-text-secondary break-words [overflow-wrap:anywhere]">
+                <span className="font-semibold text-[var(--gs-text-strong)]">设计依据：</span>
+                {art.styleRationale}
+              </div>
+            )}
+          </section>
+        )}
+
+        {renderDecisionsSection("关键创作决策")}
+
+        {/* 4. 制作管线与引擎集成 */}
+        {(art?.productionPipeline || art?.engineIntegrationNotes) && (
+          <section
+            {...sectionAnnotationAttrs("artPipeline", "制作管线与引擎集成")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("artPipeline")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="wand" size="sm" tone="muted" />
+                <span>制作管线与引擎集成</span>
+              </h3>
+              {renderAnnotateButton("artPipeline", "制作管线与引擎集成")}
+            </div>
+            {art.productionPipeline && (
+              <MarkdownContent
+                content={art.productionPipeline}
+                className="gs-wiki-prose text-xs"
+                context={{ surface: "report", projectId }}
+              />
+            )}
+            {art.engineIntegrationNotes && (
+              <div className="gs-doc-entry py-1 text-xs gs-text-secondary break-words [overflow-wrap:anywhere]">
+                <span className="font-semibold text-[var(--gs-text-strong)]">引擎集成说明：</span>
+                {art.engineIntegrationNotes}
+              </div>
+            )}
+          </section>
+        )}
+
+        {renderImplementationSection("关联文件与过程产出", { includeMedia: false })}
+
+        {/* 5. 视听质检清单与验收 */}
+        {(art?.reviewChecklist.length ?? 0) > 0 && (
+          <section
+            {...sectionAnnotationAttrs("artReview", "视听质检核查项")}
+            className={`gs-doc-section flex flex-col gap-2.5 min-w-0 ${flashClass("artReview")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="check-circle" size="sm" tone="muted" />
+                <span>视听质检核查项</span>
+              </h3>
+              {renderAnnotateButton("artReview", "视听质检核查项")}
+            </div>
+            <ul className="list-disc pl-5 text-xs text-[var(--gs-text)] space-y-1">
+              {art!.reviewChecklist.map((chk, idx) => (
+                <li key={idx}>{chk}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {renderOutcomeSection("验收结果与反馈")}
+        {renderTechChoicesSection("补充选型说明")}
+        {renderArchitectureSection("补充结构说明")}
+      </div>
+    );
+  }
+
+  if (reportType === "bugfix_investigation") {
+    const bug = typedData.bugfix;
+    return (
+      <div
+        data-testid="typed-report-body"
+        data-report-type={reportType}
+        className="flex flex-col gap-6 min-w-0"
+      >
+        {renderExecutiveSummaryBlock()}
+
+        {/* 首屏：现象 -> 根因 -> 修复 三联诊断卡 */}
+        <section
+          data-testid="typed-bugfix-diagnosis"
+          {...sectionAnnotationAttrs("bugfixDiagnosis", "故障诊断卡（现象 → 根因 → 修复）")}
+          className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("bugfixDiagnosis")}`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <StudioIcon name="wrench" size="sm" tone="muted" />
+              <span>故障诊断卡（现象 → 根因 → 修复）</span>
+            </h3>
+            {renderAnnotateButton("bugfixDiagnosis", "故障诊断卡（现象 → 根因 → 修复）")}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 min-w-0">
+            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-1.5 min-w-0">
+              <div className="text-[11px] font-semibold gs-text-muted">问题现象</div>
+              <p className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
+                {bug?.symptom || "暂无现象描述"}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] p-3 flex flex-col gap-1.5 min-w-0">
+              <div className="text-[11px] font-semibold text-[var(--gs-text-strong)]">根因定位</div>
+              <p className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
+                {bug?.rootCause || "待补充根因分析"}
+              </p>
+            </div>
+            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-1.5 min-w-0">
+              <div className="text-[11px] font-semibold gs-text-muted">修复策略</div>
+              <p className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
+                {bug?.fixStrategy || report.implementation.approach || "见下方代码改动"}
+              </p>
+            </div>
+          </div>
+
+          {(bug?.reproductionSteps.length ?? 0) > 0 && (
+            <div className="flex flex-col gap-1.5 pt-1">
+              <div className="text-[11px] font-semibold gs-text-muted">复现路径</div>
+              <ol className="list-decimal pl-5 text-xs gs-text-secondary space-y-1">
+                {bug!.reproductionSteps.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+
+          {bug?.blastRadius && (
+            <div className="text-xs gs-text-secondary break-words [overflow-wrap:anywhere]">
+              <span className="font-semibold text-[var(--gs-text-strong)]">影响面评估：</span>
+              {bug.blastRadius}
+            </div>
+          )}
+        </section>
+
+        {renderDecisionsSection("修复取舍与决策")}
+        {renderImplementationSection("具体改动与代码 Diff")}
+
+        {(bug?.regressionChecks.length ?? 0) > 0 && (
+          <section
+            {...sectionAnnotationAttrs("bugfixRegression", "回归验证清单")}
+            className={`gs-doc-section flex flex-col gap-2.5 min-w-0 ${flashClass("bugfixRegression")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="shield-check" size="sm" tone="muted" />
+                <span>回归验证清单</span>
+              </h3>
+              {renderAnnotateButton("bugfixRegression", "回归验证清单")}
+            </div>
+            <ul className="list-disc pl-5 text-xs text-[var(--gs-text)] space-y-1">
+              {bug!.regressionChecks.map((chk, idx) => (
+                <li key={idx}>{chk}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {renderOutcomeSection("验证结果与上线状态")}
+        {renderTechChoicesSection("补充选型说明")}
+        {renderArchitectureSection("补充架构说明")}
+      </div>
+    );
+  }
+
+  if (reportType === "ui_ux_craft") {
+    const ui = typedData.uiUx;
+    return (
+      <div
+        data-testid="typed-report-body"
+        data-report-type={reportType}
+        className="flex flex-col gap-6 min-w-0"
+      >
+        {renderExecutiveSummaryBlock()}
+
+        {/* 首屏：效果图画廊置顶 */}
+        {(imageLightboxItems.length > 0 || avArtifacts.length > 0) && (
+          <section
+            {...sectionAnnotationAttrs("uiShowcase", "界面视觉实机效果图")}
+            className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("uiShowcase")}`}
+          >
+            <div className="flex items-center justify-end">
+              {renderAnnotateButton("uiShowcase", "界面视觉实机效果图")}
+            </div>
+            {renderVisualMediaGallery("界面视觉实机效果图")}
+          </section>
+        )}
+
+        {/* 改前 -> 改后对比卡 */}
+        {(ui?.visualDirection || (ui?.interactionChanges.length ?? 0) > 0 || (ui?.designTokensOrStyles.length ?? 0) > 0) && (
+          <section
+            data-testid="typed-ui-comparison"
+            {...sectionAnnotationAttrs("uiComparison", "视觉与交互改进对照")}
+            className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("uiComparison")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="palette" size="sm" tone="muted" />
+                <span>视觉与交互改进对照</span>
+              </h3>
+              {renderAnnotateButton("uiComparison", "视觉与交互改进对照")}
+            </div>
+            {ui?.visualDirection && (
+              <div className="text-xs leading-relaxed text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                <span className="font-semibold text-[var(--gs-text-strong)]">视觉方向：</span>
+                {ui.visualDirection}
+              </div>
+            )}
+            {(ui?.interactionChanges.length ?? 0) > 0 && (
+              <div className="gs-doc-entry-list flex flex-col gap-3 min-w-0">
+                {ui!.interactionChanges.map((chg, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-[var(--gs-border)] p-3 flex flex-col gap-2 min-w-0"
+                  >
+                    <div className="text-[13px] font-semibold text-[var(--gs-text-strong)] break-words">
+                      {chg.area}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs min-w-0">
+                      {chg.before && (
+                        <div className="rounded-lg bg-[var(--gs-surface-subtle)] p-2.5 min-w-0">
+                          <div className="text-[10.5px] font-semibold gs-text-muted mb-1">改前</div>
+                          <div className="gs-text-secondary break-words [overflow-wrap:anywhere]">{chg.before}</div>
+                        </div>
+                      )}
+                      <div className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 min-w-0">
+                        <div className="text-[10.5px] font-semibold text-[var(--gs-text-strong)] mb-1">改后</div>
+                        <div className="text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">{chg.after}</div>
+                      </div>
+                    </div>
+                    {chg.rationale && (
+                      <div className="text-[11.5px] gs-text-muted break-words [overflow-wrap:anywhere]">
+                        设计依据：{chg.rationale}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            {(ui?.designTokensOrStyles.length ?? 0) > 0 && (
+              <div className="flex flex-wrap gap-1.5 min-w-0">
+                {ui!.designTokensOrStyles.map((tok, i) => (
+                  <code
+                    key={i}
+                    className="rounded-md border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2 py-0.5 font-mono text-[10.5px] gs-text-secondary"
+                  >
+                    {tok}
+                  </code>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {renderDecisionsSection("交互与视觉关键决策")}
+        {renderImplementationSection("组件落地与改动文件", { includeMedia: false })}
+
+        {(ui?.responsiveAndThemeChecks.length ?? 0) > 0 && (
+          <section
+            {...sectionAnnotationAttrs("uiChecks", "双主题与多端实机验收")}
+            className={`gs-doc-section flex flex-col gap-2.5 min-w-0 ${flashClass("uiChecks")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="check-circle" size="sm" tone="muted" />
+                <span>双主题与多端实机验收</span>
+              </h3>
+              {renderAnnotateButton("uiChecks", "双主题与多端实机验收")}
+            </div>
+            <ul className="list-disc pl-5 text-xs text-[var(--gs-text)] space-y-1">
+              {ui!.responsiveAndThemeChecks.map((chk, idx) => (
+                <li key={idx}>{chk}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {renderOutcomeSection("最终效果与门禁验证")}
+        {renderTechChoicesSection("补充技术选型")}
+        {renderArchitectureSection("补充结构说明")}
+      </div>
+    );
+  }
+
+  if (reportType === "game_design") {
+    const des = typedData.design;
+    const reqs = des?.requirementStates ?? [];
+    const lockedCount = reqs.filter((r) => r.state === "locked").length;
+    const assumptionCount = reqs.filter((r) => r.state === "assumption").length;
+
+    return (
+      <div
+        data-testid="typed-report-body"
+        data-report-type={reportType}
+        className="flex flex-col gap-6 min-w-0"
+      >
+        {renderExecutiveSummaryBlock()}
+
+        {/* 1. 设计目标与机制概览 */}
+        <section
+          {...sectionAnnotationAttrs("designMechanics", "核心玩法机制与体验目标")}
+          className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("designMechanics")}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+              <StudioIcon name="lightbulb" size="sm" tone="muted" />
+              <span>核心玩法机制与体验目标</span>
+            </h3>
+            <div className="flex items-center gap-1.5 text-[11px]">
+              {reqs.length > 0 && (
+                <>
+                  <span className="gs-badge gs-badge-neutral px-2 py-0">
+                    已锁定 {lockedCount}
+                  </span>
+                  {assumptionCount > 0 && (
+                    <span className="gs-badge gs-badge-warning px-2 py-0">
+                      待拍板假设 {assumptionCount}
+                    </span>
+                  )}
+                </>
+              )}
+              {renderAnnotateButton("designMechanics", "核心玩法机制与体验目标")}
+            </div>
+          </div>
+
+          {(des?.designGoals.length ?? 0) > 0 && (
+            <ul className="list-disc pl-5 text-xs text-[var(--gs-text)] space-y-1">
+              {des!.designGoals.map((g, i) => (
+                <li key={i}>{g}</li>
+              ))}
+            </ul>
+          )}
+
+          {des?.coreMechanics && (
+            <div className="gs-doc-entry py-1">
+              <div className="text-[11px] font-semibold gs-text-muted mb-1">核心机制规则</div>
+              <MarkdownContent
+                content={des.coreMechanics}
+                className="gs-wiki-prose text-xs"
+                context={{ surface: "report", projectId }}
+              />
+            </div>
+          )}
+
+          {des?.balanceAndFormulas && (
+            <div className="gs-doc-entry py-1">
+              <div className="text-[11px] font-semibold gs-text-muted mb-1">数值平衡与公式边界</div>
+              <MarkdownContent
+                content={des.balanceAndFormulas}
+                className="gs-wiki-prose text-xs font-mono"
+                context={{ surface: "report", projectId }}
+              />
+            </div>
+          )}
+
+          {(des?.playerFlowOrScenarios.length ?? 0) > 0 && (
+            <div className="flex flex-col gap-1">
+              <div className="text-[11px] font-semibold gs-text-muted">玩家动线与场景闭环</div>
+              <ol className="list-decimal pl-5 text-xs gs-text-secondary space-y-1">
+                {des!.playerFlowOrScenarios.map((flow, i) => (
+                  <li key={i}>{flow}</li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </section>
+
+        {/* 2. 三态需求锁定清单 */}
+        {reqs.length > 0 && (
+          <section
+            data-testid="typed-design-requirements"
+            {...sectionAnnotationAttrs("designRequirements", "三态需求锁定表")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("designRequirements")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="layers" size="sm" tone="muted" />
+                <span>三态需求锁定表</span>
+                <span className="gs-wiki-count-badge">{reqs.length}</span>
+              </h3>
+              {renderAnnotateButton("designRequirements", "三态需求锁定表")}
+            </div>
+            <div className="gs-doc-entry-list flex flex-col gap-2 min-w-0">
+              {reqs.map((r, idx) => {
+                const st = getRequirementStateMeta(r.state);
+                return (
+                  <div
+                    key={idx}
+                    className="gs-doc-entry py-1 flex flex-wrap items-start justify-between gap-2 min-w-0"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-medium text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                        {r.item}
+                      </div>
+                      {r.note && (
+                        <div className="text-[11px] gs-text-muted mt-0.5 break-words [overflow-wrap:anywhere]">
+                          {r.note}
+                        </div>
+                      )}
+                    </div>
+                    <span className={`${st.badgeClass} shrink-0 px-2 py-0 text-[10px]`}>
+                      {st.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {renderDecisionsSection("关键策划决策与取舍")}
+
+        {(des?.openQuestions.length ?? 0) > 0 && (
+          <section
+            {...sectionAnnotationAttrs("designOpenQuestions", "待拍板 / 开放问题")}
+            className={`gs-callout gs-callout-warning rounded-xl px-4 py-3 flex flex-col gap-1.5 min-w-0 ${flashClass("designOpenQuestions")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-semibold">待拍板 / 开放问题</div>
+              {renderAnnotateButton("designOpenQuestions", "待拍板 / 开放问题")}
+            </div>
+            <ul className="list-disc pl-5 text-xs space-y-1">
+              {des!.openQuestions.map((q, i) => (
+                <li key={i}>{q}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {renderImplementationSection("固化策划文档与过程产物")}
+        {renderOutcomeSection("推演校验与验收结论")}
+      </div>
+    );
+  }
+
+  if (reportType === "research_evaluation") {
+    const res = typedData.research;
+    return (
+      <div
+        data-testid="typed-report-body"
+        data-report-type={reportType}
+        className="flex flex-col gap-6 min-w-0"
+      >
+        {renderExecutiveSummaryBlock()}
+
+        {/* 首屏：最终推荐方案与下一步行动置顶 */}
+        {(res?.recommendation || (res?.nextActions.length ?? 0) > 0) && (
+          <section
+            data-testid="typed-research-recommendation"
+            {...sectionAnnotationAttrs("researchRecommendation", "最终推荐方案与下一步行动")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("researchRecommendation")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="search-check" size="sm" tone="muted" />
+                <span>最终推荐方案与下一步行动</span>
+              </h3>
+              {renderAnnotateButton("researchRecommendation", "最终推荐方案与下一步行动")}
+            </div>
+            {res?.recommendation && (
+              <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
+                <MarkdownContent
+                  content={res.recommendation}
+                  className="gs-wiki-prose text-xs"
+                  context={{ surface: "report", projectId }}
+                />
+              </div>
+            )}
+            {(res?.nextActions.length ?? 0) > 0 && (
+              <div className="flex flex-col gap-1">
+                <div className="text-[11px] font-semibold gs-text-muted">建议下一步行动</div>
+                <ol className="list-decimal pl-5 text-xs text-[var(--gs-text)] space-y-1">
+                  {res!.nextActions.map((act, i) => (
+                    <li key={i}>{act}</li>
+                  ))}
+                </ol>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* 候选方案横向对比矩阵 */}
+        {(res?.optionsComparison.length ?? 0) > 0 && (
+          <section
+            data-testid="typed-research-matrix"
+            {...sectionAnnotationAttrs("researchMatrix", "候选方案横向对比矩阵")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("researchMatrix")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="table" size="sm" tone="muted" />
+                <span>候选方案横向对比矩阵</span>
+                <span className="gs-wiki-count-badge">{res!.optionsComparison.length}</span>
+              </h3>
+              {renderAnnotateButton("researchMatrix", "候选方案横向对比矩阵")}
+            </div>
+            <div className="gs-report-two-col min-w-0">
+              {res!.optionsComparison.map((opt, idx) => {
+                const vMeta = getOptionVerdictMeta(opt.verdict);
+                return (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-2 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <span className="min-w-0 break-words text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                        {opt.option}
+                      </span>
+                      <span className={`${vMeta.badgeClass} shrink-0 px-2 py-0 text-[10px]`}>
+                        {vMeta.label}
+                      </span>
+                    </div>
+                    {opt.pros.length > 0 && (
+                      <div className="text-[11.5px] text-[var(--gs-text)]">
+                        <span className="font-semibold">优势：</span>
+                        {opt.pros.join("；")}
+                      </div>
+                    )}
+                    {opt.cons.length > 0 && (
+                      <div className="text-[11.5px] gs-text-muted">
+                        <span className="font-semibold">局限：</span>
+                        {opt.cons.join("；")}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 关键发现与分级证据账本 */}
+        {(res?.findings.length ?? 0) > 0 && (
+          <section
+            {...sectionAnnotationAttrs("researchFindings", "关键发现与分级证据")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("researchFindings")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="shield-check" size="sm" tone="muted" />
+                <span>关键发现与分级证据</span>
+                <span className="gs-wiki-count-badge">{res!.findings.length}</span>
+              </h3>
+              {renderAnnotateButton("researchFindings", "关键发现与分级证据")}
+            </div>
+            <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
+              {res!.findings.map((f, idx) => {
+                const cMeta = getResearchConfidenceMeta(f.confidence);
+                return (
+                  <div
+                    key={idx}
+                    className="gs-doc-entry py-1 flex flex-col gap-1 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <span className="min-w-0 flex-1 text-xs font-semibold text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                        {f.claim}
+                      </span>
+                      <span className={`${cMeta.badgeClass} shrink-0 px-2 py-0 text-[10px]`}>
+                        {cMeta.label}
+                      </span>
+                    </div>
+                    {f.evidence && (
+                      <div className="text-[11.5px] gs-text-muted break-words [overflow-wrap:anywhere]">
+                        证据来源：{f.evidence}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 调研方法与范围 */}
+        {(res?.methodology || (res?.researchQuestions.length ?? 0) > 0) && (
+          <section
+            {...sectionAnnotationAttrs("researchMethodology", "调研问题与研究方法")}
+            className={`gs-doc-section flex flex-col gap-2.5 min-w-0 ${flashClass("researchMethodology")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="book-open" size="sm" tone="muted" />
+                <span>调研问题与研究方法</span>
+              </h3>
+              {renderAnnotateButton("researchMethodology", "调研问题与研究方法")}
+            </div>
+            {res?.methodology && (
+              <p className="text-xs gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
+                {res.methodology}
+              </p>
+            )}
+            {(res?.researchQuestions.length ?? 0) > 0 && (
+              <ul className="list-disc pl-5 text-xs gs-text-secondary space-y-1">
+                {res!.researchQuestions.map((q, i) => (
+                  <li key={i}>{q}</li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {renderDecisionsSection("评估裁决与关键决策")}
+        {renderTechChoicesSection("技术备选对照")}
+        {renderImplementationSection("调研产出文档与参考")}
+        {renderOutcomeSection("调研收口结论")}
+      </div>
+    );
+  }
+
+  if (reportType === "qa_verification") {
+    const qa = typedData.qa;
+    const vMeta = getQaVerdictMeta(qa?.verdict);
+    const defects = qa?.defects ?? [];
+    const hardCount = defects.filter((d) => d.severity === "hard_fail").length;
+    const p1Count = defects.filter((d) => d.severity === "p1").length;
+    const p2Count = defects.filter((d) => d.severity === "p2").length;
+
+    return (
+      <div
+        data-testid="typed-report-body"
+        data-report-type={reportType}
+        className="flex flex-col gap-6 min-w-0"
+      >
+        {/* 首屏：放行判定横幅 */}
+        <section
+          data-testid="typed-qa-verdict-banner"
+          {...sectionAnnotationAttrs("qaVerdict", "验收结论与测试范围")}
+          className={`${vMeta.calloutClass} rounded-xl border border-[var(--gs-border)] p-4 flex flex-col gap-2 min-w-0 ${flashClass("qaVerdict")}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+            <span className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--gs-text-strong)]">
+              <StudioIcon name={vMeta.icon} size="md" />
+              <span>验收结论：{vMeta.label}</span>
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className={`${vMeta.badgeClass} px-2 py-0 text-[10.5px]`}>
+                {vMeta.label}
+              </span>
+              {hardCount > 0 && (
+                <span className="gs-badge gs-badge-danger px-2 py-0 text-[10.5px] tabular-nums">
+                  Hard Fail {hardCount}
+                </span>
+              )}
+              {p1Count > 0 && (
+                <span className="gs-badge gs-badge-warning px-2 py-0 text-[10.5px] tabular-nums">
+                  P1 {p1Count}
+                </span>
+              )}
+              {p2Count > 0 && (
+                <span className="gs-badge gs-badge-neutral px-2 py-0 text-[10.5px] tabular-nums">
+                  P2 {p2Count}
+                </span>
+              )}
+              {renderAnnotateButton("qaVerdict", "验收结论与测试范围")}
+            </div>
+          </div>
+          {qa?.testScope && (
+            <div className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
+              <span className="font-semibold">测试范围：</span>
+              {qa.testScope}
+            </div>
+          )}
+          {qa?.coverageSummary && (
+            <div className="text-[11.5px] gs-text-secondary break-words [overflow-wrap:anywhere]">
+              <span className="font-semibold">覆盖情况：</span>
+              {qa.coverageSummary}
+            </div>
+          )}
+        </section>
+
+        {renderExecutiveSummaryBlock()}
+
+        {/* 缺陷清单 */}
+        {defects.length > 0 && (
+          <section
+            data-testid="typed-qa-defects"
+            {...sectionAnnotationAttrs("qaDefects", "分级缺陷清单")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("qaDefects")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="alert-triangle" size="sm" tone="muted" />
+                <span>分级缺陷清单</span>
+                <span className="gs-wiki-count-badge">{defects.length}</span>
+              </h3>
+              {renderAnnotateButton("qaDefects", "分级缺陷清单")}
+            </div>
+            <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
+              {defects.map((def, idx) => {
+                const sMeta = getQaDefectSeverityMeta(def.severity);
+                return (
+                  <div
+                    key={idx}
+                    className="gs-doc-entry py-1 flex flex-col gap-1 min-w-0"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className={`${sMeta.badgeClass} shrink-0 px-1.5 py-0 text-[10px]`}>
+                          {sMeta.label}
+                        </span>
+                        <span className="min-w-0 break-words text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                          {def.title}
+                        </span>
+                      </div>
+                      <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
+                        {getQaDefectStatusLabel(def.status)}
+                      </span>
+                    </div>
+                    {def.detail && (
+                      <p className="text-[11.5px] gs-text-secondary break-words [overflow-wrap:anywhere]">
+                        {def.detail}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 测试覆盖矩阵 */}
+        {(qa?.testMatrix.length ?? 0) > 0 && (
+          <section
+            {...sectionAnnotationAttrs("qaTestMatrix", "测试验证矩阵")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("qaTestMatrix")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="table" size="sm" tone="muted" />
+                <span>测试验证矩阵</span>
+                <span className="gs-wiki-count-badge">{qa!.testMatrix.length}</span>
+              </h3>
+              {renderAnnotateButton("qaTestMatrix", "测试验证矩阵")}
+            </div>
+            <div className="gs-doc-entry-list flex flex-col gap-2 min-w-0">
+              {qa!.testMatrix.map((row, idx) => {
+                const rMeta = getQaCaseResultMeta(row.result);
+                return (
+                  <div
+                    key={idx}
+                    className="gs-doc-entry py-1 flex flex-wrap items-start justify-between gap-2 min-w-0"
+                  >
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-[var(--gs-text)]">
+                          {row.area}
+                        </span>
+                        {row.method && (
+                          <span className="text-[11px] font-mono gs-text-muted">
+                            ({row.method})
+                          </span>
+                        )}
+                      </div>
+                      {row.evidence && (
+                        <div className="text-[11px] gs-text-secondary mt-0.5 break-words [overflow-wrap:anywhere]">
+                          {row.evidence}
+                        </div>
+                      )}
+                    </div>
+                    <span className={`${rMeta.badgeClass} shrink-0 px-2 py-0 text-[10px]`}>
+                      {rMeta.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {renderOutcomeSection("确定性门禁与验收证据")}
+        {renderDecisionsSection("质量裁决记录")}
+        {renderImplementationSection("实机留证与关联文件")}
+      </div>
+    );
+  }
+
+  if (reportType === "release_ops") {
+    const rel = typedData.releaseOps;
+    return (
+      <div
+        data-testid="typed-report-body"
+        data-report-type={reportType}
+        className="flex flex-col gap-6 min-w-0"
+      >
+        {renderExecutiveSummaryBlock()}
+
+        {(rel?.releaseScope || (rel?.changeLog.length ?? 0) > 0) && (
+          <section
+            {...sectionAnnotationAttrs("releaseScope", "发布范围与变更清单")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("releaseScope")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="rocket" size="sm" tone="muted" />
+                <span>发布范围与变更清单</span>
+              </h3>
+              {renderAnnotateButton("releaseScope", "发布范围与变更清单")}
+            </div>
+            {rel?.releaseScope && (
+              <p className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
+                {rel.releaseScope}
+              </p>
+            )}
+            {(rel?.changeLog.length ?? 0) > 0 && (
+              <ul className="list-disc pl-5 text-xs gs-text-secondary space-y-1">
+                {rel!.changeLog.map((chg, i) => (
+                  <li key={i}>{chg}</li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {(rel?.artifacts.length ?? 0) > 0 && (
+          <section
+            {...sectionAnnotationAttrs("releaseArtifacts", "交付产物与目标渠道")}
+            className={`gs-doc-section flex flex-col gap-3 min-w-0 ${flashClass("releaseArtifacts")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="layers" size="sm" tone="muted" />
+                <span>交付产物与目标渠道</span>
+                <span className="gs-wiki-count-badge">{rel!.artifacts.length}</span>
+              </h3>
+              {renderAnnotateButton("releaseArtifacts", "交付产物与目标渠道")}
+            </div>
+            <div className="gs-doc-entry-list flex flex-col gap-2 min-w-0">
+              {rel!.artifacts.map((art, idx) => (
+                <div
+                  key={idx}
+                  className="gs-doc-entry py-1 flex flex-wrap items-start justify-between gap-2 min-w-0"
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-semibold text-[var(--gs-text-strong)] break-all font-mono">
+                      {art.name}
+                    </div>
+                    {(art.target || art.notes) && (
+                      <div className="text-[11px] gs-text-muted mt-0.5 break-words">
+                        {[art.target, art.notes].filter(Boolean).join(" · ")}
+                      </div>
+                    )}
+                  </div>
+                  {art.status && (
+                    <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
+                      {art.status}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {(rel?.operationsSteps.length ?? 0) > 0 && (
+          <section
+            {...sectionAnnotationAttrs("releaseSteps", "操作流水与执行步骤")}
+            className={`gs-doc-section flex flex-col gap-2.5 min-w-0 ${flashClass("releaseSteps")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="terminal" size="sm" tone="muted" />
+                <span>操作流水与执行步骤</span>
+              </h3>
+              {renderAnnotateButton("releaseSteps", "操作流水与执行步骤")}
+            </div>
+            <ol className="list-decimal pl-5 text-xs text-[var(--gs-text)] space-y-1">
+              {rel!.operationsSteps.map((s, i) => (
+                <li key={i}>{s}</li>
+              ))}
+            </ol>
+          </section>
+        )}
+
+        {rel?.rollbackPlan && (
+          <section
+            data-testid="typed-release-rollback"
+            {...sectionAnnotationAttrs("releaseRollback", "回滚预案与应急策略")}
+            className={`gs-doc-section flex flex-col gap-2 min-w-0 ${flashClass("releaseRollback")}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
+                <StudioIcon name="retry" size="sm" tone="muted" />
+                <span>回滚预案与应急策略</span>
+              </h3>
+              {renderAnnotateButton("releaseRollback", "回滚预案与应急策略")}
+            </div>
+            <p className="text-xs gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
+              {rel.rollbackPlan}
+            </p>
+          </section>
+        )}
+
+        {renderDecisionsSection("发布与整理决策")}
+        {renderImplementationSection("关联文件与 Wiki 同步")}
+        {renderOutcomeSection("发布校验结果")}
+      </div>
+    );
+  }
+
+  // 默认：engineering_feature 经典五维结构（保留全部既有结构并升级 Mermaid 渲染与首屏速览）
+  return (
+    <div
+      data-testid="typed-report-body"
+      data-report-type={reportType}
+      className="flex flex-col gap-6 min-w-0"
+    >
+      {renderExecutiveSummaryBlock()}
+
+      {report.decisions.length === 0 &&
+      report.technicalChoices.length === 0 &&
+      !hasArchContent &&
+      !report.implementation.approach &&
+      !report.outcome.achieved ? (
+        <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3.5 py-2.5 text-xs gs-text-muted flex items-center justify-between gap-2">
+          <span>该任务暂未填写详细工程维度的结构化信息。</span>
+          <button
+            type="button"
+            onClick={onStartEdit}
+            className="text-xs font-medium text-[var(--gs-text)] underline underline-offset-2"
+          >
+            立即补充
+          </button>
+        </div>
+      ) : null}
+
+      {renderDecisionsSection("1. 采用的关键决策", true)}
+      {renderTechChoicesSection("2. 技术方案与选型理由", true)}
+      {renderArchitectureSection("3. 整体架构设计", true)}
+      {renderImplementationSection("4. 最终实施方案", {
+        showEmptyHint: true,
+        includeMedia: true,
+      })}
+      {renderOutcomeSection("5. 最终达成效果与验收证据", true)}
+    </div>
+  );
+}

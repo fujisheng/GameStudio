@@ -5,6 +5,7 @@ import {
   computeTaskReportCompleteness,
   evaluateWorkerJobStaleness,
   parseTaskReportPayloadLenient,
+  resolveTaskReportType,
   type StudioGlobalBoardProjectPulse,
   type StudioGlobalBoardQuery,
   type StudioGlobalBoardResponse,
@@ -60,15 +61,19 @@ interface GlobalTaskReportRow {
   title: string;
   role_label: string;
   source: string;
+  report_type: string | null;
   executive_summary: string;
   decisions_json: string;
   technical_choices_json: string;
   architecture_json: string;
   implementation_json: string;
   outcome_json: string;
+  typed_data_json: string | null;
   created_at: number;
   updated_at: number;
   job_status: string | null;
+  job_task_type: string | null;
+  job_spec_md: string | null;
   job_finished_at: number | null;
   job_archived_at: number | null;
 }
@@ -186,11 +191,12 @@ export class GlobalBoardService {
     const reportRows = this.db
       .prepare(
         `SELECT
-           tr.task_id, tr.project_id, tr.title, tr.role_label, tr.source,
+           tr.task_id, tr.project_id, tr.title, tr.role_label, tr.source, tr.report_type,
            tr.executive_summary, tr.decisions_json, tr.technical_choices_json,
-           tr.architecture_json, tr.implementation_json, tr.outcome_json,
+           tr.architecture_json, tr.implementation_json, tr.outcome_json, tr.typed_data_json,
            tr.created_at, tr.updated_at,
-           j.status AS job_status, j.finished_at AS job_finished_at, j.archived_at AS job_archived_at
+           j.status AS job_status, j.task_type AS job_task_type, j.spec_md AS job_spec_md,
+           j.finished_at AS job_finished_at, j.archived_at AS job_archived_at
          FROM task_reports tr
          LEFT JOIN orca_worker_jobs j ON j.id = tr.task_id
          ORDER BY tr.updated_at DESC`,
@@ -404,14 +410,27 @@ export class GlobalBoardService {
       .map((r) => {
         const project = projectById.get(r.project_id)!;
         const parsed = parseTaskReportPayloadLenient({
+          reportType: r.report_type || undefined,
           executiveSummary: r.executive_summary,
           decisions: parseJson(r.decisions_json, []),
           technicalChoices: parseJson(r.technical_choices_json, []),
           architecture: parseJson(r.architecture_json, {}),
           implementation: parseJson(r.implementation_json, {}),
           outcome: parseJson(r.outcome_json, {}),
+          typedData: parseJson(r.typed_data_json, {}),
         });
-        const completeness = computeTaskReportCompleteness(parsed);
+        const resolved = resolveTaskReportType({
+          explicitReportType: r.report_type || parsed.reportType,
+          typedData: parsed.typedData,
+          taskType: r.job_task_type,
+          roleLabel: r.role_label,
+          title: r.title,
+          mandate: r.job_spec_md,
+        });
+        const completeness = computeTaskReportCompleteness(
+          parsed,
+          resolved.reportType,
+        );
         const parsedSource = TaskReportSourceSchema.safeParse(r.source);
         return {
           taskId: r.task_id,
@@ -421,6 +440,7 @@ export class GlobalBoardService {
           title: r.title,
           roleLabel: r.role_label,
           status: r.job_status ?? "done",
+          reportType: resolved.reportType,
           source: parsedSource.success ? parsedSource.data : "structured",
           executiveSummary: parsed.executiveSummary,
           decisionsCount: parsed.decisions.length,

@@ -5,7 +5,7 @@ import {
 } from "./dispatch-attachments.js";
 import { ProjectEngineTypeSchema, ProjectStatusSchema } from "./enums.js";
 import { SchedulingTaskTypeSchema } from "./scheduling-routing.js";
-import { TaskReportSourceSchema } from "./task-reports.js";
+import { TaskReportSourceSchema, TaskReportTypeSchema } from "./task-reports.js";
 import { WorkerLivePhaseSchema } from "./worker-stream.js";
 
 /** 工作室通用区全局总控保留作用域 ID（禁止写入 projects 表） */
@@ -60,12 +60,13 @@ export const StudioGlobalTaskReportBriefSchema = z.object({
   title: z.string().min(1),
   roleLabel: z.string().min(1),
   status: z.string().min(1),
+  reportType: TaskReportTypeSchema.optional(),
   source: TaskReportSourceSchema,
   executiveSummary: z.string(),
   decisionsCount: z.number().int().nonnegative(),
   technicalChoicesCount: z.number().int().nonnegative(),
-  completenessScore: z.number().int().min(0).max(5),
-  completenessTotal: z.literal(5),
+  completenessScore: z.number().int().min(0).max(8),
+  completenessTotal: z.number().int().min(1).max(8),
   updatedAt: z.number().int().nonnegative(),
   finishedAt: z.number().int().nonnegative().nullable(),
 });
@@ -327,4 +328,14 @@ export const GlobalCoordRequestStatusArgsSchema = z.object({
 });
 export type GlobalCoordRequestStatusArgs = z.infer<
   typeof GlobalCoordRequestStatusArgsSchema
+>;
+
+export const GlobalCoordReadHistoryArgsSchema = z.object({
+  limit: z.number().int().min(1).max(60).optional(),
+  beforeMessageId: z.string().trim().min(1).max(120).optional(),
+  query: z.string().trim().min(1).max(200).optional(),
+  role: z.enum(["all", "user", "dispatcher"]).optional(),
+});
+export type GlobalCoordReadHistoryArgs = z.infer<
+  typeof GlobalCoordReadHistoryArgsSchema
 >;

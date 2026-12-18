@@ -608,11 +608,13 @@ describe("3. Rendered Chat Stream Spacing Tiers & Right-Dock Interaction Regress
       "m-2": "compact",
       "m-3": "turn",
       "m-4": "compact",
-      "m-5": "card-group",
       "m-6": "card-group",
       "m-7": "turn",
       "m-8": "turn",
     };
+
+    expect(stream.querySelector('[data-message-id="m-5"]')).toBeNull();
+    expect(screen.queryByTestId("progress-capsule-m-5")).toBeNull();
 
     for (const [id, tier] of Object.entries(expectedTiers)) {
       const node = stream.querySelector(`[data-message-id="${id}"]`);
@@ -622,8 +624,8 @@ describe("3. Rendered Chat Stream Spacing Tiers & Right-Dock Interaction Regress
       expect(node).toHaveAttribute("data-spacing-tier", tier);
     }
 
-    // Verify clicking in-chat link/button still directly opens docked right inspector
-    await userEvents.click(screen.getByTestId("open-execution-trace-m-5"));
+    // Verify clicking in-chat link/button on outcome card still directly opens docked right inspector
+    await userEvents.click(screen.getByTestId("outcome-open-trace-m-6"));
     await waitFor(() => {
       const drawer = screen.getByTestId("execution-inspector-drawer");
       expect(drawer).toBeInTheDocument();

@@ -78,6 +78,8 @@ interface CapacitorGlobal {
         eventName: "backButton" | "appStateChange" | "resume" | "pause",
         listenerFunc: (info?: { isActive?: boolean }) => void,
       ) => Promise<CapacitorPluginHandle> | CapacitorPluginHandle;
+      minimizeApp?: () => Promise<void>;
+      exitApp?: () => Promise<void>;
     };
     LanDiscovery?: {
       scan?: (options?: {
@@ -102,6 +104,17 @@ export function isTauriRuntime(): boolean {
   }
   const win = window as unknown as Record<string, unknown>;
   return Boolean(win.__TAURI_INTERNALS__ || win.__TAURI__);
+}
+
+export function isMacDesktopPlatform(): boolean {
+  if (!isTauriRuntime() || typeof navigator === "undefined") {
+    return false;
+  }
+  const platformHint = `${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+  if (platformHint.includes("win") || platformHint.includes("linux")) {
+    return false;
+  }
+  return platformHint.includes("mac");
 }
 
 export function isCapacitorRuntime(): boolean {
@@ -834,6 +847,30 @@ export function subscribeCapacitorBackButton(handler: () => void): () => void {
       // ignore cleanup error
     }
   };
+}
+
+/** Moves the Capacitor mobile app to background (or exits when minimizeApp is unavailable). */
+export async function minimizeOrExitMobileApp(): Promise<boolean> {
+  if (!isCapacitorRuntime()) {
+    return false;
+  }
+  const appPlugin = getCapacitorGlobal()?.Plugins?.App;
+  if (!appPlugin) {
+    return false;
+  }
+  try {
+    if (typeof appPlugin.minimizeApp === "function") {
+      await appPlugin.minimizeApp();
+      return true;
+    }
+    if (typeof appPlugin.exitApp === "function") {
+      await appPlugin.exitApp();
+      return true;
+    }
+  } catch {
+    // 忽略平台不支持后台最小化/退出的错误
+  }
+  return false;
 }
 
 export type AppLifecycleResumeSource =

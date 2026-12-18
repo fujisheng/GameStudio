@@ -216,6 +216,21 @@ function makeMessages(projectId: string): DispatchMessage[] {
       resolvedAt: null,
     },
     {
+      id: "m-outcome-0",
+      projectId,
+      role: "dispatcher",
+      kind: "outcome_card",
+      contentMd: "第一轮状态机收敛已完成。",
+      payload: {
+        ticketId: "job-1",
+        capsuleMessageId: "m-cap-1",
+      },
+      status: "sent",
+      decisionChoice: null,
+      createdAt: t0 + 8_000,
+      resolvedAt: null,
+    },
+    {
       id: "m-cap-2",
       projectId,
       role: "dispatcher",
@@ -452,8 +467,10 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     const user = userEvent.setup();
     render(<App />);
 
-    // Wait for progress capsule step button to render, drawer starts closed
-    const stepBtn = await screen.findByTestId("open-execution-trace-m-cap-1");
+    // Wait for outcome card trace button to render, drawer starts closed, progress capsules are hidden
+    const stepBtn = await screen.findByTestId("outcome-open-trace-m-outcome-0");
+    expect(screen.queryByTestId("progress-capsule-m-cap-1")).toBeNull();
+    expect(screen.queryByTestId("progress-capsule-m-cap-2")).toBeNull();
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // 1. Click step button -> right panel opens in docked mode on trace tab
@@ -487,7 +504,7 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("open-execution-trace-m-cap-1"));
+    await user.click(await screen.findByTestId("outcome-open-trace-m-outcome-0"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
 
     // Independent close button testid must not exist anywhere
@@ -508,28 +525,28 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     const user = userEvent.setup();
     render(<App />);
 
-    // Report tab via worker chip -> 1 click on external toggle closes it
-    await user.click(await screen.findByTestId("capsule-job-chip-job-1"));
+    // Report tab via outcome card -> 1 click on external toggle closes it
+    await user.click(await screen.findByTestId("outcome-open-report-m-outcome-0"));
     const reportDrawer = await screen.findByTestId("execution-inspector-drawer");
     await within(reportDrawer).findByTestId("drawer-task-report-view");
     await user.click(screen.getByTestId("open-execution-drawer-button"));
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Trace tab -> switch to report -> press Cmd+. ONCE closes it
-    await user.click(screen.getByTestId("open-execution-trace-m-cap-1"));
+    await user.click(screen.getByTestId("outcome-open-trace-m-outcome-0"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await user.click(within(drawer).getByTestId("drawer-tab-report"));
     await user.keyboard("{Meta>}.{/Meta}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Trace tab -> press Escape ONCE closes it
-    await user.click(screen.getByTestId("open-execution-trace-m-cap-1"));
+    await user.click(screen.getByTestId("outcome-open-trace-m-outcome-0"));
     await screen.findByTestId("execution-inspector-drawer");
     await user.keyboard("{Escape}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Trace tab -> mobile inspector toggle button ONCE closes it
-    await user.click(screen.getByTestId("open-execution-trace-m-cap-1"));
+    await user.click(screen.getByTestId("outcome-open-trace-m-outcome-0"));
     await screen.findByTestId("execution-inspector-drawer");
     await user.click(screen.getByTestId("mobile-open-inspector-button"));
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
@@ -546,29 +563,29 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     const user = userEvent.setup();
     render(<App />);
 
-    // Closed -> click capsule 1 -> opens on trace for m-cap-1
-    await user.click(await screen.findByTestId("open-execution-trace-m-cap-1"));
+    // Closed -> click outcome 0 trace -> opens on trace for m-cap-1
+    await user.click(await screen.findByTestId("outcome-open-trace-m-outcome-0"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await waitFor(() => {
       expect(traceRequests).toContain("m-cap-1");
     });
 
-    // Open -> click job-1 chip -> switches to single-task focused report view & stays open
-    await user.click(screen.getByTestId("capsule-job-chip-job-1"));
+    // Open -> click outcome 0 report -> switches to single-task focused report view & stays open
+    await user.click(screen.getByTestId("outcome-open-report-m-outcome-0"));
     await within(drawer).findByTestId("drawer-task-report-view");
     expect(within(drawer).getByTestId("drawer-focused-task-header")).toHaveTextContent(
       "状态机收敛与单测",
     );
 
-    // Open -> click capsule 2 -> switches back to trace for m-cap-2 & stays open
-    await user.click(screen.getByTestId("open-execution-trace-m-cap-2"));
+    // Open -> click outcome 1 trace -> switches back to trace for m-cap-2 & stays open
+    await user.click(screen.getByTestId("outcome-open-trace-m-outcome-1"));
     await waitFor(() => {
       expect(traceRequests).toContain("m-cap-2");
     });
     expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
 
-    // Open -> click SAME capsule 2 again -> stays open (idempotent inspect semantics)
-    await user.click(screen.getByTestId("open-execution-trace-m-cap-2"));
+    // Open -> click SAME outcome 1 trace again -> stays open (idempotent inspect semantics)
+    await user.click(screen.getByTestId("outcome-open-trace-m-outcome-1"));
     expect(screen.getByTestId("execution-inspector-drawer")).toBeInTheDocument();
     await within(screen.getByTestId("execution-inspector-drawer")).findByTestId(
       "execution-trace-view",
@@ -594,7 +611,7 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("open-execution-trace-m-cap-1"));
+    await user.click(await screen.findByTestId("outcome-open-trace-m-outcome-0"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     await waitFor(() => {
       expect(drawer).toHaveAttribute("data-motion-state", "entered");
@@ -613,7 +630,7 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(await screen.findByTestId("open-execution-trace-m-cap-1"));
+    await user.click(await screen.findByTestId("outcome-open-trace-m-outcome-0"));
     expect(
       await screen.findByTestId("execution-inspector-drawer"),
     ).toBeInTheDocument();

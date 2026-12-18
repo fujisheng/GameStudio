@@ -24,7 +24,7 @@ describe("worker-session-breadcrumb (Topmost path navigation model)", () => {
       clickable: true,
       isCurrent: false,
       targetView: "chat",
-      tooltip: "返回项目总控对话 · GameStudio",
+      tooltip: "前往项目总控对话 · GameStudio",
     });
     expect(segments[1]).toEqual({
       id: "task",
@@ -33,7 +33,7 @@ describe("worker-session-breadcrumb (Topmost path navigation model)", () => {
       clickable: true,
       isCurrent: false,
       targetView: "board",
-      tooltip: "返回任务看板 · Worker 会话详情页重设计",
+      tooltip: "前往任务看板 · Worker 会话详情页重设计",
     });
     expect(segments[2]).toEqual({
       id: "worker",

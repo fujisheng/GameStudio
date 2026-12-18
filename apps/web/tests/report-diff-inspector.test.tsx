@@ -595,6 +595,13 @@ describe("Task report changed files -> right docked diff inspector", () => {
     await user.click(await screen.findByTestId("task-report-item"));
 
     const detail = await screen.findByTestId("task-report-detail-view");
+    const filesToggle = await within(detail).findByTestId(
+      "report-changed-files-toggle",
+    );
+    expect(filesToggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(detail).queryAllByTestId("report-changed-file-item")).toHaveLength(0);
+    await user.click(filesToggle);
+    expect(filesToggle).toHaveAttribute("aria-expanded", "true");
     const fileButtons = await within(detail).findAllByTestId(
       "report-changed-file-item",
     );
@@ -677,6 +684,13 @@ describe("Task report changed files -> right docked diff inspector", () => {
     const filesSection = await within(drawer).findByTestId(
       "drawer-report-changed-files-section",
     );
+    const drawerFilesToggle = within(filesSection).getByTestId(
+      "report-changed-files-toggle",
+    );
+    expect(drawerFilesToggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(filesSection).queryAllByTestId("report-changed-file-item")).toHaveLength(0);
+    await user.click(drawerFilesToggle);
+    expect(drawerFilesToggle).toHaveAttribute("aria-expanded", "true");
     const fileItems = within(filesSection).getAllByTestId(
       "report-changed-file-item",
     );

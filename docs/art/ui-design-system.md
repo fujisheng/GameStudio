@@ -120,5 +120,15 @@ version: 2.6
 2. **光学字号自适应线宽引擎（`resolveOpticalStrokeWidth`）**：
    - 借鉴 SF Symbols 光学补偿机制，按渲染尺寸动态校准 256×256 坐标线宽（`12px → 22`、`14px → 20.5`、`16px → 19`、`20px → 17.5`、`>=24px → 16`），确保各尺寸下实际渲染描边保持在 `1.03px–1.55px` 清晰区间，小字号不糊边、不变细发虚。
    - 尺寸严格对齐 4/8px 光学栅格（`xs=12 / sm=14 / md=16 / lg=20 / xl=24 / 2xl=32`），禁用非栅格奇数像素尺寸；侧栏与抽屉导航及工具栏操作小图标统一使用 `md`（`16px`），移动端顶栏面板开关使用 `lg`（`20px`）。
-3. **主题色板联动与交互态（`--gs-icon-*`）**：
-   - 禁止图标内硬编码任何 hex 颜色，统一通过 `currentColor`、`--gs-icon-*` 语义色令牌与 `.gs-icon-duotone-fill`（`--gs-icon-duotone-opacity`: Light `0.14` / Dark `0.22`）自适应 6 套调色板与双主题；覆盖 `hover` 态提亮、`active` 微缩反馈、`disabled` 降透明及 `prefers-reduced-motion` / `data-reduced-motion` 减弱动效守卫。
+- **主题色板联动与交互态（`--gs-icon-*`）**：
+  - 禁止图标内硬编码任何 hex 颜色，统一通过 `currentColor`、`--gs-icon-*` 语义色令牌与 `.gs-icon-duotone-fill`（`--gs-icon-duotone-opacity`: Light `0.14` / Dark `0.22`）自适应 6 套调色板与双主题；覆盖 `hover` 态提亮、`active` 微缩反馈、`disabled` 降透明及 `prefers-reduced-motion` / `data-reduced-motion` 减弱动效守卫。
+
+## 10. 顶部路径栏与跨端返回规范
+
+1. **平级切换（`peer`）与上下文钻取（`drill`）语义分离**：
+   - 桌面左侧栏或移动端抽屉点击项目、子视图与工作室通用模块均属于平级切换（`peer`），**桌面顶部路径栏绝不出现「返回 XXX」文字胶囊**，仅纯净呈现当前层级（如 `项目名 › 子视图`、`工作室通用 › 项目总览`、`设置中心 › 常规`）；项目非 `chat` 子视图的路径第一段（项目名）可点击回到该项目总控对话。
+   - 仅当通过页内对象钻取进入（如进入设置中心、从报告/抽屉/看板跳 Wiki 文档、从 Wiki/抽屉/总览跳任务报告、跨项目进入 Worker 实时会话）时，桌面顶栏在窗口左侧控制区呈现一枚**极简无文字 `28×28` 的 `←` 图标按钮**（`topbar-back-button`，通过 `aria-label` 与 `title` 提示返回目标与快捷键），以极细竖线与路径栏分隔；退回来源或执行平级切换后该按钮自动隐退。
+2. **完备状态快照与浏览器历史同步**：
+   - 统一导航栈记录完整页面上下文（`activeTab` / `projectId` / `projectViewMode` / `focusedWorkerSessionJobId` / `selectedKnowledgePath` / `selectedTaskReportId` / `selectedCapabilityId` / 移动端双栏态 `mobilePane` / 抽屉快照），支持桌面端 `⌘[` / `⌘]`（`Alt+←` / `Alt+→`）与鼠标侧键前进后退，并与 `window.history.state`（不改写路径）及 `popstate` 游标幂等同步。
+3. **移动端统一智能返回与 LIFO 浮层拦截**：
+   - 移动端顶部栏 `mobile-header-back` 与 Android 物理返回键、左边缘右滑手势统一经由 `resolveMobileBackAction` 与模块级 `back-overlay-registry` 调度：优先按 LIFO 顺序关闭当前活跃浮层（大图灯箱、目录选择器、工作流启动弹窗、移动端大纲、CUI 面板、编辑态等），再逐级退回抽屉 Diff、检查抽屉、跨页历史来源或子视图列表，最后回到 `global_home`（根页双击 2 秒内确认退出/后台化）。

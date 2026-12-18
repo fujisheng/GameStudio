@@ -51,6 +51,7 @@ export type HelpCopyKey =
   | "staleness"
   | "deterministicGate"
   | "fiveDimReport"
+  | "typedReport"
   | "reportSource"
   | "processArchiveIsolation"
   | "threeLedgers"
@@ -76,7 +77,8 @@ export type HelpCopyKey =
   | "sandboxDryRun"
   | "quotaCooldownPool"
   | "preMergeReviewMode"
-  | "studioTasteProfile";
+  | "studioTasteProfile"
+  | "reportAnnotations";
 
 /**
  * Centralized accurate explanations for complex GameStudio concepts surfaced via `?` help tips.
@@ -268,8 +270,12 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
     body: "由项目约定的零 Token 本地命令构成（如 build / typecheck / test），合入主干前必须全部通过。",
   },
   fiveDimReport: {
-    title: "五维结构化报告",
-    body: "按「关键决策、实施方案、技术选型、达成效果、整体架构」五个维度强制沉淀任务结论，避免零散文本丢失。",
+    title: "类型化报告完整度",
+    body: "按当前任务报告所属类型（功能架构 / 缺陷修复 / 界面交互 / 美术视听 / 玩法策划 / 调研评估 / QA 验收 / 发布运维）统计对应核心维度完整度，不再对非技术任务强求技术架构。",
+  },
+  typedReport: {
+    title: "按任务类型切换报告版式",
+    body: "系统会根据工单类型与内容自动匹配最合适的报告版式，也可在编辑态随时手动切换且保留通用决策、实施与效果信息。",
   },
   reportSource: {
     title: "报告来源类型",
@@ -374,5 +380,9 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
   studioTasteProfile: {
     title: "工作室品味记忆",
     body: "精简维护审美与交互偏好条款，派单时自动注入方案探索、Worker 与盲审提示词中。",
+  },
+  reportAnnotations: {
+    title: "报告批注与总控转任务",
+    body: "支持在任务报告与调研文档上划词、按区块或整篇批注，勾选后可一键交由总控拆分为一个或多个任务执行。",
   },
 };

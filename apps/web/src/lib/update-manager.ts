@@ -1,4 +1,5 @@
 import {
+  DEFAULT_GITHUB_UPDATE_REPO,
   MobileUpdateManifestSchema,
   UPDATE_MANIFEST_PUBLIC_KEY_B64,
   buildAndroidApkSigningPayload,
@@ -47,7 +48,7 @@ export const DEFAULT_UPDATE_PREFERENCES: UpdatePreferences = {
   autoDownloadWebOta: true,
   promptOnMeteredLargePackage: true,
   mirrorBaseUrl: "",
-  githubRepo: "",
+  githubRepo: DEFAULT_GITHUB_UPDATE_REPO,
 };
 
 export interface ResolvedUpdateSource {
@@ -154,7 +155,9 @@ export function loadUpdatePreferences(): UpdatePreferences {
       mirrorBaseUrl:
         typeof parsed.mirrorBaseUrl === "string" ? parsed.mirrorBaseUrl.trim() : "",
       githubRepo:
-        typeof parsed.githubRepo === "string" ? parsed.githubRepo.trim() : "",
+        typeof parsed.githubRepo === "string"
+          ? parsed.githubRepo.trim()
+          : DEFAULT_UPDATE_PREFERENCES.githubRepo,
     };
   } catch {
     return { ...DEFAULT_UPDATE_PREFERENCES };

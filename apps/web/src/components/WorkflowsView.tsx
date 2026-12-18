@@ -14,6 +14,7 @@ import {
   formatTimeShort,
 } from "../lib/format";
 import { useStudio } from "../lib/store";
+import { useBackOverlay } from "../lib/back-overlay-registry";
 import { StudioSelect } from "./ui/StudioSelect";
 
 export function LaunchWorkflowModal() {
@@ -54,6 +55,12 @@ export function LaunchWorkflowModal() {
       setErrorMsg(null);
     }
   }, [launchWorkflowModalState, projects, workflowTemplates]);
+
+  useBackOverlay(
+    launchWorkflowModalState.open,
+    () => setLaunchWorkflowModalState({ open: false }),
+    "launch-workflow-modal",
+  );
 
   if (!launchWorkflowModalState.open) {
     return null;

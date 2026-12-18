@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { STUDIO_GLOBAL_SCOPE_ID } from "@gamestudio/protocol";
 import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
+import { buildCoordinatorHistoryContext } from "../src/scheduling/handoff-context.js";
 import { FakeAcpDriver, callMcpTool } from "./helpers/fake-acp-driver.js";
 
 const TEMP_BASE =
@@ -117,7 +118,7 @@ describe("Global Coordinator Complete Toolset, Phantom Reply Prevention & Sessio
     return { server, fakeDriver, httpBase, cookie, projectA, tmpRoot, dataDir };
   }
 
-  it("exposes all 14 global coordinator tools, blocks phantom replies on rejected routes, and auto-recovers from Unknown tool errors", async () => {
+  it("exposes all 15 global coordinator tools, blocks phantom replies on rejected routes, and auto-recovers from Unknown tool errors", async () => {
     const fakeDriver = new FakeAcpDriver();
     const { server, httpBase, cookie, projectA } = await setupServer(fakeDriver);
 
@@ -249,6 +250,7 @@ describe("Global Coordinator Complete Toolset, Phantom Reply Prevention & Sessio
         "global_coord_get_ticket_report",
         "global_coord_get_studio_health",
         "global_coord_list_capabilities",
+        "global_coord_read_history",
         "global_coord_create_project",
         "global_coord_update_project_status",
         "global_coord_route",
@@ -259,7 +261,7 @@ describe("Global Coordinator Complete Toolset, Phantom Reply Prevention & Sessio
         "global_coord_reply",
       ]),
     );
-    expect(listedTools).toHaveLength(14);
+    expect(listedTools).toHaveLength(15);
 
     // F3 phantom reply guard assertions
     expect(phantomRouteRes?.allRejected).toBe(true);
@@ -749,5 +751,368 @@ describe("Global Coordinator Complete Toolset, Phantom Reply Prevention & Sessio
       await fetch(`${httpBase}/api/dispatch/global`, { headers: { Cookie: cookie } })
     ).json()) as { messages: Array<{ contentMd: string }> };
     expect(gsFast.messages.some((m) => m.contentMd.includes("ProjectAlpha"))).toBe(true);
+  }, 15_000);
+
+  it("recovers full prior context across cold restarts/invalidations, tolerates dirty project args, supersedes stale decision cards, and dispatches on newly created project", async () => {
+    const fakeDriver = new FakeAcpDriver();
+    const { server, httpBase, cookie } = await setupServer(fakeDriver, {
+      withInitialProjects: true,
+    });
+
+    const now = Date.now();
+    // Seed realistic multi-turn global history including:
+    // 1) prior user exploration, 2) outdated assistant error ("没有创建项目的工具"),
+    // 3) resolved decision_card containing producer freeText project spec (ForestJam / custom 3D / Bus Jam),
+    // 4) a stale pending_decision card waiting for clarification.
+    server.db
+      .prepare(
+        `INSERT INTO studio_dispatch_messages (id, role, kind, content_md, payload_json, target_project_ids_json, status, created_at)
+         VALUES (?, ?, ?, ?, ?, '[]', ?, ?)`,
+      )
+      .run(
+        "gmsg-hist-1",
+        "user",
+        "text",
+        "帮我调研适合个人开发的休闲游戏，我想复刻 Bus Jam 并先做 1:1 复刻。",
+        "{}",
+        "sent",
+        now - 50_000,
+      );
+    server.db
+      .prepare(
+        `INSERT INTO studio_dispatch_messages (id, role, kind, content_md, payload_json, target_project_ids_json, status, created_at)
+         VALUES (?, ?, ?, ?, ?, '[]', ?, ?)`,
+      )
+      .run(
+        "gmsg-hist-2",
+        "dispatcher",
+        "text",
+        "当前沙箱没有创建项目的工具，无法直接新建 ForestJam 项目。",
+        "{}",
+        "sent",
+        now - 40_000,
+      );
+    server.db
+      .prepare(
+        `INSERT INTO studio_dispatch_messages (id, role, kind, content_md, payload_json, target_project_ids_json, status, decision_choice, resolved_at, created_at)
+         VALUES (?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)`,
+      )
+      .run(
+        "gmsg-hist-3",
+        "dispatcher",
+        "decision_card",
+        "请补充项目名称、引擎与目标游戏定位",
+        JSON.stringify({
+          decisionKind: "clarification",
+          question: "请补充项目名称、引擎与目标游戏定位",
+          resolution: {
+            choice: null,
+            freeText:
+              "名称：ForestJam，引擎：custom 3D，定位：先用 Rea 逆向解包 Bus Jam 写入详细 GDD 再 1:1 复刻。",
+          },
+        }),
+        "resolved",
+        "名称：ForestJam，引擎：custom 3D，定位：先用 Rea 逆向解包 Bus Jam 写入详细 GDD 再 1:1 复刻。",
+        now - 30_000,
+        now - 35_000,
+      );
+    server.db
+      .prepare(
+        `INSERT INTO studio_dispatch_messages (id, role, kind, content_md, payload_json, target_project_ids_json, status, created_at)
+         VALUES (?, ?, ?, ?, ?, '[]', ?, ?)`,
+      )
+      .run(
+        "gmsg-hist-pending",
+        "dispatcher",
+        "decision_card",
+        "之前未能创建项目，请再次确认项目名称和想法",
+        JSON.stringify({
+          decisionKind: "clarification",
+          question: "之前未能创建项目，请再次确认项目名称和想法",
+          options: [{ id: "opt_1", label: "确认并派单执行" }],
+        }),
+        "pending_decision",
+        now - 20_000,
+      );
+
+    // Simulate cold start / session invalidation with NO pendingCoordinatorHandoffContext
+    await fakeDriver.invalidateCoordinator(STUDIO_GLOBAL_SCOPE_ID);
+
+    let capturedPrompt = "";
+    let historyLookupRes: { messages?: Array<{ id: string; decisionChoice?: string | null }> } | null = null;
+    let createRes: { created?: boolean; projectId?: string; engineType?: string } | null = null;
+    let workerStartedProjectId = "";
+
+    fakeDriver.onCoordinatorTurn = async ({ projectId, prompt, mcpHttpUrl }) => {
+      if (projectId !== STUDIO_GLOBAL_SCOPE_ID) return;
+      capturedPrompt = prompt;
+      const triggerId = /\[triggerId=([^\]]+)\]/.exec(prompt)?.[1] ?? "trg";
+
+      historyLookupRes = (await callMcpTool(mcpHttpUrl!, "global_coord_read_history", {
+        query: "ForestJam",
+      })) as { messages?: Array<{ id: string; decisionChoice?: string | null }> };
+
+      // Simulate LLM passing spoken/dirty optional parameters from prior conversation
+      createRes = (await callMcpTool(mcpHttpUrl!, "global_coord_create_project", {
+        name: "ForestJam",
+        idea: "先用 Rea 逆向解包 Bus Jam 写入详细 GDD 再 1:1 复刻。",
+        engineType: "custom 3D",
+        genre: null,
+        artStyle: "",
+        localPath: "",
+        triggerId,
+      })) as { created?: boolean; projectId?: string; engineType?: string };
+
+      await callMcpTool(mcpHttpUrl!, "global_coord_route", {
+        decisions: [
+          {
+            kind: "accept",
+            triggerId,
+            projectId: createRes.projectId,
+            title: "Bus Jam 逆向解包与 1:1 复刻立项",
+            mandate:
+              "制作人诉求：基于前序确认，先用 Rea 逆向解包 Bus Jam 写入详细 GDD 再 1:1 复刻。具体技术方案由 Worker 自主设计。",
+            taskType: "coding",
+          },
+        ],
+        replyText: "已根据前序上下文创建项目「ForestJam」并派发立项工单。",
+      });
+    };
+
+    fakeDriver.onWorkerSession = async ({ ticketId, mcpHttpUrl }) => {
+      const ticket = ticketId ? server.schedulingOrchestrator.engine.getTicket(ticketId) : null;
+      if (ticket) {
+        workerStartedProjectId = ticket.projectId;
+      }
+      await callMcpTool(mcpHttpUrl!, "worker_report", {
+        state: "ready",
+        summary: "已完成 ForestJam 立项启动",
+      });
+    };
+
+    const sendRes = await fetch(`${httpBase}/api/dispatch/global/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        text: "现在再试试呢？现在能创建项目了吗？",
+      }),
+    });
+    expect(sendRes.status).toBe(202);
+
+    await vi.waitFor(
+      () => {
+        expect(createRes?.created).toBe(true);
+        expect(workerStartedProjectId).toBe(createRes?.projectId);
+      },
+      { timeout: 8000 },
+    );
+
+    // 1. Cold prompt must include full coordinator instructions + prior context + outdated-reply override
+    expect(capturedPrompt).toContain("global_coord_create_project");
+    expect(capturedPrompt).toContain("global_coord_read_history");
+    expect(capturedPrompt).not.toContain("工作室通用区增量调度消息：");
+    expect(capturedPrompt).toContain("ForestJam");
+    expect(capturedPrompt).toContain("Bus Jam");
+    expect(capturedPrompt).toContain("1:1 复刻");
+    expect(capturedPrompt).toContain("一律以本轮最新工具目录与系统状态为准");
+
+    // 2. global_coord_read_history returns the decision_card producer answer
+    expect(
+      historyLookupRes?.messages?.some(
+        (m) => m.id === "gmsg-hist-3" && (m.decisionChoice ?? "").includes("ForestJam"),
+      ),
+    ).toBe(true);
+
+    // 3. Created project has normalized engineType='custom', workspace exists, and dispatch route works
+    expect(createRes?.engineType).toBe("custom");
+    const projectsBody = (await (
+      await fetch(`${httpBase}/api/projects`, { headers: { Cookie: cookie } })
+    ).json()) as { projects: Array<{ id: string; name: string; engineType: string }> };
+    const createdProj = projectsBody.projects.find((p) => p.id === createRes?.projectId);
+    expect(createdProj?.name).toBe("ForestJam");
+    expect(createdProj?.engineType).toBe("custom");
+
+    const projDispatchRes = await fetch(
+      `${httpBase}/api/projects/${createRes!.projectId}/dispatch`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(projDispatchRes.status).toBe(200);
+
+    // 4. Stale pending_decision card was superseded and global thread is no longer stuck in needs_you
+    const globalState = (await (
+      await fetch(`${httpBase}/api/dispatch/global`, { headers: { Cookie: cookie } })
+    ).json()) as {
+      thread: { status: string };
+      messages: Array<{ id: string; status: string }>;
+    };
+    const oldPending = globalState.messages.find((m) => m.id === "gmsg-hist-pending");
+    expect(oldPending?.status).toBe("superseded");
+    expect(globalState.thread.status).not.toBe("needs_you");
+  }, 15_000);
+
+  it("preserves middle decision_card replies in long compaction, enforces RBAC on global_coord_read_history, and preserves project coordinator history after invalidation", async () => {
+    // 1. Unit check: buildCoordinatorHistoryContext retains middle decision_card & createdProject while filtering boundaryBlocked
+    const filler = "X".repeat(2200);
+    const longMessages = [
+      { id: "m1", role: "user", kind: "text", contentMd: `早期需求 ${filler}`, createdAt: 1 },
+      { id: "m2", role: "dispatcher", kind: "text", contentMd: `早期回复 ${filler}`, createdAt: 2 },
+      { id: "m3", role: "dispatcher", kind: "text", contentMd: `中段助手废话 ${filler}`, createdAt: 3 },
+      {
+        id: "m4",
+        role: "dispatcher",
+        kind: "decision_card",
+        contentMd: "请确认核心项目名称与引擎",
+        payload: {
+          resolution: { choice: null, freeText: "关键中段决策：项目名 StarHarbor，Web 引擎" },
+        },
+        decisionChoice: null,
+        createdAt: 4,
+      },
+      {
+        id: "m5",
+        role: "dispatcher",
+        kind: "text",
+        contentMd: "已创建项目",
+        payload: {
+          createdProject: { id: "proj-star", name: "StarHarbor", slug: "starharbor", engineType: "web" },
+        },
+        createdAt: 5,
+      },
+      {
+        id: "m6",
+        role: "system",
+        kind: "text",
+        contentMd: "已拦截越界回复",
+        payload: { boundaryBlocked: true },
+        createdAt: 6,
+      },
+      ...Array.from({ length: 9 }, (_, i) => ({
+        id: `tail-${i}`,
+        role: i % 2 === 0 ? "user" : "dispatcher",
+        kind: "text",
+        contentMd: `尾部消息 ${i} ${filler.slice(0, 600)}`,
+        createdAt: 10 + i,
+      })),
+    ];
+
+    const builtHistory = buildCoordinatorHistoryContext({
+      scope: "global",
+      messages: longMessages,
+    });
+    expect(builtHistory.markdown).toContain("关键中段决策：项目名 StarHarbor");
+    expect(builtHistory.markdown).toContain("StarHarbor");
+    expect(builtHistory.markdown).not.toContain("已拦截越界回复");
+
+    // 2. RBAC isolation on global_coord_read_history + project coordinator history after invalidation
+    const fakeDriver = new FakeAcpDriver();
+    const { httpBase, cookie, projectA, tmpRoot } = await setupServer(fakeDriver, {
+      withInitialProjects: true,
+    });
+    const repoB = path.join(tmpRoot, "project-beta-rbac");
+    initGitRepo(repoB, "ProjectBeta");
+    const createBeta = await fetch(`${httpBase}/api/dispatch/projects`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        name: "ProjectBeta",
+        idea: "Beta workspace",
+        engineType: "web",
+        localPath: repoB,
+        autoStart: false,
+      }),
+    });
+    expect(createBeta.status).toBe(201);
+    const projectB = ((await createBeta.json()) as { project: { id: string } }).project;
+
+    // Seed global messages: one linked to projectB (secret), one linked to projectA (visible)
+    await fetch(`${httpBase}/api/dispatch/global/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        text: "BETA_SECRET_KEYWORD 给 Beta 的私有全局指令",
+        targetProjectIds: [projectB.id],
+      }),
+    });
+
+    const userRes = await fetch(`${httpBase}/api/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        username: "alpha_hist_user",
+        displayName: "Alpha Hist",
+        password: "alpha-hist-password-123",
+        preset: "collaborator",
+        allProjects: false,
+        projectAccess: [{ projectId: projectA!.id }],
+        mustChangePassword: false,
+      }),
+    });
+    expect(userRes.status).toBe(201);
+    const alphaLogin = await fetch(`${httpBase}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: "alpha_hist_user",
+        password: "alpha-hist-password-123",
+      }),
+    });
+    const alphaCookie = alphaLogin.headers.get("set-cookie")?.split(";")[0] ?? "";
+
+    let alphaHistoryResult: { messages: Array<{ contentMd: string }> } | null = null;
+    let projectCoordTurn2Prompt = "";
+    let projectTurnCount = 0;
+
+    fakeDriver.onCoordinatorTurn = async ({ projectId, prompt, mcpHttpUrl }) => {
+      if (projectId === STUDIO_GLOBAL_SCOPE_ID) {
+        alphaHistoryResult = (await callMcpTool(mcpHttpUrl!, "global_coord_read_history", {
+          limit: 50,
+        })) as { messages: Array<{ contentMd: string }> };
+        await callMcpTool(mcpHttpUrl!, "global_coord_reply", { text: "已读取权限内历史。" });
+        return;
+      }
+      if (projectId === projectA!.id) {
+        projectTurnCount += 1;
+        if (projectTurnCount === 2) {
+          projectCoordTurn2Prompt = prompt;
+        }
+        await callMcpTool(mcpHttpUrl!, "coord_reply", { text: `收到第 ${projectTurnCount} 轮` });
+      }
+    };
+
+    await fetch(`${httpBase}/api/dispatch/global/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: alphaCookie },
+      body: JSON.stringify({
+        text: "查询 Alpha 可见历史",
+        targetProjectIds: [projectA!.id],
+      }),
+    });
+    await vi.waitFor(() => {
+      expect(alphaHistoryResult).not.toBeNull();
+    }, { timeout: 5000 });
+    expect(
+      alphaHistoryResult!.messages.some((m) => m.contentMd.includes("BETA_SECRET_KEYWORD")),
+    ).toBe(false);
+
+    // Project coordinator turn 1 -> invalidateCoordinator -> turn 2 must receive turn 1 history
+    await fetch(`${httpBase}/api/projects/${projectA!.id}/dispatch/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ text: "PROJECT_HIST_TURN_1 设定关卡节奏为 60 秒" }),
+    });
+    await vi.waitFor(() => {
+      expect(projectTurnCount).toBe(1);
+    }, { timeout: 5000 });
+
+    await fakeDriver.invalidateCoordinator(projectA!.id);
+    await fetch(`${httpBase}/api/projects/${projectA!.id}/dispatch/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ text: "继续按刚才说的时间配置推进" }),
+    });
+    await vi.waitFor(() => {
+      expect(projectTurnCount).toBe(2);
+    }, { timeout: 5000 });
+    expect(projectCoordTurn2Prompt).toContain("PROJECT_HIST_TURN_1");
   }, 15_000);
 });

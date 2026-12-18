@@ -14,6 +14,7 @@ import {
   buildDefaultSprintContract,
   buildOutputLanguageDirective,
   buildOutputLanguageReminder,
+  buildWorkerTaskReportPromptSection,
   classifyIntentLane,
   detectStandingWorkflowRuleIntent,
   formatCoordinatorBoundaryRejection,
@@ -29,6 +30,7 @@ import {
   type ChatInteractionMode,
   type ExplorePlan,
   type GlobalCoordCreateProjectArgs,
+  type GlobalCoordReadHistoryArgs,
   type GlobalCoordStarterGenre,
   type GlobalRouteDecisionItem,
   type IntentClassificationResult,
@@ -108,6 +110,7 @@ import {
 import {
   COORDINATOR_INTERACTION_TICKET_ID,
   buildCoordinatorHandoffContext,
+  buildCoordinatorHistoryContext,
   collectWorktreeGitSnapshot,
   attachTargetAssignmentToInteraction,
   buildHighFidelityHandoffContext,
@@ -410,6 +413,74 @@ function isCoordinatorToolErrorUpdate(event: DriverUpdateEvent): boolean {
   if (sessionUpdate !== "tool_call_update") return false;
   const text = `${String(rawUpdate.title ?? "")} ${JSON.stringify(rawUpdate.content ?? "")} ${JSON.stringify(rawUpdate.error ?? "")} ${JSON.stringify(rawUpdate.rawOutput ?? "")}`;
   return /unknown tool/i.test(text);
+}
+
+function parseJsonObjectSafe(raw?: string | null): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function parseJsonStringArraySafe(raw?: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((v): v is string => typeof v === "string")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function extractGlobalDecisionReplyFromRow(r: {
+  payload_json?: string;
+  decision_choice?: string | null;
+  content_md?: string;
+}): {
+  replyText: string;
+  questionContext?: string;
+  ticketId?: string;
+  payload: Record<string, unknown>;
+} {
+  const payload = parseJsonObjectSafe(r.payload_json);
+  const ticketId =
+    typeof payload.ticketId === "string" && payload.ticketId.trim()
+      ? payload.ticketId.trim()
+      : undefined;
+  const resObj =
+    payload.resolution && typeof payload.resolution === "object"
+      ? (payload.resolution as Record<string, unknown>)
+      : null;
+  const choice =
+    typeof resObj?.choice === "string" ? resObj.choice.trim() : "";
+  const freeText =
+    typeof resObj?.freeText === "string" ? resObj.freeText.trim() : "";
+  const combined =
+    choice && freeText
+      ? choice === freeText
+        ? choice
+        : `${choice}（${freeText}）`
+      : choice || freeText;
+  const replyText = r.decision_choice?.trim() || combined || "";
+  const questionContext =
+    (typeof payload.question === "string" && payload.question.trim()) ||
+    r.content_md?.trim() ||
+    undefined;
+  return {
+    replyText,
+    ...(questionContext ? { questionContext } : {}),
+    ...(ticketId ? { ticketId } : {}),
+    payload,
+  };
 }
 
 /**
@@ -836,8 +907,17 @@ export class SchedulingOrchestrator {
             (u) => u.text,
           );
         },
+        onGlobalCoordReadRecentProducerContext: (triggerId, allowedProjectIds) => {
+          return this.readGlobalRecentProducerContext(
+            triggerId,
+            allowedProjectIds ?? null,
+          );
+        },
         onGlobalCoordReadProducerUtterances: (triggerId) => {
           return this.readGlobalProducerUtterancesForTrigger(triggerId);
+        },
+        onGlobalCoordReadHistory: (input) => {
+          return this.readGlobalDispatchHistory(input);
         },
         onGlobalCoordRoute: ({ decisions, results, replyText }) => {
           this.globalCoordTurnActed = true;
@@ -1007,15 +1087,9 @@ export class SchedulingOrchestrator {
           this.deps.onBroadcastStudioDispatchUpdated?.([]);
         },
         onGlobalCoordCreateProject: async (input) => {
-          this.globalCoordTurnActed = true;
           const needsConfirm =
             Boolean(input.localPath?.trim()) || input.requireConfirmation === true;
           if (needsConfirm) {
-            supersedePendingGlobalDecisionCards(this.deps.db, {
-              onlyStandaloneCoordinatorCards: true,
-              excludeMessageIds: this.globalTurnCreatedDecisionIds,
-              reason: "已被更新的项目创建确认替代",
-            });
             const summaryLines = [
               `拟创建项目「${input.name}」（引擎：${input.engineType ?? "web"}${input.genre ? `，品类：${input.genre}` : ""}）`,
               input.localPath?.trim()
@@ -1039,6 +1113,11 @@ export class SchedulingOrchestrator {
             if (!askAudit.allowed) {
               throw new Error(formatCoordinatorBoundaryRejection(askAudit));
             }
+            supersedePendingGlobalDecisionCards(this.deps.db, {
+              onlyStandaloneCoordinatorCards: true,
+              excludeMessageIds: this.globalTurnCreatedDecisionIds,
+              reason: "已被更新的项目创建确认替代",
+            });
             const messageId = insertGlobalDispatchMessage(this.deps.db, {
               role: "dispatcher",
               kind: "decision_card",
@@ -1066,6 +1145,7 @@ export class SchedulingOrchestrator {
               },
             });
             this.globalTurnCreatedDecisionIds.add(messageId);
+            this.globalCoordTurnActed = true;
             this.syncGlobalThreadState();
             this.deps.onBroadcastStudioDispatchUpdated?.([]);
             return {
@@ -1080,6 +1160,11 @@ export class SchedulingOrchestrator {
             input,
             input.authorUserId ?? null,
           );
+          supersedePendingGlobalDecisionCards(this.deps.db, {
+            onlyStandaloneCoordinatorCards: true,
+            excludeMessageIds: this.globalTurnCreatedDecisionIds,
+            reason: "已完成项目创建",
+          });
           insertGlobalDispatchMessage(this.deps.db, {
             role: "dispatcher",
             kind: "text",
@@ -1096,6 +1181,7 @@ export class SchedulingOrchestrator {
               },
             },
           });
+          this.globalCoordTurnActed = true;
           this.syncProjectThreadState(created.projectId);
           this.syncGlobalThreadState();
           this.deps.onBroadcastDispatchUpdated?.(created.projectId);
@@ -1314,6 +1400,7 @@ export class SchedulingOrchestrator {
                 source: "structured",
                 title: t?.title,
                 roleLabel: t?.roleLabel,
+                taskType: t?.taskType,
                 workspaceRoot: this.resolveProjectRoot(projectId),
               });
             } catch {
@@ -1511,6 +1598,7 @@ export class SchedulingOrchestrator {
                 source: "structured",
                 title: t?.title,
                 roleLabel: t?.roleLabel,
+                taskType: t?.taskType,
                 workspaceRoot: this.resolveProjectRoot(projectId),
               });
             } catch {
@@ -3835,7 +3923,11 @@ export class SchedulingOrchestrator {
     projectId: string,
     text: string,
     attachmentIds: string[] = [],
-    options?: { mode?: ChatInteractionMode },
+    options?: {
+      mode?: ChatInteractionMode;
+      forceCoordinator?: boolean;
+      extraPayload?: Record<string, unknown>;
+    },
   ): {
     userMessage: {
       id: string;
@@ -3868,7 +3960,7 @@ export class SchedulingOrchestrator {
     this.ensureThreadRow(projectId);
     const settings = this.readSettingsSnapshot();
     const activeExplorePlan = this.harness.getActivePlanForProject(projectId);
-    const classification = classifyIntentLane({
+    const rawClassification = classifyIntentLane({
       text: cleanText,
       mode: options?.mode,
       trustLevel: settings.trustLevel,
@@ -3876,6 +3968,17 @@ export class SchedulingOrchestrator {
       engineType: project.engineType,
       hasActiveExplorePlan: Boolean(activeExplorePlan),
     });
+    const classification = options?.forceCoordinator
+      ? {
+          ...rawClassification,
+          shouldEnterExplore: false,
+          requiresVisualAnchorFirst: false,
+          lane: rawClassification.shouldEnterExplore
+            ? ("L2_optimistic" as IntentLane)
+            : rawClassification.lane,
+          reason: "由报告批注一键转任务直达项目总控",
+        }
+      : rawClassification;
     const standingRuleProposal = cleanText
       ? detectStandingWorkflowRuleIntent(cleanText)
       : null;
@@ -3902,6 +4005,7 @@ export class SchedulingOrchestrator {
       intentLane: classification.lane,
       ...(options?.mode ? { interactionMode: options.mode } : {}),
       ...(standingRuleProposal ? { standingRuleProposal } : {}),
+      ...(options?.extraPayload ?? {}),
     };
     const payloadJson = JSON.stringify(payloadObj);
 
@@ -3925,6 +4029,11 @@ export class SchedulingOrchestrator {
     const effectiveSummaryText =
       cleanText || attachmentSummary || "发送了图片附件";
 
+    const isReportReviewConversion = Boolean(
+      options?.extraPayload &&
+        "reportReviewConversion" in options.extraPayload &&
+        options.extraPayload.reportReviewConversion,
+    );
     recordExecutionEvent(this.deps.db, {
       projectId,
       kind: "user_request",
@@ -3933,17 +4042,19 @@ export class SchedulingOrchestrator {
       actorRole: "创作者",
       agentId: "human",
       effectiveModelLabel: "人类指令",
-      title: "发起研发目标",
+      title: isReportReviewConversion ? "报告批注转任务" : "发起研发目标",
       detailMd: effectiveSummaryText.slice(0, 400),
       status: "done",
       createdAt: now,
     });
 
-    const fast = this.engine.tryDeterministicFastRoute(
-      projectId,
-      cleanText || attachmentSummary,
-      userMsgId,
-    );
+    const fast = options?.forceCoordinator
+      ? ({ handled: false } as const)
+      : this.engine.tryDeterministicFastRoute(
+          projectId,
+          cleanText || attachmentSummary,
+          userMsgId,
+        );
 
     const routeTarget: DispatchMessageReceipt["routeTarget"] = fast.handled
       ? "fast_command"
@@ -4447,7 +4558,10 @@ export class SchedulingOrchestrator {
       Boolean(payload.projectDraft && typeof payload.projectDraft === "object");
     const confirmsCreation =
       isCreateProjectConfirm &&
-      (normalized.choice === "confirm_create" || /确认创建/.test(chosenLabel)) &&
+      (normalized.choice === "confirm_create" ||
+        /确认创建/.test(chosenLabel) ||
+        (/(?:确认|同意|好的|可以|行|开始创建|立即创建|创建吧|建吧)/.test(chosenLabel) &&
+          !/(?:取消|不要|暂不|先不|修改|调整)/.test(chosenLabel))) &&
       !/取消/.test(chosenLabel);
 
     if (confirmsCreation && context?.canManageProjects === false) {
@@ -4609,46 +4723,7 @@ export class SchedulingOrchestrator {
       }
 
       if (row.kind === "decision_card") {
-        const extractDecisionReply = (r: {
-          payload_json?: string;
-          decision_choice?: string | null;
-          content_md?: string;
-        }): { replyText: string; questionContext?: string; ticketId?: string } => {
-          let payload: Record<string, unknown> = {};
-          try {
-            if (r.payload_json) {
-              payload = JSON.parse(r.payload_json) as Record<string, unknown>;
-            }
-          } catch {}
-          const ticketId =
-            typeof payload.ticketId === "string" && payload.ticketId.trim()
-              ? payload.ticketId.trim()
-              : undefined;
-          const resObj =
-            payload.resolution && typeof payload.resolution === "object"
-              ? (payload.resolution as Record<string, unknown>)
-              : null;
-          const choice =
-            typeof resObj?.choice === "string" ? resObj.choice.trim() : "";
-          const freeText =
-            typeof resObj?.freeText === "string" ? resObj.freeText.trim() : "";
-          const combined =
-            choice && freeText
-              ? `${choice}（${freeText}）`
-              : choice || freeText;
-          const replyText = r.decision_choice?.trim() || combined || "";
-          const questionContext =
-            (typeof payload.question === "string" && payload.question.trim()) ||
-            r.content_md?.trim() ||
-            undefined;
-          return {
-            replyText,
-            ...(questionContext ? { questionContext } : {}),
-            ...(ticketId ? { ticketId } : {}),
-          };
-        };
-
-        const current = extractDecisionReply(row);
+        const current = extractGlobalDecisionReplyFromRow(row);
         if (!current.replyText) return [];
 
         const utterances: ProducerUtterance[] = [];
@@ -4687,7 +4762,7 @@ export class SchedulingOrchestrator {
           created_at: number;
         }>;
         for (const card of intermediateCards) {
-          const parsed = extractDecisionReply(card);
+          const parsed = extractGlobalDecisionReplyFromRow(card);
           if (parsed.ticketId || !parsed.replyText) continue;
           utterances.push({
             triggerId: card.id,
@@ -4716,6 +4791,251 @@ export class SchedulingOrchestrator {
     } catch {
       return [];
     }
+  }
+
+  private isGlobalRowVisible(
+    row: {
+      linked_project_id: string | null;
+      target_project_ids_json: string;
+    },
+    payload: Record<string, unknown>,
+    allowedProjectIds: Set<string> | null,
+  ): boolean {
+    if (allowedProjectIds === null) return true;
+    if (row.linked_project_id && !allowedProjectIds.has(row.linked_project_id)) {
+      return false;
+    }
+    const targetIds = parseJsonStringArraySafe(row.target_project_ids_json);
+    if (
+      targetIds.length > 0 &&
+      !targetIds.some((pid) => allowedProjectIds.has(pid))
+    ) {
+      return false;
+    }
+    const createdProj =
+      payload.createdProject && typeof payload.createdProject === "object"
+        ? (payload.createdProject as Record<string, unknown>)
+        : null;
+    if (
+      createdProj &&
+      typeof createdProj.id === "string" &&
+      createdProj.id.trim() &&
+      !allowedProjectIds.has(createdProj.id.trim())
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  private readGlobalRecentProducerContext(
+    _triggerId?: string,
+    allowedProjectIds: Set<string> | null = null,
+  ): string[] {
+    try {
+      const rows = this.deps.db
+        .prepare(
+          `SELECT id, role, kind, content_md, payload_json, decision_choice,
+                  linked_project_id, target_project_ids_json
+           FROM studio_dispatch_messages
+           WHERE role = 'user' OR (kind = 'decision_card' AND status = 'resolved')
+           ORDER BY created_at DESC, rowid DESC
+           LIMIT 30`,
+        )
+        .all() as Array<{
+        id: string;
+        role: string;
+        kind: string;
+        content_md: string;
+        payload_json: string;
+        decision_choice: string | null;
+        linked_project_id: string | null;
+        target_project_ids_json: string;
+      }>;
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const r of rows) {
+        const parsed = extractGlobalDecisionReplyFromRow(r);
+        if (parsed.payload.boundaryBlocked) continue;
+        if (!this.isGlobalRowVisible(r, parsed.payload, allowedProjectIds)) {
+          continue;
+        }
+        const text =
+          r.role === "user"
+            ? r.content_md.trim()
+            : r.kind === "decision_card"
+              ? parsed.replyText
+              : "";
+        if (!text || seen.has(text)) continue;
+        seen.add(text);
+        out.push(text);
+        if (out.length >= 15) break;
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  private readGlobalDispatchHistory(
+    input: GlobalCoordReadHistoryArgs & {
+      allowedProjectIds: Set<string> | null;
+    },
+  ): {
+    messages: Array<{
+      id: string;
+      role: string;
+      kind: string;
+      status: string;
+      contentMd: string;
+      decisionChoice: string | null;
+      createdProject?: {
+        id: string;
+        name: string;
+        slug?: string;
+        engineType?: string;
+      } | null;
+      createdAt: number;
+    }>;
+    hasMore: boolean;
+    totalMatched: number;
+  } {
+    let beforeRowId: number | null = null;
+    if (input.beforeMessageId) {
+      const anchor = this.deps.db
+        .prepare(
+          "SELECT rowid AS rid FROM studio_dispatch_messages WHERE id = ? LIMIT 1",
+        )
+        .get(input.beforeMessageId) as { rid: number } | undefined;
+      if (!anchor) {
+        return { messages: [], hasMore: false, totalMatched: 0 };
+      }
+      beforeRowId = anchor.rid;
+    }
+
+    const rows = (
+      beforeRowId !== null
+        ? this.deps.db
+            .prepare(
+              `SELECT rowid AS rid, id, role, kind, status, content_md, payload_json,
+                      decision_choice, linked_project_id, target_project_ids_json, created_at
+               FROM studio_dispatch_messages
+               WHERE rowid < ?
+               ORDER BY rowid ASC`,
+            )
+            .all(beforeRowId)
+        : this.deps.db
+            .prepare(
+              `SELECT rowid AS rid, id, role, kind, status, content_md, payload_json,
+                      decision_choice, linked_project_id, target_project_ids_json, created_at
+               FROM studio_dispatch_messages
+               ORDER BY rowid ASC`,
+            )
+            .all()
+    ) as Array<{
+      rid: number;
+      id: string;
+      role: string;
+      kind: string;
+      status: string;
+      content_md: string;
+      payload_json: string;
+      decision_choice: string | null;
+      linked_project_id: string | null;
+      target_project_ids_json: string;
+      created_at: number;
+    }>;
+
+    const queryLower = input.query?.trim().toLowerCase() || "";
+    const roleFilter = input.role ?? "all";
+
+    const matched: Array<{
+      id: string;
+      role: string;
+      kind: string;
+      status: string;
+      contentMd: string;
+      decisionChoice: string | null;
+      createdProject?: {
+        id: string;
+        name: string;
+        slug?: string;
+        engineType?: string;
+      } | null;
+      createdAt: number;
+    }> = [];
+
+    for (const r of rows) {
+      if (r.kind === "error") continue;
+      const extracted = extractGlobalDecisionReplyFromRow(r);
+      const payload = extracted.payload;
+      if (payload.boundaryBlocked) continue;
+      if (!this.isGlobalRowVisible(r, payload, input.allowedProjectIds)) {
+        continue;
+      }
+
+      const isProducerTurn =
+        r.role === "user" ||
+        (r.kind === "decision_card" && Boolean(extracted.replyText));
+      if (roleFilter === "user" && !isProducerTurn) continue;
+      if (roleFilter === "dispatcher" && isProducerTurn) continue;
+
+      const rawCreated =
+        payload.createdProject && typeof payload.createdProject === "object"
+          ? (payload.createdProject as Record<string, unknown>)
+          : null;
+      const createdProject =
+        rawCreated &&
+        typeof rawCreated.id === "string" &&
+        rawCreated.id.trim() &&
+        typeof rawCreated.name === "string" &&
+        rawCreated.name.trim()
+          ? {
+              id: rawCreated.id.trim(),
+              name: rawCreated.name.trim(),
+              ...(typeof rawCreated.slug === "string" && rawCreated.slug.trim()
+                ? { slug: rawCreated.slug.trim() }
+                : {}),
+              ...(typeof rawCreated.engineType === "string" &&
+              rawCreated.engineType.trim()
+                ? { engineType: rawCreated.engineType.trim() }
+                : {}),
+            }
+          : null;
+
+      const effectiveDecisionChoice =
+        extracted.replyText || r.decision_choice?.trim() || null;
+
+      if (queryLower) {
+        const haystack = [
+          r.content_md,
+          effectiveDecisionChoice ?? "",
+          createdProject?.name ?? "",
+          createdProject?.slug ?? "",
+        ]
+          .join("\n")
+          .toLowerCase();
+        if (!haystack.includes(queryLower)) continue;
+      }
+
+      matched.push({
+        id: r.id,
+        role: r.role,
+        kind: r.kind,
+        status: r.status,
+        contentMd: r.content_md,
+        decisionChoice: effectiveDecisionChoice,
+        ...(createdProject ? { createdProject } : {}),
+        createdAt: r.created_at,
+      });
+    }
+
+    const limit = Math.min(60, Math.max(1, input.limit ?? 20));
+    const slice = matched.slice(-limit);
+    return {
+      messages: slice,
+      hasMore: matched.length > slice.length,
+      totalMatched: matched.length,
+    };
   }
 
   private async handleRouteGlobalTurnEffect(payload: {
@@ -4903,7 +5223,7 @@ export class SchedulingOrchestrator {
             "当前跨项目活动工单摘要：",
             activeTicketSummary,
             "",
-            `OpenCode \`execute\` 请直接调用 \`tools.${mcpNs}.<tool>\`（无需 \`tools.search\`）：常用 \`global_coord_route\`（可带 \`replyText\` 一步回复）、\`global_coord_create_project\`、\`global_coord_update_project_status\`、\`global_coord_get_studio_health\`、\`global_coord_list_capabilities\`、\`global_coord_get_ticket_report\`、\`global_coord_retry_ticket\`、\`global_coord_request_status\`、\`global_coord_ask_user\`、\`global_coord_reply\`；调用回复/确认工具后请立即结束回合。严禁盲猜项目或在正文产出技术方案/竞品分析/复刻方案（即使工具异常也严禁直接输出方案长文）。系统会自动锚定制作人原话逐字原文并拦截 \`verbatim_tampered\` / \`contradictory_negation\` 偏差。`,
+            `OpenCode \`execute\` 请直接调用 \`tools.${mcpNs}.<tool>\`（无需 \`tools.search\`）：常用 \`global_coord_route\`（可带 \`replyText\` 一步回复）、\`global_coord_create_project\`、\`global_coord_read_history\`、\`global_coord_update_project_status\`、\`global_coord_get_studio_health\`、\`global_coord_list_capabilities\`、\`global_coord_get_ticket_report\`、\`global_coord_retry_ticket\`、\`global_coord_request_status\`、\`global_coord_ask_user\`、\`global_coord_reply\`；调用回复/确认工具后请立即结束回合。若制作人承接前文要求创建项目或推进既有诉求，优先复用当前会话上下文或调用 \`global_coord_read_history\` 提取既有项目名称/定位/引擎后直接调用 \`global_coord_create_project\` / \`global_coord_route\` 执行。严禁盲猜项目或在正文产出技术方案/竞品分析/复刻方案（即使工具异常也严禁直接输出方案长文）。系统会自动锚定制作人原话逐字原文并拦截 \`verbatim_tampered\` / \`contradictory_negation\` 偏差。`,
             "",
             buildOutputLanguageReminder(liveOutputLanguage),
           ]
@@ -4915,10 +5235,11 @@ export class SchedulingOrchestrator {
       const handoffBrief = this.pendingCoordinatorHandoffContext.get(
         STUDIO_GLOBAL_COORD_KEY,
       );
-      const handoffBlock = handoffBrief
+      const recentGlobalMessages = this.loadRecentCoordinatorMessages("global", null, 40);
+      const contextHistoryBlock = handoffBrief
         ? buildCoordinatorHandoffContext({
             scope: "global",
-            messages: this.loadRecentCoordinatorMessages("global", null, 30),
+            messages: recentGlobalMessages,
             fromProviderId: handoffBrief.fromProviderId,
             fromModelId: handoffBrief.fromModelId,
             toProviderId: effectiveDispatcherAgent,
@@ -4928,7 +5249,12 @@ export class SchedulingOrchestrator {
             excludeMessageId: payload.triggerId,
             outputLanguage: liveOutputLanguage,
           }).markdown
-        : "";
+        : buildCoordinatorHistoryContext({
+            scope: "global",
+            messages: recentGlobalMessages,
+            excludeMessageId: payload.triggerId,
+            outputLanguage: liveOutputLanguage,
+          }).markdown;
 
       return {
         injectedProjectIds,
@@ -4943,7 +5269,7 @@ export class SchedulingOrchestrator {
           "制作人指令：",
           messageBodyForPrompt,
           attachmentContextBlock,
-          handoffBlock,
+          contextHistoryBlock,
           preloadedDetails,
           "",
           "权限内项目清单：",
@@ -4968,6 +5294,7 @@ export class SchedulingOrchestrator {
           `- 查工单报告：\`await tools.${mcpNs}.global_coord_get_ticket_report({ projectId, ticketId })\``,
           `- 查工作室健康/槽位/额度：\`await tools.${mcpNs}.global_coord_get_studio_health({})\``,
           `- 查可用能力包：\`await tools.${mcpNs}.global_coord_list_capabilities({ projectId?, category?, limit? })\``,
+          `- 查历史调度对话：\`await tools.${mcpNs}.global_coord_read_history({ limit?, beforeMessageId?, query?, role? })\``,
           `[项目生命周期管理（需 project_manage 权限）]`,
           `- 新建/导入项目：\`await tools.${mcpNs}.global_coord_create_project({ name, idea, engineType?, genre?, artStyle?, localPath?, autoStart?, requireConfirmation?, triggerId })\`（创建托管新项目后可紧接在同一轮调用 \`global_coord_route\` 为其派发首条工单；传入 \`localPath\` 或 \`requireConfirmation: true\` 时会自动弹确认卡）`,
           `- 调整项目状态（非破坏性）：\`await tools.${mcpNs}.global_coord_update_project_status({ projectId, status: "active"|"paused"|"archived", reason? })\``,
@@ -4982,7 +5309,7 @@ export class SchedulingOrchestrator {
           "",
           "跨项目调度准则：",
           "1. 明确指向已有项目（`@项目` 或语义 100% 明确）：直接使用已预注入账本（未注入时调用 `global_coord_get_project_digest`），一次调用 `global_coord_route` 派单并附带 `replyText` 一步回复（mandate 仅复述制作人诉求、硬约束与「具体技术方案由 Worker 自主设计」）；",
-          "2. 要求新建/立项/导入游戏项目：调用 `global_coord_create_project`，若需要立即展开调研/研发，可直接在同轮使用返回的 `projectId` 调用 `global_coord_route(accept)` 派单；",
+          "2. 要求新建/立项/导入游戏项目（含「帮我创建这个项目 / 按前面聊的建项目 / 现在能创建项目了吗」等承接前文的指令）：必须优先从历史会话上下文或调用 `global_coord_read_history` 提取已提及的项目名称、想法/定位与引擎偏好，并直接调用 `global_coord_create_project` 完成创建（严禁在历史已有项目信息时仍反问让制作人重说或只聊不做）；若需立即展开调研/研发/复刻，紧接着在同轮使用返回的 `projectId` 调用 `global_coord_route(accept)` 派单；仅当历史与本轮均完全未提供项目名称时，才说明缺少名称并引导确认；",
           "3. 查询全局状态/额度/能力/报告或重启/催报工单：先调用对应只读/控制工具取得真实数据，再通过 `global_coord_reply` 如实转呈；",
           "4. 归属项目不明确且需落在已有项目：严禁盲猜——调用 `global_coord_ask_user(kind='project_disambiguation', options=[...候选项目名, '新建一个独立项目来承接'])`；即使工具调用出错也绝不在正文里擅自输出技术方案或竞品复刻方案。",
         ]
@@ -5416,7 +5743,7 @@ export class SchedulingOrchestrator {
           "当前项目工单摘要：",
           activeTicketSummary,
           "",
-          "请直接调用 `coord_route`（可附带 `replyText` 一步回复） / `coord_ask_user` / `coord_reply`（在 OpenCode `execute` 中直接调用 `tools[\"gs-coordinator\"].<tool>`，无需先 `tools.search`；调用回复类工具后请立即结束回合）；遵守既有角色边界红线（严禁产出技术方案，方案交由 Worker 自主设计）与工单目标保真规范（系统自动锚定制作人原话逐字原文，严禁 `verbatim_tampered` 或 `contradictory_negation`）。",
+          "请直接调用 `coord_route`（可附带 `replyText` 一步回复） / `coord_ask_user` / `coord_reply`（在 OpenCode `execute` 中直接调用 `tools[\"gs-coordinator\"].<tool>`，无需先 `tools.search`；调用回复类工具后请立即结束回合；若消息为【报告批注转任务】，请严格遵循制作人的拆单偏好在一次 `coord_route` 中拆分为 1 个或多个独立隔离工单并完整保留批注原话）；遵守既有角色边界红线（严禁产出技术方案，方案交由 Worker 自主设计）与工单目标保真规范（系统自动锚定制作人原话逐字原文，严禁 `verbatim_tampered` 或 `contradictory_negation`）。",
           "",
           buildOutputLanguageReminder(liveOutputLanguage),
         ]
@@ -5433,14 +5760,15 @@ export class SchedulingOrchestrator {
       const handoffBrief = this.pendingCoordinatorHandoffContext.get(
         payload.projectId,
       );
-      const handoffBlock = handoffBrief
+      const recentProjectMessages = this.loadRecentCoordinatorMessages(
+        "project",
+        payload.projectId,
+        30,
+      );
+      const contextHistoryBlock = handoffBrief
         ? buildCoordinatorHandoffContext({
             scope: "project",
-            messages: this.loadRecentCoordinatorMessages(
-              "project",
-              payload.projectId,
-              30,
-            ),
+            messages: recentProjectMessages,
             fromProviderId: handoffBrief.fromProviderId,
             fromModelId: handoffBrief.fromModelId,
             toProviderId: effectiveDispatcherAgent,
@@ -5450,7 +5778,12 @@ export class SchedulingOrchestrator {
             excludeMessageId: payload.triggerId,
             outputLanguage: liveOutputLanguage,
           }).markdown
-        : "";
+        : buildCoordinatorHistoryContext({
+            scope: "project",
+            messages: recentProjectMessages,
+            excludeMessageId: payload.triggerId,
+            outputLanguage: liveOutputLanguage,
+          }).markdown;
       return [
         `你是项目「${project.name}」（engine=${project.engineType}）的 Superintend 任务总控调度器。`,
         `你的唯一职责是「调度分配与信息中转」：不产出任何技术方案、架构设计或实现决策；所有方案与技术决策完全归属下游 Worker 工单内部解决。`,
@@ -5463,7 +5796,7 @@ export class SchedulingOrchestrator {
         messageBodyForPrompt,
         attachmentContextBlock,
         handbackNotice,
-        handoffBlock,
+        contextHistoryBlock,
         "",
         "当前项目工单摘要：",
         activeTicketSummary,
@@ -5497,7 +5830,8 @@ export class SchedulingOrchestrator {
         "2. 禁止因话题同属一个大概领域就强行合并独立需求——独立功能请 `coord_route` (`kind='accept'`) 新开隔离工单；撰写 `mandate` 时仅复述制作人诉求、已拍板决定、硬约束与验收要求，并写明「具体技术方案由 Worker 自主设计」，严禁附带总控自己的技术解读、拓扑图或实现步骤；派单时可填写 `taskType`（`design / coding / frontend_ui / art_audio / qa_verify / docs_ops / integration`），除非制作人明确点名指定某个 CLI 或模型，否则请留空 `providerId`/`modelId`，交由工作室按任务类型路由配置自动调度；",
         "3. 若制作人诉求缺失关键信息或需拍板业务/硬约束，调用 `coord_ask_user`（禁止替 Worker 预拟技术方案选项）；",
         "4. 调用 `coord_route` 时可直接填写可选 `replyText` 一步回复制作人（省去额外一轮 `coord_reply`），否则仅在纯说明/进度转呈时调用 `coord_reply`，严禁夹带任何方案思路、架构概述或未经工单验证的方案预告；",
-        "5. 调用带 `replyText` 的 `coord_route`、`coord_reply` 或 `coord_ask_user` 成功后，结果已立即送达制作人，请立即结束本回合，勿再输出多余文本。",
+        "5. 调用带 `replyText` 的 `coord_route`、`coord_reply` 或 `coord_ask_user` 成功后，结果已立即送达制作人，请立即结束本回合，勿再输出多余文本；",
+        "6. 若收到【报告批注转任务】调度消息，请严格遵循其中的拆单偏好（合为单任务 / 拆分多任务 / 智能拆分）在一次 `coord_route` 调用的 `decisions` 中派发 1 个或多个独立隔离工单（或并入仍在跑的相关工单），每张工单 `mandate` 必须完整保留对应批注原话、来源报告引用及「具体技术方案由 Worker 自主设计」授权。",
       ]
         .filter(Boolean)
         .join("\n");
@@ -6513,9 +6847,12 @@ export class SchedulingOrchestrator {
           ),
           ...workerAttachmentLines,
           "",
-          "## Wiki 准入边界与结构化任务报告规范",
-          "- **Wiki 仅沉淀最终固化的核心知识资产**（策划案 GDD、核心决策 ADR、长期架构设计、UI/美术设计规范、验证基线）。**禁止**把单次任务的实施记录、修复日志、发版流水或验收过程写入 `docs/` 充当 Wiki 文档。",
-          "- **结构化任务报告收口**：结单调用 `worker_request_merge` 或 `worker_report(state='ready')` 时，请一并填写 `taskReport` 结构化字段（覆盖：采用了哪些决策 `decisions`、最终实施方案 `implementation`、技术选型及理由 `technicalChoices`、最终达成效果与验证 `outcome`、整体架构设计 `architecture`），系统会自动沉淀到独立任务报告体系。",
+          buildWorkerTaskReportPromptSection({
+            taskType: refreshedTicket.taskType,
+            roleLabel: refreshedTicket.roleLabel,
+            title: refreshedTicket.title,
+            mandate: refreshedTicket.mandate,
+          }),
           "",
           "## 必须使用的协作 MCP 工具",
           "- 进度汇报 / 阻塞提问：`worker_report(state, summary, humanAction?, taskReport?)`",

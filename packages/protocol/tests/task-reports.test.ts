@@ -14,16 +14,24 @@ import {
   TASK_REPORT_DIFF_LARGE_BYTE_THRESHOLD,
   TASK_REPORT_DIFF_LARGE_LINE_THRESHOLD,
   TASK_REPORT_DIFF_MAX_PAGE_LINES,
+  TASK_REPORT_TYPES,
+  TASK_REPORT_TYPE_SPECS,
   TaskReportDiffFileStatusSchema,
   TaskReportDiffFilesResponseSchema,
   TaskReportDiffSourceKindSchema,
   TaskReportFileDiffResponseSchema,
   TaskReportFileDiffStateSchema,
   TaskReportPayloadSchema,
+  TaskReportTypeSchema,
+  TaskReportTypedDataSchema,
   UpdateKnowledgeAdmissionSchema,
   UpsertTaskReportSchema,
+  buildWorkerTaskReportPromptSection,
   computeTaskReportCompleteness,
+  getTaskReportTypeSpec,
+  normalizeTaskReportType,
   parseTaskReportPayloadLenient,
+  resolveTaskReportType,
 } from "../src/index.js";
 
 describe("Wiki admission & structured task report protocol schemas", () => {
@@ -414,5 +422,236 @@ describe("Wiki admission & structured task report protocol schemas", () => {
     expect(fromShorthand.outcome.risksOrFollowups).toEqual(["暂无"]);
     expect(fromShorthand.processArtifactPaths).toEqual(["artifacts/build.log"]);
     expect(fromShorthand.wikiDocsUpdated).toEqual([]);
+  });
+
+  it("supports typed task reports across 8 domains, deterministic classification, dynamic completeness, lenient parsing, and prompt building", () => {
+    expect(TASK_REPORT_TYPES).toEqual([
+      "engineering_feature",
+      "bugfix_investigation",
+      "ui_ux_craft",
+      "art_asset",
+      "game_design",
+      "research_evaluation",
+      "qa_verification",
+      "release_ops",
+    ]);
+    expect(TASK_REPORT_TYPE_SPECS).toHaveLength(8);
+    for (const type of TASK_REPORT_TYPES) {
+      expect(TaskReportTypeSchema.parse(type)).toBe(type);
+      const spec = getTaskReportTypeSpec(type);
+      expect(spec.id).toBe(type);
+      expect(spec.label.length).toBeGreaterThan(0);
+      expect(spec.shortLabel.length).toBeGreaterThan(0);
+      expect(spec.tagline.length).toBeGreaterThan(0);
+      expect(spec.dimensions.length).toBeGreaterThanOrEqual(4);
+      expect(spec.workerGuidance.length).toBeGreaterThan(0);
+    }
+
+    expect(normalizeTaskReportType("art_asset")).toBe("art_asset");
+    expect(normalizeTaskReportType("美术与视听资产")).toBe("art_asset");
+    expect(normalizeTaskReportType("缺陷修复")).toBe("bugfix_investigation");
+    expect(normalizeTaskReportType("调研评估")).toBe("research_evaluation");
+    expect(normalizeTaskReportType("unknown_type")).toBeNull();
+
+    // 1. 分类优先级：显式 reportType > typedData 领域命中 > taskType + 岗位/标题启发式
+    expect(
+      resolveTaskReportType({
+        explicitReportType: "qa_verification",
+        taskType: "coding",
+        title: "重构渲染管线",
+      }),
+    ).toEqual({ reportType: "qa_verification", inferred: false });
+
+    expect(
+      resolveTaskReportType({
+        typedData: TaskReportTypedDataSchema.parse({
+          artAudio: { creativeDirection: "赛博水墨风" },
+        }),
+        taskType: "coding",
+      }),
+    ).toEqual({ reportType: "art_asset", inferred: true });
+
+    expect(
+      resolveTaskReportType({
+        taskType: "coding",
+        roleLabel: "Bug Fix Engineer",
+        title: "修复移动端抽屉滚动卡死",
+      }).reportType,
+    ).toBe("bugfix_investigation");
+
+    expect(
+      resolveTaskReportType({
+        taskType: "design",
+        roleLabel: "Game Researcher",
+        title: "竞品抽卡商业化对比调研",
+      }).reportType,
+    ).toBe("research_evaluation");
+
+    expect(
+      resolveTaskReportType({
+        taskType: "design",
+        roleLabel: "System Designer",
+        title: "主线战斗数值与体力系统策划案",
+      }).reportType,
+    ).toBe("game_design");
+
+    expect(
+      resolveTaskReportType({
+        taskType: "frontend_ui",
+        roleLabel: "UI Designer",
+        title: "任务报告页排版与双主题打磨",
+      }).reportType,
+    ).toBe("ui_ux_craft");
+
+    expect(
+      resolveTaskReportType({
+        taskType: "art_audio",
+        roleLabel: "VFX Artist",
+        title: "Boss 蓄力斩击粒子与打击音效",
+      }).reportType,
+    ).toBe("art_asset");
+
+    expect(
+      resolveTaskReportType({
+        taskType: "qa_verify",
+        roleLabel: "QA Auditor",
+        title: "v0.4.15 实机独立盲审验收",
+      }).reportType,
+    ).toBe("qa_verification");
+
+    expect(
+      resolveTaskReportType({
+        taskType: "docs_ops",
+        roleLabel: "Release Ops",
+        title: "Android APK 发版与 Wiki 整理",
+      }).reportType,
+    ).toBe("release_ops");
+
+    // 2. 美术资产报告完整度（4 项满分，不应提示缺技术选型或架构设计）
+    const artPayload = TaskReportPayloadSchema.parse({
+      reportType: "art_asset",
+      executiveSummary: "交付 Boss 斩击粒子特效与 2 首环境音效",
+      typedData: {
+        artAudio: {
+          creativeDirection: "冷青金属与琥珀残影碰撞，保持暗色背景下高辨识度",
+          styleRationale: "延续项目《ui-design-system》低饱和主色调，突出爆发瞬间高光",
+          assetSpecs: [
+            {
+              name: "boss_slash_vfx",
+              assetType: "vfx",
+              path: "assets/vfx/boss_slash.prefab",
+              specs: "Particle Count <= 120, Overdraw <= 2x",
+              notes: "暗/亮双底 6 宫格检验通过",
+            },
+          ],
+          productionPipeline: "Procedural Noise + URP Shader + Shuriken 序列帧烘焙",
+          engineIntegrationNotes: "挂点位于 weapon_tip，持续 0.45s",
+          reviewChecklist: ["60fps 帧预算达标", "响度 -14 LUFS 归一"],
+        },
+      },
+      outcome: {
+        achieved: "完成全部 3 项视听资产交付并合入资源目录",
+        verification: "Blender/Playwright 6 宫格截图抽检零过曝",
+      },
+    });
+    const artCompleteness = computeTaskReportCompleteness(artPayload, "art_asset");
+    expect(artCompleteness.score).toBe(4);
+    expect(artCompleteness.total).toBe(4);
+    expect(artCompleteness.missingSections).toEqual([]);
+    expect(artCompleteness.dimensions?.every((d) => d.satisfied)).toBe(true);
+
+    // 3. 缺陷修复报告完整度
+    const bugPayload = TaskReportPayloadSchema.parse({
+      reportType: "bugfix_investigation",
+      executiveSummary: "定位并修复任务切换时报告编辑草稿未重置的问题",
+      decisions: [
+        {
+          title: "状态重置时机",
+          decision: "在 taskId 变更效应中同步退出编辑态并清空草稿",
+          rationale: "避免跨任务串写旧草稿覆盖新任务数据",
+          owner: "worker",
+        },
+      ],
+      implementation: {
+        approach: "在 handleSelectTask 与 taskId effect 双重收敛状态",
+        changedFiles: ["apps/web/src/components/ProjectTaskReportsView.tsx"],
+      },
+      outcome: {
+        achieved: "跨任务切换再无旧草稿残留",
+        verification: "新增单测回归通过",
+      },
+      typedData: {
+        bugfix: {
+          symptom: "编辑 A 报告后点击 B 报告，表单仍保留 A 的草稿内容",
+          reproductionSteps: ["打开 A 报告并点击编辑", "直接点击左侧列表 B 报告"],
+          rootCause: "selectedTaskReportId 变化时仅重置了目标 ID，未在本地同步清理 draft 状态",
+          fixStrategy: "统一收口至切换钩子，确保编辑态即时卸载",
+          regressionChecks: ["编辑态切换任务不串联", "原保存逻辑正常"],
+          blastRadius: "仅影响任务报告详情页交互",
+        },
+      },
+    });
+    const bugCompleteness = computeTaskReportCompleteness(
+      bugPayload,
+      "bugfix_investigation",
+    );
+    expect(bugCompleteness.score).toBe(4);
+    expect(bugCompleteness.total).toBe(4);
+    expect(bugCompleteness.missingSections).toEqual([]);
+
+    // 4. 宽容解析 typedData（含字符串转数组、别名、未知枚举回退）
+    const lenientTyped = parseTaskReportPayloadLenient({
+      reportType: "research_evaluation",
+      summary: "完成三套音频方案调研",
+      typedData: {
+        research: {
+          questions: "如何零外部依赖生成打击音效？",
+          method: "本地源码与浏览器 Web Audio 压测对比",
+          findings: [
+            "Web Audio API 零体积开销且支持动态变调",
+            { claim: "预烘 WAV 包体过大", evidence: "实测单条 420KB", confidence: "invalid_enum" },
+          ],
+          optionsComparison: [
+            {
+              option: "程序化 Web Audio 合成器",
+              pros: "体积小于 4KB",
+              cons: ["复杂环境音表现力有限"],
+              verdict: "recommended",
+            },
+          ],
+          recommendation: "常规 UI/打击音效用 Web Audio，长背景音用压缩 OGG",
+          nextActions: "落地音效工具类",
+        },
+      },
+    });
+    expect(lenientTyped.reportType).toBe("research_evaluation");
+    expect(lenientTyped.typedData.research?.researchQuestions).toEqual([
+      "如何零外部依赖生成打击音效？",
+    ]);
+    expect(lenientTyped.typedData.research?.methodology).toBe(
+      "本地源码与浏览器 Web Audio 压测对比",
+    );
+    expect(lenientTyped.typedData.research?.findings).toHaveLength(2);
+    expect(lenientTyped.typedData.research?.findings[1]?.confidence).toBe("inferred");
+    expect(lenientTyped.typedData.research?.optionsComparison[0]?.verdict).toBe(
+      "recommended",
+    );
+
+    // 5. Query 支持按 reportType 筛选
+    expect(
+      ListTaskReportsQuerySchema.parse({ reportType: "game_design" }).reportType,
+    ).toBe("game_design");
+
+    // 6. Worker 提示词生成器按任务类型定制引导
+    const artPrompt = buildWorkerTaskReportPromptSection({
+      taskType: "art_audio",
+      roleLabel: "Tech Artist",
+      title: "主菜单水墨背景与图标绘制",
+    });
+    expect(artPrompt).toContain("art_asset");
+    expect(artPrompt).toContain("typedData.artAudio");
+    expect(artPrompt).toContain("怎么做");
+    expect(artPrompt).toContain("关键决策");
+    expect(artPrompt).toContain("效果");
   });
 });

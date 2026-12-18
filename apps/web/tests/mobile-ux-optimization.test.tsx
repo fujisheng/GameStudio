@@ -550,6 +550,7 @@ describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
       onReturnGlobalHome,
     };
 
+    const onNavigateBack = vi.fn();
     const { rerender } = render(
       <MobileAppHeader
         {...baseProps}
@@ -557,7 +558,7 @@ describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
         wsStatus="connected"
       />,
     );
-    expect(screen.queryByTestId("mobile-header-home-back")).toBeNull();
+    expect(screen.queryByTestId("mobile-header-back")).toBeNull();
     expect(screen.queryByTestId("mobile-header-connection-dot")).toBeNull();
 
     rerender(
@@ -567,7 +568,7 @@ describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
         wsStatus="connecting"
       />,
     );
-    const backBtn = screen.getByTestId("mobile-header-home-back");
+    const backBtn = screen.getByTestId("mobile-header-back");
     expect(backBtn).toBeInTheDocument();
     expect(screen.getByTestId("mobile-header-connection-dot")).toBeInTheDocument();
 
@@ -577,11 +578,29 @@ describe("3. MobileAppHeader & MobileNavDrawer Ergonomics", () => {
     rerender(
       <MobileAppHeader
         {...baseProps}
+        activeTab="settings"
+        wsStatus="connected"
+        canGoBack={true}
+        backLabel="StarRunner · 总控对话"
+        onNavigateBack={onNavigateBack}
+      />,
+    );
+    const smartBackBtn = screen.getByTestId("mobile-header-back");
+    expect(smartBackBtn).toHaveAttribute(
+      "aria-label",
+      "返回 StarRunner · 总控对话",
+    );
+    await user.click(smartBackBtn);
+    expect(onNavigateBack).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MobileAppHeader
+        {...baseProps}
         activeTab="chat"
         wsStatus="disconnected"
       />,
     );
-    expect(screen.queryByTestId("mobile-header-home-back")).toBeNull();
+    expect(screen.queryByTestId("mobile-header-back")).toBeNull();
     expect(screen.getByTestId("mobile-header-connection-dot")).toBeInTheDocument();
   });
 

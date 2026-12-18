@@ -4,7 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
 } from "react";
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
@@ -14,23 +13,40 @@ import {
   type ExcludedKnowledgeCandidate,
   type KnowledgeExclusionReason,
   type ProjectTaskReportsResponse,
-  type TaskReportDecisionItem,
-  type TaskReportDecisionOwner,
+  type ReportAnnotationAnchor,
+  type ReportAnnotationCountEntry,
+  type ReportAnnotationTargetKind,
   type TaskReportDiffFileSummary,
   type TaskReportDiffFilesResponse,
   type TaskReportRecord,
   type TaskReportSource,
-  type TaskReportTechnicalChoice,
+  type TaskReportType,
+  type UpsertTaskReportInput,
 } from "../lib/api";
+import {
+  makeAnnotationCountKey,
+  useIsXlDesktop,
+} from "../lib/report-annotations-ui";
+import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
+import { ReportAnnotationSelectionToolbar } from "./ReportAnnotationSelectionToolbar";
 import { reconcileReportChangedFiles } from "../lib/report-diff-utils";
 import { AudioMediaCard, VideoMediaCard } from "../lib/markdown-plugins";
 import { isImagePath, type MediaLightboxItem } from "../lib/media-viewer";
 import { resolveMediaUrl } from "../lib/runtime";
 import { useStudio } from "../lib/store";
+import { useBackOverlay } from "../lib/back-overlay-registry";
 import { computeTaskReportsSignature } from "../lib/sidebar-unread";
+import {
+  TASK_REPORT_TYPE_SPECS,
+  getReportDimensionLabel,
+  getReportTypeIcon,
+  getTaskReportTypeSpec,
+  resolveClientReportType,
+} from "../lib/task-report-presentation";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
-import { TaskReportChangedFilesList } from "./TaskReportChangedFilesList";
+import { TaskReportTypedBody } from "./TaskReportTypedBody";
+import { TaskReportTypedEditor } from "./TaskReportTypedEditor";
 import { StudioSelect } from "./ui/StudioSelect";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
@@ -43,6 +59,7 @@ interface ProjectTaskReportsViewProps {
 
 type StatusFilterKey = "all" | "done" | "active" | "attention";
 type SourceFilterKey = "all" | TaskReportSource;
+type ReportTypeFilterKey = "all" | TaskReportType;
 type ActivePaneTarget =
   | { kind: "rollup" }
   | { kind: "task"; taskId: string }
@@ -79,13 +96,6 @@ const SOURCE_META: Readonly<
   },
 };
 
-const OWNER_LABEL_MAP: Readonly<Record<string, string>> = {
-  producer: "制作人拍板",
-  worker: "Worker 自主",
-  constraint: "硬约束锁定",
-  team: "团队共识",
-};
-
 const EXCLUSION_REASON_LABELS: Readonly<
   Record<KnowledgeExclusionReason, string>
 > = {
@@ -97,12 +107,11 @@ const EXCLUSION_REASON_LABELS: Readonly<
   legacy_unstandardized: "老旧未规范",
 };
 
-const SECTION_LABELS: Readonly<Record<string, string>> = {
-  decisions: "关键决策",
-  implementation: "实施方案",
-  technicalChoices: "技术选型",
-  outcome: "达成效果",
-  architecture: "架构设计",
+const OWNER_LABEL_MAP: Readonly<Record<string, string>> = {
+  producer: "制作人拍板",
+  worker: "Worker 自主",
+  constraint: "硬约束锁定",
+  team: "团队共识",
 };
 
 function getStatusMeta(
@@ -162,50 +171,6 @@ function formatTaskReportsError(err: unknown): string {
   return trimmed;
 }
 
-function linesToArray(raw: string): string[] {
-  return raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-}
-
-interface EditorDraft {
-  executiveSummary: string;
-  decisions: TaskReportDecisionItem[];
-  technicalChoices: TaskReportTechnicalChoice[];
-  archOverview: string;
-  archDataFlow: string;
-  archBoundariesText: string;
-  implApproach: string;
-  implStepsText: string;
-  implFilesText: string;
-  outcomeAchieved: string;
-  outcomeMetricsText: string;
-  outcomeVerification: string;
-  outcomeRisksText: string;
-}
-
-function createEditorDraft(report: TaskReportRecord): EditorDraft {
-  return {
-    executiveSummary: report.executiveSummary,
-    decisions: report.decisions.map((d) => ({ ...d, alternatives: [...d.alternatives] })),
-    technicalChoices: report.technicalChoices.map((tc) => ({
-      ...tc,
-      alternatives: [...tc.alternatives],
-    })),
-    archOverview: report.architecture.overview,
-    archDataFlow: report.architecture.dataFlow,
-    archBoundariesText: report.architecture.boundaries.join("\n"),
-    implApproach: report.implementation.approach,
-    implStepsText: report.implementation.steps.join("\n"),
-    implFilesText: report.implementation.changedFiles.join("\n"),
-    outcomeAchieved: report.outcome.achieved,
-    outcomeMetricsText: report.outcome.metrics.join("\n"),
-    outcomeVerification: report.outcome.verification,
-    outcomeRisksText: report.outcome.risksOrFollowups.join("\n"),
-  };
-}
-
 export function ProjectTaskReportsView({
   projectId,
   projectName,
@@ -213,6 +178,11 @@ export function ProjectTaskReportsView({
   const {
     selectedTaskReportId,
     setSelectedTaskReportId,
+    reportsMobilePane,
+    setReportsMobilePane,
+    reportsNavNonce,
+    enterMobileSubPane,
+    exitMobileSubPane,
     openKnowledgeDoc,
     openExecutionDrawer,
     openReportFileDiff,
@@ -220,6 +190,7 @@ export function ProjectTaskReportsView({
     selectedExecutionJobId,
     selectedExecutionDiffFilePath,
     openWorkerLiveSession,
+    openProjectView,
     dispatchVersionByProject,
     reportProjectSubviewSignals,
     reportCompletedJobsSnapshot,
@@ -237,8 +208,29 @@ export function ProjectTaskReportsView({
 
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>("all");
   const [sourceFilter, setSourceFilter] = useState<SourceFilterKey>("all");
+  const [reportTypeFilter, setReportTypeFilter] =
+    useState<ReportTypeFilterKey>("all");
   const [query, setQuery] = useState("");
-  const [mobilePane, setMobilePane] = useState<"list" | "reader">("list");
+  const [localMobilePane, setLocalMobilePane] = useState<"list" | "reader">(
+    "list",
+  );
+  const mobilePane =
+    typeof setReportsMobilePane === "function"
+      ? (reportsMobilePane ?? "list")
+      : localMobilePane;
+  const setMobilePane = useCallback(
+    (pane: "list" | "reader") => {
+      if (typeof setReportsMobilePane === "function") {
+        setReportsMobilePane(pane);
+      } else {
+        setLocalMobilePane(pane);
+      }
+    },
+    [setReportsMobilePane],
+  );
+  const safeReportsNavNonce = reportsNavNonce ?? 0;
+  const prevProjectIdRef = useRef(projectId);
+  const lastHandledReportsNonceRef = useRef(safeReportsNavNonce);
 
   const [target, setTarget] = useState<ActivePaneTarget>(() =>
     selectedTaskReportId
@@ -248,7 +240,14 @@ export function ProjectTaskReportsView({
 
   // 编辑结构化任务报告状态
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<EditorDraft | null>(null);
+  useBackOverlay(
+    editing,
+    () => {
+      setEditing(false);
+      setSaveError(null);
+    },
+    "report-edit",
+  );
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
@@ -271,8 +270,30 @@ export function ProjectTaskReportsView({
     items: MediaLightboxItem[];
     index: number;
   } | null>(null);
+
+  // 报告与过程文档批注状态
+  const [annotationsOpen, setAnnotationsOpen] = useState(false);
+  const [annotatingArtifactPath, setAnnotatingArtifactPath] = useState<
+    string | null
+  >(null);
+  const [pendingAnnotationAnchor, setPendingAnnotationAnchor] =
+    useState<ReportAnnotationAnchor | null>(null);
+  const [annotationCountsMap, setAnnotationCountsMap] = useState<
+    Record<string, ReportAnnotationCountEntry>
+  >({});
+  const [flashedSectionKey, setFlashedSectionKey] = useState<string | null>(
+    null,
+  );
   const { scrollRef: listScrollRef } = useScrollFeather<HTMLDivElement>();
   const { scrollRef: mainScrollRef } = useScrollFeather<HTMLElement>();
+  const mainContainerRef = useRef<HTMLElement | null>(null);
+  const attachMainRef = useCallback(
+    (node: HTMLElement | null) => {
+      mainContainerRef.current = node;
+      mainScrollRef(node);
+    },
+    [mainScrollRef],
+  );
 
   const resolveArtifactMediaUrl = useCallback(
     (artPath: string, rawUrl?: string | null) =>
@@ -315,23 +336,93 @@ export function ProjectTaskReportsView({
     }
   }, [projectId, reportProjectSubviewSignals, reportCompletedJobsSnapshot, selectedTaskReportId]);
 
+  const loadAnnotationCounts = useCallback(async () => {
+    if (typeof api.getProjectReportAnnotationCounts !== "function") {
+      return;
+    }
+    try {
+      const res = await api.getProjectReportAnnotationCounts(projectId);
+      if (activeProjectIdRef.current !== projectId) return;
+      const map: Record<string, ReportAnnotationCountEntry> = {};
+      for (const entry of res?.counts ?? []) {
+        map[makeAnnotationCountKey(entry.targetKind, entry.targetKey)] = entry;
+      }
+      setAnnotationCountsMap(map);
+    } catch {
+      // 忽略批注计数加载失败以保证主报告流不受阻
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    if (prevProjectIdRef.current !== projectId) {
+      prevProjectIdRef.current = projectId;
+      setEditing(false);
+      setPreviewArtifactPath(null);
+      setAnnotatingArtifactPath(null);
+      setPendingAnnotationAnchor(null);
+      setAnnotationsOpen(false);
+      setDiffManifest(null);
+      setTarget(
+        selectedTaskReportId
+          ? { kind: "task", taskId: selectedTaskReportId }
+          : { kind: "rollup" },
+      );
+      if (!selectedTaskReportId) {
+        setMobilePane("list");
+      }
+    }
+  }, [projectId, selectedTaskReportId, setMobilePane]);
+
   useEffect(() => {
     void loadReports();
   }, [loadReports, dispatchVersion]);
 
   useEffect(() => {
+    void loadAnnotationCounts();
+  }, [loadAnnotationCounts, dispatchVersion]);
+
+  useEffect(() => {
+    const nonceChanged =
+      safeReportsNavNonce !== lastHandledReportsNonceRef.current;
+    lastHandledReportsNonceRef.current = safeReportsNavNonce;
     if (selectedTaskReportId) {
       setTarget({ kind: "task", taskId: selectedTaskReportId });
       setEditing(false);
-      setMobilePane("reader");
+      if (
+        nonceChanged ||
+        (typeof window !== "undefined" && window.innerWidth < 1024)
+      ) {
+        setMobilePane("reader");
+      }
+    } else if (nonceChanged) {
+      setTarget({ kind: "rollup" });
+      setEditing(false);
     }
-  }, [selectedTaskReportId]);
+  }, [selectedTaskReportId, safeReportsNavNonce, setMobilePane]);
 
   const reports = useMemo(() => data?.reports ?? [], [data]);
   const unlinkedArtifacts = useMemo(
     () => data?.unlinkedProcessArtifacts ?? [],
     [data],
   );
+
+  const reportTypeCounts = useMemo(() => {
+    const counts: Record<TaskReportType, number> = {
+      engineering_feature: 0,
+      bugfix_investigation: 0,
+      ui_ux_craft: 0,
+      art_asset: 0,
+      game_design: 0,
+      research_evaluation: 0,
+      qa_verification: 0,
+      release_ops: 0,
+    };
+    for (const rep of reports) {
+      const { reportType } = resolveClientReportType(rep);
+      counts[reportType] += 1;
+    }
+    return counts;
+  }, [reports]);
 
   const filteredReports = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -354,15 +445,23 @@ export function ProjectTaskReportsView({
         return false;
       }
       if (sourceFilter !== "all" && rep.source !== sourceFilter) return false;
+      const { reportType } = resolveClientReportType(rep);
+      if (reportTypeFilter !== "all" && reportType !== reportTypeFilter) {
+        return false;
+      }
       if (q) {
+        const spec = getTaskReportTypeSpec(reportType);
         const hay = [
           rep.title,
           rep.taskId,
           rep.roleLabel,
+          spec.label,
+          reportType,
           rep.executiveSummary,
           ...rep.decisions.map((d) => `${d.title} ${d.decision}`),
           ...rep.technicalChoices.map((tc) => `${tc.topic} ${tc.chosen}`),
           rep.architecture.overview,
+          rep.typedData ? JSON.stringify(rep.typedData) : "",
         ]
           .join("\n")
           .toLowerCase();
@@ -370,7 +469,7 @@ export function ProjectTaskReportsView({
       }
       return true;
     });
-  }, [reports, statusFilter, sourceFilter, query]);
+  }, [reports, statusFilter, sourceFilter, reportTypeFilter, query]);
 
   const activeReport: TaskReportRecord | null = useMemo(() => {
     if (target.kind !== "task") return null;
@@ -559,91 +658,56 @@ export function ProjectTaskReportsView({
       });
     }
     setTarget({ kind: "task", taskId });
-    setSelectedTaskReportId(taskId);
     setEditing(false);
-    setDraft(null);
     setPreviewArtifactPath(null);
-    setMobilePane("reader");
+    setAnnotatingArtifactPath(null);
+    setPendingAnnotationAnchor(null);
+    if (typeof enterMobileSubPane === "function") {
+      enterMobileSubPane("reports", taskId);
+    } else {
+      setMobilePane("reader");
+    }
   };
 
   const handleSelectRollup = () => {
     setTarget({ kind: "rollup" });
-    setSelectedTaskReportId(null);
     setEditing(false);
-    setDraft(null);
     setPreviewArtifactPath(null);
-    setMobilePane("reader");
+    setAnnotatingArtifactPath(null);
+    setPendingAnnotationAnchor(null);
+    setAnnotationsOpen(false);
+    if (typeof enterMobileSubPane === "function") {
+      enterMobileSubPane("reports", null);
+    } else {
+      setMobilePane("reader");
+    }
   };
 
   const handleSelectLegacyArtifact = (artifactPath: string) => {
     setTarget({ kind: "legacy_artifact", path: artifactPath });
-    setSelectedTaskReportId(null);
+    setSelectedTaskReportId?.(null);
     setEditing(false);
-    setDraft(null);
-    setMobilePane("reader");
+    setAnnotatingArtifactPath(null);
+    setPendingAnnotationAnchor(null);
+    if (typeof enterMobileSubPane === "function") {
+      enterMobileSubPane("reports", undefined);
+    } else {
+      setMobilePane("reader");
+    }
   };
 
   const handleStartEdit = () => {
     if (!activeReport) return;
-    setDraft(createEditorDraft(activeReport));
     setSaveError(null);
     setEditing(true);
   };
 
-  const handleSaveReport = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!activeReport || !draft || saving) return;
+  const handleSaveTypedReport = async (payload: UpsertTaskReportInput) => {
+    if (!activeReport || saving) return;
     setSaving(true);
     setSaveError(null);
     try {
-      const cleanedDecisions = draft.decisions
-        .filter((d) => d.title.trim() && d.decision.trim())
-        .map((d) => ({
-          ...d,
-          title: d.title.trim(),
-          decision: d.decision.trim(),
-          rationale: d.rationale.trim(),
-          alternatives: d.alternatives.map((a) => a.trim()).filter(Boolean),
-        }));
-      const cleanedTechChoices = draft.technicalChoices
-        .filter((tc) => tc.topic.trim() && tc.chosen.trim() && tc.rationale.trim())
-        .map((tc) => ({
-          ...tc,
-          topic: tc.topic.trim(),
-          chosen: tc.chosen.trim(),
-          rationale: tc.rationale.trim(),
-          alternatives: tc.alternatives.map((a) => a.trim()).filter(Boolean),
-          ...(tc.tradeoffs?.trim() ? { tradeoffs: tc.tradeoffs.trim() } : {}),
-        }));
-
-      await api.upsertProjectTaskReport(projectId, activeReport.taskId, {
-        title: activeReport.title,
-        executiveSummary: draft.executiveSummary.trim(),
-        decisions: cleanedDecisions,
-        technicalChoices: cleanedTechChoices,
-        architecture: {
-          overview: draft.archOverview.trim(),
-          modules: activeReport.architecture.modules,
-          dataFlow: draft.archDataFlow.trim(),
-          boundaries: linesToArray(draft.archBoundariesText),
-          ...(activeReport.architecture.diagramMermaid
-            ? { diagramMermaid: activeReport.architecture.diagramMermaid }
-            : {}),
-        },
-        implementation: {
-          approach: draft.implApproach.trim(),
-          steps: linesToArray(draft.implStepsText),
-          changedFiles: linesToArray(draft.implFilesText),
-        },
-        outcome: {
-          achieved: draft.outcomeAchieved.trim(),
-          metrics: linesToArray(draft.outcomeMetricsText),
-          verification: draft.outcomeVerification.trim(),
-          risksOrFollowups: linesToArray(draft.outcomeRisksText),
-        },
-        processArtifactPaths: activeReport.processArtifacts.map((a) => a.path),
-        wikiDocsUpdated: activeReport.wikiDocsUpdated.map((w) => w.path),
-      });
+      await api.upsertProjectTaskReport(projectId, activeReport.taskId, payload);
       setEditing(false);
       await loadReports();
     } catch (err) {
@@ -676,6 +740,101 @@ export function ProjectTaskReportsView({
     }
   };
 
+  const activeAnnotationTarget = useMemo<{
+    targetKind: ReportAnnotationTargetKind;
+    targetKey: string;
+    targetTitle: string;
+    sourceTaskId: string | null;
+  } | null>(() => {
+    if (target.kind === "task" && activeReport) {
+      if (annotatingArtifactPath && previewArtifactPath === annotatingArtifactPath) {
+        const matched = activeReport.processArtifacts.find(
+          (a) => a.path === annotatingArtifactPath,
+        );
+        return {
+          targetKind: "document",
+          targetKey: annotatingArtifactPath,
+          targetTitle:
+            matched?.title || matched?.name || annotatingArtifactPath,
+          sourceTaskId: activeReport.taskId,
+        };
+      }
+      return {
+        targetKind: "task_report",
+        targetKey: activeReport.taskId,
+        targetTitle: activeReport.title,
+        sourceTaskId: activeReport.taskId,
+      };
+    }
+    if (target.kind === "legacy_artifact" && activeLegacyArtifact) {
+      return {
+        targetKind: "document",
+        targetKey: activeLegacyArtifact.path,
+        targetTitle: activeLegacyArtifact.title,
+        sourceTaskId: null,
+      };
+    }
+    return null;
+  }, [
+    target.kind,
+    activeReport,
+    annotatingArtifactPath,
+    previewArtifactPath,
+    activeLegacyArtifact,
+  ]);
+
+  const activeTargetOpenAnnotationCount = activeAnnotationTarget
+    ? (annotationCountsMap[
+        makeAnnotationCountKey(
+          activeAnnotationTarget.targetKind,
+          activeAnnotationTarget.targetKey,
+        )
+      ]?.openCount ?? 0)
+    : 0;
+
+  const isXlDesktop = useIsXlDesktop();
+  const showSidebarAnnotations =
+    annotationsOpen &&
+    Boolean(activeAnnotationTarget) &&
+    !executionDrawerOpen &&
+    isXlDesktop;
+  const showInlineAnnotations =
+    annotationsOpen &&
+    Boolean(activeAnnotationTarget) &&
+    (Boolean(executionDrawerOpen) || !isXlDesktop);
+
+  const handleOpenSectionAnnotation = (
+    sectionKey: string,
+    sectionLabel: string,
+  ) => {
+    setAnnotatingArtifactPath(null);
+    setPendingAnnotationAnchor({ sectionKey, sectionLabel });
+    setAnnotationsOpen(true);
+  };
+
+  const handleAnnotateSelection = (anchor: ReportAnnotationAnchor) => {
+    setPendingAnnotationAnchor(anchor);
+    setAnnotationsOpen(true);
+  };
+
+  const handleLocateAnnotationAnchor = (anchor: ReportAnnotationAnchor) => {
+    const container = mainContainerRef.current;
+    if (!container || !anchor.sectionKey) return;
+    const escaped = anchor.sectionKey.replace(/["\\]/g, "\\$&");
+    const el = container.querySelector(
+      `[data-annotation-section-key="${escaped}"]`,
+    ) as HTMLElement | null;
+    if (el) {
+      el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+      setFlashedSectionKey(anchor.sectionKey);
+      setTimeout(() => {
+        setFlashedSectionKey((cur) =>
+          cur === anchor.sectionKey ? null : cur,
+        );
+      }, 1600);
+    }
+  };
+
   const summary = data?.summary;
 
   return (
@@ -687,7 +846,11 @@ export function ProjectTaskReportsView({
       <div className="gs-split-layout gs-split-pane flex flex-1 min-h-0 min-w-0 flex-col lg:flex-row w-full overflow-hidden">
       {/* 左侧任务报告索引与筛选栏 */}
       <aside
-        className={`gs-wiki-sidebar gs-split-aside-wide w-full lg:w-[328px] xl:w-[352px] min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r ${
+        className={`gs-wiki-sidebar gs-split-aside-wide w-full ${
+          showSidebarAnnotations
+            ? "lg:w-[300px] xl:w-[268px]"
+            : "lg:w-[328px] xl:w-[352px]"
+        } min-w-0 min-h-0 overflow-hidden overflow-x-hidden shrink-0 flex-col border-b lg:border-b-0 lg:border-r ${
           mobilePane === "reader" ? "hidden lg:flex" : "flex flex-1 lg:flex-none"
         }`}
       >
@@ -765,6 +928,22 @@ export function ProjectTaskReportsView({
               );
             })}
           </div>
+
+          {/* 报告类型筛选 */}
+          <StudioSelect
+            testId="task-reports-type-filter"
+            ariaLabel="按报告类型筛选"
+            size="sm"
+            value={reportTypeFilter}
+            onChange={(next) => setReportTypeFilter(next as ReportTypeFilterKey)}
+            options={[
+              { value: "all", label: `全部类型 (${reports.length})` },
+              ...TASK_REPORT_TYPE_SPECS.map((s) => ({
+                value: s.id,
+                label: `${s.label} (${reportTypeCounts[s.id] ?? 0})`,
+              })),
+            ]}
+          />
 
           {/* 来源筛选 */}
           <div className="flex flex-wrap gap-1">
@@ -871,12 +1050,16 @@ export function ProjectTaskReportsView({
                       false);
                   const statusMeta = getStatusMeta(rep.status, unreadCompletion);
                   const sourceMeta = SOURCE_META[rep.source];
+                  const { reportType } = resolveClientReportType(rep);
+                  const typeSpec = getTaskReportTypeSpec(reportType);
+                  const typeIcon = getReportTypeIcon(reportType);
                   return (
                     <button
                       key={rep.taskId}
                       type="button"
                       data-testid="task-report-item"
                       data-task-id={rep.taskId}
+                      data-report-type={reportType}
                       data-selected={selected ? "true" : "false"}
                       aria-current={selected ? "page" : undefined}
                       data-unread-completion={unreadCompletion ? "true" : "false"}
@@ -887,7 +1070,7 @@ export function ProjectTaskReportsView({
                       <div className="flex w-full items-center justify-between gap-2 min-w-0">
                         <span className="inline-flex flex-1 min-w-0 overflow-hidden items-center gap-2 text-[12.5px]">
                           {rep.status === "done" && !unreadCompletion ? (
-                            <StudioIcon name="check-circle" size="xs" tone="muted" />
+                            <StudioIcon name={typeIcon} size="xs" tone="muted" className="shrink-0" />
                           ) : (
                             <StatusSignalIndicator
                               signal={statusMeta.signal}
@@ -910,17 +1093,40 @@ export function ProjectTaskReportsView({
                         </span>
                       </div>
                       <div className="flex w-full items-center justify-between gap-2 min-w-0 text-[10.5px] gs-text-muted pl-[14px]">
-                        <span
-                          title={rep.roleLabel}
-                          className="min-w-0 flex-1 truncate"
-                        >
-                          {rep.roleLabel} · {formatDateTime(rep.updatedAt)}
+                        <span className="min-w-0 flex-1 inline-flex items-center gap-1 overflow-hidden">
+                          <span title={typeSpec.label} className="shrink-0">
+                            {typeSpec.shortLabel}
+                          </span>
+                          <span aria-hidden="true" className="shrink-0">·</span>
+                          <span title={rep.roleLabel} className="min-w-0 truncate">
+                            {rep.roleLabel}
+                          </span>
+                          <span aria-hidden="true" className="shrink-0">·</span>
+                          <span className="shrink-0">{formatDateTime(rep.updatedAt)}</span>
                         </span>
-                        <span
-                          title={`五维完整度 ${rep.completeness.score}/${rep.completeness.total}`}
-                          className="inline-flex items-center gap-1 shrink-0 font-mono tabular-nums"
-                        >
-                          <span>
+                        <span className="inline-flex items-center gap-1.5 shrink-0 font-mono tabular-nums">
+                          {(annotationCountsMap[
+                            makeAnnotationCountKey("task_report", rep.taskId)
+                          ]?.openCount ?? 0) > 0 && (
+                            <span
+                              title="待处理批注数"
+                              className="gs-status-text-warning font-sans"
+                            >
+                              ·{" "}
+                              {
+                                annotationCountsMap[
+                                  makeAnnotationCountKey(
+                                    "task_report",
+                                    rep.taskId,
+                                  )
+                                ]!.openCount
+                              }{" "}
+                              批注
+                            </span>
+                          )}
+                          <span
+                            title={`${typeSpec.label}完整度 ${rep.completeness.score}/${rep.completeness.total}`}
+                          >
                             {rep.completeness.score}/{rep.completeness.total}
                           </span>
                         </span>
@@ -1008,7 +1214,7 @@ export function ProjectTaskReportsView({
 
       {/* 右侧主画布：项目汇总 / 单任务结构化报告 / 历史过程产物 */}
       <main
-        ref={mainScrollRef}
+        ref={attachMainRef}
         className={`gs-split-main flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-4 py-4 sm:px-9 sm:py-7 ${
           mobilePane === "list" ? "hidden lg:flex" : "flex"
         }`}
@@ -1016,7 +1222,14 @@ export function ProjectTaskReportsView({
         <div className="mb-3 flex items-center justify-between gap-2 lg:hidden">
           <button
             type="button"
-            onClick={() => setMobilePane("list")}
+            data-testid="reports-mobile-back-to-list"
+            onClick={() => {
+              if (typeof exitMobileSubPane === "function") {
+                exitMobileSubPane("reports");
+              } else {
+                setMobilePane("list");
+              }
+            }}
             className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
           >
             <StudioIcon name="arrow-left" size="sm" />
@@ -1075,7 +1288,7 @@ export function ProjectTaskReportsView({
                 <div className="text-[22px] font-semibold tabular-nums text-[var(--gs-text-strong)]">
                   {summary?.structuredReportsCount ?? 0}
                 </div>
-                <span className="text-[11px] gs-text-subtle">五维完整</span>
+                <span className="text-[11px] gs-text-subtle">按任务类型结构化</span>
               </div>
               <div className="gs-doc-surface border-b border-[var(--gs-hairline)] py-3 pr-2 flex flex-col gap-1">
                 <span className="text-[11px] gs-text-muted">累计关键决策</span>
@@ -1096,6 +1309,192 @@ export function ProjectTaskReportsView({
                 <span className="text-[11px] gs-text-subtle">过程归档已隔离出 Wiki</span>
               </div>
             </div>
+
+            {/* 按报告类型分布快筛 */}
+            {reports.length > 0 && (
+              <section className="gs-doc-section flex flex-col gap-2.5 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="inline-flex items-center gap-2 text-[13px] font-semibold text-[var(--gs-text-strong)]">
+                    <StudioIcon name="filter" size="xs" tone="muted" />
+                    <span>按报告类型分布</span>
+                  </h3>
+                  {reportTypeFilter !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => setReportTypeFilter("all")}
+                      className="text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                    >
+                      显示全部
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5 min-w-0">
+                  {TASK_REPORT_TYPE_SPECS.map((spec) => {
+                    const count =
+                      summary?.reportTypeCounts?.[spec.id] ??
+                      reportTypeCounts[spec.id] ??
+                      0;
+                    if (count === 0) return null;
+                    const active = reportTypeFilter === spec.id;
+                    return (
+                      <button
+                        key={spec.id}
+                        type="button"
+                        data-testid={`reports-type-chip-${spec.id}`}
+                        data-active={active ? "true" : "false"}
+                        onClick={() =>
+                          setReportTypeFilter(active ? "all" : spec.id)
+                        }
+                        className="gs-wiki-pill inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium"
+                      >
+                        <StudioIcon name={getReportTypeIcon(spec.id)} size="xs" />
+                        <span>{spec.shortLabel}</span>
+                        <span className="font-mono tabular-nums text-[10px] opacity-80">
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* 近期视觉与交互成品 */}
+            {(summary?.recentVisualDeliverables?.length ?? 0) > 0 && (
+              <section className="gs-doc-section flex flex-col gap-3 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                    <StudioIcon name="image" size="sm" tone="muted" />
+                    <span>近期视觉与交互成品</span>
+                  </h3>
+                  <span className="text-[11px] gs-text-muted tabular-nums">
+                    {summary!.recentVisualDeliverables!.length} 项交付
+                  </span>
+                </div>
+                <div className="gs-report-two-col min-w-0">
+                  {summary!.recentVisualDeliverables!.map((item) => (
+                    <div
+                      key={item.taskId}
+                      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-2 min-w-0"
+                    >
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
+                          {getTaskReportTypeSpec(item.reportType).shortLabel}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTask(item.taskId)}
+                          className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] shrink-0"
+                        >
+                          查看详情 →
+                        </button>
+                      </div>
+                      <div className="text-[12.5px] font-semibold text-[var(--gs-text-strong)] break-words">
+                        {item.taskTitle}
+                      </div>
+                      <p className="text-xs gs-text-secondary break-words [overflow-wrap:anywhere]">
+                        {item.summary}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* 近期策划与调研结论 */}
+            {(summary?.recentDesignAndResearchHighlights?.length ?? 0) > 0 && (
+              <section className="gs-doc-section flex flex-col gap-3 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                    <StudioIcon name="lightbulb" size="sm" tone="muted" />
+                    <span>近期策划与调研结论</span>
+                  </h3>
+                  <span className="text-[11px] gs-text-muted tabular-nums">
+                    {summary!.recentDesignAndResearchHighlights!.length} 条结论
+                  </span>
+                </div>
+                <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
+                  {summary!.recentDesignAndResearchHighlights!.map((item) => (
+                    <div
+                      key={item.taskId}
+                      className="gs-doc-entry py-1 flex flex-col gap-1 min-w-0"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
+                            {getTaskReportTypeSpec(item.reportType).shortLabel}
+                          </span>
+                          <span className="text-[12.5px] font-semibold text-[var(--gs-text-strong)] break-words">
+                            {item.taskTitle}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTask(item.taskId)}
+                          className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] shrink-0"
+                        >
+                          查看详情 →
+                        </button>
+                      </div>
+                      <p className="text-xs text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                        {item.headline}
+                      </p>
+                      {item.detail && (
+                        <p className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere]">
+                          {item.detail}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* 近期 QA 验收与排错动态 */}
+            {(summary?.recentQaAndBugfixHighlights?.length ?? 0) > 0 && (
+              <section className="gs-doc-section flex flex-col gap-3 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gs-text-strong)]">
+                    <StudioIcon name="shield-check" size="sm" tone="muted" />
+                    <span>近期 QA 验收与排错动态</span>
+                  </h3>
+                </div>
+                <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
+                  {summary!.recentQaAndBugfixHighlights!.map((item) => (
+                    <div
+                      key={item.taskId}
+                      className="gs-doc-entry py-1 flex flex-col gap-1 min-w-0"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="gs-badge gs-badge-neutral shrink-0 px-1.5 py-0 text-[10px]">
+                            {item.badgeLabel}
+                          </span>
+                          <span className="text-[12.5px] font-semibold text-[var(--gs-text-strong)] break-words">
+                            {item.taskTitle}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectTask(item.taskId)}
+                          className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] shrink-0"
+                        >
+                          查看详情 →
+                        </button>
+                      </div>
+                      <p className="text-xs text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
+                        {item.headline}
+                      </p>
+                      {item.detail && (
+                        <p className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere]">
+                          {item.detail}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* 核心决策汇总 */}
             <section className="gs-doc-section flex flex-col gap-3.5">
@@ -1247,934 +1646,280 @@ export function ProjectTaskReportsView({
           </div>
         )}
 
-        {/* ============ 视图 B：单任务五维结构化报告 ============ */}
-        {target.kind === "task" && activeReport && (
-          <article
-            data-testid="task-report-detail-view"
-            className="mx-auto w-full max-w-[880px] min-w-0 flex flex-col gap-6 pb-10 gs-view-enter"
-          >
-            {/* 头部信息与操作 */}
-            <header className="flex flex-col gap-3 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    className={`${getStatusMeta(activeReport.status).badgeClass} px-2 py-0.5 text-[11px]`}
-                  >
-                    <StatusSignalIndicator
-                      signal={getStatusMeta(activeReport.status).signal}
-                      showQuietIcon
+        {/* ============ 视图 B：单任务类型化结构化报告 ============ */}
+        {target.kind === "task" && activeReport && (() => {
+          const { reportType: activeReportType } =
+            resolveClientReportType(activeReport);
+          const activeTypeSpec = getTaskReportTypeSpec(activeReportType);
+          const activeTypeIcon = getReportTypeIcon(activeReportType);
+          return (
+            <article
+              data-testid="task-report-detail-view"
+              className="mx-auto w-full max-w-[880px] min-w-0 flex flex-col gap-6 pb-10 gs-view-enter"
+            >
+              {/* 头部信息与操作 */}
+              <header className="flex flex-col gap-3 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`${getStatusMeta(activeReport.status).badgeClass} px-2 py-0.5 text-[11px]`}
+                    >
+                      <StatusSignalIndicator
+                        signal={getStatusMeta(activeReport.status).signal}
+                        showQuietIcon
+                      />
+                      <span>{getStatusMeta(activeReport.status).label}</span>
+                    </span>
+                    <span
+                      data-testid="task-report-type-badge"
+                      className="gs-badge gs-badge-neutral inline-flex items-center gap-1 px-2 py-0.5 text-[11px]"
+                    >
+                      <StudioIcon name={activeTypeIcon} size="xs" />
+                      <span>{activeTypeSpec.label}</span>
+                    </span>
+                    <span
+                      className={`${SOURCE_META[activeReport.source].badgeClass} px-2 py-0.5 text-[11px]`}
+                    >
+                      {SOURCE_META[activeReport.source].label}
+                    </span>
+                    <StudioHelpTip
+                      testId="report-source-help"
+                      title={UI_HELP_COPY.reportSource.title}
+                      content={UI_HELP_COPY.reportSource.body}
                     />
-                    <span>{getStatusMeta(activeReport.status).label}</span>
-                  </span>
-                  <span
-                    className={`${SOURCE_META[activeReport.source].badgeClass} px-2 py-0.5 text-[11px]`}
-                  >
-                    {SOURCE_META[activeReport.source].label}
-                  </span>
-                  <StudioHelpTip
-                    testId="report-source-help"
-                    title={UI_HELP_COPY.reportSource.title}
-                    content={UI_HELP_COPY.reportSource.body}
-                  />
-                  <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-mono tabular-nums">
-                    五维完整度 {activeReport.completeness.score}/
-                    {activeReport.completeness.total}
-                  </span>
-                  <StudioHelpTip
-                    testId="report-fivedim-help"
-                    title={UI_HELP_COPY.fiveDimReport.title}
-                    content={UI_HELP_COPY.fiveDimReport.body}
-                  />
+                    <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[11px] font-mono tabular-nums">
+                      完整度 {activeReport.completeness.score}/
+                      {activeReport.completeness.total}
+                    </span>
+                    <StudioHelpTip
+                      testId="report-fivedim-help"
+                      title={UI_HELP_COPY.fiveDimReport.title}
+                      content={UI_HELP_COPY.fiveDimReport.body}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="task-report-annotations-toggle"
+                      onClick={() => {
+                        setAnnotatingArtifactPath(null);
+                        setAnnotationsOpen((v) => !v);
+                      }}
+                      className={`${
+                        annotationsOpen && !annotatingArtifactPath
+                          ? "gs-btn-primary"
+                          : "gs-btn-ghost border"
+                      } inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium`}
+                    >
+                      <StudioIcon name="edit" size="xs" />
+                      <span>
+                        批注
+                        {(annotationCountsMap[
+                          makeAnnotationCountKey("task_report", activeReport.taskId)
+                        ]?.openCount ?? 0) > 0
+                          ? ` (${
+                              annotationCountsMap[
+                                makeAnnotationCountKey(
+                                  "task_report",
+                                  activeReport.taskId,
+                                )
+                              ]!.openCount
+                            })`
+                          : ""}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="task-report-edit-btn"
+                      onClick={handleStartEdit}
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                    >
+                      <StudioIcon name="edit" size="xs" />
+                      <span>{editing ? "编辑中" : "编辑/补充"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyMarkdown}
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                    >
+                      <StudioIcon
+                        name={copiedMarkdown ? "check" : "copy"}
+                        size="xs"
+                      />
+                      <span>{copiedMarkdown ? "已复制 Markdown" : "复制 Markdown"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openWorkerLiveSession(activeReport.taskId, {
+                          projectId,
+                          returnView: "reports",
+                        })
+                      }
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
+                    >
+                      <StudioIcon name="message" size="xs" />
+                      <span>
+                        {activeReport.status === "running" ||
+                        activeReport.status === "starting" ||
+                        activeReport.status === "queued" ||
+                        activeReport.status === "needs_input"
+                          ? "进入实时会话"
+                          : "会话回看"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openExecutionDrawer("workers", activeReport.taskId)
+                      }
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
+                    >
+                      <StudioIcon name="terminal" size="xs" />
+                      <span>右侧栏对比</span>
+                    </button>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="task-report-edit-btn"
-                    onClick={handleStartEdit}
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
-                  >
-                    <StudioIcon name="edit" size="xs" />
-                    <span>{editing ? "编辑中" : "编辑/补充"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCopyMarkdown}
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
-                  >
-                    <StudioIcon
-                      name={copiedMarkdown ? "check" : "copy"}
-                      size="xs"
-                    />
-                    <span>{copiedMarkdown ? "已复制 Markdown" : "复制 Markdown"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openWorkerLiveSession(activeReport.taskId, {
+                <h2 className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[22px] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
+                  {activeReport.title}
+                </h2>
+
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0 text-[11.5px] gs-text-muted">
+                  <span className="font-mono break-all">{activeReport.taskId}</span>
+                  <span className="min-w-0 max-w-full break-all">{activeReport.roleLabel}</span>
+                  {activeReport.agentId && (
+                    <span className="font-mono min-w-0 max-w-full break-all">
+                      {activeReport.agentId} · {activeReport.modelId ?? "默认模型"}
+                    </span>
+                  )}
+                  {activeReport.durationMs !== null && (
+                    <span className="tabular-nums">
+                      耗时 {formatDurationMs(activeReport.durationMs)}
+                    </span>
+                  )}
+                  {activeReport.branchName && (
+                    <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-mono">
+                      <StudioIcon name="git-branch" size="xs" className="shrink-0" />
+                      <span className="min-w-0 break-all">{activeReport.branchName}</span>
+                    </span>
+                  )}
+                  {activeReport.mergeCommitSha && (
+                    <span className="font-mono">
+                      commit {activeReport.mergeCommitSha.slice(0, 8)}
+                    </span>
+                  )}
+                </div>
+
+                {activeReport.completeness.missingSections.length > 0 && !editing && (
+                  <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11.5px] gs-text-muted flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      待补充维度：
+                      {activeReport.completeness.missingSections
+                        .map((s) => getReportDimensionLabel(activeReportType, s))
+                        .join("、")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleStartEdit}
+                      className="text-[11px] font-medium text-[var(--gs-text)] underline underline-offset-2"
+                    >
+                      立即补充
+                    </button>
+                  </div>
+                )}
+              </header>
+
+              {showInlineAnnotations && activeAnnotationTarget && (
+                <div>
+                  <ReportAnnotationsPanel
+                    projectId={projectId}
+                    targetKind={activeAnnotationTarget.targetKind}
+                    targetKey={activeAnnotationTarget.targetKey}
+                    targetTitle={activeAnnotationTarget.targetTitle}
+                    sourceTaskId={activeAnnotationTarget.sourceTaskId}
+                    layout="inline"
+                    pendingAnchor={pendingAnnotationAnchor}
+                    onClearPendingAnchor={() => setPendingAnnotationAnchor(null)}
+                    onLocateAnchor={handleLocateAnnotationAnchor}
+                    onOpenCoordinatorChat={() =>
+                      openProjectView?.(projectId, "chat", {
+                        navigationMode: "drill",
+                      })
+                    }
+                    onOpenTaskReport={(tid) => handleSelectTask(tid)}
+                    onOpenWorkerSession={(tid) =>
+                      openWorkerLiveSession?.(tid, {
                         projectId,
                         returnView: "reports",
                       })
                     }
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
-                  >
-                    <StudioIcon name="message" size="xs" />
-                    <span>
-                      {activeReport.status === "running" ||
-                      activeReport.status === "starting" ||
-                      activeReport.status === "queued" ||
-                      activeReport.status === "needs_input"
-                        ? "进入实时会话"
-                        : "会话回看"}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openExecutionDrawer("workers", activeReport.taskId)
-                    }
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
-                  >
-                    <StudioIcon name="terminal" size="xs" />
-                    <span>右侧栏对比</span>
-                  </button>
-                </div>
-              </div>
-
-              <h2 className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[22px] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
-                {activeReport.title}
-              </h2>
-
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0 text-[11.5px] gs-text-muted">
-                <span className="font-mono break-all">{activeReport.taskId}</span>
-                <span className="min-w-0 max-w-full break-all">{activeReport.roleLabel}</span>
-                {activeReport.agentId && (
-                  <span className="font-mono min-w-0 max-w-full break-all">
-                    {activeReport.agentId} · {activeReport.modelId ?? "默认模型"}
-                  </span>
-                )}
-                {activeReport.durationMs !== null && (
-                  <span className="tabular-nums">
-                    耗时 {formatDurationMs(activeReport.durationMs)}
-                  </span>
-                )}
-                {activeReport.branchName && (
-                  <span className="inline-flex min-w-0 max-w-full items-center gap-1 font-mono">
-                    <StudioIcon name="git-branch" size="xs" className="shrink-0" />
-                    <span className="min-w-0 break-all">{activeReport.branchName}</span>
-                  </span>
-                )}
-                {activeReport.mergeCommitSha && (
-                  <span className="font-mono">
-                    commit {activeReport.mergeCommitSha.slice(0, 8)}
-                  </span>
-                )}
-              </div>
-
-              {activeReport.completeness.missingSections.length > 0 && !editing && (
-                <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11.5px] gs-text-muted flex flex-wrap items-center justify-between gap-2">
-                  <span>
-                    待补充维度：
-                    {activeReport.completeness.missingSections
-                      .map((s) => SECTION_LABELS[s] ?? s)
-                      .join("、")}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleStartEdit}
-                    className="text-[11px] font-medium text-[var(--gs-text)] underline underline-offset-2"
-                  >
-                    立即补充
-                  </button>
+                    onAnnotationsChanged={() => void loadAnnotationCounts()}
+                    onClose={() => setAnnotationsOpen(false)}
+                  />
                 </div>
               )}
-            </header>
 
-            {/* 编辑模式表单 */}
-            {editing && draft ? (
-              <form
-                data-testid="task-report-editor-form"
-                onSubmit={handleSaveReport}
-                className="gs-wiki-paper rounded-2xl p-6 flex flex-col gap-5"
-              >
-                <div className="flex items-center justify-between border-b border-[var(--gs-wiki-hairline)] pb-3">
-                  <h3 className="text-[15px] font-semibold text-[var(--gs-text)]">
-                    编辑结构化任务报告
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => setEditing(false)}
-                    className="gs-icon-btn rounded-lg p-1 gs-text-muted"
-                  >
-                    <StudioIcon name="close" size="sm" />
-                  </button>
-                </div>
-
-                <div className="flex flex-col gap-1.5 text-xs">
-                  <label className="font-medium text-[var(--gs-text-secondary)]">
-                    执行摘要
-                  </label>
-                  <textarea
-                    rows={3}
-                    data-testid="task-report-edit-summary"
-                    value={draft.executiveSummary}
-                    onChange={(e) =>
-                      setDraft({ ...draft, executiveSummary: e.target.value })
+              {/* 编辑模式表单 vs 类型化只读版式 */}
+              {editing ? (
+                <TaskReportTypedEditor
+                  key={activeReport.taskId}
+                  report={activeReport}
+                  saving={saving}
+                  saveError={saveError}
+                  onCancel={() => setEditing(false)}
+                  onSave={handleSaveTypedReport}
+                />
+              ) : (
+                <TaskReportTypedBody
+                  projectId={projectId}
+                  report={activeReport}
+                  reconciledChangedFiles={reconciledChangedFiles}
+                  diffManifest={diffManifest}
+                  loadingDiffManifest={loadingDiffManifest}
+                  activeDiffFilePath={activeDiffFilePath}
+                  onSelectChangedFile={handleOpenChangedFileDiff}
+                  imageLightboxItems={reportImageLightboxItems}
+                  avArtifacts={reportArtifactPartitions.av}
+                  docArtifacts={reportArtifactPartitions.docs}
+                  previewArtifactPath={previewArtifactPath}
+                  previewArtifactKind={previewArtifactKind}
+                  previewArtifactContent={previewArtifactContent}
+                  loadingArtifact={loadingArtifact}
+                  artifactError={artifactError}
+                  resolveArtifactMediaUrl={resolveArtifactMediaUrl}
+                  onTogglePreviewArtifact={(p) =>
+                    setPreviewArtifactPath(previewArtifactPath === p ? null : p)
+                  }
+                  onOpenImageLightbox={(idx) =>
+                    setLightboxState({
+                      items: reportImageLightboxItems,
+                      index: idx,
+                    })
+                  }
+                  onOpenKnowledgeDoc={(docPath) =>
+                    openKnowledgeDoc(docPath, projectId)
+                  }
+                  onStartEdit={handleStartEdit}
+                  flashedSectionKey={flashedSectionKey}
+                  onAnnotateSection={handleOpenSectionAnnotation}
+                  annotatingArtifactPath={annotatingArtifactPath}
+                  annotationsOpen={annotationsOpen}
+                  onToggleAnnotateArtifact={(artPath) => {
+                    if (annotatingArtifactPath === artPath && annotationsOpen) {
+                      setAnnotatingArtifactPath(null);
+                    } else {
+                      setAnnotatingArtifactPath(artPath);
+                      setPendingAnnotationAnchor(null);
+                      setAnnotationsOpen(true);
                     }
-                    className="gs-input rounded-xl border p-2.5 leading-relaxed"
-                  />
-                </div>
-
-                {/* 决策列表编辑 */}
-                <div className="flex flex-col gap-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <label className="font-semibold text-[var(--gs-text)]">
-                      1. 采用的关键决策
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          decisions: [
-                            ...draft.decisions,
-                            {
-                              title: "",
-                              decision: "",
-                              rationale: "",
-                              alternatives: [],
-                              owner: "worker",
-                            },
-                          ],
-                        })
-                      }
-                      className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
-                    >
-                      + 添加决策
-                    </button>
-                  </div>
-                  {draft.decisions.map((d, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-xl border border-[var(--gs-border)] p-3 flex flex-col gap-2"
-                    >
-                      <div className="grid sm:grid-cols-3 gap-2">
-                        <input
-                          type="text"
-                          value={d.title}
-                          onChange={(e) => {
-                            const next = [...draft.decisions];
-                            next[idx] = { ...d, title: e.target.value };
-                            setDraft({ ...draft, decisions: next });
-                          }}
-                          placeholder="决策议题"
-                          className="gs-input sm:col-span-2 rounded-lg border px-2.5 py-1.5"
-                        />
-                        <StudioSelect
-                          ariaLabel="决策归属方"
-                          size="sm"
-                          value={d.owner}
-                          onChange={(next) => {
-                            const nextDecisions = [...draft.decisions];
-                            nextDecisions[idx] = {
-                              ...d,
-                              owner: next as TaskReportDecisionOwner,
-                            };
-                            setDraft({ ...draft, decisions: nextDecisions });
-                          }}
-                          className="w-full"
-                          options={[
-                            { value: "producer", label: "制作人拍板" },
-                            { value: "worker", label: "Worker 自主" },
-                            { value: "constraint", label: "硬约束锁定" },
-                            { value: "team", label: "团队共识" },
-                          ]}
-                        />
-                      </div>
-                      <input
-                        type="text"
-                        value={d.decision}
-                        onChange={(e) => {
-                          const next = [...draft.decisions];
-                          next[idx] = { ...d, decision: e.target.value };
-                          setDraft({ ...draft, decisions: next });
-                        }}
-                        placeholder="最终决策结论"
-                        className="gs-input rounded-lg border px-2.5 py-1.5"
-                      />
-                      <input
-                        type="text"
-                        value={d.rationale}
-                        onChange={(e) => {
-                          const next = [...draft.decisions];
-                          next[idx] = { ...d, rationale: e.target.value };
-                          setDraft({ ...draft, decisions: next });
-                        }}
-                        placeholder="决策理由（可选）"
-                        className="gs-input rounded-lg border px-2.5 py-1.5"
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                {/* 技术选型编辑 */}
-                <div className="flex flex-col gap-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <label className="font-semibold text-[var(--gs-text)]">
-                      2. 技术方案与选型理由
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          technicalChoices: [
-                            ...draft.technicalChoices,
-                            {
-                              topic: "",
-                              chosen: "",
-                              alternatives: [],
-                              rationale: "",
-                            },
-                          ],
-                        })
-                      }
-                      className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[11px]"
-                    >
-                      + 添加选型
-                    </button>
-                  </div>
-                  {draft.technicalChoices.map((tc, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-xl border border-[var(--gs-border)] p-3 flex flex-col gap-2"
-                    >
-                      <div className="grid sm:grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={tc.topic}
-                          onChange={(e) => {
-                            const next = [...draft.technicalChoices];
-                            next[idx] = { ...tc, topic: e.target.value };
-                            setDraft({ ...draft, technicalChoices: next });
-                          }}
-                          placeholder="技术议题"
-                          className="gs-input rounded-lg border px-2.5 py-1.5"
-                        />
-                        <input
-                          type="text"
-                          value={tc.chosen}
-                          onChange={(e) => {
-                            const next = [...draft.technicalChoices];
-                            next[idx] = { ...tc, chosen: e.target.value };
-                            setDraft({ ...draft, technicalChoices: next });
-                          }}
-                          placeholder="选定方案"
-                          className="gs-input rounded-lg border px-2.5 py-1.5"
-                        />
-                      </div>
-                      <input
-                        type="text"
-                        value={tc.rationale}
-                        onChange={(e) => {
-                          const next = [...draft.technicalChoices];
-                          next[idx] = { ...tc, rationale: e.target.value };
-                          setDraft({ ...draft, technicalChoices: next });
-                        }}
-                        placeholder="选型理由与对比依据"
-                        className="gs-input rounded-lg border px-2.5 py-1.5"
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                {/* 架构设计 */}
-                <div className="flex flex-col gap-2 text-xs">
-                  <label className="font-semibold text-[var(--gs-text)]">
-                    3. 整体架构设计
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={draft.archOverview}
-                    onChange={(e) =>
-                      setDraft({ ...draft, archOverview: e.target.value })
-                    }
-                    placeholder="整体架构概述与分层思路"
-                    className="gs-input rounded-xl border p-2.5"
-                  />
-                  <input
-                    type="text"
-                    value={draft.archDataFlow}
-                    onChange={(e) =>
-                      setDraft({ ...draft, archDataFlow: e.target.value })
-                    }
-                    placeholder="核心数据与状态流转链路"
-                    className="gs-input rounded-xl border px-2.5 py-2"
-                  />
-                  <textarea
-                    rows={2}
-                    value={draft.archBoundariesText}
-                    onChange={(e) =>
-                      setDraft({ ...draft, archBoundariesText: e.target.value })
-                    }
-                    placeholder="关键边界与约束（每行一条）"
-                    className="gs-input rounded-xl border p-2.5"
-                  />
-                </div>
-
-                {/* 实施方案 */}
-                <div className="flex flex-col gap-2 text-xs">
-                  <label className="font-semibold text-[var(--gs-text)]">
-                    4. 最终实施方案
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={draft.implApproach}
-                    onChange={(e) =>
-                      setDraft({ ...draft, implApproach: e.target.value })
-                    }
-                    placeholder="最终如何实施落地"
-                    className="gs-input rounded-xl border p-2.5"
-                  />
-                  <textarea
-                    rows={3}
-                    value={draft.implStepsText}
-                    onChange={(e) =>
-                      setDraft({ ...draft, implStepsText: e.target.value })
-                    }
-                    placeholder="关键实施步骤（每行一步）"
-                    className="gs-input rounded-xl border p-2.5"
-                  />
-                  <textarea
-                    rows={2}
-                    value={draft.implFilesText}
-                    onChange={(e) =>
-                      setDraft({ ...draft, implFilesText: e.target.value })
-                    }
-                    placeholder="主要改动文件路径（每行一个）"
-                    className="gs-input rounded-xl border p-2.5 font-mono"
-                  />
-                </div>
-
-                {/* 达成效果 */}
-                <div className="flex flex-col gap-2 text-xs">
-                  <label className="font-semibold text-[var(--gs-text)]">
-                    5. 最终达成效果与验收证据
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={draft.outcomeAchieved}
-                    onChange={(e) =>
-                      setDraft({ ...draft, outcomeAchieved: e.target.value })
-                    }
-                    placeholder="最终达成效果"
-                    className="gs-input rounded-xl border p-2.5"
-                  />
-                  <textarea
-                    rows={2}
-                    value={draft.outcomeVerification}
-                    onChange={(e) =>
-                      setDraft({ ...draft, outcomeVerification: e.target.value })
-                    }
-                    placeholder="测试与实机验收证据"
-                    className="gs-input rounded-xl border p-2.5"
-                  />
-                </div>
-
-                {saveError && (
-                  <div className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2.5 text-xs">
-                    {saveError}
-                  </div>
-                )}
-
-                <div className="flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditing(false)}
-                    className="gs-btn-ghost rounded-xl border px-4 py-2 text-xs font-medium"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="submit"
-                    data-testid="task-report-save-btn"
-                    disabled={saving}
-                    className="gs-btn-primary rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
-                  >
-                    {saving ? "保存中…" : "保存结构化报告"}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <>
-                {/* 执行摘要 */}
-                <section className="gs-doc-surface pt-1 flex flex-col gap-2 min-w-0">
-                  <div className="gs-section-label">执行摘要</div>
-                  {activeReport.executiveSummary ? (
-                    <MarkdownContent
-                      content={activeReport.executiveSummary}
-                      className="gs-wiki-prose text-[13.5px] leading-relaxed"
-                      context={{ surface: "report", projectId }}
-                    />
-                  ) : (
-                    <p className="text-[13.5px] leading-relaxed gs-text-muted">
-                      暂无执行摘要
-                    </p>
-                  )}
-                </section>
-
-                {/* 1. 采用的关键决策 */}
-                <section className="gs-doc-section flex flex-col gap-3 min-w-0">
-                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
-                    <StudioIcon name="shield-check" size="sm" tone="muted" />
-                    <span>1. 采用的关键决策</span>
-                    <span className="gs-wiki-count-badge">
-                      {activeReport.decisions.length}
-                    </span>
-                  </h3>
-                  {activeReport.decisions.length === 0 ? (
-                    <p className="text-xs gs-text-muted">
-                      暂无记录，可点击上方「编辑/补充」完善。
-                    </p>
-                  ) : (
-                    <div className="gs-doc-entry-list flex flex-col gap-3 min-w-0">
-                      {activeReport.decisions.map((d, idx) => (
-                        <div
-                          key={idx}
-                          className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0"
-                        >
-                          <div className="flex flex-wrap items-center gap-2 min-w-0">
-                            <span className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[13px] font-semibold text-[var(--gs-text-strong)]">
-                              {d.title}
-                            </span>
-                            <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10px]">
-                              {OWNER_LABEL_MAP[d.owner] ?? d.owner}
-                            </span>
-                          </div>
-                          <p className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
-                            {d.decision}
-                          </p>
-                          {d.rationale && (
-                            <p className="text-[11.5px] gs-text-muted leading-relaxed break-words [overflow-wrap:anywhere]">
-                              依据：{d.rationale}
-                            </p>
-                          )}
-                          {d.alternatives.length > 0 && (
-                            <div className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere]">
-                              未采纳备选：{d.alternatives.join("；")}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                {/* 2. 技术方案与选型理由 */}
-                <section className="gs-doc-section flex flex-col gap-3 min-w-0">
-                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
-                    <StudioIcon name="cpu" size="sm" tone="muted" />
-                    <span>2. 技术方案与选型理由</span>
-                    <span className="gs-wiki-count-badge">
-                      {activeReport.technicalChoices.length}
-                    </span>
-                  </h3>
-                  {activeReport.technicalChoices.length === 0 ? (
-                    <p className="text-xs gs-text-muted">
-                      暂未记录技术选型。
-                    </p>
-                  ) : (
-                    <div className="gs-doc-entry-list flex flex-col gap-3 min-w-0">
-                      {activeReport.technicalChoices.map((tc, idx) => (
-                        <div
-                          key={idx}
-                          className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                            <span className="min-w-0 max-w-full text-[13px] font-semibold text-[var(--gs-text-strong)] break-words [overflow-wrap:anywhere]">
-                              {tc.topic}
-                            </span>
-                            <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0 text-[10.5px]">
-                              选定方案
-                            </span>
-                          </div>
-                          <p className="text-xs font-medium text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
-                            {tc.chosen}
-                          </p>
-                          <p className="text-[11.5px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
-                            选型理由：{tc.rationale}
-                          </p>
-                          {tc.alternatives.length > 0 && (
-                            <div className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere]">
-                              备选方案对比：{tc.alternatives.join(" / ")}
-                            </div>
-                          )}
-                          {tc.tradeoffs && (
-                            <div className="text-[11px] gs-text-muted break-words [overflow-wrap:anywhere]">
-                              权衡取舍：{tc.tradeoffs}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                {/* 3. 整体架构设计 */}
-                <section className="gs-doc-section flex flex-col gap-3.5 min-w-0">
-                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
-                    <StudioIcon name="network" size="sm" tone="muted" />
-                    <span>3. 整体架构设计</span>
-                  </h3>
-                  {!activeReport.architecture.overview &&
-                  activeReport.architecture.modules.length === 0 &&
-                  !activeReport.architecture.dataFlow &&
-                  activeReport.architecture.boundaries.length === 0 ? (
-                    <p className="text-xs gs-text-muted">
-                      暂未记录架构设计。
-                    </p>
-                  ) : (
-                    <div className="flex flex-col gap-3 min-w-0">
-                      {activeReport.architecture.overview && (
-                        <MarkdownContent
-                          content={activeReport.architecture.overview}
-                          className="gs-wiki-prose text-xs"
-                          context={{ surface: "report", projectId }}
-                        />
-                      )}
-                      {activeReport.architecture.modules.length > 0 && (
-                        <div className="gs-report-two-col min-w-0">
-                          {activeReport.architecture.modules.map((mod, idx) => (
-                            <div
-                              key={idx}
-                              className="gs-doc-entry py-1 flex flex-col gap-1 min-w-0"
-                            >
-                              <div className="min-w-0 break-words [overflow-wrap:anywhere] text-[12.5px] font-semibold text-[var(--gs-text-strong)]">
-                                {mod.name}
-                              </div>
-                              <p className="text-[11.5px] gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
-                                {mod.responsibility}
-                              </p>
-                              {mod.paths.length > 0 && (
-                                <div className="flex flex-wrap gap-1.5 pt-0.5 min-w-0">
-                                  {mod.paths.map((p) => (
-                                    <code
-                                      key={p}
-                                      className="max-w-full break-all rounded bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] gs-text-muted"
-                                    >
-                                      {p}
-                                    </code>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {activeReport.architecture.dataFlow && (
-                        <div className="gs-doc-entry py-1 text-xs min-w-0 break-words">
-                          <span className="font-semibold text-[var(--gs-text-strong)]">
-                            数据与状态流转：
-                          </span>
-                          <span className="font-mono text-[11.5px] gs-text-secondary">
-                            {activeReport.architecture.dataFlow}
-                          </span>
-                        </div>
-                      )}
-                      {activeReport.architecture.boundaries.length > 0 && (
-                        <div className="flex flex-col gap-1">
-                          <div className="text-[11px] font-semibold gs-text-muted">
-                            架构边界与约束
-                          </div>
-                          <ul className="list-disc pl-5 text-xs gs-text-secondary space-y-1">
-                            {activeReport.architecture.boundaries.map((b, i) => (
-                              <li key={i}>{b}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </section>
-
-                {/* 4. 最终实施方案 */}
-                <section className="gs-doc-section flex flex-col gap-3.5 min-w-0">
-                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
-                    <StudioIcon name="wrench" size="sm" tone="muted" />
-                    <span>4. 最终实施方案</span>
-                  </h3>
-
-                  {activeReport.implementation.approach ? (
-                    <MarkdownContent
-                      content={activeReport.implementation.approach}
-                      className="gs-wiki-prose text-xs"
-                      context={{ surface: "report", projectId }}
-                    />
-                  ) : (
-                    <p className="text-xs gs-text-muted">暂无实施过程说明。</p>
-                  )}
-
-                  {activeReport.implementation.steps.length > 0 && (
-                    <div className="flex flex-col gap-1.5">
-                      <div className="text-[11px] font-semibold gs-text-muted">
-                        实施步骤
-                      </div>
-                      <ol className="list-decimal pl-5 text-xs text-[var(--gs-text)] space-y-1">
-                        {activeReport.implementation.steps.map((s, i) => (
-                          <li key={i}>{s}</li>
-                        ))}
-                      </ol>
-                    </div>
-                  )}
-
-                  {reconciledChangedFiles.length > 0 && (
-                    <TaskReportChangedFilesList
-                      files={reconciledChangedFiles}
-                      activeFilePath={activeDiffFilePath}
-                      loading={loadingDiffManifest}
-                      totals={
-                        diffManifest?.taskId === activeReport.taskId
-                          ? diffManifest.totals
-                          : null
-                      }
-                      unavailableReason={
-                        diffManifest?.taskId === activeReport.taskId
-                          ? diffManifest.unavailableReason
-                          : null
-                      }
-                      onSelectFile={handleOpenChangedFileDiff}
-                    />
-                  )}
-
-                  {/* 关联过程产物（已隔离出 Wiki，可在任务报告内直接查阅） */}
-                  {activeReport.processArtifacts.length > 0 && (
-                    <div className="flex flex-col gap-3 min-w-0 pt-2 border-t border-[var(--gs-wiki-hairline)]">
-                      <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold gs-text-muted">
-                        <span>关联过程产物</span>
-                        <StudioHelpTip
-                          testId="report-process-artifacts-help"
-                          title={UI_HELP_COPY.processArchiveIsolation.title}
-                          content={UI_HELP_COPY.processArchiveIsolation.body}
-                        />
-                      </div>
-
-                      {reportImageLightboxItems.length > 0 && (
-                        <div
-                          data-testid="task-report-image-artifacts"
-                          className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 min-w-0"
-                        >
-                          {reportImageLightboxItems.map((imgItem, idx) => (
-                            <InlineMediaThumbnail
-                              key={imgItem.id}
-                              item={imgItem}
-                              variant="grid"
-                              onOpen={() =>
-                                setLightboxState({
-                                  items: reportImageLightboxItems,
-                                  index: idx,
-                                })
-                              }
-                            />
-                          ))}
-                        </div>
-                      )}
-
-                      {reportArtifactPartitions.av.length > 0 && (
-                        <div className="space-y-2 min-w-0">
-                          {reportArtifactPartitions.av.map((art) => {
-                            const mediaUrl = resolveArtifactMediaUrl(
-                              art.path,
-                              art.rawUrl,
-                            );
-                            return art.kind === "audio" ? (
-                              <AudioMediaCard
-                                key={art.path}
-                                src={mediaUrl}
-                                title={art.title || art.name}
-                              />
-                            ) : (
-                              <VideoMediaCard
-                                key={art.path}
-                                src={mediaUrl}
-                                title={art.title || art.name}
-                              />
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {reportArtifactPartitions.docs.length > 0 && (
-                        <>
-                          <div className="flex flex-wrap gap-1.5 min-w-0">
-                            {reportArtifactPartitions.docs.map((art) => {
-                              const selected = previewArtifactPath === art.path;
-                              return (
-                                <button
-                                  key={art.path}
-                                  type="button"
-                                  title={art.path}
-                                  data-active={selected ? "true" : "false"}
-                                  onClick={() =>
-                                    setPreviewArtifactPath(selected ? null : art.path)
-                                  }
-                                  className="gs-wiki-pill inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-left text-[11px] font-mono"
-                                >
-                                  <StudioIcon name="file-text" size="xs" className="shrink-0" />
-                                  <span className="truncate">{art.path}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {previewArtifactPath && (
-                            <div className="border-t border-[var(--gs-hairline)] pt-3 max-h-96 overflow-y-auto gs-scroll-pane">
-                              {loadingArtifact ? (
-                                <div className="text-xs gs-text-muted">
-                                  正在加载过程产物…
-                                </div>
-                              ) : artifactError ? (
-                                <div className="text-xs gs-status-text-danger">
-                                  {artifactError}
-                                </div>
-                              ) : previewArtifactKind === "markdown" ? (
-                                <MarkdownContent
-                                  content={previewArtifactContent ?? ""}
-                                  className="gs-wiki-prose text-xs"
-                                  context={{
-                                    surface: "report",
-                                    projectId,
-                                    docPath: previewArtifactPath,
-                                  }}
-                                />
-                              ) : (
-                                <pre className="font-mono text-[11px] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                                  {previewArtifactContent ?? ""}
-                                </pre>
-                              )}
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  {/* 同步固化的 Wiki 核心文档 */}
-                  {activeReport.wikiDocsUpdated.length > 0 && (
-                    <div className="flex flex-col gap-2 min-w-0 pt-2 border-t border-[var(--gs-wiki-hairline)]">
-                      <div className="text-[11px] font-semibold gs-text-muted">
-                        同步固化的核心 Wiki 资产
-                      </div>
-                      <div className="flex flex-wrap gap-1.5 min-w-0">
-                        {activeReport.wikiDocsUpdated.map((doc) => (
-                          <button
-                            key={doc.path}
-                            type="button"
-                            title={`${doc.title} (${doc.path})`}
-                            onClick={() => openKnowledgeDoc(doc.path)}
-                            className="gs-btn-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-left text-[11px]"
-                          >
-                            <StudioIcon name="book-open" size="xs" className="shrink-0" />
-                            <span className="min-w-0 truncate">{doc.title}</span>
-                            <span className="min-w-0 max-w-[45%] shrink-0 truncate font-mono text-[10px] gs-text-muted">
-                              ({doc.path})
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </section>
-
-                {/* 5. 最终达成效果与验收证据 */}
-                <section className="gs-doc-section flex flex-col gap-3.5 min-w-0">
-                  <h3 className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-[var(--gs-text-strong)]">
-                    <StudioIcon name="check-circle" size="sm" tone="muted" />
-                    <span>5. 最终达成效果与验收证据</span>
-                  </h3>
-
-                  {activeReport.outcome.achieved ? (
-                    <MarkdownContent
-                      content={activeReport.outcome.achieved}
-                      className="gs-wiki-prose text-xs"
-                      context={{ surface: "report", projectId }}
-                    />
-                  ) : (
-                    <p className="text-xs gs-text-muted">暂无达成效果摘要。</p>
-                  )}
-
-                  {activeReport.outcome.metrics.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 min-w-0">
-                      {activeReport.outcome.metrics.map((m, idx) => (
-                        <span
-                          key={idx}
-                          className="gs-badge gs-badge-neutral !whitespace-normal break-words [overflow-wrap:anywhere] text-left px-2.5 py-0.5 text-[11px]"
-                        >
-                          {m}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {activeReport.gateReport &&
-                    activeReport.gateReport.checks.length > 0 && (
-                      <div className="gs-doc-entry py-1 flex flex-col gap-1.5 min-w-0">
-                        <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--gs-text-strong)]">
-                          <span>确定性门禁校验</span>
-                          <StudioHelpTip
-                            testId="report-gate-help"
-                            title={UI_HELP_COPY.deterministicGate.title}
-                            content={UI_HELP_COPY.deterministicGate.body}
-                          />
-                        </div>
-                        {activeReport.gateReport.checks.map((chk) => (
-                          <div
-                            key={chk.name}
-                            className="flex items-start justify-between gap-2 text-[11px] min-w-0"
-                          >
-                            <span className="inline-flex items-center gap-1.5 font-mono min-w-0">
-                              <StudioIcon
-                                name={chk.ok ? "check-circle" : "alert-triangle"}
-                                size="xs"
-                                tone={chk.ok ? "success" : "danger"}
-                                className="shrink-0"
-                              />
-                              <span className="truncate">{chk.name}</span>
-                            </span>
-                            <span className="min-w-0 max-w-[55%] break-words text-right gs-text-muted">{chk.detail}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                  {activeReport.outcome.verification && (
-                    <div className="gs-doc-entry py-1 text-xs leading-relaxed text-[var(--gs-text-secondary)] min-w-0">
-                      <div className="text-[11px] font-semibold text-[var(--gs-text-strong)] mb-1">
-                        验证与自测证据
-                      </div>
-                      <MarkdownContent
-                        content={activeReport.outcome.verification}
-                        className="gs-wiki-prose text-xs"
-                        context={{ surface: "report", projectId }}
-                      />
-                    </div>
-                  )}
-
-                  {activeReport.outcome.risksOrFollowups.length > 0 && (
-                    <div className="flex flex-col gap-1">
-                      <div className="text-[11px] font-semibold gs-text-muted">
-                        已知风险与后续事项
-                      </div>
-                      <ul className="list-disc pl-5 text-xs gs-text-secondary space-y-1">
-                        {activeReport.outcome.risksOrFollowups.map((r, i) => (
-                          <li key={i}>{r}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </section>
-              </>
-            )}
-          </article>
-        )}
+                  }}
+                />
+              )}
+            </article>
+          );
+        })()}
 
         {/* ============ 视图 C：历史/未关联过程产物查看 ============ */}
         {target.kind === "legacy_artifact" && activeLegacyArtifact && (
@@ -2187,23 +1932,41 @@ export function ProjectTaskReportsView({
                 <span className="min-w-0 max-w-full break-all font-mono text-xs gs-text-muted">
                   {activeLegacyArtifact.path}
                 </span>
-                {activeLegacyArtifact.kind === "markdown" && (
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    disabled={promotingPath === activeLegacyArtifact.path}
-                    onClick={() =>
-                      void handlePromoteArtifactToWiki(activeLegacyArtifact.path)
-                    }
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                    data-testid="legacy-artifact-annotations-toggle"
+                    onClick={() => setAnnotationsOpen((v) => !v)}
+                    className={`${
+                      annotationsOpen ? "gs-btn-primary" : "gs-btn-ghost border"
+                    } inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium`}
                   >
-                    <StudioIcon name="book-open" size="xs" />
+                    <StudioIcon name="edit" size="xs" />
                     <span>
-                      {promotingPath === activeLegacyArtifact.path
-                        ? "提权中…"
-                        : "提权纳入 Wiki"}
+                      批注
+                      {activeTargetOpenAnnotationCount > 0
+                        ? ` (${activeTargetOpenAnnotationCount})`
+                        : ""}
                     </span>
                   </button>
-                )}
+                  {activeLegacyArtifact.kind === "markdown" && (
+                    <button
+                      type="button"
+                      disabled={promotingPath === activeLegacyArtifact.path}
+                      onClick={() =>
+                        void handlePromoteArtifactToWiki(activeLegacyArtifact.path)
+                      }
+                      className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                    >
+                      <StudioIcon name="book-open" size="xs" />
+                      <span>
+                        {promotingPath === activeLegacyArtifact.path
+                          ? "提权中…"
+                          : "提权纳入 Wiki"}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
               <h2 className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[20px] font-semibold text-[var(--gs-text)]">
                 {activeLegacyArtifact.title}
@@ -2213,6 +1976,35 @@ export function ProjectTaskReportsView({
                 {activeLegacyArtifact.exclusionDetail}
               </div>
             </header>
+
+            {showInlineAnnotations && activeAnnotationTarget && (
+              <div>
+                <ReportAnnotationsPanel
+                  projectId={projectId}
+                  targetKind={activeAnnotationTarget.targetKind}
+                  targetKey={activeAnnotationTarget.targetKey}
+                  targetTitle={activeAnnotationTarget.targetTitle}
+                  sourceTaskId={activeAnnotationTarget.sourceTaskId}
+                  layout="inline"
+                  pendingAnchor={pendingAnnotationAnchor}
+                  onClearPendingAnchor={() => setPendingAnnotationAnchor(null)}
+                  onOpenCoordinatorChat={() =>
+                    openProjectView?.(projectId, "chat", {
+                      navigationMode: "drill",
+                    })
+                  }
+                  onOpenTaskReport={(tid) => handleSelectTask(tid)}
+                  onOpenWorkerSession={(tid) =>
+                    openWorkerLiveSession?.(tid, {
+                      projectId,
+                      returnView: "reports",
+                    })
+                  }
+                  onAnnotationsChanged={() => void loadAnnotationCounts()}
+                  onClose={() => setAnnotationsOpen(false)}
+                />
+              </div>
+            )}
 
             {activeLegacyArtifact.kind === "image" ||
             isImagePath(activeLegacyArtifact.path) ? (
@@ -2305,7 +2097,46 @@ export function ProjectTaskReportsView({
           </article>
         )}
       </main>
+
+      {showSidebarAnnotations && activeAnnotationTarget && (
+        <aside
+          data-testid="task-report-annotations-sidebar"
+          className="hidden xl:flex w-[316px] shrink-0 min-h-0 flex-col border-l border-[var(--gs-wiki-hairline)] overflow-hidden"
+        >
+          <ReportAnnotationsPanel
+            projectId={projectId}
+            targetKind={activeAnnotationTarget.targetKind}
+            targetKey={activeAnnotationTarget.targetKey}
+            targetTitle={activeAnnotationTarget.targetTitle}
+            sourceTaskId={activeAnnotationTarget.sourceTaskId}
+            layout="sidebar"
+            pendingAnchor={pendingAnnotationAnchor}
+            onClearPendingAnchor={() => setPendingAnnotationAnchor(null)}
+            onLocateAnchor={handleLocateAnnotationAnchor}
+            onOpenCoordinatorChat={() =>
+              openProjectView?.(projectId, "chat", {
+                navigationMode: "drill",
+              })
+            }
+            onOpenTaskReport={(tid) => handleSelectTask(tid)}
+            onOpenWorkerSession={(tid) =>
+              openWorkerLiveSession?.(tid, {
+                projectId,
+                returnView: "reports",
+              })
+            }
+            onAnnotationsChanged={() => void loadAnnotationCounts()}
+            onClose={() => setAnnotationsOpen(false)}
+          />
+        </aside>
+      )}
       </div>
+
+      <ReportAnnotationSelectionToolbar
+        containerRef={mainContainerRef}
+        active={target.kind === "task" || target.kind === "legacy_artifact"}
+        onAnnotateSelection={handleAnnotateSelection}
+      />
 
       <MediaLightbox
         open={Boolean(lightboxState)}

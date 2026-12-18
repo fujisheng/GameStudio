@@ -531,7 +531,13 @@ describe("Tag & Badge Color Semantics Governance", () => {
         { path: "src/del.ts", oldPath: null, status: "deleted", additions: 0, deletions: 4, isBinary: false, isImage: false, similarity: null, inReport: true, inGit: true },
         { path: "src/ren.ts", oldPath: "src/old.ts", status: "renamed", additions: 0, deletions: 0, isBinary: false, isImage: false, similarity: 95, inReport: true, inGit: true },
       ];
-      render(<TaskReportChangedFilesList files={files} onSelectFile={vi.fn()} />);
+      render(
+        <TaskReportChangedFilesList
+          files={files}
+          defaultExpanded
+          onSelectFile={vi.fn()}
+        />,
+      );
 
       for (const code of ["A", "M", "D", "R"]) {
         const badge = screen.getByText(code);
@@ -1055,7 +1061,7 @@ describe("Tag & Badge Color Semantics Governance", () => {
       expect(screen.getByText("1 进行中")).toHaveClass("gs-badge-success");
 
       await user.click(screen.getByTestId("global-board-mode-reports"));
-      expect(await screen.findByText("五维完整度 5/5")).toHaveClass("gs-badge-neutral");
+      expect(await screen.findByText("完整度 5/5")).toHaveClass("gs-badge-neutral");
 
       unmount();
 
