@@ -10,7 +10,7 @@
 用一次自然语言指令调度多角色 AI 并行推进，在隔离分支、确定性门禁与全端自动热更的守护下，安静把想法变成可玩的游戏。
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/Version-v0.4.14-111827?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-v0.4.15-111827?style=flat-square" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20Web-2563EB?style=flat-square" />
   <img alt="Runtime" src="https://img.shields.io/badge/Multi--CLI-ACP%20%2B%20MCP-059669?style=flat-square" />
   <img alt="Release" src="https://img.shields.io/badge/Release-Auto%20Build%20%26%20Hot--Update-7C3AED?style=flat-square" />
@@ -78,6 +78,8 @@ flowchart LR
 ```
 
 - **Super Agent Harness v2（低心智负担与目标一致闭环）**：自动识别 L1/L2/L3 意图车道，支持 `Shift+Tab` 在「自动 | 探索」间无缝切换；复杂任务经 C2 只读 `Explorer` 共创活方案并附带 `Sprint Contract` 验收边界，结合 0-Token 受保护路径门禁、分级异构盲审、双层品味档案（Taste Profile）与单跳项目钩子持续防跑偏。
+- **八类任务报告分型与划词批注转任务**：针对功能架构、缺陷修复、界面交互、美术视听、玩法策划、调研评估、QA 验收与发布运维提供专属版式渲染；支持在报告与 Wiki 文档中划词/按段批注，并一键忠实编译直达总控拆单执行。
+- **极简输入与统一返回导航**：收口精简 `Composer` 附件与模式控制区、优化会话流与产物列表展开体验，并引入 `BackOverlayRegistry` 统一管理全端返回栈与面包屑导航。
 - **多 CLI 订阅额度无感容灾与热切换**：支持自发现本地订阅制 CLI（如 `opencode acp`、`agy acp`），单模型额度受限时按冷却池自动切换同等级备选模型，并支持运行中无缝切换总控模型与任务目标保真（Mandate Fidelity）原文透传。
 - **内置游戏研发能力包（Capability Packs v2）**：开箱附带 GDD 规格、数值/经济/抽卡/心流仿真、2D 切图、3D glTF/Blender、Unity Bridge 与 L0–L4 独立盲审工具链。
 - **工作区一键接入与多语种输出**：新建或接入项目支持本地目录浏览与三层产物隔离（`.gamestudio/` 中间态 + 正式目录固化），全局可配置 Worker 输出语言。
@@ -136,14 +138,14 @@ flowchart LR
   ```bash
   # 1. 一键递增并校验全仓库跨端版本号（根包 / Server / Web / Desktop / Android / iOS）
   node scripts/sync-versions.mjs --bump patch
-  git add -A && git commit -m "chore(release): bump to v0.4.14"
+  git add -A && git commit -m "chore(release): bump to v0.4.15"
 
   # 2. 推送版本 Tag，自动触发多平台打包与 GitHub Release 发布
-  git tag -a v0.4.14 -m "GameStudio v0.4.14"
-  git push origin main && git push origin v0.4.14
+  git tag -a v0.4.15 -m "GameStudio v0.4.15"
+  git push origin main && git push origin v0.4.15
   ```
 - **纯前端极速热更（`web-only` 快车道，仅 Linux Runner 约 2 分钟，零 macOS 配额消耗）**：
-  - 推送 `ota-*` Tag（如 `git tag ota-0.4.14-1 && git push origin ota-0.4.14-1`），或在 GitHub Actions 手动运行 `Release GameStudio` 选择 `release_mode = web-only`。
+  - 推送 `ota-*` Tag（如 `git tag ota-0.4.15-1 && git push origin ota-0.4.15-1`），或在 GitHub Actions 手动运行 `Release GameStudio` 选择 `release_mode = web-only`。
   - 流水线自动继承上一版 Release 的 `androidApk` 元数据并签发新版 `mobile-manifest.json`。
 - **主干 CI 质量守卫（`.github/workflows/ci.yml`）**：每次推送 `main` 或发起 PR 自动运行迁移唯一性校验、版本号一致性校验、全仓构建、TypeScript 类型检查与全量自动化测试。
 - **局域网手工发包（完全保留兼容）**：日常开发仍可随时运行 `npm run release:web`（5 秒 Web OTA 热更）或 `npm run release:lan -- --full`（本地全量出包至局域网槽位）。
@@ -212,7 +214,7 @@ node apps/server/dist/index.js
                  v  (外网可选经 @gamestudio/relay 出站 WSS 隧道)
 +-----------------------------------------------------------------------+
 |                    控制面服务端 (@gamestudio/server)                    |
-|  Fastify 5 + better-sqlite3 (Migrations 001..026)                     |
+|  Fastify 5 + better-sqlite3 (Migrations 001..028)                     |
 |  - SchedulingOrchestrator / EffectsQueue / Worktree & MergeQueue      |
 |  - ProjectKnowledgeService / ProjectLedgerService / TaskReportService |
 |  - UpdateDistributionService & GitHub Release Sync (/api/updates/*)   |
@@ -246,7 +248,7 @@ GameStudio/
 │   ├── protocol/               # 共享领域模型、状态机、更新清单 Schema 与总控边界审计
 │   └── studio-mcp/             # Stdio MCP 服务与 studio-cli 桥接
 ├── apps/
-│   ├── server/                 # Fastify 控制面、SQLite 迁移 (001..026)、ACP 调度与热更分发服务
+│   ├── server/                 # Fastify 控制面、SQLite 迁移 (001..028)、ACP 调度与热更分发服务
 │   ├── web/                    # React 19 极简三栏前端工作台
 │   ├── desktop/                # Tauri 2.4 桌面端（macOS / Windows）
 │   ├── mobile/                 # Capacitor 7 移动端（Android / iOS）
@@ -274,7 +276,7 @@ GameStudio/
 | :--- | :--- |
 | `npm run build` | 编译 `packages/*`、`apps/server`（含 SQLite 迁移复制）与 `apps/web` |
 | `npm run typecheck` | 全仓 TypeScript 类型检查（`tsc -b` + `@gamestudio/web`） |
-| `npm test` | 运行 Vitest 全量自动化测试（166 个测试文件 / 957 个用例） |
+| `npm test` | 运行 Vitest 全量自动化测试（175 个测试文件 / 1011 个用例） |
 | `node scripts/check-migrations.mjs` | 校验所有 SQLite 迁移文件前缀唯一性 |
 | `node scripts/sync-versions.mjs --check` | 校验全仓与桌面/移动原生工程版本号一致性 |
 | `npm run verify:ui-real` | 启动零 Mock 真实服务端并使用本机无头 Chromium 执行实机 UI 与几何验收 |

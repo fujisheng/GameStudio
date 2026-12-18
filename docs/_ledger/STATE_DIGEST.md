@@ -1,10 +1,12 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
 - **引擎类型**: web | **会话状态**: new_outcome | **任务进度**: 97/97 | **已压缩轮数**: 6
-- **当前主线目标**: 持续推进 Super Agent Harness v2（低心智负担与目标一致闭环）、多端自动发包热更（v0.4.14）与仓库/文档同步一致性。
-- **最新进展**: v0.4.14 (b20) 已发布至 GitHub Releases（17 项跨平台已签名资产），`README.md` 与三账本已同步对齐最新特性与基线数据。
+- **当前主线目标**: 持续推进 Super Agent Harness v2、任务报告分型与批注闭环、多端自动发包热更（v0.4.15）与仓库/文档同步一致性。
+- **最新进展**: v0.4.15 (b21) 已完成跨端版本同步与全量基线验证（175 个测试文件 / 1011 个用例全绿），同步提交最新功能改动至 GitHub 并触发多平台 Release 发布。
 
 ## 近期任务记录
+- [Release & Git Operations Engineer] 提交最新改动到 GitHub 并发布多平台正式版 v0.4.15 (b21) (done, T2)
+- [Task Report & Review Workflow Engineer] 落地八类结构化任务报告分型、划词批注与一键转总控执行闭环、极简输入与统一返回导航重构 (done, T3)
 - [Release & Git Operations Engineer] 提交最新版本改动到 GitHub 并发布多平台正式版 v0.4.14 (b20) (done, T2)
 - [Super Agent Workflow Optimization Engineer] 基于深度调研报告落地 Super Agent Harness v2（Auto/Explore、C2 Explorer、Sprint Contract、分级盲审、品味档案与单跳钩子） (done, T3)
 - [Release & Git Operations Engineer] 提交最新改动到 GitHub 并发布 v0.4.13 (b19)，端到端验证手机 APP 双通道热更新链路 (done, T2)

@@ -32,6 +32,8 @@
 - `docs/tech/native-app-shell-v1.md` — GameStudio 全视口 App 化、移动原生 Shell 与桌面原生质感技术报告（v1） (tech)
 - `docs/tech/scheduling-acp-architecture.md` — GameStudio 自研 ACP 调度与隔离 Worktree 架构规范 (tech)
 - `docs/tech/super-agent-harness-v2-architecture.md` — Super Agent Harness v2 架构与目标一致协同规范 (tech)
+- `docs/design/task-report-typology-design.md` — 任务报告类型化设计规范（Typed Task Reports） (design)
+- `docs/tech/report-annotations-and-conversion-architecture.md` — 任务报告评论批注与总控一键转任务架构规范 (tech)
 - `docs/tech/gamestudio-architecture-v2.md` — GameStudio 现行技术架构与模块索引（v2） (tech)
 - `docs/art/ui-design-system.md` — GameStudio UI 设计规范与基准参考（v2） (art)
 - `docs/qa/verification-baseline.md` — GameStudio 质量验证与验收基线（QA Baseline） (qa)
