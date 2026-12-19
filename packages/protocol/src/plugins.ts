@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { ProjectEngineTypeSchema } from "./enums.js";
-import { EGO_BROWSER_PLUGIN_ID } from "./ego-browser.js";
 
 /** 统一插件 ID 规范（2-64 位小写字母、数字、点、下划线、短横线） */
 export const STUDIO_PLUGIN_ID_REGEX = /^[a-z0-9][a-z0-9._-]{1,63}$/;
@@ -49,6 +48,19 @@ export const PluginSettingFieldSchema = z.object({
 });
 export type PluginSettingField = z.infer<typeof PluginSettingFieldSchema>;
 
+/** 插件声明式宿主扩展点贡献契约（向后兼容 v1 清单） */
+export const StudioPluginContributesSchema = z.object({
+  sidebarNav: z.boolean().optional(),
+  rightDockPanel: z.boolean().optional(),
+  previewToolbarAction: z.boolean().optional(),
+  wsChannels: z.array(z.string().trim().min(1).max(64)).optional(),
+  mcpServerName: z.string().trim().min(1).max(64).optional(),
+  managedRuntime: z.boolean().optional(),
+});
+export type StudioPluginContributes = z.infer<
+  typeof StudioPluginContributesSchema
+>;
+
 /** 工作室插件清单声明（前后端统一契约） */
 export const StudioPluginManifestSchema = z.object({
   id: z
@@ -74,6 +86,7 @@ export const StudioPluginManifestSchema = z.object({
   removable: z.boolean().default(true),
   previewSubdirs: z.array(z.string().trim().min(1).max(160)).default([]),
   settingsSchema: z.array(PluginSettingFieldSchema).default([]),
+  contributes: StudioPluginContributesSchema.optional(),
 });
 export type StudioPluginManifest = z.infer<typeof StudioPluginManifestSchema>;
 
@@ -352,87 +365,5 @@ export const BUILTIN_STUDIO_PLUGIN_MANIFESTS: ReadonlyArray<StudioPluginManifest
       removable: true,
       previewSubdirs: ["dist", "build", "."],
       settingsSchema: [],
-    }),
-    StudioPluginManifestSchema.parse({
-      id: EGO_BROWSER_PLUGIN_ID,
-      name: "Ego Light 内嵌浏览器",
-      description:
-        "复用本机 Ego Lite Chromium 内核并以 GameStudio 极简原生界面内嵌呈现，支持独立无头内核/复用本机登录态双模式、实时 CDP 画面流交互与 Worker MCP 工具自动挂载。",
-      version: "1.0.0",
-      author: "GameStudio",
-      icon: "globe",
-      kind: "tool",
-      source: "builtin",
-      engineTypes: [],
-      capabilities: [
-        "embedded_browser",
-        "cdp_screencast",
-        "ego_cli_bridge",
-        "mcp_browser_tools",
-        "dom_snapshot",
-      ],
-      tags: ["Ego Light", "内嵌浏览器", "CDP", "MCP"],
-      priority: 220,
-      defaultInstalled: true,
-      defaultEnabled: true,
-      removable: true,
-      previewSubdirs: [],
-      settingsSchema: [
-        {
-          key: "mode",
-          label: "默认运行模式",
-          type: "select",
-          description:
-            "「独立内嵌内核」零弹窗纯内核嵌入 GameStudio；「复用本机 Ego」连接已运行桌面版 Ego Lite 的登录态与 TaskSpace。",
-          defaultValue: "embedded_kernel",
-          options: [
-            { value: "embedded_kernel", label: "独立内嵌内核（推荐）" },
-            { value: "attach_local", label: "复用本机 Ego 登录态" },
-          ],
-        },
-        {
-          key: "executablePath",
-          label: "Ego Lite 内核路径覆盖",
-          type: "string",
-          description:
-            "可选：留空则自动探测本机已安装的 Ego Lite（未安装时回退探测 Chromium/Chrome）。",
-          placeholder: "/Applications/ego lite.app/Contents/MacOS/ego lite",
-        },
-        {
-          key: "cliPath",
-          label: "ego-browser CLI 路径覆盖",
-          type: "string",
-          description: "可选：用于桥接本机 Ego Lite TaskSpace 与命名实例。",
-          placeholder: "~/.local/bin/ego-browser",
-        },
-        {
-          key: "defaultUrl",
-          label: "默认起始页 URL",
-          type: "string",
-          description: "首次启动内嵌浏览器时打开的默认地址。",
-          defaultValue: "about:blank",
-          placeholder: "http://127.0.0.1:3900",
-        },
-        {
-          key: "autoMountWorkerMcp",
-          label: "自动为 AI Worker 挂载浏览器 MCP",
-          type: "boolean",
-          description:
-            "启用后，GameStudio 会在启动开发/QA/调研 Worker 时自动注入 gs-ego-browser MCP 工具集（严格不注入总控）。",
-          defaultValue: true,
-        },
-        {
-          key: "defaultViewport",
-          label: "默认视口规格",
-          type: "select",
-          description: "控制内嵌内核初始渲染分辨率预设。",
-          defaultValue: "desktop",
-          options: [
-            { value: "desktop", label: "桌面宽屏 (1280×800)" },
-            { value: "tablet", label: "平板 (768×1024)" },
-            { value: "mobile", label: "手机 (390×844)" },
-          ],
-        },
-      ],
     }),
   ];

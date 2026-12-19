@@ -75,7 +75,8 @@ import { LanPairingService } from "./services/lan-pairing-service.js";
 import { TaskService } from "./services/task-service.js";
 import { StudioPluginService } from "./services/studio-plugin-service.js";
 import { UnityPreviewService } from "./services/unity-preview-service.js";
-import { EgoBrowserService } from "./services/ego-browser/ego-browser-service.js";
+import { StudioPluginHost } from "./plugins/host.js";
+import { registerLocalServerPlugins } from "./plugins/index.js";
 import { UpdateDistributionService } from "./services/update-distribution-service.js";
 import { WorkflowService } from "./services/workflow-service.js";
 
@@ -447,10 +448,12 @@ export interface BuildServerOptions {
   subscriptionQuotaProbes?: SubscriptionQuotaProbe[];
   enableStartupWarmup?: boolean;
   onRequestServerRestart?: import("./http/middleware.js").ServerRestartHook;
+  pluginOptions?: Record<string, unknown>;
 }
 
 export interface BuiltServer {
   app: FastifyInstance;
+  ctx: AppContext;
   wsHub: WsHub;
   db: Database.Database;
   transcriptCoalescer: TranscriptCoalescer;
@@ -829,15 +832,15 @@ export async function buildServer(
       projectService,
       studioPluginService,
     );
-    const egoBrowserService = new EgoBrowserService(
+    const pluginHost = new StudioPluginHost(config, studioPluginService);
+    registerLocalServerPlugins(pluginHost, {
       config,
       studioPluginService,
-    );
-    wsHub.setEgoBrowserService(egoBrowserService);
-    schedulingOrchestrator.mcpGateway.setEgoBrowserMcpBridge(
-      (body) => egoBrowserService.handleMcpRpcRequest(body),
-      () => egoBrowserService.shouldAutoMountWorkerMcp(),
-    );
+      pluginOptions: options?.pluginOptions,
+    });
+    pluginHost.syncManifestsToStore();
+    pluginHost.attachWsChannels(wsHub);
+    pluginHost.attachMcpProviders(schedulingOrchestrator.mcpGateway);
 
     const serverStartedAt = Date.now();
     const ctx: AppContext = {
@@ -874,7 +877,7 @@ export async function buildServer(
       updateDistributionService,
       studioPluginService,
       unityPreviewService,
-      egoBrowserService,
+      pluginHost,
       serverStartedAt,
       onRequestServerRestart: options?.onRequestServerRestart,
     };
@@ -979,7 +982,7 @@ export async function buildServer(
           await lanDiscoveryResponder?.close();
           await relayService.close();
           await schedulingOrchestrator.close();
-          await egoBrowserService.close();
+          await pluginHost.closeAll();
           unityPreviewService.close();
           await dispatcherService.close();
           await wsHub.close();
@@ -994,6 +997,7 @@ export async function buildServer(
 
     return {
       app,
+      ctx,
       wsHub,
       db,
       transcriptCoalescer,

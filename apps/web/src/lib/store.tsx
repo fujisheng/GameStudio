@@ -543,13 +543,21 @@ interface StudioContextValue {
     defaultScope?: ExecutionDrawerScope,
   ) => void;
   closeExecutionDrawer: () => void;
-  egoBrowserDockOpen: boolean;
-  egoBrowserExpanded: boolean;
-  egoBrowserTargetUrl: string | null;
-  openEgoBrowser: (url?: string | null) => void;
-  closeEgoBrowser: () => void;
-  toggleEgoBrowser: () => void;
-  toggleEgoBrowserExpanded: () => void;
+  activePluginDock: {
+    pluginId: string;
+    expanded: boolean;
+    payload: Record<string, unknown> | null;
+  } | null;
+  openPluginDock: (
+    pluginId: string,
+    payload?: Record<string, unknown> | null,
+  ) => void;
+  closePluginDock: () => void;
+  togglePluginDock: (
+    pluginId: string,
+    payload?: Record<string, unknown> | null,
+  ) => void;
+  togglePluginDockExpanded: () => void;
   activeCapabilityRun: CapabilityRunResult | null;
   setActiveCapabilityRun: (run: CapabilityRunResult | null) => void;
   projectViewMode: ProjectViewMode;
@@ -1218,11 +1226,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     INITIAL_EXECUTION_DRAWER_STATE,
   );
   const executionDrawerOpen = executionDrawer.open;
-  const [egoBrowserDockOpen, setEgoBrowserDockOpen] = useState(false);
-  const [egoBrowserExpanded, setEgoBrowserExpanded] = useState(false);
-  const [egoBrowserTargetUrl, setEgoBrowserTargetUrl] = useState<string | null>(
-    null,
-  );
+  const [activePluginDock, setActivePluginDock] = useState<{
+    pluginId: string;
+    expanded: boolean;
+    payload: Record<string, unknown> | null;
+  } | null>(null);
   const executionDrawerTab = executionDrawer.tab;
   const selectedExecutionJobId = executionDrawer.selectedJobId;
   const selectedExecutionCapsuleId = executionDrawer.selectedCapsuleId;
@@ -1750,7 +1758,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const mode = options?.mode ?? "drawer";
       const targetPid = projectId ?? selectedProjectIdRef.current;
       if (mode === "fullpage") {
-        setEgoBrowserDockOpen(false);
+        setActivePluginDock(null);
         recordNavigationBeforeJump(
           {
             activeTab: "chat",
@@ -1779,7 +1787,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
 
       setActiveInspectorTaskId(null);
-      setEgoBrowserDockOpen(false);
+      setActivePluginDock(null);
       setSelectedExecutionPlanId(cleanPlanId);
       dispatchExecutionDrawer({
         type: "open",
@@ -2085,7 +2093,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         rightDesiredWidth: rightPanelWidth,
         rightOpen:
           executionDrawerOpen ||
-          egoBrowserDockOpen ||
+          Boolean(activePluginDock) ||
           Boolean(activeInspectorTaskId),
       }),
     [
@@ -2094,7 +2102,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       leftSidebarCollapsed,
       rightPanelWidth,
       executionDrawerOpen,
-      egoBrowserDockOpen,
+      activePluginDock,
       activeInspectorTaskId,
     ],
   );
@@ -2102,7 +2110,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     ? clampLeftSidebarWidth(leftSidebarWidth)
     : effectivePanelLayout.leftWidth;
   const effectiveRightPanelWidth =
-    executionDrawerOpen || egoBrowserDockOpen || Boolean(activeInspectorTaskId)
+    executionDrawerOpen || Boolean(activePluginDock) || Boolean(activeInspectorTaskId)
       ? effectivePanelLayout.rightWidth
       : clampRightPanelWidth(rightPanelWidth);
   const [taskDetailsVersion, setTaskDetailsVersion] = useState(0);
@@ -4307,6 +4315,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const openTaskInspector = useCallback((taskId: string) => {
     dispatchExecutionDrawer({ type: "close" });
+    setActivePluginDock(null);
     setActiveInspectorTaskId(taskId);
   }, []);
 
@@ -4336,7 +4345,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       scope?: ExecutionDrawerScope,
     ) => {
       setActiveInspectorTaskId(null);
-      setEgoBrowserDockOpen(false);
+      setActivePluginDock(null);
       if (jobId || capsuleMessageId || tab !== "report") {
         setSelectedExecutionPlanId(null);
       }
@@ -4396,6 +4405,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       defaultScope?: ExecutionDrawerScope,
     ) => {
       setActiveInspectorTaskId(null);
+      setActivePluginDock(null);
       dispatchExecutionDrawer({
         type: "toggle",
         defaultTabWhenOpening,
@@ -4409,36 +4419,60 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     dispatchExecutionDrawer({ type: "close" });
   }, []);
 
-  const openEgoBrowser = useCallback((url?: string | null) => {
-    setActiveInspectorTaskId(null);
-    dispatchExecutionDrawer({ type: "close" });
-    if (url !== undefined) {
-      setEgoBrowserTargetUrl(url?.trim() || null);
-    }
-    setEgoBrowserDockOpen(true);
+  const openPluginDock = useCallback(
+    (pluginId: string, payload?: Record<string, unknown> | null) => {
+      setActiveInspectorTaskId(null);
+      dispatchExecutionDrawer({ type: "close" });
+      setActivePluginDock((prev) => ({
+        pluginId,
+        expanded: prev?.pluginId === pluginId ? prev.expanded : false,
+        payload: payload !== undefined ? payload : prev?.pluginId === pluginId ? prev.payload : null,
+      }));
+    },
+    [],
+  );
+
+  const closePluginDock = useCallback(() => {
+    setActivePluginDock(null);
   }, []);
 
-  const closeEgoBrowser = useCallback(() => {
-    setEgoBrowserDockOpen(false);
-    setEgoBrowserExpanded(false);
-  }, []);
-
-  const toggleEgoBrowser = useCallback(() => {
-    setEgoBrowserDockOpen((prev) => {
-      const next = !prev;
-      if (next) {
+  const togglePluginDock = useCallback(
+    (pluginId: string, payload?: Record<string, unknown> | null) => {
+      setActivePluginDock((prev) => {
+        if (prev?.pluginId === pluginId) {
+          return null;
+        }
         setActiveInspectorTaskId(null);
         dispatchExecutionDrawer({ type: "close" });
-      } else {
-        setEgoBrowserExpanded(false);
-      }
-      return next;
-    });
+        return {
+          pluginId,
+          expanded: false,
+          payload: payload ?? null,
+        };
+      });
+    },
+    [],
+  );
+
+  const togglePluginDockExpanded = useCallback(() => {
+    setActivePluginDock((prev) =>
+      prev ? { ...prev, expanded: !prev.expanded } : null,
+    );
   }, []);
 
-  const toggleEgoBrowserExpanded = useCallback(() => {
-    setEgoBrowserExpanded((prev) => !prev);
-  }, []);
+  // 插件被卸载或禁用时自动收起其停靠面板
+  useEffect(() => {
+    if (!activePluginDock) return;
+    const stillActive = studioPlugins.some(
+      (p) =>
+        p.manifest.id === activePluginDock.pluginId &&
+        p.installed &&
+        p.enabled,
+    );
+    if (!stillActive) {
+      setActivePluginDock(null);
+    }
+  }, [activePluginDock, studioPlugins]);
 
   const openGlobalChatWithProjects = useCallback(
     (projectIds: string[]) => {
@@ -5343,13 +5377,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearReportFileDiff,
       toggleExecutionDrawer,
       closeExecutionDrawer,
-      egoBrowserDockOpen,
-      egoBrowserExpanded,
-      egoBrowserTargetUrl,
-      openEgoBrowser,
-      closeEgoBrowser,
-      toggleEgoBrowser,
-      toggleEgoBrowserExpanded,
+      activePluginDock,
+      openPluginDock,
+      closePluginDock,
+      togglePluginDock,
+      togglePluginDockExpanded,
       activeCapabilityRun,
       setActiveCapabilityRun,
       projectViewMode,
@@ -5554,13 +5586,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearReportFileDiff,
       toggleExecutionDrawer,
       closeExecutionDrawer,
-      egoBrowserDockOpen,
-      egoBrowserExpanded,
-      egoBrowserTargetUrl,
-      openEgoBrowser,
-      closeEgoBrowser,
-      toggleEgoBrowser,
-      toggleEgoBrowserExpanded,
+      activePluginDock,
+      openPluginDock,
+      closePluginDock,
+      togglePluginDock,
+      togglePluginDockExpanded,
       openGlobalChatWithProjects,
       activeCapabilityRun,
       projectViewMode,

@@ -1,0 +1,329 @@
+import path from "node:path";
+import { WebSocket } from "ws";
+import {
+  EGO_BROWSER_API_PREFIX,
+  EGO_BROWSER_PLUGIN_ID,
+  EgoBrowserCdpBodySchema,
+  EgoBrowserClientWsMessageSchema,
+  EgoBrowserCreateTabBodySchema,
+  EgoBrowserEvaluateBodySchema,
+  EgoBrowserInteractBodySchema,
+  EgoBrowserLaunchBodySchema,
+  EgoBrowserNavigateBodySchema,
+  EgoBrowserProvisionBodySchema,
+  EgoBrowserViewportBodySchema,
+} from "@gamestudio/protocol";
+import {
+  assertUserPermission,
+  requireUserSession,
+  validateInput,
+} from "../../http/middleware.js";
+import type { SessionRole } from "../../scheduling/runtime-driver.js";
+import type { ServerConfig } from "../../config.js";
+import type { StudioPluginService } from "../../services/studio-plugin-service.js";
+import type { StudioServerPlugin } from "../types.js";
+import {
+  EgoBrowserPluginService,
+  type EgoBrowserPluginHooks,
+} from "./browser-service.js";
+import { loadEgoBrowserManifest } from "./manifest.js";
+
+const EGO_MCP_ALLOWED_ROLES = new Set<SessionRole>([
+  "worker",
+  "explorer",
+  "integrator",
+]);
+
+/** 构建 Ego Light 独立隔离内嵌浏览器服务端插件（严格走统一插件宿主，零核心硬编码） */
+export function createEgoBrowserServerPlugin(deps: {
+  config: ServerConfig;
+  studioPluginService: StudioPluginService;
+  hooks?: EgoBrowserPluginHooks;
+}): StudioServerPlugin {
+  const manifest = loadEgoBrowserManifest();
+  const pluginDataDir = path.join(deps.config.dataDir, "plugins", EGO_BROWSER_PLUGIN_ID);
+  const service = new EgoBrowserPluginService(
+    pluginDataDir,
+    deps.studioPluginService,
+    deps.hooks,
+  );
+  const activeSockets = new Set<WebSocket>();
+
+  const closeActiveSockets = () => {
+    for (const sock of Array.from(activeSockets)) {
+      activeSockets.delete(sock);
+      try {
+        sock.close(1000, "PLUGIN_DISABLED");
+      } catch {
+        try {
+          sock.terminate();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+
+  return {
+    id: EGO_BROWSER_PLUGIN_ID,
+    manifest,
+    deprecatedConfigKeys: ["mode", "executablePath", "cliPath"],
+
+    registerRoutes(app, host) {
+      const userGuard = requireUserSession(host.appCtx);
+      const base = EGO_BROWSER_API_PREFIX;
+
+      app.get(`${base}/status`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        return service.getStatus();
+      });
+
+      app.post(`${base}/runtime/provision`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserProvisionBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_PROVISION_INPUT",
+        );
+        return service.provisionRuntime(body);
+      });
+
+      app.delete(`${base}/runtime`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        return service.removeRuntime();
+      });
+
+      app.post(`${base}/profile/reset`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        return service.resetProfile();
+      });
+
+      app.post(`${base}/launch`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserLaunchBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_LAUNCH_INPUT",
+        );
+        return service.launch(body);
+      });
+
+      app.post(`${base}/stop`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        service.assertPluginActive();
+        return service.stop();
+      });
+
+      app.post(`${base}/tabs`, { preHandler: userGuard }, async (req, reply) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserCreateTabBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_TAB_INPUT",
+        );
+        return reply.status(201).send(await service.createTab(body));
+      });
+
+      app.post(
+        `${base}/tabs/:tabId/activate`,
+        { preHandler: userGuard },
+        async (req) => {
+          assertUserPermission(host.appCtx, req.authUser!, "view");
+          const { tabId } = req.params as { tabId: string };
+          return service.activateTab(tabId);
+        },
+      );
+
+      app.delete(`${base}/tabs/:tabId`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const { tabId } = req.params as { tabId: string };
+        return service.closeTab(tabId);
+      });
+
+      app.post(`${base}/navigate`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserNavigateBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_NAVIGATE_INPUT",
+        );
+        return service.navigate(body);
+      });
+
+      app.post(`${base}/reload`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = (req.body ?? {}) as { tabId?: string };
+        return service.reload(body.tabId);
+      });
+
+      app.post(`${base}/back`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = (req.body ?? {}) as { tabId?: string };
+        return service.goBack(body.tabId);
+      });
+
+      app.post(`${base}/forward`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = (req.body ?? {}) as { tabId?: string };
+        return service.goForward(body.tabId);
+      });
+
+      app.post(`${base}/viewport`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserViewportBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_VIEWPORT_INPUT",
+        );
+        return service.setViewport(body);
+      });
+
+      app.post(`${base}/snapshot`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = (req.body ?? {}) as { tabId?: string };
+        return service.captureSnapshot(body.tabId);
+      });
+
+      app.post(`${base}/screenshot`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = (req.body ?? {}) as { tabId?: string; fullPage?: boolean };
+        return service.captureScreenshot({
+          tabId: body.tabId,
+          fullPage: Boolean(body.fullPage),
+        });
+      });
+
+      app.post(`${base}/interact`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserInteractBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_INTERACT_INPUT",
+        );
+        return service.interact(body);
+      });
+
+      app.post(`${base}/eval`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserEvaluateBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_EVAL_INPUT",
+        );
+        return service.evaluate(body);
+      });
+
+      app.post(`${base}/cdp`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserCdpBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_CDP_INPUT",
+        );
+        return service.sendCdp(body);
+      });
+
+      app.get(`${base}/console`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        service.assertPluginActive();
+        const q = (req.query ?? {}) as { limit?: string; clear?: string };
+        return {
+          entries: service.getConsoleEntries(
+            q.limit ? Number(q.limit) : 100,
+            q.clear === "1" || q.clear === "true",
+          ),
+        };
+      });
+
+      app.post(`${base}/mcp`, { preHandler: userGuard }, async (req, reply) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const res = await service.handleMcpRpcRequest(
+          (req.body ?? {}) as Record<string, unknown>,
+        );
+        if (res === null) {
+          return reply.status(202).send();
+        }
+        return res;
+      });
+    },
+
+    wsChannels: [
+      {
+        channel: "stream",
+        onConnect({ ws }) {
+          activeSockets.add(ws);
+          const unsubscribe = service.subscribeClient((evt) => {
+            if (ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(JSON.stringify(evt));
+              } catch {
+                // ignore
+              }
+            }
+          });
+
+          ws.on("message", (raw) => {
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(raw.toString("utf8"));
+            } catch {
+              return;
+            }
+            const validated = EgoBrowserClientWsMessageSchema.safeParse(parsed);
+            if (!validated.success) return;
+            if (validated.data.type === "ping") {
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: "pong", timestamp: Date.now() }));
+              }
+              return;
+            }
+            void service.handleClientWsMessage(validated.data).catch((err) => {
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(
+                  JSON.stringify({
+                    type: "error",
+                    code: "EGO_WS_COMMAND_FAILED",
+                    message: err instanceof Error ? err.message : String(err),
+                  }),
+                );
+              }
+            });
+          });
+
+          const cleanup = () => {
+            activeSockets.delete(ws);
+            unsubscribe();
+          };
+          ws.on("close", cleanup);
+          ws.on("error", () => {
+            cleanup();
+            try {
+              ws.terminate();
+            } catch {
+              // ignore
+            }
+          });
+        },
+      },
+    ],
+
+    mcpProvider: {
+      serverName: "gs-ego-browser",
+      allowedRoles: EGO_MCP_ALLOWED_ROLES,
+      isEnabled: () => service.shouldAutoMountWorkerMcp(),
+      handleRpc: (body) => service.handleMcpRpcRequest(body),
+    },
+
+    async onStateChanged(record) {
+      if (!record.installed || !record.enabled) {
+        await service.stop();
+        closeActiveSockets();
+      }
+    },
+
+    async close() {
+      closeActiveSockets();
+      await service.close();
+    },
+  };
+}

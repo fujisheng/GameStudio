@@ -5,7 +5,6 @@ import type { Duplex } from "node:stream";
 import type Database from "better-sqlite3";
 import { WebSocket, WebSocketServer } from "ws";
 import {
-  EgoBrowserClientWsMessageSchema,
   RunnerToServerMessageSchema,
   type DiscussionToolEvent,
   type Gate,
@@ -17,7 +16,7 @@ import {
   type Task,
   type TaskRun,
 } from "@gamestudio/protocol";
-import type { AuthService } from "../auth/auth-service.js";
+import type { AuthService, AuthUser } from "../auth/auth-service.js";
 import {
   AuthError,
   hashToken,
@@ -56,7 +55,13 @@ import {
   type TaskService,
 } from "../services/task-service.js";
 import type { TranscriptCoalescer } from "./transcript-buffer.js";
-import type { EgoBrowserService } from "../services/ego-browser/ego-browser-service.js";
+
+export interface RegisteredPluginWsChannel {
+  pluginId: string;
+  channel: string;
+  isActive: () => boolean;
+  onConnect: (ws: WebSocket, user: AuthUser) => void;
+}
 
 const SWEEP_INTERVAL_MS = 15_000;
 const DAILY_MAINTENANCE_MS = 24 * 3600 * 1000;
@@ -192,8 +197,8 @@ function rejectUpgrade(
 export class WsHub {
   private readonly runnerWss = new WebSocketServer({ noServer: true });
   private readonly clientWss = new WebSocketServer({ noServer: true });
-  private readonly egoBrowserWss = new WebSocketServer({ noServer: true });
-  private egoBrowserService: EgoBrowserService | null = null;
+  private readonly pluginWss = new WebSocketServer({ noServer: true });
+  private readonly pluginWsChannels = new Map<string, RegisteredPluginWsChannel>();
   private readonly runnerSockets = new Map<string, WebSocket>();
   private readonly activeRunnerSockets = new Set<WebSocket>();
   private readonly runnerStates = new WeakMap<WebSocket, RunnerSocketState>();
@@ -219,12 +224,26 @@ export class WsHub {
   constructor(private readonly deps: WsHubOptions) {
     this.runnerWss.on("error", () => {});
     this.clientWss.on("error", () => {});
-    this.egoBrowserWss.on("error", () => {});
+    this.pluginWss.on("error", () => {});
   }
 
-  /** 绑定 Ego Light 内嵌浏览器服务，用于承载 /ws/plugin/ego-browser 实时画面流与交互 */
-  setEgoBrowserService(service: EgoBrowserService | null): void {
-    this.egoBrowserService = service;
+  /** 注册通用插件 WebSocket 通道（挂载路径：/ws/plugins/:pluginId/:channel） */
+  registerPluginWsChannel(def: RegisteredPluginWsChannel): void {
+    const key = `${def.pluginId}/${def.channel}`;
+    this.pluginWsChannels.set(key, def);
+  }
+
+  unregisterPluginWsChannel(pluginId: string, channel?: string): void {
+    if (channel) {
+      this.pluginWsChannels.delete(`${pluginId}/${channel}`);
+      return;
+    }
+    const prefix = `${pluginId}/`;
+    for (const key of Array.from(this.pluginWsChannels.keys())) {
+      if (key.startsWith(prefix)) {
+        this.pluginWsChannels.delete(key);
+      }
+    }
   }
 
   /** 将 WebSocket 升级路由及后台定时器挂载到 HTTP Server */
@@ -950,6 +969,7 @@ export class WsHub {
     await Promise.all(closings);
     await new Promise<void>((resolve) => this.runnerWss.close(() => resolve()));
     await new Promise<void>((resolve) => this.clientWss.close(() => resolve()));
+    await new Promise<void>((resolve) => this.pluginWss.close(() => resolve()));
     await this.deps.transcriptCoalescer.stop();
   }
 
@@ -1159,7 +1179,10 @@ export class WsHub {
       return;
     }
 
-    if (pathname === "/ws/plugin/ego-browser") {
+    const pluginWsMatch = /^\/ws\/plugins\/([a-z0-9._-]+)\/([a-z0-9._-]+)$/.exec(
+      pathname,
+    );
+    if (pluginWsMatch) {
       const cookies = parseCookiesHeader(req.headers.cookie);
       const rawSession =
         cookies[this.deps.config.cookieName] ||
@@ -1170,78 +1193,23 @@ export class WsHub {
         rejectUpgrade(socket, 401, "UNAUTHORIZED");
         return;
       }
-      if (!this.egoBrowserService || !this.egoBrowserService.isPluginActive()) {
+      const key = `${pluginWsMatch[1]}/${pluginWsMatch[2]}`;
+      const channel = this.pluginWsChannels.get(key);
+      if (!channel) {
+        rejectUpgrade(socket, 404, "NOT_FOUND");
+        return;
+      }
+      if (!channel.isActive()) {
         rejectUpgrade(socket, 403, "PLUGIN_DISABLED");
         return;
       }
-      this.egoBrowserWss.handleUpgrade(req, socket, head, (ws) => {
-        this.onEgoBrowserClientConnected(ws);
+      this.pluginWss.handleUpgrade(req, socket, head, (ws) => {
+        channel.onConnect(ws, user);
       });
       return;
     }
 
     rejectUpgrade(socket, 404, "NOT_FOUND");
-  }
-
-  private onEgoBrowserClientConnected(ws: WebSocket): void {
-    const service = this.egoBrowserService;
-    if (!service) {
-      ws.close();
-      return;
-    }
-
-    const unsubscribe = service.subscribeClient((evt) => {
-      if (ws.readyState === WebSocket.OPEN) {
-        try {
-          ws.send(JSON.stringify(evt));
-        } catch {
-          // ignore send errors
-        }
-      }
-    });
-
-    ws.on("message", (raw) => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw.toString("utf8"));
-      } catch {
-        return;
-      }
-      const validated = EgoBrowserClientWsMessageSchema.safeParse(parsed);
-      if (!validated.success) {
-        return;
-      }
-      if (validated.data.type === "ping") {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "pong", timestamp: Date.now() }));
-        }
-        return;
-      }
-      void service.handleClientWsMessage(validated.data).catch((err) => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(
-            JSON.stringify({
-              type: "error",
-              code: "EGO_WS_COMMAND_FAILED",
-              message: err instanceof Error ? err.message : String(err),
-            }),
-          );
-        }
-      });
-    });
-
-    const cleanup = () => {
-      unsubscribe();
-    };
-    ws.on("close", cleanup);
-    ws.on("error", () => {
-      cleanup();
-      try {
-        ws.terminate();
-      } catch {
-        // ignore
-      }
-    });
   }
 
   private onRunnerConnected(ws: WebSocket, state: RunnerSocketState): void {

@@ -1,13 +1,8 @@
 import { z } from "zod";
 
 export const EGO_BROWSER_PLUGIN_ID = "gs.ego-browser";
-
-/** Ego 浏览器运行模式：独立内嵌无头内核（推荐） vs 复用本机已安装 Ego Lite 会话 */
-export const EgoBrowserModeSchema = z.enum([
-  "embedded_kernel",
-  "attach_local",
-]);
-export type EgoBrowserMode = z.infer<typeof EgoBrowserModeSchema>;
+export const EGO_BROWSER_API_PREFIX = "/api/plugins/gs.ego-browser";
+export const EGO_BROWSER_WS_PATH = "/ws/plugins/gs.ego-browser/stream";
 
 /** 内嵌浏览器视口预设 */
 export const EgoBrowserViewportPresetSchema = z.enum([
@@ -19,26 +14,59 @@ export type EgoBrowserViewportPreset = z.infer<
   typeof EgoBrowserViewportPresetSchema
 >;
 
-/** 探测到的内核类型 */
-export const EgoBrowserKernelKindSchema = z.enum([
-  "ego_lite",
-  "chromium_fallback",
-  "none",
+/** 插件自有独立浏览器内核准备状态 */
+export const EgoBrowserRuntimeStatusSchema = z.enum([
+  "not_installed",
+  "downloading",
+  "extracting",
+  "ready",
+  "error",
 ]);
-export type EgoBrowserKernelKind = z.infer<typeof EgoBrowserKernelKindSchema>;
+export type EgoBrowserRuntimeStatus = z.infer<
+  typeof EgoBrowserRuntimeStatusSchema
+>;
 
-/** 本机 Ego Lite 与 CLI 环境探测结果 */
-export const EgoBrowserDetectionSchema = z.object({
-  installed: z.boolean(),
-  kernelKind: EgoBrowserKernelKindSchema,
+/** 独立便携内核（Chrome for Testing chrome-headless-shell）下载源 */
+export const EgoBrowserMirrorSourceSchema = z.enum([
+  "auto",
+  "npmmirror",
+  "official",
+  "custom",
+]);
+export type EgoBrowserMirrorSource = z.infer<
+  typeof EgoBrowserMirrorSourceSchema
+>;
+
+/** 插件自有独立隔离内核状态信息（绝不引用本机已安装浏览器） */
+export const EgoBrowserRuntimeInfoSchema = z.object({
+  status: EgoBrowserRuntimeStatusSchema,
+  ready: z.boolean(),
+  managedDir: z.string(),
   executablePath: z.string().nullable(),
-  cliPath: z.string().nullable(),
   version: z.string().nullable(),
-  chromiumVersion: z.string().nullable(),
-  localDesktopRunning: z.boolean(),
-  note: z.string(),
+  platform: z.string(),
+  channel: z.string().default("Stable"),
+  source: z.string().nullable(),
+  progressPercent: z.number().min(0).max(100).default(0),
+  downloadedBytes: z.number().int().nonnegative().default(0),
+  totalBytes: z.number().int().nonnegative().nullable().default(null),
+  error: z.string().nullable().default(null),
+  isolationNote: z.string(),
 });
-export type EgoBrowserDetection = z.infer<typeof EgoBrowserDetectionSchema>;
+export type EgoBrowserRuntimeInfo = z.infer<
+  typeof EgoBrowserRuntimeInfoSchema
+>;
+
+/** 准备/下载插件自有独立便携内核请求体 */
+export const EgoBrowserProvisionBodySchema = z.object({
+  mirror: EgoBrowserMirrorSourceSchema.optional(),
+  customMirrorUrl: z.string().trim().max(500).optional(),
+  version: z.string().trim().max(64).optional(),
+  forceReinstall: z.boolean().optional().default(false),
+});
+export type EgoBrowserProvisionBody = z.infer<
+  typeof EgoBrowserProvisionBodySchema
+>;
 
 /** 内嵌浏览器标签页快照 */
 export const EgoBrowserTabSchema = z.object({
@@ -89,17 +117,6 @@ export const EgoBrowserSnapshotSchema = z.object({
 });
 export type EgoBrowserSnapshot = z.infer<typeof EgoBrowserSnapshotSchema>;
 
-/** 本机桌面 Ego Lite 的 TaskSpace 摘要（attach_local 模式） */
-export const EgoLocalTaskSpaceSchema = z.object({
-  id: z.union([z.number(), z.string()]),
-  name: z.string(),
-  ownership: z.string(),
-  profileId: z.string().optional(),
-  profileName: z.string().optional(),
-  recentTabTitles: z.array(z.string()).default([]),
-});
-export type EgoLocalTaskSpace = z.infer<typeof EgoLocalTaskSpaceSchema>;
-
 /** 内嵌浏览器视口尺寸 */
 export const EgoBrowserViewportSchema = z.object({
   width: z.number().int().min(320).max(2560),
@@ -125,36 +142,45 @@ export const EgoBrowserMcpInfoSchema = z.object({
 });
 export type EgoBrowserMcpInfo = z.infer<typeof EgoBrowserMcpInfoSchema>;
 
-/** 内嵌浏览器插件完整运行状态 */
+/** 内嵌浏览器插件完整运行状态（严格自托管独立实例） */
 export const EgoBrowserStatusResponseSchema = z.object({
   pluginId: z.string(),
   pluginInstalled: z.boolean(),
   pluginEnabled: z.boolean(),
-  mode: EgoBrowserModeSchema,
   running: z.boolean(),
   status: z.enum(["stopped", "starting", "running", "error"]),
   error: z.string().nullable(),
+  instanceId: z.string().nullable(),
   cdpWsUrl: z.string().nullable(),
-  serverName: z.string().nullable(),
   profileDir: z.string(),
+  runtime: EgoBrowserRuntimeInfoSchema,
   activeTabId: z.string().nullable(),
   tabs: z.array(EgoBrowserTabSchema),
   viewport: EgoBrowserViewportSchema,
   screencastActive: z.boolean(),
   connectedClients: z.number().int().nonnegative(),
   consoleCount: z.number().int().nonnegative(),
-  detection: EgoBrowserDetectionSchema,
   mcp: EgoBrowserMcpInfoSchema,
 });
 export type EgoBrowserStatusResponse = z.infer<
   typeof EgoBrowserStatusResponseSchema
 >;
 
-/** 启动 / 重启内核请求体 */
+/** 重置独立浏览器 Profile 响应体 */
+export const EgoBrowserResetProfileResponseSchema = z.object({
+  ok: z.literal(true),
+  profileDir: z.string(),
+  status: EgoBrowserStatusResponseSchema,
+});
+export type EgoBrowserResetProfileResponse = z.infer<
+  typeof EgoBrowserResetProfileResponseSchema
+>;
+
+/** 启动独立内嵌浏览器请求体 */
 export const EgoBrowserLaunchBodySchema = z.object({
-  mode: EgoBrowserModeSchema.optional(),
   url: z.string().trim().max(4096).optional(),
   viewport: EgoBrowserViewportSchema.partial().optional(),
+  autoProvision: z.boolean().optional(),
 });
 export type EgoBrowserLaunchBody = z.infer<typeof EgoBrowserLaunchBodySchema>;
 
@@ -174,12 +200,6 @@ export const EgoBrowserCreateTabBodySchema = z.object({
 export type EgoBrowserCreateTabBody = z.infer<
   typeof EgoBrowserCreateTabBodySchema
 >;
-
-/** 切换模式请求体 */
-export const EgoBrowserSetModeBodySchema = z.object({
-  mode: EgoBrowserModeSchema,
-});
-export type EgoBrowserSetModeBody = z.infer<typeof EgoBrowserSetModeBodySchema>;
 
 /** 视口调整请求体 */
 export const EgoBrowserViewportBodySchema = z.object({
@@ -211,7 +231,7 @@ export const EgoBrowserCdpBodySchema = z.object({
 });
 export type EgoBrowserCdpBody = z.infer<typeof EgoBrowserCdpBodySchema>;
 
-/** 语义元素交互请求体（点击/填充/按键） */
+/** 语义元素交互请求体（点击/填充/按键/滚动） */
 export const EgoBrowserInteractBodySchema = z.object({
   action: z.enum(["click", "fill", "press_key", "scroll"]),
   target: z.string().trim().min(1).max(512).optional(),

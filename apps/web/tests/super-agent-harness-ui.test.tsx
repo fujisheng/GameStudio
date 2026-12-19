@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_MODEL_FALLBACK_POLICY,
+  StudioPluginManifestSchema,
   type ExplorePlan,
   type SprintContract,
   type StandingRuleProposal,
@@ -936,30 +937,65 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
     const { result } = renderHook(() => useStudio(), { wrapper });
 
     act(() => {
-      result.current.openEgoBrowser("https://example.com");
+      result.current.setStudioPluginsSnapshot([
+        ...result.current.studioPlugins.filter(
+          (plugin) => plugin.manifest.id !== "gs.ego-browser",
+        ),
+        {
+          manifest: StudioPluginManifestSchema.parse({
+            id: "gs.ego-browser",
+            name: "Ego Light 内嵌浏览器",
+            description: "独立隔离内核浏览器插件",
+            version: "2.0.0",
+            author: "GameStudio",
+            icon: "globe",
+            kind: "tool",
+            source: "local",
+            engineTypes: [],
+            capabilities: ["embedded_browser"],
+            tags: [],
+            priority: 220,
+            defaultInstalled: false,
+            defaultEnabled: true,
+            removable: true,
+            previewSubdirs: [],
+            contributes: { rightDockPanel: true },
+          }),
+          installed: true,
+          enabled: true,
+          status: "active",
+          config: {},
+          installedAt: Date.now(),
+          updatedAt: Date.now(),
+        },
+      ]);
     });
-    expect(result.current.egoBrowserDockOpen).toBe(true);
+
+    act(() => {
+      result.current.openPluginDock("gs.ego-browser", { url: "https://example.com" });
+    });
+    expect(result.current.activePluginDock?.pluginId).toBe("gs.ego-browser");
 
     act(() => {
       result.current.openCreativeReport("plan-mutex-1", "proj-1", {
         mode: "drawer",
       });
     });
-    expect(result.current.egoBrowserDockOpen).toBe(false);
+    expect(result.current.activePluginDock).toBeNull();
     expect(result.current.executionDrawerOpen).toBe(true);
     expect(result.current.selectedExecutionPlanId).toBe("plan-mutex-1");
 
     act(() => {
-      result.current.openEgoBrowser("https://example.com/2");
+      result.current.openPluginDock("gs.ego-browser", { url: "https://example.com/2" });
     });
-    expect(result.current.egoBrowserDockOpen).toBe(true);
+    expect(result.current.activePluginDock?.pluginId).toBe("gs.ego-browser");
 
     act(() => {
       result.current.openCreativeReport("plan-mutex-2", "proj-1", {
         mode: "fullpage",
       });
     });
-    expect(result.current.egoBrowserDockOpen).toBe(false);
+    expect(result.current.activePluginDock).toBeNull();
     expect(result.current.executionDrawerOpen).toBe(false);
     expect(result.current.selectedCreativePlanId).toBe("plan-mutex-2");
   });
