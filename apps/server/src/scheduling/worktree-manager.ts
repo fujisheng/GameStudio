@@ -514,7 +514,7 @@ export class WorktreeManager {
         wtReal,
         params.snapshotUsed === true,
       );
-      this.runPrepareHooks(rootReal, wtReal);
+      await this.runPrepareHooks(rootReal, wtReal);
     } catch (err) {
       await this.removeWorktreeInternal(rootReal, {
         projectRoot: rootReal,
@@ -579,7 +579,7 @@ export class WorktreeManager {
     return true;
   }
 
-  private runPrepareHooks(rootReal: string, wtReal: string): void {
+  private async runPrepareHooks(rootReal: string, wtReal: string): Promise<void> {
     const prepareConfigPath = path.join(
       rootReal,
       ".gamestudio",
@@ -597,7 +597,9 @@ export class WorktreeManager {
       commands?: Array<{ command?: string; timeoutSec?: number }>;
     };
     try {
-      parsed = JSON.parse(fs.readFileSync(prepareConfigPath, "utf8")) as typeof parsed;
+      parsed = JSON.parse(
+        await fs.promises.readFile(prepareConfigPath, "utf8"),
+      ) as typeof parsed;
     } catch (err) {
       throw new Error(
         `Worktree prepare config invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
@@ -625,12 +627,25 @@ export class WorktreeManager {
         const isWin = process.platform === "win32";
         const shellBin = isWin ? process.env.ComSpec || "cmd.exe" : "/bin/sh";
         const shellArgs = isWin ? ["/d", "/s", "/c", item.command] : ["-c", item.command];
-        execFileSync(shellBin, shellArgs, {
-          cwd: wtReal,
-          timeout: timeoutMs,
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-          windowsHide: true,
+        await new Promise<void>((resolve, reject) => {
+          execFile(
+            shellBin,
+            shellArgs,
+            {
+              cwd: wtReal,
+              timeout: timeoutMs,
+              encoding: "utf8",
+              maxBuffer: 10 * 1024 * 1024,
+              windowsHide: true,
+            },
+            (err) => {
+              if (err) {
+                reject(err);
+                return;
+              }
+              resolve();
+            },
+          );
         });
       } catch (err) {
         throw new Error(
@@ -668,7 +683,7 @@ export class WorktreeManager {
         throwOnError: false,
       });
       if (fs.existsSync(resolvedWt)) {
-        fs.rmSync(resolvedWt, { recursive: true, force: true });
+        await fs.promises.rm(resolvedWt, { recursive: true, force: true });
       }
     }
 

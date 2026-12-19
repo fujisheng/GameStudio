@@ -802,19 +802,31 @@ export function StudioGlobalDispatcherChatView({
       })
     : null;
 
-  const isLiveStage =
+  const activeTurnStage =
     derivedStatus?.stage === "received" ||
     derivedStatus?.stage === "planning" ||
-    derivedStatus?.stage === "working";
+    derivedStatus?.stage === "working"
+      ? derivedStatus.stage
+      : null;
 
   useEffect(() => {
-    if (!isLiveStage) return;
+    if (!activeTurnStage) return;
     setNowMs(Date.now());
-    const timer = setInterval(() => {
+  }, [activeTurnStage, pendingTurn?.clientId]);
+
+  const needsPlanningTimeoutCheck =
+    derivedStatus?.stage === "planning" &&
+    Number.isFinite(planningTimeoutMs) &&
+    planningTimeoutMs > 0;
+
+  useEffect(() => {
+    if (!needsPlanningTimeoutCheck || !derivedStatus) return;
+    const remainingMs = Math.max(250, planningTimeoutMs - derivedStatus.elapsedMs + 50);
+    const timer = setTimeout(() => {
       setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [isLiveStage]);
+    }, remainingMs);
+    return () => clearTimeout(timer);
+  }, [needsPlanningTimeoutCheck, planningTimeoutMs, derivedStatus?.stage, derivedStatus?.elapsedMs]);
 
   useEffect(() => {
     if (

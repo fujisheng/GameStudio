@@ -505,7 +505,12 @@ function buildDiffRawUrl(
   return `/api/projects/${encodeURIComponent(projectId)}/task-reports/${encodeURIComponent(taskId)}/diff-raw?path=${encodeURIComponent(filePath)}&side=${side}`;
 }
 
+const MAX_IMMUTABLE_MANIFEST_CACHE = 64;
+const FULL_COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
+
 export class TaskReportDiffService {
+  private readonly commitRangeManifestCache = new Map<string, GitManifestEntry[]>();
+
   constructor(private readonly db: Database.Database) {}
 
   private isGitRepo(dir: string): boolean {
@@ -764,6 +769,36 @@ export class TaskReportDiffService {
   private collectGitEntries(
     ctx: Extract<ResolvedGitContext, { available: true }>,
   ): GitManifestEntry[] {
+    const isImmutableShaPair =
+      ctx.mode === "commit_range" &&
+      FULL_COMMIT_SHA_RE.test(ctx.baseRef) &&
+      Boolean(ctx.headRef && FULL_COMMIT_SHA_RE.test(ctx.headRef));
+    if (isImmutableShaPair) {
+      const cacheKey = `${ctx.gitCwd}::${ctx.baseRef}::${ctx.headRef}`;
+      const cached = this.commitRangeManifestCache.get(cacheKey);
+      if (cached) {
+        this.commitRangeManifestCache.delete(cacheKey);
+        this.commitRangeManifestCache.set(cacheKey, cached);
+        return cached;
+      }
+      const computed = this.computeGitEntriesUncached(ctx);
+      if (computed.cacheable) {
+        this.commitRangeManifestCache.set(cacheKey, computed.entries);
+        if (this.commitRangeManifestCache.size > MAX_IMMUTABLE_MANIFEST_CACHE) {
+          const oldestKey = this.commitRangeManifestCache.keys().next().value;
+          if (oldestKey !== undefined) {
+            this.commitRangeManifestCache.delete(oldestKey);
+          }
+        }
+      }
+      return computed.entries;
+    }
+    return this.computeGitEntriesUncached(ctx).entries;
+  }
+
+  private computeGitEntriesUncached(
+    ctx: Extract<ResolvedGitContext, { available: true }>,
+  ): { entries: GitManifestEntry[]; cacheable: boolean } {
     const diffRangeArgs =
       ctx.mode === "worktree" ? [ctx.baseRef] : [ctx.baseRef, ctx.headRef!];
 
@@ -876,7 +911,10 @@ export class TaskReportDiffService {
       }
     }
 
-    return entries;
+    return {
+      entries,
+      cacheable: nameStatusRes.exitCode === 0 && numstatRes.exitCode === 0,
+    };
   }
 
   private mergeWithReportFiles(

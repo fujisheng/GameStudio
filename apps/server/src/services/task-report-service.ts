@@ -28,7 +28,6 @@ import {
 import { parseJson, ServiceError, stringifyJson } from "./json-helpers.js";
 import { ensureProjectGitExcludeEntries } from "./gamestudio-paths.js";
 import {
-  linkJobsToKnowledge,
   scanProjectKnowledge,
   type ExcludedKnowledgeCandidate,
   type KnowledgeItemRef,
@@ -1378,17 +1377,308 @@ export class TaskReportService {
     return hydrated;
   }
 
+  private buildSingleTaskReportRecord(params: {
+    projectId: string;
+    taskId: string;
+    workspaceRoot: string | null;
+    job: WorkerJobRecordRow | null;
+    persisted: TaskReportRow | null;
+    ticketMeta: TicketMetaRow | null;
+    humanInputs: HumanInputRow[];
+    refs: { deliverables: KnowledgeItemRef[]; referencedDocs: KnowledgeItemRef[] } | undefined;
+    itemByPath: Map<string, ProjectKnowledgeItem>;
+    claimedExcludedPaths?: Set<string>;
+  }): TaskReportRecord | null {
+    const {
+      projectId,
+      taskId,
+      workspaceRoot,
+      job,
+      persisted,
+      ticketMeta,
+      humanInputs,
+      refs,
+      itemByPath,
+      claimedExcludedPaths,
+    } = params;
+    const gateReport = parseJson<GateReport | null>(job?.gate_report_json, null);
+
+    const autoProcessArtifacts: TaskReportProcessArtifact[] = [];
+    const autoWikiDocs: KnowledgeItemRef[] = [];
+    for (const d of refs?.deliverables ?? []) {
+      const fullItem = itemByPath.get(d.path);
+      if (fullItem?.admissionStatus === "excluded") {
+        claimedExcludedPaths?.add(fullItem.path);
+        autoProcessArtifacts.push({
+          path: fullItem.path,
+          name: fullItem.name,
+          title: fullItem.title,
+          category: fullItem.category,
+          kind: fullItem.kind,
+          docType: fullItem.docType,
+          ...(fullItem.rawUrl ? { rawUrl: fullItem.rawUrl } : {}),
+        });
+      } else {
+        autoWikiDocs.push(d);
+      }
+    }
+
+    let source: TaskReportSource;
+    let payload: TaskReportPayload;
+
+    if (persisted) {
+      source = persisted.source;
+      payload = parseTaskReportPayloadLenient({
+        reportType: persisted.report_type || undefined,
+        executiveSummary: persisted.executive_summary,
+        decisions: parseJson(persisted.decisions_json, []),
+        technicalChoices: parseJson(persisted.technical_choices_json, []),
+        architecture: parseJson(persisted.architecture_json, {}),
+        implementation: parseJson(persisted.implementation_json, {}),
+        outcome: parseJson(persisted.outcome_json, {}),
+        typedData: parseJson(persisted.typed_data_json, {}),
+        processArtifactPaths: parseJson(persisted.process_artifacts_json, []),
+        wikiDocsUpdated: parseJson(persisted.wiki_docs_updated_json, []),
+      });
+    } else if (job) {
+      source = "synthesized";
+      payload = synthesizePayloadFromJob({
+        job,
+        ticketMeta,
+        humanInputs,
+        gateReport,
+        processArtifacts: autoProcessArtifacts,
+        wikiDocsUpdated: autoWikiDocs,
+      });
+    } else {
+      return null;
+    }
+
+    const processArtifactMap = new Map<string, TaskReportProcessArtifact>();
+    for (const a of autoProcessArtifacts) {
+      processArtifactMap.set(a.path, a);
+    }
+    for (const p of payload.processArtifactPaths) {
+      const norm = normalizeArtifactRelPath(p, workspaceRoot);
+      if (!norm) continue;
+      const matched = itemByPath.get(norm);
+      if (matched) {
+        if (matched.admissionStatus === "excluded") {
+          claimedExcludedPaths?.add(matched.path);
+        }
+        processArtifactMap.set(matched.path, {
+          path: matched.path,
+          name: matched.name,
+          title: matched.title,
+          category: matched.category,
+          kind: matched.kind,
+          docType: matched.docType,
+          ...(matched.rawUrl ? { rawUrl: matched.rawUrl } : {}),
+        });
+      } else {
+        const kind = classifyProcessArtifactKind(norm);
+        const rawUrl =
+          kind === "image" || kind === "video" || kind === "audio"
+            ? `/api/projects/${encodeURIComponent(projectId)}/knowledge/raw?path=${encodeURIComponent(norm)}`
+            : undefined;
+        processArtifactMap.set(norm, {
+          path: norm,
+          name: path.posix.basename(norm),
+          title: path.posix.basename(norm),
+          category: "general",
+          kind,
+          ...(rawUrl ? { rawUrl } : {}),
+        });
+      }
+    }
+
+    const wikiDocMap = new Map<string, KnowledgeItemRef>();
+    for (const w of autoWikiDocs) {
+      wikiDocMap.set(w.path, w);
+    }
+    for (const p of payload.wikiDocsUpdated) {
+      const norm = p.replace(/\\/g, "/").replace(/^\/+/, "");
+      const matched = itemByPath.get(norm);
+      if (matched && matched.admissionStatus === "admitted") {
+        wikiDocMap.set(matched.path, {
+          path: matched.path,
+          name: matched.name,
+          title: matched.title,
+          category: matched.category,
+          kind: matched.kind,
+          docStatus: matched.docStatus,
+          sourceGroup: matched.sourceGroup,
+          docType: matched.docType,
+          admissionStatus: matched.admissionStatus,
+        });
+      }
+    }
+
+    const processArtifactsList = Array.from(processArtifactMap.values());
+    const resolvedTaskTypeParsed = SchedulingTaskTypeSchema.safeParse(job?.task_type);
+    const resolvedTitle = persisted?.title || job?.task_title || taskId;
+    const resolvedRoleLabel = persisted?.role_label || job?.role_label || "开发";
+    const resolvedTaskType: SchedulingTaskType = resolvedTaskTypeParsed.success
+      ? resolvedTaskTypeParsed.data
+      : classifySchedulingTaskType({
+          roleLabel: resolvedRoleLabel,
+          title: resolvedTitle,
+          mandate: job?.spec_md ?? "",
+        });
+
+    const typeResolution = resolveTaskReportType({
+      explicitReportType: persisted?.report_type || payload.reportType,
+      typedData: payload.typedData,
+      taskType: resolvedTaskType,
+      roleLabel: resolvedRoleLabel,
+      title: resolvedTitle,
+      mandate: job?.spec_md ?? "",
+      processArtifactKinds: processArtifactsList.map((a) => a.kind),
+    });
+
+    const completeness = computeTaskReportCompleteness(
+      payload,
+      typeResolution.reportType,
+    );
+    const startedAnchor = job?.started_at ?? job?.created_at ?? null;
+    const durationMs =
+      startedAnchor && job?.finished_at
+        ? Math.max(0, job.finished_at - startedAnchor)
+        : null;
+
+    const baseRecord: Omit<TaskReportRecord, "markdownContent"> = {
+      taskId,
+      projectId,
+      title: resolvedTitle,
+      roleLabel: resolvedRoleLabel,
+      taskType: resolvedTaskType,
+      reportType: typeResolution.reportType,
+      reportTypeInferred: typeResolution.inferred,
+      status: job?.status ?? "done",
+      source,
+      agentId: job?.agent_id ?? null,
+      modelId: job?.model_id ?? null,
+      modelTier: job?.model_tier ?? null,
+      attemptNo: job?.attempt_no ?? 1,
+      branchName: ticketMeta?.branch_name ?? null,
+      mergeCommitSha: ticketMeta?.merge_commit_sha ?? null,
+      durationMs,
+      executiveSummary: payload.executiveSummary,
+      decisions: payload.decisions,
+      technicalChoices: payload.technicalChoices,
+      architecture: payload.architecture,
+      implementation: payload.implementation,
+      outcome: payload.outcome,
+      typedData: payload.typedData ?? {},
+      gateReport,
+      processArtifacts: processArtifactsList,
+      wikiDocsUpdated: Array.from(wikiDocMap.values()),
+      completeness,
+      reportMdPath: persisted?.report_md_path ?? null,
+      createdAt: persisted?.created_at ?? job?.created_at ?? Date.now(),
+      updatedAt:
+        persisted?.updated_at ??
+        job?.finished_at ??
+        job?.updated_at ??
+        Date.now(),
+      finishedAt: job?.finished_at ?? null,
+    };
+
+    return {
+      ...baseRecord,
+      markdownContent: renderTaskReportMarkdown(baseRecord),
+    };
+  }
+
   getTaskReport(
     projectId: string,
     taskId: string,
     workspaceRoot: string | null,
   ): TaskReportRecord {
-    const all = this.listProjectTaskReports(projectId, workspaceRoot);
-    const found = all.reports.find((r) => r.taskId === taskId);
-    if (!found) {
+    const job =
+      (this.db
+        .prepare(
+          `SELECT * FROM orca_worker_jobs
+           WHERE id = ? AND project_id = ? AND archived_at IS NULL
+           LIMIT 1`,
+        )
+        .get(taskId, projectId) as WorkerJobRecordRow | undefined) ?? null;
+
+    const persisted =
+      (this.db
+        .prepare(
+          `SELECT * FROM task_reports
+           WHERE task_id = ? AND project_id = ?
+           LIMIT 1`,
+        )
+        .get(taskId, projectId) as TaskReportRow | undefined) ?? null;
+
+    if (!job && !persisted) {
       throw new ServiceError(`未找到任务报告: ${taskId}`, 404, "TASK_REPORT_NOT_FOUND");
     }
-    return found;
+
+    const ticketMeta =
+      (this.db
+        .prepare(
+          `SELECT id, branch_name, merge_commit_sha, latest_report_json, status
+           FROM scheduling_tickets WHERE id = ? AND project_id = ? LIMIT 1`,
+        )
+        .get(taskId, projectId) as TicketMetaRow | undefined) ?? null;
+
+    const humanInputs = this.db
+      .prepare(
+        `SELECT ticket_id, kind, text, created_at
+         FROM scheduling_inputs
+         WHERE ticket_id = ? AND from_human = 1
+         ORDER BY created_at ASC`,
+      )
+      .all(taskId) as HumanInputRow[];
+
+    const knowledgeJobs: KnowledgeJobInput[] = job
+      ? [
+          {
+            id: job.id,
+            roleLabel: job.role_label,
+            taskTitle: job.task_title,
+            specMd: job.spec_md,
+            resultSummary: job.result_summary,
+            status: job.status,
+            startedAt: job.started_at,
+            createdAt: job.created_at,
+            finishedAt: job.finished_at,
+          },
+        ]
+      : [];
+
+    const linked = new Map<
+      string,
+      { deliverables: KnowledgeItemRef[]; referencedDocs: KnowledgeItemRef[] }
+    >();
+    const fullKnowledge = scanProjectKnowledge(
+      projectId,
+      workspaceRoot,
+      knowledgeJobs,
+      { admission: "all", outLinked: linked },
+    );
+    const itemByPath = new Map<string, ProjectKnowledgeItem>(
+      fullKnowledge.items.map((item) => [item.path, item]),
+    );
+
+    const record = this.buildSingleTaskReportRecord({
+      projectId,
+      taskId,
+      workspaceRoot,
+      job,
+      persisted,
+      ticketMeta,
+      humanInputs,
+      refs: linked.get(taskId),
+      itemByPath,
+    });
+    if (!record) {
+      throw new ServiceError(`未找到任务报告: ${taskId}`, 404, "TASK_REPORT_NOT_FOUND");
+    }
+    return record;
   }
 
   listProjectTaskReports(
@@ -1449,13 +1739,16 @@ export class TaskReportService {
       finishedAt: j.finished_at,
     }));
 
+    const linked = new Map<
+      string,
+      { deliverables: KnowledgeItemRef[]; referencedDocs: KnowledgeItemRef[] }
+    >();
     const fullKnowledge = scanProjectKnowledge(
       projectId,
       workspaceRoot,
       knowledgeJobs,
-      { admission: "all" },
+      { admission: "all", outLinked: linked },
     );
-    const linked = linkJobsToKnowledge(knowledgeJobs, fullKnowledge.items);
     const itemByPath = new Map<string, ProjectKnowledgeItem>(
       fullKnowledge.items.map((item) => [item.path, item]),
     );
@@ -1480,198 +1773,21 @@ export class TaskReportService {
     const allReports: TaskReportRecord[] = [];
 
     for (const taskId of allTaskIds) {
-      const job = jobById.get(taskId) ?? null;
-      const persisted = reportByTaskId.get(taskId) ?? null;
-      const ticketMeta = ticketById.get(taskId) ?? null;
-      const refs = linked.get(taskId);
-      const gateReport = parseJson<GateReport | null>(job?.gate_report_json, null);
-
-      const autoProcessArtifacts: TaskReportProcessArtifact[] = [];
-      const autoWikiDocs: KnowledgeItemRef[] = [];
-      for (const d of refs?.deliverables ?? []) {
-        const fullItem = itemByPath.get(d.path);
-        if (fullItem?.admissionStatus === "excluded") {
-          claimedExcludedPaths.add(fullItem.path);
-          autoProcessArtifacts.push({
-            path: fullItem.path,
-            name: fullItem.name,
-            title: fullItem.title,
-            category: fullItem.category,
-            kind: fullItem.kind,
-            docType: fullItem.docType,
-            ...(fullItem.rawUrl ? { rawUrl: fullItem.rawUrl } : {}),
-          });
-        } else {
-          autoWikiDocs.push(d);
-        }
-      }
-
-      let source: TaskReportSource;
-      let payload: TaskReportPayload;
-
-      if (persisted) {
-        source = persisted.source;
-        payload = parseTaskReportPayloadLenient({
-          reportType: persisted.report_type || undefined,
-          executiveSummary: persisted.executive_summary,
-          decisions: parseJson(persisted.decisions_json, []),
-          technicalChoices: parseJson(persisted.technical_choices_json, []),
-          architecture: parseJson(persisted.architecture_json, {}),
-          implementation: parseJson(persisted.implementation_json, {}),
-          outcome: parseJson(persisted.outcome_json, {}),
-          typedData: parseJson(persisted.typed_data_json, {}),
-          processArtifactPaths: parseJson(persisted.process_artifacts_json, []),
-          wikiDocsUpdated: parseJson(persisted.wiki_docs_updated_json, []),
-        });
-      } else if (job) {
-        source = "synthesized";
-        payload = synthesizePayloadFromJob({
-          job,
-          ticketMeta,
-          humanInputs: humanInputsByTicket.get(taskId) ?? [],
-          gateReport,
-          processArtifacts: autoProcessArtifacts,
-          wikiDocsUpdated: autoWikiDocs,
-        });
-      } else {
-        continue;
-      }
-
-      // 合并显式记录的过程产物与自动关联的过程产物
-      const processArtifactMap = new Map<string, TaskReportProcessArtifact>();
-      for (const a of autoProcessArtifacts) {
-        processArtifactMap.set(a.path, a);
-      }
-      for (const p of payload.processArtifactPaths) {
-        const norm = normalizeArtifactRelPath(p, workspaceRoot);
-        if (!norm) continue;
-        const matched = itemByPath.get(norm);
-        if (matched) {
-          if (matched.admissionStatus === "excluded") {
-            claimedExcludedPaths.add(matched.path);
-          }
-          processArtifactMap.set(matched.path, {
-            path: matched.path,
-            name: matched.name,
-            title: matched.title,
-            category: matched.category,
-            kind: matched.kind,
-            docType: matched.docType,
-            ...(matched.rawUrl ? { rawUrl: matched.rawUrl } : {}),
-          });
-        } else {
-          const kind = classifyProcessArtifactKind(norm);
-          const rawUrl =
-            kind === "image" || kind === "video" || kind === "audio"
-              ? `/api/projects/${encodeURIComponent(projectId)}/knowledge/raw?path=${encodeURIComponent(norm)}`
-              : undefined;
-          processArtifactMap.set(norm, {
-            path: norm,
-            name: path.posix.basename(norm),
-            title: path.posix.basename(norm),
-            category: "general",
-            kind,
-            ...(rawUrl ? { rawUrl } : {}),
-          });
-        }
-      }
-
-      const wikiDocMap = new Map<string, KnowledgeItemRef>();
-      for (const w of autoWikiDocs) {
-        wikiDocMap.set(w.path, w);
-      }
-      for (const p of payload.wikiDocsUpdated) {
-        const norm = p.replace(/\\/g, "/").replace(/^\/+/, "");
-        const matched = itemByPath.get(norm);
-        if (matched && matched.admissionStatus === "admitted") {
-          wikiDocMap.set(matched.path, {
-            path: matched.path,
-            name: matched.name,
-            title: matched.title,
-            category: matched.category,
-            kind: matched.kind,
-            docStatus: matched.docStatus,
-            sourceGroup: matched.sourceGroup,
-            docType: matched.docType,
-            admissionStatus: matched.admissionStatus,
-          });
-        }
-      }
-
-      const processArtifactsList = Array.from(processArtifactMap.values());
-      const resolvedTaskTypeParsed = SchedulingTaskTypeSchema.safeParse(job?.task_type);
-      const resolvedTitle = persisted?.title || job?.task_title || taskId;
-      const resolvedRoleLabel = persisted?.role_label || job?.role_label || "开发";
-      const resolvedTaskType: SchedulingTaskType = resolvedTaskTypeParsed.success
-        ? resolvedTaskTypeParsed.data
-        : classifySchedulingTaskType({
-            roleLabel: resolvedRoleLabel,
-            title: resolvedTitle,
-            mandate: job?.spec_md ?? "",
-          });
-
-      const typeResolution = resolveTaskReportType({
-        explicitReportType: persisted?.report_type || payload.reportType,
-        typedData: payload.typedData,
-        taskType: resolvedTaskType,
-        roleLabel: resolvedRoleLabel,
-        title: resolvedTitle,
-        mandate: job?.spec_md ?? "",
-        processArtifactKinds: processArtifactsList.map((a) => a.kind),
-      });
-
-      const completeness = computeTaskReportCompleteness(
-        payload,
-        typeResolution.reportType,
-      );
-      const startedAnchor = job?.started_at ?? job?.created_at ?? null;
-      const durationMs =
-        startedAnchor && job?.finished_at
-          ? Math.max(0, job.finished_at - startedAnchor)
-          : null;
-
-      const baseRecord: Omit<TaskReportRecord, "markdownContent"> = {
-        taskId,
+      const record = this.buildSingleTaskReportRecord({
         projectId,
-        title: resolvedTitle,
-        roleLabel: resolvedRoleLabel,
-        taskType: resolvedTaskType,
-        reportType: typeResolution.reportType,
-        reportTypeInferred: typeResolution.inferred,
-        status: job?.status ?? "done",
-        source,
-        agentId: job?.agent_id ?? null,
-        modelId: job?.model_id ?? null,
-        modelTier: job?.model_tier ?? null,
-        attemptNo: job?.attempt_no ?? 1,
-        branchName: ticketMeta?.branch_name ?? null,
-        mergeCommitSha: ticketMeta?.merge_commit_sha ?? null,
-        durationMs,
-        executiveSummary: payload.executiveSummary,
-        decisions: payload.decisions,
-        technicalChoices: payload.technicalChoices,
-        architecture: payload.architecture,
-        implementation: payload.implementation,
-        outcome: payload.outcome,
-        typedData: payload.typedData ?? {},
-        gateReport,
-        processArtifacts: processArtifactsList,
-        wikiDocsUpdated: Array.from(wikiDocMap.values()),
-        completeness,
-        reportMdPath: persisted?.report_md_path ?? null,
-        createdAt: persisted?.created_at ?? job?.created_at ?? Date.now(),
-        updatedAt:
-          persisted?.updated_at ??
-          job?.finished_at ??
-          job?.updated_at ??
-          Date.now(),
-        finishedAt: job?.finished_at ?? null,
-      };
-
-      allReports.push({
-        ...baseRecord,
-        markdownContent: renderTaskReportMarkdown(baseRecord),
+        taskId,
+        workspaceRoot,
+        job: jobById.get(taskId) ?? null,
+        persisted: reportByTaskId.get(taskId) ?? null,
+        ticketMeta: ticketById.get(taskId) ?? null,
+        humanInputs: humanInputsByTicket.get(taskId) ?? [],
+        refs: linked.get(taskId),
+        itemByPath,
+        claimedExcludedPaths,
       });
+      if (record) {
+        allReports.push(record);
+      }
     }
 
     allReports.sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);

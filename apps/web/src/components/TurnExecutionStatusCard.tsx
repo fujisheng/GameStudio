@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { StudioIcon } from "./icons";
 import { QuoteSourceBadge } from "./quotes";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
@@ -134,6 +134,29 @@ const EMPTY_STATUS_QUOTE_SUMMARY: QuotedTargetSummary = {
   referencedQuotes: [],
   referencingMessageIds: [],
 };
+
+function LiveElapsedDuration({
+  baseElapsedMs,
+  active,
+}: {
+  baseElapsedMs: number;
+  active: boolean;
+}) {
+  const [extraMs, setExtraMs] = useState(0);
+
+  useEffect(() => {
+    setExtraMs(0);
+    if (!active) {
+      return;
+    }
+    const timer = setInterval(() => {
+      setExtraMs((prev) => prev + 1000);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [baseElapsedMs, active]);
+
+  return <span>已耗时 {formatElapsedCompact(baseElapsedMs + extraMs)}</span>;
+}
 
 export function TurnExecutionStatusCard({
   status,
@@ -309,7 +332,10 @@ export function TurnExecutionStatusCard({
               <span className="hidden sm:inline font-mono">
                 {activeAgent} · {effectiveModelLabel}
               </span>
-              <span>已耗时 {formatElapsedCompact(status.elapsedMs)}</span>
+              <LiveElapsedDuration
+                baseElapsedMs={status.elapsedMs}
+                active={isActive}
+              />
               {onOpenTrace &&
                 (status.stage === "working" || activeWorkers.length > 0) && (
                   <button

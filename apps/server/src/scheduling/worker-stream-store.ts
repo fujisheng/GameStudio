@@ -48,6 +48,9 @@ interface ActiveStreamBuffer {
   lastEmittedAt: number;
   lastLiveActivity: WorkerLiveActivity | null;
   dirty: boolean;
+  pendingChunks: string[];
+  totalChars: number;
+  maxChars: number;
 }
 
 export interface WorkerStreamStoreOptions {
@@ -282,11 +285,33 @@ export class WorkerStreamStore {
   private readonly trailingFlushTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly seqCounters = new Map<string, number>();
   private readonly emittedAssistantInTurn = new Set<string>();
+  private stmtMaxSeq: Database.Statement | null = null;
+  private stmtUpsertEntry: Database.Statement | null = null;
+  private stmtListByTicketLimited: Database.Statement | null = null;
+  private stmtListByTicketAssignmentLimited: Database.Statement | null = null;
 
   constructor(
     private readonly db: Database.Database,
     private readonly options: WorkerStreamStoreOptions = {},
   ) {}
+
+  private appendChunkToBuffer(buf: ActiveStreamBuffer, text: string, now: number): void {
+    const remaining = buf.maxChars - buf.totalChars;
+    if (remaining <= 0) return;
+    const piece = text.length > remaining ? text.slice(0, remaining) : text;
+    buf.pendingChunks.push(piece);
+    buf.totalChars += piece.length;
+    buf.entry.updatedAt = now;
+    buf.dirty = true;
+  }
+
+  private materializeBufferBody(buf: ActiveStreamBuffer): void {
+    if (buf.pendingChunks.length === 0) return;
+    const joined = buf.pendingChunks.join("");
+    buf.pendingChunks.length = 0;
+    buf.entry.body = (buf.entry.body + joined).slice(0, buf.maxChars);
+    buf.totalChars = buf.entry.body.length;
+  }
 
   private clearTrailingTimer(ticketId: string): void {
     const timer = this.trailingFlushTimers.get(ticketId);
@@ -305,7 +330,9 @@ export class WorkerStreamStore {
         this.activeThinkingBuf.get(ticketId),
         this.activeAssistantBuf.get(ticketId),
       ]) {
-        if (!buf || !buf.dirty || !buf.entry.body.trim()) continue;
+        if (!buf || !buf.dirty) continue;
+        this.materializeBufferBody(buf);
+        if (!buf.entry.body.trim()) continue;
         buf.dirty = false;
         buf.lastEmittedAt = now;
         this.persistEntry(buf.projectId, buf.entry);
@@ -319,11 +346,12 @@ export class WorkerStreamStore {
   private nextSeq(ticketId: string): number {
     let current = this.seqCounters.get(ticketId);
     if (current === undefined) {
-      const row = this.db
-        .prepare(
+      if (!this.stmtMaxSeq) {
+        this.stmtMaxSeq = this.db.prepare(
           "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM worker_stream_entries WHERE ticket_id = ?",
-        )
-        .get(ticketId) as { max_seq: number } | undefined;
+        );
+      }
+      const row = this.stmtMaxSeq.get(ticketId) as { max_seq: number } | undefined;
       current = row?.max_seq ?? 0;
     }
     const next = current + 1;
@@ -336,8 +364,8 @@ export class WorkerStreamStore {
       entry.quotes && entry.quotes.length > 0
         ? JSON.stringify(entry.quotes)
         : null;
-    this.db
-      .prepare(
+    if (!this.stmtUpsertEntry) {
+      this.stmtUpsertEntry = this.db.prepare(
         `INSERT INTO worker_stream_entries (
            id, project_id, ticket_id, assignment_id, seq, role, kind, subject, body,
            tool_call_id, tool_title, tool_kind, tool_status, tool_input_summary,
@@ -354,30 +382,31 @@ export class WorkerStreamStore {
            delivery_status = COALESCE(excluded.delivery_status, worker_stream_entries.delivery_status),
            quotes_json = COALESCE(excluded.quotes_json, worker_stream_entries.quotes_json),
            updated_at = excluded.updated_at`,
-      )
-      .run(
-        entry.id,
-        projectId,
-        entry.ticketId,
-        entry.assignmentId,
-        entry.seq,
-        entry.role,
-        entry.kind,
-        entry.subject,
-        entry.body,
-        entry.toolCallId ?? null,
-        entry.toolTitle ?? null,
-        entry.toolKind ?? null,
-        entry.toolStatus ?? null,
-        entry.toolInputSummary ?? null,
-        entry.toolDurationMs ?? null,
-        entry.toolOutputPreview ?? null,
-        entry.deliveryStatus ?? null,
-        entry.triggerId ?? null,
-        quotesJson,
-        entry.createdAt,
-        entry.updatedAt,
       );
+    }
+    this.stmtUpsertEntry.run(
+      entry.id,
+      projectId,
+      entry.ticketId,
+      entry.assignmentId,
+      entry.seq,
+      entry.role,
+      entry.kind,
+      entry.subject,
+      entry.body,
+      entry.toolCallId ?? null,
+      entry.toolTitle ?? null,
+      entry.toolKind ?? null,
+      entry.toolStatus ?? null,
+      entry.toolInputSummary ?? null,
+      entry.toolDurationMs ?? null,
+      entry.toolOutputPreview ?? null,
+      entry.deliveryStatus ?? null,
+      entry.triggerId ?? null,
+      quotesJson,
+      entry.createdAt,
+      entry.updatedAt,
+    );
   }
 
   private emit(
@@ -402,6 +431,7 @@ export class WorkerStreamStore {
     ) {
       this.clearTrailingTimer(ticketId);
     }
+    this.materializeBufferBody(buf);
     const trimmed = buf.entry.body.trim();
     if (!trimmed) return;
     buf.entry.body = trimmed;
@@ -582,16 +612,16 @@ export class WorkerStreamStore {
           lastEmittedAt: 0,
           lastLiveActivity: liveActivity,
           dirty: true,
+          pendingChunks: [],
+          totalChars: 0,
+          maxChars: MAX_THINKING_BODY_CHARS,
         };
         this.activeThinkingBuf.set(ticketId, buf);
       }
       buf.lastLiveActivity = liveActivity;
-      if (buf.entry.body.length < MAX_THINKING_BODY_CHARS) {
-        buf.entry.body = (buf.entry.body + ev.text).slice(0, MAX_THINKING_BODY_CHARS);
-        buf.entry.updatedAt = now;
-        buf.dirty = true;
-      }
+      this.appendChunkToBuffer(buf, ev.text, now);
       if (now - buf.lastEmittedAt >= CHUNK_EMIT_THROTTLE_MS) {
+        this.materializeBufferBody(buf);
         buf.lastEmittedAt = now;
         buf.dirty = false;
         this.persistEntry(projectId, buf.entry);
@@ -627,16 +657,16 @@ export class WorkerStreamStore {
           lastEmittedAt: 0,
           lastLiveActivity: liveActivity,
           dirty: true,
+          pendingChunks: [],
+          totalChars: 0,
+          maxChars: MAX_ASSISTANT_BODY_CHARS,
         };
         this.activeAssistantBuf.set(ticketId, buf);
       }
       buf.lastLiveActivity = liveActivity;
-      if (buf.entry.body.length < MAX_ASSISTANT_BODY_CHARS) {
-        buf.entry.body = (buf.entry.body + ev.text).slice(0, MAX_ASSISTANT_BODY_CHARS);
-        buf.entry.updatedAt = now;
-        buf.dirty = true;
-      }
+      this.appendChunkToBuffer(buf, ev.text, now);
       if (now - buf.lastEmittedAt >= CHUNK_EMIT_THROTTLE_MS) {
+        this.materializeBufferBody(buf);
         buf.lastEmittedAt = now;
         buf.dirty = false;
         this.persistEntry(projectId, buf.entry);
@@ -943,21 +973,36 @@ export class WorkerStreamStore {
   ): WorkerStreamEntry[] {
     const limit = Math.min(Math.max(options?.limit ?? 120, 10), 400);
     const isTerminalRead = Boolean(options?.terminalJobStatus);
-    const rows = options?.assignmentId
-      ? (this.db
-          .prepare(
-            `SELECT * FROM worker_stream_entries
+    let rows: StreamRow[];
+    if (options?.assignmentId) {
+      if (!this.stmtListByTicketAssignmentLimited) {
+        this.stmtListByTicketAssignmentLimited = this.db.prepare(
+          `SELECT * FROM (
+             SELECT * FROM worker_stream_entries
              WHERE ticket_id = ? AND (assignment_id = ? OR assignment_id IS NULL)
-             ORDER BY seq ASC`,
-          )
-          .all(ticketId, options.assignmentId) as StreamRow[])
-      : (this.db
-          .prepare(
-            `SELECT * FROM worker_stream_entries
+             ORDER BY seq DESC
+             LIMIT ?
+           ) ORDER BY seq ASC`,
+        );
+      }
+      rows = this.stmtListByTicketAssignmentLimited.all(
+        ticketId,
+        options.assignmentId,
+        limit,
+      ) as StreamRow[];
+    } else {
+      if (!this.stmtListByTicketLimited) {
+        this.stmtListByTicketLimited = this.db.prepare(
+          `SELECT * FROM (
+             SELECT * FROM worker_stream_entries
              WHERE ticket_id = ?
-             ORDER BY seq ASC`,
-          )
-          .all(ticketId) as StreamRow[]);
+             ORDER BY seq DESC
+             LIMIT ?
+           ) ORDER BY seq ASC`,
+        );
+      }
+      rows = this.stmtListByTicketLimited.all(ticketId, limit) as StreamRow[];
+    }
 
     const byId = new Map<string, WorkerStreamEntry>();
     for (const row of rows) {
@@ -969,7 +1014,9 @@ export class WorkerStreamStore {
       this.activeThinkingBuf.get(ticketId),
       this.activeAssistantBuf.get(ticketId),
     ]) {
-      if (!buf || !buf.entry.body.trim()) continue;
+      if (!buf) continue;
+      this.materializeBufferBody(buf);
+      if (!buf.entry.body.trim()) continue;
       if (
         options?.assignmentId &&
         buf.entry.assignmentId &&
@@ -1283,11 +1330,13 @@ export class WorkerStreamStore {
       this.activeAssistantBuf.clear();
       this.activeThinkingBuf.clear();
       this.emittedAssistantInTurn.clear();
+      this.seqCounters.clear();
       return;
     }
     this.clearTrailingTimer(ticketId);
     this.activeAssistantBuf.delete(ticketId);
     this.activeThinkingBuf.delete(ticketId);
     this.emittedAssistantInTurn.delete(ticketId);
+    this.seqCounters.delete(ticketId);
   }
 }

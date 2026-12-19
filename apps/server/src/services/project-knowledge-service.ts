@@ -122,6 +122,14 @@ export interface ScanKnowledgeOptions {
   docType?: KnowledgeDocType | "all";
   sort?: KnowledgeSortBy;
   q?: string;
+  /** 可选输出映射：复用单次内部 linkJobsToKnowledge 的关联结果，避免调用方二次关联 */
+  outLinked?: Map<
+    string,
+    {
+      deliverables: KnowledgeItemRef[];
+      referencedDocs: KnowledgeItemRef[];
+    }
+  >;
 }
 
 export interface KnowledgeJobInput {
@@ -732,6 +740,67 @@ function loadManifestForKnowledge(
   }
 }
 
+interface ParsedTextFileCacheEntry {
+  mtimeMs: number;
+  size: number;
+  title: string;
+  excerpt: string;
+  fm: ParsedKnowledgeFrontmatter;
+}
+
+const MAX_PARSED_TEXT_FILE_CACHE = 2000;
+const parsedTextFileCache = new Map<string, ParsedTextFileCacheEntry>();
+
+export function invalidateKnowledgeFileCache(filePath?: string | null): void {
+  if (!filePath) {
+    parsedTextFileCache.clear();
+    return;
+  }
+  parsedTextFileCache.delete(filePath);
+  try {
+    parsedTextFileCache.delete(fs.realpathSync(filePath));
+  } catch {
+    // Ignore when file was removed
+  }
+}
+
+function readCachedTextFileMeta(
+  realFile: string,
+  name: string,
+  kind: KnowledgeFileKind,
+  relPath: string,
+  stat: fs.Stats,
+): { title: string; excerpt: string; fm: ParsedKnowledgeFrontmatter } {
+  const cached = parsedTextFileCache.get(realFile);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    parsedTextFileCache.delete(realFile);
+    parsedTextFileCache.set(realFile, cached);
+    return {
+      title: cached.title,
+      excerpt: cached.excerpt,
+      fm: { ...cached.fm },
+    };
+  }
+  const content = fs.readFileSync(realFile, "utf8");
+  const meta = extractTitleAndExcerpt(name, kind, content, relPath);
+  const fm = kind === "markdown" ? parseKnowledgeFrontmatter(content) : {};
+  const entry: ParsedTextFileCacheEntry = {
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    title: meta.title,
+    excerpt: meta.excerpt,
+    fm,
+  };
+  parsedTextFileCache.set(realFile, entry);
+  if (parsedTextFileCache.size > MAX_PARSED_TEXT_FILE_CACHE) {
+    const oldestKey = parsedTextFileCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      parsedTextFileCache.delete(oldestKey);
+    }
+  }
+  return { title: entry.title, excerpt: entry.excerpt, fm: { ...entry.fm } };
+}
+
 function buildKnowledgeItem(
   projectId: string,
   rootRealPath: string,
@@ -759,13 +828,10 @@ function buildKnowledgeItem(
     let excerpt = relPath;
     let fm: ParsedKnowledgeFrontmatter = {};
     if (!isBinaryMediaKind(kind) && stat.size <= MAX_TEXT_READ_BYTES) {
-      const content = fs.readFileSync(realFile, "utf8");
-      const meta = extractTitleAndExcerpt(name, kind, content, relPath);
+      const meta = readCachedTextFileMeta(realFile, name, kind, relPath, stat);
       title = meta.title;
       excerpt = meta.excerpt;
-      if (kind === "markdown") {
-        fm = parseKnowledgeFrontmatter(content);
-      }
+      fm = meta.fm;
     }
 
     const isLedger = isLedgerRelPath(relPath);
@@ -995,6 +1061,7 @@ export function linkJobsToKnowledge(
   for (const job of jobs) {
     const deliverableMap = new Map<string, ProjectKnowledgeItem>();
     const summaryText = job.resultSummary ?? "";
+    const normalizedSummary = summaryText.replace(/\\/g, "/");
     const roleCat = inferRoleCategory(job.roleLabel);
     const startAnchor = job.startedAt ?? job.createdAt;
     const endAnchor = job.finishedAt ?? Date.now();
@@ -1003,7 +1070,6 @@ export function linkJobsToKnowledge(
       if (item.isLedger) {
         continue;
       }
-      const normalizedSummary = summaryText.replace(/\\/g, "/");
       const inManagedDocs =
         item.path.startsWith("docs/") ||
         item.path.startsWith(".gamestudio/docs/");
@@ -1267,7 +1333,12 @@ export function scanProjectKnowledge(
   }
 
   if (jobs.length > 0 && allScannedItems.length > 0) {
-    linkJobsToKnowledge(jobs, allScannedItems);
+    const linkedMap = linkJobsToKnowledge(jobs, allScannedItems);
+    if (options?.outLinked) {
+      for (const [jobId, refs] of linkedMap.entries()) {
+        options.outLinked.set(jobId, refs);
+      }
+    }
   }
 
   const admittedItems = allScannedItems
@@ -1589,6 +1660,7 @@ export function writeKnowledgeTextFile(
     throw kbError(403, "FORBIDDEN_KNOWLEDGE_PATH", "禁止覆盖符号链接文件");
   }
   fs.writeFileSync(targetFile, finalContent, "utf8");
+  invalidateKnowledgeFileCache(targetFile);
 
   const item = buildKnowledgeItem(projectId, rootRealPath, targetFile);
   if (!item) {
@@ -1651,6 +1723,7 @@ export function updateKnowledgeDocStatus(
   const raw = fs.readFileSync(fileRealPath, "utf8");
   const nextContent = upsertMarkdownFrontmatterStatus(raw, status, supersededBy);
   fs.writeFileSync(fileRealPath, nextContent, "utf8");
+  invalidateKnowledgeFileCache(fileRealPath);
   const updated = buildKnowledgeItem(projectId, rootRealPath, fileRealPath);
   if (!updated) {
     throw kbError(500, "KNOWLEDGE_WRITE_FAILED", "更新文档状态失败");
@@ -1735,6 +1808,7 @@ export function updateKnowledgeDocAdmission(
     resolvedDocType,
   );
   fs.writeFileSync(fileRealPath, nextContent, "utf8");
+  invalidateKnowledgeFileCache(fileRealPath);
   const updated = buildKnowledgeItem(projectId, rootRealPath, fileRealPath);
   if (!updated) {
     throw kbError(500, "KNOWLEDGE_WRITE_FAILED", "更新文档准入状态失败");
