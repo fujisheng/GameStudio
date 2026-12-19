@@ -211,6 +211,16 @@ export class ReportAnnotationService {
       return normalizedKey;
     }
 
+    if (targetKind === "explore_plan") {
+      const planRow = this.db
+        .prepare(
+          "SELECT title FROM explore_plans WHERE id = ? AND project_id = ?",
+        )
+        .get(normalizedKey, projectId) as { title: string } | undefined;
+      if (planRow?.title?.trim()) return planRow.title.trim();
+      return normalizedKey;
+    }
+
     return path.posix.basename(normalizedKey) || normalizedKey;
   }
 
@@ -680,5 +690,63 @@ export class ReportAnnotationService {
       conversion: conversion!,
       updatedAnnotations: updatedRows.map(mapAnnotationRow),
     };
+  }
+
+  /** 将指定目标下的 open 批注批量标记为已解决（供创意报告修订吸纳批注后自动消解） */
+  markAnnotationsResolvedByIds(
+    projectId: string,
+    targetKind: ReportAnnotationTargetKind,
+    targetKey: string,
+    annotationIds: ReadonlyArray<string>,
+  ): ReportAnnotation[] {
+    const uniqueIds = Array.from(
+      new Set(annotationIds.map((id) => id.trim()).filter(Boolean)),
+    );
+    if (uniqueIds.length === 0) return [];
+    const normalizedKey = normalizeAnnotationTargetKey(targetKind, targetKey);
+    const placeholders = uniqueIds.map(() => "?").join(", ");
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE report_annotations
+         SET status = 'resolved',
+             resolved_at = COALESCE(resolved_at, ?),
+             updated_at = ?
+         WHERE project_id = ?
+           AND target_kind = ?
+           AND target_key = ?
+           AND status = 'open'
+           AND id IN (${placeholders})`,
+      )
+      .run(now, now, projectId, targetKind, normalizedKey, ...uniqueIds);
+
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM report_annotations
+         WHERE project_id = ?
+           AND target_kind = ?
+           AND target_key = ?
+           AND id IN (${placeholders})
+         ORDER BY created_at ASC`,
+      )
+      .all(projectId, targetKind, normalizedKey, ...uniqueIds) as ReportAnnotationRow[];
+    return rows.map(mapAnnotationRow);
+  }
+
+  /** 快速统计指定目标当前待处理的 open 批注数量 */
+  countOpenAnnotationsForTarget(
+    projectId: string,
+    targetKind: ReportAnnotationTargetKind,
+    targetKey: string,
+  ): number {
+    const normalizedKey = normalizeAnnotationTargetKey(targetKind, targetKey);
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM report_annotations
+         WHERE project_id = ? AND target_kind = ? AND target_key = ? AND status = 'open'`,
+      )
+      .get(projectId, targetKind, normalizedKey) as { cnt: number } | undefined;
+    return Number(row?.cnt ?? 0);
   }
 }

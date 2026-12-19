@@ -8,6 +8,7 @@ import {
 } from "react";
 import { StudioIcon } from "./icons";
 import { StudioSelect } from "./ui/StudioSelect";
+import { isExplorePlanConverted } from "@gamestudio/protocol";
 import {
   api,
   ApiError,
@@ -61,7 +62,10 @@ import { resolveWorkerJobSignal } from "../lib/status-signals";
 import { getStatusBadgeClass } from "../lib/theme-tokens";
 import { CapabilityResultViewer } from "./CapabilityResultViewer";
 import { ExecutionTraceNetworkView } from "./ExecutionTraceNetworkView";
-import { ExplorePlanPanel } from "./ExplorePlanPanel";
+import {
+  ExplorePlanPanel,
+  type ExplorePlanExpandedTicketSummary,
+} from "./ExplorePlanPanel";
 import { InspectorTaskReportBody } from "./InspectorTaskReportBody";
 import { TaskReportFileDiffPanel } from "./TaskReportFileDiffPanel";
 import { WorkerLiveChatPanel } from "./WorkerLiveChatPanel";
@@ -208,6 +212,9 @@ function ExecutionInspectorDrawerBody({
     selectedExecutionJobId,
     selectedExecutionCapsuleId,
     selectedExecutionProjectId,
+    selectedExecutionPlanId,
+    setSelectedExecutionPlanId,
+    openCreativeReport,
     executionDrawerScope,
     selectedExecutionDiffFilePath,
     activeTab,
@@ -345,6 +352,14 @@ function ExecutionInspectorDrawerBody({
   const [compactingHistory, setCompactingHistory] = useState(false);
   const [reflectingEvolution, setReflectingEvolution] = useState(false);
   const [activeExplorePlan, setActiveExplorePlan] = useState<ExplorePlan | null>(null);
+  const [harnessPlans, setHarnessPlans] = useState<ExplorePlan[]>([]);
+  const [expandedTicketsByPlanId, setExpandedTicketsByPlanId] = useState<
+    Record<string, ExplorePlanExpandedTicketSummary[]>
+  >({});
+  const [explicitPlanDetail, setExplicitPlanDetail] = useState<{
+    plan: ExplorePlan;
+    expandedTickets: ExplorePlanExpandedTicketSummary[];
+  } | null>(null);
   const [explorePlanBusy, setExplorePlanBusy] = useState(false);
   const [preferTaskReportOverPlan, setPreferTaskReportOverPlan] = useState(false);
   const [expandedWorkerJobId, setExpandedWorkerJobId] = useState<string | null>(
@@ -856,9 +871,17 @@ function ExecutionInspectorDrawerBody({
         return;
       }
       const nextPlan = res?.activePlan ?? null;
+      const safeActive =
+        nextPlan && !isExplorePlanConverted(nextPlan) ? nextPlan : null;
       const prevPlanId = activeExplorePlanRef.current?.id ?? null;
-      setActiveExplorePlan((prev) => preserveIfUnchanged(prev, nextPlan));
-      if (nextPlan && nextPlan.id !== prevPlanId) {
+      setActiveExplorePlan((prev) => preserveIfUnchanged(prev, safeActive));
+      setHarnessPlans((prev) =>
+        preserveIfUnchanged(prev, Array.isArray(res?.plans) ? res.plans : []),
+      );
+      setExpandedTicketsByPlanId((prev) =>
+        preserveIfUnchanged(prev, res?.expandedTicketsByPlanId ?? {}),
+      );
+      if (safeActive && safeActive.id !== prevPlanId) {
         setPreferTaskReportOverPlan(false);
       }
     } catch {
@@ -873,6 +896,77 @@ function ExecutionInspectorDrawerBody({
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (
+      !executionDrawerOpen ||
+      !projectId ||
+      !selectedExecutionPlanId ||
+      typeof api.getExplorePlan !== "function"
+    ) {
+      setExplicitPlanDetail(null);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getExplorePlan(projectId, selectedExecutionPlanId)
+      .then((res) => {
+        if (!cancelled && res?.plan) {
+          setExplicitPlanDetail({
+            plan: res.plan,
+            expandedTickets: res.expandedTickets ?? [],
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setExplicitPlanDetail(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [executionDrawerOpen, projectId, selectedExecutionPlanId, version]);
+
+  const inspectedExplorePlan = useMemo<ExplorePlan | null>(() => {
+    if (selectedExecutionPlanId) {
+      const fromList = harnessPlans.find((p) => p.id === selectedExecutionPlanId);
+      if (fromList) return fromList;
+      if (explicitPlanDetail?.plan.id === selectedExecutionPlanId) {
+        return explicitPlanDetail.plan;
+      }
+      if (activeExplorePlan?.id === selectedExecutionPlanId) {
+        return activeExplorePlan;
+      }
+    }
+    if (
+      activeExplorePlan &&
+      !isExplorePlanConverted(activeExplorePlan) &&
+      !preferTaskReportOverPlan &&
+      (!isTaskFocused || currentTaskJobs.length === 0)
+    ) {
+      return activeExplorePlan;
+    }
+    return null;
+  }, [
+    activeExplorePlan,
+    currentTaskJobs.length,
+    explicitPlanDetail,
+    harnessPlans,
+    isTaskFocused,
+    preferTaskReportOverPlan,
+    selectedExecutionPlanId,
+  ]);
+
+  const inspectedExpandedTickets = useMemo<ExplorePlanExpandedTicketSummary[]>(() => {
+    if (!inspectedExplorePlan) return [];
+    const fromMap = expandedTicketsByPlanId[inspectedExplorePlan.id];
+    if (fromMap && fromMap.length > 0) return fromMap;
+    if (explicitPlanDetail?.plan.id === inspectedExplorePlan.id) {
+      return explicitPlanDetail.expandedTickets;
+    }
+    return [];
+  }, [expandedTicketsByPlanId, explicitPlanDetail, inspectedExplorePlan]);
 
   const explorePlanRefresherRef = useRef<CoalescedRefresher | null>(null);
   const getExplorePlanRefresher = useCallback(() => {
@@ -2963,14 +3057,36 @@ function ExecutionInspectorDrawerBody({
                             compact
                           />
                         </div>
-                      ) : activeExplorePlan &&
-                        !preferTaskReportOverPlan &&
-                        (!isTaskFocused || currentTaskJobs.length === 0) ? (
+                      ) : inspectedExplorePlan ? (
                         <ExplorePlanPanel
-                          plan={activeExplorePlan}
+                          plan={inspectedExplorePlan}
+                          projectId={projectId ?? undefined}
+                          layout="drawer"
                           busy={explorePlanBusy}
+                          refreshTrigger={version}
+                          expandedTickets={inspectedExpandedTickets}
                           hasTaskReports={currentTaskJobs.length > 0}
-                          onViewTaskReports={() => setPreferTaskReportOverPlan(true)}
+                          onViewTaskReports={() => {
+                            setSelectedExecutionPlanId?.(null);
+                            setPreferTaskReportOverPlan(true);
+                          }}
+                          onOpenFullPage={
+                            projectId
+                              ? () =>
+                                  openCreativeReport?.(
+                                    inspectedExplorePlan.id,
+                                    projectId,
+                                    { mode: "fullpage", navigationMode: "drill" },
+                                  )
+                              : undefined
+                          }
+                          onOpenTicket={(tid) => {
+                            setSelectedExecutionPlanId?.(null);
+                            openExecutionDrawer("report", tid, null, projectId);
+                          }}
+                          onAnnotationsChanged={() => {
+                            if (projectId) bumpProjectDispatchVersion(projectId);
+                          }}
                           onQuoteToChat={handleDrawerQuoteToChat}
                           onToggleTask={async (taskKey, nextSelected) => {
                             if (!projectId || typeof api.updateExplorePlan !== "function") {
@@ -2978,15 +3094,56 @@ function ExecutionInspectorDrawerBody({
                             }
                             setExplorePlanBusy(true);
                             try {
-                              const nextTasks = activeExplorePlan.tasks.map((t) =>
+                              const nextTasks = inspectedExplorePlan.tasks.map((t) =>
                                 t.key === taskKey ? { ...t, selected: nextSelected } : t,
                               );
                               const res = await api.updateExplorePlan(
                                 projectId,
-                                activeExplorePlan.id,
+                                inspectedExplorePlan.id,
                                 { tasks: nextTasks },
                               );
+                              setActiveExplorePlan(
+                                isExplorePlanConverted(res.plan) ? null : res.plan,
+                              );
+                              setHarnessPlans((prev) =>
+                                prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                              );
+                            } finally {
+                              setExplorePlanBusy(false);
+                            }
+                          }}
+                          onUpdateQuestions={async (nextQuestions) => {
+                            if (!projectId || typeof api.updateExplorePlan !== "function") {
+                              return;
+                            }
+                            const res = await api.updateExplorePlan(
+                              projectId,
+                              inspectedExplorePlan.id,
+                              { openQuestions: nextQuestions },
+                            );
+                            setActiveExplorePlan(
+                              isExplorePlanConverted(res.plan) ? null : res.plan,
+                            );
+                            setHarnessPlans((prev) =>
+                              prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                            );
+                          }}
+                          onRevise={async (input) => {
+                            if (!projectId || typeof api.reviseExplorePlan !== "function") {
+                              return;
+                            }
+                            setExplorePlanBusy(true);
+                            try {
+                              const res = await api.reviseExplorePlan(
+                                projectId,
+                                inspectedExplorePlan.id,
+                                input,
+                              );
                               setActiveExplorePlan(res.plan);
+                              setHarnessPlans((prev) =>
+                                prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                              );
+                              bumpProjectDispatchVersion(projectId);
                             } finally {
                               setExplorePlanBusy(false);
                             }
@@ -2997,8 +3154,15 @@ function ExecutionInspectorDrawerBody({
                             }
                             setExplorePlanBusy(true);
                             try {
-                              await api.expandExplorePlan(projectId, activeExplorePlan.id);
+                              const res = await api.expandExplorePlan(
+                                projectId,
+                                inspectedExplorePlan.id,
+                              );
                               setActiveExplorePlan(null);
+                              setSelectedExecutionPlanId?.(null);
+                              setHarnessPlans((prev) =>
+                                prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                              );
                               bumpProjectDispatchVersion(projectId);
                               openExecutionDrawer("workers", null, null);
                             } finally {
@@ -3013,9 +3177,14 @@ function ExecutionInspectorDrawerBody({
                             try {
                               const res = await api.saveExplorePlan(
                                 projectId,
-                                activeExplorePlan.id,
+                                inspectedExplorePlan.id,
                               );
-                              setActiveExplorePlan(res.plan);
+                              setActiveExplorePlan(
+                                isExplorePlanConverted(res.plan) ? null : res.plan,
+                              );
+                              setHarnessPlans((prev) =>
+                                prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                              );
                               bumpProjectDispatchVersion(projectId);
                             } finally {
                               setExplorePlanBusy(false);
@@ -3032,9 +3201,10 @@ function ExecutionInspectorDrawerBody({
                             try {
                               await api.skipExplorePlanToDispatch(
                                 projectId,
-                                activeExplorePlan.id,
+                                inspectedExplorePlan.id,
                               );
                               setActiveExplorePlan(null);
+                              setSelectedExecutionPlanId?.(null);
                               bumpProjectDispatchVersion(projectId);
                             } finally {
                               setExplorePlanBusy(false);
