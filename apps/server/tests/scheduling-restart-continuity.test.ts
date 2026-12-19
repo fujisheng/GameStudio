@@ -312,6 +312,11 @@ describe("Scheduling Restart & App-Upgrade Continuity (TDD)", () => {
       body: JSON.stringify({ username: "admin", password: "test-password-123" }),
     });
     expect(login2.status).toBe(200);
+    // Original client session cookie from BEFORE server restart remains valid without re-login
+    const meWithOldCookie = await fetch(`${httpBase2}/api/auth/me`, {
+      headers: { Cookie: cookie },
+    });
+    expect(meWithOldCookie.status).toBe(200);
     expect(fs.existsSync(path.join(repoDir, "src", "hud.ts"))).toBe(true);
   });
 

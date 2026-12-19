@@ -24,6 +24,24 @@ export {
   type ServerConfig,
 };
 
+export function detectSupervisedRestartMode(
+  env: NodeJS.ProcessEnv = process.env,
+  ppid: number = process.ppid,
+): boolean {
+  if (env.STUDIO_SUPERVISED === "0") {
+    return false;
+  }
+  if (env.STUDIO_SUPERVISED === "1") {
+    return true;
+  }
+  const isDirectLaunchdChild = ppid === 1;
+  return Boolean(
+    isDirectLaunchdChild &&
+      (env.LAUNCHED_BY_LAUNCHD ||
+        env.XPC_SERVICE_NAME?.includes("com.gamestudio.server")),
+  );
+}
+
 async function startMain(): Promise<void> {
   const config = loadServerConfig();
   let restartRequested = false;
@@ -37,11 +55,7 @@ async function startMain(): Promise<void> {
       };
     }
     restartRequested = true;
-    const isSupervisedByLaunchdOrDocker = Boolean(
-      process.env.LAUNCHED_BY_LAUNCHD ||
-        process.env.STUDIO_SUPERVISED === "1" ||
-        process.env.XPC_SERVICE_NAME?.includes("com.gamestudio.server"),
-    );
+    const isSupervisedByLaunchdOrDocker = detectSupervisedRestartMode();
 
     const entryPath = stripWindowsExtendedPathPrefix(fileURLToPath(import.meta.url));
     const delayMs = 250;
@@ -56,7 +70,7 @@ async function startMain(): Promise<void> {
           const oldPid = Number(process.argv[1]);
           const nodeBin = process.argv[2];
           const entry = process.argv[3];
-          const deadline = Date.now() + 10000;
+          const deadline = Date.now() + 20000;
           const waitAndStart = () => {
             let alive = false;
             try { process.kill(oldPid, 0); alive = true; } catch { alive = false; }

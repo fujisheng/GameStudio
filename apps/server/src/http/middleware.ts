@@ -234,6 +234,7 @@ export interface AppContext {
   updateDistributionService: UpdateDistributionService;
   studioPluginService: StudioPluginService;
   unityPreviewService: UnityPreviewService;
+  serverStartedAt: number;
   onRequestServerRestart?: ServerRestartHook;
 }
 

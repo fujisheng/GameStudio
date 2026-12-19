@@ -175,6 +175,8 @@ export function StudioSettingsView() {
     loadingData,
     refreshAll,
     refreshRuntimeAndDispatch,
+    triggerServerRestart,
+    triggerClientUiReload,
     setAccountModalOpen,
     logout,
     connectionChannel,
@@ -4422,6 +4424,8 @@ export function StudioSettingsView() {
                 <UpdateDistributionSettingsCard
                   canManage={canManage}
                   highlighted={highlightedAnchor === "settings-updates-section"}
+                  onRestartServer={triggerServerRestart}
+                  onReloadClientUi={triggerClientUiReload}
                   onNotice={(msg) => {
                     setError(null);
                     setNotice(msg);

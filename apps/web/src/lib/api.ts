@@ -1806,6 +1806,14 @@ export type {
   UpdateRelayConfigInput,
 };
 
+export interface HealthzContinuitySummary {
+  activeTasksCount: number;
+  runningWorkersCount: number;
+  queuedTicketsCount: number;
+  mergingTicketsCount: number;
+  willAutoResume: boolean;
+}
+
 export interface HealthzStatus {
   status: string;
   serverVersion?: string;
@@ -1817,6 +1825,7 @@ export interface HealthzStatus {
   buildMismatch: boolean;
   serverCodeStale: boolean;
   pendingMigrationsCount: number;
+  continuity?: HealthzContinuitySummary;
 }
 
 export const api = {
@@ -2986,7 +2995,9 @@ export const api = {
       ok: boolean;
       mode: "daemon_restart" | "self_respawn" | "unsupported";
       scheduledAt: number;
+      serverStartedAt?: number;
       serverVersion: string;
+      continuity?: HealthzContinuitySummary;
       message: string;
     }>("/api/updates/restart-server", {
       method: "POST",
