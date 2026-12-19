@@ -34,17 +34,14 @@ function makeAnnotation(id: string, quoteText: string, sectionKey?: string): Rep
 
 function makeController(annotations: ReportAnnotation[]): TargetReportAnnotationsController {
   return {
-    targetKey: "task_report:tkt-1",
     annotations,
-    openCount: annotations.length,
-    totalCount: annotations.length,
+    conversions: [],
     loading: false,
     error: null,
-    mutating: false,
-    converting: false,
-    refresh: vi.fn(async () => {}),
-    createAnnotation: vi.fn(async () => annotations[0]!),
-    updateAnnotation: vi.fn(async () => annotations[0]!),
+    clearError: vi.fn(),
+    reload: vi.fn(async () => {}),
+    createAnnotation: vi.fn(async () => annotations[0] ?? null),
+    updateAnnotation: vi.fn(async () => annotations[0] ?? null),
     deleteAnnotation: vi.fn(async () => true),
     convertAnnotations: vi.fn(async () => null),
   };
