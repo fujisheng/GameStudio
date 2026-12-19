@@ -543,6 +543,13 @@ interface StudioContextValue {
     defaultScope?: ExecutionDrawerScope,
   ) => void;
   closeExecutionDrawer: () => void;
+  egoBrowserDockOpen: boolean;
+  egoBrowserExpanded: boolean;
+  egoBrowserTargetUrl: string | null;
+  openEgoBrowser: (url?: string | null) => void;
+  closeEgoBrowser: () => void;
+  toggleEgoBrowser: () => void;
+  toggleEgoBrowserExpanded: () => void;
   activeCapabilityRun: CapabilityRunResult | null;
   setActiveCapabilityRun: (run: CapabilityRunResult | null) => void;
   projectViewMode: ProjectViewMode;
@@ -1191,6 +1198,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     INITIAL_EXECUTION_DRAWER_STATE,
   );
   const executionDrawerOpen = executionDrawer.open;
+  const [egoBrowserDockOpen, setEgoBrowserDockOpen] = useState(false);
+  const [egoBrowserExpanded, setEgoBrowserExpanded] = useState(false);
+  const [egoBrowserTargetUrl, setEgoBrowserTargetUrl] = useState<string | null>(
+    null,
+  );
   const executionDrawerTab = executionDrawer.tab;
   const selectedExecutionJobId = executionDrawer.selectedJobId;
   const selectedExecutionCapsuleId = executionDrawer.selectedCapsuleId;
@@ -1985,7 +1997,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         leftDesiredWidth: leftSidebarWidth,
         leftCollapsed: leftSidebarCollapsed,
         rightDesiredWidth: rightPanelWidth,
-        rightOpen: executionDrawerOpen || Boolean(activeInspectorTaskId),
+        rightOpen:
+          executionDrawerOpen ||
+          egoBrowserDockOpen ||
+          Boolean(activeInspectorTaskId),
       }),
     [
       viewportWidth,
@@ -1993,6 +2008,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       leftSidebarCollapsed,
       rightPanelWidth,
       executionDrawerOpen,
+      egoBrowserDockOpen,
       activeInspectorTaskId,
     ],
   );
@@ -2000,7 +2016,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     ? clampLeftSidebarWidth(leftSidebarWidth)
     : effectivePanelLayout.leftWidth;
   const effectiveRightPanelWidth =
-    executionDrawerOpen || Boolean(activeInspectorTaskId)
+    executionDrawerOpen || egoBrowserDockOpen || Boolean(activeInspectorTaskId)
       ? effectivePanelLayout.rightWidth
       : clampRightPanelWidth(rightPanelWidth);
   const [taskDetailsVersion, setTaskDetailsVersion] = useState(0);
@@ -4234,6 +4250,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       scope?: ExecutionDrawerScope,
     ) => {
       setActiveInspectorTaskId(null);
+      setEgoBrowserDockOpen(false);
       const inGlobalTab =
         activeTabRef.current === "global_board" ||
         activeTabRef.current === "global_chat";
@@ -4301,6 +4318,37 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const closeExecutionDrawer = useCallback(() => {
     dispatchExecutionDrawer({ type: "close" });
+  }, []);
+
+  const openEgoBrowser = useCallback((url?: string | null) => {
+    setActiveInspectorTaskId(null);
+    dispatchExecutionDrawer({ type: "close" });
+    if (url !== undefined) {
+      setEgoBrowserTargetUrl(url?.trim() || null);
+    }
+    setEgoBrowserDockOpen(true);
+  }, []);
+
+  const closeEgoBrowser = useCallback(() => {
+    setEgoBrowserDockOpen(false);
+    setEgoBrowserExpanded(false);
+  }, []);
+
+  const toggleEgoBrowser = useCallback(() => {
+    setEgoBrowserDockOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setActiveInspectorTaskId(null);
+        dispatchExecutionDrawer({ type: "close" });
+      } else {
+        setEgoBrowserExpanded(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleEgoBrowserExpanded = useCallback(() => {
+    setEgoBrowserExpanded((prev) => !prev);
   }, []);
 
   const openGlobalChatWithProjects = useCallback(
@@ -5206,6 +5254,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearReportFileDiff,
       toggleExecutionDrawer,
       closeExecutionDrawer,
+      egoBrowserDockOpen,
+      egoBrowserExpanded,
+      egoBrowserTargetUrl,
+      openEgoBrowser,
+      closeEgoBrowser,
+      toggleEgoBrowser,
+      toggleEgoBrowserExpanded,
       activeCapabilityRun,
       setActiveCapabilityRun,
       projectViewMode,
@@ -5404,6 +5459,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearReportFileDiff,
       toggleExecutionDrawer,
       closeExecutionDrawer,
+      egoBrowserDockOpen,
+      egoBrowserExpanded,
+      egoBrowserTargetUrl,
+      openEgoBrowser,
+      closeEgoBrowser,
+      toggleEgoBrowser,
+      toggleEgoBrowserExpanded,
       openGlobalChatWithProjects,
       activeCapabilityRun,
       projectViewMode,

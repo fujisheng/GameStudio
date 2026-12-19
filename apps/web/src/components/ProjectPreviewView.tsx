@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Project, StudioPluginRecord } from "@gamestudio/protocol";
+import {
+  EGO_BROWSER_PLUGIN_ID,
+  type Project,
+  type StudioPluginRecord,
+} from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { type ProjectDispatchState } from "../lib/api";
 import {
@@ -274,6 +278,32 @@ export function ProjectPreviewView({
               <span>新窗口</span>
             </a>
           )}
+
+          {studio?.openEgoBrowser &&
+            studioPlugins.some(
+              (p) =>
+                p.manifest.id === EGO_BROWSER_PLUGIN_ID &&
+                p.installed &&
+                p.enabled,
+            ) && (
+              <button
+                type="button"
+                data-testid="preview-open-ego-browser"
+                onClick={() => {
+                  const target = externalPreviewUrl
+                    ? externalPreviewUrl.startsWith("http")
+                      ? externalPreviewUrl
+                      : `${window.location.origin}${externalPreviewUrl.startsWith("/") ? "" : "/"}${externalPreviewUrl}`
+                    : undefined;
+                  studio.openEgoBrowser(target);
+                }}
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+                title="在 Ego Light 内嵌浏览器中打开并支持 CDP / Console 实时调试"
+              >
+                <StudioIcon name="globe" size="xs" />
+                <span>Ego 浏览器</span>
+              </button>
+            )}
 
           {latestJob && (
             <button

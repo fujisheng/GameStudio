@@ -355,8 +355,13 @@ export function resolveSandboxUrl(apiPath: string): string {
 }
 
 export function resolveWsUrl(): string {
+  return resolveCustomWsUrl("/ws/client");
+}
+
+export function resolveCustomWsUrl(wsPath: string): string {
+  const normalizedPath = wsPath.startsWith("/") ? wsPath : `/${wsPath}`;
   if (typeof window === "undefined") {
-    return "ws://127.0.0.1:3900/ws/client";
+    return `ws://127.0.0.1:3900${normalizedPath}`;
   }
   const base = getServerBaseUrl();
   let wsBase: string;
@@ -364,10 +369,10 @@ export function resolveWsUrl(): string {
     const parsed = new URL(base);
     const wsProto = parsed.protocol === "https:" ? "wss:" : "ws:";
     const basePath = parsed.pathname.replace(/\/+$/, "");
-    wsBase = `${wsProto}//${parsed.host}${basePath}/ws/client`;
+    wsBase = `${wsProto}//${parsed.host}${basePath}${normalizedPath}`;
   } else {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    wsBase = `${protocol}//${window.location.host}/ws/client`;
+    wsBase = `${protocol}//${window.location.host}${normalizedPath}`;
   }
   const params: string[] = [];
   const token = getAppSessionToken();

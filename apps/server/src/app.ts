@@ -75,6 +75,7 @@ import { LanPairingService } from "./services/lan-pairing-service.js";
 import { TaskService } from "./services/task-service.js";
 import { StudioPluginService } from "./services/studio-plugin-service.js";
 import { UnityPreviewService } from "./services/unity-preview-service.js";
+import { EgoBrowserService } from "./services/ego-browser/ego-browser-service.js";
 import { UpdateDistributionService } from "./services/update-distribution-service.js";
 import { WorkflowService } from "./services/workflow-service.js";
 
@@ -828,6 +829,15 @@ export async function buildServer(
       projectService,
       studioPluginService,
     );
+    const egoBrowserService = new EgoBrowserService(
+      config,
+      studioPluginService,
+    );
+    wsHub.setEgoBrowserService(egoBrowserService);
+    schedulingOrchestrator.mcpGateway.setEgoBrowserMcpBridge(
+      (body) => egoBrowserService.handleMcpRpcRequest(body),
+      () => egoBrowserService.shouldAutoMountWorkerMcp(),
+    );
 
     const serverStartedAt = Date.now();
     const ctx: AppContext = {
@@ -864,6 +874,7 @@ export async function buildServer(
       updateDistributionService,
       studioPluginService,
       unityPreviewService,
+      egoBrowserService,
       serverStartedAt,
       onRequestServerRestart: options?.onRequestServerRestart,
     };
@@ -968,6 +979,7 @@ export async function buildServer(
           await lanDiscoveryResponder?.close();
           await relayService.close();
           await schedulingOrchestrator.close();
+          await egoBrowserService.close();
           unityPreviewService.close();
           await dispatcherService.close();
           await wsHub.close();

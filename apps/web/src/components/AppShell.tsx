@@ -39,7 +39,7 @@ import {
   subscribeMobileKeyboard,
   triggerHapticFeedback,
 } from "../lib/runtime";
-import { compareSemver } from "@gamestudio/protocol";
+import { compareSemver, EGO_BROWSER_PLUGIN_ID } from "@gamestudio/protocol";
 import { SETTINGS_SECTION_LABELS } from "../lib/settings-catalog";
 import {
   DEFAULT_LEFT_SIDEBAR_WIDTH,
@@ -108,6 +108,11 @@ const WorkflowsView = lazy(() =>
 );
 const LaunchWorkflowModal = lazy(() =>
   import("./WorkflowsView").then((m) => ({ default: m.LaunchWorkflowModal })),
+);
+const EgoBrowserDockDrawer = lazy(() =>
+  import("./EgoBrowserWorkspace").then((m) => ({
+    default: m.EgoBrowserDockDrawer,
+  })),
 );
 
 const TAB_TITLES: Readonly<Record<StudioTab, string>> = {
@@ -199,6 +204,9 @@ export function AppShell() {
     openExecutionDrawer,
     toggleExecutionDrawer,
     closeExecutionDrawer,
+    egoBrowserDockOpen,
+    toggleEgoBrowser,
+    studioPlugins,
     activeInspectorTaskId,
     setActiveInspectorTaskId,
     createProjectModalOpen,
@@ -1239,6 +1247,33 @@ export function AppShell() {
                   </span>
                 )}
               </button>
+
+              {studioPlugins.some(
+                (p) =>
+                  p.manifest.id === EGO_BROWSER_PLUGIN_ID &&
+                  p.installed &&
+                  p.enabled,
+              ) && (
+                <button
+                  type="button"
+                  data-testid="nav-ego-browser"
+                  data-active={egoBrowserDockOpen ? "true" : "false"}
+                  onClick={() => toggleEgoBrowser()}
+                  title="打开/收起 Ego Light 内嵌浏览器停靠面板"
+                  className="gs-sidebar-leaf flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
+                    <StudioIcon
+                      name="globe"
+                      size="md"
+                      weight={egoBrowserDockOpen ? "duotone" : "regular"}
+                      tone={egoBrowserDockOpen ? "primary" : "muted"}
+                    />
+                    <span className="truncate">内嵌浏览器</span>
+                  </span>
+                  <span className="text-[10px] gs-text-muted shrink-0">Ego</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -2856,8 +2891,13 @@ export function AppShell() {
         </main>
       </div>
 
-      {/* 并排推开式右侧栏（按需展开）+ 专业模式任务检查器 + 弹窗 + 移动端底部 Sheet */}
+      {/* 并排推开式右侧栏（按需展开）+ Ego 内嵌浏览器停靠栏 + 专业模式任务检查器 + 弹窗 */}
       <ExecutionInspectorDrawer />
+      {egoBrowserDockOpen && (
+        <Suspense fallback={null}>
+          <EgoBrowserDockDrawer />
+        </Suspense>
+      )}
       <TaskInspectorDrawer />
       <CreateProjectModal />
       <AccountSecurityModal />
