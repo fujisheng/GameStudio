@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import {
   killWindowsProcessTree,
   resolvePlatformSpawnSpec,
@@ -151,6 +152,34 @@ function resolveNearestReal(targetAbs: string): string {
   return path.join(fs.realpathSync(cursor), ...relSegments);
 }
 
+const policyResolvedRootsCache = new WeakMap<
+  SandboxPolicy,
+  { rootReal: string; allowedReadOnlyRealPaths: Set<string> | null }
+>();
+
+function getResolvedPolicyRoots(policy: SandboxPolicy): {
+  rootReal: string;
+  allowedReadOnlyRealPaths: Set<string> | null;
+} {
+  const cached = policyResolvedRootsCache.get(policy);
+  if (cached) return cached;
+  const rootReal =
+    policy.allowedWorkspaceRoot && fs.existsSync(policy.allowedWorkspaceRoot)
+      ? fs.realpathSync(policy.allowedWorkspaceRoot)
+      : path.resolve(policy.allowedWorkspaceRoot ?? "");
+  const allowedReadOnlyRealPaths =
+    policy.allowFileReads && policy.allowedReadOnlyPaths?.length
+      ? new Set(
+          policy.allowedReadOnlyPaths.map((p) =>
+            resolveNearestReal(path.resolve(p)),
+          ),
+        )
+      : null;
+  const entry = { rootReal, allowedReadOnlyRealPaths };
+  policyResolvedRootsCache.set(policy, entry);
+  return entry;
+}
+
 function resolveContained(
   rootReal: string,
   rawPath: string,
@@ -264,17 +293,10 @@ export function evaluatePermissionRequest(
   }
 
   if (policy.allowedWorkspaceRoot) {
-    const rootReal = fs.existsSync(policy.allowedWorkspaceRoot)
-      ? fs.realpathSync(policy.allowedWorkspaceRoot)
-      : path.resolve(policy.allowedWorkspaceRoot);
+    const { rootReal, allowedReadOnlyRealPaths: cachedReadOnly } =
+      getResolvedPolicyRoots(policy);
     const allowedReadOnlyRealPaths =
-      READ_KINDS.has(kind) && policy.allowFileReads && policy.allowedReadOnlyPaths?.length
-        ? new Set(
-            policy.allowedReadOnlyPaths.map((p) =>
-              resolveNearestReal(path.resolve(p)),
-            ),
-          )
-        : null;
+      READ_KINDS.has(kind) && policy.allowFileReads ? cachedReadOnly : null;
     const paths = collectCandidatePaths(toolCall.rawInput);
     for (const candidate of paths) {
       if (!resolveContained(rootReal, candidate, platform)) {
@@ -366,7 +388,10 @@ export class AcpClient {
   private readonly activityListeners = new Set<() => void>();
   private readonly defaultTimeoutMs: number;
   private readonly usesCmdWrapper: boolean;
+  private readonly stdoutDecoder = new StringDecoder("utf8");
+  private readonly stderrDecoder = new StringDecoder("utf8");
   private stdoutBuf = "";
+  private stdoutSearchOffset = 0;
   private stderrTail = "";
   private nextId = 1;
   private exited = false;
@@ -386,10 +411,14 @@ export class AcpClient {
     });
 
     this.child.stdout.on("data", (chunk: Buffer) => {
-      this.handleStdoutChunk(chunk.toString("utf8"));
+      this.handleStdoutChunk(this.stdoutDecoder.write(chunk));
+    });
+    this.child.stdout.on("end", () => {
+      const tail = this.stdoutDecoder.end();
+      if (tail) this.handleStdoutChunk(tail);
     });
     this.child.stderr.on("data", (chunk: Buffer) => {
-      this.stderrTail = (this.stderrTail + chunk.toString("utf8")).slice(-2000);
+      this.stderrTail = (this.stderrTail + this.stderrDecoder.write(chunk)).slice(-2000);
     });
     this.child.stdin.on("error", () => {
       // Ignore EPIPE when child exits concurrently with a write
@@ -696,13 +725,23 @@ export class AcpClient {
     return new Promise((resolve, reject) => {
       let idleTimer: ReturnType<typeof setTimeout> | null = null;
       let timer: ReturnType<typeof setTimeout> | null = null;
+      let lastActivityAt = Date.now();
 
       const onActivity = () => {
+        lastActivityAt = Date.now();
+      };
+
+      const scheduleIdleCheck = (delayMs: number) => {
         if (idleTimeoutMs <= 0) return;
-        if (idleTimer) clearTimeout(idleTimer);
         idleTimer = setTimeout(() => {
+          idleTimer = null;
           const cur = this.pending.get(id);
           if (!cur) return;
+          const elapsed = Date.now() - lastActivityAt;
+          if (elapsed < idleTimeoutMs) {
+            scheduleIdleCheck(Math.max(10, idleTimeoutMs - elapsed));
+            return;
+          }
           this.pending.delete(id);
           cur.cleanup?.();
           if (cur.timer) clearTimeout(cur.timer);
@@ -711,7 +750,7 @@ export class AcpClient {
               `ACP request '${method}' idle for ${idleTimeoutMs}ms without any activity`,
             ),
           );
-        }, idleTimeoutMs);
+        }, delayMs);
         idleTimer.unref?.();
       };
 
@@ -737,7 +776,7 @@ export class AcpClient {
 
       if (idleTimeoutMs > 0) {
         this.activityListeners.add(onActivity);
-        onActivity();
+        scheduleIdleCheck(idleTimeoutMs);
       }
 
       this.pending.set(id, { resolve, reject, timer, cleanup });
@@ -770,12 +809,17 @@ export class AcpClient {
   }
 
   private handleStdoutChunk(chunk: string): void {
+    if (!chunk) return;
     this.stdoutBuf += chunk;
+    let lineStart = 0;
+    let searchFrom = this.stdoutSearchOffset;
     for (;;) {
-      const idx = this.stdoutBuf.indexOf("\n");
+      const idx = this.stdoutBuf.indexOf("\n", searchFrom);
       if (idx === -1) break;
-      const line = this.stdoutBuf.slice(0, idx).replace(/^\uFEFF/, "").trim();
-      this.stdoutBuf = this.stdoutBuf.slice(idx + 1);
+      const rawLine = this.stdoutBuf.slice(lineStart, idx);
+      lineStart = idx + 1;
+      searchFrom = lineStart;
+      const line = rawLine.replace(/^\uFEFF/, "").trim();
       if (!line) continue;
       let msg: Record<string, unknown>;
       try {
@@ -784,6 +828,12 @@ export class AcpClient {
         continue;
       }
       this.dispatchIncomingMessage(msg);
+    }
+    if (lineStart > 0) {
+      this.stdoutBuf = this.stdoutBuf.slice(lineStart);
+      this.stdoutSearchOffset = this.stdoutBuf.length;
+    } else {
+      this.stdoutSearchOffset = this.stdoutBuf.length;
     }
   }
 
