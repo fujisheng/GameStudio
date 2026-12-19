@@ -2084,9 +2084,11 @@ export function WorkerLiveChatPanel({
             }}
             placeholder={
               canSendMessage
-                ? hasSlashSkills
-                  ? `给「${roleLabel}」发消息，或键入 / 调用能力…`
-                  : `给「${roleLabel}」发消息，纠偏、提问或补充要求…`
+                ? jobStatus === "merge_blocked"
+                  ? "输入冲突解决指引，发送后将自动唤醒任务解决并重新合入…"
+                  : hasSlashSkills
+                    ? `给「${roleLabel}」发消息，或键入 / 调用能力…`
+                    : `给「${roleLabel}」发消息，纠偏、提问或补充要求…`
                 : (cannotSendReason ?? "该 Worker 会话已结束，当前为只读回看")
             }
             className={`gs-chat-input gs-composer-textarea w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)] disabled:opacity-60 disabled:cursor-not-allowed ${

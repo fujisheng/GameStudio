@@ -144,9 +144,12 @@ import {
 } from "./model-failover.js";
 import {
   MergeQueueService,
+  type IntegratorContext,
+  type IntegratorModelInfo,
   type IntegratorResult,
   type MergeStageProgressEvent,
 } from "./merge-queue-service.js";
+import { resolveIntegratorTarget } from "./merge-escalation-router.js";
 import { buildMergeConflictBrief } from "./merge-conflict-brief.js";
 import {
   EXPLORER_SANDBOX_POLICY,
@@ -1774,18 +1777,38 @@ export class SchedulingOrchestrator {
         onWorkerRequestReview: (input) =>
           this.handleWorkerRequestReview({ ...input, automaticPreMerge: false }),
         onWorkerDelegateStage: (input) => this.handleWorkerDelegateStage(input),
-        onIntegratorResolved: ({ ticketId, summary }) => {
+        onIntegratorResolved: ({ ticketId, summary, conflictCategory }) => {
           const resolve = this.pendingIntegrators.get(ticketId);
           if (resolve) {
             this.pendingIntegrators.delete(ticketId);
-            resolve({ resolved: true, summary });
+            resolve({
+              resolved: true,
+              summary,
+              ...(conflictCategory === "non_functional"
+                ? { conflictType: "non_functional" }
+                : {}),
+            });
           }
         },
-        onIntegratorEscalate: ({ ticketId, reason }) => {
+        onIntegratorEscalate: ({
+          ticketId,
+          reason,
+          conflictType,
+          functionalConflictPoints,
+          attemptedSteps,
+          recommendedAction,
+        }) => {
           const resolve = this.pendingIntegrators.get(ticketId);
           if (resolve) {
             this.pendingIntegrators.delete(ticketId);
-            resolve({ resolved: false, summary: reason });
+            resolve({
+              resolved: false,
+              summary: reason,
+              ...(conflictType ? { conflictType } : {}),
+              ...(functionalConflictPoints ? { functionalConflictPoints } : {}),
+              ...(attemptedSteps ? { attemptedSteps } : {}),
+              ...(recommendedAction ? { recommendedAction } : {}),
+            });
           }
         },
       },
@@ -3835,6 +3858,7 @@ export class SchedulingOrchestrator {
   async approveTicketMerge(
     projectId: string,
     ticketId: string,
+    options?: { producerGuidance?: string | null; forceEscalated?: boolean },
   ): Promise<MergeQueueItem> {
     const ticket = this.engine.getTicket(ticketId);
     if (!ticket || ticket.projectId !== projectId) {
@@ -3871,11 +3895,14 @@ export class SchedulingOrchestrator {
         mergedAt: now,
       };
     }
+    this.lastIntegratorTargetByTicket.delete(ticketId);
     const item = await this.mergeQueue.approveMerge(ticketId, {
       projectRoot,
       engineType: project.engineType,
       runIntegrator: (ctx) => this.runIntegratorSession(projectId, ctx),
       isMainWorkspaceBusy: () => this.serialSharedLeases.has(projectId),
+      producerGuidance: options?.producerGuidance ?? null,
+      forceEscalated: options?.forceEscalated ?? false,
       onMergeStageChange: this.createMergeStageObserver(projectId, ticketId),
     });
     this.finalizeMergeOutcome(projectId, ticketId, item);
@@ -4369,13 +4396,26 @@ export class SchedulingOrchestrator {
       validQuotes,
     );
     const deliveredText = composedText || attachmentSummary;
+    const wasMergeBlocked = existing.status === "merge_blocked";
     const updated = this.engine.deliverHumanReply(
       ticketId,
       triggerId,
       deliveredText,
     );
 
-    if (interrupt && existing.activeAssignmentId) {
+    if (wasMergeBlocked) {
+      this.lastIntegratorTargetByTicket.delete(ticketId);
+      supersedePendingDecisionCards(this.deps.db, projectId, {
+        ticketId,
+        reason: "制作人已在子会话发送冲突解决指令，工单已重新唤醒",
+      });
+      reconcileGlobalDecisionCards(this.deps.db);
+      this.syncProjectThreadState(projectId);
+      this.syncGlobalThreadState();
+      this.deps.onBroadcastStudioDispatchUpdated?.([projectId]);
+    }
+
+    if (!wasMergeBlocked && interrupt && existing.activeAssignmentId) {
       const asg = this.engine.getAssignment(existing.activeAssignmentId);
       if (asg?.driverSessionId) {
         this.interruptedForSteerTickets.add(ticketId);
@@ -4792,10 +4832,41 @@ export class SchedulingOrchestrator {
     }
 
     if (ticketId && isMergeDecision) {
-      if (/discard|废弃|取消/i.test(chosenLabel)) {
+      const rawChoice = (normalized.choice ?? "").trim();
+      const isDiscard =
+        rawChoice === "discard_merge" ||
+        (/discard|废弃|取消/i.test(chosenLabel) && !normalized.freeText);
+      const isGuidanceResume =
+        rawChoice === "resolve_with_guidance" ||
+        rawChoice === "escalate_retry_merge" ||
+        Boolean(normalized.freeText && !isDiscard);
+
+      if (isDiscard) {
         await this.discardTicketMerge(projectId, ticketId);
+      } else if (isGuidanceResume) {
+        const guidanceText =
+          normalized.freeText ||
+          "请按保留双方功能的原则自动解决当前合并冲突，校验通过后提交并重新申请合入主干。";
+        const triggerId = `steer-${crypto.randomUUID().slice(0, 8)}`;
+        this.workerStreams.recordUserMessage({
+          projectId,
+          ticketId,
+          assignmentId: this.engine.getTicket(ticketId)?.activeAssignmentId ?? null,
+          subject: "human_reply",
+          body: guidanceText,
+          triggerId,
+          deliveryStatus: "queued",
+        });
+        this.engine.reopenMergeBlockedTicket(ticketId, triggerId, guidanceText, {
+          forceEscalateModel: true,
+          priorityHuman: true,
+        });
+        this.effects.kick();
+        this.projectTicketState(ticketId);
       } else {
-        await this.approveTicketMerge(projectId, ticketId);
+        await this.approveTicketMerge(projectId, ticketId, {
+          forceEscalated: true,
+        });
       }
       reconcileGlobalDecisionCards(this.deps.db);
       this.syncProjectThreadState(projectId);
@@ -7677,6 +7748,36 @@ export class SchedulingOrchestrator {
           ? formatSprintContractPromptSection(refreshedTicket.sprintContract)
           : "";
         const tastePromptBlock = this.harness.buildTastePromptBlock(projectRoot);
+        const mergeResumeSection =
+          refreshedTicket.retainedReason === "merge_conflict_user_resume"
+            ? (() => {
+                const mq = this.mergeQueue.getItem(refreshedTicket.id);
+                const prevFiles = mq?.conflictingFiles ?? [];
+                const lastAudit = mq?.resolutionAudit?.slice(-2) ?? [];
+                const lines = [
+                  "",
+                  "## 合并冲突续解上下文（来自制作人实时指令）",
+                  `- 目标主干分支：${refreshedTicket.targetBranch || "main"}`,
+                  ...(prevFiles.length > 0
+                    ? [`- 此前冲突文件：${prevFiles.join("、")}`]
+                    : []),
+                  ...(mq?.escalationReason
+                    ? [`- 上次阻断原因：${mq.escalationReason}`]
+                    : []),
+                  ...(lastAudit.length > 0
+                    ? [
+                        "- 最近自动整合记录：",
+                        ...lastAudit.map(
+                          (rec) =>
+                            `  - [${rec.stage}${rec.escalated ? "·升档" : ""}] ${rec.outcome}: ${rec.summary}`,
+                        ),
+                      ]
+                    : []),
+                  "- 执行要求：请先检查当前分支与工作区状态，拉入/合并最新目标主干，严格按下方制作人最新消息解决冲突（非功能冲突保留双方功能）、清理全部冲突标记、跑通测试与 `git commit`，然后重新调用 `worker_request_merge` 提交合入！",
+                ];
+                return lines.join("\n");
+              })()
+            : "";
         let handoffSection = "";
         if (payload.handoffInteractionId || assignment.attemptNo > 1) {
           const handoffCtx = buildHighFidelityHandoffContext({
@@ -7763,6 +7864,7 @@ export class SchedulingOrchestrator {
           refreshedTicket.mandate,
           ...(sprintContractSection ? ["", sprintContractSection] : []),
           ...(tastePromptBlock ? ["", tastePromptBlock] : []),
+          ...(mergeResumeSection ? [mergeResumeSection] : []),
           "",
           buildOutputLanguageDirective(settings.outputLanguage, "worker"),
           ...(constraintsExcerpt ? ["", "## 硬约束（不可违背）", constraintsExcerpt] : []),
@@ -7850,6 +7952,9 @@ export class SchedulingOrchestrator {
             ? `服务因升级或重启短暂中断，现已恢复执行（工单 [${refreshedTicket.id}]「${refreshedTicket.title}」第 ${assignment.attemptNo} 次尝试）。请先核对当前工作区已有进度，接着中断前的工作继续完成本工单，切勿重头重做；全部完成后请调用收尾 MCP 工具汇报。`
             : `工单 [${refreshedTicket.id}]（「${refreshedTicket.title}」）已恢复执行（第 ${assignment.attemptNo} 次尝试）。请先检查当前工作区已有变更，结合以下最新输入继续完成本工单。`,
       ];
+      if (mergeResumeSection) {
+        resumeLines.push(mergeResumeSection);
+      }
       if (pendingInputs.length > 0) {
         resumeLines.push(
           "",
@@ -8800,9 +8905,13 @@ export class SchedulingOrchestrator {
           ? "合并队列: 正在同步主干并自动合入"
           : ev.stage === "gate_checking"
             ? "合并门禁: 正在校验构建与类型检查"
-            : ev.conflictingFiles.length > 0
-              ? `L1 合并整合: 正在自动消解 ${ev.conflictingFiles.length} 个冲突文件（第 ${attempt} 轮）`
-              : `L1 合并整合: 正在自动修复门禁问题（第 ${attempt} 轮）`;
+            : ev.escalated
+              ? ev.conflictingFiles.length > 0
+                ? `L1 升档整合: 正在消解 ${ev.conflictingFiles.length} 个冲突文件（第 ${attempt} 轮）`
+                : `L1 升档整合: 正在修复门禁问题（第 ${attempt} 轮）`
+              : ev.conflictingFiles.length > 0
+                ? `L1 合并整合: 正在自动消解 ${ev.conflictingFiles.length} 个冲突文件（第 ${attempt} 轮）`
+                : `L1 合并整合: 正在自动修复门禁问题（第 ${attempt} 轮）`;
 
       const activity = this.activityTracker.setStageActivity(
         ticketId,
@@ -8840,6 +8949,7 @@ export class SchedulingOrchestrator {
       result.status === "discarded"
     ) {
       this.activityTracker.clear(ticketId);
+      this.lastIntegratorTargetByTicket.delete(ticketId);
     }
 
     if (result.status === "merged" && t) {
@@ -8863,10 +8973,23 @@ export class SchedulingOrchestrator {
         detailMd: `Commit ${(result.mergedCommitSha ?? "").slice(0, 8)}`,
         status: "passed",
       });
+      const didEscalate = Boolean(
+        result.resolutionAudit?.some((rec) => rec.escalated && rec.outcome === "resolved"),
+      );
+      const didDeterministic = Boolean(
+        result.resolutionAudit?.some(
+          (rec) => rec.stage === "l0_deterministic" && rec.outcome === "resolved",
+        ),
+      );
+      const mergeOutcomeSummary = didEscalate
+        ? `工单「${t.title}」已自动解决非功能冲突（L1 升档）并通过门禁验证合入主干（commit \`${(result.mergedCommitSha ?? "").slice(0, 8)}\`），临时 Worktree 已清理。`
+        : didDeterministic
+          ? `工单「${t.title}」已通过 L0 确定性自动消解非功能冲突并经门禁合入主干（commit \`${(result.mergedCommitSha ?? "").slice(0, 8)}\`），临时 Worktree 已清理。`
+          : `工单「${t.title}」已通过 ${result.tier} 门禁验证并自动合入主干（commit \`${(result.mergedCommitSha ?? "").slice(0, 8)}\`），临时 Worktree 已清理。`;
       this.recordTicketCompletionAndMaybeSynthesizeOutcome(projectId, t, {
         title: `已合入主干：${t.title}`,
         detailMd: t.latestReport?.summary ?? "已完成并清理临时 Worktree",
-        outcomeCardMd: `工单「${t.title}」已通过 ${result.tier} 门禁验证并自动合入主干（commit \`${(result.mergedCommitSha ?? "").slice(0, 8)}\`），临时 Worktree 已清理。`,
+        outcomeCardMd: mergeOutcomeSummary,
         payloadExtra: {
           mergeCommitSha: result.mergedCommitSha,
           tier: result.tier,
@@ -8882,6 +9005,25 @@ export class SchedulingOrchestrator {
         projectRoot: this.resolveProjectRoot(projectId),
       });
       const question = conflictBrief.headline;
+      const decisionTitle =
+        conflictBrief.escalationReason === "functional_conflict"
+          ? `功能冲突裁决：${t.title}`
+          : conflictBrief.escalationReason === "unresolved_after_escalation"
+            ? `升档后仍需协助：${t.title}`
+            : conflictBrief.escalationReason === "locked_constraint_conflict"
+              ? `锁定约束冲突：${t.title}`
+              : `合并审批 / 冲突裁决：${t.title}`;
+      const options =
+        conflictBrief.escalationReason === "producer_approval_required"
+          ? [
+              { id: "approve_merge", label: "确认合入主干并清理 Worktree" },
+              { id: "discard_merge", label: "废弃该工单分支并删除 Worktree" },
+            ]
+          : [
+              { id: "resolve_with_guidance", label: "按补充指引唤醒继续解决并自动合入" },
+              { id: "approve_merge", label: "升档重试自动合入主干并清理 Worktree" },
+              { id: "discard_merge", label: "废弃该工单分支并删除 Worktree" },
+            ];
       if (!this.hasIdenticalPendingMergeCard(projectId, ticketId, question)) {
         supersedePendingDecisionCards(this.deps.db, projectId, {
           ticketId,
@@ -8899,12 +9041,9 @@ export class SchedulingOrchestrator {
             conflictingFiles: result.conflictingFiles,
             worktreePath: t.worktreePath,
             mergeConflictBrief: conflictBrief,
-            title: `合并审批 / 冲突裁决：${t.title}`,
+            title: decisionTitle,
             question,
-            options: [
-              { id: "approve_merge", label: "确认合入主干并清理 Worktree" },
-              { id: "discard_merge", label: "废弃该工单分支并删除 Worktree" },
-            ],
+            options,
           },
         });
         if (t.originScope === "studio_global") {
@@ -8915,12 +9054,9 @@ export class SchedulingOrchestrator {
             projectName: projName,
             projectMessageId: mergeDecisionMsgId,
             ticketId,
-            title: `合并审批 / 冲突裁决：${t.title}`,
+            title: decisionTitle,
             question,
-            options: [
-              { id: "approve_merge", label: "确认合入主干并清理 Worktree" },
-              { id: "discard_merge", label: "废弃该工单分支并删除 Worktree" },
-            ],
+            options,
             isMergeDecision: true,
             conflictingFiles: result.conflictingFiles,
             worktreePath: t.worktreePath,
@@ -8933,18 +9069,36 @@ export class SchedulingOrchestrator {
     this.projectTicketState(ticketId);
   }
 
+  private readonly lastIntegratorTargetByTicket = new Map<
+    string,
+    IntegratorModelInfo
+  >();
+
   private async runIntegratorSession(
     projectId: string,
-    ctx: {
-      ticket: SchedulingTicket;
-      worktreePath: string;
-      targetBranch: string;
-      conflictingFiles: string[];
-      conflictError: string;
-      attempt: number;
-    },
+    ctx: IntegratorContext,
   ): Promise<IntegratorResult> {
     const settings = this.readSettingsSnapshot();
+    const providers = await this.driver.listProviders(false).catch(() => []);
+    const previousTarget = this.lastIntegratorTargetByTicket.get(ctx.ticket.id) ?? null;
+    const isEscalated = Boolean(ctx.escalated);
+    const resolvedTarget = resolveIntegratorTarget({
+      escalated: isEscalated,
+      previousTarget,
+      ticket: ctx.ticket,
+      settings,
+      providers,
+      cooldowns: this.quotaCooldowns,
+    });
+    const modelInfo: IntegratorModelInfo = {
+      providerId: resolvedTarget.providerId,
+      modelId: resolvedTarget.modelId,
+      modelEffort: resolvedTarget.modelEffort,
+      modelTier: resolvedTarget.modelTier,
+      escalationBasis: resolvedTarget.escalationBasis,
+    };
+    this.lastIntegratorTargetByTicket.set(ctx.ticket.id, modelInfo);
+
     const integratorToken = this.mcpGateway.issueToken({
       role: "integrator",
       projectId,
@@ -8952,19 +9106,79 @@ export class SchedulingOrchestrator {
     });
     const mcpHttpUrl = this.mcpGateway.getHttpMcpUrl(integratorToken);
 
+    const relatedSummary = (() => {
+      try {
+        const mq = this.mergeQueue.getItem(ctx.ticket.id);
+        if (!mq || ctx.conflictingFiles.length === 0) return "";
+        const brief = buildMergeConflictBrief({
+          db: this.deps.db,
+          projectId,
+          ticket: ctx.ticket,
+          mergeItem: { ...mq, conflictingFiles: ctx.conflictingFiles },
+          projectRoot: this.resolveProjectRoot(projectId),
+        });
+        if (brief.overlappingMergedTickets.length === 0) return "";
+        return [
+          "### 主干近期关联已合入工单（用于判断是否功能冲突或重复）",
+          ...brief.overlappingMergedTickets
+            .slice(0, 5)
+            .map(
+              (rel) =>
+                `- ${rel.ticketId}（${rel.title}${rel.isLikelyDuplicate ? " · 疑似同主题重复" : ""}）：${rel.summary}`,
+            ),
+        ].join("\n");
+      } catch {
+        return "";
+      }
+    })();
+
+    const roleHeading = isEscalated
+      ? `你是专职合并整合者（L1 能力升档 Integrator Worker），第 ${ctx.attempt} 次尝试。`
+      : `你是专职合并整合者（L1 Integrator Worker），第 ${ctx.attempt} 次尝试。`;
+
     const prompt = [
-      `你是专职合并整合者（L1 Integrator Worker），第 ${ctx.attempt} 次尝试。`,
+      roleHeading,
+      ...(isEscalated && resolvedTarget.escalationBasis
+        ? [`- 升档依据：${resolvedTarget.escalationBasis}`]
+        : []),
+      `- 执行阶段：${ctx.stage === "gate_fix" ? "合入门禁修复" : "Git 冲突消解"}`,
       `- 工单 [${ctx.ticket.id}]：${ctx.ticket.title}`,
       `- 授权范围（Mandate）：${ctx.ticket.mandate}`,
       `- 工作区（已隔离）：${ctx.worktreePath}`,
       `- 目标主干：${ctx.targetBranch}`,
       `- 冲突文件：${ctx.conflictingFiles.join(", ") || "（无，门禁未通过）"}`,
       `- 错误摘要：${ctx.conflictError}`,
+      ...(ctx.producerGuidance
+        ? ["", "## 制作人拍板指引（最高优先级，必须严格落实）", ctx.producerGuidance]
+        : []),
+      ...(ctx.previousAttemptSummary
+        ? [
+            "",
+            "## 上一轮自动整合记录（请直接从卡点突破，勿重复无效操作）",
+            `- 上一轮模型：${ctx.previousAttemptModel || "默认"}`,
+            `- 上一轮结论/卡点：${ctx.previousAttemptSummary}`,
+          ]
+        : []),
+      ...(ctx.migrationRenameHints && ctx.migrationRenameHints.length > 0
+        ? [
+            "",
+            "## 检测到数据库迁移号撞车（含硬编码引用，请同步重命名并更新引用）",
+            ...ctx.migrationRenameHints.map(
+              (h) =>
+                `- ${h.file} → ${h.suggestedName}（引用位置：${h.referencedIn.join("、")}）`,
+            ),
+          ]
+        : []),
+      ...(relatedSummary ? ["", relatedSummary] : []),
+      "",
+      "## 分类判定与解决铁律",
+      "1. **非功能性冲突（默认必须自动解决保留双方功能）**：import 并集、路由/注册表/store/exports 双向追加、文档/日志并集、数据库迁移号顺延、简单类型/签名适配——请直接修复、清理全部冲突标记、跑通测试并 `git add` + `git commit`，随后调用 `integrator_report_resolved(summary, conflictCategory)`。",
+      "2. **功能冲突（禁止盲目覆写，跳过升档直报制作人）**：仅当两侧修改在业务规则/交互行为/架构约束上确有互斥或二选一取舍（或同主题重复工单无法确定保留哪一版）时，调用 `integrator_escalate(reason, conflictType='functional_conflict', functionalConflictPoints=[...], recommendedAction=...)`。",
+      "3. **非功能冲突但当前档位解决不了**：请传 `conflictType='needs_escalation'`（若已处于升档轮则传 `'technical_unresolved'`），并在 `attemptedSteps` 中如实写明已排查步骤与卡点。",
       "",
       buildOutputLanguageDirective(settings.outputLanguage, "integrator"),
       "",
-      "请直接在该工作区内解决上述 Git 冲突或门禁失败问题，确保无冲突标记、完成 git add + commit 并验证通过；",
-      "完成后调用 `integrator_report_resolved(summary)`；若涉及无法安全自动合并的问题，调用 `integrator_escalate(reason)`。",
+      "请直接在该工作区内完成解决并确保无冲突标记。",
     ].join("\n");
 
     const completion = new Promise<IntegratorResult>((resolve) => {
@@ -8972,6 +9186,9 @@ export class SchedulingOrchestrator {
     });
     const integRecoveryKey = `integ:${ctx.ticket.id}`;
     let integratorSessionId: string | null = null;
+    const modelTag = resolvedTarget.modelId
+      ? `${resolvedTarget.providerId}/${resolvedTarget.modelId}${resolvedTarget.modelEffort ? ` · ${resolvedTarget.modelEffort}` : ""}`
+      : resolvedTarget.providerId;
 
     try {
       if (this.recoveryTracker.get(integRecoveryKey)?.state === "waiting_network") {
@@ -8986,21 +9203,9 @@ export class SchedulingOrchestrator {
       const handle = await this.driver.startSession({
         projectId,
         role: "integrator",
-        ...(() => {
-          const integRouting = resolveWorkerRouting({
-            explicitTaskType: "integration",
-            roleLabel: "合并集成",
-            taskTitle: ctx.ticket.title,
-            goalMd: ctx.ticket.mandate,
-            attemptNo: ctx.attempt,
-            settings,
-          });
-          return {
-            providerId: integRouting.providerId,
-            modelId: integRouting.modelId,
-            modelEffort: integRouting.modelEffort ?? null,
-          };
-        })(),
+        providerId: resolvedTarget.providerId,
+        modelId: resolvedTarget.modelId,
+        modelEffort: resolvedTarget.modelEffort ?? null,
         cwd: ctx.worktreePath,
         ticketId: ctx.ticket.id,
         initialPrompt: prompt,
@@ -9015,6 +9220,7 @@ export class SchedulingOrchestrator {
         },
         onUpdate: (ev) => {
           const tracked = this.activityTracker.onEvent(ctx.ticket.id, ev);
+          const stagePrefix = isEscalated ? "L1 升档消解" : "L1 冲突消解";
           if (
             tracked.activity.phase === "tool_running" &&
             tracked.activity.currentToolTitle
@@ -9022,7 +9228,7 @@ export class SchedulingOrchestrator {
             this.activityTracker.setStageActivity(
               ctx.ticket.id,
               "tool_running",
-              `L1 冲突消解: ${tracked.activity.currentToolTitle}`,
+              `${stagePrefix} (${modelTag}): ${tracked.activity.currentToolTitle}`,
             );
           } else if (
             tracked.activity.phase === "thinking" ||
@@ -9031,7 +9237,7 @@ export class SchedulingOrchestrator {
             this.activityTracker.setStageActivity(
               ctx.ticket.id,
               "tool_running",
-              `L1 冲突消解: 正在分析冲突并验证修复（第 ${ctx.attempt} 轮）`,
+              `${stagePrefix} (${modelTag}): 正在分析冲突并验证修复（第 ${ctx.attempt} 轮）`,
             );
           }
           const now = Date.now();
@@ -9054,10 +9260,13 @@ export class SchedulingOrchestrator {
         this.pendingIntegrators.delete(ctx.ticket.id);
         return {
           resolved: false,
+          exitedWithoutToolCall: true,
           summary: "Integrator exited without calling resolution tool",
+          modelInfo,
         };
       }
-      return await completion;
+      const res = await completion;
+      return { ...res, modelInfo: res.modelInfo ?? modelInfo };
     } catch (err) {
       this.pendingIntegrators.delete(ctx.ticket.id);
       if (err instanceof EffectShutdownAbortError || this.closed) {
@@ -9080,7 +9289,12 @@ export class SchedulingOrchestrator {
       if (decision.action === "wait_network") {
         throw new EffectLaterError(decision.delayMs, decision.reason);
       }
-      return { resolved: false, summary: decision.userMessage };
+      return {
+        resolved: false,
+        conflictType: "technical_unresolved",
+        summary: decision.userMessage,
+        modelInfo,
+      };
     } finally {
       if (integratorSessionId) {
         await this.driver.stopSession(integratorSessionId).catch(() => undefined);

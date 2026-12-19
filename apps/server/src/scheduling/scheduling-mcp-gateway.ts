@@ -267,11 +267,24 @@ export interface SchedulingMcpCallbacks {
     projectId: string;
     ticketId: string;
     summary: string;
+    conflictCategory?: "non_functional" | "gate_failure";
   }) => void;
   onIntegratorEscalate?: (input: {
     projectId: string;
     ticketId: string;
     reason: string;
+    conflictType?:
+      | "functional_conflict"
+      | "needs_escalation"
+      | "technical_unresolved";
+    functionalConflictPoints?: Array<{
+      featureArea: string;
+      incomingBehavior: string;
+      mainlineBehavior: string;
+      tradeOff?: string;
+    }>;
+    attemptedSteps?: string;
+    recommendedAction?: string;
   }) => void;
   onExplorerUpdatePlan?: (input: {
     projectId: string;
@@ -809,12 +822,26 @@ const WorkerDelegateStageArgsSchema = z.object({
   targetModelId: z.string().trim().max(200).optional(),
 });
 
+const FunctionalConflictPointArgsSchema = z.object({
+  featureArea: z.string().trim().min(1).max(200),
+  incomingBehavior: z.string().trim().min(1).max(800),
+  mainlineBehavior: z.string().trim().min(1).max(800),
+  tradeOff: z.string().trim().max(600).optional(),
+});
+
 const IntegratorResolvedArgsSchema = z.object({
   summary: z.string().min(1),
+  conflictCategory: z.enum(["non_functional", "gate_failure"]).optional(),
 });
 
 const IntegratorEscalateArgsSchema = z.object({
   reason: z.string().min(1),
+  conflictType: z
+    .enum(["functional_conflict", "needs_escalation", "technical_unresolved"])
+    .optional(),
+  functionalConflictPoints: z.array(FunctionalConflictPointArgsSchema).max(12).optional(),
+  attemptedSteps: z.string().trim().max(2000).optional(),
+  recommendedAction: z.string().trim().max(1000).optional(),
 });
 
 const ExplorerUpdatePlanArgsSchema = z.object({
@@ -1722,23 +1749,48 @@ const INTEGRATOR_TOOLS: McpToolDefinition[] = [
   },
   {
     name: "integrator_report_resolved",
-    description: "在合入工作区解决完冲突并通过验证提交后，通知合并队列继续合入。",
+    description:
+      "在合入工作区解决完非功能性冲突或门禁问题、清理全部冲突标记并验证提交后，通知合并队列继续自动合入。",
     inputSchema: {
       type: "object",
       required: ["summary"],
       properties: {
         summary: { type: "string" },
+        conflictCategory: {
+          type: "string",
+          enum: ["non_functional", "gate_failure"],
+        },
       },
     },
   },
   {
     name: "integrator_escalate",
-    description: "当冲突无法自动安全解决时，升级至 L2 制作人人工裁决（保留工作区现场）。",
+    description:
+      "上报无法由当前轮次自动解决的问题：仅当两侧修改在功能行为上确有冲突时传 conflictType='functional_conflict'（跳过升档直报制作人）；若功能上不冲突但当前档位解决不了，传 conflictType='needs_escalation' 触发能力升档再试；已升档仍无法解决传 'technical_unresolved'。",
     inputSchema: {
       type: "object",
       required: ["reason"],
       properties: {
         reason: { type: "string" },
+        conflictType: {
+          type: "string",
+          enum: ["functional_conflict", "needs_escalation", "technical_unresolved"],
+        },
+        functionalConflictPoints: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["featureArea", "incomingBehavior", "mainlineBehavior"],
+            properties: {
+              featureArea: { type: "string" },
+              incomingBehavior: { type: "string" },
+              mainlineBehavior: { type: "string" },
+              tradeOff: { type: "string" },
+            },
+          },
+        },
+        attemptedSteps: { type: "string" },
+        recommendedAction: { type: "string" },
       },
     },
   },
@@ -3194,6 +3246,7 @@ export class SchedulingMcpGateway {
           projectId: session.projectId,
           ticketId,
           summary: parsed.summary,
+          ...(parsed.conflictCategory ? { conflictCategory: parsed.conflictCategory } : {}),
         });
         return { ok: true };
       }
@@ -3205,6 +3258,14 @@ export class SchedulingMcpGateway {
           projectId: session.projectId,
           ticketId,
           reason: parsed.reason,
+          ...(parsed.conflictType ? { conflictType: parsed.conflictType } : {}),
+          ...(parsed.functionalConflictPoints
+            ? { functionalConflictPoints: parsed.functionalConflictPoints }
+            : {}),
+          ...(parsed.attemptedSteps ? { attemptedSteps: parsed.attemptedSteps } : {}),
+          ...(parsed.recommendedAction
+            ? { recommendedAction: parsed.recommendedAction }
+            : {}),
         });
         return { ok: true };
       }

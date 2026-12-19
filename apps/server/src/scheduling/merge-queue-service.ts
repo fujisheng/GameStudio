@@ -3,7 +3,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
-import type { ProjectEngineType } from "@gamestudio/protocol";
+import type {
+  FunctionalConflictPoint,
+  MergeConflictCategory,
+  MergeEscalationDecision,
+  MergeResolutionAttemptRecord,
+  ProjectEngineType,
+} from "@gamestudio/protocol";
 import { isGamestudioRuntimeRelPath } from "../services/gamestudio-paths.js";
 import { runDeterministicPostGateAsync, type GateReport } from "../services/durable-execution-service.js";
 import {
@@ -12,6 +18,12 @@ import {
   isStrictReadOnlyResearchTicket,
 } from "./concurrency-policy.js";
 import { EffectLaterError } from "./effects-queue.js";
+import {
+  detectAndResolveMigrationPrefixCollision,
+  findFilesWithConflictMarkers,
+  tryDeterministicConflictResolution,
+  type MigrationRenameHint,
+} from "./merge-deterministic-resolver.js";
 import type { SchedulingEngine } from "./scheduling-engine.js";
 import type { MergeQueueItem, MergeQueueStatus, MergeStrategy, MergeTier, SchedulingTicket } from "./types.js";
 import { WorktreeManager, runGitExec } from "./worktree-manager.js";
@@ -42,6 +54,9 @@ interface MergeQueueRow {
   integrator_attempts: number;
   merged_commit_sha: string | null;
   last_error: string | null;
+  conflict_classification?: MergeConflictCategory | null;
+  escalation_reason?: MergeEscalationDecision | null;
+  resolution_audit_json?: string | null;
   created_at: number;
   updated_at: number;
   merged_at: number | null;
@@ -70,10 +85,24 @@ function mapMergeRow(row: MergeQueueRow): MergeQueueItem {
     integratorAttempts: row.integrator_attempts,
     mergedCommitSha: row.merged_commit_sha,
     lastError: row.last_error,
+    conflictClassification: row.conflict_classification ?? null,
+    escalationReason: row.escalation_reason ?? null,
+    resolutionAudit: parseJsonSafe<MergeResolutionAttemptRecord[]>(
+      row.resolution_audit_json,
+      [],
+    ),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     mergedAt: row.merged_at,
   };
+}
+
+export interface IntegratorModelInfo {
+  providerId: string;
+  modelId: string | null;
+  modelEffort: string | null;
+  modelTier: "t1" | "t2" | "t3";
+  escalationBasis?: string | null;
 }
 
 export interface IntegratorContext {
@@ -83,11 +112,28 @@ export interface IntegratorContext {
   conflictingFiles: string[];
   conflictError: string;
   attempt: number;
+  stage?: "conflict" | "gate_fix";
+  escalated?: boolean;
+  escalationBasis?: string | null;
+  previousAttemptSummary?: string | null;
+  previousAttemptModel?: string | null;
+  producerGuidance?: string | null;
+  migrationRenameHints?: MigrationRenameHint[];
 }
 
 export interface IntegratorResult {
   resolved: boolean;
   summary?: string;
+  conflictType?:
+    | "non_functional"
+    | "functional_conflict"
+    | "needs_escalation"
+    | "technical_unresolved";
+  functionalConflictPoints?: FunctionalConflictPoint[];
+  attemptedSteps?: string;
+  recommendedAction?: string;
+  exitedWithoutToolCall?: boolean;
+  modelInfo?: IntegratorModelInfo;
 }
 
 export type IntegratorCallback = (
@@ -99,6 +145,9 @@ export interface MergeStageProgressEvent {
   tier: MergeTier;
   conflictingFiles: string[];
   attempt?: number;
+  escalated?: boolean;
+  escalationBasis?: string | null;
+  modelLabel?: string | null;
   detail: string;
 }
 
@@ -109,6 +158,8 @@ export interface MergeProcessContext {
   maxIntegratorAttempts?: number;
   isMainWorkspaceBusy?: () => boolean;
   producerApproved?: boolean;
+  producerGuidance?: string | null;
+  forceEscalated?: boolean;
   onMergeStageChange?: (event: MergeStageProgressEvent) => void;
 }
 
@@ -167,12 +218,33 @@ export class MergeQueueService {
            tier = 'L0',
            merge_strategy = excluded.merge_strategy,
            require_approval = excluded.require_approval,
+           conflicting_files_json = '[]',
+           integrator_attempts = 0,
+           conflict_classification = NULL,
+           escalation_reason = NULL,
+           resolution_audit_json = '[]',
            last_error = NULL,
            updated_at = excluded.updated_at`,
       )
       .run(id, ticket.projectId, ticket.id, strategy, requireApproval, now, now);
 
     return this.getItem(ticketId)!;
+  }
+
+  /** 用户从实时会话唤醒 merge_blocked 工单时，仅清零重试计数并保留历史冲突诊断供 Worker 阅读 */
+  resetForUserResume(ticketId: string): MergeQueueItem | null {
+    const now = Date.now();
+    this.db
+      .prepare(
+        `UPDATE scheduling_merge_queue
+         SET status = 'queued',
+             integrator_attempts = 0,
+             last_error = NULL,
+             updated_at = ?
+         WHERE ticket_id = ?`,
+      )
+      .run(now, ticketId);
+    return this.getItem(ticketId);
   }
 
   async processTicketMerge(
@@ -200,7 +272,8 @@ export class MergeQueueService {
     this.db
       .prepare(
         `UPDATE scheduling_merge_queue
-         SET require_approval = 0, status = 'queued', updated_at = ?
+         SET require_approval = 0, status = 'queued', integrator_attempts = 0,
+             last_error = NULL, updated_at = ?
          WHERE ticket_id = ?`,
       )
       .run(now, ticketId);
@@ -269,6 +342,9 @@ export class MergeQueueService {
       mergedCommitSha?: string | null;
       lastError?: string | null;
       mergedAt?: number | null;
+      conflictClassification?: MergeConflictCategory | null;
+      escalationReason?: MergeEscalationDecision | null;
+      resolutionAudit?: MergeResolutionAttemptRecord[];
     },
   ): void {
     const sets: string[] = [];
@@ -306,6 +382,18 @@ export class MergeQueueService {
       sets.push("merged_at = ?");
       params.push(patch.mergedAt);
     }
+    if (patch.conflictClassification !== undefined) {
+      sets.push("conflict_classification = ?");
+      params.push(patch.conflictClassification);
+    }
+    if (patch.escalationReason !== undefined) {
+      sets.push("escalation_reason = ?");
+      params.push(patch.escalationReason);
+    }
+    if (patch.resolutionAudit !== undefined) {
+      sets.push("resolution_audit_json = ?");
+      params.push(JSON.stringify(patch.resolutionAudit));
+    }
 
     sets.push("updated_at = ?");
     params.push(Date.now());
@@ -316,17 +404,52 @@ export class MergeQueueService {
       .run(...params);
   }
 
+  private appendAuditRecord(
+    ticketId: string,
+    record: MergeResolutionAttemptRecord,
+  ): MergeResolutionAttemptRecord[] {
+    const existing = this.getItem(ticketId)?.resolutionAudit ?? [];
+    const next = [...existing, record];
+    this.updateQueueRow(ticketId, { resolutionAudit: next });
+    return next;
+  }
+
+  private formatModelLabel(info?: IntegratorModelInfo | null): string | null {
+    if (!info) return null;
+    const base = info.modelId
+      ? `${info.providerId}/${info.modelId}`
+      : info.providerId;
+    return info.modelEffort ? `${base} · ${info.modelEffort}` : base;
+  }
+
+  private isImplicitFunctionalConflict(summary?: string | null): boolean {
+    if (!summary) return false;
+    return /功能冲突|需求冲突|互斥|覆盖主干已有功能|同主题重复工单|需要制作人拍板取舍/i.test(
+      summary,
+    );
+  }
+
   private escalateToL2(
     ticketId: string,
     reason: string,
     conflictingFiles: string[] = [],
     gateReport?: GateReport | null,
+    meta?: {
+      conflictClassification?: MergeConflictCategory | null;
+      escalationReason?: MergeEscalationDecision | null;
+    },
   ): MergeQueueItem {
     this.updateQueueRow(ticketId, {
       status: "needs_human",
       tier: "L2",
       conflictingFiles,
       ...(gateReport !== undefined ? { gateReport } : {}),
+      ...(meta?.conflictClassification !== undefined
+        ? { conflictClassification: meta.conflictClassification }
+        : {}),
+      ...(meta?.escalationReason !== undefined
+        ? { escalationReason: meta.escalationReason }
+        : {}),
       lastError: reason,
     });
     this.engine.markTicketMergeBlocked(ticketId, reason);
@@ -336,14 +459,7 @@ export class MergeQueueService {
   private async invokeIntegratorSafe(
     ticketId: string,
     context: MergeProcessContext,
-    params: {
-      ticket: SchedulingTicket;
-      worktreePath: string;
-      targetBranch: string;
-      conflictingFiles: string[];
-      conflictError: string;
-      attempt: number;
-    },
+    params: IntegratorContext,
     wtReal: string,
     priorAttempts: number,
     abortMergeOnDefer: boolean,
@@ -365,7 +481,11 @@ export class MergeQueueService {
         });
         throw err;
       }
-      return { resolved: false };
+      return {
+        resolved: false,
+        conflictType: "technical_unresolved",
+        summary: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 
@@ -386,6 +506,12 @@ export class MergeQueueService {
       return this.escalateToL2(
         ticketId,
         "Worktree 目录或分支缺失，需要人工检视确认",
+        [],
+        undefined,
+        {
+          conflictClassification: "environment_or_policy",
+          escalationReason: "environment_blocked",
+        },
       );
     }
 
@@ -557,16 +683,29 @@ export class MergeQueueService {
     }
 
     // Step 1: L0 deterministic rebase onto latest targetBranch
-    // For dirty-snapshot branches (now merging onto clean/checkpointed main), replay ONLY baseGitRef..HEAD.
+    // 若非快照分支且分支已通过 git merge 包含最新 targetBranch（如会话中解决完冲突后重新提交），跳过无效 rebase 避免重放旧冲突。
+    let currentIntegratorAttempts = queueItem.integratorAttempts;
+    let skipRebase = false;
+    if (!isSnapshotBase) {
+      const ancestorCheck = await runGitExec(
+        wtReal,
+        ["merge-base", "--is-ancestor", targetBranch, "HEAD"],
+        { throwOnError: false },
+      );
+      if (ancestorCheck.exitCode === 0) {
+        skipRebase = true;
+      }
+    }
+
     const rebaseArgs =
       isSnapshotBase && ticket.baseGitRef
         ? ["rebase", "--onto", targetBranch, ticket.baseGitRef]
         : ["rebase", targetBranch];
-    const rebaseRes = await runGitExec(wtReal, rebaseArgs, {
-      throwOnError: false,
-    });
-
-    let currentIntegratorAttempts = queueItem.integratorAttempts;
+    const rebaseRes = skipRebase
+      ? { exitCode: 0, stdout: "", stderr: "" }
+      : await runGitExec(wtReal, rebaseArgs, {
+          throwOnError: false,
+        });
 
     if (rebaseRes.exitCode !== 0) {
       const unmerged = await runGitExec(
@@ -587,19 +726,17 @@ export class MergeQueueService {
           ticketId,
           `冲突涉及锁定约束文件 (${conflictingFiles.join(", ")})，需制作人裁决`,
           conflictingFiles,
-        );
-      }
-
-      if (!context.runIntegrator || currentIntegratorAttempts >= maxAttempts) {
-        return this.escalateToL2(
-          ticketId,
-          `自动变基冲突 (${conflictingFiles.join(", ") || rebaseRes.stderr})`,
-          conflictingFiles,
+          undefined,
+          {
+            conflictClassification: "functional_conflict",
+            escalationReason: "locked_constraint_conflict",
+          },
         );
       }
 
       const loopRes = await this.runConflictResolutionLoop({
         ticketId,
+        rootReal,
         wtReal,
         context,
         mergeTarget: targetBranch,
@@ -612,11 +749,44 @@ export class MergeQueueService {
       currentIntegratorAttempts = loopRes.attempts;
 
       if (!loopRes.resolved) {
-        return this.escalateToL2(
-          ticketId,
-          `L1 Integrator 在 ${currentIntegratorAttempts} 轮内未能解决冲突 (${loopRes.conflictingFiles.join(", ")})`,
-          loopRes.conflictingFiles,
-        );
+        if (loopRes.resolvedByDeterministic) {
+          // handled
+        } else if (loopRes.escalationReason === "functional_conflict") {
+          return this.escalateToL2(
+            ticketId,
+            loopRes.failureSummary ||
+              `检测到功能冲突，需制作人拍板取舍 (${loopRes.conflictingFiles.join(", ")})`,
+            loopRes.conflictingFiles,
+            undefined,
+            {
+              conflictClassification: "functional_conflict",
+              escalationReason: "functional_conflict",
+            },
+          );
+        } else if (!context.runIntegrator) {
+          return this.escalateToL2(
+            ticketId,
+            `自动变基冲突 (${loopRes.conflictingFiles.join(", ") || rebaseRes.stderr})`,
+            loopRes.conflictingFiles,
+            undefined,
+            {
+              conflictClassification: "non_functional",
+              escalationReason: "unresolved_after_escalation",
+            },
+          );
+        } else {
+          return this.escalateToL2(
+            ticketId,
+            loopRes.failureSummary ||
+              `L1 升档后仍未能解决冲突 (${loopRes.conflictingFiles.join(", ")})`,
+            loopRes.conflictingFiles,
+            undefined,
+            {
+              conflictClassification: "non_functional",
+              escalationReason: "unresolved_after_escalation",
+            },
+          );
+        }
       }
     }
 
@@ -628,6 +798,8 @@ export class MergeQueueService {
       context,
       currentIntegratorAttempts,
       maxAttempts,
+      Boolean(context.forceEscalated || currentIntegratorAttempts >= 2),
+      diffBase,
     );
     const gateReport = gateRes.gateReport;
     currentIntegratorAttempts = gateRes.attempts;
@@ -635,9 +807,18 @@ export class MergeQueueService {
     if (gateReport.status === "failed") {
       return this.escalateToL2(
         ticketId,
-        "合入门禁（gate.json / 校验）未通过，需人工检查",
+        gateRes.failureSummary ||
+          "合入门禁（gate.json / 校验）未通过，需人工检查",
         [],
         gateReport,
+        {
+          conflictClassification:
+            gateRes.escalationReason === "functional_conflict"
+              ? "functional_conflict"
+              : "gate_failure",
+          escalationReason:
+            gateRes.escalationReason ?? "unresolved_after_escalation",
+        },
       );
     }
 
@@ -646,8 +827,10 @@ export class MergeQueueService {
     if (latestQueue.requireApproval) {
       this.updateQueueRow(ticketId, {
         status: "needs_human",
-        tier: "L0",
+        tier: currentIntegratorAttempts > 0 ? "L1" : "L0",
         gateReport,
+        conflictClassification: "environment_or_policy",
+        escalationReason: "producer_approval_required",
       });
       return this.getItem(ticketId)!;
     }
@@ -983,6 +1166,7 @@ export class MergeQueueService {
 
   private async runConflictResolutionLoop(params: {
     ticketId: string;
+    rootReal: string;
     wtReal: string;
     context: MergeProcessContext;
     mergeTarget: string;
@@ -991,14 +1175,145 @@ export class MergeQueueService {
     initialError: string;
     priorAttempts: number;
     maxAttempts: number;
-  }): Promise<{ resolved: boolean; attempts: number; conflictingFiles: string[] }> {
+  }): Promise<{
+    resolved: boolean;
+    resolvedByDeterministic?: boolean;
+    attempts: number;
+    conflictingFiles: string[];
+    escalationReason?: MergeEscalationDecision;
+    failureSummary?: string;
+    didEscalate?: boolean;
+  }> {
     let attempts = params.priorAttempts;
     let conflictingFiles = [...params.initialConflictingFiles];
     let resolved = false;
+    let resolvedByDeterministic = false;
     let firstIteration = true;
+    let didEscalate = Boolean(params.context.forceEscalated);
+    let previousAttemptSummary: string | null = null;
+    let previousAttemptModel: string | null = null;
+    let escalationReason: MergeEscalationDecision | undefined;
+    let failureSummary: string | undefined;
 
+    if (!params.alreadyInMergeConflict) {
+      await runGitExec(
+        params.wtReal,
+        ["merge", "--no-commit", "--no-ff", params.mergeTarget],
+        { throwOnError: false },
+      );
+      const liveAfterStart = await runGitExec(
+        params.wtReal,
+        ["diff", "--name-only", "--diff-filter=U"],
+        { throwOnError: false },
+      );
+      const liveList = liveAfterStart.stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (liveList.length > 0) {
+        conflictingFiles = liveList;
+      }
+      firstIteration = false;
+    }
+
+    // Stage 0: L0 确定性非功能冲突消解（JSON 非重叠键 AST 合并、TS/JS import 并集）
+    if (conflictingFiles.length > 0 && !isConstraintConflict(conflictingFiles)) {
+      const detRes = await tryDeterministicConflictResolution({
+        wtReal: params.wtReal,
+        rootReal: params.rootReal,
+        conflictingFiles,
+      });
+      if (detRes.resolvedFiles.length > 0) {
+        const leftMarkers = findFilesWithConflictMarkers(
+          params.wtReal,
+          detRes.remainingFiles,
+        );
+        const liveUnmerged = await runGitExec(
+          params.wtReal,
+          ["diff", "--name-only", "--diff-filter=U"],
+          { throwOnError: false },
+        );
+        const remainingUnmerged = liveUnmerged.stdout
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const trulyRemaining = Array.from(
+          new Set([...remainingUnmerged, ...leftMarkers]),
+        );
+
+        if (trulyRemaining.length === 0) {
+          await this.commitWorktreeWithFallback(params.wtReal, [
+            "commit",
+            "--no-edit",
+            "-m",
+            `Merge ${params.mergeTarget} for ${params.ticketId} (L0 deterministic)`,
+          ]);
+          this.appendAuditRecord(params.ticketId, {
+            attempt: 0,
+            stage: "l0_deterministic",
+            escalated: false,
+            classification: "non_functional",
+            outcome: "resolved",
+            summary: detRes.summary,
+            conflictingFiles: detRes.resolvedFiles,
+            createdAt: Date.now(),
+          });
+          this.updateQueueRow(params.ticketId, {
+            tier: "L0",
+            conflictClassification: "non_functional",
+            conflictingFiles: [],
+          });
+          params.context.onMergeStageChange?.({
+            stage: "rebasing",
+            tier: "L0",
+            conflictingFiles: [],
+            detail: `${detRes.summary}，已自动完成合并进入门禁校验`,
+          });
+          return {
+            resolved: true,
+            resolvedByDeterministic: true,
+            attempts,
+            conflictingFiles: [],
+            didEscalate: false,
+          };
+        }
+
+        conflictingFiles = trulyRemaining;
+        this.appendAuditRecord(params.ticketId, {
+          attempt: 0,
+          stage: "l0_deterministic",
+          escalated: false,
+          classification: "non_functional",
+          outcome: "needs_escalation",
+          summary: detRes.summary,
+          conflictingFiles: trulyRemaining,
+          createdAt: Date.now(),
+        });
+        this.updateQueueRow(params.ticketId, { conflictingFiles });
+      }
+    }
+
+    if (!params.context.runIntegrator || attempts >= params.maxAttempts) {
+      await runGitExec(params.wtReal, ["merge", "--abort"], { throwOnError: false });
+      return {
+        resolved: false,
+        attempts,
+        conflictingFiles,
+        escalationReason: "unresolved_after_escalation",
+        failureSummary: `自动合并冲突 (${conflictingFiles.join(", ") || params.initialError})`,
+        didEscalate,
+      };
+    }
+
+    let roundInConflict = 0;
     while (attempts < params.maxAttempts && !resolved) {
+      roundInConflict += 1;
       attempts += 1;
+      const isEscalatedRound = Boolean(
+        params.context.forceEscalated || roundInConflict >= 2 || attempts >= 2,
+      );
+      if (isEscalatedRound) didEscalate = true;
+
       this.updateQueueRow(params.ticketId, {
         status: "integrating",
         tier: "L1",
@@ -1007,11 +1322,31 @@ export class MergeQueueService {
       });
 
       if (!(firstIteration && params.alreadyInMergeConflict)) {
-        await runGitExec(
-          params.wtReal,
-          ["merge", "--no-commit", "--no-ff", params.mergeTarget],
-          { throwOnError: false },
-        );
+        if (roundInConflict > 1) {
+          await runGitExec(
+            params.wtReal,
+            ["merge", "--no-commit", "--no-ff", params.mergeTarget],
+            { throwOnError: false },
+          );
+          const roundUnmerged = await runGitExec(
+            params.wtReal,
+            ["diff", "--name-only", "--diff-filter=U"],
+            { throwOnError: false },
+          );
+          const roundConflictFiles = roundUnmerged.stdout
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const detCandidates =
+            roundConflictFiles.length > 0 ? roundConflictFiles : conflictingFiles;
+          if (detCandidates.length > 0 && !isConstraintConflict(detCandidates)) {
+            await tryDeterministicConflictResolution({
+              wtReal: params.wtReal,
+              rootReal: params.rootReal,
+              conflictingFiles: detCandidates,
+            });
+          }
+        }
       }
       firstIteration = false;
 
@@ -1036,8 +1371,12 @@ export class MergeQueueService {
         tier: "L1",
         conflictingFiles: activeConflicts,
         attempt: attempts,
-        detail:
-          activeConflicts.length > 0
+        escalated: isEscalatedRound,
+        detail: isEscalatedRound
+          ? activeConflicts.length > 0
+            ? `上一轮未解决，已触发 L1 能力升档消解 ${activeConflicts.length} 个冲突文件（第 ${attempts} 轮）`
+            : `已触发 L1 能力升档整合（第 ${attempts} 轮）`
+          : activeConflicts.length > 0
             ? `发现 ${activeConflicts.length} 个冲突文件，已启动 L1 合并整合（第 ${attempts} 轮）`
             : `已启动 L1 合并整合（第 ${attempts} 轮）`,
       });
@@ -1049,21 +1388,98 @@ export class MergeQueueService {
           ticket: this.engine.getTicket(params.ticketId)!,
           worktreePath: params.wtReal,
           targetBranch: params.mergeTarget,
-          conflictingFiles: conflictList.length > 0 ? conflictList : conflictingFiles,
+          conflictingFiles: activeConflicts,
           conflictError: params.initialError,
           attempt: attempts,
+          stage: "conflict",
+          escalated: isEscalatedRound,
+          previousAttemptSummary,
+          previousAttemptModel,
+          producerGuidance: params.context.producerGuidance ?? null,
         },
         params.wtReal,
         attempts - 1,
         true,
       );
 
+      const modelLabel = this.formatModelLabel(res.modelInfo);
+      const stageTag = isEscalatedRound ? "l1_escalated" : "l1_standard";
+
+      // 判定 1：显式或语义判定为功能冲突 → 立即停止升档，直报制作人拍板！
+      const isFunctionalConflict =
+        res.conflictType === "functional_conflict" ||
+        (!res.resolved &&
+          !res.conflictType &&
+          this.isImplicitFunctionalConflict(res.summary));
+
+      if (isFunctionalConflict) {
+        await runGitExec(params.wtReal, ["merge", "--abort"], { throwOnError: false });
+        const summaryText =
+          res.summary ||
+          `检测到功能冲突，需制作人拍板取舍 (${activeConflicts.join(", ")})`;
+        this.appendAuditRecord(params.ticketId, {
+          attempt: attempts,
+          stage: stageTag,
+          escalated: isEscalatedRound,
+          providerId: res.modelInfo?.providerId ?? null,
+          modelId: res.modelInfo?.modelId ?? null,
+          modelEffort: res.modelInfo?.modelEffort ?? null,
+          modelTier: res.modelInfo?.modelTier ?? null,
+          escalationBasis: res.modelInfo?.escalationBasis ?? null,
+          classification: "functional_conflict",
+          outcome: "functional_conflict",
+          summary: summaryText,
+          conflictingFiles: activeConflicts,
+          attemptedSteps: res.attemptedSteps,
+          recommendedAction: res.recommendedAction,
+          functionalConflictPoints: res.functionalConflictPoints,
+          createdAt: Date.now(),
+        });
+        escalationReason = "functional_conflict";
+        failureSummary = summaryText;
+        break;
+      }
+
       const stillUnmerged = await runGitExec(
         params.wtReal,
         ["diff", "--name-only", "--diff-filter=U"],
         { throwOnError: false },
       );
-      const isConflictRemaining = stillUnmerged.stdout.trim().length > 0;
+      let remainingUnmergedFiles = stillUnmerged.stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const filesWithMarkers = findFilesWithConflictMarkers(
+        params.wtReal,
+        Array.from(new Set([...activeConflicts, ...remainingUnmergedFiles])),
+      );
+
+      // 安全收口：若 Integrator 已将冲突文件写干净且无冲突标记，只是忘了执行 git add，则自动补 stage 并复查 unmerged
+      if (
+        (res.resolved || res.exitedWithoutToolCall === true) &&
+        filesWithMarkers.length === 0 &&
+        remainingUnmergedFiles.length > 0
+      ) {
+        const allExistOnDisk = remainingUnmergedFiles.every((rel) => {
+          const abs = path.resolve(params.wtReal, rel);
+          return abs.startsWith(params.wtReal + path.sep) && fs.existsSync(abs);
+        });
+        if (allExistOnDisk) {
+          await runGitExec(params.wtReal, ["add", "--", ...remainingUnmergedFiles], {
+            throwOnError: false,
+          });
+          const refreshedUnmerged = await runGitExec(
+            params.wtReal,
+            ["diff", "--name-only", "--diff-filter=U"],
+            { throwOnError: false },
+          );
+          remainingUnmergedFiles = refreshedUnmerged.stdout
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+      }
+
       const gitDirRaw = (
         await runGitExec(params.wtReal, ["rev-parse", "--git-dir"])
       ).stdout.trim();
@@ -1072,8 +1488,25 @@ export class MergeQueueService {
         : path.resolve(params.wtReal, gitDirRaw);
       const mergeHeadExists = fs.existsSync(path.join(absGitDir, "MERGE_HEAD"));
 
-      if (res.resolved && !isConflictRemaining) {
+      const wtDirtyCheck = await runGitExec(params.wtReal, ["status", "--porcelain"], {
+        throwOnError: false,
+      });
+      const resolvedSilently =
+        !res.resolved &&
+        res.exitedWithoutToolCall === true &&
+        remainingUnmergedFiles.length === 0 &&
+        filesWithMarkers.length === 0 &&
+        (!mergeHeadExists || wtDirtyCheck.stdout.trim().length > 0);
+
+      if (
+        (res.resolved || resolvedSilently) &&
+        remainingUnmergedFiles.length === 0 &&
+        filesWithMarkers.length === 0
+      ) {
         if (mergeHeadExists) {
+          if (wtDirtyCheck.stdout.trim().length > 0) {
+            await runGitExec(params.wtReal, ["add", "-A"], { throwOnError: false });
+          }
           await this.commitWorktreeWithFallback(params.wtReal, [
             "commit",
             "--no-edit",
@@ -1081,13 +1514,79 @@ export class MergeQueueService {
             `Merge ${params.mergeTarget} for ${params.ticketId}`,
           ]);
         }
+        this.appendAuditRecord(params.ticketId, {
+          attempt: attempts,
+          stage: stageTag,
+          escalated: isEscalatedRound,
+          providerId: res.modelInfo?.providerId ?? null,
+          modelId: res.modelInfo?.modelId ?? null,
+          modelEffort: res.modelInfo?.modelEffort ?? null,
+          modelTier: res.modelInfo?.modelTier ?? null,
+          escalationBasis: res.modelInfo?.escalationBasis ?? null,
+          classification: "non_functional",
+          outcome: "resolved",
+          summary:
+            res.summary ||
+            (isEscalatedRound
+              ? "L1 升档已自动解决非功能冲突"
+              : "L1 标准档已自动解决非功能冲突"),
+          conflictingFiles: activeConflicts,
+          createdAt: Date.now(),
+        });
+        this.updateQueueRow(params.ticketId, {
+          conflictClassification: "non_functional",
+          escalationReason: null,
+          conflictingFiles: [],
+        });
         resolved = true;
       } else {
+        const nextRemaining = Array.from(
+          new Set([...remainingUnmergedFiles, ...filesWithMarkers]),
+        );
+        if (nextRemaining.length > 0) {
+          conflictingFiles = nextRemaining;
+        }
+        const summaryText =
+          res.summary ||
+          (filesWithMarkers.length > 0
+            ? `仍残留冲突标记：${filesWithMarkers.join(", ")}`
+            : "未能完成非功能冲突自动整合");
+        this.appendAuditRecord(params.ticketId, {
+          attempt: attempts,
+          stage: stageTag,
+          escalated: isEscalatedRound,
+          providerId: res.modelInfo?.providerId ?? null,
+          modelId: res.modelInfo?.modelId ?? null,
+          modelEffort: res.modelInfo?.modelEffort ?? null,
+          modelTier: res.modelInfo?.modelTier ?? null,
+          escalationBasis: res.modelInfo?.escalationBasis ?? null,
+          classification: "non_functional",
+          outcome:
+            attempts < params.maxAttempts ? "needs_escalation" : "unresolved",
+          summary: summaryText,
+          conflictingFiles,
+          attemptedSteps: res.attemptedSteps,
+          recommendedAction: res.recommendedAction,
+          createdAt: Date.now(),
+        });
+        previousAttemptSummary = summaryText;
+        previousAttemptModel = modelLabel;
+        failureSummary = isEscalatedRound
+          ? `L1 升档后仍未能解决冲突 (${conflictingFiles.join(", ")})：${summaryText}`
+          : `L1 Integrator 在 ${attempts} 轮内未能解决冲突 (${conflictingFiles.join(", ")})`;
+        escalationReason = "unresolved_after_escalation";
         await runGitExec(params.wtReal, ["merge", "--abort"], { throwOnError: false });
       }
     }
 
-    return { resolved, attempts, conflictingFiles };
+    return {
+      resolved,
+      attempts,
+      conflictingFiles,
+      escalationReason,
+      failureSummary,
+      didEscalate,
+    };
   }
 
   private async runGateWithIntegratorLoop(
@@ -1097,7 +1596,14 @@ export class MergeQueueService {
     context: MergeProcessContext,
     priorAttempts: number,
     maxAttempts: number,
-  ): Promise<{ gateReport: GateReport; attempts: number }> {
+    startEscalated = false,
+    mergeBaseSha = "",
+  ): Promise<{
+    gateReport: GateReport;
+    attempts: number;
+    escalationReason?: MergeEscalationDecision;
+    failureSummary?: string;
+  }> {
     const rootReal = fs.realpathSync(context.projectRoot);
     this.updateQueueRow(ticketId, { status: "gate_checking" });
     let attempts = priorAttempts;
@@ -1105,64 +1611,202 @@ export class MergeQueueService {
       stage: "gate_checking",
       tier: priorAttempts > 0 ? "L1" : "L0",
       conflictingFiles: [],
+      escalated: startEscalated,
       detail: "正在执行项目确定性门禁校验（构建 / 类型检查）",
     });
-    let gateReport = await this.runWorktreeGate(wtReal, rootReal, ticket, context.engineType ?? "web");
+    let gateReport = await this.runWorktreeGate(
+      wtReal,
+      rootReal,
+      ticket,
+      context.engineType ?? "web",
+    );
 
-    while (
-      gateReport.status === "failed" &&
-      context.runIntegrator &&
-      attempts < maxAttempts
-    ) {
-      attempts += 1;
-      this.updateQueueRow(ticketId, {
-        status: "integrating",
-        tier: "L1",
-        gateReport,
-        integratorAttempts: attempts,
-      });
-      const failDetails = gateReport.checks
-        .filter((c) => !c.ok)
-        .map((c) => `${c.name}: ${c.detail}`)
-        .join("; ");
-      context.onMergeStageChange?.({
-        stage: "integrating",
-        tier: "L1",
-        conflictingFiles: [],
-        attempt: attempts,
-        detail: `门禁未通过，正在由 L1 整合修复（第 ${attempts} 轮）：${failDetails.slice(0, 180)}`,
-      });
-      const res = await this.invokeIntegratorSafe(
-        ticketId,
-        context,
-        {
-          ticket: this.engine.getTicket(ticketId)!,
-          worktreePath: wtReal,
-          targetBranch: ticket.targetBranch || "main",
-          conflictingFiles: [],
-          conflictError: `Gate failed: ${failDetails}`,
-          attempt: attempts,
-        },
+    if (gateReport.status === "failed") {
+      // L0 迁移号前缀撞车自动修复检查（0 Token 秒过）
+      const migCheck = await detectAndResolveMigrationPrefixCollision({
         wtReal,
-        attempts - 1,
-        false,
-      );
-      if (!res.resolved) break;
-      const st = await runGitExec(wtReal, ["status", "--porcelain"], {
-        throwOnError: false,
+        mergeBase: mergeBaseSha || ticket.baseGitRef || ticket.targetBranch || "main",
+        targetBranch: ticket.targetBranch || "main",
       });
-      if (st.stdout.trim().length > 0) {
-        await runGitExec(wtReal, ["add", "-A"], { throwOnError: false });
-        await this.commitWorktreeWithFallback(wtReal, [
-          "commit",
-          "-m",
-          `chore(${ticketId}): apply L1 gate fix`,
-        ]);
+      if (migCheck.detected && migCheck.resolved) {
+        this.appendAuditRecord(ticketId, {
+          attempt: 0,
+          stage: "l0_deterministic",
+          escalated: false,
+          classification: "gate_failure",
+          outcome: "resolved",
+          summary: migCheck.summary,
+          createdAt: Date.now(),
+        });
+        gateReport = await this.runWorktreeGate(
+          wtReal,
+          rootReal,
+          ticket,
+          context.engineType ?? "web",
+        );
       }
-      gateReport = await this.runWorktreeGate(wtReal, rootReal, ticket, context.engineType ?? "web");
+
+      if (gateReport.status === "failed" && context.runIntegrator) {
+        // 门禁修复享有独立于文本冲突的 2 阶预算（标准档 1 轮 + 升档 1 轮）
+        const gateBudget = Math.min(2, Math.max(1, maxAttempts));
+        let gateRound = 0;
+        let previousAttemptSummary: string | null = null;
+        let previousAttemptModel: string | null = null;
+        let migrationRenameHints: MigrationRenameHint[] =
+          migCheck.blockedByReferences;
+
+        while (gateReport.status === "failed" && gateRound < gateBudget) {
+          gateRound += 1;
+          attempts += 1;
+          const isEscalatedRound = Boolean(startEscalated || gateRound >= 2);
+          this.updateQueueRow(ticketId, {
+            status: "integrating",
+            tier: "L1",
+            gateReport,
+            integratorAttempts: attempts,
+          });
+          const failDetails = gateReport.checks
+            .filter((c) => !c.ok)
+            .map((c) => `${c.name}: ${c.detail}`)
+            .join("; ");
+          context.onMergeStageChange?.({
+            stage: "integrating",
+            tier: "L1",
+            conflictingFiles: [],
+            attempt: attempts,
+            escalated: isEscalatedRound,
+            detail: isEscalatedRound
+              ? `门禁仍未通过，已触发 L1 能力升档修复（第 ${attempts} 轮）：${failDetails.slice(0, 160)}`
+              : `门禁未通过，正在由 L1 整合修复（第 ${attempts} 轮）：${failDetails.slice(0, 180)}`,
+          });
+          const res = await this.invokeIntegratorSafe(
+            ticketId,
+            context,
+            {
+              ticket: this.engine.getTicket(ticketId)!,
+              worktreePath: wtReal,
+              targetBranch: ticket.targetBranch || "main",
+              conflictingFiles: [],
+              conflictError: `Gate failed: ${failDetails}`,
+              attempt: attempts,
+              stage: "gate_fix",
+              escalated: isEscalatedRound,
+              previousAttemptSummary,
+              previousAttemptModel,
+              producerGuidance: context.producerGuidance ?? null,
+              migrationRenameHints,
+            },
+            wtReal,
+            attempts - 1,
+            false,
+          );
+          const stageTag = isEscalatedRound
+            ? "gate_fix_escalated"
+            : "gate_fix_standard";
+
+          if (res.conflictType === "functional_conflict") {
+            this.appendAuditRecord(ticketId, {
+              attempt: attempts,
+              stage: stageTag,
+              escalated: isEscalatedRound,
+              providerId: res.modelInfo?.providerId ?? null,
+              modelId: res.modelInfo?.modelId ?? null,
+              modelEffort: res.modelInfo?.modelEffort ?? null,
+              modelTier: res.modelInfo?.modelTier ?? null,
+              escalationBasis: res.modelInfo?.escalationBasis ?? null,
+              classification: "functional_conflict",
+              outcome: "functional_conflict",
+              summary: res.summary || failDetails,
+              functionalConflictPoints: res.functionalConflictPoints,
+              attemptedSteps: res.attemptedSteps,
+              recommendedAction: res.recommendedAction,
+              createdAt: Date.now(),
+            });
+            return {
+              gateReport,
+              attempts,
+              escalationReason: "functional_conflict",
+              failureSummary: res.summary || failDetails,
+            };
+          }
+
+          if (res.resolved) {
+            const st = await runGitExec(wtReal, ["status", "--porcelain"], {
+              throwOnError: false,
+            });
+            if (st.stdout.trim().length > 0) {
+              await runGitExec(wtReal, ["add", "-A"], { throwOnError: false });
+              await this.commitWorktreeWithFallback(wtReal, [
+                "commit",
+                "-m",
+                `chore(${ticketId}): apply L1 gate fix`,
+              ]);
+            }
+            gateReport = await this.runWorktreeGate(
+              wtReal,
+              rootReal,
+              ticket,
+              context.engineType ?? "web",
+            );
+            this.appendAuditRecord(ticketId, {
+              attempt: attempts,
+              stage: stageTag,
+              escalated: isEscalatedRound,
+              providerId: res.modelInfo?.providerId ?? null,
+              modelId: res.modelInfo?.modelId ?? null,
+              modelEffort: res.modelInfo?.modelEffort ?? null,
+              modelTier: res.modelInfo?.modelTier ?? null,
+              escalationBasis: res.modelInfo?.escalationBasis ?? null,
+              classification: "gate_failure",
+              outcome:
+                gateReport.status === "failed"
+                  ? gateRound < gateBudget
+                    ? "needs_escalation"
+                    : "gate_failed"
+                  : "resolved",
+              summary:
+                res.summary ||
+                (gateReport.status === "failed"
+                  ? "修复后重跑门禁仍未通过"
+                  : "已修复并通过门禁校验"),
+              createdAt: Date.now(),
+            });
+          } else {
+            this.appendAuditRecord(ticketId, {
+              attempt: attempts,
+              stage: stageTag,
+              escalated: isEscalatedRound,
+              providerId: res.modelInfo?.providerId ?? null,
+              modelId: res.modelInfo?.modelId ?? null,
+              modelEffort: res.modelInfo?.modelEffort ?? null,
+              modelTier: res.modelInfo?.modelTier ?? null,
+              escalationBasis: res.modelInfo?.escalationBasis ?? null,
+              classification: "gate_failure",
+              outcome: gateRound < gateBudget ? "needs_escalation" : "gate_failed",
+              summary: res.summary || failDetails,
+              attemptedSteps: res.attemptedSteps,
+              recommendedAction: res.recommendedAction,
+              createdAt: Date.now(),
+            });
+          }
+
+          previousAttemptSummary = res.summary || failDetails;
+          previousAttemptModel = this.formatModelLabel(res.modelInfo);
+          migrationRenameHints = [];
+        }
+      }
     }
 
-    return { gateReport, attempts };
+    return {
+      gateReport,
+      attempts,
+      ...(gateReport.status === "failed"
+        ? {
+            escalationReason: "unresolved_after_escalation" as const,
+            failureSummary: "合入门禁在自动修复与升档后仍未通过，需人工检查",
+          }
+        : {}),
+    };
   }
 
   private computeTreeDeltaEntries(
@@ -1473,24 +2117,31 @@ export class MergeQueueService {
             ticketId,
             `冲突涉及锁定约束文件 (${conflictingFiles.join(", ")})，需制作人裁决`,
             conflictingFiles,
+            undefined,
+            {
+              conflictClassification: "functional_conflict",
+              escalationReason: "locked_constraint_conflict",
+            },
           );
         }
 
-        if (
-          conflictingFiles.length === 0 ||
-          !context.runIntegrator ||
-          currentAttempts >= maxAttempts
-        ) {
+        if (conflictingFiles.length === 0) {
           await restoreWorktree();
           return this.escalateToL2(
             ticketId,
-            `自动三方合并冲突 (${conflictingFiles.join(", ") || mergeRes.stderr})`,
+            `自动三方合并冲突 (${mergeRes.stderr})`,
             conflictingFiles,
+            undefined,
+            {
+              conflictClassification: "environment_or_policy",
+              escalationReason: "environment_blocked",
+            },
           );
         }
 
         const loopRes = await this.runConflictResolutionLoop({
           ticketId,
+          rootReal,
           wtReal,
           context,
           mergeTarget: liveMainSnap.commitSha,
@@ -1504,10 +2155,29 @@ export class MergeQueueService {
 
         if (!loopRes.resolved) {
           await restoreWorktree();
+          if (loopRes.escalationReason === "functional_conflict") {
+            return this.escalateToL2(
+              ticketId,
+              loopRes.failureSummary ||
+                `检测到功能冲突，需制作人拍板取舍 (${loopRes.conflictingFiles.join(", ")})`,
+              loopRes.conflictingFiles,
+              undefined,
+              {
+                conflictClassification: "functional_conflict",
+                escalationReason: "functional_conflict",
+              },
+            );
+          }
           return this.escalateToL2(
             ticketId,
-            `L1 Integrator 在 ${currentAttempts} 轮内未能解决冲突 (${loopRes.conflictingFiles.join(", ")})`,
+            loopRes.failureSummary ||
+              `L1 升档后仍未能解决冲突 (${loopRes.conflictingFiles.join(", ")})`,
             loopRes.conflictingFiles,
+            undefined,
+            {
+              conflictClassification: "non_functional",
+              escalationReason: "unresolved_after_escalation",
+            },
           );
         }
       }
@@ -1520,6 +2190,8 @@ export class MergeQueueService {
         context,
         currentAttempts,
         maxAttempts,
+        Boolean(context.forceEscalated || currentAttempts >= 2),
+        mergeBaseSha,
       );
       const gateReport = gateRes.gateReport;
       currentAttempts = gateRes.attempts;
@@ -1529,9 +2201,18 @@ export class MergeQueueService {
         await restoreWorktree();
         return this.escalateToL2(
           ticketId,
-          "合入门禁（gate.json / 校验）未通过，需人工检查",
+          gateRes.failureSummary ||
+            "合入门禁（gate.json / 校验）未通过，需人工检查",
           [],
           gateReport,
+          {
+            conflictClassification:
+              gateRes.escalationReason === "functional_conflict"
+                ? "functional_conflict"
+                : "gate_failure",
+            escalationReason:
+              gateRes.escalationReason ?? "unresolved_after_escalation",
+          },
         );
       }
 
@@ -1542,6 +2223,8 @@ export class MergeQueueService {
           status: "needs_human",
           tier: currentAttempts > 0 ? "L1" : "L0",
           gateReport,
+          conflictClassification: "environment_or_policy",
+          escalationReason: "producer_approval_required",
         });
         return this.getItem(ticketId)!;
       }

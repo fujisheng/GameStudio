@@ -702,6 +702,13 @@ export interface MergeQueueItem {
   integratorAttempts: number;
   mergedCommitSha: string | null;
   lastError: string | null;
+  conflictClassification?:
+    | import("@gamestudio/protocol").MergeConflictCategory
+    | null;
+  escalationReason?:
+    | import("@gamestudio/protocol").MergeEscalationDecision
+    | null;
+  resolutionAudit?: import("@gamestudio/protocol").MergeResolutionAttemptRecord[];
   createdAt: number;
   updatedAt: number;
   mergedAt: number | null;

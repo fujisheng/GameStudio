@@ -2118,6 +2118,177 @@ export class SchedulingEngine {
     })();
   }
 
+  /** 唤醒处于 merge_blocked（或无活跃可投递会话）的工单：保留 Worktree 与历史冲突诊断，新建 assignment 并附带制作人指令重新启动 */
+  reopenMergeBlockedTicket(
+    ticketId: string,
+    triggerId: string,
+    guidanceText: string,
+    options: { forceEscalateModel?: boolean; priorityHuman?: boolean } = {},
+  ): SchedulingTicket {
+    let depActions: DependencyEvalAction[] = [];
+    const updated = this.db.transaction(() => {
+      const ticket = this.getTicket(ticketId);
+      if (!ticket) {
+        throw new Error(`Ticket '${ticketId}' not found`);
+      }
+      if (TERMINAL_TICKET_STATUSES.has(ticket.status) || ticket.endedAt != null) {
+        throw new Error(`Ticket '${ticketId}' has ended`);
+      }
+      const now = Date.now();
+      const inputId = shortId("inp");
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_inputs (
+             id, ticket_id, trigger_id, kind, from_human, text, created_at
+           ) VALUES (?, ?, ?, 'human_reply', 1, ?, ?)`,
+        )
+        .run(inputId, ticketId, triggerId, guidanceText.trim(), now);
+
+      // 清理旧的未执行 merge/deliver 效果，避免与重新启动冲突
+      this.db
+        .prepare(
+          `DELETE FROM scheduling_effects
+           WHERE effect_key = ? AND kind IN ('deliver_input', 'merge_ticket', 'launch_assignment')`,
+        )
+        .run(ticketId);
+
+      // 将尚未终结的旧 assignment 标记为 stopped，确保单写者语义
+      if (ticket.activeAssignmentId) {
+        const activeAsg = this.getAssignment(ticket.activeAssignmentId);
+        if (activeAsg && (activeAsg.status === "pending" || activeAsg.status === "running")) {
+          this.db
+            .prepare(
+              `UPDATE scheduling_assignments
+               SET status = 'stopped', ended_at = COALESCE(ended_at, ?)
+               WHERE id = ?`,
+            )
+            .run(now, activeAsg.id);
+          if (activeAsg.driverSessionId) {
+            this.effects.enqueue("stop_session", ticketId, {
+              projectId: ticket.projectId,
+              ticketId,
+              sessionId: activeAsg.driverSessionId,
+            });
+          }
+        }
+      }
+
+      const maxRow = this.db
+        .prepare(
+          "SELECT COALESCE(MAX(attempt_no), 0) AS max_attempt FROM scheduling_assignments WHERE ticket_id = ?",
+        )
+        .get(ticketId) as { max_attempt: number };
+      const nextAttemptNo = maxRow.max_attempt + 1;
+      const useRouting = ticket.modelSource !== "explicit" || Boolean(options.forceEscalateModel);
+      const nextRouting = useRouting
+        ? resolveWorkerRouting({
+            explicitTaskType: ticket.taskType,
+            roleLabel: ticket.roleLabel,
+            taskTitle: ticket.title,
+            goalMd: ticket.mandate,
+            attemptNo: nextAttemptNo,
+            currentTier: ticket.modelTier ?? null,
+            explicitProviderId: ticket.modelSource === "explicit" ? ticket.providerId : null,
+            explicitModelId: ticket.modelSource === "explicit" ? ticket.modelId : null,
+            forceEscalate: options.forceEscalateModel === true,
+            settings: this.getLiveRoutingSettings(),
+          })
+        : {
+            taskType: ticket.taskType ?? ("coding" as SchedulingTaskType),
+            providerId: ticket.providerId,
+            modelId: ticket.modelId,
+            modelEffort: ticket.modelEffort ?? null,
+            modelTier: ticket.modelTier ?? ("t2" as ModelTier),
+            modelSource: ticket.modelSource ?? ("explicit" as ExecutionModelSource),
+          };
+
+      const assignmentId = shortId("asg");
+      this.db
+        .prepare(
+          `INSERT INTO scheduling_assignments (
+             id, ticket_id, attempt_no, role, provider_id, model_id, model_effort, status, created_at
+           ) VALUES (?, ?, ?, 'worker', ?, ?, ?, 'pending', ?)`,
+        )
+        .run(
+          assignmentId,
+          ticketId,
+          nextAttemptNo,
+          nextRouting.providerId,
+          nextRouting.modelId,
+          nextRouting.modelEffort ?? "",
+          now,
+        );
+
+      const nextRetained =
+        ticket.status === "merge_blocked" ? "merge_conflict_user_resume" : null;
+      this.db
+        .prepare(
+          `UPDATE scheduling_tickets
+           SET status = 'queued',
+               active_assignment_id = ?,
+               provider_id = ?,
+               model_id = ?,
+               model_effort = ?,
+               model_tier = ?,
+               model_source = ?,
+               task_type = ?,
+               retained_reason = ?,
+               human_action = NULL,
+               ended_at = NULL,
+               updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          assignmentId,
+          nextRouting.providerId,
+          nextRouting.modelId,
+          nextRouting.modelEffort ?? "",
+          nextRouting.modelTier,
+          nextRouting.modelSource,
+          nextRouting.taskType,
+          nextRetained,
+          now,
+          ticketId,
+        );
+
+      // 仅清零重试计数与 last_error，保留 conflicting_files_json / 分类 / 审计轨迹供新 Worker 阅读
+      if (ticket.status === "merge_blocked") {
+        this.db
+          .prepare(
+            `UPDATE scheduling_merge_queue
+             SET status = 'queued',
+                 integrator_attempts = 0,
+                 last_error = NULL,
+                 updated_at = ?
+             WHERE ticket_id = ?`,
+          )
+          .run(now, ticketId);
+      }
+
+      this.effects.enqueue("launch_assignment", ticketId, {
+        projectId: ticket.projectId,
+        ticketId,
+        assignmentId,
+        priorityHuman: options.priorityHuman !== false,
+      });
+
+      depActions = evaluateDependentsOfUpstream(
+        this.db,
+        this.effects,
+        ticketId,
+        ticket.projectId,
+        now,
+      );
+      this.onTicketChanged?.(ticketId);
+      return this.getTicket(ticketId)!;
+    })();
+
+    if (depActions.length > 0) {
+      this.onDependencyActions?.(depActions);
+    }
+    return updated;
+  }
+
   deliverHumanReply(
     ticketId: string,
     triggerId: string,
@@ -2132,6 +2303,24 @@ export class SchedulingEngine {
       if (TERMINAL_TICKET_STATUSES.has(ticket.status) || ticket.endedAt != null) {
         throw new Error(`Ticket '${ticketId}' has ended`);
       }
+
+      // 关键修复：merge_blocked 或 activeAssignment 已终结时，绝不把消息扔进死会话，而是新建 assignment 重新唤醒执行！
+      const activeAsg = ticket.activeAssignmentId
+        ? this.getAssignment(ticket.activeAssignmentId)
+        : null;
+      const isAssignmentDead =
+        !activeAsg ||
+        activeAsg.status === "completed" ||
+        activeAsg.status === "failed" ||
+        activeAsg.status === "stopped" ||
+        activeAsg.status === "interrupted";
+
+      if (ticket.status === "merge_blocked" || isAssignmentDead) {
+        return this.reopenMergeBlockedTicket(ticketId, triggerId, clean, {
+          priorityHuman: true,
+        });
+      }
+
       const now = Date.now();
       const inputId = shortId("inp");
       this.db
@@ -2152,16 +2341,12 @@ export class SchedulingEngine {
         )
         .run(nextStatus, now, ticketId);
 
-      if (ticket.activeAssignmentId) {
-        this.effects.enqueue("deliver_input", ticketId, {
-          projectId: ticket.projectId,
-          ticketId,
-          inputId,
-          priorityHuman: true,
-        });
-      } else {
-        this.retryTicket(ticketId, { priorityHuman: true });
-      }
+      this.effects.enqueue("deliver_input", ticketId, {
+        projectId: ticket.projectId,
+        ticketId,
+        inputId,
+        priorityHuman: true,
+      });
       this.onTicketChanged?.(ticketId);
       return this.getTicket(ticketId)!;
     })();

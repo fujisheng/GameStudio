@@ -78,6 +78,57 @@ export interface MergeConflictCodeDetail {
   diffPreview?: string | null;
 }
 
+export type MergeConflictCategory =
+  | "non_functional"
+  | "functional_conflict"
+  | "gate_failure"
+  | "environment_or_policy";
+
+export type MergeEscalationDecision =
+  | "functional_conflict"
+  | "unresolved_after_escalation"
+  | "locked_constraint_conflict"
+  | "producer_approval_required"
+  | "environment_blocked";
+
+export type MergeResolutionStage =
+  | "l0_deterministic"
+  | "l1_standard"
+  | "l1_escalated"
+  | "gate_fix_standard"
+  | "gate_fix_escalated";
+
+export interface FunctionalConflictPoint {
+  featureArea: string;
+  incomingBehavior: string;
+  mainlineBehavior: string;
+  tradeOff?: string;
+}
+
+export interface MergeResolutionAttemptRecord {
+  attempt: number;
+  stage: MergeResolutionStage;
+  escalated: boolean;
+  providerId?: string | null;
+  modelId?: string | null;
+  modelEffort?: string | null;
+  modelTier?: "t1" | "t2" | "t3" | null;
+  escalationBasis?: string | null;
+  classification?: MergeConflictCategory | null;
+  outcome:
+    | "resolved"
+    | "functional_conflict"
+    | "needs_escalation"
+    | "unresolved"
+    | "gate_failed";
+  summary: string;
+  conflictingFiles?: string[];
+  attemptedSteps?: string;
+  recommendedAction?: string;
+  functionalConflictPoints?: FunctionalConflictPoint[];
+  createdAt: number;
+}
+
 export interface MergeConflictBrief {
   headline: string;
   recommendation: string;
@@ -91,6 +142,13 @@ export interface MergeConflictBrief {
   codeDetails: MergeConflictCodeDetail[];
   worktreePath?: string | null;
   branchName?: string | null;
+  escalationReason?: MergeEscalationDecision;
+  conflictCategory?: MergeConflictCategory;
+  escalationHistory?: MergeResolutionAttemptRecord[];
+  functionalConflictAnalysis?: string | null;
+  functionalConflictPoints?: FunctionalConflictPoint[];
+  escalationFailureDetail?: string | null;
+  canResumeInSession?: boolean;
 }
 
 const CONFLICT_AREA_RULES: ReadonlyArray<{
@@ -239,8 +297,18 @@ export function stripRawFileListFromConflictText(text: string): string {
 
   const cleaned = raw
     .replace(
-      /L1 Integrator 在\s*(\d+)\s*轮内未能解决冲突\s*(?:\([^)]*(?:\/|\.[a-z0-9]{1,8})[^)]*\))?/gi,
-      (_m, rounds) => `L1 自动合并器经过 ${rounds} 轮尝试仍未能自动解决冲突`,
+      /L1(?: 升档|能力升档)?\s*Integrator\s*(?:在\s*(\d+)\s*轮内|升档后仍)?未能解决冲突\s*(?:\([^)]*(?:\/|\.[a-z0-9]{1,8})[^)]*\))?/gi,
+      (_m, rounds) =>
+        rounds
+          ? `L1 自动合并器经过 ${rounds} 轮尝试仍未能自动解决冲突`
+          : "L1 自动合并器升档后仍未能自动解决冲突",
+    )
+    .replace(
+      /L1\s*自动整合(?:（[^）]*）)?(?:在\s*(\d+)\s*轮内|升档后仍)?未能解决冲突\s*(?:\([^)]*(?:\/|\.[a-z0-9]{1,8})[^)]*\))?/gi,
+      (_m, rounds) =>
+        rounds
+          ? `L1 自动合并器经过 ${rounds} 轮尝试仍未能自动解决冲突`
+          : "L1 自动合并器升档后仍未能自动解决冲突",
     )
     .replace(
       /冲突涉及锁定约束文件\s*(?:\([^)]*(?:\/|\.[a-z0-9]{1,8})[^)]*\))?/gi,

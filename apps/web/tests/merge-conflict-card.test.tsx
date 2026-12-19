@@ -129,6 +129,88 @@ describe("MergeConflictCardBody (feature-first surface + collapsible code detail
     expect(within(panel).getByText(/ContentPluginRegistry/)).toBeInTheDocument();
   });
 
+  it("3. renders functional_conflict badge and structured behavior comparison", () => {
+    render(
+      <MergeConflictCardBody
+        cardId="card-func"
+        title="功能冲突裁决：默认难度模式"
+        question="raw"
+        payload={{
+          mergeQueueDecision: true,
+          mergeConflictBrief: {
+            ...sampleBrief,
+            escalationReason: "functional_conflict",
+            conflictCategory: "functional_conflict",
+            functionalConflictPoints: [
+              {
+                featureArea: "默认难度模式",
+                incomingBehavior: "设为 arcade 休闲模式",
+                mainlineBehavior: "设为 hardcore 硬核模式",
+                tradeOff: "需拍板默认模式",
+              },
+            ],
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("merge-conflict-escalation-badge")).toHaveTextContent(
+      "功能冲突 · 需拍板取舍",
+    );
+    const funcBox = screen.getByTestId("merge-conflict-functional-points");
+    expect(within(funcBox).getByText("设为 arcade 休闲模式")).toBeInTheDocument();
+    expect(within(funcBox).getByText("设为 hardcore 硬核模式")).toBeInTheDocument();
+    expect(screen.getByText(/直接进入该任务会话发送解决指引/)).toBeInTheDocument();
+  });
+
+  it("4. renders unresolved_after_escalation badge and L1 standard -> escalated trail", () => {
+    render(
+      <MergeConflictCardBody
+        cardId="card-esc"
+        title="升档后仍需协助：核心合并"
+        question="raw"
+        payload={{
+          mergeQueueDecision: true,
+          mergeConflictBrief: {
+            ...sampleBrief,
+            escalationReason: "unresolved_after_escalation",
+            conflictCategory: "non_functional",
+            escalationHistory: [
+              {
+                attempt: 1,
+                stage: "l1_standard",
+                escalated: false,
+                modelId: "claude-sonnet-4",
+                modelEffort: "medium",
+                outcome: "needs_escalation",
+                summary: "建议升档",
+                createdAt: 1,
+              },
+              {
+                attempt: 2,
+                stage: "l1_escalated",
+                escalated: true,
+                modelId: "claude-opus-5",
+                modelEffort: "high",
+                outcome: "unresolved",
+                summary: "升档后仍失败",
+                createdAt: 2,
+              },
+            ],
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("merge-conflict-escalation-badge")).toHaveTextContent(
+      "非功能冲突 · 升档后仍未自动解决",
+    );
+    const trail = screen.getByTestId("merge-conflict-escalation-history");
+    expect(within(trail).getByText(/L1 标准档.*claude-sonnet-4·medium/)).toBeInTheDocument();
+    expect(within(trail).getByText(/L1 升档.*claude-opus-5·high/)).toBeInTheDocument();
+    expect(within(trail).getByText("交由制作人")).toBeInTheDocument();
+  });
+
   it("2. gracefully converts legacy raw-path conflict payloads into feature points and tucks raw paths behind details toggle", async () => {
     const user = userEvent.setup();
 

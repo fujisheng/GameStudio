@@ -864,4 +864,233 @@ describe("Project-Local Worktree Manager & 3-Tier Merge Queue (TDD)", () => {
     expect(mRes.tier).toBe("L2");
     expect((mRes.gateReport as { status?: string } | null)?.status).toBe("failed");
   });
+
+  it("L0 确定性自动解决非功能冲突（JSON 不同键与 TS import 并集），无需唤醒 L1 即可自动合入", async () => {
+    fs.writeFileSync(
+      path.join(repoDir, "package.json"),
+      JSON.stringify({ name: "demo", scripts: { start: "node index.js" } }, null, 2) + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(repoDir, "index.ts"),
+      'import { base } from "./base.js";\nexport const v = base;\n',
+      "utf8",
+    );
+    git(repoDir, ["add", "."]);
+    git(repoDir, ["commit", "-q", "-m", "seed json and imports"]);
+
+    const [r1, r2] = engine.routeBatch(projectId, [
+      { kind: "accept", triggerId: "det-1", title: "Branch 1", mandate: "Add build script & alpha import" },
+      { kind: "accept", triggerId: "det-2", title: "Branch 2", mandate: "Add test script & beta import" },
+    ]);
+    const wt1 = await worktrees.createWorktree({ projectRoot: repoDir, ticketId: r1!.ticketId!, slug: "det1" });
+    const wt2 = await worktrees.createWorktree({ projectRoot: repoDir, ticketId: r2!.ticketId!, slug: "det2" });
+
+    engine.assignWorkspace(r1!.ticketId!, {
+      worktreePath: wt1.worktreePath,
+      branchName: wt1.branchName,
+      baseGitRef: wt1.baseCommitSha,
+      targetBranch: "main",
+    });
+    engine.assignWorkspace(r2!.ticketId!, {
+      worktreePath: wt2.worktreePath,
+      branchName: wt2.branchName,
+      baseGitRef: wt2.baseCommitSha,
+      targetBranch: "main",
+    });
+
+    fs.writeFileSync(
+      path.join(wt1.worktreePath, "package.json"),
+      JSON.stringify({ name: "demo", scripts: { start: "node index.js", build: "tsc -b" } }, null, 2) + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(wt1.worktreePath, "index.ts"),
+      'import { base } from "./base.js";\nimport { alpha } from "./alpha.js";\nexport const v = base;\n',
+      "utf8",
+    );
+    git(wt1.worktreePath, ["add", "."]);
+    git(wt1.worktreePath, ["commit", "-q", "-m", "feat: branch 1"]);
+
+    fs.writeFileSync(
+      path.join(wt2.worktreePath, "package.json"),
+      JSON.stringify({ name: "demo", scripts: { start: "node index.js", test: "vitest run" } }, null, 2) + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(wt2.worktreePath, "index.ts"),
+      'import { base } from "./base.js";\nimport { beta } from "./beta.js";\nexport const v = base;\n',
+      "utf8",
+    );
+    git(wt2.worktreePath, ["add", "."]);
+    git(wt2.worktreePath, ["commit", "-q", "-m", "feat: branch 2"]);
+
+    engine.workerReport(r1!.ticketId!, { state: "ready", summary: "done 1" });
+    engine.workerReport(r2!.ticketId!, { state: "ready", summary: "done 2" });
+    mergeQueue.enqueueMerge(r1!.ticketId!);
+    mergeQueue.enqueueMerge(r2!.ticketId!);
+
+    expect((await mergeQueue.processTicketMerge(r1!.ticketId!, { projectRoot: repoDir })).status).toBe("merged");
+
+    let integratorCalled = false;
+    const m2 = await mergeQueue.processTicketMerge(r2!.ticketId!, {
+      projectRoot: repoDir,
+      runIntegrator: async () => {
+        integratorCalled = true;
+        return { resolved: true };
+      },
+    });
+    expect(integratorCalled).toBe(false);
+    expect(m2.status).toBe("merged");
+    expect(m2.tier).toBe("L0");
+    expect(m2.resolutionAudit?.some((r) => r.stage === "l0_deterministic" && r.outcome === "resolved")).toBe(true);
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoDir, "package.json"), "utf8"));
+    expect(pkg.scripts).toEqual({ start: "node index.js", build: "tsc -b", test: "vitest run" });
+    const idx = fs.readFileSync(path.join(repoDir, "index.ts"), "utf8");
+    expect(idx).toContain('import { alpha } from "./alpha.js";');
+    expect(idx).toContain('import { beta } from "./beta.js";');
+  });
+
+  it("非功能冲突支持标准档 needs_escalation -> 自动升档 L1 解决并自动合入，且升档仍失败才进 L2", async () => {
+    fs.writeFileSync(path.join(repoDir, "logic.txt"), "base\n", "utf8");
+    git(repoDir, ["add", "."]);
+    git(repoDir, ["commit", "-q", "-m", "seed logic"]);
+
+    const [rOk, rFail] = engine.routeBatch(projectId, [
+      { kind: "accept", triggerId: "esc-ok", title: "Escalate OK", mandate: "Merge ok" },
+      { kind: "accept", triggerId: "esc-fail", title: "Escalate Fail", mandate: "Merge fail" },
+    ]);
+    const wtOk = await worktrees.createWorktree({ projectRoot: repoDir, ticketId: rOk!.ticketId!, slug: "esc-ok" });
+    const wtFail = await worktrees.createWorktree({ projectRoot: repoDir, ticketId: rFail!.ticketId!, slug: "esc-fail" });
+
+    fs.writeFileSync(path.join(repoDir, "logic.txt"), "main-edit\n", "utf8");
+    git(repoDir, ["add", "."]);
+    git(repoDir, ["commit", "-q", "-m", "main edit"]);
+
+    for (const [tid, wt, text] of [
+      [rOk!.ticketId!, wtOk, "ok-edit\n"],
+      [rFail!.ticketId!, wtFail, "fail-edit\n"],
+    ] as const) {
+      engine.assignWorkspace(tid, {
+        worktreePath: wt.worktreePath,
+        branchName: wt.branchName,
+        baseGitRef: wt.baseCommitSha,
+        targetBranch: "main",
+      });
+      fs.writeFileSync(path.join(wt.worktreePath, "logic.txt"), text, "utf8");
+      git(wt.worktreePath, ["add", "."]);
+      git(wt.worktreePath, ["commit", "-q", "-m", `edit ${tid}`]);
+      engine.workerReport(tid, { state: "ready", summary: "ready" });
+      mergeQueue.enqueueMerge(tid);
+    }
+
+    const seenEscalated: boolean[] = [];
+    const mOk = await mergeQueue.processTicketMerge(rOk!.ticketId!, {
+      projectRoot: repoDir,
+      runIntegrator: async (ctx) => {
+        seenEscalated.push(Boolean(ctx.escalated));
+        if (!ctx.escalated) {
+          return {
+            resolved: false,
+            conflictType: "needs_escalation",
+            summary: "非功能冲突，但上下文较复杂建议升档",
+          };
+        }
+        fs.writeFileSync(path.join(ctx.worktreePath, "logic.txt"), "main-edit + ok-edit\n", "utf8");
+        return { resolved: true, summary: "L1 升档已合并双方改动" };
+      },
+    });
+    expect(seenEscalated).toEqual([false, true]);
+    expect(mOk.status).toBe("merged");
+    expect(mOk.tier).toBe("L1");
+    expect(mOk.resolutionAudit?.map((a) => a.stage)).toEqual(["l1_standard", "l1_escalated"]);
+    expect(fs.readFileSync(path.join(repoDir, "logic.txt"), "utf8")).toBe("main-edit + ok-edit\n");
+
+    const failCalls: boolean[] = [];
+    const mFail = await mergeQueue.processTicketMerge(rFail!.ticketId!, {
+      projectRoot: repoDir,
+      runIntegrator: async (ctx) => {
+        failCalls.push(Boolean(ctx.escalated));
+        return {
+          resolved: false,
+          conflictType: ctx.escalated ? "technical_unresolved" : "needs_escalation",
+          summary: ctx.escalated ? "升档后仍卡在类型推导" : "建议升档继续",
+        };
+      },
+    });
+    expect(failCalls).toEqual([false, true]);
+    expect(mFail.status).toBe("needs_human");
+    expect(mFail.tier).toBe("L2");
+    expect(mFail.escalationReason).toBe("unresolved_after_escalation");
+    expect(mFail.conflictClassification).toBe("non_functional");
+    expect(mFail.resolutionAudit).toHaveLength(2);
+
+    let retryCalled = false;
+    const retried = await mergeQueue.approveMerge(rFail!.ticketId!, {
+      projectRoot: repoDir,
+      runIntegrator: async (ctx) => {
+        retryCalled = true;
+        fs.writeFileSync(path.join(ctx.worktreePath, "logic.txt"), "main-edit + ok-edit + fail-edit\n", "utf8");
+        git(ctx.worktreePath, ["add", "logic.txt"]);
+        git(ctx.worktreePath, ["commit", "--no-edit", "-q"]);
+        return { resolved: true, summary: "人工确认后升档重试解决" };
+      },
+    });
+    expect(retryCalled).toBe(true);
+    expect(retried.status).toBe("merged");
+  });
+
+  it("功能冲突（functional_conflict）在首轮立即直达 L2，不浪费升档重试", async () => {
+    fs.writeFileSync(path.join(repoDir, "behavior.txt"), "mode=classic\n", "utf8");
+    git(repoDir, ["add", "."]);
+    git(repoDir, ["commit", "-q", "-m", "seed behavior"]);
+
+    const [rFunc] = engine.routeBatch(projectId, [
+      { kind: "accept", triggerId: "func-1", title: "Mode change", mandate: "Switch to arcade mode" },
+    ]);
+    const wt = await worktrees.createWorktree({ projectRoot: repoDir, ticketId: rFunc!.ticketId!, slug: "func1" });
+
+    fs.writeFileSync(path.join(repoDir, "behavior.txt"), "mode=hardcore\n", "utf8");
+    git(repoDir, ["add", "."]);
+    git(repoDir, ["commit", "-q", "-m", "main switch to hardcore"]);
+
+    engine.assignWorkspace(rFunc!.ticketId!, {
+      worktreePath: wt.worktreePath,
+      branchName: wt.branchName,
+      baseGitRef: wt.baseCommitSha,
+      targetBranch: "main",
+    });
+    fs.writeFileSync(path.join(wt.worktreePath, "behavior.txt"), "mode=arcade\n", "utf8");
+    git(wt.worktreePath, ["add", "."]);
+    git(wt.worktreePath, ["commit", "-q", "-m", "branch switch to arcade"]);
+    engine.workerReport(rFunc!.ticketId!, { state: "ready", summary: "switched" });
+    mergeQueue.enqueueMerge(rFunc!.ticketId!);
+
+    let calls = 0;
+    const mRes = await mergeQueue.processTicketMerge(rFunc!.ticketId!, {
+      projectRoot: repoDir,
+      runIntegrator: async () => {
+        calls += 1;
+        return {
+          resolved: false,
+          conflictType: "functional_conflict",
+          summary: "主干改为 hardcore 模式而分支改为 arcade 模式，业务规则互斥",
+          functionalConflictPoints: [
+            {
+              featureArea: "默认难度模式",
+              incomingBehavior: "设为 arcade 休闲模式",
+              mainlineBehavior: "设为 hardcore 硬核模式",
+              tradeOff: "需拍板默认模式或拆分配置项",
+            },
+          ],
+        };
+      },
+    });
+    expect(calls).toBe(1);
+    expect(mRes.status).toBe("needs_human");
+    expect(mRes.tier).toBe("L2");
+    expect(mRes.escalationReason).toBe("functional_conflict");
+    expect(mRes.conflictClassification).toBe("functional_conflict");
+    expect(mRes.resolutionAudit?.[0]?.functionalConflictPoints).toHaveLength(1);
+  });
 });

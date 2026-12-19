@@ -416,6 +416,9 @@ export function ProjectWorkerLiveSessionView({
             createdAt: sentEntry.createdAt,
           },
         ]);
+        if (activeJob?.ticketStatus === "merge_blocked") {
+          void loadLogs();
+        }
       } else {
         await loadLogs();
       }
@@ -706,7 +709,7 @@ export function ProjectWorkerLiveSessionView({
         hideHeaderContext
         taskTitle={taskTitle}
         roleLabel={roleLabel}
-        jobStatus={effectiveStatus}
+        jobStatus={activeJob?.ticketStatus === "merge_blocked" ? "merge_blocked" : effectiveStatus}
         runtimeMetaLabel={runtimeMetaLabel}
         elapsedLabel={elapsedLabel}
         selectedRoundLabel={selectedRoundLabel}

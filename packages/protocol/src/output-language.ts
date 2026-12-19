@@ -151,7 +151,7 @@ function getRoleOutputScopeNote(
     case "global_coordinator":
       return `Scope: ALL \`global_coord_reply\`, \`global_coord_ask_user\`, \`global_coord_note\`, and \`global_coord_route\` natural-language fields (\`title\`, \`mandate\`, \`note\`, \`replyText\`, \`reason\`) must use ${targetDesc}.`;
     case "integrator":
-      return `Scope: ALL progress notes and MCP tool parameters (\`integrator_report_resolved(summary)\`, \`integrator_escalate(reason)\`) must use ${targetDesc}.`;
+      return `Scope: ALL progress notes and MCP tool parameters (\`integrator_report_resolved(summary)\`, \`integrator_escalate(reason, functionalConflictPoints, attemptedSteps, recommendedAction)\`) must use ${targetDesc}.`;
     case "peer_consult":
       return `Scope: ALL consultation analysis, explanations, and actionable recommendations must use ${targetDesc}.`;
     case "peer_review":

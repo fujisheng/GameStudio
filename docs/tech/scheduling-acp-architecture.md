@@ -225,3 +225,20 @@ GameStudio 采用**单一、持久、高响应、订阅 CLI 优先的自研 ACP�
 4. **L4 控制面 API 与静谧 UI 可见性**：
    - `dispatch.routes.ts` 新增 `PATCH /api/projects/:projectId/scheduling/tickets/:ticketId/dependencies` 与 `POST /api/projects/:projectId/scheduling/tickets/:ticketId/dependencies/force-release`（均校验 `task_manage` 权限与 Zod Schema）。
    - 前端状态信号、执行状态卡（`TurnExecutionStatusCard`）、跨项目胶囊（`StudioGlobalDispatcherChatView`）、任务看板（`ProjectTaskKanbanBoard`）、执行协作网与右侧停靠检查栏（`ExecutionInspectorDrawer`）复用 `--gs-*` 令牌静谧呈现 `等待前置 (x/y)` / `前置异常`、屏障徽标及就地增删/强制放行操作。
+
+## 14. 合并冲突四段式智能消解与 `merge_blocked` 实时会话唤醒闭环
+
+针对「非功能性冲突频繁弹窗打扰制作人」「升档未真正提升模型/推理档位」及「不点卡片直接进子会话发消息会永久卡死在 `merge_blocked`」三类核心痛点，重构为四段式自动消解漏斗与会话唤醒闭环（迁移 `035_merge_conflict_resolution_v2.sql`）：
+
+1. **四段式消解漏斗（`merge-deterministic-resolver.ts` + `merge-escalation-router.ts` + `merge-queue-service.ts`）**：
+   - **Stage 0（L0 确定性，0 Token）**：对受保护约束账本（`CONSTRAINTS.md` 等）保持直达 L2；其余冲突先执行非锁 JSON 三方 AST 非重叠键合并、TS/JS 顶层纯 `import` 区块并集去重合并；门禁失败时自动检测并修复 `apps/server/src/db/migrations/` 三位前缀撞号（无硬编码引用则自动 `git mv` 并提交，存在引用则输出 `migrationRenameHints` 交由 L1 同步修改）。
+   - **Stage 1（L1 标准档）**：携带主干近期关联工单语义上下文与分类铁律，明确要求非功能性冲突保留双方功能并清理冲突标记；支持工作区安全收口（无 unmerged 且无 `<<<<<<<`/`=======`/`>>>>>>>` 冲突标记时自动补 `git add` 与合并提交）。
+   - **Stage 2（L1 能力升档）**：当标准档判定为非功能冲突但自身无法解决（`conflictType = "needs_escalation"`）时，由 `resolveIntegratorTarget` 执行真实能力升档——依次尝试 `tierT3Model` → 同模型拉高推理档位（`low/medium -> high -> xhigh/max`）→ 更高能力档位模型 → 显式 `fallbacks` → 跨 CLI 异构强模型家族（严格跳过冷却池与 `free` 弱模型）。文本冲突与门禁修复各自享有独立 2 阶预算。
+   - **Stage 3（L2 双条件裁决）**：仅在以下两类情况交由制作人处理（含锁定约束与环境异常兜底）：① **功能冲突**（`functional_conflict`，首轮即停止升档直报双方行为对比）；② **非功能冲突但升档后仍未解决**（`unresolved_after_escalation`，附带完整 `resolutionAudit` 轨迹）。
+2. **`merge_blocked` 实时会话唤醒与决策卡自由文本闭环**：
+   - `SchedulingEngine.reopenMergeBlockedTicket` / `deliverHumanReply`：当工单处于 `merge_blocked` 或 `activeAssignmentId` 已进入终态时，绝不再把人类消息投递给死会话；而是保留 Worktree 与历史冲突诊断、清零 `integrator_attempts`、新建 `assignment` 并附带 `merge_conflict_user_resume` 上下文立即重新唤醒执行。
+   - `SchedulingOrchestrator.sendWorkerDirectMessage` 与 `resolveDecision`：在子会话发消息唤醒后自动作废同工单过期合并决策卡；合并决策卡填写 `freeText` 指导或选择「按补充指引唤醒继续解决并自动合入」时，将指引完整写入子会话并唤醒升档续解，不再丢弃自由文本。
+   - `enqueueMerge` 与 `approveMerge` 同步清零 `integrator_attempts`，彻底消除旧计数导致的重试跳过 L1 死循环。
+3. **协议与静谧 UI 呈现**：
+   - `@gamestudio/protocol` 扩展 `MergeConflictBrief`（向后兼容全部可选字段）与 `MergeResolutionAttemptRecord`；`scheduling_merge_queue` 新增 `conflict_classification`、`escalation_reason`、`resolution_audit_json` 三列。
+   - `MergeConflictCardBody` 按 `--gs-*` 令牌呈现分类徽标、功能冲突行为对比与紧凑升档轨迹条；`WorkerLiveChatPanel` 在 `merge_blocked` 下提示可直接发送指引唤醒解决并自动重新合入。

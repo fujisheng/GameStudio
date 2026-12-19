@@ -9,6 +9,8 @@ import {
   type MergeConflictCodeDetail,
   type MergeConflictFeaturePoint,
   type MergeConflictRelatedTicket,
+  type MergeEscalationDecision,
+  type MergeResolutionAttemptRecord,
 } from "@gamestudio/protocol";
 import type { MergeQueueItem, SchedulingTicket } from "./types.js";
 
@@ -389,16 +391,81 @@ export function buildMergeConflictBrief(params: {
   const rawReasonSummary = stripRawFileListFromConflictText(
     params.mergeItem.lastError || "",
   );
+  const auditHistory: MergeResolutionAttemptRecord[] = Array.isArray(
+    params.mergeItem.resolutionAudit,
+  )
+    ? params.mergeItem.resolutionAudit
+    : [];
+  const latestFunctionalRecord = [...auditHistory]
+    .reverse()
+    .find((rec) => rec.outcome === "functional_conflict");
+  const functionalPoints = latestFunctionalRecord?.functionalConflictPoints;
+  const functionalAnalysis = latestFunctionalRecord?.summary ?? null;
+  const latestUnresolved = [...auditHistory]
+    .reverse()
+    .find(
+      (rec) =>
+        rec.outcome === "unresolved" ||
+        rec.outcome === "gate_failed" ||
+        rec.outcome === "needs_escalation",
+    );
+  const hadEscalatedAttempt = auditHistory.some((rec) => rec.escalated);
+  const escalationReason: MergeEscalationDecision | undefined =
+    params.mergeItem.escalationReason ??
+    (latestFunctionalRecord
+      ? "functional_conflict"
+      : hadEscalatedAttempt
+        ? "unresolved_after_escalation"
+        : undefined);
+  const conflictCategory =
+    params.mergeItem.conflictClassification ??
+    (escalationReason === "functional_conflict" ||
+    escalationReason === "locked_constraint_conflict"
+      ? "functional_conflict"
+      : escalationReason === "producer_approval_required" ||
+          escalationReason === "environment_blocked"
+        ? "environment_or_policy"
+        : auditHistory.length > 0
+          ? "non_functional"
+          : undefined);
   const totalFilesCount = conflictingFiles.length;
-  const headline = dupTicket
-    ? `该分支与主干已合入的同主题工单「${dupTicket.ticketId}」等在 ${featurePoints.length} 个功能点存在重叠（涉及 ${totalFilesCount} 处文件），请按功能点决定去留：`
-    : `该分支在 ${featurePoints.length} 个功能点与主干发生合并阻断（${rawReasonSummary}），请按功能点决定合入或废弃：`;
 
-  const recommendation = dupTicket
-    ? `检测到主干已合入同主题重发工单 ${dupTicket.ticketId}（${dupTicket.title}），若主干已具备所需完整能力，建议选择「废弃该工单分支并删除 Worktree」保留主干；若需补充该分支独有改动，请确认后合入。`
-    : related.length > 0
-      ? `与主干已合入工单 ${related.map((r) => r.ticketId).join("、")} 存在功能区重叠；确认以当前分支覆盖或手动整并请选合入，若主干版本更完整请选废弃分支。`
-      : "当前分支改动无法自动无冲突合入，请根据上方冲突功能点决定强制合入或废弃分支；需要核对行级改动时可展开底部代码详情。";
+  let headline: string;
+  if (escalationReason === "functional_conflict") {
+    headline = `检测到功能冲突（涉及 ${featurePoints.length} 个功能点），需你拍板取舍：${functionalAnalysis || rawReasonSummary}`;
+  } else if (escalationReason === "locked_constraint_conflict") {
+    headline = `冲突涉及锁定约束账本文件（${featurePoints.length} 个功能点），需你人工裁决：`;
+  } else if (escalationReason === "producer_approval_required") {
+    headline = `该分支已通过自动合并与门禁校验（涉及 ${featurePoints.length} 个功能点），等待你确认合入主干：`;
+  } else if (escalationReason === "unresolved_after_escalation") {
+    headline = hadEscalatedAttempt
+      ? `该分支属非功能性冲突或门禁异常，已自动尝试标准档与能力升档后仍未能自动解决（涉及 ${featurePoints.length} 个功能点）：`
+      : `该分支在 ${featurePoints.length} 个功能点与主干发生合并阻断（${rawReasonSummary}），请按功能点决定合入或废弃：`;
+  } else {
+    headline = dupTicket
+      ? `该分支与主干已合入的同主题工单「${dupTicket.ticketId}」等在 ${featurePoints.length} 个功能点存在重叠（涉及 ${totalFilesCount} 处文件），请按功能点决定去留：`
+      : `该分支在 ${featurePoints.length} 个功能点与主干发生合并阻断（${rawReasonSummary}），请按功能点决定合入或废弃：`;
+  }
+
+  let recommendation: string;
+  if (escalationReason === "functional_conflict") {
+    recommendation =
+      latestFunctionalRecord?.recommendedAction ||
+      (dupTicket
+        ? `检测到主干已合入同主题重发工单 ${dupTicket.ticketId}（${dupTicket.title}），请确认保留主干版本还是以当前分支功能为准；如需补充合并说明，可直接在下方填写指引或进入任务会话继续指示。`
+        : "两侧修改在功能行为上存在互斥/覆盖，系统已停止无意义升档重试。请在下方输入你的取舍指引（自动唤醒继续整合），或直接选择废弃分支。");
+  } else if (escalationReason === "unresolved_after_escalation" && hadEscalatedAttempt) {
+    recommendation =
+      latestUnresolved?.recommendedAction ||
+      "已按非功能冲突完成标准档与能力升档自动整合但仍未彻底消解；你可以直接在下方输入补充指引（或进入该任务会话发送消息）唤醒 Worker 继续解决并自动重新合入，也可选择废弃分支。";
+  } else if (dupTicket) {
+    recommendation = `检测到主干已合入同主题重发工单 ${dupTicket.ticketId}（${dupTicket.title}），若主干已具备所需完整能力，建议选择「废弃该工单分支并删除 Worktree」保留主干；若需补充该分支独有改动，请确认后合入。`;
+  } else if (related.length > 0) {
+    recommendation = `与主干已合入工单 ${related.map((r) => r.ticketId).join("、")} 存在功能区重叠；确认以当前分支覆盖或手动整并请选合入，若主干版本更完整请选废弃分支。`;
+  } else {
+    recommendation =
+      "当前分支改动无法自动无冲突合入，请根据上方冲突功能点决定强制合入、输入指引唤醒继续解决或废弃分支；需要核对行级改动时可展开底部代码详情。";
+  }
 
   const codeDetails = collectCodeDetails({
     conflictingFiles,
@@ -419,5 +486,16 @@ export function buildMergeConflictBrief(params: {
     codeDetails,
     worktreePath: params.ticket.worktreePath,
     branchName: params.ticket.branchName,
+    ...(escalationReason ? { escalationReason } : {}),
+    ...(conflictCategory ? { conflictCategory } : {}),
+    ...(auditHistory.length > 0 ? { escalationHistory: auditHistory } : {}),
+    ...(functionalAnalysis ? { functionalConflictAnalysis: functionalAnalysis } : {}),
+    ...(functionalPoints && functionalPoints.length > 0
+      ? { functionalConflictPoints: functionalPoints }
+      : {}),
+    ...(latestUnresolved?.summary && hadEscalatedAttempt
+      ? { escalationFailureDetail: latestUnresolved.summary }
+      : {}),
+    canResumeInSession: true,
   };
 }

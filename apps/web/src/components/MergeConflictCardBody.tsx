@@ -63,16 +63,140 @@ export function MergeConflictCardBody({
 
   const codeCount = brief.codeDetails.length;
   const featureCount = brief.featurePoints.length;
+  const escalationBadge = (() => {
+    switch (brief.escalationReason) {
+      case "functional_conflict":
+        return {
+          label: "功能冲突 · 需拍板取舍",
+          className:
+            "border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] gs-status-text-warning",
+        };
+      case "unresolved_after_escalation":
+        return {
+          label: "非功能冲突 · 升档后仍未自动解决",
+          className:
+            "border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] gs-status-text-warning",
+        };
+      case "locked_constraint_conflict":
+        return {
+          label: "锁定约束冲突 · 需人工确认",
+          className:
+            "border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] gs-status-text-warning",
+        };
+      case "producer_approval_required":
+        return {
+          label: "等待合入确认",
+          className:
+            "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] gs-text-secondary",
+        };
+      case "environment_blocked":
+        return {
+          label: "环境异常 · 需检查现场",
+          className:
+            "border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] gs-status-text-warning",
+        };
+      default:
+        return null;
+    }
+  })();
+  const escalationHistory = Array.isArray(brief.escalationHistory)
+    ? brief.escalationHistory
+    : [];
+  const functionalPoints = Array.isArray(brief.functionalConflictPoints)
+    ? brief.functionalConflictPoints
+    : [];
 
   return (
     <div
       data-testid={`merge-conflict-brief-${cardId}`}
       className="space-y-3 min-w-0"
     >
+      {escalationBadge && (
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span
+            data-testid="merge-conflict-escalation-badge"
+            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10.5px] font-medium ${escalationBadge.className}`}
+          >
+            {escalationBadge.label}
+          </span>
+        </div>
+      )}
+
       {/* 1. 一句话总结冲突本质（不含原始代码文件路径墙） */}
       <p className="text-[13px] leading-relaxed text-[var(--gs-text)] break-words">
         {brief.headline}
       </p>
+
+      {/* 1b. 结构化功能矛盾对比（仅在识别为功能冲突时优先呈现） */}
+      {functionalPoints.length > 0 && (
+        <div
+          data-testid="merge-conflict-functional-points"
+          className="rounded-xl border border-[var(--gs-warning-border)] bg-[var(--gs-surface)] divide-y divide-[var(--gs-hairline)] overflow-hidden"
+        >
+          {functionalPoints.map((fcp, idx) => (
+            <div key={`${fcp.featureArea}-${idx}`} className="px-3.5 py-2.5 space-y-1.5 text-xs min-w-0">
+              <div className="font-semibold text-[var(--gs-text)] break-words">
+                {fcp.featureArea}
+              </div>
+              <div className="grid gap-1 text-[11.5px] leading-snug text-[var(--gs-text-secondary)]">
+                <div className="flex items-start gap-2 min-w-0">
+                  <span className="shrink-0 w-[54px] text-center rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1 py-0 text-[10px] font-medium gs-text-muted mt-0.5">
+                    当前分支
+                  </span>
+                  <span className="min-w-0 break-words">{fcp.incomingBehavior}</span>
+                </div>
+                <div className="flex items-start gap-2 min-w-0">
+                  <span className="shrink-0 w-[54px] text-center rounded bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] px-1 py-0 text-[10px] font-medium gs-text-muted mt-0.5">
+                    主干行为
+                  </span>
+                  <span className="min-w-0 break-words">{fcp.mainlineBehavior}</span>
+                </div>
+                {fcp.tradeOff && (
+                  <div className="text-[11px] gs-text-muted break-words">
+                    取舍焦点：{fcp.tradeOff}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 1c. 自动解决与升档轨迹条（紧凑透明展示 L0 -> L1 标准 -> L1 升档 -> 交由制作人） */}
+      {escalationHistory.length > 0 && (
+        <div
+          data-testid="merge-conflict-escalation-history"
+          className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[10.5px] gs-text-secondary"
+        >
+          <span className="font-medium gs-text-muted shrink-0">自动尝试轨迹：</span>
+          {escalationHistory.map((step, idx) => {
+            const stageLabel =
+              step.stage === "l0_deterministic"
+                ? "L0 确定性"
+                : step.stage === "l1_escalated"
+                  ? "L1 升档"
+                  : step.stage === "gate_fix_escalated"
+                    ? "门禁升档"
+                    : step.stage === "gate_fix_standard"
+                      ? "门禁标准修复"
+                      : "L1 标准档";
+            const modelHint = step.modelId
+              ? `${step.modelId}${step.modelEffort ? `·${step.modelEffort}` : ""}`
+              : null;
+            return (
+              <span key={`${step.stage}-${step.attempt}-${idx}`} className="inline-flex items-center gap-1 min-w-0">
+                {idx > 0 && <span className="gs-text-muted">→</span>}
+                <span className="rounded border border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--gs-text)]">
+                  {stageLabel}
+                  {modelHint ? ` (${modelHint})` : ""}
+                </span>
+              </span>
+            );
+          })}
+          <span className="gs-text-muted">→</span>
+          <span className="text-[10px] font-medium gs-status-text-warning">交由制作人</span>
+        </div>
+      )}
 
       {/* 2. 按功能点归类的冲突清单（首屏清晰可见） */}
       <div className="space-y-1.5 min-w-0">
@@ -154,6 +278,12 @@ export function MergeConflictCardBody({
           />
           <span className="min-w-0 break-words">{brief.recommendation}</span>
         </div>
+      )}
+
+      {brief.canResumeInSession !== false && (
+        <p className="text-[11px] leading-snug gs-text-muted">
+          提示：也可以直接进入该任务会话发送解决指引，系统将自动唤醒任务处理冲突并重新合入。
+        </p>
       )}
 
       {/* 4. 默认折叠的代码 / 文件与 Diff 详情 */}

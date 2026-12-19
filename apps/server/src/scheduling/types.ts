@@ -6,6 +6,9 @@ import type {
   ExecutionModelSource,
   IntentLane,
   MandateFidelityMetadata,
+  MergeConflictCategory,
+  MergeEscalationDecision,
+  MergeResolutionAttemptRecord,
   SchedulingTaskType,
   SprintContract,
   TaskReportPayload,
@@ -193,6 +196,9 @@ export interface MergeQueueItem {
   integratorAttempts: number;
   mergedCommitSha: string | null;
   lastError: string | null;
+  conflictClassification?: MergeConflictCategory | null;
+  escalationReason?: MergeEscalationDecision | null;
+  resolutionAudit?: MergeResolutionAttemptRecord[];
   createdAt: number;
   updatedAt: number;
   mergedAt: number | null;
