@@ -18,6 +18,7 @@ import {
   type CreateReportAnnotationInput,
   type DispatchAttachment,
   type ExecutionModelSource,
+  type ExploreOpenQuestion,
   type ExplorePlan,
   type ExplorePlanStatus,
   type ExploreTodoTask,
@@ -2789,6 +2790,12 @@ export class DispatcherService {
       input,
       authorName,
     );
+    if (annotation.targetKind === "explore_plan") {
+      const plan = this.schedulingOrchestrator.harness.getPlan(annotation.targetKey);
+      if (plan && plan.projectId === projectId) {
+        this.schedulingOrchestrator.syncCreativeReportAnchor(projectId, plan);
+      }
+    }
     this.broadcastUpdate(projectId);
     return { annotation };
   }
@@ -2804,13 +2811,32 @@ export class DispatcherService {
       annotationId,
       patch,
     );
+    if (annotation.targetKind === "explore_plan") {
+      const plan = this.schedulingOrchestrator.harness.getPlan(annotation.targetKey);
+      if (plan && plan.projectId === projectId) {
+        this.schedulingOrchestrator.syncCreativeReportAnchor(projectId, plan);
+      }
+    }
     this.broadcastUpdate(projectId);
     return { annotation };
   }
 
   deleteReportAnnotation(projectId: string, annotationId: string): { ok: true } {
     this.projectService.requireProjectById(projectId);
+    const row = this.db
+      .prepare(
+        "SELECT target_kind, target_key FROM report_annotations WHERE id = ? AND project_id = ?",
+      )
+      .get(annotationId, projectId) as
+      | { target_kind: string; target_key: string }
+      | undefined;
     this.reportAnnotationService.deleteAnnotation(projectId, annotationId);
+    if (row?.target_kind === "explore_plan") {
+      const plan = this.schedulingOrchestrator.harness.getPlan(row.target_key);
+      if (plan && plan.projectId === projectId) {
+        this.schedulingOrchestrator.syncCreativeReportAnchor(projectId, plan);
+      }
+    }
     this.broadcastUpdate(projectId);
     return { ok: true };
   }
@@ -3128,12 +3154,30 @@ export class DispatcherService {
     return this.schedulingOrchestrator.getHarnessState(projectId);
   }
 
+  getExplorePlanDetail(projectId: string, planId: string) {
+    return this.schedulingOrchestrator.getExplorePlanDetail(projectId, planId);
+  }
+
+  reviseExplorePlan(
+    projectId: string,
+    planId: string,
+    input: {
+      annotationIds?: string[];
+      questionAnswers?: Array<{ questionId: string; answer: string }>;
+      producerNote?: string;
+    },
+  ) {
+    return this.schedulingOrchestrator.reviseExplorePlan(projectId, planId, input);
+  }
+
   updateExplorePlan(
     projectId: string,
     planId: string,
     patch: {
       title?: string;
       summary?: string;
+      proposalMd?: string;
+      openQuestions?: ExploreOpenQuestion[];
       goals?: string[];
       nonGoals?: string[];
       lockedDecisions?: string[];
@@ -3149,6 +3193,7 @@ export class DispatcherService {
       throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
     }
     const updated = this.schedulingOrchestrator.harness.updatePlanByUser(planId, patch);
+    this.schedulingOrchestrator.syncCreativeReportAnchor(projectId, updated);
     this.broadcastUpdate(projectId);
     return updated;
   }

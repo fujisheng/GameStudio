@@ -398,4 +398,98 @@ describe("Super Agent Harness Step 2: DB, Engine Detection, Ledgers, Protected P
 
     db.close();
   });
+
+  it("heals dirty expanded explore_plans stuck at status=ready (3DBubbleShoter regression) via migration 034 and coexists with 032/033", () => {
+    const dataDir = makeTempDir("gs-mig034-");
+    const db = openDatabase(dataDir);
+    runMigrations(db);
+    const projectService = new ProjectService(db);
+    const appliedMigrations = (
+      db.prepare("SELECT name FROM schema_migrations").all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(appliedMigrations).toContain("032_performance_indexes.sql");
+    expect(appliedMigrations).toContain("033_worker_stream_attachments.sql");
+    expect(appliedMigrations).toContain("034_creative_report_workflow.sql");
+    const idx032 = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_scheduling_effects_due_at'",
+      )
+      .get();
+    expect(idx032).toBeTruthy();
+    const wseCols = (
+      db.prepare("PRAGMA table_info(worker_stream_entries)").all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(wseCols).toContain("attachments_json");
+    const project = projectService.createProject({
+      slug: "bubble-shooter-test",
+      name: "3DBubbleShoter",
+      engineType: "unity",
+    });
+    const harness = new SuperAgentHarnessService(db, {
+      dataDir,
+      projectService,
+    });
+
+    const now = Date.now();
+    // 模拟线上脏状态：explore_plans.status='ready'，但 scheduling_tickets 已关联 explore_plan_id='plan-dirty'
+    db.prepare(
+      `INSERT INTO explore_plans (
+         id, project_id, status, lane, title, summary, plan_json,
+         expanded_ticket_ids_json, preview_html_path, created_at, updated_at
+       ) VALUES (?, ?, 'ready', 'L3_visual_anchor', '四季长卷方案', '模拟脏状态', ?, '[]', NULL, ?, ?)`,
+    ).run(
+      "plan-dirty",
+      project.id,
+      JSON.stringify({
+        id: "plan-dirty",
+        projectId: project.id,
+        status: "ready",
+        lane: "L3_visual_anchor",
+        title: "四季长卷方案",
+        summary: "模拟脏状态",
+        tasks: [],
+        expandedTicketIds: [],
+        createdAt: now,
+        updatedAt: now,
+      }),
+      now,
+      now,
+    );
+    db.prepare(
+      `INSERT INTO scheduling_tickets (
+         id, project_id, title, mandate, role_label, status, workspace_mode,
+         explore_plan_id, created_at, updated_at
+       ) VALUES ('tkt-linked-1', ?, '已展开工单', '执行目标', '策划', 'merged', 'serial_shared', 'plan-dirty', ?, ?)`,
+    ).run(project.id, now, now);
+
+    // 应用 034 迁移中的自愈 SQL
+    const migrationSql = fs.readFileSync(
+      path.resolve(
+        __dirname,
+        "../src/db/migrations/034_creative_report_workflow.sql",
+      ),
+      "utf8",
+    );
+    const healSql = migrationSql.slice(migrationSql.indexOf("UPDATE explore_plans"));
+    db.exec(healSql);
+
+    const row = db
+      .prepare("SELECT status, expanded_ticket_ids_json FROM explore_plans WHERE id = 'plan-dirty'")
+      .get() as { status: string; expanded_ticket_ids_json: string };
+    expect(row.status).toBe("expanded");
+    expect(JSON.parse(row.expanded_ticket_ids_json)).toEqual(["tkt-linked-1"]);
+
+    expect(harness.getActivePlanForProject(project.id)).toBeNull();
+    expect(() => harness.assertPlanNotExpanded("plan-dirty")).toThrowError(/不可重复转换/);
+    expect(() =>
+      harness.createOrUpdatePlan({
+        id: "plan-dirty",
+        projectId: project.id,
+        title: "尝试复活",
+        status: "ready",
+      }),
+    ).toThrowError(/不可重复转换/);
+
+    db.close();
+  });
 });

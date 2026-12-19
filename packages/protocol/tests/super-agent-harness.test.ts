@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   ChatInteractionModeSchema,
+  CreativeReportCardPayloadSchema,
   DEFAULT_MODEL_FALLBACK_POLICY,
+  ExploreOpenQuestionSchema,
+  ExplorePlanRevisionSchema,
   ExplorePlanSchema,
   IntentLaneSchema,
   MAX_DECISION_QUESTIONS,
@@ -17,9 +20,11 @@ import {
   buildDefaultSprintContract,
   classifyDecisionChannel,
   classifyIntentLane,
+  compileExplorePlanRevisionPrompt,
   detectStandingWorkflowRuleIntent,
   formatSprintContractPromptSection,
   groupTasksForExpansion,
+  isExplorePlanConverted,
   normalizeModelFallbackPolicy,
   normalizeProductDecisionCard,
   resolveLaneExecutionPolicy,
@@ -373,5 +378,96 @@ describe("Super Agent Harness v2 protocol & pure engines (TDD)", () => {
 
     expect(classifyDecisionChannel({ mergeQueueDecision: true })).toBe("product");
     expect(classifyDecisionChannel({ opsCategory: "dirty_workspace" })).toBe("ops_quiet");
+  });
+
+  it("supports creative report extension defaults, conversion lock detection, and revision prompt compilation", () => {
+    const legacyParsed = ExplorePlanSchema.parse({
+      id: "plan-legacy",
+      projectId: "proj-1",
+      title: "旧版探索方案",
+      createdAt: 1_765_000_000_000,
+      updatedAt: 1_765_000_000_000,
+    });
+    expect(legacyParsed.proposalMd).toBe("");
+    expect(legacyParsed.openQuestions).toEqual([]);
+    expect(legacyParsed.revision).toBe(1);
+    expect(legacyParsed.revisions).toEqual([]);
+    expect(legacyParsed.revising).toBe(false);
+    expect(legacyParsed.latestExplorerNote).toBe("");
+    expect(legacyParsed.anchorMessageId ?? null).toBeNull();
+    expect(legacyParsed.expandedAt ?? null).toBeNull();
+
+    const q = ExploreOpenQuestionSchema.parse({
+      id: "q-1",
+      question: "是否复用现有 5 张底图？",
+      options: ["全量复用", "全部重绘"],
+      recommendedOption: "全量复用",
+    });
+    expect(q.resolved).toBe(false);
+
+    const rev = ExplorePlanRevisionSchema.parse({
+      revision: 2,
+      summary: "根据批注精简了过场幕数",
+      addressedAnnotationIds: ["ann-1"],
+      createdAt: 1_765_000_010_000,
+    });
+    expect(rev.revision).toBe(2);
+
+    const card = CreativeReportCardPayloadSchema.parse({
+      planId: "plan-1",
+      title: "四季长卷创意报告",
+      status: "ready",
+      lane: "L3_visual_anchor",
+      revision: 2,
+      revising: false,
+      summaryExcerpt: "12 幕闭环方案",
+      latestChangeSummary: "已吸纳 2 条批注",
+      openQuestionCount: 1,
+      openAnnotationCount: 0,
+      taskCount: 3,
+      expandedTicketIds: [],
+      updatedAt: 1_765_000_010_000,
+    });
+    expect(card.revision).toBe(2);
+
+    expect(isExplorePlanConverted({ status: "ready", expandedTicketIds: [] })).toBe(false);
+    expect(isExplorePlanConverted({ status: "expanded", expandedTicketIds: [] })).toBe(true);
+    expect(
+      isExplorePlanConverted({ status: "ready", expandedTicketIds: ["tkt-1"] }),
+    ).toBe(true);
+
+    const compiled = compileExplorePlanRevisionPrompt({
+      planTitle: "四季长卷创意报告",
+      currentRevision: 1,
+      annotations: [
+        {
+          id: "ann-1",
+          kind: "suggestion",
+          commentMd: "春季前两幕节奏太快，建议加一段花谷过渡。",
+          anchor: {
+            sectionKey: "proposal",
+            sectionLabel: "创意构想",
+            quoteText: "春初两幕直接进入盛夏",
+          },
+        },
+      ],
+      questionAnswers: [
+        {
+          questionId: "q-1",
+          question: "是否复用现有 5 张底图？",
+          answer: "全量复用",
+        },
+      ],
+      producerNote: "保持现有晴日清竹画风不变",
+    });
+    expect(compiled).toContain("四季长卷创意报告");
+    expect(compiled).toContain("v1");
+    expect(compiled).toContain("ann-1");
+    expect(compiled).toContain("创意构想");
+    expect(compiled).toContain("春初两幕直接进入盛夏");
+    expect(compiled).toContain("春季前两幕节奏太快，建议加一段花谷过渡。");
+    expect(compiled).toContain("是否复用现有 5 张底图？");
+    expect(compiled).toContain("全量复用");
+    expect(compiled).toContain("保持现有晴日清竹画风不变");
   });
 });

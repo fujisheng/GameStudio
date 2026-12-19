@@ -6,7 +6,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import type { ChatQuote } from "@gamestudio/protocol";
+import { isExplorePlanConverted, type ChatQuote, type ExplorePlan } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
@@ -44,6 +44,10 @@ import {
 } from "../lib/use-target-report-annotations";
 import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
 import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
+import {
+  ExplorePlanPanel,
+  type ExplorePlanExpandedTicketSummary,
+} from "./ExplorePlanPanel";
 import {
   QuoteContextMenu,
   copyTextSafely,
@@ -93,7 +97,8 @@ type ReportTypeFilterKey = "all" | TaskReportType;
 type ActivePaneTarget =
   | { kind: "rollup" }
   | { kind: "task"; taskId: string }
-  | { kind: "legacy_artifact"; path: string };
+  | { kind: "legacy_artifact"; path: string }
+  | { kind: "creative_plan"; planId: string };
 
 const STATUS_TABS: ReadonlyArray<{ key: StatusFilterKey; label: string }> = [
   { key: "all", label: "全部" },
@@ -208,6 +213,9 @@ export function ProjectTaskReportsView({
   const {
     selectedTaskReportId,
     setSelectedTaskReportId,
+    selectedCreativePlanId,
+    setSelectedCreativePlanId,
+    creativeReportsNavNonce,
     reportsMobilePane,
     setReportsMobilePane,
     reportsNavNonce,
@@ -273,10 +281,18 @@ export function ProjectTaskReportsView({
   const lastHandledReportsNonceRef = useRef(safeReportsNavNonce);
 
   const [target, setTarget] = useState<ActivePaneTarget>(() =>
-    selectedTaskReportId
-      ? { kind: "task", taskId: selectedTaskReportId }
-      : { kind: "rollup" },
+    selectedCreativePlanId
+      ? { kind: "creative_plan", planId: selectedCreativePlanId }
+      : selectedTaskReportId
+        ? { kind: "task", taskId: selectedTaskReportId }
+        : { kind: "rollup" },
   );
+  const [creativePlans, setCreativePlans] = useState<ExplorePlan[]>([]);
+  const [expandedTicketsByPlanId, setExpandedTicketsByPlanId] = useState<
+    Record<string, ExplorePlanExpandedTicketSummary[]>
+  >({});
+  const [creativePlanBusy, setCreativePlanBusy] = useState(false);
+  const lastHandledCreativeNonceRef = useRef(creativeReportsNavNonce ?? 0);
 
   // 编辑结构化任务报告状态
   const [editing, setEditing] = useState(false);
@@ -497,15 +513,61 @@ export function ProjectTaskReportsView({
       closeContextMenu();
       setDiffManifest(null);
       setTarget(
-        selectedTaskReportId
-          ? { kind: "task", taskId: selectedTaskReportId }
-          : { kind: "rollup" },
+        selectedCreativePlanId
+          ? { kind: "creative_plan", planId: selectedCreativePlanId }
+          : selectedTaskReportId
+            ? { kind: "task", taskId: selectedTaskReportId }
+            : { kind: "rollup" },
       );
-      if (!selectedTaskReportId) {
+      if (!selectedTaskReportId && !selectedCreativePlanId) {
         setMobilePane("list");
       }
     }
-  }, [projectId, selectedTaskReportId, setMobilePane]);
+  }, [projectId, selectedTaskReportId, selectedCreativePlanId, setMobilePane]);
+
+  useEffect(() => {
+    if (typeof api.getProjectHarnessState !== "function") {
+      setCreativePlans([]);
+      setExpandedTicketsByPlanId({});
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getProjectHarnessState(projectId)
+      .then((res) => {
+        if (cancelled) return;
+        setCreativePlans((prev) =>
+          preserveIfUnchanged(prev, Array.isArray(res?.plans) ? res.plans : []),
+        );
+        setExpandedTicketsByPlanId((prev) =>
+          preserveIfUnchanged(prev, res?.expandedTicketsByPlanId ?? {}),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCreativePlans([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, dispatchVersion]);
+
+  useEffect(() => {
+    const safeCreativeNonce = creativeReportsNavNonce ?? 0;
+    const nonceChanged = safeCreativeNonce !== lastHandledCreativeNonceRef.current;
+    lastHandledCreativeNonceRef.current = safeCreativeNonce;
+    if (selectedCreativePlanId && (nonceChanged || target.kind !== "creative_plan")) {
+      setTarget({ kind: "creative_plan", planId: selectedCreativePlanId });
+      setEditing(false);
+      if (
+        nonceChanged ||
+        (typeof window !== "undefined" && window.innerWidth < 1024)
+      ) {
+        setMobilePane("reader");
+      }
+    }
+  }, [selectedCreativePlanId, creativeReportsNavNonce, setMobilePane, target.kind]);
 
   const reportsEffectProjectRef = useRef<string | null>(null);
   useEffect(() => {
@@ -544,11 +606,11 @@ export function ProjectTaskReportsView({
       ) {
         setMobilePane("reader");
       }
-    } else if (nonceChanged) {
+    } else if (nonceChanged && !selectedCreativePlanId) {
       setTarget({ kind: "rollup" });
       setEditing(false);
     }
-  }, [selectedTaskReportId, safeReportsNavNonce, setMobilePane]);
+  }, [selectedTaskReportId, selectedCreativePlanId, safeReportsNavNonce, setMobilePane]);
 
   const reports = useMemo(() => data?.reports ?? [], [data]);
   const unlinkedArtifacts = useMemo(
@@ -1458,8 +1520,9 @@ export function ProjectTaskReportsView({
                   任务报告
                 </h1>
                 <span className="min-w-0 text-[11px] gs-text-muted tabular-nums truncate">
-                  结构化 {summary?.structuredReportsCount ?? 0} / 共{" "}
-                  {summary?.totalTasks ?? 0}
+                  {creativePlans.length > 0
+                    ? `任务 ${summary?.totalTasks ?? 0} · 创意 ${creativePlans.length}`
+                    : `结构化 ${summary?.structuredReportsCount ?? 0} / 共 ${summary?.totalTasks ?? 0}`}
                 </span>
               </div>
             </div>
@@ -1658,6 +1721,80 @@ export function ProjectTaskReportsView({
               核心决策、技术选型与过程产物总览
             </div>
           </button>
+
+          {/* 创意报告列表（仅在存在创意报告时展示，零空块噪音） */}
+          {creativePlans.length > 0 && (
+            <section
+              data-testid="creative-reports-sidebar-section"
+              className="flex flex-col gap-1 min-w-0 shrink-0"
+            >
+              <div className="gs-wiki-section-header">
+                <span className="gs-section-label min-w-0 truncate">创意报告</span>
+                <span className="gs-wiki-count-badge">{creativePlans.length}</span>
+              </div>
+              <div className="gs-wiki-doc-list">
+                {creativePlans.map((plan) => {
+                  const selected =
+                    target.kind === "creative_plan" && target.planId === plan.id;
+                  const converted = isExplorePlanConverted(plan);
+                  const openCount =
+                    annotationCountsMap[
+                      makeAnnotationCountKey("explore_plan", plan.id)
+                    ]?.openCount ?? 0;
+                  return (
+                    <button
+                      key={plan.id}
+                      type="button"
+                      data-testid={`creative-report-sidebar-item-${plan.id}`}
+                      data-selected={selected ? "true" : "false"}
+                      onClick={() => {
+                        setSelectedTaskReportId(null);
+                        setSelectedCreativePlanId?.(plan.id);
+                        setTarget({ kind: "creative_plan", planId: plan.id });
+                        setEditing(false);
+                        setAnnotationsOpen(false);
+                        if (typeof window !== "undefined" && window.innerWidth < 1024) {
+                          setMobilePane("reader");
+                        }
+                      }}
+                      className="gs-wiki-doc-row gs-no-press w-full min-w-0 rounded-xl px-2.5 py-2 text-left flex flex-col items-stretch gap-1 overflow-hidden"
+                    >
+                      <div className="flex items-center justify-between gap-1.5 min-w-0">
+                        <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-[var(--gs-text)]">
+                          <StudioIcon name="lightbulb" size="xs" weight="duotone" tone="muted" className="shrink-0" />
+                          <span className="truncate">{plan.title}</span>
+                        </span>
+                        <span className="gs-badge gs-badge-neutral shrink-0 px-1 py-0 text-[9.5px] font-mono tabular-nums">
+                          v{plan.revision}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-1.5 pl-4 text-[10.5px] gs-text-muted min-w-0">
+                        <span className="inline-flex items-center gap-1 min-w-0">
+                          {plan.revising && !converted && (
+                            <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--gs-success)] gs-dot-breathe" />
+                          )}
+                          <span className="truncate">
+                            {plan.revising && !converted
+                              ? "修订中"
+                              : converted
+                                ? "已定稿转工单"
+                                : plan.status === "ready"
+                                  ? "待审阅"
+                                  : "构思中"}
+                          </span>
+                        </span>
+                        {!converted && openCount > 0 && (
+                          <span className="gs-badge gs-badge-warning shrink-0 px-1 py-0 text-[9.5px] tabular-nums">
+                            {openCount} 批注
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* 任务报告列表 */}
           <section className="flex flex-col gap-1 min-w-0 shrink-0">
@@ -2900,6 +3037,132 @@ export function ProjectTaskReportsView({
                 </>
               )}
             </article>
+          );
+        })()}
+
+        {/* ============ 视图 D：创意报告宽屏批注迭代与定稿视图 ============ */}
+        {target.kind === "creative_plan" && (() => {
+          const activePlan = creativePlans.find((p) => p.id === target.planId);
+          if (!activePlan) {
+            return (
+              <div className="mx-auto w-full max-w-[840px] py-16 text-center text-xs gs-text-muted">
+                未找到该创意报告，可能已被移除。
+              </div>
+            );
+          }
+          const linkedTickets = expandedTicketsByPlanId[activePlan.id] ?? [];
+          return (
+            <div data-testid="creative-report-fullpage-view" className="w-full min-w-0 gs-view-enter">
+              <ExplorePlanPanel
+                plan={activePlan}
+                projectId={projectId}
+                layout="fullpage"
+                busy={creativePlanBusy}
+                refreshTrigger={dispatchVersion}
+                expandedTickets={linkedTickets}
+                onOpenTicket={(tid) => {
+                  setSelectedCreativePlanId?.(null);
+                  setSelectedTaskReportId(tid);
+                  setTarget({ kind: "task", taskId: tid });
+                }}
+                onAnnotationsChanged={() => {
+                  void loadAnnotationCounts();
+                }}
+                onToggleTask={async (taskKey, nextSelected) => {
+                  if (typeof api.updateExplorePlan !== "function") return;
+                  setCreativePlanBusy(true);
+                  try {
+                    const nextTasks = activePlan.tasks.map((t) =>
+                      t.key === taskKey ? { ...t, selected: nextSelected } : t,
+                    );
+                    const res = await api.updateExplorePlan(projectId, activePlan.id, {
+                      tasks: nextTasks,
+                    });
+                    setCreativePlans((prev) =>
+                      prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                    );
+                  } finally {
+                    setCreativePlanBusy(false);
+                  }
+                }}
+                onUpdateQuestions={async (nextQuestions) => {
+                  if (typeof api.updateExplorePlan !== "function") return;
+                  const res = await api.updateExplorePlan(projectId, activePlan.id, {
+                    openQuestions: nextQuestions,
+                  });
+                  setCreativePlans((prev) =>
+                    prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                  );
+                }}
+                onRevise={async (input) => {
+                  if (typeof api.reviseExplorePlan !== "function") return;
+                  setCreativePlanBusy(true);
+                  try {
+                    const res = await api.reviseExplorePlan(
+                      projectId,
+                      activePlan.id,
+                      input,
+                    );
+                    setCreativePlans((prev) =>
+                      prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                    );
+                    void loadAnnotationCounts();
+                  } finally {
+                    setCreativePlanBusy(false);
+                  }
+                }}
+                onExpand={async () => {
+                  if (typeof api.expandExplorePlan !== "function") return;
+                  setCreativePlanBusy(true);
+                  try {
+                    const res = await api.expandExplorePlan(projectId, activePlan.id);
+                    setCreativePlans((prev) =>
+                      prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                    );
+                    setExpandedTicketsByPlanId((prev) => ({
+                      ...prev,
+                      [res.plan.id]: res.tickets.map((t) => ({
+                        id: t.id,
+                        title: t.title,
+                        roleLabel: t.roleLabel,
+                        status: t.status,
+                        updatedAt: t.updatedAt,
+                      })),
+                    }));
+                    void loadReports();
+                  } finally {
+                    setCreativePlanBusy(false);
+                  }
+                }}
+                onSave={async () => {
+                  if (typeof api.saveExplorePlan !== "function") return;
+                  setCreativePlanBusy(true);
+                  try {
+                    const res = await api.saveExplorePlan(projectId, activePlan.id);
+                    setCreativePlans((prev) =>
+                      prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                    );
+                  } finally {
+                    setCreativePlanBusy(false);
+                  }
+                }}
+                onSkip={async () => {
+                  if (typeof api.skipExplorePlanToDispatch !== "function") return;
+                  setCreativePlanBusy(true);
+                  try {
+                    const res = await api.skipExplorePlanToDispatch(
+                      projectId,
+                      activePlan.id,
+                    );
+                    setCreativePlans((prev) =>
+                      prev.map((p) => (p.id === res.plan.id ? res.plan : p)),
+                    );
+                  } finally {
+                    setCreativePlanBusy(false);
+                  }
+                }}
+              />
+            </div>
           );
         })()}
 

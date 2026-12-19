@@ -19,6 +19,9 @@ describe("报告批注与总控转任务协议契约（report-annotations）", (
       "task_report",
     );
     expect(ReportAnnotationTargetKindSchema.parse("document")).toBe("document");
+    expect(ReportAnnotationTargetKindSchema.parse("explore_plan")).toBe(
+      "explore_plan",
+    );
 
     expect(ReportAnnotationKindSchema.parse("issue")).toBe("issue");
     expect(ReportAnnotationKindSchema.parse("suggestion")).toBe("suggestion");
@@ -157,6 +160,15 @@ describe("报告批注与总控转任务协议契约（report-annotations）", (
       annotations: baseAnnotations,
     });
     expect(multiplePrompt).toContain("拆分为多个独立并行任务");
+
+    const creativePrompt = compileReportAnnotationsForCoordinator({
+      targetKind: "explore_plan",
+      targetKey: "plan-abc",
+      targetTitle: "四季大年创意方案",
+      splitStrategy: "auto",
+      annotations: [baseAnnotations[0]!],
+    });
+    expect(creativePrompt).toContain("创意报告《四季大年创意方案》（方案 ID：plan-abc）");
   });
 
   it("3. 编译结果不会误触发总控角色边界审核（auditCoordinatorBoundary）", () => {

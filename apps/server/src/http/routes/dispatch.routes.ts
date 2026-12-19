@@ -8,6 +8,7 @@ import {
   ConvertReportAnnotationsInputSchema,
   CreateReportAnnotationInputSchema,
   DISPATCH_IMAGE_MAX_BYTES,
+  ExploreOpenQuestionSchema,
   ExplorePlanStatusSchema,
   ExploreTodoTaskSchema,
   ForceReleaseDependenciesRequestSchema,
@@ -99,6 +100,8 @@ const RejectEvolutionSchema = z
 const UpdateExplorePlanBodySchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   summary: z.string().trim().max(4000).optional(),
+  proposalMd: z.string().max(40_000).optional(),
+  openQuestions: z.array(ExploreOpenQuestionSchema).max(6).optional(),
   goals: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
   nonGoals: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
   lockedDecisions: z.array(z.string().trim().min(1).max(400)).max(30).optional(),
@@ -106,6 +109,20 @@ const UpdateExplorePlanBodySchema = z.object({
   acceptanceCriteria: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
   tasks: z.array(ExploreTodoTaskSchema).max(30).optional(),
   status: ExplorePlanStatusSchema.optional(),
+});
+
+const ReviseExplorePlanBodySchema = z.object({
+  annotationIds: z.array(z.string().trim().min(1)).max(100).optional(),
+  questionAnswers: z
+    .array(
+      z.object({
+        questionId: z.string().trim().min(1).max(80),
+        answer: z.string().trim().min(1).max(400),
+      }),
+    )
+    .max(6)
+    .optional(),
+  producerNote: z.string().trim().max(2000).optional(),
 });
 
 const SaveExplorePlanBodySchema = z
@@ -1512,6 +1529,36 @@ export async function registerDispatchRoutes(
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "view", projectId);
       return ctx.dispatcherService.getProjectHarnessState(projectId);
+    },
+  );
+
+  app.get(
+    "/api/projects/:projectId/explore/plans/:planId",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, planId } = req.params as {
+        projectId: string;
+        planId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "view", projectId);
+      return ctx.dispatcherService.getExplorePlanDetail(projectId, planId);
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/explore/plans/:planId/revise",
+    { preHandler: userGuard },
+    async (req, reply) => {
+      const { projectId, planId } = req.params as {
+        projectId: string;
+        planId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "discuss", projectId);
+      const body = validateInput(ReviseExplorePlanBodySchema, req.body);
+      const result = ctx.dispatcherService.reviseExplorePlan(projectId, planId, body);
+      return reply.code(202).send(result);
     },
   );
 

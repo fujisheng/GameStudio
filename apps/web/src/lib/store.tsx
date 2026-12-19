@@ -574,6 +574,19 @@ interface StudioContextValue {
   ) => void;
   selectedTaskReportId: string | null;
   setSelectedTaskReportId: (taskId: string | null) => void;
+  selectedCreativePlanId: string | null;
+  setSelectedCreativePlanId: (planId: string | null) => void;
+  selectedExecutionPlanId: string | null;
+  setSelectedExecutionPlanId: (planId: string | null) => void;
+  creativeReportsNavNonce: number;
+  openCreativeReport: (
+    planId: string,
+    projectId?: string,
+    options?: {
+      mode?: "drawer" | "fullpage";
+      navigationMode?: NavigationTrigger;
+    },
+  ) => void;
   reportsMobilePane: MobileSubPane;
   setReportsMobilePane: (pane: MobileSubPane) => void;
   reportsNavNonce: number;
@@ -1081,6 +1094,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [selectedTaskReportId, setSelectedTaskReportIdState] = useState<
     string | null
   >(null);
+  const [selectedCreativePlanId, setSelectedCreativePlanId] = useState<
+    string | null
+  >(null);
+  const [selectedExecutionPlanId, setSelectedExecutionPlanId] = useState<
+    string | null
+  >(null);
+  const [creativeReportsNavNonce, setCreativeReportsNavNonce] = useState(0);
   const selectedTaskReportIdRef = useRef<string | null>(null);
   selectedTaskReportIdRef.current = selectedTaskReportId;
   const setSelectedTaskReportId = useCallback((taskId: string | null) => {
@@ -1705,12 +1725,78 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (targetPid && targetPid !== "all") {
         markOutcomeKeySeenRef.current(targetPid);
       }
+      setSelectedCreativePlanId(null);
       setSelectedTaskReportId(taskId);
       setReportsMobilePane("reader");
       setReportsNavNonce((n) => n + 1);
       setProjectViewMode("reports");
       setActiveTabState("chat");
       dispatchExecutionDrawer({ type: "close" });
+    },
+    [
+      applySelectedProjectIdOnly,
+      clearWorkerSessionFocus,
+      recordNavigationBeforeJump,
+      setActiveTabState,
+      setProjectViewMode,
+      setReportsMobilePane,
+      setSelectedTaskReportId,
+    ],
+  );
+
+  const openCreativeReport = useCallback(
+    (
+      planId: string,
+      projectId?: string,
+      options?: {
+        mode?: "drawer" | "fullpage";
+        navigationMode?: NavigationTrigger;
+      },
+    ) => {
+      const cleanPlanId = planId.trim();
+      if (!cleanPlanId) return;
+      const mode = options?.mode ?? "drawer";
+      const targetPid = projectId ?? selectedProjectIdRef.current;
+      if (mode === "fullpage") {
+        setEgoBrowserDockOpen(false);
+        recordNavigationBeforeJump(
+          {
+            activeTab: "chat",
+            projectId: targetPid && targetPid !== "all" ? targetPid : undefined,
+            projectViewMode: "reports",
+            selectedTaskReportId: null,
+            reportsMobilePane: "reader",
+          },
+          {
+            navigationMode: options?.navigationMode ?? "drill",
+          },
+        );
+        clearWorkerSessionFocus();
+        if (projectId) {
+          applySelectedProjectIdOnly(projectId);
+        }
+        setSelectedTaskReportId(null);
+        setSelectedCreativePlanId(cleanPlanId);
+        setCreativeReportsNavNonce((n) => n + 1);
+        setReportsMobilePane("reader");
+        setReportsNavNonce((n) => n + 1);
+        setProjectViewMode("reports");
+        setActiveTabState("chat");
+        dispatchExecutionDrawer({ type: "close" });
+        return;
+      }
+
+      setActiveInspectorTaskId(null);
+      setEgoBrowserDockOpen(false);
+      setSelectedExecutionPlanId(cleanPlanId);
+      dispatchExecutionDrawer({
+        type: "open",
+        tab: "report",
+        jobId: null,
+        capsuleMessageId: null,
+        ...(projectId ? { projectId, scope: "project" as const } : {}),
+        diffFilePath: null,
+      });
     },
     [
       applySelectedProjectIdOnly,
@@ -4259,7 +4345,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       scope?: ExecutionDrawerScope,
     ) => {
       setActiveInspectorTaskId(null);
+<<<<<<< HEAD
       setActivePluginDock(null);
+=======
+      setEgoBrowserDockOpen(false);
+      if (jobId || capsuleMessageId || tab !== "report") {
+        setSelectedExecutionPlanId(null);
+      }
+>>>>>>> main
       const inGlobalTab =
         activeTabRef.current === "global_board" ||
         activeTabRef.current === "global_chat";
@@ -5305,6 +5398,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       openKnowledgeDoc,
       selectedTaskReportId,
       setSelectedTaskReportId,
+      selectedCreativePlanId,
+      setSelectedCreativePlanId,
+      selectedExecutionPlanId,
+      setSelectedExecutionPlanId,
+      creativeReportsNavNonce,
+      openCreativeReport,
       reportsMobilePane,
       setReportsMobilePane,
       reportsNavNonce,
@@ -5508,6 +5607,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       openKnowledgeDoc,
       selectedTaskReportId,
       setSelectedTaskReportId,
+      selectedCreativePlanId,
+      setSelectedCreativePlanId,
+      selectedExecutionPlanId,
+      setSelectedExecutionPlanId,
+      creativeReportsNavNonce,
+      openCreativeReport,
       reportsMobilePane,
       setReportsMobilePane,
       reportsNavNonce,

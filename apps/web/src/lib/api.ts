@@ -22,9 +22,12 @@ import type {
   DiscussionStatus,
   DispatchAttachment,
   ExecutionModelSource,
+  ExploreOpenQuestion,
   ExplorePlan,
+  ExplorePlanRevision,
   ExplorePlanStatus,
   ExploreTodoTask,
+  CreativeReportCardPayload,
   IntentLane,
   PreMergeReviewMode,
   ProjectHookRule,
@@ -264,9 +267,12 @@ export type {
   ChatQuoteTargetKind,
   ExecutionModelSource,
   ExecutionTraceBatchSummary,
+  ExploreOpenQuestion,
   ExplorePlan,
+  ExplorePlanRevision,
   ExplorePlanStatus,
   ExploreTodoTask,
+  CreativeReportCardPayload,
   IntentLane,
   MandateFidelityMetadata,
   ManualHandoffRequest,
@@ -4263,10 +4269,54 @@ export const api = {
     return requestJson<{
       activePlan: ExplorePlan | null;
       plans: ExplorePlan[];
+      expandedTicketsByPlanId?: Record<
+        string,
+        Array<{
+          id: string;
+          title: string;
+          roleLabel: string;
+          status: string;
+          updatedAt: number;
+        }>
+      >;
       hooks: ProjectHooksConfig;
       projectTasteProfile: TasteProfile;
       studioTasteProfile: TasteProfile;
     }>(`/api/projects/${encodeURIComponent(projectId)}/harness/state`);
+  },
+
+  getExplorePlan(projectId: string, planId: string) {
+    return requestJson<{
+      plan: ExplorePlan;
+      expandedTickets: Array<{
+        id: string;
+        title: string;
+        roleLabel: string;
+        status: string;
+        updatedAt: number;
+      }>;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/explore/plans/${encodeURIComponent(planId)}`,
+    );
+  },
+
+  reviseExplorePlan(
+    projectId: string,
+    planId: string,
+    body: {
+      annotationIds?: string[];
+      questionAnswers?: Array<{ questionId: string; answer: string }>;
+      producerNote?: string;
+    },
+  ) {
+    return requestJson<{
+      plan: ExplorePlan;
+      submittedAnnotationCount: number;
+      queued: boolean;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/explore/plans/${encodeURIComponent(planId)}/revise`,
+      { method: "POST", body: JSON.stringify(body) },
+    );
   },
 
   updateExplorePlan(
@@ -4277,6 +4327,8 @@ export const api = {
         ExplorePlan,
         | "title"
         | "summary"
+        | "proposalMd"
+        | "openQuestions"
         | "goals"
         | "nonGoals"
         | "lockedDecisions"

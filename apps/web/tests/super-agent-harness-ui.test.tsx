@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, renderHook, act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -9,6 +9,7 @@ import {
   type TasteProfile,
 } from "@gamestudio/protocol";
 import { App } from "../src/App";
+import { StudioProvider, useStudio } from "../src/lib/store";
 import { ExplorePlanPanel } from "../src/components/ExplorePlanPanel";
 import { InspectorTaskReportBody } from "../src/components/InspectorTaskReportBody";
 import { selectStudioOption } from "./helpers/select-helper";
@@ -59,6 +60,12 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
       lane: "L3_tech_explore",
       title: "主菜单信息架构改造方案",
       summary: "仅调整主菜单，保持战斗 HUD 不变",
+      proposalMd: "",
+      openQuestions: [],
+      revision: 1,
+      revisions: [],
+      revising: false,
+      latestExplorerNote: "",
       goals: ["梳理主菜单入口层级"],
       nonGoals: ["不修改战斗 HUD 逻辑"],
       lockedDecisions: ["沿用中性 Flat 令牌"],
@@ -580,5 +587,380 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
     await waitFor(() =>
       expect(within(tasteCard).getByText("默认不修改战斗脚本")).toBeInTheDocument(),
     );
+  });
+
+  it("supports creative report revision loop, open question picks, revision history, and locks converted plans (expanded or dirty expandedTicketIds)", async () => {
+    const user = userEvent.setup();
+    const onRevise = vi.fn();
+    const onUpdateQuestions = vi.fn();
+    const onOpenTicket = vi.fn();
+    const onExpand = vi.fn();
+    const basePlan: ExplorePlan = {
+      id: "plan-cr-1",
+      projectId: "proj-cr",
+      status: "ready",
+      lane: "L3_visual_anchor",
+      title: "四季长卷创意报告",
+      summary: "12 幕春夏秋冬大地图构想",
+      proposalMd: "## 创意构想\n春季由晴日清竹林涧过渡到花谷。",
+      openQuestions: [
+        {
+          id: "q-reuse",
+          question: "现有 5 张底图是否全量复用？",
+          options: ["全量复用", "全部重绘"],
+          recommendedOption: "全量复用",
+          selectedOption: null,
+          resolved: false,
+        },
+      ],
+      revision: 2,
+      revisions: [
+        {
+          revision: 1,
+          summary: "生成首版创意报告",
+          addressedAnnotationIds: [],
+          createdAt: 1_765_000_000_000,
+        },
+        {
+          revision: 2,
+          summary: "增加花谷过渡幕",
+          addressedAnnotationIds: ["ann-1"],
+          createdAt: 1_765_000_020_000,
+        },
+      ],
+      revising: false,
+      latestExplorerNote: "已按批注补充花谷过渡幕细节。",
+      goals: ["完成四季过渡方案"],
+      nonGoals: ["不改动现有球体材质"],
+      lockedDecisions: [],
+      defaultAssumptions: [],
+      visualAnchorRefs: [],
+      previewHtmlPath: null,
+      acceptanceCriteria: ["12 幕衔接自然"],
+      tasks: [
+        {
+          key: "t-spec",
+          title: "落盘四季规范",
+          goal: "编写规范文档",
+          roleLabel: "主策划",
+          taskType: "docs_ops",
+          executionGranularity: "ticket",
+          targetFiles: ["docs/art/DESIGN.md"],
+          dependsOnKeys: [],
+          acceptanceCriteria: ["规范齐全"],
+          selected: true,
+        },
+      ],
+      writeScopeWarnings: [],
+      expandedTicketIds: [],
+      createdAt: 1_765_000_000_000,
+      updatedAt: 1_765_000_020_000,
+    };
+
+    const { rerender } = render(
+      <ExplorePlanPanel
+        plan={basePlan}
+        onToggleTask={vi.fn()}
+        onExpand={onExpand}
+        onSave={vi.fn()}
+        onSkip={vi.fn()}
+        onRevise={onRevise}
+        onUpdateQuestions={onUpdateQuestions}
+        onOpenTicket={onOpenTicket}
+      />,
+    );
+
+    expect(screen.getByTestId("creative-report-proposal")).toHaveTextContent(
+      "春季由晴日清竹林涧过渡到花谷",
+    );
+    expect(screen.getByText("v2")).toBeInTheDocument();
+
+    // 展开修订历史
+    await user.click(screen.getByTestId("creative-report-history-toggle"));
+    expect(screen.getByTestId("creative-report-revision-history")).toHaveTextContent(
+      "增加花谷过渡幕",
+    );
+
+    // 点选待确认问题
+    await user.click(screen.getByRole("button", { name: /全量复用/ }));
+    expect(onUpdateQuestions).toHaveBeenCalledTimes(1);
+
+    // 输入补充语并提交修订
+    await user.type(
+      screen.getByTestId("creative-report-revision-note-input"),
+      "冬季再增加一幕雪夜灯火",
+    );
+    await user.click(screen.getByTestId("creative-report-submit-revision-btn"));
+    await waitFor(() =>
+      expect(onRevise).toHaveBeenCalledWith({
+        annotationIds: [],
+        questionAnswers: [{ questionId: "q-reuse", answer: "全量复用" }],
+        producerNote: "冬季再增加一幕雪夜灯火",
+      }),
+    );
+
+    // 修订中状态禁止重复提交与转工单
+    rerender(
+      <ExplorePlanPanel
+        plan={{ ...basePlan, revising: true }}
+        onToggleTask={vi.fn()}
+        onExpand={onExpand}
+        onSave={vi.fn()}
+        onSkip={vi.fn()}
+        onRevise={onRevise}
+      />,
+    );
+    expect(screen.getByTestId("creative-report-revising-banner")).toBeInTheDocument();
+    expect(screen.getByTestId("creative-report-submit-revision-btn")).toBeDisabled();
+    expect(screen.getByTestId("explore-plan-expand-btn")).toBeDisabled();
+
+    // 已定稿（含 status=ready 但 expandedTicketIds 非空的脏态兜底）彻底隐藏转工单与修订栏
+    rerender(
+      <ExplorePlanPanel
+        plan={{ ...basePlan, status: "ready", expandedTicketIds: ["tkt-101"] }}
+        expandedTickets={[
+          {
+            id: "tkt-101",
+            title: "落盘四季规范",
+            roleLabel: "主策划",
+            status: "running",
+            updatedAt: 1_765_000_030_000,
+          },
+        ]}
+        onToggleTask={vi.fn()}
+        onExpand={onExpand}
+        onSave={vi.fn()}
+        onSkip={vi.fn()}
+        onRevise={onRevise}
+        onOpenTicket={onOpenTicket}
+      />,
+    );
+    expect(screen.getByTestId("explore-plan-converted-banner")).toHaveTextContent(
+      "不可重复转换",
+    );
+    expect(screen.queryByTestId("explore-plan-expand-btn")).toBeNull();
+    expect(screen.queryByTestId("explore-plan-skip-btn")).toBeNull();
+    expect(screen.queryByTestId("creative-report-revision-bar")).toBeNull();
+    await user.click(screen.getByTestId("creative-report-linked-ticket-tkt-101"));
+    expect(onOpenTicket).toHaveBeenCalledWith("tkt-101");
+  });
+
+  it("renders single creative report chat card and collapses legacy exploreTurn verbose messages by default", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("WebSocket", MockWebSocket as unknown as typeof WebSocket);
+    const now = 1_765_000_000_000;
+    const project = {
+      id: "proj-cr-chat",
+      slug: "creative-chat",
+      name: "3DBubbleShoter",
+      description: "Test",
+      engineType: "unity" as const,
+      priority: 100,
+      status: "active" as const,
+      defaultWorkspaceMode: "serial_shared" as const,
+      baseBranch: "main",
+      gitRemote: "origin",
+      artifactRetentionDays: 30,
+      settings: {},
+      createdAt: now,
+      updatedAt: now,
+    };
+    const convertedPlan: ExplorePlan = {
+      id: "plan-done-1",
+      projectId: project.id,
+      status: "expanded",
+      lane: "L3_visual_anchor",
+      title: "春夏秋冬四季大年长卷",
+      summary: "已定稿转工单",
+      proposalMd: "## 四季构想",
+      openQuestions: [],
+      revision: 2,
+      revisions: [],
+      revising: false,
+      latestExplorerNote: "",
+      goals: [],
+      nonGoals: [],
+      lockedDecisions: [],
+      defaultAssumptions: [],
+      visualAnchorRefs: [],
+      previewHtmlPath: null,
+      acceptanceCriteria: [],
+      tasks: [],
+      writeScopeWarnings: [],
+      expandedTicketIds: ["tkt-a", "tkt-b"],
+      createdAt: now,
+      updatedAt: now + 5000,
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const p = new URL(url, "http://localhost:3900").pathname;
+      if (p === "/api/auth/me") {
+        return jsonRes({
+          user: { id: "u-1", username: "admin", displayName: "制作人", role: "admin", permissions: ["view", "discuss", "task_manage", "settings_manage"] },
+          member: null,
+        });
+      }
+      if (p === "/api/studio/settings") {
+        return jsonRes({
+          settings: {
+            dispatcherAgent: "opencode2",
+            dispatcherModel: "",
+            workerAgent: "opencode2",
+            workerModel: "",
+            trustLevel: "key_decisions",
+            modelFallbackPolicy: DEFAULT_MODEL_FALLBACK_POLICY,
+            maxConcurrentWorkers: 4,
+            maxAutoHealRounds: 2,
+            staleTimeoutMinutes: 15,
+            mergeAutoL0: true,
+            autoEvolutionEnabled: true,
+            outputLanguage: "zh-CN",
+          },
+        });
+      }
+      if (p === "/api/projects") return jsonRes({ projects: [project] });
+      if (p === `/api/projects/${project.id}/dispatch`) {
+        return jsonRes({
+          thread: {
+            projectId: project.id,
+            status: "idle",
+            activeGoal: "",
+            latestDigest: "",
+            dispatcherAgent: "opencode2",
+            dispatcherModel: "",
+            lastError: null,
+            updatedAt: now,
+          },
+          messages: [
+            {
+              id: "m-legacy-exp",
+              projectId: project.id,
+              role: "dispatcher",
+              kind: "text",
+              contentMd: "这是历史遗留的超长探索回复正文，不应默认铺开。",
+              payload: { exploreTurn: true },
+              status: "sent",
+              decisionChoice: null,
+              createdAt: now,
+              resolvedAt: null,
+            },
+            {
+              id: "m-card-1",
+              projectId: project.id,
+              role: "dispatcher",
+              kind: "text",
+              contentMd: "创意报告已定稿",
+              payload: {
+                exploreTurn: true,
+                creativeReportCard: {
+                  planId: convertedPlan.id,
+                  title: convertedPlan.title,
+                  status: "expanded",
+                  lane: "L3_visual_anchor",
+                  revision: 2,
+                  revising: false,
+                  summaryExcerpt: "12 幕闭环方案",
+                  latestChangeSummary: "已吸纳批注并转工单",
+                  openQuestionCount: 0,
+                  openAnnotationCount: 0,
+                  taskCount: 2,
+                  expandedTicketIds: ["tkt-a", "tkt-b"],
+                  updatedAt: now + 5000,
+                },
+              },
+              status: "sent",
+              decisionChoice: null,
+              createdAt: now + 1000,
+              resolvedAt: null,
+            },
+          ],
+          jobs: [],
+          evolutionProposals: [],
+        });
+      }
+      if (p === `/api/projects/${project.id}/harness/state`) {
+        return jsonRes({
+          activePlan: null,
+          plans: [convertedPlan],
+          expandedTicketsByPlanId: {
+            [convertedPlan.id]: [
+              { id: "tkt-a", title: "四季规范", roleLabel: "策划", status: "merged", updatedAt: now },
+              { id: "tkt-b", title: "底图资产", roleLabel: "美术", status: "running", updatedAt: now },
+            ],
+          },
+          hooks: { version: 1, rules: [] },
+          projectTasteProfile: { version: 1, scope: "project", items: [], updatedAt: 0 },
+          studioTasteProfile: { version: 1, scope: "studio", items: [], updatedAt: 0 },
+        });
+      }
+      if (p === `/api/projects/${project.id}/dag`) return jsonRes({ tasks: [], dependencies: [] });
+      if (p === "/api/runtime/status") {
+        return jsonRes({
+          status: { available: true, appRunning: true, reachable: true, driverName: "acp", runtimeId: "acp", appVersion: "2.1.0", hosts: [], agents: [], providers: [], error: null },
+        });
+      }
+      if (p === "/api/runtime/usage") return jsonRes({ usage: { generatedAt: now, dailyBudgetUsd: 50, overall: { level: "unknown", label: "未知", ratio: null, percent: null, enabledCount: 0, measurableCount: 0, unavailableCount: 0, bottleneckId: null, bottleneckName: null, totalTodayRuns: 0, totalActiveRuns: 0, totalTodayTokens: 0, totalTodayCostUsd: 0 }, items: [] } });
+      if (p === "/api/dispatch/overview") return jsonRes({ projects: [], pendingDecisions: [] });
+      if (p === "/api/inbox") return jsonRes({ blockers: [], gates: [] });
+      if (p === "/api/chats") return jsonRes({ chats: [] });
+      if (p === "/api/skills") return jsonRes({ skills: [] });
+      return jsonRes({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    // 历史遗留 exploreTurn 长回复默认折叠
+    const collapsedBtn = await screen.findByTestId("legacy-explore-msg-collapsed-m-legacy-exp");
+    expect(collapsedBtn).toBeInTheDocument();
+    expect(screen.queryByText(/不应默认铺开/)).toBeNull();
+    await user.click(collapsedBtn);
+    expect(await screen.findByText(/不应默认铺开/)).toBeInTheDocument();
+
+    // 创意报告入口卡只显示查看定稿报告，绝不出现转工单入口
+    const card = await screen.findByTestId(`creative-report-chat-card-${convertedPlan.id}`);
+    expect(within(card).getByText(/已定稿 · 已转 2 个工单/)).toBeInTheDocument();
+    expect(within(card).getByTestId(`open-creative-report-btn-${convertedPlan.id}`)).toHaveTextContent(
+      "查看定稿报告",
+    );
+    expect(within(card).queryByTestId(`open-creative-report-fullpage-btn-${convertedPlan.id}`)).toBeNull();
+    // 输入框上方不再残留 activeExplorePlan 横幅
+    expect(screen.queryByTestId("open-active-explore-plan-btn")).toBeNull();
+  });
+
+  it("closes Ego Browser dock mutually exclusively when opening creative report in drawer or fullpage mode", () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StudioProvider>{children}</StudioProvider>
+    );
+    const { result } = renderHook(() => useStudio(), { wrapper });
+
+    act(() => {
+      result.current.openEgoBrowser("https://example.com");
+    });
+    expect(result.current.egoBrowserDockOpen).toBe(true);
+
+    act(() => {
+      result.current.openCreativeReport("plan-mutex-1", "proj-1", {
+        mode: "drawer",
+      });
+    });
+    expect(result.current.egoBrowserDockOpen).toBe(false);
+    expect(result.current.executionDrawerOpen).toBe(true);
+    expect(result.current.selectedExecutionPlanId).toBe("plan-mutex-1");
+
+    act(() => {
+      result.current.openEgoBrowser("https://example.com/2");
+    });
+    expect(result.current.egoBrowserDockOpen).toBe(true);
+
+    act(() => {
+      result.current.openCreativeReport("plan-mutex-2", "proj-1", {
+        mode: "fullpage",
+      });
+    });
+    expect(result.current.egoBrowserDockOpen).toBe(false);
+    expect(result.current.executionDrawerOpen).toBe(false);
+    expect(result.current.selectedCreativePlanId).toBe("plan-mutex-2");
   });
 });

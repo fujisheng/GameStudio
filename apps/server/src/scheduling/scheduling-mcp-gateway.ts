@@ -28,6 +28,8 @@ import {
   parseTaskReportPayloadLenient,
   resolveTaskReportType,
   type BlindReviewResult,
+  ExploreOpenQuestionSchema,
+  type ExploreOpenQuestion,
   type ExplorePlan,
   type ExploreTodoTask,
   type GlobalCoordCreateProjectArgs,
@@ -276,6 +278,10 @@ export interface SchedulingMcpCallbacks {
     planId?: string;
     title: string;
     summary?: string;
+    proposalMd?: string;
+    openQuestions?: ExploreOpenQuestion[];
+    changeSummary?: string;
+    resolvedAnnotationIds?: string[];
     status?: "exploring" | "ready";
     lane?: "L3_tech_explore" | "L3_visual_anchor";
     goals?: string[];
@@ -292,7 +298,7 @@ export interface SchedulingMcpCallbacks {
     planId?: string;
     question: string;
     options: string[];
-  }) => Promise<{ messageId: string }> | { messageId: string };
+  }) => Promise<{ messageId: string; planId?: string }> | { messageId: string; planId?: string };
   onExplorerReply?: (input: {
     projectId: string;
     text: string;
@@ -815,6 +821,10 @@ const ExplorerUpdatePlanArgsSchema = z.object({
   planId: z.string().trim().min(1).optional(),
   title: z.string().trim().min(1).max(200),
   summary: z.string().trim().max(4000).optional(),
+  proposalMd: z.string().max(40_000).optional(),
+  openQuestions: z.array(ExploreOpenQuestionSchema).max(6).optional(),
+  changeSummary: z.string().trim().max(800).optional(),
+  resolvedAnnotationIds: z.array(z.string().trim().min(1)).max(100).optional(),
   status: z.enum(["exploring", "ready"]).optional(),
   lane: z.enum(["L3_tech_explore", "L3_visual_anchor"]).optional(),
   goals: z.array(z.string().trim().min(1).max(400)).max(20).optional(),
@@ -1738,7 +1748,7 @@ const EXPLORER_TOOLS: McpToolDefinition[] = [
   {
     name: "explorer_update_plan",
     description:
-      "在 C2 只读探索期间创建或更新当前项目的活方案文档与结构化 Task Todo 清单（写入目标文件范围 targetFiles 以自动检测写冲突并折叠子步骤）。",
+      "在 C2 只读创意探索期间创建或原地修订当前项目的创意报告（proposalMd 写完整创意构想与方案权衡，openQuestions 放最多 3 个待确认分歧，tasks 写结构化拟拆分工单清单，changeSummary 与 resolvedAnnotationIds 记录本轮修订吸纳了哪些批注）。不要把长篇创意内容发往主总控对话。",
     inputSchema: {
       type: "object",
       required: ["title"],
@@ -1746,6 +1756,24 @@ const EXPLORER_TOOLS: McpToolDefinition[] = [
         planId: { type: "string" },
         title: { type: "string" },
         summary: { type: "string" },
+        proposalMd: { type: "string" },
+        changeSummary: { type: "string" },
+        resolvedAnnotationIds: { type: "array", items: { type: "string" } },
+        openQuestions: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["id", "question"],
+            properties: {
+              id: { type: "string" },
+              question: { type: "string" },
+              options: { type: "array", items: { type: "string" } },
+              recommendedOption: { type: "string" },
+              selectedOption: { type: ["string", "null"] },
+              resolved: { type: "boolean" },
+            },
+          },
+        },
         status: { type: "string", enum: ["exploring", "ready"] },
         lane: { type: "string", enum: ["L3_tech_explore", "L3_visual_anchor"] },
         goals: { type: "array", items: { type: "string" } },
@@ -1781,7 +1809,7 @@ const EXPLORER_TOOLS: McpToolDefinition[] = [
   {
     name: "explorer_ask_user",
     description:
-      "在方案探索中向制作人发起结构化拍板确认卡（最多 3 个编号关键问题，首个选项附带系统推荐默认）。",
+      "将最多 3 个关键待拍板问题收纳进创意报告的「待确认决策」区（不会在主总控对话流刷出决策卡）。首个选项附带推荐默认。",
     inputSchema: {
       type: "object",
       required: ["question"],
@@ -1794,7 +1822,7 @@ const EXPLORER_TOOLS: McpToolDefinition[] = [
   },
   {
     name: "explorer_reply",
-    description: "在探索对话流中直接回复制作人探索进展、方案结论或建议。",
+    description: "将简短修订说明写入创意报告内部（不会向主总控对话流插入长文气泡）。",
     inputSchema: {
       type: "object",
       required: ["text"],
