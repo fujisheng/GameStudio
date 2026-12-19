@@ -1,6 +1,6 @@
 {
   "name": "gamestudio",
-  "version": "0.4.16",
+  "version": "0.4.17",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -20,6 +20,7 @@
     "server:stop": "node scripts/server-daemon.mjs stop",
     "test": "vitest run",
     "typecheck": "tsc -b && npm run typecheck -w @gamestudio/web",
+    "verify:desktop-server": "node scripts/verify-desktop-server-smoke.mjs",
     "verify:ui-real": "node scripts/verify-web-real.mjs",
     "version:sync": "node scripts/sync-versions.mjs"
   },

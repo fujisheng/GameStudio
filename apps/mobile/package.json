@@ -1,7 +1,7 @@
 {
   "name": "@gamestudio/mobile",
-  "version": "0.4.16",
-  "androidVersionCode": 22,
+  "version": "0.4.17",
+  "androidVersionCode": 23,
   "private": true,
   "type": "module",
   "scripts": {

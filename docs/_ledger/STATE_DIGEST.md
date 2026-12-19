@@ -1,10 +1,16 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
 - **引擎类型**: web | **会话状态**: new_outcome | **任务进度**: 97/97 | **已压缩轮数**: 6
-- **当前主线目标**: 持续推进 Super Agent Harness v2、会话内联引用与正文批注闭环、多端自动发包热更（v0.4.16）与仓库/文档同步一致性。
-- **最新进展**: v0.4.16 (b22) 已完成跨端版本同步与全量基线验证（180 个测试文件 / 1041 个用例全绿），同步提交最新功能改动至 GitHub、触发多平台 Release 发布并同步制作人本地环境。
+- **当前主线目标**: 持续推进 Super Agent Harness v2、任务前置依赖调度、卡片右键引用与划词批注体验、移动端与多端自动发包热更（v0.4.17）与仓库/文档同步一致性。
+- **最新进展**: v0.4.17 (b23) 已完成跨端版本同步与全量基线验证（186 个测试文件 / 1087 个用例全绿、桌面端 Rust 23 项单测全绿），涵盖任务前置依赖调度（Migration 030）、卡片右键引用与划词批注重做、进行中任务报告刷新防闪烁、移动端多页面布局修复与 Windows 启动加固，同步提交最新改动至 GitHub、触发多平台 Release 发布并同步制作人本地环境。
 
 ## 近期任务记录
+- [Release & Git Operations Engineer] 当前进行中工单全部完成后提交改动到 GitHub 并发布多平台正式版 v0.4.17 (b23) 并同步本地环境 (done, T1)
+- [Task Dependency Scheduling Engineer] 按调研报告推荐方案落地任务前置依赖调度机制（Migration 030、快照锁集屏障、异常决策卡与四层渐进架构） (done, T2)
+- [Frontend Interaction Engineer] 重做引用与批注交互：卡片选中右键引用、批注仅保留划词批注并覆盖报告/Wiki 等场景 (done, T2)
+- [Mobile Layout Engineer] 梳理并修复手机端多页面布局错乱问题（简洁、交互明晰、信息传达准确） (done, T2)
+- [Frontend Stability Engineer] 修复进行中任务报告画面持续刷新闪烁问题（保持报告及时更新且画面不跳动） (done, T2)
+- [Desktop Startup & Release Engineer] 修复 Windows 最新版安装启动报错与运行中转圈图标偏心旋转问题，建立 Windows 打包服务端烟测闭环 (done, T2)
 - [Release & Git Operations Engineer] 提交最新改动到 GitHub、发布多平台正式版 v0.4.16 (b22) 并同步本地环境 (done, T1)
 - [Chat Quotes & Runtime Hardening Engineer] 落地会话划词内联引用（Migration 029）、报告正文内联批注层、服务端更新热重启端点与多端更新流加固 (done, T2)
 - [Release & Git Operations Engineer] 提交最新改动到 GitHub 并发布多平台正式版 v0.4.15 (b21) (done, T2)
