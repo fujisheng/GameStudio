@@ -505,7 +505,11 @@ function buildDiffRawUrl(
   return `/api/projects/${encodeURIComponent(projectId)}/task-reports/${encodeURIComponent(taskId)}/diff-raw?path=${encodeURIComponent(filePath)}&side=${side}`;
 }
 
+const MAX_IMMUTABLE_MANIFEST_CACHE = 64;
+
 export class TaskReportDiffService {
+  private readonly commitRangeManifestCache = new Map<string, GitManifestEntry[]>();
+
   constructor(private readonly db: Database.Database) {}
 
   private isGitRepo(dir: string): boolean {
@@ -762,6 +766,30 @@ export class TaskReportDiffService {
   }
 
   private collectGitEntries(
+    ctx: Extract<ResolvedGitContext, { available: true }>,
+  ): GitManifestEntry[] {
+    if (ctx.mode === "commit_range" && ctx.headRef) {
+      const cacheKey = `${ctx.gitCwd}::${ctx.baseRef}::${ctx.headRef}`;
+      const cached = this.commitRangeManifestCache.get(cacheKey);
+      if (cached) {
+        this.commitRangeManifestCache.delete(cacheKey);
+        this.commitRangeManifestCache.set(cacheKey, cached);
+        return cached;
+      }
+      const computed = this.computeGitEntriesUncached(ctx);
+      this.commitRangeManifestCache.set(cacheKey, computed);
+      if (this.commitRangeManifestCache.size > MAX_IMMUTABLE_MANIFEST_CACHE) {
+        const oldestKey = this.commitRangeManifestCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.commitRangeManifestCache.delete(oldestKey);
+        }
+      }
+      return computed;
+    }
+    return this.computeGitEntriesUncached(ctx);
+  }
+
+  private computeGitEntriesUncached(
     ctx: Extract<ResolvedGitContext, { available: true }>,
   ): GitManifestEntry[] {
     const diffRangeArgs =

@@ -13,6 +13,7 @@ import {
   type StudioGlobalBoardTaskStatus,
   type StudioGlobalTaskReportBrief,
   type StudioGlobalTicketStatus,
+  type TicketDependencyBlockedState,
 } from "@gamestudio/protocol";
 import { reconcileStaleDecisionCards } from "../scheduling/decision-card-lifecycle.js";
 import type { SchedulingOrchestrator } from "../scheduling/scheduling-orchestrator.js";
@@ -51,6 +52,7 @@ interface GlobalJobRow {
   ticket_status: StudioGlobalTicketStatus | null;
   origin_scope: string | null;
   origin_global_message_id: string | null;
+  dependency_blocked_json: string | null;
   report_summary: string | null;
   report_updated_at: number | null;
 }
@@ -154,6 +156,7 @@ export class GlobalBoardService {
            j.status, j.last_error, j.result_summary, j.blocked_reason,
            j.depends_on_job_ids_json, j.created_at, j.updated_at, j.finished_at,
            t.status AS ticket_status, t.origin_scope, t.origin_global_message_id,
+           t.dependency_blocked_json,
            tr.executive_summary AS report_summary, tr.updated_at AS report_updated_at
          FROM orca_worker_jobs j
          LEFT JOIN scheduling_tickets t ON t.id = j.id
@@ -328,10 +331,10 @@ export class GlobalBoardService {
             ? row.model_tier
             : "t2";
 
-        const ticketMeta = this.schedulingOrchestrator.engine.getTicket(row.id);
-        const dependencyProgress = ticketMeta
-          ? this.schedulingOrchestrator.engine.getTicketDependencyProgress(row.id)
-          : null;
+        const dependencyBlocked = parseJson<TicketDependencyBlockedState | null>(
+          row.dependency_blocked_json,
+          null,
+        );
         return {
           id: row.id,
           projectId: row.project_id,
@@ -342,8 +345,8 @@ export class GlobalBoardService {
           taskType: parsedTaskType?.success ? parsedTaskType.data : "coding",
           status: row.status,
           ticketStatus: row.ticket_status ?? null,
-          dependencyProgress,
-          dependencyBlocked: ticketMeta?.dependencyBlocked ?? null,
+          dependencyProgress: null,
+          dependencyBlocked,
           originScope:
             row.origin_scope === "studio_global" ? "studio_global" : "project",
           originGlobalMessageId: row.origin_global_message_id ?? null,
@@ -400,6 +403,14 @@ export class GlobalBoardService {
       }
     } else {
       finalTasks = filteredTasksRaw.slice(0, limit);
+    }
+
+    // Only query dependency progress for the final filtered/paginated tasks
+    for (const task of finalTasks) {
+      if (task.ticketStatus !== null) {
+        task.dependencyProgress =
+          this.schedulingOrchestrator.engine.getTicketDependencyProgress(task.id);
+      }
     }
 
     const mappedReports: StudioGlobalTaskReportBrief[] = visibleReports
