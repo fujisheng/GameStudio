@@ -250,6 +250,7 @@ export type FailoverResolutionResult =
       source: FailoverCandidateSource;
       providerId: string;
       modelId: string;
+      modelEffort?: string | null;
       modelTier: "t1" | "t2" | "t3";
       poolKey: string;
       requiredTier: "t1" | "t2" | "t3";
@@ -357,11 +358,13 @@ export class ModelFailoverResolver {
       source: FailoverCandidateSource,
       checkCapabilityFloor: boolean,
       tierOverride?: "t3" | "t2" | "t1",
+      effort?: string | null,
     ):
       | {
           ok: true;
           providerId: string;
           modelId: string;
+          modelEffort?: string | null;
           poolKey: string;
           modelTier: "t1" | "t2" | "t3";
           source: FailoverCandidateSource;
@@ -478,10 +481,12 @@ export class ModelFailoverResolver {
       const safeTier: "t1" | "t2" | "t3" =
         inferredTier === "free" ? "t1" : inferredTier;
 
+      const normalizedEffort = effort?.trim() || null;
       return {
         ok: true,
         providerId,
         modelId: resolvedModelId,
+        ...(normalizedEffort ? { modelEffort: normalizedEffort } : {}),
         poolKey,
         modelTier: safeTier,
         source,
@@ -507,6 +512,7 @@ export class ModelFailoverResolver {
     const succeedWith = (picked: {
       providerId: string;
       modelId: string;
+      modelEffort?: string | null;
       poolKey: string;
       modelTier: "t1" | "t2" | "t3";
       source: FailoverCandidateSource;
@@ -523,6 +529,7 @@ export class ModelFailoverResolver {
         source: picked.source,
         providerId: picked.providerId,
         modelId: picked.modelId,
+        ...(picked.modelEffort ? { modelEffort: picked.modelEffort } : {}),
         modelTier: picked.modelTier,
         poolKey: picked.poolKey,
         requiredTier,
@@ -583,6 +590,7 @@ export class ModelFailoverResolver {
         "task_fallback",
         true,
         fb.tierOverride,
+        fb.effort,
       );
       if (res.ok) return succeedWith(res);
     }
@@ -594,6 +602,7 @@ export class ModelFailoverResolver {
         "global_fallback",
         true,
         fb.tierOverride,
+        fb.effort,
       );
       if (res.ok) return succeedWith(res);
     }

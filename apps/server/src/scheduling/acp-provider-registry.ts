@@ -2,7 +2,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { normalizeCanonicalModelId } from "@gamestudio/protocol";
+import {
+  normalizeCanonicalModelId,
+  parseModelDisplayMeta,
+  type DiscoveredModelEffortOption,
+} from "@gamestudio/protocol";
 import { AcpClient, type AcpNewSessionResult } from "./acp-client.js";
 import { getEnvValueCaseInsensitive } from "./process-spawn.js";
 import {
@@ -208,15 +212,121 @@ const PREFERRED_SUBSCRIPTION_MODELS = [
   "opencode-go/minimax-m3.1-flash",
 ] as const;
 
+export interface ExtractedThoughtLevelConfig {
+  configOptionId: string;
+  currentValue: string | null;
+  defaultEffort: string | null;
+  hasDefaultOption: boolean;
+  options: DiscoveredModelEffortOption[];
+}
+
 export interface ExtractedSessionModels {
   configOptionId: string | null;
   currentModelId: string | null;
+  thoughtConfigOptionId: string | null;
+  initialThoughtLevel: ExtractedThoughtLevelConfig | null;
   models: DiscoveredProviderModel[];
 }
 
+const KNOWN_EFFORT_SUFFIX_RE = /^(none|off|minimal|low|medium|med|balanced|high|xhigh|extra|max)$/i;
+
+/** 从 ACP configOptions 中提取推理档位（thought_level / effort / reasoning_effort）定义 */
+export function extractThoughtLevelConfig(
+  configOptions: AcpNewSessionResult["configOptions"],
+): ExtractedThoughtLevelConfig | null {
+  const thoughtOpt = configOptions.find(
+    (c) =>
+      c.category === "thought_level" ||
+      c.id === "thought_level" ||
+      c.id === "effort" ||
+      c.id === "reasoning_effort",
+  );
+  if (!thoughtOpt) return null;
+
+  const seen = new Set<string>();
+  const options: DiscoveredModelEffortOption[] = [];
+  let hasDefaultOption = false;
+
+  const pushOption = (valueRaw: unknown, nameRaw: unknown) => {
+    const value = typeof valueRaw === "string" ? valueRaw.trim() : "";
+    if (!value) return;
+    if (value.toLowerCase() === "default") {
+      hasDefaultOption = true;
+      return;
+    }
+    const key = value.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    const name =
+      typeof nameRaw === "string" && nameRaw.trim() ? nameRaw.trim() : value;
+    options.push({ value, name });
+  };
+
+  if (Array.isArray(thoughtOpt.options)) {
+    for (const opt of thoughtOpt.options) {
+      if (typeof opt.value === "string") {
+        pushOption(opt.value, opt.name);
+      }
+      if (Array.isArray(opt.options)) {
+        for (const sub of opt.options) {
+          if (typeof sub.value === "string") {
+            pushOption(sub.value, sub.name);
+          }
+        }
+      }
+    }
+  }
+
+  const rawCurrent =
+    typeof thoughtOpt.currentValue === "string"
+      ? thoughtOpt.currentValue.trim()
+      : "";
+  const defaultEffort =
+    rawCurrent && rawCurrent.toLowerCase() !== "default" ? rawCurrent : null;
+
+  return {
+    configOptionId: thoughtOpt.id,
+    currentValue: rawCurrent || null,
+    defaultEffort,
+    hasDefaultOption,
+    options,
+  };
+}
+
+function attachStaticVariantsAsFallbackEfforts(
+  baseModels: DiscoveredProviderModel[],
+  availableModels: NonNullable<AcpNewSessionResult["models"]>["availableModels"],
+): void {
+  if (!Array.isArray(availableModels) || availableModels.length === 0) return;
+  for (const base of baseModels) {
+    if (base.supportedEfforts && base.supportedEfforts.length > 0) continue;
+    const prefixLower = `${base.id.toLowerCase()}-`;
+    const variants: DiscoveredModelEffortOption[] = [];
+    const seen = new Set<string>();
+    for (const entry of availableModels) {
+      const vid = (entry.modelId ?? entry.id ?? "").trim();
+      if (!vid) continue;
+      if (!vid.toLowerCase().startsWith(prefixLower)) continue;
+      const suffix = vid.slice(prefixLower.length).trim();
+      if (!KNOWN_EFFORT_SUFFIX_RE.test(suffix)) continue;
+      const key = suffix.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rawName = (entry.name ?? "").trim();
+      const parenMatch = /\(([^)]+)\)\s*$/.exec(rawName);
+      const displayLabel = parenMatch?.[1]?.trim() || suffix.charAt(0).toUpperCase() + suffix.slice(1);
+      variants.push({ value: suffix.toLowerCase(), name: displayLabel });
+    }
+    if (variants.length > 0) {
+      base.supportedEfforts = variants;
+    }
+  }
+}
+
 /**
- * Extracts available models from both ACP `configOptions` (flat or grouped select options)
- * and `models.availableModels` so every ACP CLI variant is discovered and switchable.
+ * Extracts clean base models from ACP `configOptions[category="model"]` (preferred)
+ * and falls back to `models.availableModels` ONLY when `configOptions[model]` is empty,
+ * preventing legacy cartesian product variants like `Gemini Neon (High)` from polluting the list.
  */
 export function extractSessionModels(
   sess: Pick<AcpNewSessionResult, "configOptions" | "models">,
@@ -224,37 +334,59 @@ export function extractSessionModels(
   const modelOpt = sess.configOptions.find(
     (c) => c.id === "model" || c.category === "model",
   );
+  const initialThoughtLevel = extractThoughtLevelConfig(sess.configOptions);
   const seen = new Set<string>();
   const models: DiscoveredProviderModel[] = [];
 
-  const pushModel = (idRaw: unknown, nameRaw: unknown) => {
+  const pushModel = (
+    idRaw: unknown,
+    nameRaw: unknown,
+    fromConfigOptions: boolean,
+  ) => {
     const id = typeof idRaw === "string" ? idRaw.trim() : "";
     if (!id || seen.has(id)) return;
     seen.add(id);
     const name =
       typeof nameRaw === "string" && nameRaw.trim() ? nameRaw.trim() : id;
-    models.push({ id, name });
+    const entry: DiscoveredProviderModel = { id, name };
+    if (fromConfigOptions) {
+      const meta = parseModelDisplayMeta(id, name);
+      if (meta.group) {
+        entry.group = meta.group;
+      }
+      if (meta.displayName && meta.displayName !== name) {
+        entry.displayName = meta.displayName;
+      }
+    }
+    models.push(entry);
   };
 
   if (modelOpt?.options) {
     for (const opt of modelOpt.options) {
       if (typeof opt.value === "string") {
-        pushModel(opt.value, opt.name);
+        pushModel(opt.value, opt.name, true);
       }
       if (Array.isArray(opt.options)) {
         for (const sub of opt.options) {
           if (typeof sub.value === "string") {
-            pushModel(sub.value, sub.name);
+            pushModel(sub.value, sub.name, true);
           }
         }
       }
     }
   }
 
-  if (Array.isArray(sess.models?.availableModels)) {
+  if (models.length === 0 && Array.isArray(sess.models?.availableModels)) {
     for (const entry of sess.models.availableModels) {
-      pushModel(entry.modelId ?? entry.id, entry.name ?? entry.modelId ?? entry.id);
+      pushModel(
+        entry.modelId ?? entry.id,
+        entry.name ?? entry.modelId ?? entry.id,
+        false,
+      );
     }
+  } else if (models.length > 0 && Array.isArray(sess.models?.availableModels)) {
+    // 静态兼容兜底：当主动探测无法切换模型时，仍可从旧版变体中提取档位候选
+    attachStaticVariantsAsFallbackEfforts(models, sess.models.availableModels);
   }
 
   const currentModelId =
@@ -265,6 +397,8 @@ export function extractSessionModels(
   return {
     configOptionId: modelOpt?.id ?? null,
     currentModelId,
+    thoughtConfigOptionId: initialThoughtLevel?.configOptionId ?? null,
+    initialThoughtLevel,
     models,
   };
 }
@@ -964,6 +1098,8 @@ export class AcpProviderRegistry {
       let models: DiscoveredProviderModel[] | undefined;
       let modes: string[] | undefined;
       let defaultModelId: string | null = null;
+      let thoughtConfigOptionId: string | null | undefined;
+      let supportsEffort: boolean | undefined;
 
       if (opts.probeModels) {
         try {
@@ -975,6 +1111,64 @@ export class AcpProviderRegistry {
           if (extracted.models.length > 0) {
             models = extracted.models;
           }
+          thoughtConfigOptionId = extracted.thoughtConfigOptionId ?? undefined;
+
+          const shouldProbeEfforts = Boolean(
+            extracted.configOptionId &&
+              models &&
+              models.length > 0 &&
+              (extracted.thoughtConfigOptionId !== null ||
+                desc.id === "opencode2" ||
+                desc.id === "antigravity"),
+          );
+
+          if (shouldProbeEfforts && models && extracted.configOptionId) {
+            const deadline = this.nowFn() + 3_000;
+            const initialModelId = extracted.currentModelId;
+            for (const model of models.slice(0, 80)) {
+              if (this.nowFn() >= deadline) break;
+              let thoughtCfg =
+                model.id === initialModelId
+                  ? extracted.initialThoughtLevel
+                  : null;
+              if (model.id !== initialModelId) {
+                try {
+                  const updatedOpts = await client.setConfigOption(
+                    sess.sessionId,
+                    extracted.configOptionId,
+                    model.id,
+                    1_200,
+                  );
+                  if (updatedOpts.length === 0) {
+                    // 子进程未返回 configOptions，保留静态兜底并终止继续扫描
+                    break;
+                  }
+                  thoughtCfg = extractThoughtLevelConfig(updatedOpts);
+                } catch {
+                  // 首个超时或不支持切换时立即降级中止，不影响可用性判定
+                  break;
+                }
+              }
+              if (thoughtCfg && thoughtCfg.options.length > 0) {
+                model.effortConfigId = thoughtCfg.configOptionId;
+                model.defaultEffort = thoughtCfg.defaultEffort;
+                model.supportedEfforts = thoughtCfg.options;
+                if (!thoughtConfigOptionId) {
+                  thoughtConfigOptionId = thoughtCfg.configOptionId;
+                }
+              } else {
+                // 明确返回不含 thought_level：清除静态兜底，标记为无档位模型
+                delete model.effortConfigId;
+                delete model.defaultEffort;
+                delete model.supportedEfforts;
+              }
+            }
+          }
+
+          if (models?.some((m) => (m.supportedEfforts?.length ?? 0) > 0)) {
+            supportsEffort = true;
+          }
+
           const preferredDefault = pickPreferredSubscriptionModel(
             extracted.currentModelId ?? undefined,
             extracted.models.map((m) => ({ value: m.id, name: m.name })),
@@ -1004,6 +1198,8 @@ export class AcpProviderRegistry {
         supportsStdioMcp: true,
         modes,
         defaultModelId,
+        ...(thoughtConfigOptionId !== undefined ? { thoughtConfigOptionId } : {}),
+        ...(supportsEffort !== undefined ? { supportsEffort } : {}),
         models,
       };
     } catch (err) {

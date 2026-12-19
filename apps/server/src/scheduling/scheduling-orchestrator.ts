@@ -215,8 +215,10 @@ export interface SchedulingOrchestratorDeps extends SchedulingResilienceOptions 
 interface StudioSettingsSnapshot {
   dispatcherAgent: string;
   dispatcherModel: string;
+  dispatcherEffort: string;
   workerAgent: string;
   workerModel: string;
+  workerEffort: string;
   outputLanguage: OutputLanguage;
   trustLevel: TrustLevel;
   tierT1Model: string;
@@ -1701,12 +1703,16 @@ export class SchedulingOrchestrator {
           : "opencode2",
       dispatcherModel:
         typeof row?.dispatcher_model === "string" ? row.dispatcher_model.trim() : "",
+      dispatcherEffort:
+        typeof row?.dispatcher_effort === "string" ? row.dispatcher_effort.trim() : "",
       workerAgent:
         typeof row?.worker_agent === "string" && row.worker_agent.trim()
           ? row.worker_agent.trim()
           : "antigravity",
       workerModel:
         typeof row?.worker_model === "string" ? row.worker_model.trim() : "",
+      workerEffort:
+        typeof row?.worker_effort === "string" ? row.worker_effort.trim() : "",
       outputLanguage: normalizeOutputLanguage(row?.output_language),
       trustLevel: (() => {
         const parsed = TrustLevelSchema.safeParse(row?.trust_level);
@@ -2932,6 +2938,7 @@ export class SchedulingOrchestrator {
   private resolveEffectiveCoordinatorTarget(coordKey: string): {
     providerId: string;
     modelId: string | null;
+    modelEffort: string | null;
   } {
     const settings = this.readSettingsSnapshot();
     if (coordKey === STUDIO_GLOBAL_COORD_KEY) {
@@ -2942,10 +2949,14 @@ export class SchedulingOrchestrator {
         .get() as
         | { dispatcher_agent: string | null; dispatcher_model: string | null }
         | undefined;
+      const hasOverride = Boolean(
+        row?.dispatcher_agent?.trim() || row?.dispatcher_model?.trim(),
+      );
       return {
         providerId: row?.dispatcher_agent?.trim() || settings.dispatcherAgent,
         modelId:
           row?.dispatcher_model?.trim() || settings.dispatcherModel || null,
+        modelEffort: hasOverride ? null : settings.dispatcherEffort || null,
       };
     }
     const row = this.deps.db
@@ -2955,9 +2966,13 @@ export class SchedulingOrchestrator {
       .get(coordKey) as
       | { dispatcher_agent: string | null; dispatcher_model: string | null }
       | undefined;
+    const hasOverride = Boolean(
+      row?.dispatcher_agent?.trim() || row?.dispatcher_model?.trim(),
+    );
     return {
       providerId: row?.dispatcher_agent?.trim() || settings.dispatcherAgent,
       modelId: row?.dispatcher_model?.trim() || settings.dispatcherModel || null,
+      modelEffort: hasOverride ? null : settings.dispatcherEffort || null,
     };
   }
 
@@ -3113,19 +3128,22 @@ export class SchedulingOrchestrator {
     input: {
       toProviderId: string;
       toModelId: string | null;
+      toModelEffort?: string | null;
       reason: string;
       fallbackFrom?: { providerId: string; modelId: string | null };
     },
   ): PendingCoordinatorSwitch | null {
     const toProviderId = input.toProviderId.trim();
     const toModelId = input.toModelId?.trim() || null;
+    const toModelEffort = input.toModelEffort?.trim() || null;
     const activeRun = this.activeCoordinatorRuns.get(coordKey);
 
     if (activeRun) {
       const activeModelNorm = activeRun.modelId?.trim() || null;
       if (
         activeRun.providerId === toProviderId &&
-        activeModelNorm === toModelId
+        activeModelNorm === toModelId &&
+        !toModelEffort
       ) {
         this.pendingCoordinatorSwitches.delete(coordKey);
         this.driver.cancelPendingCoordinatorSwitch?.(coordKey);
@@ -3155,6 +3173,7 @@ export class SchedulingOrchestrator {
         .requestCoordinatorSwitch?.(coordKey, {
           providerId: toProviderId,
           modelId: toModelId,
+          modelEffort: toModelEffort,
           mode,
           reason: input.reason,
         })
@@ -3172,7 +3191,12 @@ export class SchedulingOrchestrator {
       return null;
     }
     const prevModelNorm = prev.modelId?.trim() || null;
-    if (prev.providerId === toProviderId && prevModelNorm === toModelId) {
+    const prevEffortNorm = warmInfo?.modelEffort?.trim() || null;
+    if (
+      prev.providerId === toProviderId &&
+      prevModelNorm === toModelId &&
+      prevEffortNorm === toModelEffort
+    ) {
       return null;
     }
 
@@ -3187,6 +3211,7 @@ export class SchedulingOrchestrator {
         .requestCoordinatorSwitch(coordKey, {
           providerId: toProviderId,
           modelId: toModelId,
+          modelEffort: toModelEffort,
           mode,
           reason: input.reason,
         })
@@ -3350,6 +3375,7 @@ export class SchedulingOrchestrator {
         this.requestCoordinatorModelSwitch(key, {
           toProviderId: target.providerId,
           toModelId: target.modelId,
+          toModelEffort: target.modelEffort,
           reason: "studio_settings_updated",
         });
       }
@@ -5661,6 +5687,11 @@ export class SchedulingOrchestrator {
               : {}),
             providerId: effectiveDispatcherAgent,
             modelId: effectiveDispatcherModel || null,
+            modelEffort:
+              threadOverride?.dispatcher_agent?.trim() ||
+              threadOverride?.dispatcher_model?.trim()
+                ? null
+                : settings.dispatcherEffort || null,
             prompt,
             ...(promptImages.length > 0 ? { images: promptImages } : {}),
             mcpToken: globalCoordToken,
@@ -6234,6 +6265,11 @@ export class SchedulingOrchestrator {
             projectId: payload.projectId,
             providerId: effectiveDispatcherAgent,
             modelId: effectiveDispatcherModel || null,
+            modelEffort:
+              threadOverride?.dispatcher_agent?.trim() ||
+              threadOverride?.dispatcher_model?.trim()
+                ? null
+                : settings.dispatcherEffort || null,
             prompt,
             ...(promptImages.length > 0 ? { images: promptImages } : {}),
             mcpToken: coordToken,
@@ -7236,6 +7272,7 @@ export class SchedulingOrchestrator {
         role: "worker",
         providerId: refreshedTicket.providerId,
         modelId: refreshedTicket.modelId,
+        modelEffort: refreshedTicket.modelEffort ?? null,
         cwd: workerCwd,
         ticketId: refreshedTicket.id,
         assignmentId: assignment.id,
@@ -8349,6 +8386,7 @@ export class SchedulingOrchestrator {
           return {
             providerId: integRouting.providerId,
             modelId: integRouting.modelId,
+            modelEffort: integRouting.modelEffort ?? null,
           };
         })(),
         cwd: ctx.worktreePath,

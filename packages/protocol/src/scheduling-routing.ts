@@ -30,10 +30,34 @@ export type PreMergeReviewMode = z.infer<typeof PreMergeReviewModeSchema>;
 export const ModelCapabilityTierSchema = z.enum(["t3", "t2", "t1", "free"]);
 export type ModelCapabilityTier = z.infer<typeof ModelCapabilityTierSchema>;
 
+/** 单个模型支持的推理档位选项（来自 ACP thought_level / effort 配置） */
+export const DiscoveredModelEffortOptionSchema = z.object({
+  value: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(120),
+});
+export type DiscoveredModelEffortOption = z.infer<
+  typeof DiscoveredModelEffortOptionSchema
+>;
+
+/** ACP Provider 探测出的基础模型元信息（与推理档位严格分离） */
+export const DiscoveredProviderModelSchema = z.object({
+  id: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1).max(200),
+  group: z.string().trim().min(1).max(120).nullable().optional(),
+  displayName: z.string().trim().min(1).max(200).nullable().optional(),
+  effortConfigId: z.string().trim().min(1).max(80).nullable().optional(),
+  defaultEffort: z.string().trim().min(1).max(60).nullable().optional(),
+  supportedEfforts: z.array(DiscoveredModelEffortOptionSchema).optional(),
+});
+export type DiscoveredProviderModel = z.infer<
+  typeof DiscoveredProviderModelSchema
+>;
+
 /** 显式备选模型目标 */
 export const ModelFallbackTargetSchema = z.object({
   providerId: z.string().trim().min(1).max(120),
   modelId: z.string().trim().min(1).max(200),
+  effort: z.string().trim().max(40).optional(),
   tierOverride: z.enum(["t3", "t2", "t1"]).optional(),
 });
 export type ModelFallbackTarget = z.infer<typeof ModelFallbackTargetSchema>;
@@ -197,6 +221,7 @@ export const TaskTypeRoutingRuleSchema = z.object({
   enabled: z.boolean().default(true),
   providerId: z.string().trim().max(120).default(""),
   modelId: z.string().trim().max(200).default(""),
+  effort: z.string().trim().max(40).optional(),
   fallbacks: z.array(ModelFallbackTargetSchema).max(6).optional(),
 });
 export type TaskTypeRoutingRule = z.infer<typeof TaskTypeRoutingRuleSchema>;
@@ -299,18 +324,23 @@ function sanitizeFallbackTargets(
     const modelId =
       typeof rec.modelId === "string" ? rec.modelId.trim().slice(0, 200) : "";
     if (!providerId || !modelId) continue;
-    const dedupeKey = `${providerId}::${modelId}`;
+    const effort =
+      typeof rec.effort === "string" ? rec.effort.trim().slice(0, 40) : "";
+    const dedupeKey = `${providerId}::${modelId}::${effort}`;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
     const tierOverride =
       rec.tierOverride === "t3" || rec.tierOverride === "t2" || rec.tierOverride === "t1"
         ? rec.tierOverride
         : undefined;
-    out.push(
-      tierOverride
-        ? { providerId, modelId, tierOverride }
-        : { providerId, modelId },
-    );
+    const entry: ModelFallbackTarget = { providerId, modelId };
+    if (effort) {
+      entry.effort = effort;
+    }
+    if (tierOverride) {
+      entry.tierOverride = tierOverride;
+    }
+    out.push(entry);
     if (out.length >= maxItems) break;
   }
   return out;
@@ -484,6 +514,8 @@ export function normalizeTaskTypeRoutingConfig(
     if (entry && typeof entry === "object" && !Array.isArray(entry)) {
       const obj = entry as Record<string, unknown>;
       const fallbacks = sanitizeFallbackTargets(obj.fallbacks, 6);
+      const effort =
+        typeof obj.effort === "string" ? obj.effort.trim().slice(0, 40) : "";
       const rule: TaskTypeRoutingRule = {
         enabled: obj.enabled !== false,
         providerId:
@@ -491,6 +523,9 @@ export function normalizeTaskTypeRoutingConfig(
         modelId:
           typeof obj.modelId === "string" ? obj.modelId.trim().slice(0, 200) : "",
       };
+      if (effort) {
+        rule.effort = effort;
+      }
       if (fallbacks.length > 0) {
         rule.fallbacks = fallbacks;
       }
@@ -589,4 +624,98 @@ export function classifySchedulingTaskType(input: {
   }
 
   return "coding";
+}
+
+const KNOWN_MODEL_GROUP_LABELS: Readonly<Record<string, string>> = {
+  "google-ai-plan": "Google AI Plan",
+  "opencode-go": "OpenCode Go",
+  opencode: "OpenCode",
+};
+
+function formatModelGroupPrefix(prefix: string): string {
+  const clean = prefix.trim();
+  if (!clean) return "";
+  const mapped = KNOWN_MODEL_GROUP_LABELS[clean.toLowerCase()];
+  if (mapped) return mapped;
+  return clean
+    .split(/[-_]/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+/** 提取模型的原始展示名称与所属渠道分组（避免把渠道前缀或档位后缀混入名称） */
+export function parseModelDisplayMeta(
+  id: string,
+  rawName: string,
+): { displayName: string; group: string | null } {
+  const cleanId = (id ?? "").trim();
+  const cleanRaw = (rawName ?? "").trim();
+  const sepIdx = cleanRaw.indexOf(" / ");
+  if (sepIdx > 0) {
+    const group = cleanRaw.slice(0, sepIdx).trim();
+    const displayName = cleanRaw.slice(sepIdx + 3).trim();
+    if (displayName) {
+      return {
+        displayName,
+        group: group || null,
+      };
+    }
+  }
+  const slashIdx = cleanId.indexOf("/");
+  const group =
+    slashIdx > 0 ? formatModelGroupPrefix(cleanId.slice(0, slashIdx)) || null : null;
+  return {
+    displayName: cleanRaw || cleanId,
+    group,
+  };
+}
+
+/**
+ * 将历史遗留的组合式模型 ID（例如 `gemini-4-neon-high` 或 `claude-opus-5-5:low`）
+ * 归一化拆分为干净的基础模型 ID + 独立推理档位值。
+ */
+export function normalizeLegacyModelSelection(
+  rawModelId: string,
+  rawEffort: string,
+  models: ReadonlyArray<DiscoveredProviderModel>,
+): {
+  modelId: string;
+  effort: string;
+  matchedModel: DiscoveredProviderModel | null;
+} {
+  const modelId = (rawModelId ?? "").trim();
+  const effort = (rawEffort ?? "").trim();
+  if (!modelId) {
+    return { modelId: "", effort, matchedModel: null };
+  }
+
+  const exact = models.find((m) => m.id === modelId);
+  if (exact) {
+    return { modelId: exact.id, effort, matchedModel: exact };
+  }
+
+  if (!effort) {
+    const lowerRaw = modelId.toLowerCase();
+    for (const model of models) {
+      const efforts = model.supportedEfforts;
+      if (!efforts || efforts.length === 0) continue;
+      const lowerBase = model.id.toLowerCase();
+      for (const opt of efforts) {
+        const lowerOpt = opt.value.toLowerCase();
+        if (
+          lowerRaw === `${lowerBase}-${lowerOpt}` ||
+          lowerRaw === `${lowerBase}:${lowerOpt}`
+        ) {
+          return {
+            modelId: model.id,
+            effort: opt.value,
+            matchedModel: model,
+          };
+        }
+      }
+    }
+  }
+
+  return { modelId, effort, matchedModel: null };
 }

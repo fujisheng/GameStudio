@@ -525,12 +525,16 @@ export class AcpClient {
     sessionId: string,
     configId: string,
     value: string,
-  ): Promise<void> {
-    await this.request(
+    timeoutMs = 10_000,
+  ): Promise<AcpNewSessionResult["configOptions"]> {
+    const raw = (await this.request(
       "session/set_config_option",
       { sessionId, configId, value },
-      10_000,
-    );
+      timeoutMs,
+    )) as Record<string, unknown> | null | undefined;
+    return Array.isArray(raw?.configOptions)
+      ? (raw.configOptions as AcpNewSessionResult["configOptions"])
+      : [];
   }
 
   async setModel(sessionId: string, modelId: string): Promise<void> {

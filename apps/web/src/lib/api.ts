@@ -543,10 +543,12 @@ export type WorkerJobStatus =
   | "failed"
   | "stopped";
 
-export interface DiscoveredProviderModel {
-  id: string;
-  name: string;
-}
+import type {
+  DiscoveredModelEffortOption,
+  DiscoveredProviderModel,
+} from "@gamestudio/protocol";
+
+export type { DiscoveredModelEffortOption, DiscoveredProviderModel };
 
 export interface DiscoveredProviderInfo {
   id: string;
@@ -557,6 +559,9 @@ export interface DiscoveredProviderInfo {
   supportsHttpMcp: boolean;
   supportsStdioMcp: boolean;
   modes?: string[];
+  defaultModelId?: string | null;
+  thoughtConfigOptionId?: string | null;
+  supportsEffort?: boolean;
   models?: DiscoveredProviderModel[];
   error?: string | null;
 }
@@ -780,8 +785,10 @@ export interface EvolutionProposal {
 export interface StudioSettings {
   dispatcherAgent: string;
   dispatcherModel: string;
+  dispatcherEffort?: string;
   workerAgent: string;
   workerModel: string;
+  workerEffort?: string;
   outputLanguage?: OutputLanguage;
   trustLevel: TrustLevel;
   maxAutoHealRounds: number;
@@ -3126,8 +3133,10 @@ export const api = {
     patch: Partial<{
       dispatcherAgent: string;
       dispatcherModel: string;
+      dispatcherEffort: string;
       workerAgent: string;
       workerModel: string;
+      workerEffort: string;
       outputLanguage: OutputLanguage;
       trustLevel: TrustLevel;
       maxAutoHealRounds: number;

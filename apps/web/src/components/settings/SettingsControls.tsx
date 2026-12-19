@@ -1,37 +1,63 @@
 import { useMemo, type ReactNode, type Ref } from "react";
+import {
+  isModelFreeTier,
+  parseModelDisplayMeta,
+  type DiscoveredModelEffortOption,
+} from "@gamestudio/protocol";
 import type { DiscoveredProviderModel } from "../../lib/api";
 import type { StudioSelectOptionOrGroup } from "../../lib/select-controls";
 import type { HelpTipContent } from "../../lib/ui-help-copy";
 import { StudioHelpTip } from "../ui/StudioHelpTip";
 import { StudioSelect } from "../ui/StudioSelect";
 
-const POOL_GROUP_LABELS: Record<string, string> = {
-  "google-ai-plan": "Google AI Plan",
-  "opencode-go": "OpenCode Go",
-  opencode: "OpenCode",
-};
+const VARIANT_EFFORT_SUFFIX_RE = /(?:^|[-_:])(none|off|minimal|low|medium|med|balanced|high|xhigh|extra|max)$/i;
 
-function formatPoolGroupLabel(prefix: string): string {
-  const mapped = POOL_GROUP_LABELS[prefix.toLowerCase()];
-  if (mapped) return mapped;
-  return prefix
-    .split(/[-_]/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
+/**
+ * 洁净化基础模型列表（前端二次防御）：
+ * 若第三方或旧缓存仍混入 `gemini-4-neon-high` / `Gemini Neon (High)` 等档位笛卡尔积条目
+ * 且列表内已存在对应的基础模型 `gemini-4-neon`，则自动剔除重复变体，保证模型栏只呈现原本模型名。
+ */
+export function sanitizeCleanBaseModels(
+  models: ReadonlyArray<DiscoveredProviderModel>,
+): DiscoveredProviderModel[] {
+  if (models.length <= 1) return [...models];
+  const byLowerId = new Map<string, DiscoveredProviderModel>();
+  for (const m of models) {
+    byLowerId.set(m.id.toLowerCase(), m);
+  }
+
+  const out: DiscoveredProviderModel[] = [];
+  for (const m of models) {
+    const rawName = (m.name || "").trim();
+    const parenMatch = /\((none|off|minimal|low|medium|med|balanced|high|xhigh|extra|max)\)\s*$/i.exec(
+      rawName,
+    );
+    const idSuffixMatch = VARIANT_EFFORT_SUFFIX_RE.exec(m.id);
+    if (parenMatch || idSuffixMatch) {
+      const candidateBaseId = idSuffixMatch
+        ? m.id.slice(0, m.id.length - idSuffixMatch[0].length).trim()
+        : "";
+      const baseMatched = candidateBaseId
+        ? byLowerId.get(candidateBaseId.toLowerCase())
+        : undefined;
+      if (baseMatched && baseMatched.id !== m.id) {
+        continue;
+      }
+    }
+    out.push(m);
+  }
+  return out;
 }
 
-function formatOptionName(
-  model: DiscoveredProviderModel,
-  groupPrefix: string | null,
-): string {
-  const rawName = (model.name || model.id).trim();
-  if (!groupPrefix) return rawName;
-  const slashIdx = rawName.indexOf(" / ");
-  if (slashIdx > 0) {
-    return rawName.slice(slashIdx + 3).trim() || rawName;
-  }
-  return rawName;
+function resolveModelCleanMeta(model: DiscoveredProviderModel): {
+  displayName: string;
+  group: string | null;
+} {
+  const parsed = parseModelDisplayMeta(model.id, model.name);
+  return {
+    displayName: model.displayName?.trim() || parsed.displayName,
+    group: model.group !== undefined ? model.group : parsed.group,
+  };
 }
 
 function renderInlineHelp(help?: HelpTipContent | string, testId?: string) {
@@ -188,6 +214,7 @@ export function ModelSelect({
   onChange,
   models,
   emptyLabel,
+  defaultModelHint,
   disabled = false,
   testId,
   ariaLabel,
@@ -198,6 +225,7 @@ export function ModelSelect({
   onChange: (nextModelId: string) => void;
   models: DiscoveredProviderModel[];
   emptyLabel: string;
+  defaultModelHint?: string | null;
   disabled?: boolean;
   testId?: string;
   ariaLabel?: string;
@@ -206,42 +234,61 @@ export function ModelSelect({
 }) {
   const trimmedValue = value.trim();
 
-  const selectOptions = useMemo<StudioSelectOptionOrGroup[]>(() => {
-    const grouped = new Map<string, DiscoveredProviderModel[]>();
-    const flat: DiscoveredProviderModel[] = [];
+  const cleanModels = useMemo(() => sanitizeCleanBaseModels(models), [models]);
 
-    for (const model of models) {
-      const slashIdx = model.id.indexOf("/");
-      if (slashIdx > 0) {
-        const prefix = model.id.slice(0, slashIdx);
-        const list = grouped.get(prefix) ?? [];
-        list.push(model);
-        grouped.set(prefix, list);
+  const selectOptions = useMemo<StudioSelectOptionOrGroup[]>(() => {
+    const grouped = new Map<string, Array<{ model: DiscoveredProviderModel; displayName: string; group: string }>>();
+    const flat: Array<{ model: DiscoveredProviderModel; displayName: string }> = [];
+
+    for (const model of cleanModels) {
+      const meta = resolveModelCleanMeta(model);
+      if (meta.group) {
+        const list = grouped.get(meta.group) ?? [];
+        list.push({ model, displayName: meta.displayName, group: meta.group });
+        grouped.set(meta.group, list);
       } else {
-        flat.push(model);
+        flat.push({ model, displayName: meta.displayName });
       }
     }
 
+    const toOption = (model: DiscoveredProviderModel, displayName: string, groupLabel: string | null) => {
+      const isFree = isModelFreeTier(model.id);
+      const effortCount = model.supportedEfforts?.length ?? 0;
+      const nameAlreadyMarksFree = /\bfree\b/i.test(displayName);
+      const badge =
+        isFree && !nameAlreadyMarksFree
+          ? "Free"
+          : effortCount > 0
+            ? `${effortCount} 档`
+            : undefined;
+      return {
+        value: model.id,
+        label: displayName,
+        badge,
+        keywords: `${model.id} ${model.name} ${groupLabel ?? ""}`.trim(),
+      };
+    };
+
     const items: StudioSelectOptionOrGroup[] = [
-      { value: "", label: emptyLabel },
-      ...flat.map((m) => ({
-        value: m.id,
-        label: formatOptionName(m, null),
-      })),
+      {
+        value: "",
+        label: emptyLabel,
+        hint: defaultModelHint?.trim() || undefined,
+      },
+      ...flat.map((item) => toOption(item.model, item.displayName, null)),
     ];
 
-    for (const [prefix, list] of grouped.entries()) {
+    for (const [groupLabel, list] of grouped.entries()) {
       items.push({
-        label: formatPoolGroupLabel(prefix),
-        options: list.map((m) => ({
-          value: m.id,
-          label: formatOptionName(m, prefix),
-        })),
+        label: list.length >= 2 ? `${groupLabel} · ${list.length}` : groupLabel,
+        options: list.map((item) =>
+          toOption(item.model, item.displayName, groupLabel),
+        ),
       });
     }
 
     return items;
-  }, [models, emptyLabel]);
+  }, [cleanModels, emptyLabel, defaultModelHint]);
 
   return (
     <StudioSelect
@@ -252,6 +299,110 @@ export function ModelSelect({
       onChange={onChange}
       options={selectOptions}
       preserveUnknownValue
+      searchable={cleanModels.length >= 8}
+      searchPlaceholder="搜索模型名称或渠道…"
+      preferredMenuWidth={300}
+      size={size}
+      className={className}
+    />
+  );
+}
+
+function resolveRawEffortLabel(value: string, name?: string | null): string {
+  const cleanName = typeof name === "string" ? name.trim() : "";
+  return cleanName || value.trim();
+}
+
+/** 独立推理档位（effort / thought_level）选择器：随当前 CLI 与模型实时联动 */
+export function ModelEffortSelect({
+  value,
+  onChange,
+  supportedEfforts,
+  defaultEffort,
+  emptyLabel = "默认",
+  unsupportedLabel = "无档位",
+  isModelExplicitlyUnsupported = false,
+  disabled = false,
+  testId,
+  ariaLabel,
+  className = "",
+  size = "md",
+}: {
+  value: string;
+  onChange: (nextEffort: string) => void;
+  supportedEfforts?: ReadonlyArray<DiscoveredModelEffortOption>;
+  defaultEffort?: string | null;
+  emptyLabel?: string;
+  unsupportedLabel?: string;
+  isModelExplicitlyUnsupported?: boolean;
+  disabled?: boolean;
+  testId?: string;
+  ariaLabel?: string;
+  className?: string;
+  size?: "sm" | "md";
+}) {
+  const trimmedValue = value.trim();
+  const hasEfforts = Boolean(supportedEfforts && supportedEfforts.length > 0);
+  const effectiveDisabled =
+    disabled || (isModelExplicitlyUnsupported && !hasEfforts && !trimmedValue);
+
+  const defaultEffortLabel = useMemo(() => {
+    const cleanDefault = defaultEffort?.trim();
+    if (!cleanDefault || !hasEfforts) return null;
+    const matched = supportedEfforts?.find(
+      (opt) => opt.value.toLowerCase() === cleanDefault.toLowerCase(),
+    );
+    return resolveRawEffortLabel(cleanDefault, matched?.name);
+  }, [defaultEffort, hasEfforts, supportedEfforts]);
+
+  const selectOptions = useMemo<StudioSelectOptionOrGroup[]>(() => {
+    if (isModelExplicitlyUnsupported && !hasEfforts && !trimmedValue) {
+      return [{ value: "", label: unsupportedLabel, disabled: true }];
+    }
+    const items: StudioSelectOptionOrGroup[] = [
+      {
+        value: "",
+        label: emptyLabel,
+        hint: defaultEffortLabel || undefined,
+      },
+    ];
+    for (const opt of supportedEfforts ?? []) {
+      const label = resolveRawEffortLabel(opt.value, opt.name);
+      items.push({
+        value: opt.value,
+        label,
+        keywords: `${opt.value} ${opt.name}`.trim(),
+      });
+    }
+    return items;
+  }, [
+    defaultEffortLabel,
+    emptyLabel,
+    hasEfforts,
+    isModelExplicitlyUnsupported,
+    supportedEfforts,
+    trimmedValue,
+    unsupportedLabel,
+  ]);
+
+  return (
+    <StudioSelect
+      testId={testId}
+      ariaLabel={ariaLabel}
+      value={trimmedValue}
+      disabled={effectiveDisabled}
+      onChange={onChange}
+      options={selectOptions}
+      preserveUnknownValue
+      triggerMeta={
+        !trimmedValue && defaultEffortLabel ? `· ${defaultEffortLabel}` : undefined
+      }
+      title={
+        isModelExplicitlyUnsupported && !hasEfforts
+          ? "当前模型不支持推理档位调节"
+          : undefined
+      }
+      preferredMenuWidth={148}
       size={size}
       className={className}
     />
