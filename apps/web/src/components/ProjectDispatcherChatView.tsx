@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -131,20 +133,41 @@ import {
   isMergeConflictPayload,
 } from "./MergeConflictCardBody";
 import { ProjectCapabilitiesView } from "./ProjectCapabilitiesView";
-import { ProjectKnowledgeBaseView } from "./ProjectKnowledgeBaseView";
-import { ProjectTaskReportsView } from "./ProjectTaskReportsView";
-import { ProjectPreviewView } from "./ProjectPreviewView";
-import { ProjectWorkerLiveSessionView } from "./ProjectWorkerLiveSessionView";
-import {
-  ProjectTaskKanbanBoard,
-  type BoardBatchCleanupPayload,
-  type BoardDeleteOptions,
-  type BoardRestorePayload,
+import type {
+  BoardBatchCleanupPayload,
+  BoardDeleteOptions,
+  BoardRestorePayload,
 } from "./ProjectTaskKanbanBoard";
 import {
   MessageReceiptBadge,
   TurnExecutionStatusCard,
 } from "./TurnExecutionStatusCard";
+
+const ProjectKnowledgeBaseView = lazy(() =>
+  import("./ProjectKnowledgeBaseView").then((m) => ({
+    default: m.ProjectKnowledgeBaseView,
+  })),
+);
+const ProjectTaskReportsView = lazy(() =>
+  import("./ProjectTaskReportsView").then((m) => ({
+    default: m.ProjectTaskReportsView,
+  })),
+);
+const ProjectPreviewView = lazy(() =>
+  import("./ProjectPreviewView").then((m) => ({
+    default: m.ProjectPreviewView,
+  })),
+);
+const ProjectWorkerLiveSessionView = lazy(() =>
+  import("./ProjectWorkerLiveSessionView").then((m) => ({
+    default: m.ProjectWorkerLiveSessionView,
+  })),
+);
+const ProjectTaskKanbanBoard = lazy(() =>
+  import("./ProjectTaskKanbanBoard").then((m) => ({
+    default: m.ProjectTaskKanbanBoard,
+  })),
+);
 
 export interface ProjectDispatcherChatViewProps {
   sendRequestTimeoutMs?: number;
@@ -2748,22 +2771,25 @@ export function ProjectDispatcherChatView({
       className="flex flex-1 min-h-0 flex-col w-full"
     >
       {focusedWorkerSessionJobId ? (
-        <ProjectWorkerLiveSessionView
-          projectId={activeProject.id}
-          projectName={activeProject.name}
-          jobId={focusedWorkerSessionJobId}
-          jobs={jobs}
-          onRefreshDispatch={() => loadDispatch({ resetWindow: false })}
-          onStopJob={handleStopJob}
-          onRetryJob={handleRetryJob}
-        />
+        <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+          <ProjectWorkerLiveSessionView
+            projectId={activeProject.id}
+            projectName={activeProject.name}
+            jobId={focusedWorkerSessionJobId}
+            jobs={jobs}
+            onRefreshDispatch={() => loadDispatch({ resetWindow: false })}
+            onStopJob={handleStopJob}
+            onRetryJob={handleRetryJob}
+          />
+        </Suspense>
       ) : projectViewMode === "board" ? (
         <div
           key={`${activeProject.id}:board`}
           ref={featherBoardScrollRef}
           className="gs-view-enter gs-scroll-feather flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-3 sm:px-5 py-3 sm:py-4"
         >
-          <ProjectTaskKanbanBoard
+          <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+            <ProjectTaskKanbanBoard
             projectName={activeProject.name}
             jobs={jobs}
             dagTasks={dagTasks}
@@ -2814,44 +2840,52 @@ export function ProjectDispatcherChatView({
             }
             onBackToChat={() => setProjectViewMode("chat")}
           />
+          </Suspense>
         </div>
       ) : projectViewMode === "reports" ? (
         <div
           key={`${activeProject.id}:reports`}
           className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
         >
-          <ProjectTaskReportsView
-            projectId={activeProject.id}
-            projectName={activeProject.name}
-          />
+          <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+            <ProjectTaskReportsView
+              projectId={activeProject.id}
+              projectName={activeProject.name}
+            />
+          </Suspense>
         </div>
       ) : projectViewMode === "knowledge" ? (
         <div
           key={`${activeProject.id}:knowledge`}
           className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
         >
-          <ProjectKnowledgeBaseView
-            projectId={activeProject.id}
-            projectName={activeProject.name}
-          />
+          <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+            <ProjectKnowledgeBaseView
+              projectId={activeProject.id}
+              projectName={activeProject.name}
+            />
+          </Suspense>
         </div>
       ) : projectViewMode === "skills" ? (
         <div
           key={`${activeProject.id}:skills`}
           className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
         >
-          <ProjectCapabilitiesView
-            projectId={activeProject.id}
-            projectName={activeProject.name}
-            viewMode="project"
-          />
+          <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+            <ProjectCapabilitiesView
+              projectId={activeProject.id}
+              projectName={activeProject.name}
+              viewMode="project"
+            />
+          </Suspense>
         </div>
       ) : projectViewMode === "preview" ? (
         <div
           key={`${activeProject.id}:preview`}
           className="gs-view-enter flex flex-1 min-h-0 flex-col w-full overflow-hidden"
         >
-          <ProjectPreviewView
+          <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+            <ProjectPreviewView
             project={activeProject}
             dispatchState={state}
             loading={loading}
@@ -2866,6 +2900,7 @@ export function ProjectDispatcherChatView({
             }}
             onBackToChat={() => setProjectViewMode("chat")}
           />
+          </Suspense>
         </div>
       ) : (
         <div
