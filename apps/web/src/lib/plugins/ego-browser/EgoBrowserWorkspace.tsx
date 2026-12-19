@@ -4,7 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
+  type CompositionEvent as ReactCompositionEvent,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -14,24 +14,19 @@ import {
   EGO_BROWSER_PLUGIN_ID,
   type EgoBrowserClientWsMessage,
   type EgoBrowserConsoleEntry,
-  type EgoBrowserMode,
   type EgoBrowserServerWsEvent,
   type EgoBrowserSnapshot,
   type EgoBrowserStatusResponse,
   type EgoBrowserViewportPreset,
-  type EgoLocalTaskSpace,
 } from "@gamestudio/protocol";
-import { api } from "../lib/api";
-import { resolveApiUrl, resolveCustomWsUrl } from "../lib/runtime";
+import { StudioIcon } from "../../../components/icons";
 import {
-  DEFAULT_RIGHT_PANEL_WIDTH,
-  MIN_RIGHT_PANEL_WIDTH,
-  useStudio,
-} from "../lib/store";
-import { StudioIcon } from "./icons";
-import { PanelResizeHandle } from "./ui/PanelResizeHandle";
+  egoBrowserApi,
+  resolveEgoBrowserMcpEndpoint,
+  resolveEgoBrowserWsUrl,
+} from "./api";
 
-type DevToolsTab = "console" | "snapshot" | "cdp";
+type DevToolsTab = "console" | "snapshot" | "cdp" | "instance";
 
 const VIEWPORT_PRESET_SIZES: Record<
   EgoBrowserViewportPreset,
@@ -63,8 +58,14 @@ function resolveModifiers(e: {
   return mask;
 }
 
+function formatBytes(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export interface EgoBrowserWorkspaceProps {
-  /** 停靠在右侧栏 vs 主工作区宽幅 */
   variant: "docked" | "full";
   initialUrl?: string | null;
   onClose?: () => void;
@@ -72,7 +73,7 @@ export interface EgoBrowserWorkspaceProps {
   onOpenPluginStore?: () => void;
 }
 
-/** Ego Light 内嵌浏览器极简表现层（纯内核复用 + 自定义极简壳 + CDP/MCP 协同） */
+/** Ego Light 插件自有独立浏览器表现层（完全独立隔离，零依赖本机已安装浏览器） */
 export function EgoBrowserWorkspace({
   variant,
   initialUrl,
@@ -84,6 +85,7 @@ export function EgoBrowserWorkspace({
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [urlInput, setUrlInput] = useState("");
   const [wsConnected, setWsConnected] = useState(false);
   const [lastFrameInfo, setLastFrameInfo] = useState<{
@@ -92,7 +94,6 @@ export function EgoBrowserWorkspace({
     ts: number;
   } | null>(null);
 
-  // 开发者与 Agent 协同抽屉
   const [devtoolsOpen, setDevtoolsOpen] = useState(false);
   const [devtoolsTab, setDevtoolsTab] = useState<DevToolsTab>("console");
   const [consoleEntries, setConsoleEntries] = useState<EgoBrowserConsoleEntry[]>([]);
@@ -103,10 +104,6 @@ export function EgoBrowserWorkspace({
   );
   const [cdpOutput, setCdpOutput] = useState<string | null>(null);
   const [copiedMcp, setCopiedMcp] = useState(false);
-
-  // 本机 Ego 协同模式状态
-  const [localSpaces, setLocalSpaces] = useState<EgoLocalTaskSpace[]>([]);
-  const [localSnapshotText, setLocalSnapshotText] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -121,10 +118,10 @@ export function EgoBrowserWorkspace({
     [status],
   );
 
-  const refreshStatus = useCallback(async (forceRefresh = false) => {
+  const refreshStatus = useCallback(async () => {
     setErrorMsg(null);
     try {
-      const next = await api.getEgoBrowserStatus(forceRefresh);
+      const next = await egoBrowserApi.getStatus();
       setStatus(next);
       const curTab =
         next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
@@ -134,7 +131,7 @@ export function EgoBrowserWorkspace({
       return next;
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "读取 Ego 内嵌浏览器状态失败",
+        err instanceof Error ? err.message : "读取独立浏览器插件状态失败",
       );
       return null;
     } finally {
@@ -143,33 +140,29 @@ export function EgoBrowserWorkspace({
   }, []);
 
   useEffect(() => {
-    void refreshStatus(false);
+    void refreshStatus();
   }, [refreshStatus]);
 
-  // 外部（例如项目预览页）携带目标 URL 呼出时，自动填入并触发导航
   useEffect(() => {
     const cleanUrl = initialUrl?.trim();
     if (!cleanUrl || lastInitialUrlAppliedRef.current === cleanUrl) return;
-    if (!status || !status.pluginEnabled) return;
+    if (!status || !status.pluginEnabled || !status.runtime.ready) return;
     lastInitialUrlAppliedRef.current = cleanUrl;
     setUrlInput(cleanUrl);
-    if (status.mode === "embedded_kernel") {
-      setBusyAction("navigate");
-      void (status.running
-        ? api.navigateEgoBrowser({ url: cleanUrl })
-        : api.launchEgoBrowser({ url: cleanUrl })
+    setBusyAction("navigate");
+    void (status.running
+      ? egoBrowserApi.navigate({ url: cleanUrl })
+      : egoBrowserApi.launch({ url: cleanUrl })
+    )
+      .then((next) => setStatus(next))
+      .catch((err) =>
+        setErrorMsg(err instanceof Error ? err.message : "导航失败"),
       )
-        .then((next) => setStatus(next))
-        .catch((err) =>
-          setErrorMsg(err instanceof Error ? err.message : "导航失败"),
-        )
-        .finally(() => setBusyAction(null));
-    }
+      .finally(() => setBusyAction(null));
   }, [initialUrl, status]);
 
-  // 连接实时画面流与交互 WebSocket
   useEffect(() => {
-    if (!status?.pluginEnabled || status.mode !== "embedded_kernel") {
+    if (!status?.pluginEnabled) {
       setWsConnected(false);
       return;
     }
@@ -178,23 +171,17 @@ export function EgoBrowserWorkspace({
     }
 
     let closed = false;
-    const ws = new WebSocket(resolveCustomWsUrl("/ws/plugin/ego-browser"));
+    const ws = new WebSocket(resolveEgoBrowserWsUrl());
     wsRef.current = ws;
 
     ws.onopen = () => {
-      if (!closed) {
-        setWsConnected(true);
-      }
+      if (!closed) setWsConnected(true);
     };
     ws.onclose = () => {
-      if (!closed) {
-        setWsConnected(false);
-      }
+      if (!closed) setWsConnected(false);
     };
     ws.onerror = () => {
-      if (!closed) {
-        setWsConnected(false);
-      }
+      if (!closed) setWsConnected(false);
     };
     ws.onmessage = (event) => {
       if (closed) return;
@@ -229,7 +216,10 @@ export function EgoBrowserWorkspace({
         img.onload = () => {
           const ctx = canvas.getContext("2d");
           if (!ctx) return;
-          if (canvas.width !== img.naturalWidth || canvas.height !== img.naturalHeight) {
+          if (
+            canvas.width !== img.naturalWidth ||
+            canvas.height !== img.naturalHeight
+          ) {
             canvas.width = img.naturalWidth || parsed.width;
             canvas.height = img.naturalHeight || parsed.height;
           }
@@ -254,15 +244,14 @@ export function EgoBrowserWorkspace({
         // ignore
       }
     };
-  }, [status?.pluginEnabled, status?.mode]);
+  }, [status?.pluginEnabled]);
 
-  // 切换到控制台标签时同步历史日志
   useEffect(() => {
     if (!devtoolsOpen || devtoolsTab !== "console" || !status?.pluginEnabled) {
       return;
     }
-    void api
-      .getEgoBrowserConsole(100)
+    void egoBrowserApi
+      .getConsole(100)
       .then((res) => setConsoleEntries(res.entries))
       .catch(() => undefined);
   }, [devtoolsOpen, devtoolsTab, status?.pluginEnabled]);
@@ -380,18 +369,48 @@ export function EgoBrowserWorkspace({
     });
   };
 
+  const handleCanvasCompositionEnd = (
+    e: ReactCompositionEvent<HTMLCanvasElement>,
+  ) => {
+    if (e.data) {
+      sendWs({ type: "insert_text", text: e.data });
+    }
+  };
+
+  const handleProvision = async (launchAfter = false) => {
+    setBusyAction("provision");
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const next = await egoBrowserApi.provisionRuntime({ forceReinstall: false });
+      setStatus(next);
+      setNoticeMsg("独立 Chromium 内核已就绪，与本机浏览器完全隔离。");
+      if (launchAfter && next.runtime.ready) {
+        const launched = await egoBrowserApi.launch({
+          url: urlInput.trim() || undefined,
+        });
+        setStatus(launched);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "准备独立内核失败");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleLaunch = async (targetUrl?: string) => {
     setBusyAction("launch");
     setErrorMsg(null);
+    setNoticeMsg(null);
     try {
-      const next = await api.launchEgoBrowser({
+      const next = await egoBrowserApi.launch({
         url: targetUrl?.trim() || urlInput.trim() || undefined,
       });
       setStatus(next);
       const cur = next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
       if (cur?.url) setUrlInput(cur.url);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "启动 Ego 内核失败");
+      setErrorMsg(err instanceof Error ? err.message : "启动独立浏览器失败");
     } finally {
       setBusyAction(null);
     }
@@ -401,27 +420,44 @@ export function EgoBrowserWorkspace({
     setBusyAction("stop");
     setErrorMsg(null);
     try {
-      const next = await api.stopEgoBrowser();
+      const next = await egoBrowserApi.stop();
       setStatus(next);
       setLastFrameInfo(null);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "停止内核失败");
+      setErrorMsg(err instanceof Error ? err.message : "停止独立实例失败");
     } finally {
       setBusyAction(null);
     }
   };
 
-  const handleSwitchMode = async (mode: EgoBrowserMode) => {
-    setBusyAction("mode");
+  const handleResetProfile = async () => {
+    setBusyAction("reset_profile");
     setErrorMsg(null);
+    setNoticeMsg(null);
     try {
-      const next = await api.setEgoBrowserMode(mode);
-      setStatus(next);
-      if (mode === "attach_local") {
-        void handleRefreshLocalSpaces();
-      }
+      const res = await egoBrowserApi.resetProfile();
+      setStatus(res.status);
+      setLastFrameInfo(null);
+      setConsoleEntries([]);
+      setNoticeMsg("已重置独立 Profile 与缓存，未影响本机任何浏览器数据。");
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "切换内核模式失败");
+      setErrorMsg(err instanceof Error ? err.message : "重置独立 Profile 失败");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRemoveRuntime = async () => {
+    setBusyAction("remove_runtime");
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const next = await egoBrowserApi.removeRuntime();
+      setStatus(next);
+      setLastFrameInfo(null);
+      setNoticeMsg("已清理插件专属目录中的独立内核文件。");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "清理独立内核失败");
     } finally {
       setBusyAction(null);
     }
@@ -434,16 +470,10 @@ export function EgoBrowserWorkspace({
     setBusyAction("navigate");
     setErrorMsg(null);
     try {
-      if (status?.mode === "attach_local") {
-        const res = await api.openEgoBrowserLocalUrl(trimmed);
-        setUrlInput(res.url);
-        setLocalSnapshotText(res.snapshot);
-      } else {
-        const next = await api.navigateEgoBrowser({ url: trimmed });
-        setStatus(next);
-        const cur = next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
-        if (cur?.url) setUrlInput(cur.url);
-      }
+      const next = await egoBrowserApi.navigate({ url: trimmed });
+      setStatus(next);
+      const cur = next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
+      if (cur?.url) setUrlInput(cur.url);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "导航失败");
     } finally {
@@ -456,7 +486,7 @@ export function EgoBrowserWorkspace({
     setErrorMsg(null);
     try {
       const spec = VIEWPORT_PRESET_SIZES[preset];
-      const next = await api.setEgoBrowserViewport({
+      const next = await egoBrowserApi.setViewport({
         width: spec.width,
         height: spec.height,
         deviceScaleFactor: spec.deviceScaleFactor,
@@ -474,7 +504,7 @@ export function EgoBrowserWorkspace({
     setBusyAction("snapshot");
     setErrorMsg(null);
     try {
-      const snap = await api.captureEgoBrowserSnapshot();
+      const snap = await egoBrowserApi.captureSnapshot();
       setSnapshot(snap);
       setDevtoolsOpen(true);
       setDevtoolsTab("snapshot");
@@ -489,7 +519,7 @@ export function EgoBrowserWorkspace({
     setBusyAction("interact");
     setErrorMsg(null);
     try {
-      await api.interactEgoBrowser({ action: "click", target: ref });
+      await egoBrowserApi.interact({ action: "click", target: ref });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : `点击 ${ref} 失败`);
     } finally {
@@ -501,11 +531,10 @@ export function EgoBrowserWorkspace({
     setBusyAction("cdp");
     setErrorMsg(null);
     try {
-      let parsedParams: Record<string, unknown> | undefined;
-      if (cdpParamsText.trim()) {
-        parsedParams = JSON.parse(cdpParamsText) as Record<string, unknown>;
-      }
-      const res = await api.sendEgoBrowserCdp({
+      const parsedParams = cdpParamsText.trim()
+        ? (JSON.parse(cdpParamsText) as Record<string, unknown>)
+        : undefined;
+      const res = await egoBrowserApi.sendCdp({
         method: cdpMethod.trim(),
         params: parsedParams,
       });
@@ -518,23 +547,8 @@ export function EgoBrowserWorkspace({
     }
   };
 
-  const handleRefreshLocalSpaces = async () => {
-    setBusyAction("local_spaces");
-    setErrorMsg(null);
-    try {
-      const res = await api.listEgoBrowserLocalSpaces();
-      setLocalSpaces(res.spaces);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "读取本机 Ego 空间失败");
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
   const handleCopyMcpEndpoint = async () => {
-    const endpoint = resolveApiUrl(
-      status?.mcp.httpEndpointPath ?? "/api/plugins/ego-browser/mcp",
-    );
+    const endpoint = resolveEgoBrowserMcpEndpoint(status?.mcp.httpEndpointPath);
     try {
       await navigator.clipboard?.writeText(endpoint);
       setCopiedMcp(true);
@@ -551,12 +565,11 @@ export function EgoBrowserWorkspace({
         className="flex flex-1 min-h-0 items-center justify-center gap-2 text-xs gs-text-muted p-6"
       >
         <StudioIcon name="loader" size="sm" spin />
-        <span>正在探测本机 Ego Light 内核…</span>
+        <span>正在检查插件独立浏览器运行时…</span>
       </div>
     );
   }
 
-  // 插件未启用门禁视图
   if (status && !status.pluginEnabled) {
     return (
       <div
@@ -569,10 +582,10 @@ export function EgoBrowserWorkspace({
           </span>
           <div className="space-y-1">
             <h3 className="text-sm font-semibold text-[var(--gs-text)]">
-              「Ego Light 内嵌浏览器」插件未启用
+              「Ego Light 内嵌浏览器」插件未安装或已禁用
             </h3>
             <p className="text-xs gs-text-muted leading-relaxed">
-              请在设置中心的「插件 Store 与管理」中启用 {EGO_BROWSER_PLUGIN_ID} 后使用内嵌内核、CDP 调试与 Worker MCP 能力。
+              请在设置中心的「插件与扩展」安装并启用 {EGO_BROWSER_PLUGIN_ID}，即可使用插件自有独立隔离浏览器实例与 Worker MCP 能力。
             </p>
           </div>
           <div className="flex items-center justify-center gap-2 pt-1">
@@ -584,7 +597,7 @@ export function EgoBrowserWorkspace({
                 className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
               >
                 <StudioIcon name="blocks" size="xs" />
-                <span>前往插件 Store</span>
+                <span>前往插件商店</span>
               </button>
             )}
             {onClose && (
@@ -602,8 +615,21 @@ export function EgoBrowserWorkspace({
     );
   }
 
-  const currentMode = status?.mode ?? "embedded_kernel";
+  const runtime = status?.runtime;
+  const isRuntimeReady = Boolean(runtime?.ready);
+  const isProvisioning =
+    runtime?.status === "downloading" || runtime?.status === "extracting";
   const isRunning = Boolean(status?.running);
+
+  const statusPillLabel = isRunning
+    ? wsConnected
+      ? "独立内核 · 在线"
+      : "独立内核 · 运行中"
+    : isProvisioning
+      ? `${runtime?.status === "extracting" ? "解压中" : "准备中"} ${Math.round(runtime?.progressPercent ?? 0)}%`
+      : isRuntimeReady
+        ? "独立内核 · 已就绪"
+        : "独立内核 · 未准备";
 
   return (
     <div
@@ -611,7 +637,7 @@ export function EgoBrowserWorkspace({
       data-variant={variant}
       className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--gs-surface)] text-[var(--gs-text)]"
     >
-      {/* 1. 极简浏览器标题与模式顶栏 */}
+      {/* 1. 极简顶栏 */}
       <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--gs-border)] px-3 py-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]">
@@ -624,51 +650,15 @@ export function EgoBrowserWorkspace({
             data-testid="ego-browser-status-pill"
             className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] shrink-0"
           >
-            {currentMode === "attach_local"
-              ? "本机 Ego 协同"
-              : isRunning
-                ? wsConnected
-                  ? "内嵌内核 · 在线"
-                  : "内嵌内核 · 已启动"
-                : "待启动"}
+            {statusPillLabel}
           </span>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {/* 双模快速切换药丸 */}
-          <div
-            role="group"
-            aria-label="浏览器内核模式"
-            className="gs-wiki-category-tray inline-flex items-center gap-0.5 rounded-lg text-[10.5px]"
-          >
-            <button
-              type="button"
-              data-testid="ego-mode-embedded"
-              data-active={currentMode === "embedded_kernel" ? "true" : "false"}
-              disabled={busyAction === "mode"}
-              onClick={() => void handleSwitchMode("embedded_kernel")}
-              className="gs-wiki-category-tab rounded-md px-2 py-0.5 font-medium"
-              title="仅复用本机 Ego Lite 内核进程，纯无头零弹窗内嵌渲染"
-            >
-              内嵌内核
-            </button>
-            <button
-              type="button"
-              data-testid="ego-mode-attach-local"
-              data-active={currentMode === "attach_local" ? "true" : "false"}
-              disabled={busyAction === "mode"}
-              onClick={() => void handleSwitchMode("attach_local")}
-              className="gs-wiki-category-tab rounded-md px-2 py-0.5 font-medium"
-              title="连接桌面正在运行的 Ego Lite，复用已登录网站与 TaskSpace"
-            >
-              本机 Ego
-            </button>
-          </div>
-
           <button
             type="button"
             data-testid="ego-devtools-toggle"
-            title="CDP / 控制台 / 语义快照与 MCP"
+            title="Console / 语义快照 / CDP & MCP / 独立实例"
             onClick={() => setDevtoolsOpen((v) => !v)}
             className={`gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg border transition ${
               devtoolsOpen
@@ -695,7 +685,7 @@ export function EgoBrowserWorkspace({
             <button
               type="button"
               data-testid="ego-browser-close-btn"
-              aria-label="关闭内嵌浏览器"
+              aria-label="关闭独立内嵌浏览器"
               onClick={onClose}
               className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted transition"
             >
@@ -705,8 +695,8 @@ export function EgoBrowserWorkspace({
         </div>
       </div>
 
-      {/* 2. 标签页条（仅内嵌内核模式运行中显示） */}
-      {currentMode === "embedded_kernel" && status && status.tabs.length > 0 && (
+      {/* 2. 标签页条 */}
+      {status && status.tabs.length > 0 && (
         <div
           data-testid="ego-browser-tabs-bar"
           className="shrink-0 flex items-center gap-1 overflow-x-auto border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-2 py-1"
@@ -725,7 +715,7 @@ export function EgoBrowserWorkspace({
               <button
                 type="button"
                 onClick={() =>
-                  void api.activateEgoBrowserTab(tab.id).then((next) => {
+                  void egoBrowserApi.activateTab(tab.id).then((next) => {
                     setStatus(next);
                     setUrlInput(tab.url);
                   })
@@ -739,7 +729,7 @@ export function EgoBrowserWorkspace({
                 type="button"
                 aria-label="关闭标签页"
                 onClick={() =>
-                  void api.closeEgoBrowserTab(tab.id).then((next) => setStatus(next))
+                  void egoBrowserApi.closeTab(tab.id).then((next) => setStatus(next))
                 }
                 className="opacity-60 hover:opacity-100 shrink-0"
               >
@@ -753,7 +743,7 @@ export function EgoBrowserWorkspace({
             aria-label="新建标签页"
             title="新建标签页"
             onClick={() =>
-              void api.createEgoBrowserTab({}).then((next) => setStatus(next))
+              void egoBrowserApi.createTab({}).then((next) => setStatus(next))
             }
             className="gs-icon-btn inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md gs-text-muted"
           >
@@ -762,59 +752,49 @@ export function EgoBrowserWorkspace({
         </div>
       )}
 
-      {/* 3. 胶囊地址栏与导航控制条 */}
+      {/* 3. 地址栏与导航控制条 */}
       <form
         onSubmit={(e) => void handleNavigateSubmit(e)}
         className="shrink-0 flex items-center gap-1.5 border-b border-[var(--gs-border)] px-2.5 py-1.5"
       >
-        {currentMode === "embedded_kernel" && (
-          <div className="flex items-center gap-0.5 shrink-0">
-            <button
-              type="button"
-              aria-label="后退"
-              disabled={!isRunning || !activeTab?.canGoBack}
-              onClick={() =>
-                void api.goBackEgoBrowser().then((next) => setStatus(next))
-              }
-              className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted disabled:opacity-35"
-            >
-              <StudioIcon name="arrow-left" size="xs" />
-            </button>
-            <button
-              type="button"
-              aria-label="前进"
-              disabled={!isRunning || !activeTab?.canGoForward}
-              onClick={() =>
-                void api.goForwardEgoBrowser().then((next) => setStatus(next))
-              }
-              className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted disabled:opacity-35"
-            >
-              <StudioIcon name="arrow-right" size="xs" />
-            </button>
-            <button
-              type="button"
-              aria-label="刷新"
-              disabled={!isRunning}
-              onClick={() =>
-                void api.reloadEgoBrowser().then((next) => setStatus(next))
-              }
-              className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted disabled:opacity-35"
-            >
-              <StudioIcon name="refresh" size="xs" spin={busyAction === "navigate"} />
-            </button>
-          </div>
-        )}
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            aria-label="后退"
+            disabled={!isRunning || !activeTab?.canGoBack}
+            onClick={() => void egoBrowserApi.goBack().then((next) => setStatus(next))}
+            className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted disabled:opacity-35"
+          >
+            <StudioIcon name="arrow-left" size="xs" />
+          </button>
+          <button
+            type="button"
+            aria-label="前进"
+            disabled={!isRunning || !activeTab?.canGoForward}
+            onClick={() =>
+              void egoBrowserApi.goForward().then((next) => setStatus(next))
+            }
+            className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted disabled:opacity-35"
+          >
+            <StudioIcon name="arrow-right" size="xs" />
+          </button>
+          <button
+            type="button"
+            aria-label="刷新"
+            disabled={!isRunning}
+            onClick={() => void egoBrowserApi.reload().then((next) => setStatus(next))}
+            className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted disabled:opacity-35"
+          >
+            <StudioIcon name="refresh" size="xs" spin={busyAction === "navigate"} />
+          </button>
+        </div>
 
         <div className="relative flex-1 min-w-0">
           <input
             type="text"
             data-testid="ego-browser-url-input"
             aria-label="浏览器地址栏"
-            placeholder={
-              currentMode === "attach_local"
-                ? "输入 URL 并通过本机已登录 Ego Lite 打开…"
-                : "输入 URL（如 http://127.0.0.1:3900 或 https://…）"
-            }
+            placeholder="输入 URL（如 http://127.0.0.1:3900 或 https://…）"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             className="gs-input h-7.5 w-full rounded-full border px-3 pr-14 text-xs font-mono"
@@ -822,14 +802,14 @@ export function EgoBrowserWorkspace({
           <button
             type="submit"
             data-testid="ego-browser-go-btn"
-            disabled={busyAction === "navigate" || !urlInput.trim()}
+            disabled={busyAction === "navigate" || !urlInput.trim() || !isRuntimeReady}
             className="gs-btn-ghost absolute right-1 top-1/2 -translate-y-1/2 rounded-full px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-40"
           >
             前往
           </button>
         </div>
 
-        {currentMode === "embedded_kernel" && isRunning && (
+        {isRunning && (
           <div className="hidden sm:inline-flex items-center gap-0.5 shrink-0">
             {(["desktop", "tablet", "mobile"] as const).map((preset) => (
               <button
@@ -850,7 +830,7 @@ export function EgoBrowserWorkspace({
           </div>
         )}
 
-        {currentMode === "embedded_kernel" && isRunning && (
+        {isRunning && (
           <button
             type="button"
             data-testid="ego-browser-snapshot-btn"
@@ -865,109 +845,144 @@ export function EgoBrowserWorkspace({
         )}
       </form>
 
-      {errorMsg && (
+      {(errorMsg || noticeMsg) && (
         <div className="shrink-0 border-b border-[var(--gs-border)] px-3 py-1.5 text-[11px]">
-          <div className="gs-callout gs-callout-danger flex items-center justify-between gap-2 rounded-lg px-2.5 py-1">
-            <span className="truncate">{errorMsg}</span>
-            <button
-              type="button"
-              onClick={() => setErrorMsg(null)}
-              className="shrink-0 gs-text-muted hover:text-[var(--gs-text)]"
-            >
-              <StudioIcon name="close" size="xs" />
-            </button>
-          </div>
+          {errorMsg ? (
+            <div className="gs-callout gs-callout-danger flex items-center justify-between gap-2 rounded-lg px-2.5 py-1">
+              <span className="truncate">{errorMsg}</span>
+              <button
+                type="button"
+                onClick={() => setErrorMsg(null)}
+                className="shrink-0 gs-text-muted hover:text-[var(--gs-text)]"
+              >
+                <StudioIcon name="close" size="xs" />
+              </button>
+            </div>
+          ) : (
+            <div className="gs-callout flex items-center justify-between gap-2 rounded-lg px-2.5 py-1">
+              <span className="truncate">{noticeMsg}</span>
+              <button
+                type="button"
+                onClick={() => setNoticeMsg(null)}
+                className="shrink-0 gs-text-muted hover:text-[var(--gs-text)]"
+              >
+                <StudioIcon name="close" size="xs" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {/* 4. 主舞台区：内嵌实时画布 OR 本机 Ego 协同面板 */}
+      {/* 4. 主舞台区 */}
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--gs-bg)]">
-        {currentMode === "attach_local" ? (
+        {!isRuntimeReady ? (
           <div
-            data-testid="ego-local-attach-panel"
-            className="flex-1 min-h-0 overflow-y-auto gs-scroll-pane p-4 space-y-3.5 text-xs"
+            data-testid="ego-runtime-setup-card"
+            className="flex flex-1 min-h-0 flex-col items-center justify-center p-5 text-center"
           >
-            <div className="gs-surface rounded-xl border border-[var(--gs-border)] p-3.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="font-semibold text-[var(--gs-text)]">
-                  本机已安装 Ego Lite 桌面协同
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="ego-local-refresh-spaces"
-                    disabled={busyAction === "local_spaces"}
-                    onClick={() => void handleRefreshLocalSpaces()}
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px]"
-                  >
-                    <StudioIcon name="refresh" size="xs" spin={busyAction === "local_spaces"} />
-                    <span>同步空间</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void api.handOffEgoBrowserLocal()}
-                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px]"
-                  >
-                    <span>交还桌面窗口</span>
-                  </button>
+            <div className="gs-wiki-paper max-w-sm w-full rounded-2xl p-5 space-y-3.5 text-left">
+              <div className="flex items-start gap-3">
+                <span className="gs-empty-medallion h-10 w-10 shrink-0">
+                  <StudioIcon name="globe" size="md" weight="duotone" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[13.5px] font-semibold text-[var(--gs-text)]">
+                    准备独立隔离浏览器内核
+                  </div>
+                  <p className="text-[11px] gs-text-muted leading-relaxed">
+                    本插件使用自有独立隔离 Chromium 实例（Chrome for Testing），不依赖也不影响你本机已安装的浏览器。
+                  </p>
                 </div>
               </div>
-              <p className="text-[11px] gs-text-muted leading-relaxed">
-                此模式直接通过本机 <code className="font-mono">ego-browser</code> CLI 复用你桌面端已登录的网站会话与 TaskSpace，适合需要个人 Cookie、登录态或人工验证码协同的场景。
-              </p>
-              <div className="flex flex-wrap gap-1.5 text-[10.5px] gs-text-muted">
-                <span className="gs-badge gs-badge-neutral px-2 py-0.5">
-                  Ego CLI: {status?.detection.cliPath ? "已就绪" : "未探测到"}
-                </span>
-                {status?.detection.version && (
-                  <span className="gs-badge gs-badge-neutral px-2 py-0.5 font-mono">
-                    v{status.detection.version}
+
+              <div className="gs-surface-subtle rounded-xl border border-[var(--gs-border)] p-2.5 space-y-1 text-[10.5px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="gs-text-muted">目标平台</span>
+                  <span className="font-mono text-[var(--gs-text)]">
+                    {runtime?.platform ?? "unknown"}
                   </span>
-                )}
-                <span className="gs-badge gs-badge-neutral px-2 py-0.5">
-                  桌面进程: {status?.detection.localDesktopRunning ? "运行中" : "未运行"}
-                </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="gs-text-muted">隔离运行目录</span>
+                  <span
+                    className="font-mono text-[var(--gs-text)] truncate max-w-[180px]"
+                    title={runtime?.managedDir}
+                  >
+                    {runtime?.managedDir ?? "-"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="gs-text-muted">独立 Profile</span>
+                  <span
+                    className="font-mono text-[var(--gs-text)] truncate max-w-[180px]"
+                    title={status?.profileDir}
+                  >
+                    {status?.profileDir ?? "-"}
+                  </span>
+                </div>
+              </div>
+
+              {isProvisioning && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10.5px] gs-text-muted">
+                    <span>
+                      {runtime?.status === "extracting"
+                        ? "正在安全解压独立内核…"
+                        : "正在下载独立便携内核…"}
+                    </span>
+                    <span className="tabular-nums font-mono">
+                      {Math.round(runtime?.progressPercent ?? 0)}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)]">
+                    <div
+                      className="h-full bg-[var(--gs-accent)] transition-all duration-200"
+                      style={{
+                        width: `${Math.max(4, Math.min(100, runtime?.progressPercent ?? 0))}%`,
+                      }}
+                    />
+                  </div>
+                  {(runtime?.downloadedBytes ?? 0) > 0 && (
+                    <div className="text-[10px] font-mono gs-text-muted text-right tabular-nums">
+                      {formatBytes(runtime?.downloadedBytes)}
+                      {runtime?.totalBytes ? ` / ${formatBytes(runtime.totalBytes)}` : ""}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {runtime?.error && !isProvisioning && (
+                <div className="text-[10.5px] text-[var(--gs-danger)] break-all">
+                  {runtime.error}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  data-testid="ego-runtime-provision-btn"
+                  disabled={busyAction === "provision" || isProvisioning}
+                  onClick={() => void handleProvision(false)}
+                  className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+                >
+                  {busyAction === "provision" || isProvisioning ? (
+                    <StudioIcon name="loader" size="xs" spin />
+                  ) : (
+                    <StudioIcon name="globe" size="xs" />
+                  )}
+                  <span>准备独立内核</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="ego-runtime-provision-launch-btn"
+                  disabled={busyAction === "provision" || isProvisioning}
+                  onClick={() => void handleProvision(true)}
+                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
+                >
+                  <span>准备并启动</span>
+                </button>
               </div>
             </div>
-
-            {localSpaces.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-medium gs-text-muted">
-                  当前桌面 TaskSpace ({localSpaces.length})
-                </div>
-                {localSpaces.map((sp) => (
-                  <div
-                    key={String(sp.id)}
-                    className="gs-surface rounded-xl border border-[var(--gs-border)] p-3 space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[var(--gs-text)]">
-                        {sp.name || `用户空间 #${sp.id}`}
-                      </span>
-                      <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
-                        {sp.ownership}
-                      </span>
-                    </div>
-                    {sp.recentTabTitles.length > 0 && (
-                      <div className="text-[11px] gs-text-muted truncate">
-                        {sp.recentTabTitles.join(" · ")}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {localSnapshotText && (
-              <div className="gs-surface rounded-xl border border-[var(--gs-border)] p-3 space-y-1.5">
-                <div className="text-[11px] font-medium text-[var(--gs-text)]">
-                  本机页面语义快照
-                </div>
-                <pre className="max-h-60 overflow-auto rounded-lg bg-[var(--gs-surface-subtle)] p-2.5 text-[10.5px] font-mono leading-relaxed whitespace-pre-wrap">
-                  {localSnapshotText}
-                </pre>
-              </div>
-            )}
           </div>
         ) : !isRunning ? (
           <div
@@ -981,36 +996,30 @@ export function EgoBrowserWorkspace({
                 </span>
                 <div className="min-w-0 space-y-0.5">
                   <div className="text-[13.5px] font-semibold text-[var(--gs-text)]">
-                    启动 Ego Light 内嵌内核
+                    启动独立内嵌浏览器
                   </div>
                   <p className="text-[11px] gs-text-muted leading-relaxed">
-                    {status?.detection.note ??
-                      "复用本机已安装的 Ego Lite 内核以纯无头方式嵌入 GameStudio，零弹窗、支持实时画面交互与 Worker MCP 协同。"}
+                    {runtime?.isolationNote ??
+                      "插件自带独立隔离浏览器实例，与本机其他浏览器完全互不影响。"}
                   </p>
                 </div>
               </div>
 
               <div className="gs-surface-subtle rounded-xl border border-[var(--gs-border)] p-2.5 space-y-1 text-[10.5px]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="gs-text-muted">探测内核</span>
+                  <span className="gs-text-muted">独立内核版本</span>
                   <span className="font-mono text-[var(--gs-text)]">
-                    {status?.detection.kernelKind === "ego_lite"
-                      ? `Ego Lite ${status.detection.version ?? ""}`.trim()
-                      : status?.detection.kernelKind === "chromium_fallback"
-                        ? "Chromium (降级)"
-                        : "未发现"}
+                    Chromium {runtime?.version ?? "ready"}
                   </span>
                 </div>
-                {status?.detection.chromiumVersion && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="gs-text-muted">Chromium 版本</span>
-                    <span className="font-mono text-[var(--gs-text)]">
-                      {status.detection.chromiumVersion}
-                    </span>
-                  </div>
-                )}
                 <div className="flex items-center justify-between gap-2">
-                  <span className="gs-text-muted">Worker MCP 挂载</span>
+                  <span className="gs-text-muted">来源通道</span>
+                  <span className="font-mono text-[var(--gs-text)]">
+                    {runtime?.source ?? "managed"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="gs-text-muted">Worker MCP 工具</span>
                   <span className="text-[var(--gs-text)]">
                     {status?.mcp.autoMountWorkerMcp
                       ? `已开启 (${status.mcp.toolCount} 工具)`
@@ -1023,7 +1032,7 @@ export function EgoBrowserWorkspace({
                 <button
                   type="button"
                   data-testid="ego-browser-launch-btn"
-                  disabled={busyAction === "launch" || !status?.detection.installed}
+                  disabled={busyAction === "launch"}
                   onClick={() => void handleLaunch()}
                   className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
                 >
@@ -1032,15 +1041,15 @@ export function EgoBrowserWorkspace({
                   ) : (
                     <StudioIcon name="globe" size="xs" />
                   )}
-                  <span>启动内嵌浏览器</span>
+                  <span>启动独立浏览器</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => void refreshStatus(true)}
+                  onClick={() => void refreshStatus()}
                   className="gs-btn-ghost inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium"
                 >
                   <StudioIcon name="refresh" size="xs" />
-                  <span>重新探测</span>
+                  <span>刷新状态</span>
                 </button>
               </div>
             </div>
@@ -1059,6 +1068,7 @@ export function EgoBrowserWorkspace({
               onWheel={handleCanvasWheel}
               onKeyDown={handleCanvasKeyDown}
               onKeyUp={handleCanvasKeyUp}
+              onCompositionEnd={handleCanvasCompositionEnd}
               onContextMenu={(e) => e.preventDefault()}
               className="max-h-full max-w-full rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] outline-none focus:ring-2 focus:ring-[var(--gs-border-strong)] cursor-default"
               style={{
@@ -1068,14 +1078,14 @@ export function EgoBrowserWorkspace({
             {!lastFrameInfo && (
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-xs gs-text-muted">
                 <StudioIcon name="loader" size="sm" spin />
-                <span>等待 Ego 内核首帧渲染…</span>
+                <span>等待独立浏览器首帧画面…</span>
               </div>
             )}
           </div>
         )}
       </div>
 
-      {/* 5. 可折叠开发者与 Agent 协同抽屉（Console / 语义快照 / CDP & MCP） */}
+      {/* 5. 可折叠调试与独立实例管理抽屉 */}
       {devtoolsOpen && (
         <div
           data-testid="ego-browser-devtools-panel"
@@ -1086,8 +1096,9 @@ export function EgoBrowserWorkspace({
               {(
                 [
                   { id: "console", label: `Console (${consoleEntries.length})` },
-                  { id: "snapshot", label: "语义快照 (@ref)" },
+                  { id: "snapshot", label: "语义快照" },
                   { id: "cdp", label: "CDP & MCP" },
+                  { id: "instance", label: "独立实例" },
                 ] as const
               ).map((t) => (
                 <button
@@ -1114,7 +1125,7 @@ export function EgoBrowserWorkspace({
                   onClick={() => void handleStop()}
                   className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px] gs-text-muted hover:text-[var(--gs-text)]"
                 >
-                  停止内核
+                  停止实例
                 </button>
               )}
               <button
@@ -1158,8 +1169,8 @@ export function EgoBrowserWorkspace({
                 <div className="flex items-center justify-between gap-2">
                   <span className="gs-text-muted">
                     {snapshot
-                      ? `已提取 ${snapshot.nodes.length} 个语义节点 · 点击 @ref 可直接操控元素`
-                      : "点击「刷新快照」从当前页面无障碍树提取 @ref 节点"}
+                      ? `已提取 ${snapshot.nodes.length} 个语义节点`
+                      : "点击「刷新快照」提取可交互 @ref 节点"}
                   </span>
                   <button
                     type="button"
@@ -1257,7 +1268,7 @@ export function EgoBrowserWorkspace({
                     </button>
                   </div>
                   <div className="text-[10.5px] gs-text-muted">
-                    已向 Worker/QA 自动挂载 {status?.mcp.toolCount ?? 0} 个浏览器工具（总控隔离不注入）。
+                    已为 Worker/QA 提供 {status?.mcp.toolCount ?? 0} 个独立浏览器工具（总控角色隔离不注入）。
                   </div>
                   <div className="flex flex-wrap gap-1 pt-0.5">
                     {(status?.mcp.tools ?? []).slice(0, 8).map((tool) => (
@@ -1272,84 +1283,56 @@ export function EgoBrowserWorkspace({
                 </div>
               </div>
             )}
+
+            {devtoolsTab === "instance" && (
+              <div className="space-y-2.5">
+                <div className="gs-surface-subtle rounded-lg border border-[var(--gs-border)] p-2.5 space-y-1 text-[10.5px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="gs-text-muted">实例 ID</span>
+                    <span className="font-mono text-[var(--gs-text)]">
+                      {status?.instanceId ?? "未启动"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="gs-text-muted">内核目录</span>
+                    <span className="font-mono text-[var(--gs-text)] truncate max-w-[260px]">
+                      {runtime?.managedDir ?? "-"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="gs-text-muted">独立 Profile</span>
+                    <span className="font-mono text-[var(--gs-text)] truncate max-w-[260px]">
+                      {status?.profileDir ?? "-"}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="ego-profile-reset-btn"
+                    disabled={busyAction === "reset_profile"}
+                    onClick={() => void handleResetProfile()}
+                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                  >
+                    <StudioIcon name="refresh" size="xs" />
+                    <span>重置独立 Profile</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="ego-runtime-remove-btn"
+                    disabled={busyAction === "remove_runtime" || !isRuntimeReady}
+                    onClick={() => void handleRemoveRuntime()}
+                    className="gs-btn-danger inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                  >
+                    <StudioIcon name="trash" size="xs" />
+                    <span>清理独立内核</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
     </div>
-  );
-}
-
-/** 桌面端并排停靠 / 移动端抽屉承载壳（严守 CONSTRAINTS §1 非遮挡三栏停靠几何） */
-export function EgoBrowserDockDrawer() {
-  const {
-    egoBrowserDockOpen,
-    egoBrowserExpanded,
-    egoBrowserTargetUrl,
-    closeEgoBrowser,
-    toggleEgoBrowserExpanded,
-    openSettings,
-    effectiveRightPanelWidth,
-    rightPanelMaxAllowed,
-    setRightPanelWidth,
-    resetRightPanelWidth,
-  } = useStudio();
-
-  const [isResizing, setIsResizing] = useState(false);
-
-  if (!egoBrowserDockOpen) {
-    return null;
-  }
-
-  const panelWidth = Math.max(
-    MIN_RIGHT_PANEL_WIDTH,
-    Math.min(
-      rightPanelMaxAllowed,
-      egoBrowserExpanded ? rightPanelMaxAllowed : effectiveRightPanelWidth,
-    ),
-  );
-
-  return (
-    <aside
-      data-testid="ego-browser-dock-drawer"
-      aria-label="Ego Light 内嵌浏览器"
-      style={
-        {
-          "--gs-right-panel-w": `${panelWidth}px`,
-        } as CSSProperties
-      }
-      className="gs-right-dock-panel fixed inset-0 z-40 flex flex-col bg-[var(--gs-surface)] lg:static lg:inset-auto lg:z-auto lg:h-full lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:border-l lg:border-[var(--gs-border)]"
-    >
-      <div className="hidden lg:block">
-        <PanelResizeHandle
-          side="right"
-          testId="ego-browser-resize-handle"
-          ariaLabel="调整内嵌浏览器宽度"
-          width={panelWidth}
-          minWidth={MIN_RIGHT_PANEL_WIDTH}
-          maxWidth={rightPanelMaxAllowed}
-          defaultWidth={DEFAULT_RIGHT_PANEL_WIDTH}
-          onWidthChange={setRightPanelWidth}
-          onReset={resetRightPanelWidth}
-          onResizeStart={() => setIsResizing(true)}
-          onResizeEnd={() => setIsResizing(false)}
-        />
-      </div>
-      <div
-        className={`flex flex-1 min-h-0 flex-col overflow-hidden ${
-          isResizing ? "pointer-events-none select-none" : ""
-        }`}
-      >
-        <EgoBrowserWorkspace
-          variant={egoBrowserExpanded ? "full" : "docked"}
-          initialUrl={egoBrowserTargetUrl}
-          onClose={closeEgoBrowser}
-          onToggleExpand={toggleEgoBrowserExpanded}
-          onOpenPluginStore={() => {
-            closeEgoBrowser();
-            openSettings("plugins", "plugin-store");
-          }}
-        />
-      </div>
-    </aside>
   );
 }

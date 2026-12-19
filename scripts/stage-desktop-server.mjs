@@ -256,6 +256,13 @@ export function stageDesktopServerRuntime(options = {}) {
       dereference: true,
     });
   }
+  const srcPluginsDir = path.join(repoRoot, "plugins");
+  if (fs.existsSync(srcPluginsDir)) {
+    fs.cpSync(srcPluginsDir, path.join(outputDir, "plugins"), {
+      recursive: true,
+      dereference: true,
+    });
+  }
 
   // 6. Bundle Node runtime binary when requested and host arch matches target arch
   const includeNode = options.includeNode !== false && targetArch === process.arch;

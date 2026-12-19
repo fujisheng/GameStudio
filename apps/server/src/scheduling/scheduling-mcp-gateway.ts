@@ -1823,14 +1823,22 @@ const TOOL_NAMES_BY_ROLE: Record<SessionRole, Set<string>> = {
   peer: new Set(PEER_TOOLS.map((t) => t.name)),
 };
 
-export type EgoBrowserMcpRpcHandler = (
+export type PluginMcpRpcHandler = (
   body: Record<string, unknown>,
 ) => Promise<Record<string, unknown> | null>;
 
-const EGO_BROWSER_ALLOWED_ROLES = new Set<SessionRole>([
-  "worker",
-  "explorer",
-  "integrator",
+/** 通用插件 MCP 服务提供方（严格禁止向总控角色暴露，严守 CONSTRAINTS §5） */
+export interface PluginMcpProvider {
+  pluginId: string;
+  serverName: string;
+  allowedRoles: ReadonlySet<SessionRole>;
+  isEnabled: () => boolean;
+  handleRpc: PluginMcpRpcHandler;
+}
+
+const COORDINATOR_FORBIDDEN_ROLES = new Set<SessionRole>([
+  "coordinator",
+  "global_coordinator",
 ]);
 
 export interface SchedulingMcpGatewayDeps {
@@ -1839,8 +1847,6 @@ export interface SchedulingMcpGatewayDeps {
   streamStore?: WorkerStreamStore;
   callbacks?: SchedulingMcpCallbacks;
   getOutputLanguage?: () => OutputLanguage;
-  egoBrowserMcpHandler?: EgoBrowserMcpRpcHandler;
-  shouldMountEgoBrowserMcp?: () => boolean;
 }
 
 /**
@@ -1856,40 +1862,56 @@ export class SchedulingMcpGateway {
     Array<(ready: boolean) => void>
   >();
   private readonly callbacks: SchedulingMcpCallbacks;
-  private egoBrowserMcpHandler: EgoBrowserMcpRpcHandler | null;
-  private shouldMountEgoBrowserMcpFn: (() => boolean) | null;
+  private readonly pluginMcpProviders = new Map<string, PluginMcpProvider>();
   private server: http.Server | null = null;
   private boundPort: number | null = null;
 
   constructor(private readonly deps: SchedulingMcpGatewayDeps) {
     this.callbacks = deps.callbacks ?? {};
-    this.egoBrowserMcpHandler = deps.egoBrowserMcpHandler ?? null;
-    this.shouldMountEgoBrowserMcpFn = deps.shouldMountEgoBrowserMcp ?? null;
   }
 
-  /** 动态挂载 Ego Light 内嵌浏览器 MCP 处理器（仅向 Worker/Explorer/Integrator 开放，严守 CONSTRAINTS §5） */
-  setEgoBrowserMcpBridge(
-    handler: EgoBrowserMcpRpcHandler | null,
-    shouldMount?: () => boolean,
-  ): void {
-    this.egoBrowserMcpHandler = handler;
-    this.shouldMountEgoBrowserMcpFn = shouldMount ?? null;
+  /** 注册通用插件 MCP 服务提供方（路径：/mcp/plugins/:pluginId/:token） */
+  registerPluginMcpProvider(provider: PluginMcpProvider): void {
+    this.pluginMcpProviders.set(provider.pluginId, provider);
   }
 
-  isEgoBrowserMcpAvailableForRole(role: SessionRole): boolean {
-    if (!this.egoBrowserMcpHandler) return false;
-    if (!EGO_BROWSER_ALLOWED_ROLES.has(role)) return false;
-    if (this.shouldMountEgoBrowserMcpFn) {
-      return this.shouldMountEgoBrowserMcpFn();
+  unregisterPluginMcpProvider(pluginId: string): void {
+    this.pluginMcpProviders.delete(pluginId);
+  }
+
+  private isPluginMcpAllowedForRole(
+    provider: PluginMcpProvider,
+    role: SessionRole,
+  ): boolean {
+    if (COORDINATOR_FORBIDDEN_ROLES.has(role)) return false;
+    return provider.allowedRoles.has(role);
+  }
+
+  listAvailablePluginMcpServersForRole(
+    role: SessionRole,
+  ): Array<{ pluginId: string; serverName: string; getUrl: (token: string) => string }> {
+    const out: Array<{
+      pluginId: string;
+      serverName: string;
+      getUrl: (token: string) => string;
+    }> = [];
+    for (const provider of this.pluginMcpProviders.values()) {
+      if (!this.isPluginMcpAllowedForRole(provider, role)) continue;
+      if (!provider.isEnabled()) continue;
+      out.push({
+        pluginId: provider.pluginId,
+        serverName: provider.serverName,
+        getUrl: (token: string) => this.getPluginMcpUrl(provider.pluginId, token),
+      });
     }
-    return true;
+    return out;
   }
 
-  getEgoBrowserMcpUrl(token: string): string {
+  getPluginMcpUrl(pluginId: string, token: string): string {
     if (this.boundPort === null) {
       throw new Error("SchedulingMcpGateway is not started");
     }
-    return `http://127.0.0.1:${this.boundPort}/mcp/ego-browser/${token}`;
+    return `http://127.0.0.1:${this.boundPort}/mcp/plugins/${encodeURIComponent(pluginId)}/${token}`;
   }
 
   async start(): Promise<{ port: number; baseUrl: string }> {
@@ -2039,9 +2061,16 @@ export class SchedulingMcpGateway {
     res: http.ServerResponse,
   ): Promise<void> {
     const reqUrl = (req.url ?? "").split("?")[0] ?? "";
-    const egoMatch = /^\/mcp\/ego-browser\/([a-zA-Z0-9._-]+)$/.exec(reqUrl);
-    if (egoMatch) {
-      await this.handleEgoBrowserMcpRequest(req, res, egoMatch[1]!);
+    const pluginMatch = /^\/mcp\/plugins\/([a-z0-9._-]+)\/([a-zA-Z0-9._-]+)$/.exec(
+      reqUrl,
+    );
+    if (pluginMatch) {
+      await this.handlePluginMcpRequest(
+        req,
+        res,
+        decodeURIComponent(pluginMatch[1]!),
+        pluginMatch[2]!,
+      );
       return;
     }
     const match = /^\/mcp\/([a-zA-Z0-9._-]+)$/.exec(reqUrl);
@@ -2133,9 +2162,10 @@ export class SchedulingMcpGateway {
     res.end(JSON.stringify(reply));
   }
 
-  private async handleEgoBrowserMcpRequest(
+  private async handlePluginMcpRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse,
+    pluginId: string,
     token: string,
   ): Promise<void> {
     const tokenRecord = this.tokens.get(token);
@@ -2144,23 +2174,34 @@ export class SchedulingMcpGateway {
       res.end(JSON.stringify({ error: "Unauthorized or revoked MCP session token" }));
       return;
     }
-    // 严格隔离：总控（coordinator / global_coordinator）禁止调用浏览器工具
-    if (!EGO_BROWSER_ALLOWED_ROLES.has(tokenRecord.role)) {
-      res.writeHead(403, { "Content-Type": "application/json" });
+    const provider = this.pluginMcpProviders.get(pluginId);
+    if (!provider) {
+      res.writeHead(404, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          error: "FORBIDDEN_ROLE",
-          message: `Role '${tokenRecord.role}' is not allowed to invoke Ego Browser MCP tools`,
+          error: "PLUGIN_MCP_NOT_FOUND",
+          message: `Plugin MCP provider '${pluginId}' not found`,
         }),
       );
       return;
     }
-    if (!this.egoBrowserMcpHandler || !this.isEgoBrowserMcpAvailableForRole(tokenRecord.role)) {
+    // 严格隔离：总控（coordinator / global_coordinator）永远禁止调用插件工具
+    if (!this.isPluginMcpAllowedForRole(provider, tokenRecord.role)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: "FORBIDDEN_ROLE",
+          message: `Role '${tokenRecord.role}' is not allowed to invoke plugin '${pluginId}' MCP tools`,
+        }),
+      );
+      return;
+    }
+    if (!provider.isEnabled()) {
       res.writeHead(403, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           error: "PLUGIN_DISABLED",
-          message: "Ego Browser plugin or Worker MCP mounting is disabled",
+          message: `Plugin '${pluginId}' or its MCP mounting is disabled`,
         }),
       );
       return;
@@ -2211,7 +2252,7 @@ export class SchedulingMcpGateway {
     }
 
     try {
-      const result = await this.egoBrowserMcpHandler(
+      const result = await provider.handleRpc(
         (parsed && typeof parsed === "object" ? parsed : {}) as Record<string, unknown>,
       );
       if (result === null) {

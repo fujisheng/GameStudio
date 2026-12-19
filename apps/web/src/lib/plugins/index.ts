@@ -1,27 +1,45 @@
-import { defaultGamePreviewPluginRegistry } from "./registry";
+import {
+  defaultGamePreviewPluginRegistry,
+  defaultStudioToolPluginRegistry,
+} from "./registry";
 import { unityGamePreviewPlugin } from "./builtin/UnityGamePreviewPlugin";
 import { webGamePreviewPlugin } from "./builtin/WebGamePreviewPlugin";
+import { egoBrowserToolPlugin } from "./ego-browser";
 
 // 注册内置游戏预览插件（按 priority 降序匹配；新增游戏插件可在此注册或通过设置内插件 Store 动态注册）
 defaultGamePreviewPluginRegistry
   .register(unityGamePreviewPlugin)
   .register(webGamePreviewPlugin);
 
+// 注册工具插件扩展点适配器（仅在插件商店明确安装并启用后才会激活挂载 UI）
+defaultStudioToolPluginRegistry.register(egoBrowserToolPlugin);
+
 export type {
   GamePreviewPlugin,
   GamePreviewStageProps,
   GamePreviewViewport,
+  PluginDockPanelProps,
+  StudioPreviewToolbarActionContribution,
+  StudioSidebarNavContribution,
+  StudioToolPlugin,
 } from "./types";
 export {
   GamePreviewPluginRegistry,
+  StudioToolPluginRegistry,
   createDefaultBuiltinPluginRecords,
   createGamePreviewPluginRegistry,
+  createStudioToolPluginRegistry,
   defaultGamePreviewPluginRegistry,
+  defaultStudioToolPluginRegistry,
   findDisabledMatchingPreviewPlugin,
   resolveActiveGamePreviewPlugin,
+  resolveActiveToolPlugins,
   useGamePreviewPlugins,
+  useStudioToolPlugins,
   type ResolvedGamePreviewPlugin,
+  type ResolvedStudioToolPlugin,
 } from "./registry";
 export { unityGamePreviewPlugin } from "./builtin/UnityGamePreviewPlugin";
 export { webGamePreviewPlugin } from "./builtin/WebGamePreviewPlugin";
 export { createCustomGamePreviewPlugin } from "./builtin/CustomGamePreviewPlugin";
+export { egoBrowserToolPlugin } from "./ego-browser";

@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  EGO_BROWSER_PLUGIN_ID,
-  type Project,
-  type StudioPluginRecord,
-} from "@gamestudio/protocol";
+import type { Project, StudioPluginRecord } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { type ProjectDispatchState } from "../lib/api";
 import {
@@ -19,9 +15,12 @@ import { PluginErrorBoundary } from "../lib/markdown-plugins";
 import {
   createDefaultBuiltinPluginRecords,
   defaultGamePreviewPluginRegistry,
+  defaultStudioToolPluginRegistry,
   findDisabledMatchingPreviewPlugin,
   resolveActiveGamePreviewPlugin,
+  resolveActiveToolPlugins,
   useGamePreviewPlugins,
+  useStudioToolPlugins,
   type GamePreviewViewport,
 } from "../lib/plugins";
 import { useOptionalStudio } from "../lib/store";
@@ -61,6 +60,7 @@ export function ProjectPreviewView({
   const studio =
     typeof useOptionalStudio === "function" ? useOptionalStudio() : null;
   useGamePreviewPlugins(defaultGamePreviewPluginRegistry);
+  useStudioToolPlugins(defaultStudioToolPluginRegistry);
 
   const [viewport, setViewport] = useState<GamePreviewViewport>("responsive");
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -279,31 +279,33 @@ export function ProjectPreviewView({
             </a>
           )}
 
-          {studio?.openEgoBrowser &&
-            studioPlugins.some(
-              (p) =>
-                p.manifest.id === EGO_BROWSER_PLUGIN_ID &&
-                p.installed &&
-                p.enabled,
-            ) && (
-              <button
-                type="button"
-                data-testid="preview-open-ego-browser"
-                onClick={() => {
-                  const target = externalPreviewUrl
-                    ? externalPreviewUrl.startsWith("http")
-                      ? externalPreviewUrl
-                      : `${window.location.origin}${externalPreviewUrl.startsWith("/") ? "" : "/"}${externalPreviewUrl}`
-                    : undefined;
-                  studio.openEgoBrowser(target);
-                }}
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
-                title="在 Ego Light 内嵌浏览器中打开并支持 CDP / Console 实时调试"
-              >
-                <StudioIcon name="globe" size="xs" />
-                <span>Ego 浏览器</span>
-              </button>
-            )}
+          {studio?.openPluginDock &&
+            resolveActiveToolPlugins(
+              defaultStudioToolPluginRegistry,
+              studioPlugins,
+            )
+              .filter((entry) => Boolean(entry.plugin.previewToolbarAction))
+              .map(({ plugin }) => {
+                const action = plugin.previewToolbarAction!;
+                return (
+                  <button
+                    key={plugin.id}
+                    type="button"
+                    data-testid={action.testId}
+                    onClick={() => {
+                      const payload = action.buildPayload
+                        ? action.buildPayload({ externalPreviewUrl })
+                        : null;
+                      studio.openPluginDock(plugin.id, payload);
+                    }}
+                    className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+                    title={action.title}
+                  >
+                    <StudioIcon name={action.icon} size="xs" />
+                    <span>{action.label}</span>
+                  </button>
+                );
+              })}
 
           {latestJob && (
             <button

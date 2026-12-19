@@ -1,122 +1,156 @@
 ---
 status: canonical
-version: 1.0
+version: 2.0
 doc_type: architecture
 wiki: true
 ---
 
-# Ego Light 内嵌浏览器插件架构与 CDP / MCP 集成规范（`gs.ego-browser`）
+# Ego Light 独立内嵌浏览器插件架构规范（`gs.ego-browser` v2.0）
 
-本文档沉淀 GameStudio 浏览器操作场景调研、本机已安装 Ego Lite 与内嵌内核的技术选型结论，以及内置工具插件 **`gs.ego-browser`（Ego Light 内嵌浏览器）** 的前后端契约、双模内核架构、CDP 画面流交互、MCP 自动挂载与安全隔离规范。
+本文档定义 GameStudio 重构后的 **`gs.ego-browser`（Ego Light 内嵌浏览器）** 长期架构规范。相较于已废除的 v1.0 方案，v2.0 严格遵守制作人拍板的两条硬性原则：
+
+1. **自带独立隔离浏览器实例，绝不依赖也不影响本机已安装的浏览器**：彻底移除探测/调用本机 `ego lite.app`、Chrome、Edge、`ego-browser` CLI 与 `attach_local` 桥接本机桌面登录态的所有代码；插件自行托管完全独立的 Chromium 便携内核（Chrome for Testing `chrome-headless-shell`），内核二进制、独立 Profile、磁盘缓存、临时目录与截图全部隔离落在外置盘 `${STUDIO_DATA_DIR}/plugins/gs.ego-browser/` 内。
+2. **严格按现有插件系统以独立本地插件包实现，绝不直接内置**：从控制面核心与前端外壳彻底剥离 `egoBrowser` 硬编码，通过通用服务端插件宿主（`StudioPluginHost`）、通用 WS 插件通道、通用 MCP 插件网关与前端工具插件注册表（`StudioToolPluginRegistry` + `PluginDockDrawerHost`）动态装配；清单 `source: "local"`、`defaultInstalled: false`，**未安装时主界面与服务端零入口、零挂载**，仅在插件商店点击「安装」后动态激活。
 
 ---
 
-## 1. 场景盘点与「本机已安装 vs 内嵌内核」选型结论
+## 1. v1.0 → v2.0 核心决策对比
 
-### 1.1 GameStudio 中需要浏览器能力的四类核心场景
-
-| 场景 | 既有做法局限 | 接入 `gs.ego-browser` 后的能力跃迁 |
+| 维度 | v1.0（已废除） | v2.0（现行 Canonical） |
 | :--- | :--- | :--- |
-| **游戏与 Web 应用实时预览** | `<iframe>` 受跨源 `X-Frame-Options` / `CSP frame-ancestors` 限制，无法查看 Console / DOM / CDP 调试信息 | 在项目「预览」页一键送入 Ego 内嵌浏览器，突破跨源限制并实时查 Console / 语义快照 / 原生 CDP |
-| **AI Worker 网页联调与调研** | Worker 缺少统一受控的浏览器 MCP 工具，且制作人无法直观看到 AI 正在操作的页面 | 插件启用时自动为 Worker / Explorer / Integrator 注入 `gs-ego-browser` MCP（12 工具），制作人在右侧停靠画布同步观看并随时接管 |
-| **QA 自动化试玩与截图留证** | 各自寻找本机 Playwright / Chromium，状态与工作台隔离 | 共用外置盘隔离 Profile 与统一截图/语义快照/Console 收集接口 |
-| **日常边聊边查（类 Codex 内嵌浏览器）** | 频繁切换外部浏览器窗口打断对话上下文 | 桌面端右侧并排停靠（与 `ExecutionInspectorDrawer` 互斥、严守非遮挡三栏几何），支持随时展开宽幅或收起 |
-
-### 1.2 选型对比与最终决策
-
-经对本机 `/Applications/ego lite.app`（`ego-browser 0.6.5.30` / Chromium `158.0.8127.89`）与 `ego-browser` CLI 实机验证：
-
-| 候选方案 | 优点 | 缺点 | 结论 |
-| :--- | :--- | :--- | :---: |
-| **方案 A：复用本机 Ego Lite 内核 + 双模运行（独立无头内嵌内核 / 本机登录态协同）+ GameStudio 自研极简表现层 + CDP/MCP 桥接** | 零重复下载 270MB+ 内核；`--headless=new --remote-debugging-port=0 --ego-server-name=...` 可在 <1s 内零弹窗拉起独立内核并同时打通 CDP 与命名 CLI；同时支持按需切换 `attach_local` 复用已登录桌面 Ego Lite 的 Cookie 与 TaskSpace；Web / 桌面端全端一致 | Screencast 视频流相比原生子 WebView 有轻微帧编码延迟（对研发调试/浏览/表单/UI 审查完全流畅） | **选定方案** |
-| **方案 B：在安装包内置完整 Chromium / CEF 二进制** | 脱离本机安装依赖 | 安装包体积暴涨 280MB+，与本机已装 Ego Lite 版本割裂 | 否决 |
-| **方案 C：仅用前端 `<iframe>` 包装网页** | 实现成本极低 | 无法打开绝大多数外部站点（响应头拦截），无 CDP / Console / AXTree / MCP | 否决 |
-| **方案 D：仅在 Tauri 桌面端叠加原生 WebView** | 桌面端 60fps 渲染极佳 | 无法覆盖 Web/PWA 浏览器端，且 macOS WebKit 无 Chrome CDP 与 Ego CLI 生态 | 留作未来桌面端渲染加速可选项 |
+| **浏览器内核来源** | 探测并复用本机已安装的 `ego lite.app` / Chrome / Edge | 插件自有独立便携内核（Chrome for Testing `chrome-headless-shell`），零本机探测 |
+| **与本机浏览器关系** | 提供 `attach_local` 模式桥接本机桌面会话与 Cookie | **物理隔离、互不影响**：独立 Profile、缓存、临时目录（覆盖 `TMPDIR`/`TEMP`/`TMP`），并清除 `CHROME_EXECUTABLE` / `EGO_SERVER_NAME` |
+| **系统耦合度** | 直接内置进 `BUILTIN_STUDIO_PLUGIN_MANIFESTS`，并在 `app.ts` / `ws-hub.ts` / `scheduling-mcp-gateway.ts` / `AppShell.tsx` / `store.tsx` / `api.ts` 硬编码 | **全栈零核心硬编码**：独立清单 `plugins/gs.ego-browser/gs-plugin.json`，通过 `StudioPluginHost` 与 `StudioToolPluginRegistry` 注册 |
+| **默认状态** | `defaultInstalled: true`（直接出现在主界面左侧） | `defaultInstalled: false`（`source: "local"`，商店安装后才出现入口，禁用/卸载自动停机并撤除入口） |
+| **历史配置迁移** | 持久化 `mode` / `executablePath` / `cliPath` | 服务端启动同步清单时通过 `deprecatedConfigKeys` 自动清洗旧本机路径键，保留 `defaultUrl` 等有效项 |
 
 ---
 
-## 2. 总体架构与双模运行机制
+## 2. 总体架构与隔离数据边界
 
 ```mermaid
 flowchart LR
-    subgraph UI["GameStudio 前端表现层（--gs-* 极简壳）"]
-        Nav["左树入口 / 预览页快捷按钮"]
-        Dock["EgoBrowserDockDrawer\n(右侧并排停靠 / 宽幅切换)"]
-        Canvas["高清交互 Canvas\n(Screencast + 键鼠透传)"]
-        Dev["Console / @ref 快照 / CDP & MCP"]
+    subgraph UI["GameStudio 前端外壳（零插件硬编码）"]
+        Store["PluginStoreSection\n(安装 / 卸载 / 启停 / 配置)"]
+        Registry["StudioToolPluginRegistry\n(严格门禁 installed && enabled)"]
+        Nav["AppShell 左侧扩展点"]
+        Preview["ProjectPreviewView 工具栏扩展点"]
+        DockHost["PluginDockDrawerHost\n(右侧并排停靠 340..680px)"]
     end
 
-    subgraph Server["GameStudio 控制面服务端"]
-        PluginReg["StudioPluginService\n(gs.ego-browser 启停门禁)"]
-        EgoSvc["EgoBrowserService"]
-        Rest["/api/plugins/ego-browser/*"]
-        Ws["/ws/plugin/ego-browser"]
-        McpGw["SchedulingMcpGateway\n(/mcp/ego-browser/:token)"]
+    subgraph PluginUI["独立前端插件包（apps/web/src/lib/plugins/ego-browser）"]
+        WsUI["EgoBrowserWorkspace\n(独立内核准备 / Canvas / DevTools / 实例管理)"]
     end
 
-    subgraph Kernel["本机已安装 Ego Lite 复用层"]
-        Headless["模式1: embedded_kernel\nego lite --headless=new\n--remote-debugging-port=0\n--user-data-dir=<外置盘>\n--ego-server-name=gamestudio-*"]
-        LocalCli["模式2: attach_local\nego-browser nodejs CLI\n复用本机已登录 TaskSpace"]
+    subgraph Core["GameStudio 服务端核心（通用插件宿主）"]
+        PluginReg["StudioPluginService\n(studio_plugins SQLite 表)"]
+        Host["StudioPluginHost\n(路由 / WS / MCP / 生命周期回调)"]
+        WsHub["WsHub\n(/ws/plugins/:pluginId/:channel)"]
+        McpGw["SchedulingMcpGateway\n(/mcp/plugins/:pluginId/:token)"]
+    end
+
+    subgraph PluginSrv["独立服务端插件包（apps/server/src/plugins/ego-browser）"]
+        Manifest["plugins/gs.ego-browser/gs-plugin.json"]
+        Svc["EgoBrowserPluginService\n(/api/plugins/gs.ego-browser/*)"]
+        RtMgr["ManagedChromiumRuntimeManager"]
+        Cdp["CdpClient"]
+    end
+
+    subgraph IsolatedFS["外置盘隔离目录（${STUDIO_DATA_DIR}/plugins/gs.ego-browser/）"]
+        Bin["runtime/<platform>-<version>/chrome-headless-shell"]
+        Profile["profiles/default/"]
+        Cache["cache/ & downloads/ & tmp/ & screenshots/"]
     end
 
     subgraph Agents["ACP AI 会话"]
-        Worker["Worker / Explorer / Integrator\n(自动挂载 gs-ego-browser MCP)"]
-        Coord["Coordinator / Global Coordinator\n(403 严格隔离 · CONSTRAINTS §5)"]
+        Worker["Worker / Explorer / Integrator\n(按需动态挂载 gs-ego-browser MCP)"]
+        Coord["Coordinator / Global Coordinator\n(403 FORBIDDEN_ROLE 硬隔离)"]
     end
 
-    Nav --> Dock --> Canvas & Dev
-    Canvas <-->|"WebSocket 帧与键鼠事件"| Ws --> EgoSvc
-    Dev <-->|"HTTP REST"| Rest --> EgoSvc
-    PluginReg -.->|"403 PLUGIN_DISABLED"| Rest & Ws & McpGw
-    EgoSvc <-->|"CDP WebSocket"| Headless
-    EgoSvc <-->|"ego-browser CLI"| LocalCli
-    Worker <-->|"JSON-RPC 2.0"| McpGw --> EgoSvc
+    Store <--> PluginReg
+    PluginReg -.->|"installed && enabled"| Registry
+    Registry --> Nav & Preview & DockHost --> WsUI
+    WsUI <-->|"HTTP REST"| Svc
+    WsUI <-->|"WebSocket stream"| WsHub --> Svc
+    Manifest --> Host
+    Host --> Svc
+    Host --> WsHub & McpGw
+    Svc --> RtMgr --> Bin & Profile & Cache
+    Svc --> Cdp --> Bin
+    Worker <-->|"JSON-RPC 2.0"| McpGw --> Svc
     Coord -.->|"禁止访问"| McpGw
 ```
 
-### 2.1 双模式清晰边界
+---
 
-1. **`embedded_kernel`（默认推荐 · 独立内嵌内核）**：
-   - 复用本机已安装的 `ego lite.app` 可执行文件（若未安装 Ego Lite，自动降级探测本机 Chrome / Chromium，或在插件设置中指定路径覆盖）；
-   - Profile 隔离落盘至 `${STUDIO_DATA_DIR}/plugins/ego-browser/profiles/embedded`（严格遵守外置盘硬约束，不污染系统盘 `/tmp`）；
-   - 以 `--headless=new --remote-debugging-port=0 --ego-server-name=gamestudio-<pid>-<rand>` 启动纯无头内核，**零弹窗、不干扰用户日常桌面 Ego Lite 窗口**；
-   - 按需启停 `Page.startScreencast`：仅当有活跃前端 WebSocket 订阅者时推帧，无观看者时自动 `Page.stopScreencast` 避免闲置 CPU 占用。
-2. **`attach_local`（复用本机已安装 Ego 登录态）**：
-   - 通过本机 `ego-browser nodejs` CLI 直接与正在运行的桌面版 Ego Lite 通信；
-   - 支持列举桌面已有 `TaskSpace`、打开 URL 并提取语义快照、以及一键 `handOff` 将操作权交还本机桌面窗口。
+## 3. 插件自有独立 Chromium 运行时设计
+
+### 3.1 隔离目录布局
+
+全部运行时文件与数据严格位于 `${STUDIO_DATA_DIR}/plugins/gs.ego-browser/` 下（遵守外置盘硬约束，不污染系统盘 `/tmp` 与用户日常浏览器 Profile）：
+
+- `runtime/`：解压后的 `chrome-headless-shell` 独立二进制与 `runtime-manifest.json`（含版本、平台、来源通道与相对可执行路径）；
+- `profiles/default/`：独立浏览器用户数据目录（Cookie、LocalStorage、IndexedDB 与本机任何浏览器零共享）；
+- `cache/`：独立磁盘缓存目录；
+- `downloads/`：下载期临时 zip 包（解压校验完毕即清理）；
+- `tmp/`：子进程专属 `TMPDIR` / `TEMP` / `TMP`；
+- `screenshots/`：默认截图留证输出目录。
+
+### 3.2 多镜像回退下载与防 Zip-Slip 安全校验
+
+- **平台映射**：`darwin+arm64 → mac-arm64`、`darwin+x64 → mac-x64`、`win32+x64 → win64`、`win32+ia32 → win32`、`linux+x64 → linux64`。
+- **镜像源策略（`runtimeMirror`）**：
+  - `auto`（默认）：优先 `npmmirror` 镜像清单与 CDN，失败自动回退至 Google 官方 `googlechromelabs.github.io`；
+  - `npmmirror` / `official` / `custom`（支持 `customMirrorUrl` 覆盖）。
+- **并发去重与进度推送**：同一时刻多次触发 `provision` 自动共享 Promise，下载与解压进度通过 `state` WS 事件实时广播到前端进度条。
+- **Zip-Slip 安全拦截**：解压前由纯 Node 解析 ZIP Central Directory 条目名，凡出现绝对路径、Windows 盘符前缀、`..` 路径穿越段或 `\0` 字符，立即中止报错且不落盘。
+- **跨设备安全移动**：优先 `fs.renameSync`，遇到 `EXDEV` 时自动回退为保留符号链接的 `fs.cpSync(..., { verbatimSymlinks: true })` 后清理源目录。
+- **一键运维**：支持 `POST /profile/reset`（先停机再清空独立 Profile 与缓存）与 `DELETE /runtime`（清理插件私有内核文件）。
+
+### 3.3 子进程启动隔离参数
+
+启动独立便携内核 `chrome-headless-shell` 时，仅允许执行 `runtimeDir` 内部经过 `runtime-manifest.json` 校验的二进制（或显式预置资源目录），核心参数如下：
+
+- `--remote-debugging-port=0 --remote-debugging-address=127.0.0.1`
+- `--user-data-dir=<pluginDataDir>/profiles/default`
+- `--disk-cache-dir=<pluginDataDir>/cache`
+- `--no-first-run --no-default-browser-check --disable-sync --disable-extensions --disable-background-timer-throttling --disable-renderer-backgrounding --disable-component-update --disable-default-apps`
+- 环境变量显式覆写 `TMPDIR`/`TEMP`/`TMP` 至 `<pluginDataDir>/tmp`，并删除 `CHROME_EXECUTABLE` 与 `EGO_SERVER_NAME`。
 
 ---
 
-## 3. 插件契约、API 与 MCP 工具清单
+## 4. 全栈通用插件宿主与契约
 
-### 3.1 统一插件平台接入（`packages/protocol/src/plugins.ts` & `ego-browser.ts`）
+### 4.1 协议契约（`@gamestudio/protocol`）
 
-- **插件 ID**：`gs.ego-browser`（`kind: "tool"`、`source: "builtin"`、`defaultInstalled: true`、`defaultEnabled: true`）。
-- **声明式配置（`settingsSchema`）**：`mode`、`executablePath`、`cliPath`、`defaultUrl`、`autoMountWorkerMcp`、`defaultViewport`。
-- **启停门禁**：禁用或卸载后，所有动作类 HTTP API、`/api/plugins/ego-browser/mcp`、`/ws/plugin/ego-browser` 与 Worker MCP 网关一律拦截并返回 `403 PLUGIN_DISABLED`；前端自动隐藏侧栏与预览快捷入口。
+- `packages/protocol/src/plugins.ts`：
+  - `BUILTIN_STUDIO_PLUGIN_MANIFESTS` 仅保留原有的 `gs.unity-game-preview` 与 `gs.web-game-preview`，彻底移除 `gs.ego-browser`；
+  - 新增可选字段 `StudioPluginManifestSchema.contributes`（`sidebarNav` / `rightDockPanel` / `previewToolbarAction` / `wsChannels` / `mcpServerName` / `managedRuntime`），向后兼容 v1 清单。
+- `packages/protocol/src/ego-browser.ts`：
+  - 彻底移除 `EgoBrowserModeSchema`、`EgoBrowserKernelKindSchema`、`EgoBrowserDetectionSchema`、`EgoLocalTaskSpaceSchema`、`EgoBrowserSetModeBodySchema`；
+  - 新增 `EGO_BROWSER_API_PREFIX`（`/api/plugins/gs.ego-browser`）、`EGO_BROWSER_WS_PATH`（`/ws/plugins/gs.ego-browser/stream`）、`EgoBrowserRuntimeInfoSchema`、`EgoBrowserProvisionBodySchema`、`EgoBrowserResetProfileResponseSchema`；
+  - `EgoBrowserStatusResponseSchema` 聚焦自托管独立实例（`instanceId`、`runtime`、`profileDir`、`tabs`、`viewport`、`screencastActive`、`mcp`）。
 
-### 3.2 HTTP / WebSocket 接口
+### 4.2 服务端通用宿主与三大解耦通道
 
-- **REST 控制面**：
-  - `GET /api/plugins/ego-browser/status`（支持 `?refresh=1` 重新探测环境）
-  - `POST /api/plugins/ego-browser/launch` / `POST /api/plugins/ego-browser/stop` / `PATCH /api/plugins/ego-browser/mode`
-  - `POST /api/plugins/ego-browser/tabs` / `POST /api/plugins/ego-browser/tabs/:tabId/activate` / `DELETE /api/plugins/ego-browser/tabs/:tabId`
-  - `POST /api/plugins/ego-browser/navigate` / `reload` / `back` / `forward` / `viewport`
-  - `POST /api/plugins/ego-browser/snapshot` / `screenshot` / `interact` / `eval` / `cdp`
-  - `GET /api/plugins/ego-browser/console`
-  - `GET /api/plugins/ego-browser/local-spaces` / `POST /api/plugins/ego-browser/local-open` / `POST /api/plugins/ego-browser/local-handoff`
-  - `POST /api/plugins/ego-browser/mcp`（标准 MCP JSON-RPC 2.0 端点）
-- **实时画面流与交互 WS**：`/ws/plugin/ego-browser`（复用与 `/ws/client` 一致的 Cookie / Bearer Token 会话鉴权）。
+1. **`StudioPluginHost`（`apps/server/src/plugins/host.ts`）**：统一托管清单幂等同步（含 `deprecatedConfigKeys` 脏配置清洗）、HTTP 路由装配、WS 通道挂载、MCP 提供方注册、`onStateChanged` 启停通知与优雅关闭。
+2. **`WsHub` 通用插件 WS 通道**：匹配 `/ws/plugins/:pluginId/:channel`，统一校验会话 Cookie/Token（`401`）、通道存在性（`404`）与插件激活态（`403 PLUGIN_DISABLED`）。
+3. **`SchedulingMcpGateway` 通用插件 MCP 网关**：匹配 `/mcp/plugins/:pluginId/:token`，强校验 `COORDINATOR_FORBIDDEN_ROLES`（`coordinator` / `global_coordinator` 永远返回 `403 FORBIDDEN_ROLE`，严守 `CONSTRAINTS.md §5`）与插件启用态（`403 PLUGIN_DISABLED`）；`AcpRuntimeDriver` 动态遍历 `listAvailablePluginMcpServersForRole(role)` 自动挂载。
+4. **卸载/禁用即刻收口**：`PATCH /api/plugins/:pluginId` 触发 `pluginHost.notifyPluginStateChanged(plugin)`，当 `!installed || !enabled` 时 `gs.ego-browser` 立即停止运行中实例并主动关闭全部活跃 WS 连接（`1000 PLUGIN_DISABLED`）。
 
-### 3.3 MCP 工具集与角色隔离（`gs-ego-browser` · 12 工具）
+### 4.3 独立浏览器插件 API 与 MCP 工具（11 个）
 
-- **自动挂载规则**：`AcpRuntimeDriver.buildMcpServersForClient` 在 `gs.ego-browser` 启用且 `autoMountWorkerMcp !== false` 时，为 `worker` / `explorer` / `integrator` 会话自动附加 `gs-ego-browser` MCP Server（`/mcp/ego-browser/:token`）。
-- **总控隔离红线（`CONSTRAINTS.md §5`）**：`coordinator` 与 `global_coordinator` 永远不挂载 `gs-ego-browser`，且网关层对非允许角色硬拦截返回 `403 FORBIDDEN_ROLE`。
-- **内置工具**：`ego_browser_status`、`ego_browser_navigate`、`ego_browser_tabs`、`ego_browser_snapshot`、`ego_browser_click`、`ego_browser_fill`、`ego_browser_press_key`、`ego_browser_screenshot`、`ego_browser_evaluate`、`ego_browser_cdp`、`ego_browser_console`、`ego_browser_local_spaces`。
+- **REST（前缀 `/api/plugins/gs.ego-browser`）**：
+  - `GET /status`、`POST /runtime/provision`、`DELETE /runtime`、`POST /profile/reset`
+  - `POST /launch`、`POST /stop`
+  - `POST /tabs`、`POST /tabs/:tabId/activate`、`DELETE /tabs/:tabId`
+  - `POST /navigate`、`POST /reload`、`POST /back`、`POST /forward`、`POST /viewport`
+  - `POST /snapshot`、`POST /screenshot`、`POST /interact`、`POST /eval`、`POST /cdp`
+  - `GET /console`、`POST /mcp`
+- **MCP 工具（`gs-ego-browser`）**：`ego_browser_status`、`ego_browser_navigate`、`ego_browser_tabs`、`ego_browser_snapshot`、`ego_browser_click`、`ego_browser_fill`、`ego_browser_press_key`、`ego_browser_screenshot`、`ego_browser_evaluate`、`ego_browser_cdp`、`ego_browser_console`（已彻底移除 `ego_browser_local_spaces`）。
 
----
+### 4.4 前端通用扩展点与三栏布局合规
 
-## 4. UI 嵌入与硬约束合规性
-
-- **三栏布局合规（`CONSTRAINTS.md §1`）**：桌面端 `EgoBrowserDockDrawer` 与 `ExecutionInspectorDrawer` 互斥并排停靠在右侧（受 `resolveEffectivePanelWidths` 与 `PanelResizeHandle` 管控，宽度 `340..680px`），挤压中间主画布宽度，绝不使用浮层遮挡主会话流；左侧入口仅在插件启用时收纳在全局导航列表内；左下角页脚保持零改动。
-- **双主题与调色板**：全部样式复用 `--gs-*` CSS 变量，原生适配 Light / Dark 双主题与 6 套调色板。
+- **扩展点注册表（`apps/web/src/lib/plugins/registry.ts`）**：`StudioToolPluginRegistry` 严格按商店 `installed && enabled` 状态过滤，未安装或禁用时返回空数组，主界面零入口残留。
+- **并排停靠宿主（`apps/web/src/components/PluginDockDrawerHost.tsx`）**：桌面端复用 `--gs-right-panel-w`（`340..680px`）与 `PanelResizeHandle`，与 `ExecutionInspectorDrawer`、`TaskInspectorDrawer` 互斥并排占流压缩主画布，绝不覆盖主会话流；组件统一复用 `--gs-*` 变量与 Light/Dark 双主题。
+- **独立插件 UI 包（`apps/web/src/lib/plugins/ego-browser/`）**：通过 `React.lazy` 按需加载；内核未就绪时展示独立内核准备引导卡与下载进度条；运行中提供多标签页、地址栏、视口切换、中文 `compositionend` 输入透传及「Console / 语义快照 / CDP & MCP / 独立实例」四页签调试抽屉。

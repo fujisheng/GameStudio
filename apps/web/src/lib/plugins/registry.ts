@@ -4,7 +4,7 @@ import {
   type Project,
   type StudioPluginRecord,
 } from "@gamestudio/protocol";
-import type { GamePreviewPlugin } from "./types";
+import type { GamePreviewPlugin, StudioToolPlugin } from "./types";
 import { createCustomGamePreviewPlugin } from "./builtin/CustomGamePreviewPlugin";
 
 export function createDefaultBuiltinPluginRecords(): StudioPluginRecord[] {
@@ -184,4 +184,112 @@ export function findDisabledMatchingPreviewPlugin(
     )
     .sort((a, b) => b.manifest.priority - a.manifest.priority);
   return candidates[0] ?? null;
+}
+
+export interface ResolvedStudioToolPlugin {
+  plugin: StudioToolPlugin;
+  record: StudioPluginRecord;
+}
+
+/** 通用工具类前端插件注册表：严格受插件商店 installed && enabled 状态门禁控制 */
+export class StudioToolPluginRegistry {
+  private readonly plugins = new Map<string, StudioToolPlugin>();
+  private readonly registrationOrder = new Map<string, number>();
+  private readonly listeners = new Set<() => void>();
+  private seq = 0;
+  private cachedList: StudioToolPlugin[] = [];
+
+  private rebuildList(): void {
+    this.cachedList = Array.from(this.plugins.values()).sort((a, b) => {
+      const pa = a.priority ?? 100;
+      const pb = b.priority ?? 100;
+      if (pb !== pa) return pb - pa;
+      const oa = this.registrationOrder.get(a.id) ?? 0;
+      const ob = this.registrationOrder.get(b.id) ?? 0;
+      return oa - ob;
+    });
+  }
+
+  private notify(): void {
+    this.rebuildList();
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
+  register(plugin: StudioToolPlugin): this {
+    if (!this.registrationOrder.has(plugin.id)) {
+      this.registrationOrder.set(plugin.id, ++this.seq);
+    }
+    this.plugins.set(plugin.id, plugin);
+    this.notify();
+    return this;
+  }
+
+  unregister(pluginId: string): boolean {
+    const removed = this.plugins.delete(pluginId);
+    this.registrationOrder.delete(pluginId);
+    if (removed) {
+      this.notify();
+    }
+    return removed;
+  }
+
+  getPlugin(pluginId: string): StudioToolPlugin | undefined {
+    return this.plugins.get(pluginId);
+  }
+
+  listPlugins = (): StudioToolPlugin[] => {
+    return this.cachedList;
+  };
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+}
+
+export function createStudioToolPluginRegistry(
+  plugins: readonly StudioToolPlugin[] = [],
+): StudioToolPluginRegistry {
+  const registry = new StudioToolPluginRegistry();
+  for (const plugin of plugins) {
+    registry.register(plugin);
+  }
+  return registry;
+}
+
+export const defaultStudioToolPluginRegistry = createStudioToolPluginRegistry();
+
+export function useStudioToolPlugins(
+  registry: StudioToolPluginRegistry = defaultStudioToolPluginRegistry,
+): StudioToolPlugin[] {
+  return useSyncExternalStore(
+    registry.subscribe,
+    registry.listPlugins,
+    registry.listPlugins,
+  );
+}
+
+/** 仅返回商店中明确已安装且已启用的工具插件（未安装或禁用一律零挂载） */
+export function resolveActiveToolPlugins(
+  registry: StudioToolPluginRegistry,
+  records?: ReadonlyArray<StudioPluginRecord>,
+): ResolvedStudioToolPlugin[] {
+  if (!records || records.length === 0) return [];
+  const recordById = new Map<string, StudioPluginRecord>();
+  for (const rec of records) {
+    recordById.set(rec.manifest.id, rec);
+  }
+  const active: ResolvedStudioToolPlugin[] = [];
+  for (const plugin of registry.listPlugins()) {
+    const rec = recordById.get(plugin.id);
+    if (!rec || !rec.installed || !rec.enabled) {
+      continue;
+    }
+    active.push({ plugin, record: rec });
+  }
+  return active;
 }

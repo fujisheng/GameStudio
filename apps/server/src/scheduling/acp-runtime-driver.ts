@@ -384,18 +384,20 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       servers.push(buildStdioBridgeServerConfig(serverName, httpUrl));
     }
 
-    // 仅当 Ego Browser 插件启用且允许挂载时，为 Worker / Explorer / Integrator 自动附加 gs-ego-browser MCP
-    if (this.options.mcpGateway.isEgoBrowserMcpAvailableForRole?.(role)) {
-      const egoUrl = this.options.mcpGateway.getEgoBrowserMcpUrl(mcpToken);
+    // 动态挂载已启用且允许当前角色访问的插件 MCP 服务（总控角色在网关层硬隔离）
+    const pluginServers =
+      this.options.mcpGateway.listAvailablePluginMcpServersForRole?.(role) ?? [];
+    for (const ps of pluginServers) {
+      const pluginUrl = ps.getUrl(mcpToken);
       if (useHttp) {
         servers.push({
           type: "http",
-          name: "gs-ego-browser",
-          url: egoUrl,
+          name: ps.serverName,
+          url: pluginUrl,
           headers: [],
         });
       } else {
-        servers.push(buildStdioBridgeServerConfig("gs-ego-browser", egoUrl));
+        servers.push(buildStdioBridgeServerConfig(ps.serverName, pluginUrl));
       }
     }
 

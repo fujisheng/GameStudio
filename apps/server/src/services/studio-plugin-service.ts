@@ -83,9 +83,19 @@ export class StudioPluginService {
 
   /** 确保全部内置插件清单已同步写入 SQLite 注册表（保留用户启停与配置） */
   ensureBuiltinPluginsSeeded(): void {
+    this.syncPluginManifests(BUILTIN_STUDIO_PLUGIN_MANIFESTS);
+  }
+
+  /** 将一组插件清单幂等同步写入 SQLite 注册表（保留用户启停与有效配置，支持清洗废弃配置键） */
+  syncPluginManifests(
+    manifests: ReadonlyArray<StudioPluginManifest>,
+    options?: {
+      sanitizeConfigKeysByPluginId?: Record<string, ReadonlyArray<string>>;
+    },
+  ): void {
     const now = Date.now();
     const selectStmt = this.db.prepare(
-      "SELECT id, manifest_json FROM studio_plugins WHERE id = ? LIMIT 1",
+      "SELECT id, manifest_json, source, kind, config_json FROM studio_plugins WHERE id = ? LIMIT 1",
     );
     const insertStmt = this.db.prepare(
       `INSERT INTO studio_plugins (
@@ -95,15 +105,21 @@ export class StudioPluginService {
     );
     const updateManifestStmt = this.db.prepare(
       `UPDATE studio_plugins
-       SET manifest_json = ?, source = ?, kind = ?, updated_at = ?
+       SET manifest_json = ?, source = ?, kind = ?, config_json = ?, updated_at = ?
        WHERE id = ?`,
     );
 
     const tx = this.db.transaction(() => {
-      for (const manifest of BUILTIN_STUDIO_PLUGIN_MANIFESTS) {
+      for (const manifest of manifests) {
         const manifestJson = stringifyJson(manifest);
         const existing = selectStmt.get(manifest.id) as
-          | { id: string; manifest_json: string }
+          | {
+              id: string;
+              manifest_json: string;
+              source: string;
+              kind: string;
+              config_json: string;
+            }
           | undefined;
         if (!existing) {
           const initialConfig: Record<string, unknown> = {};
@@ -124,14 +140,42 @@ export class StudioPluginService {
             now,
             now,
           );
-        } else if (existing.manifest_json !== manifestJson) {
-          updateManifestStmt.run(
-            manifestJson,
-            manifest.source,
-            manifest.kind,
-            now,
-            manifest.id,
-          );
+        } else {
+          const sanitizeKeys =
+            options?.sanitizeConfigKeysByPluginId?.[manifest.id] ?? [];
+          let nextConfigJson = existing.config_json;
+          let configChanged = false;
+          if (sanitizeKeys.length > 0) {
+            const parsedConfig = parseJson<Record<string, unknown>>(
+              existing.config_json,
+              {},
+            );
+            for (const key of sanitizeKeys) {
+              if (Object.prototype.hasOwnProperty.call(parsedConfig, key)) {
+                delete parsedConfig[key];
+                configChanged = true;
+              }
+            }
+            if (configChanged) {
+              nextConfigJson = stringifyJson(parsedConfig);
+            }
+          }
+
+          if (
+            existing.manifest_json !== manifestJson ||
+            existing.source !== manifest.source ||
+            existing.kind !== manifest.kind ||
+            configChanged
+          ) {
+            updateManifestStmt.run(
+              manifestJson,
+              manifest.source,
+              manifest.kind,
+              nextConfigJson,
+              now,
+              manifest.id,
+            );
+          }
         }
       }
     });
