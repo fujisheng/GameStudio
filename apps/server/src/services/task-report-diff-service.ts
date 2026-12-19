@@ -506,6 +506,7 @@ function buildDiffRawUrl(
 }
 
 const MAX_IMMUTABLE_MANIFEST_CACHE = 64;
+const FULL_COMMIT_SHA_RE = /^[0-9a-f]{40}$/i;
 
 export class TaskReportDiffService {
   private readonly commitRangeManifestCache = new Map<string, GitManifestEntry[]>();
@@ -768,7 +769,11 @@ export class TaskReportDiffService {
   private collectGitEntries(
     ctx: Extract<ResolvedGitContext, { available: true }>,
   ): GitManifestEntry[] {
-    if (ctx.mode === "commit_range" && ctx.headRef) {
+    const isImmutableShaPair =
+      ctx.mode === "commit_range" &&
+      FULL_COMMIT_SHA_RE.test(ctx.baseRef) &&
+      Boolean(ctx.headRef && FULL_COMMIT_SHA_RE.test(ctx.headRef));
+    if (isImmutableShaPair) {
       const cacheKey = `${ctx.gitCwd}::${ctx.baseRef}::${ctx.headRef}`;
       const cached = this.commitRangeManifestCache.get(cacheKey);
       if (cached) {
@@ -777,21 +782,23 @@ export class TaskReportDiffService {
         return cached;
       }
       const computed = this.computeGitEntriesUncached(ctx);
-      this.commitRangeManifestCache.set(cacheKey, computed);
-      if (this.commitRangeManifestCache.size > MAX_IMMUTABLE_MANIFEST_CACHE) {
-        const oldestKey = this.commitRangeManifestCache.keys().next().value;
-        if (oldestKey !== undefined) {
-          this.commitRangeManifestCache.delete(oldestKey);
+      if (computed.cacheable) {
+        this.commitRangeManifestCache.set(cacheKey, computed.entries);
+        if (this.commitRangeManifestCache.size > MAX_IMMUTABLE_MANIFEST_CACHE) {
+          const oldestKey = this.commitRangeManifestCache.keys().next().value;
+          if (oldestKey !== undefined) {
+            this.commitRangeManifestCache.delete(oldestKey);
+          }
         }
       }
-      return computed;
+      return computed.entries;
     }
-    return this.computeGitEntriesUncached(ctx);
+    return this.computeGitEntriesUncached(ctx).entries;
   }
 
   private computeGitEntriesUncached(
     ctx: Extract<ResolvedGitContext, { available: true }>,
-  ): GitManifestEntry[] {
+  ): { entries: GitManifestEntry[]; cacheable: boolean } {
     const diffRangeArgs =
       ctx.mode === "worktree" ? [ctx.baseRef] : [ctx.baseRef, ctx.headRef!];
 
@@ -904,7 +911,10 @@ export class TaskReportDiffService {
       }
     }
 
-    return entries;
+    return {
+      entries,
+      cacheable: nameStatusRes.exitCode === 0 && numstatRes.exitCode === 0,
+    };
   }
 
   private mergeWithReportFiles(

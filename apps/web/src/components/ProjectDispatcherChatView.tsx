@@ -1760,9 +1760,24 @@ export function ProjectDispatcherChatView({
       })
     : null;
 
+  // Refresh wall clock once when entering an active stage so initial elapsedMs is not stale from mount
+  const activeTurnStage =
+    derivedStatus?.stage === "received" ||
+    derivedStatus?.stage === "planning" ||
+    derivedStatus?.stage === "working"
+      ? derivedStatus.stage
+      : null;
+
+  useEffect(() => {
+    if (!activeTurnStage) {
+      return;
+    }
+    setNowMs(Date.now());
+  }, [activeTurnStage, activePendingTurn?.clientId]);
+
   // Elapsed seconds tick inside TurnExecutionStatusCard; parent only wakes once when planning timeout expires
   const needsPlanningTimeoutCheck =
-    (derivedStatus?.stage === "received" || derivedStatus?.stage === "planning") &&
+    derivedStatus?.stage === "planning" &&
     Number.isFinite(planningTimeoutMs) &&
     planningTimeoutMs > 0;
 

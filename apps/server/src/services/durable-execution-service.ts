@@ -4,7 +4,7 @@ import path from "node:path";
 import type { ProjectEngineType } from "@gamestudio/protocol";
 import { ensureProjectGitExcludeEntries } from "./gamestudio-paths.js";
 
-function execFileAsync(
+function runSubprocessAsync(
   command: string,
   args: string[],
   options: { cwd: string; timeout: number; maxBuffer?: number },
@@ -37,7 +37,7 @@ async function runGitAsync(
   timeoutMs = 4000,
 ): Promise<string | null> {
   try {
-    const res = await execFileAsync("git", args, { cwd, timeout: timeoutMs });
+    const res = await runSubprocessAsync("git", args, { cwd, timeout: timeoutMs });
     return res.stdout.trim();
   } catch {
     return null;
@@ -378,7 +378,7 @@ async function collectGitModifiedPathsAsync(
     }
   }
   try {
-    const statusRes = await execFileAsync("git", ["status", "--porcelain", "-z"], {
+    const statusRes = await runSubprocessAsync("git", ["status", "--porcelain", "-z"], {
       cwd: rootReal,
       timeout: 4000,
     });
@@ -762,7 +762,7 @@ export async function runDeterministicPostGateAsync(
           const isWin = process.platform === "win32";
           const shellBin = isWin ? process.env.ComSpec || "cmd.exe" : "/bin/sh";
           const shellArgs = isWin ? ["/d", "/s", "/c", item.command] : ["-c", item.command];
-          await execFileAsync(shellBin, shellArgs, {
+          await runSubprocessAsync(shellBin, shellArgs, {
             cwd: rootReal,
             timeout: timeoutMs,
           });

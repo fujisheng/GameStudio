@@ -802,8 +802,20 @@ export function StudioGlobalDispatcherChatView({
       })
     : null;
 
+  const activeTurnStage =
+    derivedStatus?.stage === "received" ||
+    derivedStatus?.stage === "planning" ||
+    derivedStatus?.stage === "working"
+      ? derivedStatus.stage
+      : null;
+
+  useEffect(() => {
+    if (!activeTurnStage) return;
+    setNowMs(Date.now());
+  }, [activeTurnStage, pendingTurn?.clientId]);
+
   const needsPlanningTimeoutCheck =
-    (derivedStatus?.stage === "received" || derivedStatus?.stage === "planning") &&
+    derivedStatus?.stage === "planning" &&
     Number.isFinite(planningTimeoutMs) &&
     planningTimeoutMs > 0;
 

@@ -28,7 +28,6 @@ import {
 import { parseJson, ServiceError, stringifyJson } from "./json-helpers.js";
 import { ensureProjectGitExcludeEntries } from "./gamestudio-paths.js";
 import {
-  linkJobsToKnowledge,
   scanProjectKnowledge,
   type ExcludedKnowledgeCandidate,
   type KnowledgeItemRef,
@@ -1651,13 +1650,16 @@ export class TaskReportService {
         ]
       : [];
 
+    const linked = new Map<
+      string,
+      { deliverables: KnowledgeItemRef[]; referencedDocs: KnowledgeItemRef[] }
+    >();
     const fullKnowledge = scanProjectKnowledge(
       projectId,
       workspaceRoot,
-      [],
-      { admission: "all" },
+      knowledgeJobs,
+      { admission: "all", outLinked: linked },
     );
-    const linked = linkJobsToKnowledge(knowledgeJobs, fullKnowledge.items);
     const itemByPath = new Map<string, ProjectKnowledgeItem>(
       fullKnowledge.items.map((item) => [item.path, item]),
     );
@@ -1737,13 +1739,16 @@ export class TaskReportService {
       finishedAt: j.finished_at,
     }));
 
+    const linked = new Map<
+      string,
+      { deliverables: KnowledgeItemRef[]; referencedDocs: KnowledgeItemRef[] }
+    >();
     const fullKnowledge = scanProjectKnowledge(
       projectId,
       workspaceRoot,
-      [],
-      { admission: "all" },
+      knowledgeJobs,
+      { admission: "all", outLinked: linked },
     );
-    const linked = linkJobsToKnowledge(knowledgeJobs, fullKnowledge.items);
     const itemByPath = new Map<string, ProjectKnowledgeItem>(
       fullKnowledge.items.map((item) => [item.path, item]),
     );

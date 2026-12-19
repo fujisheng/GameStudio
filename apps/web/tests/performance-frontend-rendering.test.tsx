@@ -1,6 +1,8 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ProjectDispatcherChatView } from "../src/components/ProjectDispatcherChatView";
 import { TurnExecutionStatusCard } from "../src/components/TurnExecutionStatusCard";
 import { StudioProvider, useStudio } from "../src/lib/store";
 import type { DerivedTurnExecutionStatus } from "../src/lib/dispatch-turn-status";
@@ -167,14 +169,19 @@ describe("Frontend rendering, localized 1s clock, and WS-aware polling optimizat
     expect(parentRenders).toBe(1);
   });
 
-  it("delivers all worker.stream chunks to subscribers while throttling redundant StudioContext re-renders", async () => {
+  it("delivers all worker.stream chunks to subscribers while throttling redundant StudioContext re-renders and flushing trailing latestSnippet", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     installBaseFetchMock();
     const receivedChunks: string[] = [];
     let unrelatedRenders = 0;
+    let latestObservedSnippet: string | null = null;
 
     function SubscriberProbe() {
-      const { projects, wsStatus, subscribeWorkerStream } = useStudio();
+      const { projects, wsStatus, subscribeWorkerStream, liveWorkerActivityByTicketId } =
+        useStudio();
       unrelatedRenders += 1;
+      latestObservedSnippet =
+        liveWorkerActivityByTicketId["tkt-stream-1"]?.latestSnippet ?? null;
       useEffect(() => {
         return subscribeWorkerStream("tkt-stream-1", (ev) => {
           receivedChunks.push(ev.entry.body);
@@ -236,6 +243,137 @@ describe("Frontend rendering, localized 1s clock, and WS-aware polling optimizat
     expect(receivedChunks).toHaveLength(10);
     // Unrelated StudioContext consumers must NOT re-render 10 times for a single 200ms burst
     expect(unrelatedRenders - rendersBeforeBurst).toBeLessThanOrEqual(2);
+
+    // After the 500ms throttle window closes, the trailing latestSnippet ("Streaming chunk 10") must be flushed!
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(latestObservedSnippet).toContain("Streaming chunk 10");
+  });
+
+  it("does not enter a 250ms infinite timeout loop when a turn stays in received stage past planningTimeoutMs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const now = Date.now();
+    const project = {
+      id: "proj-loop",
+      slug: "proj-loop",
+      name: "LoopProj",
+      description: "",
+      engineType: "web",
+      priority: 80,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/auth/me")) {
+        return jsonResponse({
+          user: {
+            id: "u1",
+            username: "admin",
+            displayName: "Admin",
+            role: "admin",
+            isActive: true,
+            mustChangePassword: false,
+            allProjects: true,
+            permissions: [],
+            projectAccess: [],
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          producerMemberId: "m1",
+        });
+      }
+      const baseDispatchState = {
+        thread: {
+          projectId: "proj-loop",
+          status: "idle",
+          activeGoal: "",
+          latestDigest: "",
+          updatedAt: now,
+        },
+        messages: [],
+        jobs: [],
+        skills: [],
+        knowledgeCount: 0,
+        compactionsCount: 0,
+        pendingEvolutionsCount: 0,
+        archivedJobsCount: 0,
+        archivedDagTasksCount: 0,
+      };
+      if (url.includes("/api/projects/proj-loop/dispatch/messages") && init?.method === "POST") {
+        // Accepted 202 while thread stays idle -> stage stays "received"
+        return jsonResponse(
+          {
+            thread: baseDispatchState.thread,
+            userMessage: {
+              id: "msg-u1",
+              projectId: "proj-loop",
+              role: "user",
+              kind: "text",
+              contentMd: "hello loop guard",
+              payload: {},
+              status: "sent",
+              decisionChoice: null,
+              createdAt: Date.now(),
+              resolvedAt: null,
+            },
+          },
+          202,
+        );
+      }
+      if (url.includes("/api/projects/proj-loop/dispatch/harness")) {
+        return jsonResponse({ explorePlan: null, tasteProfile: null, hooks: { rules: [] } });
+      }
+      if (url.includes("/api/projects/proj-loop/dispatch")) {
+        return jsonResponse(baseDispatchState);
+      }
+      if (url.includes("/api/projects")) return jsonResponse({ projects: [project] });
+      if (url.includes("/api/dispatch/overview")) {
+        return jsonResponse({ projects: [], pendingDecisions: [], activeWorkersTotal: 0 });
+      }
+      if (url.includes("/api/dispatch/runtime/status")) {
+        return jsonResponse({ status: { online: true, providers: [], checkedAt: now } });
+      }
+      if (url.includes("/api/dispatch/settings")) {
+        return jsonResponse({ settings: { activeAgent: "codex" } });
+      }
+      if (url.includes("/api/dispatch/subscription-usage")) {
+        return jsonResponse({ usage: { checkedAt: now, providers: [] } });
+      }
+      if (url.includes("/api/inbox")) return jsonResponse({ blockers: [], gates: [] });
+      if (url.includes("/healthz")) return jsonResponse({ status: "ok", serverVersion: "0.4.17" });
+      return jsonResponse({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(
+      <StudioProvider>
+        <ProjectDispatcherChatView planningTimeoutMs={400} />
+      </StudioProvider>,
+    );
+
+    const input = await screen.findByTestId("dispatch-chat-input");
+    await user.type(input, "hello loop guard");
+    await user.click(screen.getByTestId("dispatch-chat-send"));
+
+    await waitFor(() => {
+      const card = screen.queryByTestId("message-execution-status");
+      expect(card).not.toBeNull();
+      expect(card?.getAttribute("data-stage")).toBe("received");
+    });
+
+    const timeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    const callsBefore = timeoutSpy.mock.calls.filter(([, ms]) => ms === 250).length;
+
+    await act(async () => {
+      vi.advanceTimersByTime(2_500);
+    });
+
+    const callsAfter = timeoutSpy.mock.calls.filter(([, ms]) => ms === 250).length;
+    // Must NOT enter a 250ms re-render loop (was ~8 calls in 2s!)
+    expect(callsAfter - callsBefore).toBe(0);
   });
 
   it("backs off global background polling when WebSocket is connected and restores fast fallback on disconnect", async () => {

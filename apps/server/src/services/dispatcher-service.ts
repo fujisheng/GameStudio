@@ -86,7 +86,6 @@ import {
 import type { ProjectService } from "./project-service.js";
 import type { SkillService } from "./skill-service.js";
 import {
-  linkJobsToKnowledge,
   readKnowledgeTextFile,
   resolveKnowledgeRawFile,
   resolveProjectWorkspaceRoot,
@@ -2274,8 +2273,13 @@ export class DispatcherService {
     const project = this.projectService.getProjectById(projectId);
     const settings = this.getSettings();
     const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
-    const listing = scanProjectKnowledge(projectId, workspaceRoot, []);
-    const linked = linkJobsToKnowledge(jobs, listing.items);
+    const linked = new Map<
+      string,
+      { deliverables: KnowledgeItemRef[]; referencedDocs: KnowledgeItemRef[] }
+    >();
+    const listing = scanProjectKnowledge(projectId, workspaceRoot, jobs, {
+      outLinked: linked,
+    });
     const preloadedTickets = this.schedulingOrchestrator.engine.listTickets(projectId);
     const ticketById = new Map(preloadedTickets.map((t) => [t.id, t]));
     const enrichedJobs: OrcaWorkerJob[] = jobs.map((job) => {

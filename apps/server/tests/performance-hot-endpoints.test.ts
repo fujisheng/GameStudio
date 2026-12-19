@@ -207,4 +207,118 @@ describe("Hot-endpoint caches and N+1 elimination", () => {
       db.close();
     }
   });
+
+  it("reuses single-pass scanProjectKnowledge outLinked and preserves producedByJobId on governance.excludedItems", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gs-perf-excluded-"));
+    dirs.push(dir);
+    const qaDir = path.join(dir, "docs", "qa");
+    fs.mkdirSync(qaDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(qaDir, "temp-smoke-note.md"),
+      "---\nwiki: false\ndoc_type: process_artifact\n---\n# Temp Smoke Note\n",
+      "utf8",
+    );
+    const now = Date.now();
+    const outLinked = new Map();
+    const listing = scanProjectKnowledge(
+      "proj-ex",
+      dir,
+      [
+        {
+          id: "tkt-qa-1",
+          roleLabel: "QA测试",
+          taskTitle: "QA Smoke",
+          specMd: "Run smoke",
+          resultSummary: "Produced docs/qa/temp-smoke-note.md",
+          status: "done",
+          startedAt: now - 5000,
+          createdAt: now - 5000,
+          finishedAt: now,
+        },
+      ],
+      { admission: "all", outLinked } as never,
+    );
+    const excluded = listing.governance?.excludedItems.find(
+      (e) => e.path === "docs/qa/temp-smoke-note.md",
+    );
+    expect(excluded?.producedByJobId).toBe("tkt-qa-1");
+    expect(outLinked.get("tkt-qa-1")?.deliverables.some((d: { path: string }) => d.path === "docs/qa/temp-smoke-note.md")).toBe(true);
+  });
+
+  it("does not cache non-40-char symbolic refs or failed git diffs in TaskReportDiffService", () => {
+    const dbDir = fs.mkdtempSync(path.join(os.tmpdir(), "gs-perf-diffguard-"));
+    dirs.push(dbDir);
+    const { repoDir, baseSha, headSha } = createGitRepoWithCommit("gs-perf-diffguard-repo-");
+    dirs.push(repoDir);
+
+    const db = openDatabase(dbDir);
+    runMigrations(db);
+    try {
+      const now = Date.now();
+      db.prepare(
+        `INSERT INTO projects (id, slug, name, description, engine_type, created_at, updated_at)
+         VALUES ('proj-dg', 'proj-dg', 'DiffGuardProj', '', 'web', ?, ?)`,
+      ).run(now, now);
+
+      // Task using symbolic base_git_ref ("HEAD~1") and merge_commit_sha ("HEAD") — NOT 40-char immutable SHAs
+      db.prepare(
+        `INSERT INTO scheduling_tickets (
+           id, project_id, title, mandate, status, base_git_ref, merge_commit_sha, target_branch, created_at, updated_at
+         ) VALUES ('tkt-sym', 'proj-dg', 'Sym', 'M', 'merged', 'HEAD~1', 'HEAD', 'main', ?, ?)`,
+      ).run(now, now);
+
+      // Task using full 40-char immutable SHAs
+      db.prepare(
+        `INSERT INTO scheduling_tickets (
+           id, project_id, title, mandate, status, base_git_ref, merge_commit_sha, target_branch, created_at, updated_at
+         ) VALUES ('tkt-sha', 'proj-dg', 'Sha', 'M', 'merged', ?, ?, 'main', ?, ?)`,
+      ).run(baseSha, headSha, now, now);
+
+      const diffService = new TaskReportDiffService(db);
+      const computeSpy = vi.spyOn(
+        diffService as unknown as {
+          computeGitEntriesUncached: (ctx: unknown) => { entries: unknown[]; cacheable: boolean } | unknown[];
+        },
+        "computeGitEntriesUncached",
+      );
+
+      // 1. Symbolic refs must NOT be cached across calls
+      diffService.listDiffFiles({
+        projectId: "proj-dg",
+        taskId: "tkt-sym",
+        workspaceRoot: repoDir,
+        reportChangedFiles: [],
+      });
+      diffService.listDiffFiles({
+        projectId: "proj-dg",
+        taskId: "tkt-sym",
+        workspaceRoot: repoDir,
+        reportChangedFiles: [],
+      });
+      expect(computeSpy).toHaveBeenCalledTimes(2);
+
+      // 2. Transient failed git diff (cacheable: false) must NOT poison the cache for a 40-char SHA range
+      computeSpy.mockClear();
+      computeSpy.mockReturnValueOnce({ entries: [], cacheable: false });
+      const firstFailed = diffService.listDiffFiles({
+        projectId: "proj-dg",
+        taskId: "tkt-sha",
+        workspaceRoot: repoDir,
+        reportChangedFiles: [],
+      });
+      expect(firstFailed.files).toHaveLength(0);
+
+      // Second call must retry and compute real entries instead of serving the cached empty array
+      const secondRecovered = diffService.listDiffFiles({
+        projectId: "proj-dg",
+        taskId: "tkt-sha",
+        workspaceRoot: repoDir,
+        reportChangedFiles: [],
+      });
+      expect(computeSpy).toHaveBeenCalledTimes(2);
+      expect(secondRecovered.files.some((f) => f.path === "app.ts")).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
 });

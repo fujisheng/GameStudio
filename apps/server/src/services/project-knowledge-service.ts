@@ -122,6 +122,14 @@ export interface ScanKnowledgeOptions {
   docType?: KnowledgeDocType | "all";
   sort?: KnowledgeSortBy;
   q?: string;
+  /** 可选输出映射：复用单次内部 linkJobsToKnowledge 的关联结果，避免调用方二次关联 */
+  outLinked?: Map<
+    string,
+    {
+      deliverables: KnowledgeItemRef[];
+      referencedDocs: KnowledgeItemRef[];
+    }
+  >;
 }
 
 export interface KnowledgeJobInput {
@@ -1325,7 +1333,12 @@ export function scanProjectKnowledge(
   }
 
   if (jobs.length > 0 && allScannedItems.length > 0) {
-    linkJobsToKnowledge(jobs, allScannedItems);
+    const linkedMap = linkJobsToKnowledge(jobs, allScannedItems);
+    if (options?.outLinked) {
+      for (const [jobId, refs] of linkedMap.entries()) {
+        options.outLinked.set(jobId, refs);
+      }
+    }
   }
 
   const admittedItems = allScannedItems

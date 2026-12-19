@@ -2019,6 +2019,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const dispatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevDecisionCountRef = useRef<number | null>(null);
   const dagTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const liveWorkerActivityByTicketRef = useRef<
+    Record<string, LiveWorkerActivitySnapshot>
+  >({});
+  const workerActivityTrailingTimersRef = useRef<
+    Record<string, ReturnType<typeof setTimeout>>
+  >({});
+  const pendingWorkerActivityByTicketRef = useRef<
+    Record<string, LiveWorkerActivitySnapshot>
+  >({});
   const refreshAllInFlightRef = useRef<Promise<void> | null>(null);
   const refreshAllDirtyRef = useRef(false);
   const refreshAllOverrideUserRef = useRef<User | null | undefined>(undefined);
@@ -2076,6 +2085,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearTimeout(timer);
     }
     dagTimersRef.current = {};
+    for (const timer of Object.values(workerActivityTrailingTimersRef.current)) {
+      clearTimeout(timer);
+    }
+    workerActivityTrailingTimersRef.current = {};
+    pendingWorkerActivityByTicketRef.current = {};
   }, []);
 
   const bumpTaskVersion = useCallback((taskId: string) => {
@@ -3300,66 +3314,100 @@ export function StudioProvider({ children }: { children: ReactNode }) {
               } catch {}
             }
           }
-          setLiveWorkerActivityByTicketId((prev) => {
-            const existing = prev[ev.ticketId];
-            const nowTs = ev.ts || Date.now();
-            const derivedPhase: WorkerLiveActivityProtocol["phase"] =
-              ev.entry.kind === "tool_call" && ev.entry.toolStatus === "running"
-                ? "tool_running"
-                : ev.entry.kind === "thinking"
-                  ? "thinking"
-                  : ev.entry.kind === "assistant_message"
-                    ? "responding"
-                    : existing?.activity.phase ?? "thinking";
-            const activity: WorkerLiveActivityProtocol = ev.liveActivity
-              ? ev.liveActivity
-              : {
-                  phase: derivedPhase,
-                  currentToolTitle:
-                    derivedPhase === "tool_running"
-                      ? `${ev.entry.toolTitle ?? "tool"}${ev.entry.toolInputSummary ? ` ${ev.entry.toolInputSummary}` : ""}`.trim()
-                      : null,
-                  lastEventAt: nowTs,
-                  phaseStartedAt:
-                    existing?.activity.phase === derivedPhase
-                      ? existing.activity.phaseStartedAt
-                      : nowTs,
-                  toolCallCount:
-                    (existing?.activity.toolCallCount ?? 0) +
-                    (ev.entry.kind === "tool_call" && ev.entry.subject === "tool_call" ? 1 : 0),
-                  consecutiveFailureStreak: existing?.activity.consecutiveFailureStreak ?? 0,
-                };
-            const nextSnippet = summarizeStreamEntrySnippet(ev.entry) ?? existing?.latestSnippet ?? null;
-            if (existing) {
-              const phaseUnchanged = existing.activity.phase === activity.phase;
-              const toolUnchanged =
-                (existing.activity.currentToolTitle ?? null) ===
-                (activity.currentToolTitle ?? null);
-              const countUnchanged =
-                existing.activity.toolCallCount === activity.toolCallCount &&
-                existing.activity.consecutiveFailureStreak ===
-                  activity.consecutiveFailureStreak;
-              const withinThrottleWindow = nowTs - existing.updatedAt < 500;
-              if (
-                phaseUnchanged &&
-                toolUnchanged &&
-                countUnchanged &&
-                (existing.latestSnippet === nextSnippet || withinThrottleWindow)
-              ) {
-                return prev;
+          const committed = liveWorkerActivityByTicketRef.current[ev.ticketId];
+          const latestBase =
+            pendingWorkerActivityByTicketRef.current[ev.ticketId] ?? committed;
+          const nowTs = ev.ts || Date.now();
+          const derivedPhase: WorkerLiveActivityProtocol["phase"] =
+            ev.entry.kind === "tool_call" && ev.entry.toolStatus === "running"
+              ? "tool_running"
+              : ev.entry.kind === "thinking"
+                ? "thinking"
+                : ev.entry.kind === "assistant_message"
+                  ? "responding"
+                  : latestBase?.activity.phase ?? "thinking";
+          const activity: WorkerLiveActivityProtocol = ev.liveActivity
+            ? ev.liveActivity
+            : {
+                phase: derivedPhase,
+                currentToolTitle:
+                  derivedPhase === "tool_running"
+                    ? `${ev.entry.toolTitle ?? "tool"}${ev.entry.toolInputSummary ? ` ${ev.entry.toolInputSummary}` : ""}`.trim()
+                    : null,
+                lastEventAt: nowTs,
+                phaseStartedAt:
+                  latestBase?.activity.phase === derivedPhase
+                    ? latestBase.activity.phaseStartedAt
+                    : nowTs,
+                toolCallCount:
+                  (latestBase?.activity.toolCallCount ?? 0) +
+                  (ev.entry.kind === "tool_call" && ev.entry.subject === "tool_call" ? 1 : 0),
+                consecutiveFailureStreak: latestBase?.activity.consecutiveFailureStreak ?? 0,
+              };
+          const nextSnippet =
+            summarizeStreamEntrySnippet(ev.entry) ?? latestBase?.latestSnippet ?? null;
+          const nextSnapshot: LiveWorkerActivitySnapshot = {
+            projectId: ev.projectId,
+            ticketId: ev.ticketId,
+            activity,
+            latestSnippet: nextSnippet,
+            updatedAt: nowTs,
+          };
+
+          if (committed) {
+            const phaseUnchanged = committed.activity.phase === activity.phase;
+            const toolUnchanged =
+              (committed.activity.currentToolTitle ?? null) ===
+              (activity.currentToolTitle ?? null);
+            const countUnchanged =
+              committed.activity.toolCallCount === activity.toolCallCount &&
+              committed.activity.consecutiveFailureStreak ===
+                activity.consecutiveFailureStreak;
+            if (phaseUnchanged && toolUnchanged && countUnchanged) {
+              if (committed.latestSnippet === nextSnippet) {
+                break;
+              }
+              const elapsed = nowTs - committed.updatedAt;
+              if (elapsed < 500) {
+                pendingWorkerActivityByTicketRef.current[ev.ticketId] = nextSnapshot;
+                if (!workerActivityTrailingTimersRef.current[ev.ticketId]) {
+                  const ticketId = ev.ticketId;
+                  const delayMs = Math.max(16, 500 - Math.max(0, elapsed));
+                  workerActivityTrailingTimersRef.current[ticketId] = setTimeout(() => {
+                    delete workerActivityTrailingTimersRef.current[ticketId];
+                    const pending = pendingWorkerActivityByTicketRef.current[ticketId];
+                    delete pendingWorkerActivityByTicketRef.current[ticketId];
+                    if (!pending) return;
+                    liveWorkerActivityByTicketRef.current = {
+                      ...liveWorkerActivityByTicketRef.current,
+                      [ticketId]: pending,
+                    };
+                    setLiveWorkerActivityByTicketId((prev) => ({
+                      ...prev,
+                      [ticketId]: pending,
+                    }));
+                  }, delayMs);
+                }
+                break;
               }
             }
-            return {
-              ...prev,
-              [ev.ticketId]: {
-                projectId: ev.projectId,
-                ticketId: ev.ticketId,
-                activity,
-                latestSnippet: nextSnippet,
-                updatedAt: nowTs,
-              },
-            };
-          });
+          }
+
+          const existingTrailingTimer =
+            workerActivityTrailingTimersRef.current[ev.ticketId];
+          if (existingTrailingTimer) {
+            clearTimeout(existingTrailingTimer);
+            delete workerActivityTrailingTimersRef.current[ev.ticketId];
+          }
+          delete pendingWorkerActivityByTicketRef.current[ev.ticketId];
+          liveWorkerActivityByTicketRef.current = {
+            ...liveWorkerActivityByTicketRef.current,
+            [ev.ticketId]: nextSnapshot,
+          };
+          setLiveWorkerActivityByTicketId((prev) => ({
+            ...prev,
+            [ev.ticketId]: nextSnapshot,
+          }));
           break;
         }
         case "lan.pairing_updated":
@@ -3947,6 +3995,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setSubscriptionUsage(null);
     setSubscriptionUsageError(null);
     setLanDiscoveryStatus(null);
+    liveWorkerActivityByTicketRef.current = {};
     setLiveWorkerActivityByTicketId({});
     clearWorkerSessionFocus();
     prevLanPendingCountRef.current = null;
