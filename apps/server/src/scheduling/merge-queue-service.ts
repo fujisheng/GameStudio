@@ -62,6 +62,54 @@ interface MergeQueueRow {
   merged_at: number | null;
 }
 
+const RUNTIME_AUTO_LEDGER_PATHS = new Set([
+  "docs/_ledger/STATE_DIGEST.md",
+  "docs/_ledger/REPO_MAP.md",
+  ".gamestudio/_ledger/STATE_DIGEST.md",
+  ".gamestudio/_ledger/REPO_MAP.md",
+]);
+
+async function inspectRuntimeAutoLedgerOnlyDirty(rootReal: string): Promise<{
+  tracked: string[];
+  untracked: string[];
+} | null> {
+  const [stagedRes, deletedRes, modifiedRes, untrackedRes] = await Promise.all([
+    runGitExec(rootReal, ["diff", "--cached", "--name-only"], { throwOnError: false }),
+    runGitExec(rootReal, ["diff", "--name-only", "--diff-filter=D"], { throwOnError: false }),
+    runGitExec(rootReal, ["diff", "--name-only"], { throwOnError: false }),
+    runGitExec(rootReal, ["ls-files", "--others", "--exclude-standard"], {
+      throwOnError: false,
+    }),
+  ]);
+  if (
+    stagedRes.exitCode !== 0 ||
+    deletedRes.exitCode !== 0 ||
+    modifiedRes.exitCode !== 0 ||
+    untrackedRes.exitCode !== 0
+  ) {
+    return null;
+  }
+  if (stagedRes.stdout.length > 0 || deletedRes.stdout.length > 0) {
+    return null;
+  }
+  const tracked = modifiedRes.stdout
+    .split(/\r?\n/)
+    .map((s) => s.trim().replace(/\\/g, "/"))
+    .filter(Boolean);
+  const untracked = untrackedRes.stdout
+    .split(/\r?\n/)
+    .map((s) => s.trim().replace(/\\/g, "/"))
+    .filter(Boolean);
+  const all = [...tracked, ...untracked];
+  if (all.length === 0) {
+    return { tracked: [], untracked: [] };
+  }
+  if (!all.every((p) => RUNTIME_AUTO_LEDGER_PATHS.has(p))) {
+    return null;
+  }
+  return { tracked, untracked };
+}
+
 function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
   try {
@@ -245,6 +293,44 @@ export class MergeQueueService {
       )
       .run(now, ticketId);
     return this.getItem(ticketId);
+  }
+
+  /** 手动停止工单时同步收敛未终结的合并队列项，避免残留僵尸 needs_human 记录 */
+  discardPendingForStoppedTicket(ticketId: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE scheduling_merge_queue
+         SET status = 'discarded', last_error = NULL, updated_at = ?
+         WHERE ticket_id = ? AND status NOT IN ('merged', 'discarded')`,
+      )
+      .run(Date.now(), ticketId);
+    return res.changes > 0;
+  }
+
+  private async branchTouchesAnyPath(
+    cwd: string,
+    baseRef: string,
+    headRef: string,
+    paths: string[],
+    wtStatusLines: string[] = [],
+  ): Promise<boolean> {
+    if (paths.length === 0) return false;
+    const pathSet = new Set(paths);
+    for (const line of wtStatusLines) {
+      const normalized = line.replace(/\\/g, "/");
+      for (const target of pathSet) {
+        if (normalized.endsWith(target)) return true;
+      }
+    }
+    const diffRes = await runGitExec(
+      cwd,
+      ["diff", "--name-only", `${baseRef}...${headRef}`, "--", ...paths],
+      { throwOnError: false },
+    );
+    if (diffRes.exitCode !== 0) {
+      return true;
+    }
+    return diffRes.stdout.trim().length > 0;
   }
 
   async processTicketMerge(
@@ -599,7 +685,26 @@ export class MergeQueueService {
     const preMainStatus = await runGitExec(rootReal, ["status", "--porcelain"], {
       throwOnError: false,
     });
-    const mainInitiallyDirty = preMainStatus.stdout.length > 0;
+    let mainInitiallyDirty = preMainStatus.stdout.length > 0;
+    if (mainInitiallyDirty) {
+      const onlyRuntimeLedgers = await inspectRuntimeAutoLedgerOnlyDirty(rootReal);
+      if (onlyRuntimeLedgers) {
+        const ledgerPaths = [
+          ...onlyRuntimeLedgers.tracked,
+          ...onlyRuntimeLedgers.untracked,
+        ];
+        const ticketTouchesLedger = await this.branchTouchesAnyPath(
+          wtReal,
+          diffBase,
+          "HEAD",
+          ledgerPaths,
+          wtStatusLines,
+        );
+        if (!ticketTouchesLedger) {
+          mainInitiallyDirty = false;
+        }
+      }
+    }
 
     // Fast-path 0B: Pure research ticket with ONLY brand-new non-overlapping Markdown docs
     if (isParallelResearchTicket(ticket)) {
@@ -849,48 +954,115 @@ export class MergeQueueService {
     const mainStatus = await runGitExec(rootReal, ["status", "--porcelain"], {
       throwOnError: false,
     });
+    let parkedRuntimeLedgers: Array<{
+      relPath: string;
+      absPath: string;
+      wasUntracked: boolean;
+      content: Buffer;
+    }> = [];
     if (mainStatus.stdout.length > 0) {
-      return this.executeDirtyMainMerge(
-        ticketId,
-        ticket,
-        latestQueue,
-        context,
-        rootReal,
-        wtReal,
-        targetBranch,
-        currentIntegratorAttempts,
-        maxAttempts,
-      );
+      const onlyRuntimeLedgers = await inspectRuntimeAutoLedgerOnlyDirty(rootReal);
+      const ledgerPaths = onlyRuntimeLedgers
+        ? [...onlyRuntimeLedgers.tracked, ...onlyRuntimeLedgers.untracked]
+        : [];
+      const incomingTouchesLedger =
+        onlyRuntimeLedgers && ledgerPaths.length > 0
+          ? await this.branchTouchesAnyPath(
+              rootReal,
+              targetBranch,
+              ticket.branchName,
+              ledgerPaths,
+            )
+          : false;
+      if (!onlyRuntimeLedgers || incomingTouchesLedger) {
+        return this.executeDirtyMainMerge(
+          ticketId,
+          ticket,
+          latestQueue,
+          context,
+          rootReal,
+          wtReal,
+          targetBranch,
+          currentIntegratorAttempts,
+          maxAttempts,
+        );
+      }
+      for (const relPath of onlyRuntimeLedgers.tracked) {
+        const absPath = path.join(rootReal, relPath);
+        if (fs.existsSync(absPath)) {
+          parkedRuntimeLedgers.push({
+            relPath,
+            absPath,
+            wasUntracked: false,
+            content: fs.readFileSync(absPath),
+          });
+        }
+      }
+      for (const relPath of onlyRuntimeLedgers.untracked) {
+        const absPath = path.join(rootReal, relPath);
+        if (fs.existsSync(absPath)) {
+          parkedRuntimeLedgers.push({
+            relPath,
+            absPath,
+            wasUntracked: true,
+            content: fs.readFileSync(absPath),
+          });
+        }
+      }
     }
 
-    const currentMainBranch = (
-      await runGitExec(rootReal, ["rev-parse", "--abbrev-ref", "HEAD"])
-    ).stdout;
-    if (currentMainBranch !== targetBranch) {
-      await runGitExec(rootReal, ["checkout", targetBranch]);
-    }
+    const restoreParkedRuntimeLedgers = () => {
+      for (const parked of parkedRuntimeLedgers) {
+        try {
+          fs.mkdirSync(path.dirname(parked.absPath), { recursive: true });
+          fs.writeFileSync(parked.absPath, parked.content);
+        } catch {}
+      }
+      parkedRuntimeLedgers = [];
+    };
 
-    // Step 5: Merge into target branch
-    if (latestQueue.mergeStrategy === "squash") {
-      await runGitExec(rootReal, ["merge", "--squash", ticket.branchName]);
-      const staged = await runGitExec(rootReal, ["diff", "--cached", "--name-only"], {
-        throwOnError: false,
-      });
-      if (staged.stdout.length > 0) {
+    try {
+      const trackedToReset = parkedRuntimeLedgers
+        .filter((p) => !p.wasUntracked)
+        .map((p) => p.relPath);
+      if (trackedToReset.length > 0) {
+        await runGitExec(rootReal, ["checkout", "--", ...trackedToReset]);
+      }
+      for (const untracked of parkedRuntimeLedgers.filter((p) => p.wasUntracked)) {
+        fs.rmSync(untracked.absPath, { force: true });
+      }
+
+      const currentMainBranch = (
+        await runGitExec(rootReal, ["rev-parse", "--abbrev-ref", "HEAD"])
+      ).stdout;
+      if (currentMainBranch !== targetBranch) {
+        await runGitExec(rootReal, ["checkout", targetBranch]);
+      }
+
+      // Step 5: Merge into target branch
+      if (latestQueue.mergeStrategy === "squash") {
+        await runGitExec(rootReal, ["merge", "--squash", ticket.branchName]);
+        const staged = await runGitExec(rootReal, ["diff", "--cached", "--name-only"], {
+          throwOnError: false,
+        });
+        if (staged.stdout.length > 0) {
+          await runGitExec(rootReal, [
+            "commit",
+            "-m",
+            `feat(${ticket.id}): ${ticket.title}`,
+          ]);
+        }
+      } else {
         await runGitExec(rootReal, [
-          "commit",
+          "merge",
+          "--no-ff",
           "-m",
-          `feat(${ticket.id}): ${ticket.title}`,
+          `Merge ticket ${ticket.id}: ${ticket.title}`,
+          ticket.branchName,
         ]);
       }
-    } else {
-      await runGitExec(rootReal, [
-        "merge",
-        "--no-ff",
-        "-m",
-        `Merge ticket ${ticket.id}: ${ticket.title}`,
-        ticket.branchName,
-      ]);
+    } finally {
+      restoreParkedRuntimeLedgers();
     }
 
     const mergedCommitSha = (

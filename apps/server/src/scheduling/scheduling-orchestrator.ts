@@ -3977,6 +3977,12 @@ export class SchedulingOrchestrator {
     this.concurrentReadOnlyTickets.delete(ticketId);
     this.releaseSerialSharedLease(projectId, ticketId);
     const updated = this.engine.stopTicket(ticketId, "stopped_by_user");
+    this.mergeQueue.discardPendingForStoppedTicket(ticketId);
+    supersedePendingDecisionCards(this.deps.db, projectId, {
+      ticketId,
+      reason: "工单已被制作人终止",
+    });
+    reconcileGlobalDecisionCards(this.deps.db);
     this.workerStreams.flushActiveTurn(
       projectId,
       ticketId,
