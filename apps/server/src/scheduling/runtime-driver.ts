@@ -273,7 +273,11 @@ export interface AgentRuntimeDriver {
     id: string;
     failoverProfile?: import("./acp-provider-registry.js").ProviderFailoverProfile;
   } | null;
-  switchSessionModel?(sessionId: string, modelId: string): Promise<boolean>;
+  switchSessionModel?(
+    sessionId: string,
+    modelId: string,
+    modelEffort?: string | null,
+  ): Promise<boolean>;
   invalidateCoordinator?(
     projectId: string,
     options?: { force?: boolean },

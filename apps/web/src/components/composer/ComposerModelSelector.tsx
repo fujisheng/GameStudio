@@ -1,0 +1,745 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  parseModelDisplayMeta,
+  resolveEffortDisplayMeta,
+  type DiscoveredModelEffortOption,
+  type ModelSwitchMode,
+} from "@gamestudio/protocol";
+import type {
+  DiscoveredProviderInfo,
+  DiscoveredProviderModel,
+} from "../../lib/api";
+import { StudioIcon } from "../icons";
+import { sanitizeCleanBaseModels } from "../settings/SettingsControls";
+
+export interface ComposerModelSwitchResult {
+  switchMode?: ModelSwitchMode | null;
+  sessionPreserved?: boolean;
+}
+
+export interface ComposerModelSelectorProps {
+  providerId: string;
+  modelId: string;
+  modelLabel: string;
+  modelEffort?: string | null;
+  providers: ReadonlyArray<DiscoveredProviderInfo>;
+  canSwitch: boolean;
+  disabledReason?: string | null;
+  switching?: boolean;
+  isLiveSession?: boolean;
+  compact?: boolean;
+  onOpenMenu?: () => void;
+  onSwitch: (target: {
+    providerId: string;
+    modelId: string;
+    modelEffort: string;
+  }) => Promise<ComposerModelSwitchResult | void> | ComposerModelSwitchResult | void;
+}
+
+function formatCliTabShortLabel(provider: DiscoveredProviderInfo): string {
+  const raw = (provider.displayName || provider.id || "").trim();
+  const stripped = raw.replace(/\s+ACP$/i, "").trim();
+  return stripped || provider.id;
+}
+
+function computePortalPosition(
+  triggerEl: HTMLElement | null,
+  menuWidth: number,
+  estimatedHeight = 320,
+): CSSProperties {
+  if (!triggerEl || typeof window === "undefined") {
+    return { position: "fixed", left: 16, bottom: 72, width: menuWidth, zIndex: 90 };
+  }
+  const rect = triggerEl.getBoundingClientRect();
+  const shellEl = triggerEl.closest<HTMLElement>('[data-chat-composer-shell="true"]');
+  const shellRect = shellEl?.getBoundingClientRect() ?? null;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const safeWidth = Math.min(menuWidth, Math.max(200, vw - 16));
+  const left = Math.max(8, Math.min(rect.left, vw - safeWidth - 8));
+  // 优先以整张输入卡片顶边为基准向上弹出，避免浮层压住输入框正文与占位符
+  const topAnchor = shellRect ? shellRect.top : rect.top;
+  const spaceAbove = topAnchor - 12;
+  const spaceBelow = vh - rect.bottom - 12;
+  if (spaceAbove >= Math.min(estimatedHeight, 220) || spaceAbove >= spaceBelow) {
+    return {
+      position: "fixed",
+      left,
+      bottom: Math.max(8, vh - topAnchor + 8),
+      width: safeWidth,
+      maxHeight: Math.max(180, Math.min(410, spaceAbove)),
+      zIndex: 90,
+      transformOrigin: "bottom left",
+    };
+  }
+  return {
+    position: "fixed",
+    left,
+    top: Math.max(8, rect.bottom + 8),
+    width: safeWidth,
+    maxHeight: Math.max(160, Math.min(410, spaceBelow)),
+    zIndex: 90,
+    transformOrigin: "top left",
+  };
+}
+
+/**
+ * Codex 风格轻量模型与推理档位切换器：
+ * - 默认克制透明底文字触发器 + chevron-down，无厚重外框，严禁混用 gs-badge-*
+ * - Portal 挂载到 document.body，防止右侧停靠抽屉 overflow-hidden 裁切
+ * - 支持多 CLI 标签切换、>=8 模型自动搜索、分组干净基础模型列表与推理档位联动
+ */
+export function ComposerModelSelector({
+  providerId,
+  modelId,
+  modelLabel,
+  modelEffort = null,
+  providers,
+  canSwitch,
+  disabledReason = null,
+  switching = false,
+  isLiveSession = false,
+  compact = false,
+  onOpenMenu,
+  onSwitch,
+}: ComposerModelSelectorProps) {
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [effortMenuOpen, setEffortMenuOpen] = useState(false);
+  const [activeCliTab, setActiveCliTab] = useState(providerId);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [feedbackText, setFeedbackText] = useState<string | null>(null);
+  const [localSwitching, setLocalSwitching] = useState(false);
+  const [modelMenuStyle, setModelMenuStyle] = useState<CSSProperties>({});
+  const [effortMenuStyle, setEffortMenuStyle] = useState<CSSProperties>({});
+
+  const modelTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const modelMenuRef = useRef<HTMLDivElement | null>(null);
+  const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const effortMenuRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!modelMenuOpen) {
+      setActiveCliTab(providerId);
+    }
+  }, [providerId, modelMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showFeedback = useCallback((text: string) => {
+    setFeedbackText(text);
+    if (feedbackTimerRef.current !== null) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = setTimeout(() => {
+      setFeedbackText(null);
+      feedbackTimerRef.current = null;
+    }, 2400);
+  }, []);
+
+  const effectiveProviders = useMemo(() => {
+    const byId = new Map<string, DiscoveredProviderInfo>();
+    for (const p of providers) {
+      byId.set(p.id, p);
+    }
+    if (providerId && !byId.has(providerId)) {
+      byId.set(providerId, {
+        id: providerId,
+        displayName: providerId,
+        available: true,
+        resolvedPath: null,
+        version: null,
+        supportsHttpMcp: true,
+        supportsStdioMcp: true,
+        models: [],
+      });
+    }
+    return Array.from(byId.values());
+  }, [providers, providerId]);
+
+  const currentProvider = useMemo(
+    () =>
+      effectiveProviders.find((p) => p.id === providerId) ??
+      effectiveProviders[0] ??
+      null,
+    [effectiveProviders, providerId],
+  );
+
+  const selectedTabProvider = useMemo(
+    () =>
+      effectiveProviders.find((p) => p.id === activeCliTab) ??
+      currentProvider,
+    [effectiveProviders, activeCliTab, currentProvider],
+  );
+
+  const currentModelMeta = useMemo(() => {
+    const list = currentProvider?.models ?? [];
+    const trimmed = modelId.trim().toLowerCase();
+    if (!trimmed) return null;
+    return list.find((m) => m.id.toLowerCase() === trimmed) ?? null;
+  }, [currentProvider, modelId]);
+
+  const supportedEfforts: ReadonlyArray<DiscoveredModelEffortOption> =
+    currentModelMeta?.supportedEfforts ?? [];
+
+  const cleanTabModels = useMemo(() => {
+    const raw = selectedTabProvider?.models ?? [];
+    return sanitizeCleanBaseModels(raw);
+  }, [selectedTabProvider]);
+
+  const showSearch = cleanTabModels.length >= 8;
+
+  const groupedTabModels = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = q
+      ? cleanTabModels.filter((m) => {
+          const parsed = parseModelDisplayMeta(m.id, m.name);
+          const hay = `${m.id} ${m.name} ${parsed.displayName} ${m.group ?? parsed.group ?? ""}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : cleanTabModels;
+
+    const flat: Array<{ model: DiscoveredProviderModel; displayName: string }> = [];
+    const groups = new Map<
+      string,
+      Array<{ model: DiscoveredProviderModel; displayName: string }>
+    >();
+
+    for (const m of filtered) {
+      const parsed = parseModelDisplayMeta(m.id, m.name);
+      const displayName = m.displayName?.trim() || parsed.displayName;
+      const groupName = m.group !== undefined ? m.group : parsed.group;
+      if (groupName) {
+        const list = groups.get(groupName) ?? [];
+        list.push({ model: m, displayName });
+        groups.set(groupName, list);
+      } else {
+        flat.push({ model: m, displayName });
+      }
+    }
+    return { flat, groups, totalCount: filtered.length };
+  }, [cleanTabModels, searchQuery]);
+
+  const syncModelMenuPosition = useCallback(() => {
+    setModelMenuStyle(computePortalPosition(modelTriggerRef.current, 360, 360));
+  }, []);
+
+  const syncEffortMenuPosition = useCallback(() => {
+    setEffortMenuStyle(computePortalPosition(effortTriggerRef.current, 184, 240));
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!modelMenuOpen) return;
+    syncModelMenuPosition();
+  }, [modelMenuOpen, activeCliTab, searchQuery, syncModelMenuPosition]);
+
+  useLayoutEffect(() => {
+    if (!effortMenuOpen) return;
+    syncEffortMenuPosition();
+  }, [effortMenuOpen, syncEffortMenuPosition]);
+
+  useEffect(() => {
+    if (!modelMenuOpen && !effortMenuOpen) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        modelMenuOpen &&
+        !modelTriggerRef.current?.contains(target) &&
+        !modelMenuRef.current?.contains(target)
+      ) {
+        setModelMenuOpen(false);
+        setSearchQuery("");
+      }
+      if (
+        effortMenuOpen &&
+        !effortTriggerRef.current?.contains(target) &&
+        !effortMenuRef.current?.contains(target)
+      ) {
+        setEffortMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setModelMenuOpen(false);
+        setEffortMenuOpen(false);
+        setSearchQuery("");
+      }
+    };
+
+    const handleReposition = () => {
+      if (modelMenuOpen) syncModelMenuPosition();
+      if (effortMenuOpen) syncEffortMenuPosition();
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("resize", handleReposition);
+    window.addEventListener("scroll", handleReposition, true);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("resize", handleReposition);
+      window.removeEventListener("scroll", handleReposition, true);
+    };
+  }, [
+    modelMenuOpen,
+    effortMenuOpen,
+    syncModelMenuPosition,
+    syncEffortMenuPosition,
+  ]);
+
+  useEffect(() => {
+    if (modelMenuOpen && showSearch) {
+      const timer = setTimeout(() => {
+        searchInputRef.current?.focus({ preventScroll: true });
+      }, 20);
+      return () => clearTimeout(timer);
+    }
+  }, [modelMenuOpen, showSearch, activeCliTab]);
+
+  const isBusy = switching || localSwitching;
+  const triggerDisabled = !canSwitch || isBusy;
+
+  const invokeSwitch = async (target: {
+    providerId: string;
+    modelId: string;
+    modelEffort: string;
+  }) => {
+    setModelMenuOpen(false);
+    setEffortMenuOpen(false);
+    setSearchQuery("");
+    if (
+      target.providerId === providerId &&
+      target.modelId.trim() === modelId.trim() &&
+      target.modelEffort.trim() === (modelEffort ?? "").trim()
+    ) {
+      return;
+    }
+    setLocalSwitching(true);
+    try {
+      const res = await onSwitch(target);
+      if (res && typeof res === "object") {
+        if (res.switchMode === "same_cli_hot_switch") {
+          showFeedback("已无损热切换");
+        } else if (
+          res.switchMode === "cross_cli_handoff" ||
+          res.switchMode === "same_cli_restart"
+        ) {
+          showFeedback("已保留工作区交接");
+        }
+      }
+    } catch {
+      showFeedback("切换失败");
+    } finally {
+      setLocalSwitching(false);
+    }
+  };
+
+  const resolvedModelLabel = useMemo(() => {
+    if (currentModelMeta) {
+      return (
+        currentModelMeta.displayName?.trim() ||
+        currentModelMeta.name?.trim() ||
+        modelLabel.trim() ||
+        modelId.trim() ||
+        "默认模型"
+      );
+    }
+    return modelLabel.trim() || modelId.trim() || "默认模型";
+  }, [currentModelMeta, modelId, modelLabel]);
+
+  const providerPrefix = providerId || "acp";
+
+  const currentEffortTrimmed = (modelEffort ?? "").trim();
+  const effortMeta = useMemo(() => {
+    if (currentEffortTrimmed) {
+      const matched = supportedEfforts.find(
+        (o) => o.value.toLowerCase() === currentEffortTrimmed.toLowerCase(),
+      );
+      return resolveEffortDisplayMeta(currentEffortTrimmed, matched?.name);
+    }
+    const def = currentModelMeta?.defaultEffort?.trim();
+    if (def) {
+      const matched = supportedEfforts.find(
+        (o) => o.value.toLowerCase() === def.toLowerCase(),
+      );
+      return resolveEffortDisplayMeta(def, matched?.name);
+    }
+    return null;
+  }, [currentEffortTrimmed, currentModelMeta?.defaultEffort, supportedEfforts]);
+
+  const effortTriggerLabel = currentEffortTrimmed
+    ? effortMeta?.label ?? currentEffortTrimmed
+    : effortMeta
+      ? `默认 · ${effortMeta.label}`
+      : "默认档位";
+
+  const isSameTabAsCurrent =
+    (selectedTabProvider?.id ?? providerId) === providerId;
+  const isTabUnavailable = selectedTabProvider?.available === false;
+
+  const renderModelOptionRow = (
+    model: DiscoveredProviderModel,
+    displayName: string,
+  ) => {
+    const selected =
+      isSameTabAsCurrent &&
+      model.id.trim().toLowerCase() === modelId.trim().toLowerCase();
+    const effortCount = model.supportedEfforts?.length ?? 0;
+    return (
+      <button
+        key={model.id}
+        type="button"
+        role="option"
+        aria-selected={selected}
+        disabled={isTabUnavailable}
+        onClick={() => {
+          if (isTabUnavailable) return;
+          const nextEffort =
+            currentEffortTrimmed &&
+            model.supportedEfforts?.some(
+              (o) => o.value.toLowerCase() === currentEffortTrimmed.toLowerCase(),
+            )
+              ? currentEffortTrimmed
+              : "";
+          void invokeSwitch({
+            providerId: selectedTabProvider?.id ?? providerId,
+            modelId: model.id,
+            modelEffort: nextEffort,
+          });
+        }}
+        className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition disabled:opacity-45 disabled:cursor-not-allowed ${
+          selected ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]" : ""
+        }`}
+      >
+        <span className="min-w-0 truncate">{displayName}</span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {effortCount > 0 && !selected && (
+            <span className="text-[10px] gs-text-muted tabular-nums">
+              {effortCount} 档
+            </span>
+          )}
+          {selected && (
+            <StudioIcon
+              name="check"
+              size="xs"
+              className="text-[var(--gs-text-strong)]"
+            />
+          )}
+        </span>
+      </button>
+    );
+  };
+
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1">
+      <button
+        ref={modelTriggerRef}
+        type="button"
+        data-testid="worker-model-switcher-trigger"
+        data-open={modelMenuOpen ? "true" : "false"}
+        aria-haspopup="listbox"
+        aria-expanded={modelMenuOpen}
+        disabled={triggerDisabled}
+        title={
+          triggerDisabled && disabledReason
+            ? disabledReason
+            : `当前模型：${providerId} · ${resolvedModelLabel}（点击切换模型或 CLI）`
+        }
+        onClick={() => {
+          if (triggerDisabled) return;
+          setEffortMenuOpen(false);
+          if (!modelMenuOpen) {
+            onOpenMenu?.();
+            setActiveCliTab(providerId);
+            setSearchQuery("");
+            setModelMenuOpen(true);
+          } else {
+            setModelMenuOpen(false);
+          }
+        }}
+        className={`gs-composer-picker-btn inline-flex h-7 min-w-0 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium ${
+          compact ? "max-w-[148px]" : "max-w-[230px]"
+        }`}
+      >
+        {isBusy ? (
+          <StudioIcon name="loader" size="xs" spin className="shrink-0" />
+        ) : (
+          <StudioIcon name="cpu" size="xs" className="shrink-0 opacity-75" />
+        )}
+        <span className="min-w-0 truncate">
+          {isBusy ? (
+            "切换中…"
+          ) : compact ? (
+            resolvedModelLabel
+          ) : (
+            <>
+              <span className="hidden sm:inline gs-text-muted font-normal">
+                {providerPrefix} ·{" "}
+              </span>
+              <span>{resolvedModelLabel}</span>
+            </>
+          )}
+        </span>
+        {!isBusy && canSwitch && (
+          <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-65" />
+        )}
+      </button>
+
+      {supportedEfforts.length > 0 && (
+        <button
+          ref={effortTriggerRef}
+          type="button"
+          data-testid="worker-effort-switcher-trigger"
+          data-open={effortMenuOpen ? "true" : "false"}
+          aria-haspopup="listbox"
+          aria-expanded={effortMenuOpen}
+          disabled={triggerDisabled}
+          title="切换当前模型推理档位"
+          onClick={() => {
+            if (triggerDisabled) return;
+            setModelMenuOpen(false);
+            setEffortMenuOpen((prev) => !prev);
+          }}
+          className="gs-composer-picker-btn inline-flex h-7 shrink-0 items-center gap-0.5 rounded-full px-2 text-[11.5px] font-medium whitespace-nowrap"
+        >
+          <span className="max-w-[96px] truncate">{effortTriggerLabel}</span>
+          <StudioIcon name="chevron-down" size="xs" className="shrink-0 opacity-65" />
+        </button>
+      )}
+
+      {feedbackText && (
+        <span
+          role="status"
+          aria-live="polite"
+          data-testid="worker-model-switch-feedback"
+          className="inline-flex shrink-0 items-center gap-1 px-1 text-[10.5px] gs-text-muted whitespace-nowrap"
+        >
+          {feedbackText}
+        </span>
+      )}
+
+      {modelMenuOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={modelMenuRef}
+            data-testid="worker-model-switcher-menu"
+            role="listbox"
+            aria-label="切换模型与执行 CLI"
+            style={modelMenuStyle}
+            className="gs-composer-popover flex flex-col overflow-hidden rounded-2xl border p-1.5 text-xs"
+          >
+            {effectiveProviders.length > 1 && (
+              <div className="mb-1.5 flex flex-nowrap items-center gap-1 overflow-x-auto pb-1 border-b border-[var(--gs-hairline)]">
+                {effectiveProviders.map((prov) => {
+                  const active = prov.id === (selectedTabProvider?.id ?? providerId);
+                  const fullLabel = prov.displayName || prov.id;
+                  const shortLabel = formatCliTabShortLabel(prov);
+                  return (
+                    <button
+                      key={prov.id}
+                      type="button"
+                      data-testid={`worker-model-cli-${prov.id}`}
+                      aria-pressed={active}
+                      title={
+                        prov.available ? fullLabel : `${fullLabel}（未就绪）`
+                      }
+                      onClick={() => {
+                        setActiveCliTab(prov.id);
+                        setSearchQuery("");
+                      }}
+                      className={`gs-composer-picker-tab inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap transition ${
+                        active ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-strong)]" : "gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-hover)]"
+                      }`}
+                    >
+                      <span>{shortLabel}</span>
+                      {!prov.available && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] opacity-65">
+                          <span aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-full bg-current opacity-70" />
+                          <span>离线</span>
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {showSearch && (
+              <div className="mb-1.5 px-0.5">
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  data-testid="worker-model-search-input"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索模型名称或分组…"
+                  aria-label="搜索模型"
+                  className="gs-input w-full rounded-lg border px-2.5 py-1 text-[11.5px]"
+                />
+              </div>
+            )}
+
+            <div className="min-h-0 flex-1 space-y-0.5 overflow-y-auto gs-scroll-pane pr-0.5">
+              <button
+                type="button"
+                role="option"
+                aria-selected={isSameTabAsCurrent && !modelId.trim()}
+                disabled={isTabUnavailable}
+                onClick={() => {
+                  if (isTabUnavailable) return;
+                  void invokeSwitch({
+                    providerId: selectedTabProvider?.id ?? providerId,
+                    modelId: "",
+                    modelEffort: "",
+                  });
+                }}
+                className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition disabled:opacity-45 disabled:cursor-not-allowed ${
+                  isSameTabAsCurrent && !modelId.trim()
+                    ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
+                    : ""
+                }`}
+              >
+                <span className="min-w-0 truncate">默认模型（跟随 CLI）</span>
+                {isSameTabAsCurrent && !modelId.trim() && (
+                  <StudioIcon name="check" size="xs" className="shrink-0" />
+                )}
+              </button>
+
+              {groupedTabModels.flat.map((item) =>
+                renderModelOptionRow(item.model, item.displayName),
+              )}
+
+              {Array.from(groupedTabModels.groups.entries()).map(
+                ([groupName, list]) => (
+                  <div key={groupName} className="pt-1.5">
+                    <div className="px-2.5 pb-0.5 text-[10px] font-semibold tracking-wide gs-text-muted">
+                      {groupName}
+                    </div>
+                    {list.map((item) =>
+                      renderModelOptionRow(item.model, item.displayName),
+                    )}
+                  </div>
+                ),
+              )}
+
+              {groupedTabModels.totalCount === 0 && cleanTabModels.length > 0 && (
+                <div className="px-2.5 py-3 text-center text-[11px] gs-text-muted">
+                  未匹配到相关模型
+                </div>
+              )}
+              {cleanTabModels.length === 0 && (
+                <div className="px-2.5 py-2 text-[11px] gs-text-muted">
+                  当前 CLI 未返回可选模型列表，可直接选用默认模型
+                </div>
+              )}
+            </div>
+
+            <div className="mt-1.5 border-t border-[var(--gs-hairline)] px-2 pt-1.5 text-[10.5px] gs-text-muted leading-snug">
+              {isTabUnavailable
+                ? "当前 CLI 未就绪，请先在设置中心检查"
+                : isSameTabAsCurrent && isLiveSession
+                  ? "同 CLI 活跃会话优先无损热切换"
+                  : "切换不同 CLI 将保留工作区与会话历史交接"}
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {effortMenuOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={effortMenuRef}
+            data-testid="worker-effort-switcher-menu"
+            role="listbox"
+            aria-label="选择推理档位"
+            style={effortMenuStyle}
+            className="gs-composer-popover flex flex-col gap-0.5 overflow-y-auto rounded-2xl border p-1.5 text-xs"
+          >
+            <button
+              type="button"
+              role="option"
+              aria-selected={!currentEffortTrimmed}
+              onClick={() =>
+                void invokeSwitch({
+                  providerId,
+                  modelId,
+                  modelEffort: "",
+                })
+              }
+              className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition ${
+                !currentEffortTrimmed
+                  ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
+                  : ""
+              }`}
+            >
+              <span>默认</span>
+              {!currentEffortTrimmed && (
+                <StudioIcon name="check" size="xs" className="shrink-0" />
+              )}
+            </button>
+            {supportedEfforts.map((opt) => {
+              const meta = resolveEffortDisplayMeta(opt.value, opt.name);
+              const selected =
+                currentEffortTrimmed.toLowerCase() === opt.value.toLowerCase();
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() =>
+                    void invokeSwitch({
+                      providerId,
+                      modelId,
+                      modelEffort: opt.value,
+                    })
+                  }
+                  className={`gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12px] transition ${
+                    selected
+                      ? "bg-[var(--gs-surface-subtle)] font-semibold text-[var(--gs-text-strong)]"
+                      : ""
+                  }`}
+                >
+                  <span className="min-w-0 truncate">{meta.label}</span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    {meta.zhHint && !selected && (
+                      <span className="text-[10px] gs-text-muted">
+                        {meta.zhHint}
+                      </span>
+                    )}
+                    {selected && (
+                      <StudioIcon name="check" size="xs" className="shrink-0" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
+    </span>
+  );
+}

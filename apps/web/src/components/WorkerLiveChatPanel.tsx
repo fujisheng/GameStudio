@@ -7,10 +7,25 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { parseFidelityMandate } from "@gamestudio/protocol";
+import {
+  parseFidelityMandate,
+  type CapabilityRunResult,
+  type ProjectEngineType,
+  type Skill,
+} from "@gamestudio/protocol";
+import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
+import { ComposerAttachMenu } from "./composer/ComposerAttachMenu";
+import {
+  ComposerModelSelector,
+  type ComposerModelSelectorProps,
+} from "./composer/ComposerModelSelector";
+import { ComposerPendingImagesBar } from "./composer/ComposerPendingImagesBar";
+import { ComposerPendingLinksBar } from "./composer/ComposerPendingLinksBar";
+import { ComposerSendButton } from "./composer/ComposerSendButton";
 import { FidelityMandateView } from "./FidelityMandateView";
 import { StudioIcon } from "./icons";
 import { MarkdownContent } from "./MarkdownContent";
+import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import {
   ChatInlineQuoteComposer,
   ChatQuoteSelectionToolbar,
@@ -27,9 +42,17 @@ import { ChatComposerShell } from "./ui/ChatComposerShell";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import {
-  CHAT_COMPOSER_SEND_BTN_CANVAS_CLASS,
-  CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS,
-} from "../lib/chat-surface";
+  COMPOSER_MAX_LINK_ATTACHMENTS,
+  COMPOSER_TEXTAREA_MIN_HEIGHT_PX,
+  composeMessageTextWithLinks,
+  useAutoResizeTextarea,
+  type PendingLinkAttachment,
+} from "../lib/composer-controls";
+import type { MediaLightboxItem } from "../lib/media-viewer";
+import {
+  DISPATCH_IMAGE_ACCEPT,
+  useComposerImages,
+} from "../lib/use-composer-images";
 import {
   appendPendingChatQuote,
   buildQuotedTargetIndex,
@@ -40,6 +63,7 @@ import {
   shouldIgnoreCardSelectClick,
 } from "../lib/chat-quotes-ui";
 import {
+  dispatchAttachmentUrl,
   hasSendableChatQuoteContent,
   type ChatQuote,
   type WorkerJobStatus,
@@ -101,9 +125,14 @@ export interface WorkerLiveChatPanelProps {
   sendShortcut?: "enter" | "mod_enter";
   pendingQuotes?: ChatQuote[];
   onPendingQuotesChange?: (next: ChatQuote[]) => void;
+  skills?: ReadonlyArray<Skill>;
+  projectEngine?: ProjectEngineType | null;
+  onRunCapabilityResult?: (result: CapabilityRunResult) => void;
+  modelSwitcher?: ComposerModelSelectorProps | null;
   onSendWithQuotes?: (params: {
     text: string;
     quotes: ChatQuote[];
+    attachmentIds?: string[];
     preserveComposerDraft?: boolean;
   }) => Promise<void> | void;
 }
@@ -430,6 +459,10 @@ export function WorkerLiveChatPanel({
   sendShortcut = "enter",
   pendingQuotes: controlledPendingQuotes,
   onPendingQuotesChange,
+  skills,
+  projectEngine = null,
+  onRunCapabilityResult,
+  modelSwitcher = null,
   onSendWithQuotes,
 }: WorkerLiveChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -451,6 +484,12 @@ export function WorkerLiveChatPanel({
   const [composing, setComposing] = useState(false);
   const [justSentPulse, setJustSentPulse] = useState(false);
   const [uncontrolledQuotes, setUncontrolledQuotes] = useState<ChatQuote[]>([]);
+  const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
+  const [cuiPaletteOpen, setCuiPaletteOpen] = useState(false);
+  const [lightboxState, setLightboxState] = useState<{
+    items: MediaLightboxItem[];
+    index: number;
+  } | null>(null);
   const [inlineQuoteTarget, setInlineQuoteTarget] = useState<ChatQuote | null>(
     null,
   );
@@ -495,6 +534,55 @@ export function WorkerLiveChatPanel({
   }, []);
 
   const isCanvas = variant === "canvas";
+
+  const {
+    imageInputRef,
+    pendingAttachments,
+    attachmentError,
+    setAttachmentError,
+    isDraggingImages,
+    hasUploadingAttachments,
+    hasFailedAttachments,
+    readyAttachments,
+    clearPendingAttachments,
+    enqueueImageFiles,
+    handleRemovePendingAttachment,
+    handleRetryPendingAttachment,
+    handleComposerPaste,
+    handleComposerDragOver,
+    handleComposerDragLeave,
+    handleComposerDrop,
+    maxImages,
+  } = useComposerImages(projectId, {
+    scopeKey: projectId ?? "",
+  });
+
+  useEffect(() => {
+    setPendingLinks([]);
+    setCuiPaletteOpen(false);
+  }, [projectId]);
+
+  useAutoResizeTextarea(inputRef, draftText, {
+    minHeight: isCanvas ? COMPOSER_TEXTAREA_MIN_HEIGHT_PX : 32,
+    maxHeight: isCanvas ? undefined : 140,
+  });
+
+  const composedDraftText = useMemo(
+    () => composeMessageTextWithLinks(draftText, pendingLinks),
+    [draftText, pendingLinks],
+  );
+  const readyAttachmentIds = useMemo(
+    () => readyAttachments.map((att) => att.id),
+    [readyAttachments],
+  );
+  const canSubmitCurrentDraft =
+    hasSendableChatQuoteContent(composedDraftText, pendingQuotes) ||
+    readyAttachmentIds.length > 0;
+  const hasSlashSkills = Boolean(skills && skills.length > 0);
+  const shouldShowCuiPalette =
+    canSendMessage &&
+    hasSlashSkills &&
+    (cuiPaletteOpen || /^\/[a-z0-9-]*$/i.test(draftText.trim()));
 
   const displayEntries = useMemo(
     () => normalizeFallbackEntries(entries, rawLogs),
@@ -616,8 +704,13 @@ export function WorkerLiveChatPanel({
   const triggerSend = (override?: {
     text: string;
     quotes: ChatQuote[];
+    attachmentIds?: string[];
     preserveComposerDraft?: boolean;
   }) => {
+    if (!override && hasFailedAttachments) {
+      setAttachmentError("存在上传失败的图片，请先点击重试或移除后再发送");
+      return;
+    }
     stickToBottomRef.current = true;
     setShowScrollToBottom(false);
     scrollToBottom("auto");
@@ -629,9 +722,32 @@ export function WorkerLiveChatPanel({
       setJustSentPulse(false);
     }, 280);
     if (onSendWithQuotes) {
-      const payload = override ?? { text: draftText, quotes: pendingQuotes };
-      void onSendWithQuotes(payload);
+      const payload = override ?? {
+        text: composedDraftText,
+        quotes: pendingQuotes,
+        ...(readyAttachmentIds.length > 0
+          ? { attachmentIds: readyAttachmentIds }
+          : {}),
+      };
+      const maybePromise = onSendWithQuotes(payload);
+      if (!override?.preserveComposerDraft) {
+        if (maybePromise && typeof maybePromise.then === "function") {
+          void maybePromise
+            .then(() => {
+              setPendingLinks([]);
+              clearPendingAttachments();
+            })
+            .catch(() => undefined);
+        } else {
+          setPendingLinks([]);
+          clearPendingAttachments();
+        }
+      }
     } else {
+      if (!override?.preserveComposerDraft && pendingLinks.length > 0) {
+        onDraftChange(composedDraftText);
+        setPendingLinks([]);
+      }
       onSend();
     }
   };
@@ -808,7 +924,17 @@ export function WorkerLiveChatPanel({
   );
 
   const metaItems: Array<{ key: string; node: ReactNode }> = [];
-  if (runtimeMetaLabel) {
+  if (modelSwitcher) {
+    metaItems.push({
+      key: "model-switcher",
+      node: (
+        <ComposerModelSelector
+          {...modelSwitcher}
+          compact={!isCanvas}
+        />
+      ),
+    });
+  } else if (runtimeMetaLabel) {
     metaItems.push({
       key: "runtime",
       node: (
@@ -821,13 +947,14 @@ export function WorkerLiveChatPanel({
       ),
     });
   }
-  if (elapsedLabel) {
+  const showExtendedMeta = isCanvas || !modelSwitcher;
+  if (showExtendedMeta && elapsedLabel) {
     metaItems.push({
       key: "elapsed",
       node: <span className="whitespace-nowrap">已用 {elapsedLabel}</span>,
     });
   }
-  if (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0) {
+  if (showExtendedMeta && (metrics.totalToolCalls > 0 || metrics.totalThoughts > 0)) {
     metaItems.push({
       key: "tools",
       node: (
@@ -839,7 +966,7 @@ export function WorkerLiveChatPanel({
       ),
     });
   }
-  if (metrics.planProgress) {
+  if (showExtendedMeta && metrics.planProgress) {
     metaItems.push({
       key: "plan",
       node: (
@@ -849,7 +976,7 @@ export function WorkerLiveChatPanel({
       ),
     });
   }
-  if (metrics.failedToolCalls > 0) {
+  if (showExtendedMeta && metrics.failedToolCalls > 0) {
     metaItems.push({
       key: "failed",
       node: (
@@ -880,18 +1007,13 @@ export function WorkerLiveChatPanel({
     metaItems.length > 0 ? (
       <div
         data-testid="worker-session-meta-footer"
-        className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-[1.45] gs-text-muted tabular-nums min-w-0"
+        className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] leading-[1.45] gs-text-muted tabular-nums min-w-0"
       >
-        {metaItems.map((item, idx) => (
+        {metaItems.map((item) => (
           <span
             key={item.key}
-            className="inline-flex items-center gap-1.5 min-w-0"
+            className="inline-flex items-center min-w-0"
           >
-            {idx > 0 && (
-              <span aria-hidden="true" className="opacity-45 shrink-0">
-                ·
-              </span>
-            )}
             {item.node}
           </span>
         ))}
@@ -1122,6 +1244,50 @@ export function WorkerLiveChatPanel({
                               onJumpToSource={(q) => jumpToWorkerTarget(q.targetId)}
                             />
                           )}
+                          {entry.attachments && entry.attachments.length > 0 && (() => {
+                            const galleryItems: MediaLightboxItem[] =
+                              entry.attachments.map((att) => {
+                                const imgSrc = dispatchAttachmentUrl(
+                                  projectId || att.projectId || "",
+                                  att.id,
+                                );
+                                return {
+                                  id: `worker-att:${att.id}`,
+                                  src: imgSrc,
+                                  alt: att.name,
+                                  title: att.name,
+                                  sourcePath: att.name,
+                                  sourceLabel: "Worker 会话附件",
+                                  mimeType: att.mimeType,
+                                  sizeBytes: att.sizeBytes,
+                                };
+                              });
+                            return (
+                              <div
+                                data-testid="worker-message-attachments"
+                                className={`flex flex-wrap gap-2 ${entry.body.trim() ? "mb-2" : ""}`}
+                              >
+                                {galleryItems.map((item, idx) => (
+                                  <InlineMediaThumbnail
+                                    key={item.id}
+                                    item={item}
+                                    variant="compact"
+                                    className={
+                                      galleryItems.length === 1
+                                        ? "w-fit max-w-[260px]"
+                                        : "max-w-[152px]"
+                                    }
+                                    onOpen={() =>
+                                      setLightboxState({
+                                        items: galleryItems,
+                                        index: idx,
+                                      })
+                                    }
+                                  />
+                                ))}
+                              </div>
+                            );
+                          })()}
                           {parsedAttach?.isStructured ? (
                             <FidelityMandateView
                               rawText={entry.body}
@@ -1571,6 +1737,9 @@ export function WorkerLiveChatPanel({
                   // 5) System lifecycle & cross-CLI collaboration milestone lines (borderless)
                   if (block.type === "system_event") {
                     const entry = block.entry;
+                    const isSameCliHotSwitch =
+                      entry.subject === "handoff" &&
+                      /同\s*CLI|无损热切换/.test(entry.body);
                     const collabMeta: Record<
                       string,
                       {
@@ -1582,7 +1751,10 @@ export function WorkerLiveChatPanel({
                         label: string;
                       }
                     > = {
-                      handoff: { icon: "git-branch", label: "跨 CLI 接力" },
+                      handoff: {
+                        icon: "git-branch",
+                        label: isSameCliHotSwitch ? "模型切换" : "跨 CLI 接力",
+                      },
                       consult: { icon: "users", label: "只读会诊" },
                       review: { icon: "shield-check", label: "异构盲审" },
                       delegate: { icon: "arrow-right", label: "专业接棒" },
@@ -1791,75 +1963,172 @@ export function WorkerLiveChatPanel({
         />
       </div>
 
-      {/* 直接向 Worker 发送双向消息输入框（统一悬浮圆角卡片） */}
+      {/* 直接向 Worker 发送双向消息输入框（与总控 100% 同一套设计语言与控件） */}
       {showComposer && (
         <ChatComposerShell
           variant={isCanvas ? "canvas" : "drawer"}
           wrapperTestId="worker-chat-composer"
           shellTestId="worker-chat-composer-shell"
-          shellClassName={!canSendMessage ? "opacity-75" : ""}
+          shellClassName={`${!canSendMessage ? "opacity-85" : ""} ${
+            isDraggingImages ? "border-[var(--gs-accent)]" : ""
+          }`.trim()}
+          onDragOver={canSendMessage ? handleComposerDragOver : undefined}
+          onDragLeave={canSendMessage ? handleComposerDragLeave : undefined}
+          onDrop={canSendMessage ? handleComposerDrop : undefined}
         >
-            <ComposerPendingQuotesBar
-              testId="worker-pending-quotes"
-              quotes={pendingQuotes}
-              onUpdateQuote={(quoteId, patch) =>
-                setPendingQuotes((prev) =>
-                  prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
-                )
-              }
-              onRemoveQuote={(quoteId) =>
-                setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
-              }
-              onClearAll={() => setPendingQuotes([])}
-              onLocateSource={(q) => jumpToWorkerTarget(q.targetId)}
-            />
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept={DISPATCH_IMAGE_ACCEPT}
+            multiple
+            data-testid="worker-image-input"
+            className="hidden"
+            onChange={(e) => {
+              const files = Array.from(e.target.files ?? []);
+              e.target.value = "";
+              enqueueImageFiles(files);
+            }}
+          />
 
-            <textarea
-              ref={inputRef}
-              data-testid="drawer-steer-input"
-              rows={compact ? 1 : 2}
-              value={draftText}
-              disabled={!canSendMessage || sending}
-              onChange={(e) => onDraftChange(e.target.value)}
-              onCompositionStart={() => setComposing(true)}
-              onCompositionEnd={() => setComposing(false)}
-              onKeyDown={(e) => {
-                if (
-                  composing ||
-                  e.nativeEvent.isComposing ||
-                  !canSendMessage ||
-                  !hasSendableChatQuoteContent(draftText, pendingQuotes) ||
-                  sending
-                ) {
-                  return;
+          <ComposerPendingImagesBar
+            projectId={projectId}
+            items={pendingAttachments}
+            error={attachmentError}
+            onDismissError={() => setAttachmentError(null)}
+            onRemove={handleRemovePendingAttachment}
+            onRetry={handleRetryPendingAttachment}
+            onPreview={(items, index) => setLightboxState({ items, index })}
+            testIdPrefix="worker"
+          />
+
+          <ComposerPendingLinksBar
+            testId="worker-pending-links"
+            links={pendingLinks}
+            onRemove={(linkId) =>
+              setPendingLinks((prev) => prev.filter((item) => item.id !== linkId))
+            }
+          />
+
+          <ComposerPendingQuotesBar
+            testId="worker-pending-quotes"
+            quotes={pendingQuotes}
+            onUpdateQuote={(quoteId, patch) =>
+              setPendingQuotes((prev) =>
+                prev.map((q) => (q.id === quoteId ? { ...q, ...patch } : q)),
+              )
+            }
+            onRemoveQuote={(quoteId) =>
+              setPendingQuotes((prev) => prev.filter((q) => q.id !== quoteId))
+            }
+            onClearAll={() => setPendingQuotes([])}
+            onLocateSource={(q) => jumpToWorkerTarget(q.targetId)}
+          />
+
+          {shouldShowCuiPalette && skills && (
+            <CapabilityCuiPalette
+              skills={skills}
+              query={draftText.trim().startsWith("/") ? draftText.trim() : ""}
+              projectId={projectId}
+              projectEngine={projectEngine}
+              onClose={() => setCuiPaletteOpen(false)}
+              onInsertPrompt={(text) => {
+                onDraftChange(text);
+                setCuiPaletteOpen(false);
+                inputRef.current?.focus();
+              }}
+              onRunResult={(result) => {
+                if (onRunCapabilityResult) {
+                  onRunCapabilityResult(result);
+                } else {
+                  onDraftChange(
+                    draftText.trim()
+                      ? `${draftText}\n${result.summary}`
+                      : result.summary,
+                  );
                 }
-                if (sendShortcut === "mod_enter") {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    triggerSend();
-                  }
-                } else if (e.key === "Enter" && !e.shiftKey) {
+                setCuiPaletteOpen(false);
+              }}
+            />
+          )}
+
+          <textarea
+            ref={inputRef}
+            data-testid="drawer-steer-input"
+            rows={1}
+            value={draftText}
+            disabled={!canSendMessage || sending}
+            onChange={(e) => onDraftChange(e.target.value)}
+            onPaste={canSendMessage ? handleComposerPaste : undefined}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
+            onKeyDown={(e) => {
+              if (
+                composing ||
+                e.nativeEvent.isComposing ||
+                !canSendMessage ||
+                sending ||
+                hasUploadingAttachments ||
+                !canSubmitCurrentDraft
+              ) {
+                return;
+              }
+              if (sendShortcut === "mod_enter") {
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
                   triggerSend();
                 }
-              }}
-              placeholder={
-                canSendMessage
-                  ? `给「${roleLabel}」发消息，纠偏、提问或补充要求…`
-                  : (cannotSendReason ?? "该 Worker 会话已结束，当前为只读回看")
+              } else if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                triggerSend();
               }
-              className={`gs-chat-input w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)] disabled:opacity-60 disabled:cursor-not-allowed ${
-                isCanvas ? "" : "gs-chat-prose-compact"
-              }`}
-            />
+            }}
+            placeholder={
+              canSendMessage
+                ? hasSlashSkills
+                  ? `给「${roleLabel}」发消息，或键入 / 调用能力…`
+                  : `给「${roleLabel}」发消息，纠偏、提问或补充要求…`
+                : (cannotSendReason ?? "该 Worker 会话已结束，当前为只读回看")
+            }
+            className={`gs-chat-input gs-composer-textarea w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)] disabled:opacity-60 disabled:cursor-not-allowed ${
+              isCanvas ? "" : "gs-chat-prose-compact"
+            }`}
+          />
 
-            <div
-              className={
-                isCanvas
-                  ? "mt-1.5 flex items-end sm:items-center justify-between gap-3 pt-1.5"
-                  : "mt-1 flex items-end justify-between gap-2 pt-1"
-              }
-            >
+          <div
+            className={
+              isCanvas
+                ? "mt-1.5 flex items-center justify-between gap-2 pt-1"
+                : "mt-1 flex items-center justify-between gap-1.5 pt-1"
+            }
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              <ComposerAttachMenu
+                disabled={!canSendMessage || sending}
+                imageCount={pendingAttachments.length}
+                maxImages={maxImages}
+                linkCount={pendingLinks.length}
+                maxLinks={COMPOSER_MAX_LINK_ATTACHMENTS}
+                slashOpen={cuiPaletteOpen}
+                portal={true}
+                triggerTestId="worker-attach-trigger-btn"
+                menuTestId="worker-attach-menu"
+                imageItemTestId="worker-attach-image-item"
+                linkItemTestId="worker-attach-link-item"
+                slashItemTestId="worker-slash-trigger-btn"
+                linkFormTestId="worker-link-form"
+                onPickImages={() => imageInputRef.current?.click()}
+                onAddLink={(link) =>
+                  setPendingLinks((prev) =>
+                    [...prev, link].slice(0, COMPOSER_MAX_LINK_ATTACHMENTS),
+                  )
+                }
+                onOpenSlashCommands={
+                  hasSlashSkills
+                    ? () => setCuiPaletteOpen((prev) => !prev)
+                    : undefined
+                }
+              />
+
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 {sessionMetaNode}
                 {!canSendMessage && (
@@ -1871,36 +2140,25 @@ export function WorkerLiveChatPanel({
                   </span>
                 )}
               </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  data-testid="drawer-steer-send"
-                  disabled={
-                    !canSendMessage ||
-                    sending ||
-                    !hasSendableChatQuoteContent(draftText, pendingQuotes)
-                  }
-                  onClick={() => triggerSend()}
-                  className={`${
-                    isCanvas
-                      ? CHAT_COMPOSER_SEND_BTN_CANVAS_CLASS
-                      : CHAT_COMPOSER_SEND_BTN_DRAWER_CLASS
-                  } ${justSentPulse ? "gs-send-feedback-pulse" : ""}`}
-                >
-                  {sending ? (
-                    <StudioIcon name="loader" size={isCanvas ? "sm" : "xs"} spin />
-                  ) : (
-                    <StudioIcon
-                      name="send"
-                      size={isCanvas ? "sm" : "xs"}
-                      weight="fill"
-                    />
-                  )}
-                  <span>{sending ? "发送中" : "发送"}</span>
-                </button>
-              </div>
             </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <ComposerSendButton
+                testId="drawer-steer-send"
+                disabled={
+                  !canSendMessage ||
+                  sending ||
+                  hasUploadingAttachments ||
+                  !canSubmitCurrentDraft
+                }
+                sending={sending}
+                justSentPulse={justSentPulse}
+                sendShortcut={sendShortcut}
+                ariaLabel={`发送给 ${roleLabel}`}
+                onClick={() => triggerSend()}
+              />
+            </div>
+          </div>
         </ChatComposerShell>
       )}
 
@@ -1917,6 +2175,16 @@ export function WorkerLiveChatPanel({
           </div>
         </div>
       )}
+
+      <MediaLightbox
+        open={Boolean(lightboxState)}
+        items={lightboxState?.items ?? []}
+        index={lightboxState?.index ?? 0}
+        onIndexChange={(next) =>
+          setLightboxState((prev) => (prev ? { ...prev, index: next } : null))
+        }
+        onClose={() => setLightboxState(null)}
+      />
     </div>
   );
 }

@@ -67,6 +67,7 @@ version: 2.6
    - 卡片、输入框、顶栏与移动底栏保持纯平 `1px` 边界分割（`--gs-shadow-card: none`、`--gs-shadow-composer: none`、`--gs-inner-highlight: transparent`），移除卡片 hover 上浮位移与 `backdrop-filter` 模糊，模态遮罩统一使用 `.gs-modal-scrim`（`var(--gs-scrim)`）。
 4. **统一会话输入区（Unified Floating Chat Composer）**：
    - 所有会话视图（项目主对话 `ProjectDispatcherChatView`、Worker 实时会话画布与抽屉 `WorkerLiveChatPanel`、任务会话 `TaskChatPanel`、全局调度会话 `StudioGlobalDispatcherChatView`）必须统一采用悬浮圆角 `.gs-composer` 卡片置于 `--gs-bg` 主画布之上（桌面画布 `max-w-[760px]` / `rounded-[20px]`、紧凑抽屉 `rounded-[16px]`），内部嵌套无边框透明 `<textarea>` 与克制单色工具操作行。
+   - 所有会话视图统一复用 `ComposerAttachMenu`（`+` 聚合菜单，抽屉等易裁切容器启用 `portal`）、`ComposerPendingImagesBar`、`ComposerPendingLinksBar`、`ComposerPendingQuotesBar`、`CapabilityCuiPalette` 与圆形向上箭头 `ComposerSendButton`（严禁出现两套割裂设计）；子 Worker 会话在 `worker-session-meta-footer` 首项内嵌 Codex 风格轻量 `ComposerModelSelector`（触发器与浮层经 Portal 挂载 `document.body`，支持多 CLI 标签、搜索、模型与推理档位热切换）。
    - 严禁在底部输入区外部再铺设全宽 `border-t bg-[var(--gs-composer)]` 分割底栏，严禁为内部 `<textarea>` 再叠加 `.gs-input` 嵌套边框，也严禁使用高饱和黄色/警示色胶囊（如 `.gs-badge-warning` / `.gs-callout-warning`）渲染常驻发送模式切换按钮。
 
 ## 6. 克制的状态信号体系（Status Signal System）

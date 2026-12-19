@@ -239,6 +239,7 @@ export interface OrcaWorkerJob {
   taskType?: SchedulingTaskType;
   agentId: string;
   modelId: string | null;
+  modelEffort?: string | null;
   effectiveModelLabel?: string;
   modelSource?: ExecutionModelSource;
   runtimeDetectedModel?: string | null;
@@ -3344,6 +3345,7 @@ export class DispatcherService {
     message: string,
     interrupt = false,
     quotes: ChatQuote[] = [],
+    attachmentIds: string[] = [],
   ): Promise<{
     accepted: true;
     job: OrcaWorkerJob;
@@ -3360,6 +3362,7 @@ export class DispatcherService {
       message,
       interrupt,
       quotes,
+      attachmentIds,
     );
     const row = this.db
       .prepare("SELECT * FROM orca_worker_jobs WHERE id = ? AND project_id = ?")
@@ -3388,6 +3391,7 @@ export class DispatcherService {
     message: string,
     interrupt = false,
     quotes: ChatQuote[] = [],
+    attachmentIds: string[] = [],
   ): Promise<OrcaWorkerJob> {
     const res = await this.sendWorkerMessage(
       projectId,
@@ -3395,6 +3399,7 @@ export class DispatcherService {
       message,
       interrupt,
       quotes,
+      attachmentIds,
     );
     return res.job;
   }
@@ -3658,6 +3663,7 @@ export class DispatcherService {
     job: OrcaWorkerJob,
     preloadedTicket?: {
       status?: string | null;
+      modelEffort?: string | null;
       producerVerbatim?: string | null;
       coordinatorSummary?: string | null;
       mandateFidelity?: MandateFidelityMetadata | null;
@@ -3677,6 +3683,7 @@ export class DispatcherService {
       this.schedulingOrchestrator.engine.getTicketDependencyProgress(job.id);
     return {
       ...job,
+      modelEffort: ticket.modelEffort ?? null,
       ticketStatus: ticket.status ?? null,
       producerVerbatim: ticket.producerVerbatim ?? null,
       coordinatorSummary: ticket.coordinatorSummary ?? null,

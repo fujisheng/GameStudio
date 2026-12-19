@@ -2803,17 +2803,126 @@ export class SchedulingOrchestrator {
     };
   }
 
-  /** Producer manual handoff: safely fences current writer and hands off worktree & full history */
+  /** 制作人手动切换模型/推理档位或 CLI：同 CLI 活跃会话优先无损热切换，其余走工作区交接 */
   async manualHandoffTicket(
     projectId: string,
     ticketId: string,
     rawRequest: ManualHandoffRequest,
-  ): Promise<SchedulingTicket> {
+  ): Promise<{
+    ticket: SchedulingTicket;
+    switchMode: ModelSwitchMode | null;
+    sessionPreserved: boolean;
+  }> {
     const parsed = ManualHandoffRequestSchema.parse(rawRequest);
     const ticket = this.engine.getTicket(ticketId);
     if (!ticket || ticket.projectId !== projectId) {
-      throw new Error(`Ticket '${ticketId}' not found in project '${projectId}'`);
+      throw new ServiceError(
+        `Ticket '${ticketId}' not found in project '${projectId}'`,
+        404,
+        "JOB_NOT_FOUND",
+      );
     }
+    if (
+      ticket.status === "merged" ||
+      ticket.status === "ready_to_merge" ||
+      ticket.status === "merging"
+    ) {
+      throw new ServiceError(
+        "当前工单处于合入中或已合入阶段，暂不支持切换模型或 CLI",
+        409,
+        "WORKER_SWITCH_UNAVAILABLE",
+      );
+    }
+
+    const targetProviderId = parsed.providerId.trim();
+    const targetModelId = (parsed.modelId ?? "").trim();
+    const targetEffort = (parsed.modelEffort ?? "").trim();
+    const noteText = (parsed.note ?? "").trim();
+    const currentModelId = (ticket.modelId ?? "").trim();
+    const currentEffort = (ticket.modelEffort ?? "").trim();
+
+    if (
+      targetProviderId === ticket.providerId &&
+      targetModelId === currentModelId &&
+      targetEffort === currentEffort &&
+      !noteText &&
+      ticket.endedAt == null &&
+      ticket.status !== "stopped" &&
+      ticket.status !== "failed"
+    ) {
+      return {
+        ticket,
+        switchMode: null,
+        sessionPreserved: true,
+      };
+    }
+
+    const modelChanged = targetModelId !== currentModelId;
+    const effortChanged = targetEffort !== currentEffort;
+    const canTryHotSwitch =
+      targetProviderId === ticket.providerId &&
+      !noteText &&
+      (ticket.status === "running" || ticket.status === "waiting_human") &&
+      Boolean(ticket.activeAssignmentId) &&
+      Boolean(this.driver.switchSessionModel);
+
+    if (canTryHotSwitch && ticket.activeAssignmentId) {
+      const asg = this.engine.getAssignment(ticket.activeAssignmentId);
+      if (asg?.driverSessionId && this.driver.switchSessionModel) {
+        const desc = this.driver.getProviderDescriptor?.(targetProviderId) ?? null;
+        const profile = resolveProviderFailoverProfile(desc, targetProviderId);
+        const allowHotAttempt = modelChanged
+          ? resolveModelSwitchMode({
+              fromProviderId: ticket.providerId,
+              toProviderId: targetProviderId,
+              toModelId: targetModelId,
+              profile,
+            }) === "same_cli_hot_switch"
+          : effortChanged;
+
+        if (allowHotAttempt) {
+          const hotSwitched = await this.driver
+            .switchSessionModel(
+              asg.driverSessionId,
+              modelChanged ? targetModelId : "",
+              targetEffort,
+            )
+            .catch(() => false);
+          if (hotSwitched) {
+            this.engine.updateAssignmentModel(
+              ticketId,
+              asg.id,
+              targetModelId,
+              ticket.modelTier,
+              targetEffort,
+            );
+            const fromLabel = `${ticket.providerId}${currentModelId ? ` / ${currentModelId}` : ""}${currentEffort ? ` (${currentEffort})` : ""}`;
+            const toLabel = `${targetProviderId}${targetModelId ? ` / ${targetModelId}` : ""}${targetEffort ? ` (${targetEffort})` : ""}`;
+            const inter = this.recordAndAnnounceWorkerHandoff({
+              ticket,
+              fromAssignmentId: asg.id,
+              fromProviderId: ticket.providerId,
+              fromModelId: ticket.modelId,
+              toProviderId: targetProviderId,
+              toModelId: targetModelId || "default",
+              toTier: ticket.modelTier ?? "t2",
+              reason: "manual_producer_hot_switch",
+              detailText: `同 CLI 会话内无损热切换：${fromLabel} → ${toLabel}`,
+            });
+            attachTargetAssignmentToInteraction(this.deps.db, inter.id, {
+              toAssignmentId: asg.id,
+            });
+            this.projectTicketState(ticketId);
+            return {
+              ticket: this.engine.getTicket(ticketId)!,
+              switchMode: "same_cli_hot_switch",
+              sessionPreserved: true,
+            };
+          }
+        }
+      }
+    }
+
     this.workerStreams.flushActiveTurn(
       ticket.projectId,
       ticket.id,
@@ -2828,8 +2937,6 @@ export class SchedulingOrchestrator {
       .get(ticket.id) as { max_seq: number } | undefined;
     const fromSeq = latestSeqRow?.max_seq ?? 0;
 
-    const targetModelId = parsed.modelId.trim();
-    const noteText = parsed.note.trim();
     const inter = recordSchedulingInteraction(this.deps.db, {
       projectId,
       ticketId,
@@ -2837,16 +2944,17 @@ export class SchedulingOrchestrator {
       fromAssignmentId: ticket.activeAssignmentId,
       fromProviderId: ticket.providerId,
       fromModelId: ticket.modelId,
-      toProviderId: parsed.providerId,
+      toProviderId: targetProviderId,
       toModelId: targetModelId || null,
       fromSeq,
       toSeq: fromSeq,
       reason: "manual_producer_handoff",
       summary: {
         note: noteText,
+        ...(targetEffort ? { modelEffort: targetEffort } : {}),
       },
     });
-    const detailText = `制作人手动交接：${ticket.providerId}${ticket.modelId ? ` / ${ticket.modelId}` : ""} → ${parsed.providerId}${targetModelId ? ` / ${targetModelId}` : ""}${noteText ? `（${noteText.slice(0, 120)}）` : ""}`;
+    const detailText = `制作人手动交接：${ticket.providerId}${currentModelId ? ` / ${currentModelId}` : ""} → ${targetProviderId}${targetModelId ? ` / ${targetModelId}` : ""}${targetEffort ? ` (${targetEffort})` : ""}${noteText ? `（${noteText.slice(0, 120)}）` : ""}`;
     this.workerStreams.recordSystemEvent({
       projectId,
       ticketId,
@@ -2860,13 +2968,13 @@ export class SchedulingOrchestrator {
       jobId: ticketId,
       kind: "worker_handoff",
       fromNodeId: `worker:${ticketId}`,
-      toNodeId: `peer:${ticketId}:${parsed.providerId}`,
+      toNodeId: `peer:${ticketId}:${targetProviderId}`,
       actorRole: "制作人",
-      agentId: parsed.providerId,
+      agentId: targetProviderId,
       modelId: targetModelId || null,
       effectiveModelLabel: targetModelId || "默认模型",
       modelTier: ticket.modelTier ?? "t2",
-      title: `手动跨 CLI 交接：${ticket.title}`,
+      title: `手动切换模型 / CLI：${ticket.title}`,
       detailMd: detailText.slice(0, 320),
       status: "queued",
     });
@@ -2875,16 +2983,24 @@ export class SchedulingOrchestrator {
     this.activityTracker.clear(ticketId);
     this.recoveryTracker.clear(ticketId);
     const out = this.engine.failoverTicket(ticketId, {
-      providerId: parsed.providerId,
+      providerId: targetProviderId,
       modelId: targetModelId,
+      modelEffort: targetEffort,
       reason: noteText || "manual_producer_handoff",
-      isCrossCliHandoff: parsed.providerId !== ticket.providerId,
+      isCrossCliHandoff: targetProviderId !== ticket.providerId,
       handoffInteractionId: inter.id,
       retainedReason: "manual_handoff",
       allowFromTerminal: true,
     });
     this.projectTicketState(ticketId);
-    return out.ticket;
+    return {
+      ticket: out.ticket,
+      switchMode:
+        targetProviderId !== ticket.providerId
+          ? "cross_cli_handoff"
+          : "same_cli_restart",
+      sessionPreserved: false,
+    };
   }
 
   async close(): Promise<void> {
@@ -3919,6 +4035,7 @@ export class SchedulingOrchestrator {
           taskTitle: ticket.title,
           providerId: asg.providerId,
           modelId: asg.modelId,
+          modelEffort: asg.modelEffort ?? ticket.modelEffort ?? null,
           effectiveModelLabel: asg.modelId?.trim() || "默认模型",
           driverSessionId: asg.driverSessionId,
           status: asg.status,
@@ -4008,6 +4125,7 @@ export class SchedulingOrchestrator {
     message: string,
     interrupt = false,
     quotes: ChatQuote[] = [],
+    attachmentIds: string[] = [],
   ): Promise<{ ticket: SchedulingTicket; entry: WorkerStreamEntry }> {
     const existing = this.engine.getTicket(ticketId);
     if (!existing || existing.projectId !== projectId) {
@@ -4027,14 +4145,28 @@ export class SchedulingOrchestrator {
     }
     const cleanMessage = message.trim();
     const validQuotes = extractChatQuotesFromPayload({ quotes });
-    if (!hasSendableChatQuoteContent(cleanMessage, validQuotes)) {
+    const resolvedAttachments = this.attachments.resolveAttachmentsForSend(
+      projectId,
+      attachmentIds,
+    );
+    if (
+      !hasSendableChatQuoteContent(cleanMessage, validQuotes) &&
+      resolvedAttachments.length === 0
+    ) {
       throw new ServiceError(
-        "请输入消息内容或至少保留一条带批注的引用",
+        "请输入消息内容、附带图片或至少保留一条带批注的引用",
         400,
         "VALIDATION_ERROR",
       );
     }
     const triggerId = `steer-${crypto.randomUUID().slice(0, 8)}`;
+    if (resolvedAttachments.length > 0) {
+      this.attachments.bindAttachmentsToWorkerTrigger(
+        projectId,
+        triggerId,
+        resolvedAttachments.map((a) => a.id),
+      );
+    }
     const entry = this.workerStreams.recordUserMessage({
       projectId,
       ticketId,
@@ -4044,12 +4176,17 @@ export class SchedulingOrchestrator {
       triggerId,
       deliveryStatus: "queued",
       ...(validQuotes.length > 0 ? { quotes: validQuotes } : {}),
+      ...(resolvedAttachments.length > 0
+        ? { attachments: resolvedAttachments }
+        : {}),
     });
 
-    const deliveredText = composeWorkerDirectMessageWithQuotes(
+    const attachmentSummary = formatDispatchAttachmentSummary(resolvedAttachments);
+    const composedText = composeWorkerDirectMessageWithQuotes(
       cleanMessage,
       validQuotes,
     );
+    const deliveredText = composedText || attachmentSummary;
     const updated = this.engine.deliverHumanReply(
       ticketId,
       triggerId,
@@ -4064,6 +4201,9 @@ export class SchedulingOrchestrator {
       }
     }
     this.effects.kick();
+    const detailPreview =
+      deriveEffectiveTextWithQuotes(cleanMessage, validQuotes) ||
+      attachmentSummary;
     recordExecutionEvent(this.deps.db, {
       projectId,
       capsuleMessageId: this.getTicketCapsuleId(ticketId),
@@ -4075,10 +4215,7 @@ export class SchedulingOrchestrator {
       agentId: "human",
       effectiveModelLabel: "人工纠偏",
       title: "直接会话微调",
-      detailMd: deriveEffectiveTextWithQuotes(cleanMessage, validQuotes).slice(
-        0,
-        320,
-      ),
+      detailMd: detailPreview.slice(0, 320),
       status: "done",
     });
     this.projectTicketState(ticketId);

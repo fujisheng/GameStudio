@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import {
+  DispatchAttachmentSchema,
   extractChatQuotesFromPayload,
   type ChatQuote,
+  type DispatchAttachment,
   type WorkerStreamDeliveryStatus,
   type WorkerStreamEntry,
   type WorkerStreamEntryKind,
@@ -38,6 +40,7 @@ interface StreamRow {
   delivery_status: WorkerStreamDeliveryStatus | null;
   trigger_id: string | null;
   quotes_json?: string | null;
+  attachments_json?: string | null;
   created_at: number;
   updated_at: number;
 }
@@ -75,6 +78,23 @@ function mapStreamRow(row: StreamRow): WorkerStreamEntry {
       // 忽略畸形 quotes_json，保证历史日志流可正常回放
     }
   }
+  let attachments: DispatchAttachment[] | undefined;
+  if (row.attachments_json) {
+    try {
+      const parsed = JSON.parse(row.attachments_json) as unknown;
+      if (Array.isArray(parsed)) {
+        const valid = parsed
+          .map((item) => DispatchAttachmentSchema.safeParse(item))
+          .filter((r) => r.success)
+          .map((r) => r.data);
+        if (valid.length > 0) {
+          attachments = valid;
+        }
+      }
+    } catch {
+      // 忽略畸形 attachments_json，保证历史日志流可正常回放
+    }
+  }
   return {
     id: row.id,
     ticketId: row.ticket_id,
@@ -94,6 +114,7 @@ function mapStreamRow(row: StreamRow): WorkerStreamEntry {
     deliveryStatus: row.delivery_status,
     triggerId: row.trigger_id,
     ...(quotes ? { quotes } : {}),
+    ...(attachments ? { attachments } : {}),
     streaming: false,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -336,13 +357,17 @@ export class WorkerStreamStore {
       entry.quotes && entry.quotes.length > 0
         ? JSON.stringify(entry.quotes)
         : null;
+    const attachmentsJson =
+      entry.attachments && entry.attachments.length > 0
+        ? JSON.stringify(entry.attachments)
+        : null;
     this.db
       .prepare(
         `INSERT INTO worker_stream_entries (
            id, project_id, ticket_id, assignment_id, seq, role, kind, subject, body,
            tool_call_id, tool_title, tool_kind, tool_status, tool_input_summary,
-           tool_duration_ms, tool_output_preview, delivery_status, trigger_id, quotes_json, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           tool_duration_ms, tool_output_preview, delivery_status, trigger_id, quotes_json, attachments_json, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            body = excluded.body,
            tool_title = COALESCE(excluded.tool_title, worker_stream_entries.tool_title),
@@ -353,6 +378,7 @@ export class WorkerStreamStore {
            tool_output_preview = COALESCE(excluded.tool_output_preview, worker_stream_entries.tool_output_preview),
            delivery_status = COALESCE(excluded.delivery_status, worker_stream_entries.delivery_status),
            quotes_json = COALESCE(excluded.quotes_json, worker_stream_entries.quotes_json),
+           attachments_json = COALESCE(excluded.attachments_json, worker_stream_entries.attachments_json),
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -375,6 +401,7 @@ export class WorkerStreamStore {
         entry.deliveryStatus ?? null,
         entry.triggerId ?? null,
         quotesJson,
+        attachmentsJson,
         entry.createdAt,
         entry.updatedAt,
       );
@@ -425,6 +452,7 @@ export class WorkerStreamStore {
     triggerId?: string | null;
     deliveryStatus?: WorkerStreamDeliveryStatus;
     quotes?: ChatQuote[];
+    attachments?: DispatchAttachment[];
     createdAt?: number;
   }): WorkerStreamEntry {
     this.flushBuffer(this.activeThinkingBuf, params.ticketId);
@@ -432,6 +460,10 @@ export class WorkerStreamStore {
     const now = params.createdAt ?? Date.now();
     const quotes =
       params.quotes && params.quotes.length > 0 ? params.quotes : undefined;
+    const attachments =
+      params.attachments && params.attachments.length > 0
+        ? params.attachments
+        : undefined;
     const entry: WorkerStreamEntry = {
       id: newEntryId(),
       ticketId: params.ticketId,
@@ -444,6 +476,7 @@ export class WorkerStreamStore {
       deliveryStatus: params.deliveryStatus ?? "queued",
       triggerId: params.triggerId ?? null,
       ...(quotes ? { quotes } : {}),
+      ...(attachments ? { attachments } : {}),
       streaming: false,
       createdAt: now,
       updatedAt: now,
