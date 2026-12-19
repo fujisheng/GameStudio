@@ -2934,6 +2934,22 @@ async fn restart_local_server(app: AppHandle) -> Result<DesktopRuntimeInfo, Stri
     .map_err(|e| format!("重启本地服务任务异常: {e}"))?
 }
 
+#[tauri::command]
+fn reload_client_ui(app: AppHandle) -> Result<(), String> {
+    let win = app
+        .get_webview_window("main")
+        .ok_or_else(|| "未找到主窗口".to_string())?;
+    win.eval("window.location.reload()")
+        .map_err(|e| format!("刷新客户端界面失败: {e}"))
+}
+
+#[tauri::command]
+fn relaunch_client_only(app: AppHandle) -> Result<(), String> {
+    let data_dir = resolve_data_dir();
+    relaunch_desktop_in_place(&app, &data_dir);
+    Ok(())
+}
+
 fn parse_hex_color(hex: &str) -> Option<Color> {
     let clean = hex.trim().strip_prefix('#').unwrap_or(hex.trim());
     if clean.len() != 6 || !clean.is_ascii() {
@@ -3095,6 +3111,13 @@ pub fn run() {
             });
             let open_item =
                 MenuItem::with_id(app, "open", "打开 GameStudio", true, None::<&str>)?;
+            let reload_ui_item = MenuItem::with_id(
+                app,
+                "reload_ui",
+                "刷新客户端界面（后台任务不中断）",
+                true,
+                None::<&str>,
+            )?;
             let restart_item = MenuItem::with_id(
                 app,
                 "restart",
@@ -3118,7 +3141,7 @@ pub fn run() {
             )?;
             let menu = Menu::with_items(
                 app,
-                &[&open_item, &restart_item, &quit_item, &quit_all_item],
+                &[&open_item, &reload_ui_item, &restart_item, &quit_item, &quit_all_item],
             )?;
 
             let mut tray_builder = TrayIconBuilder::with_id("main-tray")
@@ -3126,6 +3149,12 @@ pub fn run() {
                 .tooltip("GameStudio 个人游戏创作台")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => focus_main_window(app),
+                    "reload_ui" => {
+                        focus_main_window(app);
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.eval("window.location.reload()");
+                        }
+                    }
                     "restart" => {
                         let app_handle = app.clone();
                         std::thread::spawn(move || {
@@ -3199,6 +3228,8 @@ pub fn run() {
             set_tray_badge,
             send_native_notification,
             restart_local_server,
+            reload_client_ui,
+            relaunch_client_only,
             set_window_appearance,
         ])
         .build(tauri::generate_context!())

@@ -87,6 +87,8 @@ import {
   isCapacitorRuntime,
   isLocalLoopbackServerUrl,
   isTauriRuntime,
+  reloadClientUiOnly,
+  restartDesktopLocalServer,
   sendNativeNotification,
   setAppSessionToken,
   subscribeAppLifecycle,
@@ -95,6 +97,12 @@ import {
   syncNativeBadge,
   syncWindowAppearance,
 } from "./runtime";
+import {
+  formatServerRestartBannerCopy,
+  INITIAL_SERVER_RESTART_STATE,
+  waitForServerRestartRecovery,
+  type ServerRestartBannerState,
+} from "./server-restart";
 import {
   clearWorkspaceSnapshots,
   patchCachedProjectDispatchDecision,
@@ -423,6 +431,13 @@ interface StudioContextValue {
   syncError: string | null;
   lastSyncedAt: number | null;
   retrySyncNow: () => Promise<void>;
+  serverRestartState: ServerRestartBannerState;
+  triggerServerRestart: (reason?: string) => Promise<{
+    ok: boolean;
+    message: string;
+    activeTasksCount: number;
+  }>;
+  triggerClientUiReload: () => Promise<void>;
   login: (password: string, username?: string) => Promise<void>;
   loginWithSessionToken: (params: {
     sessionToken: string;
@@ -678,6 +693,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [desktopServerStatusNotice, setDesktopServerStatusNotice] = useState<string | null>(
     null,
   );
+  const [serverRestartState, setServerRestartState] =
+    useState<ServerRestartBannerState>(INITIAL_SERVER_RESTART_STATE);
+  const serverRestartAbortRef = useRef<AbortController | null>(null);
+  const serverRestartClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [desktopServerError, setDesktopServerError] = useState<string | null>(null);
   const [connectionChannel, setConnectionChannel] = useState<ConnectionChannel>(
     () => getActiveConnectionChannel(),
@@ -3040,6 +3059,148 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     await recoverConnectionAndSync("manual");
   }, [recoverConnectionAndSync]);
 
+  const beginServerRestartRecovery = useCallback(
+    (params: {
+      previousServerStartedAt: number | null;
+      activeTasksCount: number;
+      reason?: string | null;
+    }) => {
+      if (serverRestartClearTimerRef.current) {
+        clearTimeout(serverRestartClearTimerRef.current);
+        serverRestartClearTimerRef.current = null;
+      }
+      serverRestartAbortRef.current?.abort();
+      const controller = new AbortController();
+      serverRestartAbortRef.current = controller;
+
+      setServerRestartState({
+        phase: "restarting",
+        activeTasksCount: params.activeTasksCount,
+        reason: params.reason ?? null,
+        startedAt: Date.now(),
+        message: formatServerRestartBannerCopy({
+          phase: "restarting",
+          activeTasksCount: params.activeTasksCount,
+        }),
+      });
+
+      void (async () => {
+        const result = await waitForServerRestartRecovery({
+          previousServerStartedAt: params.previousServerStartedAt,
+          fetchHealthz: () => api.getHealthz(),
+          pollIntervalMs:
+            typeof window !== "undefined" &&
+            (window as unknown as { __GS_TEST_FAST_POLL__?: boolean })
+              .__GS_TEST_FAST_POLL__
+              ? 20
+              : 600,
+          timeoutMs: 30_000,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) {
+          return;
+        }
+        if (result.recovered) {
+          const resumedTasks =
+            result.healthz?.continuity?.activeTasksCount ?? params.activeTasksCount;
+          setSyncError(null);
+          wsClientRef.current?.reconnectNow({
+            verifyOpenSocket: true,
+            pongTimeoutMs: 2500,
+          });
+          await refreshAll().catch(() => undefined);
+          bumpActiveProjectViews();
+          setServerRestartState({
+            phase: "reconnected",
+            activeTasksCount: resumedTasks,
+            reason: params.reason ?? null,
+            startedAt: Date.now(),
+            message: formatServerRestartBannerCopy({
+              phase: "reconnected",
+              activeTasksCount: resumedTasks,
+            }),
+          });
+          serverRestartClearTimerRef.current = setTimeout(() => {
+            serverRestartClearTimerRef.current = null;
+            setServerRestartState(INITIAL_SERVER_RESTART_STATE);
+          }, 5000);
+        } else {
+          setServerRestartState(INITIAL_SERVER_RESTART_STATE);
+        }
+      })();
+    },
+    [bumpActiveProjectViews, refreshAll],
+  );
+
+  const triggerServerRestart = useCallback(
+    async (reason = "manual_server_restart") => {
+      const preHealth = await api.getHealthz().catch(() => null);
+      const previousServerStartedAt = preHealth?.serverStartedAt ?? null;
+      const preActiveTasks = preHealth?.continuity?.activeTasksCount ?? 0;
+
+      const isLocalDesktop =
+        isTauriRuntime() && !getRelayAccessToken() && isLocalLoopbackServerUrl();
+
+      if (isLocalDesktop) {
+        beginServerRestartRecovery({
+          previousServerStartedAt,
+          activeTasksCount: preActiveTasks,
+          reason,
+        });
+        const res = await restartDesktopLocalServer();
+        if (!res.ok) {
+          serverRestartAbortRef.current?.abort();
+          setServerRestartState(INITIAL_SERVER_RESTART_STATE);
+          return {
+            ok: false,
+            message: res.error || "重启本地服务端失败",
+            activeTasksCount: preActiveTasks,
+          };
+        }
+        const postHealth = await api.getHealthz().catch(() => null);
+        const resumedTasks =
+          postHealth?.continuity?.activeTasksCount ?? preActiveTasks;
+        return {
+          ok: true,
+          message:
+            resumedTasks > 0
+              ? `本地服务端已重启并重新连接，${resumedTasks} 项进行中任务已自动续跑`
+              : "本地服务端已重启并切换至最新运行版本",
+          activeTasksCount: resumedTasks,
+        };
+      }
+
+      const res = await api.restartServer(reason);
+      const activeTasksCount =
+        res.continuity?.activeTasksCount ?? preActiveTasks;
+      if (!res.ok) {
+        return {
+          ok: false,
+          message: res.message || "当前部署环境不支持远程自动重启",
+          activeTasksCount,
+        };
+      }
+      beginServerRestartRecovery({
+        previousServerStartedAt: res.serverStartedAt ?? previousServerStartedAt,
+        activeTasksCount,
+        reason,
+      });
+      return {
+        ok: true,
+        message:
+          activeTasksCount > 0
+            ? `服务端正在平滑重启，${activeTasksCount} 项进行中任务将在重启后自动续跑，客户端保持打开并自动重连`
+            : res.message || "服务端正在平滑重启，请稍候数秒自动重连",
+        activeTasksCount,
+      };
+    },
+    [beginServerRestartRecovery],
+  );
+
+  const triggerClientUiReload = useCallback(async () => {
+    await reloadClientUiOnly();
+  }, []);
+
   const clearAuthNotice = useCallback(() => {
     setAuthNotice(null);
   }, []);
@@ -3431,9 +3592,23 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           void refreshLanDiscoveryStatus();
           break;
         }
+        case "server.restarting": {
+          void api
+            .getHealthz()
+            .catch(() => null)
+            .then((hz) => {
+              beginServerRestartRecovery({
+                previousServerStartedAt: hz?.serverStartedAt ?? null,
+                activeTasksCount: ev.activeTasksCount,
+                reason: ev.reason,
+              });
+            });
+          break;
+        }
       }
     },
     [
+      beginServerRestartRecovery,
       bumpDiscussionVersion,
       bumpDispatchVersion,
       bumpGlobalDispatchVersion,
@@ -3467,6 +3642,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
     return () => {
       clearScheduledRefreshes();
+      serverRestartAbortRef.current?.abort();
+      if (serverRestartClearTimerRef.current) {
+        clearTimeout(serverRestartClearTimerRef.current);
+        serverRestartClearTimerRef.current = null;
+      }
       unsubStatus();
       unsubEvent();
       unsubRevoked();
@@ -4992,6 +5172,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       syncError,
       lastSyncedAt,
       retrySyncNow,
+      serverRestartState,
+      triggerServerRestart,
+      triggerClientUiReload,
       login,
       loginWithSessionToken,
       logout,
@@ -5197,6 +5380,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       syncError,
       lastSyncedAt,
       retrySyncNow,
+      serverRestartState,
+      triggerServerRestart,
+      triggerClientUiReload,
       login,
       loginWithSessionToken,
       logout,

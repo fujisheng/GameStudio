@@ -46,7 +46,7 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
   maxWarmCoordinatorTurns = 8;
   providersOverride: DiscoveredProviderInfo[] | null = null;
   invalidatedCoordinators: string[] = [];
-  switchedModels: Array<{ sessionId: string; modelId: string }> = [];
+  switchedModels: Array<{ sessionId: string; modelId: string; modelEffort?: string | null }> = [];
   switchModelAllowed = true;
   warmCoordinatorTurns = new Map<
     string,
@@ -501,13 +501,19 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
     if (rec) rec.stopped = true;
   }
 
-  async switchSessionModel(sessionId: string, modelId: string): Promise<boolean> {
+  async switchSessionModel(
+    sessionId: string,
+    modelId: string,
+    modelEffort?: string | null,
+  ): Promise<boolean> {
     const rec = this.findSessionRecord(sessionId);
     if (!rec || rec.stopped || !this.switchModelAllowed) {
       return false;
     }
-    rec.modelId = modelId;
-    this.switchedModels.push({ sessionId, modelId });
+    if (modelId.trim()) {
+      rec.modelId = modelId.trim();
+    }
+    this.switchedModels.push({ sessionId, modelId, modelEffort });
     return true;
   }
 

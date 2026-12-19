@@ -133,6 +133,7 @@ export type BlindReviewResult = z.infer<typeof BlindReviewResultSchema>;
 export const ManualHandoffRequestSchema = z.object({
   providerId: z.string().trim().min(1).max(120),
   modelId: z.string().trim().max(200).optional().default(""),
+  modelEffort: z.string().trim().max(40).optional().default(""),
   note: z.string().trim().max(2000).optional().default(""),
 });
 export type ManualHandoffRequest = z.infer<typeof ManualHandoffRequestSchema>;

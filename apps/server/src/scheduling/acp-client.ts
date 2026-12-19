@@ -398,6 +398,17 @@ export class AcpClient {
   private supportsImagePrompt = false;
 
   constructor(private readonly options: AcpClientOptions) {
+    this.options = {
+      ...options,
+      sandboxPolicy: options.sandboxPolicy
+        ? {
+            ...options.sandboxPolicy,
+            allowedReadOnlyPaths: options.sandboxPolicy.allowedReadOnlyPaths
+              ? [...options.sandboxPolicy.allowedReadOnlyPaths]
+              : undefined,
+          }
+        : options.sandboxPolicy,
+    };
     this.defaultTimeoutMs = options.defaultRequestTimeoutMs ?? 30_000;
     const env = buildSanitizedAcpEnv(process.env, options.extraEnv);
     const spawnSpec = resolvePlatformSpawnSpec(options.command, options.args, { env });
@@ -572,6 +583,17 @@ export class AcpClient {
       { sessionId, modelId },
       10_000,
     );
+  }
+
+  /** 动态追加本次消息附带图片的只读白名单路径，避免运行中追发图片被沙箱拦截 */
+  addAllowedReadOnlyPaths(paths: ReadonlyArray<string>): void {
+    const cleanPaths = paths.map((p) => p.trim()).filter(Boolean);
+    if (cleanPaths.length === 0) return;
+    const existing = new Set(this.options.sandboxPolicy.allowedReadOnlyPaths ?? []);
+    for (const p of cleanPaths) {
+      existing.add(p);
+    }
+    this.options.sandboxPolicy.allowedReadOnlyPaths = Array.from(existing);
   }
 
   async prompt(

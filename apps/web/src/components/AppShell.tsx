@@ -35,7 +35,6 @@ import {
   isNativeAppRuntime,
   isTauriRuntime,
   minimizeOrExitMobileApp,
-  restartDesktopLocalServer,
   subscribeCapacitorBackButton,
   subscribeMobileKeyboard,
   triggerHapticFeedback,
@@ -52,7 +51,6 @@ import {
 import {
   evaluateFrontendFreshness,
   getClientWebBuildId,
-  purgeCachesAndReloadLatestWeb,
 } from "../lib/web-build";
 import { AccountSecurityModal } from "./AccountSecurityModal";
 import { CreateProjectModal } from "./CreateProjectModal";
@@ -221,6 +219,9 @@ export function AppShell() {
     syncStatus,
     syncError,
     retrySyncNow,
+    serverRestartState,
+    triggerServerRestart,
+    triggerClientUiReload,
     refreshAll,
     refreshRuntimeAndDispatch,
     openCreateProjectModal,
@@ -314,6 +315,7 @@ export function AppShell() {
     hasEverConnectedWsRef.current = true;
   }
   const showConnectionSyncBanner =
+    serverRestartState.phase !== "idle" ||
     syncStatus === "error" ||
     (hasEverConnectedWsRef.current && wsStatus !== "connected");
   const isMacDesktop = isMacDesktopPlatform();
@@ -342,29 +344,20 @@ export function AppShell() {
   );
   const handleReloadLatestWeb = () => {
     setReloadingLatestWeb(true);
-    void purgeCachesAndReloadLatestWeb().finally(() => {
+    void triggerClientUiReload().finally(() => {
       setReloadingLatestWeb(false);
     });
   };
   const handleRestartServerFromMenu = async () => {
     setRestartingBackendServer(true);
+    setAccountMenuOpen(false);
     try {
-      if (isLocalDesktopServer) {
-        const res = await restartDesktopLocalServer();
-        if (res.ok) {
-          const latestHealth = await api.getHealthz().catch(() => null);
-          if (latestHealth) {
-            setHealthz(latestHealth);
-          }
+      const res = await triggerServerRestart("menu_restart_server");
+      if (res.ok) {
+        const latestHealth = await api.getHealthz().catch(() => null);
+        if (latestHealth) {
+          setHealthz(latestHealth);
         }
-      } else {
-        await api.restartServer("menu_stale_warning");
-        window.setTimeout(() => {
-          void api
-            .getHealthz()
-            .then((res) => setHealthz(res))
-            .catch(() => undefined);
-        }, 2500);
       }
     } finally {
       setRestartingBackendServer(false);
@@ -2209,6 +2202,48 @@ export function AppShell() {
                 <span>刷新全部数据</span>
               </button>
 
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="menu-reload-client-ui-button"
+                disabled={reloadingLatestWeb}
+                onClick={() => {
+                  setAccountMenuOpen(false);
+                  handleReloadLatestWeb();
+                }}
+                className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition disabled:opacity-60"
+              >
+                <StudioIcon name="refresh" size="md" tone="muted" spin={reloadingLatestWeb} />
+                <span>{reloadingLatestWeb ? "正在刷新界面..." : "刷新客户端界面"}</span>
+              </button>
+
+              {(isLocalDesktopServer || can("governance_manage")) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="menu-restart-server-button"
+                  disabled={restartingBackendServer || serverRestartState.phase === "restarting"}
+                  onClick={() => {
+                    void handleRestartServerFromMenu();
+                  }}
+                  className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition disabled:opacity-60"
+                >
+                  <StudioIcon
+                    name="refresh"
+                    size="md"
+                    tone="muted"
+                    spin={restartingBackendServer || serverRestartState.phase === "restarting"}
+                  />
+                  <span>
+                    {restartingBackendServer || serverRestartState.phase === "restarting"
+                      ? "正在重启服务端..."
+                      : isLocalDesktopServer
+                        ? "重启本地服务端"
+                        : "重启服务端"}
+                  </span>
+                </button>
+              )}
+
               <div className="my-1 border-t border-[var(--gs-border)]" />
 
               <button
@@ -2778,38 +2813,50 @@ export function AppShell() {
           mobileSubPane={activeMobileSubPane}
         />
 
-        {/* 断线重连 / 同步异常轻提示条（正常在线时零渲染，不增加顶栏负担） */}
+        {/* 断线重连 / 服务端热重启轻提示条（正常在线时零渲染，不增加顶栏负担） */}
         {showConnectionSyncBanner && (
           <div
             data-testid="connection-sync-banner"
             role="status"
             aria-live="polite"
-            className="shrink-0 border-b border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-3.5 py-1.5 text-[11.5px] text-[var(--gs-text)] flex items-center justify-between gap-2"
+            className={`shrink-0 border-b px-3.5 py-1.5 text-[11.5px] text-[var(--gs-text)] flex items-center justify-between gap-2 ${
+              serverRestartState.phase === "reconnected"
+                ? "border-[var(--gs-success-border)] bg-[var(--gs-success-soft)]"
+                : "border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)]"
+            }`}
           >
             <div className="flex items-center gap-2 min-w-0">
-              {wsStatus === "connecting" || syncStatus === "syncing" ? (
+              {serverRestartState.phase === "reconnected" ? (
+                <StudioIcon name="check-circle" size="xs" tone="success" />
+              ) : serverRestartState.phase === "restarting" ||
+                wsStatus === "connecting" ||
+                syncStatus === "syncing" ? (
                 <StudioIcon name="loader" size="xs" tone="warning" spin />
               ) : (
                 <StudioIcon name="alert-triangle" size="xs" tone="warning" />
               )}
               <span className="truncate">
-                {syncError
-                  ? syncError
-                  : wsStatus === "connecting"
-                    ? "连接恢复中，正在重新同步工作台数据…"
-                    : "与控制面连接已断开，已保留当前内容，等待自动重连…"}
+                {serverRestartState.phase !== "idle" && serverRestartState.message
+                  ? serverRestartState.message
+                  : syncError
+                    ? syncError
+                    : wsStatus === "connecting"
+                      ? "连接恢复中，正在重新同步工作台数据…"
+                      : "与控制面连接已断开，已保留当前内容，等待自动重连…"}
               </span>
             </div>
-            <button
-              type="button"
-              data-testid="connection-sync-retry-button"
-              disabled={syncStatus === "syncing"}
-              onClick={() => void retrySyncNow()}
-              className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-md border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-50"
-            >
-              <StudioIcon name="refresh" size="xs" spin={syncStatus === "syncing"} />
-              <span>立即重连</span>
-            </button>
+            {serverRestartState.phase !== "reconnected" && (
+              <button
+                type="button"
+                data-testid="connection-sync-retry-button"
+                disabled={syncStatus === "syncing"}
+                onClick={() => void retrySyncNow()}
+                className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-md border border-[var(--gs-border-strong)] px-2 py-0.5 text-[11px] font-medium transition disabled:opacity-50"
+              >
+                <StudioIcon name="refresh" size="xs" spin={syncStatus === "syncing"} />
+                <span>立即重连</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -2950,6 +2997,15 @@ export function AppShell() {
         onOpenSettings={openSettings}
         onOpenAccountModal={() => setAccountModalOpen(true)}
         onRefreshAll={() => void refreshAll()}
+        onReloadClientUi={handleReloadLatestWeb}
+        onRestartServer={
+          isLocalDesktopServer || can("governance_manage")
+            ? () => void handleRestartServerFromMenu()
+            : undefined
+        }
+        restartingServer={
+          restartingBackendServer || serverRestartState.phase === "restarting"
+        }
         onLogout={() => void logout()}
       />
     </div>

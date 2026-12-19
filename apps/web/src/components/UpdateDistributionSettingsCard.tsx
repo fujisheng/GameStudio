@@ -22,11 +22,18 @@ import {
   isLocalLoopbackServerUrl,
   isMacDesktopPlatform,
   isTauriRuntime,
+  relaunchDesktopClientOnly,
+  reloadClientUiOnly,
   restartDesktopLocalServer,
   subscribeDesktopUpdateProgress,
   type DesktopUpdateProgressPayload,
 } from "../lib/runtime";
-import { getClientAppVersion, getClientWebBuildId } from "../lib/web-build";
+import {
+  evaluateFrontendFreshness,
+  getClientAppVersion,
+  getClientWebBuildId,
+} from "../lib/web-build";
+import { waitForServerRestartRecovery } from "../lib/server-restart";
 import {
   applyAndroidApkUpdate,
   applyDesktopUpdate,
@@ -48,6 +55,12 @@ interface UpdateDistributionSettingsCardProps {
   highlighted?: boolean;
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
+  onRestartServer?: (reason?: string) => Promise<{
+    ok: boolean;
+    message: string;
+    activeTasksCount: number;
+  }>;
+  onReloadClientUi?: () => Promise<void>;
 }
 
 /**
@@ -60,6 +73,8 @@ export function UpdateDistributionSettingsCard({
   highlighted = false,
   onNotice,
   onError,
+  onRestartServer,
+  onReloadClientUi,
 }: UpdateDistributionSettingsCardProps) {
   const platform = getAppPlatformLabel();
   const isDesktop = isTauriRuntime();
@@ -81,6 +96,8 @@ export function UpdateDistributionSettingsCard({
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
   const [restartingServer, setRestartingServer] = useState(false);
+  const [reloadingClientUi, setReloadingClientUi] = useState(false);
+  const [relaunchingClient, setRelaunchingClient] = useState(false);
   const [updateProgressText, setUpdateProgressText] = useState<string | null>(
     null,
   );
@@ -309,40 +326,101 @@ export function UpdateDistributionSettingsCard({
       effectiveServerVersion &&
       compareSemver(desktopAppVersion, effectiveServerVersion) > 0,
   );
+  const frontendFreshness = evaluateFrontendFreshness({
+    clientBuildId,
+    healthz,
+  });
   const serverNeedsRestart = Boolean(
     desktopAheadOfServer ||
       healthz?.serverCodeStale ||
-      (healthz?.pendingMigrationsCount ?? 0) > 0 ||
-      healthz?.buildMismatch,
+      (healthz?.pendingMigrationsCount ?? 0) > 0,
   );
-  const canRestartServer = Boolean(
-    serverNeedsRestart && (isLocalDesktopServer || canManage),
+  const clientNeedsRefresh = Boolean(
+    !isDesktop &&
+      !isMobile &&
+      (frontendFreshness.clientBundleStale || frontendFreshness.serverWebBuildMismatch),
   );
+  const canRestartServer = Boolean(isLocalDesktopServer || canManage);
+  const activeContinuityTasks = healthz?.continuity?.activeTasksCount ?? 0;
 
   const handleRestartServer = async () => {
     setRestartingServer(true);
     try {
+      if (onRestartServer) {
+        const res = await onRestartServer("update_settings_restart");
+        if (!res.ok) {
+          throw new Error(res.message || "重启服务端失败");
+        }
+        onNotice?.(res.message);
+        await loadServerUpdateStatus(prefs.channel);
+        return;
+      }
       if (isLocalDesktopServer) {
         const res = await restartDesktopLocalServer();
         if (!res.ok) {
           throw new Error(res.error || "重启本地服务端失败");
         }
-        onNotice?.("本地服务端已重启并切换至最新运行版本");
+        onNotice?.(
+          activeContinuityTasks > 0
+            ? `本地服务端已重启，${activeContinuityTasks} 项进行中任务已自动续跑`
+            : "本地服务端已重启并切换至最新运行版本",
+        );
         await loadServerUpdateStatus(prefs.channel);
       } else {
+        const prevBoot = healthz?.serverStartedAt ?? null;
         const res = await api.restartServer("update_settings_restart");
         if (!res.ok) {
           throw new Error(res.message || "当前部署环境不支持远程自动重启");
         }
-        onNotice?.(res.message || "服务端正在平滑重启，请稍候数秒自动重连");
-        window.setTimeout(() => {
-          void loadServerUpdateStatus(prefs.channel);
-        }, 2500);
+        const taskCount = res.continuity?.activeTasksCount ?? activeContinuityTasks;
+        onNotice?.(
+          taskCount > 0
+            ? `服务端正在平滑重启，${taskCount} 项进行中任务将在重启后自动续跑，客户端保持打开并自动重连`
+            : res.message || "服务端正在平滑重启，请稍候数秒自动重连",
+        );
+        void waitForServerRestartRecovery({
+          previousServerStartedAt: res.serverStartedAt ?? prevBoot,
+          fetchHealthz: () => api.getHealthz(),
+          pollIntervalMs: 800,
+          timeoutMs: 25_000,
+        }).then((recovered) => {
+          if (recovered.recovered) {
+            void loadServerUpdateStatus(prefs.channel);
+          }
+        });
       }
     } catch (err) {
       onError?.(err instanceof Error ? err.message : "重启服务端失败");
     } finally {
       setRestartingServer(false);
+    }
+  };
+
+  const handleReloadClientUi = async () => {
+    setReloadingClientUi(true);
+    try {
+      if (onReloadClientUi) {
+        await onReloadClientUi();
+      } else {
+        await reloadClientUiOnly();
+      }
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : "刷新客户端界面失败");
+    } finally {
+      setReloadingClientUi(false);
+    }
+  };
+
+  const handleRelaunchDesktopClient = async () => {
+    setRelaunchingClient(true);
+    try {
+      const res = await relaunchDesktopClientOnly();
+      if (!res.ok) {
+        throw new Error(res.error || "仅重启桌面客户端失败");
+      }
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : "仅重启桌面客户端失败");
+      setRelaunchingClient(false);
     }
   };
 
@@ -381,13 +459,13 @@ export function UpdateDistributionSettingsCard({
               <StudioIcon name="refresh" size="xs" spin={checking} />
               <span>{checking ? "检查中..." : "检查更新"}</span>
             </button>
-            {canRestartServer && (
+            {canRestartServer && serverNeedsRestart && (
               <button
                 type="button"
-                data-testid="update-restart-server-button"
+                data-testid="update-restart-server-highlight-button"
                 disabled={restartingServer}
                 onClick={() => void handleRestartServer()}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
               >
                 <StudioIcon name="refresh" size="xs" spin={restartingServer} />
                 <span>
@@ -440,14 +518,84 @@ export function UpdateDistributionSettingsCard({
             className="gs-callout-warning px-4 py-2 text-[11px] text-[var(--gs-text-secondary)]"
           >
             {desktopAheadOfServer
-              ? `检测到本地服务端（v${effectiveServerVersion}）落后于当前桌面端（v${desktopAppVersion}），请点击「重启本地服务端」使更新立即生效。`
+              ? `检测到本地服务端（v${effectiveServerVersion}）落后于当前桌面端（v${desktopAppVersion}），请点击「重启本地服务端」使更新立即生效（客户端保持打开，进行中任务将自动续跑）。`
               : `检测到服务端代码或数据库迁移尚未加载最新构建${
                   healthz?.pendingMigrationsCount
                     ? `（待执行迁移 ${healthz.pendingMigrationsCount} 项）`
                     : ""
-                }，重启服务端即可生效。`}
+                }，重启服务端即可生效，客户端保持在线且进行中任务会自动续跑。`}
           </div>
         )}
+        {clientNeedsRefresh && !serverNeedsRestart && (
+          <div
+            data-testid="update-client-refresh-banner"
+            className="gs-callout-success px-4 py-2 text-[11px] text-[var(--gs-text-secondary)]"
+          >
+            检测到新版客户端界面构建（Build {healthz?.webBuildId ?? "latest"}），服务端无需重启，点击下方「重启客户端界面」即可刷新加载。
+          </div>
+        )}
+
+        <SettingsRow
+          label="服务端与客户端独立重启"
+          hint={
+            <span
+              data-testid="update-restart-continuity-hint"
+              className="text-[11px] gs-text-muted"
+            >
+              {activeContinuityTasks > 0
+                ? `当前有 ${activeContinuityTasks} 项进行中/排队任务：重启服务端后客户端保持打开并自动重连，任务自动续跑；仅刷新客户端界面不影响服务端。`
+                : "服务端更新可单独热重启（客户端保持打开并自动重连，进行中任务自动续跑）；仅客户端更新可单独刷新 UI，不触碰服务端。"}
+            </span>
+          }
+          className="flex flex-col sm:flex-row !items-stretch sm:!items-center"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="update-reload-client-ui-button"
+              disabled={reloadingClientUi}
+              onClick={() => void handleReloadClientUi()}
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+            >
+              <StudioIcon name="refresh" size="xs" spin={reloadingClientUi} />
+              <span>{reloadingClientUi ? "刷新界面中..." : "重启客户端界面"}</span>
+            </button>
+            {isDesktop && (
+              <button
+                type="button"
+                data-testid="update-relaunch-client-button"
+                disabled={relaunchingClient}
+                onClick={() => void handleRelaunchDesktopClient()}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+              >
+                <StudioIcon name="refresh" size="xs" spin={relaunchingClient} />
+                <span>{relaunchingClient ? "重启窗口中..." : "仅重启桌面窗口"}</span>
+              </button>
+            )}
+            {canRestartServer && (
+              <button
+                type="button"
+                data-testid="update-restart-server-button"
+                disabled={restartingServer}
+                onClick={() => void handleRestartServer()}
+                className={`${
+                  serverNeedsRestart
+                    ? "gs-btn-primary border-transparent font-semibold"
+                    : "gs-btn-ghost border-[var(--gs-border-strong)] font-medium"
+                } inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] disabled:opacity-50`}
+              >
+                <StudioIcon name="refresh" size="xs" spin={restartingServer} />
+                <span>
+                  {restartingServer
+                    ? "重启服务端中..."
+                    : isLocalDesktopServer
+                      ? "重启本地服务端"
+                      : "重启服务端"}
+                </span>
+              </button>
+            )}
+          </div>
+        </SettingsRow>
 
         <SettingsRow
           label="更新源优先级"

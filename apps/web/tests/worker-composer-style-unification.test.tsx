@@ -268,9 +268,11 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
 
     const sendBtn = within(shell).getByTestId("drawer-steer-send");
     expect(sendBtn.className).toContain("gs-btn-primary");
-    expect(sendBtn.className).toContain("rounded-xl");
-    expect(sendBtn.className).toContain("h-8");
-    expect(sendBtn.className).toContain("sm:h-7");
+    expect(sendBtn.className.split(/\s+/)).toContain("rounded-full");
+    expect(sendBtn.className.split(/\s+/)).toContain("h-8");
+    expect(sendBtn.className.split(/\s+/)).toContain("w-8");
+    expect(sendBtn.textContent?.trim()).toBe("");
+    expect(sendBtn.querySelector('svg[data-studio-icon="arrow-up"]')).not.toBeNull();
 
     textarea.focus();
     await user.keyboard("{Enter}");

@@ -5234,6 +5234,47 @@ html[data-theme="dark"] .gs-composer-mode-btn[data-mode="explore"] {
   outline-offset: 1px;
 }
 
+.gs-composer-picker-btn {
+  cursor: pointer;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--gs-text-secondary);
+  transition:
+    color var(--gs-dur-fast) var(--gs-ease-standard),
+    background-color var(--gs-dur-fast) var(--gs-ease-standard),
+    border-color var(--gs-dur-fast) var(--gs-ease-standard);
+}
+
+.gs-composer-picker-btn:hover:not(:disabled) {
+  background-color: var(--gs-surface-hover);
+  color: var(--gs-text);
+}
+
+.gs-composer-picker-btn[data-open="true"] {
+  background-color: var(--gs-surface-subtle);
+  border-color: var(--gs-border-strong);
+  color: var(--gs-text-strong);
+}
+
+.gs-composer-picker-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.gs-composer-picker-btn:focus-visible {
+  outline: 2px solid var(--gs-ring);
+  outline-offset: 1px;
+}
+
+.gs-composer-picker-tab {
+  cursor: pointer;
+}
+
+.gs-composer-picker-tab:focus-visible {
+  outline: 2px solid var(--gs-ring);
+  outline-offset: -1px;
+}
+
 @keyframes gsModeGlyphSwap {
   from {
     opacity: 0.35;

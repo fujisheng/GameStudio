@@ -868,6 +868,7 @@ export interface WorkerJob {
   taskType?: SchedulingTaskType;
   agentId: string;
   modelId: string | null;
+  modelEffort?: string | null;
   effectiveModelLabel?: string;
   modelSource?: ExecutionModelSource;
   runtimeDetectedModel?: string | null;
@@ -1817,6 +1818,14 @@ export type {
   UpdateRelayConfigInput,
 };
 
+export interface HealthzContinuitySummary {
+  activeTasksCount: number;
+  runningWorkersCount: number;
+  queuedTicketsCount: number;
+  mergingTicketsCount: number;
+  willAutoResume: boolean;
+}
+
 export interface HealthzStatus {
   status: string;
   serverVersion?: string;
@@ -1828,6 +1837,7 @@ export interface HealthzStatus {
   buildMismatch: boolean;
   serverCodeStale: boolean;
   pendingMigrationsCount: number;
+  continuity?: HealthzContinuitySummary;
 }
 
 export const api = {
@@ -2997,7 +3007,9 @@ export const api = {
       ok: boolean;
       mode: "daemon_restart" | "self_respawn" | "unsupported";
       scheduledAt: number;
+      serverStartedAt?: number;
       serverVersion: string;
+      continuity?: HealthzContinuitySummary;
       message: string;
     }>("/api/updates/restart-server", {
       method: "POST",
@@ -3098,9 +3110,13 @@ export const api = {
     projectId: string,
     ticketId: string,
     payload: Pick<ManualHandoffRequest, "providerId"> &
-      Partial<Pick<ManualHandoffRequest, "modelId" | "note">>,
+      Partial<Pick<ManualHandoffRequest, "modelId" | "modelEffort" | "note">>,
   ) {
-    return requestJson<{ ticket: SchedulingTicket }>(
+    return requestJson<{
+      ticket: SchedulingTicket;
+      switchMode?: ModelSwitchMode | null;
+      sessionPreserved?: boolean;
+    }>(
       `/api/projects/${encodeURIComponent(projectId)}/scheduling/tickets/${encodeURIComponent(ticketId)}/handoff`,
       {
         method: "POST",
@@ -3599,12 +3615,20 @@ export const api = {
     message: string,
     interrupt = false,
     quotes?: ChatQuote[],
+    attachmentIds?: string[],
   ) {
     const validQuotes = quotes?.filter(Boolean) ?? [];
-    const body =
-      validQuotes.length > 0
-        ? { message, interrupt, quotes: validQuotes }
-        : { message, interrupt };
+    const validAttachmentIds = Array.from(
+      new Set((attachmentIds ?? []).filter(Boolean)),
+    );
+    const body: Record<string, unknown> = {
+      message,
+      interrupt,
+      ...(validQuotes.length > 0 ? { quotes: validQuotes } : {}),
+      ...(validAttachmentIds.length > 0
+        ? { attachmentIds: validAttachmentIds }
+        : {}),
+    };
     return requestJson<SendWorkerMessageResponse>(
       `/api/projects/${encodeURIComponent(projectId)}/dispatch/workers/${encodeURIComponent(jobId)}/messages`,
       {

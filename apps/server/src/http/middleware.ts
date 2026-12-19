@@ -236,6 +236,7 @@ export interface AppContext {
   studioPluginService: StudioPluginService;
   unityPreviewService: UnityPreviewService;
   egoBrowserService: EgoBrowserService;
+  serverStartedAt: number;
   onRequestServerRestart?: ServerRestartHook;
 }
 

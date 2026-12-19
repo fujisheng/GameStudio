@@ -7,6 +7,7 @@ import {
   ApiError,
   hasSendableChatQuoteContent,
   type ChatQuote,
+  type DiscoveredProviderInfo,
   type WorkerJob,
   type WorkerLiveActivity,
   type WorkerLogEntry,
@@ -48,12 +49,16 @@ export function ProjectWorkerLiveSessionView({
 }: ProjectWorkerLiveSessionViewProps) {
   const {
     projects,
+    skills,
+    runtimeStatus,
     sendShortcut,
     workerSessionReturnView,
     openProjectView,
     openWorkerLiveSession,
     closeWorkerLiveSession,
     openExecutionDrawer,
+    setActiveCapabilityRun,
+    bumpProjectDispatchVersion,
     subscribeWorkerStream,
     setActiveWorkerSessionHeader,
   } = useStudio();
@@ -76,6 +81,10 @@ export function ProjectWorkerLiveSessionView({
   const [sending, setSending] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [discoveredProviders, setDiscoveredProviders] = useState<
+    DiscoveredProviderInfo[]
+  >([]);
+  const [switchingModel, setSwitchingModel] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const loadedLogsKeyRef = useRef<string | null>(null);
   const logsReqSeqRef = useRef(0);
@@ -90,15 +99,69 @@ export function ProjectWorkerLiveSessionView({
     () => jobs.find((j) => j.id === jobId) ?? null,
     [jobs, jobId],
   );
-  const activeJob = contextJob ?? fetchedJob;
+  const activeJob = useMemo(() => {
+    if (
+      fetchedJob &&
+      fetchedJob.id === jobId &&
+      (!contextJob || (fetchedJob.updatedAt ?? 0) >= (contextJob.updatedAt ?? 0))
+    ) {
+      return fetchedJob;
+    }
+    return contextJob ?? fetchedJob;
+  }, [contextJob, fetchedJob, jobId]);
 
+  const resolvedProject = useMemo(
+    () => projects?.find((p) => p.id === projectId) ?? null,
+    [projects, projectId],
+  );
   const resolvedProjectName = useMemo(
     () =>
       projectName?.trim() ||
-      projects?.find((p) => p.id === projectId)?.name ||
+      resolvedProject?.name ||
       "项目",
-    [projectName, projects, projectId],
+    [projectName, resolvedProject],
   );
+
+  const availableProviders = useMemo(() => {
+    const byId = new Map<string, DiscoveredProviderInfo>();
+    for (const p of discoveredProviders) {
+      byId.set(p.id, p);
+    }
+    for (const p of runtimeStatus?.providers ?? []) {
+      if (!byId.has(p.id)) {
+        byId.set(p.id, p);
+      }
+    }
+    if (activeJob?.agentId && !byId.has(activeJob.agentId)) {
+      byId.set(activeJob.agentId, {
+        id: activeJob.agentId,
+        displayName: activeJob.agentId,
+        available: true,
+        resolvedPath: null,
+        version: null,
+        supportsHttpMcp: true,
+        supportsStdioMcp: true,
+        models: [],
+      });
+    }
+    return Array.from(byId.values());
+  }, [discoveredProviders, runtimeStatus?.providers, activeJob?.agentId]);
+
+  const ensureProvidersLoaded = useCallback(() => {
+    if (
+      discoveredProviders.length === 0 &&
+      (runtimeStatus?.providers?.length ?? 0) === 0
+    ) {
+      void api
+        .getRuntimeProviders()
+        .then((res) => {
+          if (res.providers.length > 0) {
+            setDiscoveredProviders(res.providers);
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, [discoveredProviders.length, runtimeStatus?.providers?.length]);
 
   const activeSiblingJobs = useMemo(
     () =>
@@ -185,6 +248,7 @@ export function ProjectWorkerLiveSessionView({
     loadedLogsKeyRef.current = null;
     logsReqSeqRef.current += 1;
     setSelectedAssignmentId(null);
+    setFetchedJob(null);
     setEntries([]);
     setRawLogs([]);
     setLiveActivity(null);
@@ -231,6 +295,12 @@ export function ProjectWorkerLiveSessionView({
   }, [jobId, selectedAssignmentId, subscribeWorkerStream]);
 
   const effectiveStatus = activeJob?.status ?? "running";
+  const canSwitchModel =
+    Boolean(activeJob) &&
+    !["merged", "ready_to_merge", "merging"].includes(effectiveStatus ?? "") &&
+    !["merged", "ready_to_merge", "merging"].includes(
+      activeJob?.ticketStatus ?? "",
+    );
   const effectiveLiveActivityPre = liveActivity ?? activeJob?.liveActivity ?? null;
   const isMergingStage =
     ["ready_to_merge", "merging"].includes(effectiveStatus) ||
@@ -288,12 +358,15 @@ export function ProjectWorkerLiveSessionView({
   const handleSend = async (override?: {
     text: string;
     quotes: ChatQuote[];
+    attachmentIds?: string[];
     preserveComposerDraft?: boolean;
   }) => {
     const clean = (override?.text ?? draftText).trim();
     const quotesToSend = override?.quotes ?? pendingQuotes;
+    const attachmentIdsToSend = override?.attachmentIds?.filter(Boolean) ?? [];
     if (
-      !hasSendableChatQuoteContent(clean, quotesToSend) ||
+      (!hasSendableChatQuoteContent(clean, quotesToSend) &&
+        attachmentIdsToSend.length === 0) ||
       sending ||
       !effectiveCanSendMessage
     ) {
@@ -303,15 +376,29 @@ export function ProjectWorkerLiveSessionView({
     setError(null);
     try {
       const res =
-        quotesToSend.length > 0
+        attachmentIdsToSend.length > 0
           ? await api.sendDispatchWorkerMessage(
               projectId,
               jobId,
               clean,
               true,
               quotesToSend,
+              attachmentIdsToSend,
             )
-          : await api.sendDispatchWorkerMessage(projectId, jobId, clean, true);
+          : quotesToSend.length > 0
+            ? await api.sendDispatchWorkerMessage(
+                projectId,
+                jobId,
+                clean,
+                true,
+                quotesToSend,
+              )
+            : await api.sendDispatchWorkerMessage(
+                projectId,
+                jobId,
+                clean,
+                true,
+              );
       if (!override?.preserveComposerDraft) {
         setDraftText("");
         setPendingQuotes([]);
@@ -344,6 +431,52 @@ export function ProjectWorkerLiveSessionView({
       setSending(false);
     }
   };
+
+  const handleSwitchModel = useCallback(
+    async (target: {
+      providerId: string;
+      modelId: string;
+      modelEffort: string;
+    }) => {
+      if (!projectId || !jobId || switchingModel) {
+        return;
+      }
+      setSwitchingModel(true);
+      setError(null);
+      try {
+        const res = await api.manualHandoffTicket(projectId, jobId, {
+          providerId: target.providerId,
+          modelId: target.modelId,
+          modelEffort: target.modelEffort,
+        });
+        await Promise.all([loadLogs(), onRefreshDispatch?.()]);
+        bumpProjectDispatchVersion?.(projectId);
+        return {
+          switchMode: res.switchMode ?? null,
+          sessionPreserved: res.sessionPreserved,
+        };
+      } catch (err) {
+        setError(
+          err instanceof ApiError && err.status === 401
+            ? "登录状态已过期，正在返回登录页…"
+            : err instanceof Error
+              ? err.message
+              : "切换 Worker 模型失败",
+        );
+        throw err;
+      } finally {
+        setSwitchingModel(false);
+      }
+    },
+    [
+      projectId,
+      jobId,
+      switchingModel,
+      loadLogs,
+      onRefreshDispatch,
+      bumpProjectDispatchVersion,
+    ],
+  );
 
   const handleDockRight = useCallback(() => {
     closeWorkerLiveSession();
@@ -594,6 +727,40 @@ export function ProjectWorkerLiveSessionView({
         onSend={() => void handleSend()}
         onSendWithQuotes={(payload) => handleSend(payload)}
         sendShortcut={sendShortcut}
+        skills={skills}
+        projectEngine={resolvedProject?.engineType ?? null}
+        onRunCapabilityResult={(result) => {
+          setActiveCapabilityRun?.(result);
+          openExecutionDrawer(
+            "report",
+            jobId,
+            activeJob?.dispatchMessageId ?? null,
+            projectId,
+            "project",
+          );
+        }}
+        modelSwitcher={
+          activeJob
+            ? {
+                providerId: activeJob.agentId || "acp",
+                modelId: activeJob.modelId ?? "",
+                modelLabel:
+                  activeJob.effectiveModelLabel ??
+                  activeJob.modelId ??
+                  "默认模型",
+                modelEffort: activeJob.modelEffort ?? null,
+                providers: availableProviders,
+                canSwitch: canSwitchModel,
+                disabledReason: canSwitchModel
+                  ? null
+                  : "当前工单处于合入中或已合入阶段，暂不支持切换模型或 CLI",
+                switching: switchingModel,
+                isLiveSession: isPreMergeActive,
+                onOpenMenu: ensureProvidersLoaded,
+                onSwitch: handleSwitchModel,
+              }
+            : null
+        }
         fallbackEmptySummary={activeJob?.resultSummary ?? null}
       />
     </section>

@@ -596,6 +596,96 @@ export async function restartDesktopLocalServer(): Promise<{
   return { ok: true, runtime: invoked.data };
 }
 
+/**
+ * 仅刷新/重载客户端 UI 界面（绝不停止或重启服务端，后台任务持续运行）：
+ * - 桌面端（Tauri）：优先通过原生命令重载 WebView；
+ * - 浏览器 / PWA / 移动端（或原生命令降级）：清理旧 `gamestudio-shell-*` 缓存并刷新页面。
+ */
+export async function reloadClientUiOnly(deps?: {
+  cachesApi?: CacheStorage | null;
+  serviceWorker?: ServiceWorkerContainer | null;
+  reload?: () => void;
+}): Promise<void> {
+  if (isTauriRuntime()) {
+    const invoked = await invokeTauriCommandResult<void>("reload_client_ui");
+    if (invoked.ok) {
+      return;
+    }
+  }
+
+  const cachesApi =
+    deps && "cachesApi" in deps
+      ? deps.cachesApi
+      : typeof caches !== "undefined"
+        ? caches
+        : null;
+  const serviceWorker =
+    deps && "serviceWorker" in deps
+      ? deps.serviceWorker
+      : typeof navigator !== "undefined" && "serviceWorker" in navigator
+        ? navigator.serviceWorker
+        : null;
+  const reload =
+    deps?.reload ??
+    (() => {
+      if (typeof window !== "undefined") {
+        window.location.reload();
+      }
+    });
+
+  if (cachesApi) {
+    try {
+      const keys = await cachesApi.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith("gamestudio-shell-"))
+          .map((key) => cachesApi.delete(key)),
+      );
+    } catch {
+      // 忽略受限 WebView 下的缓存清理异常
+    }
+  }
+
+  if (serviceWorker && typeof serviceWorker.getRegistrations === "function") {
+    try {
+      const regs = await serviceWorker.getRegistrations();
+      await Promise.all(
+        regs.map(async (reg) => {
+          try {
+            reg.waiting?.postMessage({ type: "SKIP_WAITING" });
+          } catch {
+            // ignore
+          }
+          try {
+            await reg.update();
+          } catch {
+            // ignore
+          }
+        }),
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  reload();
+}
+
+/** 仅重启桌面客户端壳进程（保持本地后台服务端与正在运行的任务不中断） */
+export async function relaunchDesktopClientOnly(): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  if (!isTauriRuntime()) {
+    return { ok: false, error: "当前不是桌面端运行环境" };
+  }
+  const invoked = await invokeTauriCommandResult<void>("relaunch_client_only");
+  if (!invoked.ok) {
+    return { ok: false, error: invoked.error };
+  }
+  return { ok: true };
+}
+
 export function subscribeDesktopUpdateProgress(
   onProgress: (payload: DesktopUpdateProgressPayload) => void,
 ): () => void {

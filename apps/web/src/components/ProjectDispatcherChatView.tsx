@@ -7,15 +7,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type ClipboardEvent,
-  type DragEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import {
-  DISPATCH_IMAGE_ALLOWED_MIME_TYPES,
-  DISPATCH_MESSAGE_MAX_ATTACHMENTS,
-  validateDispatchImageMeta,
-} from "@gamestudio/protocol";
+import { DISPATCH_MESSAGE_MAX_ATTACHMENTS } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { useBackOverlay } from "../lib/back-overlay-registry";
 import { ChatComposerShell } from "./ui/ChatComposerShell";
@@ -112,8 +106,13 @@ import {
 import { CapabilityCuiPalette } from "./CapabilityCuiPalette";
 import { ComposerAttachMenu } from "./composer/ComposerAttachMenu";
 import { ComposerModeSwitch } from "./composer/ComposerModeSwitch";
+import { ComposerPendingImagesBar } from "./composer/ComposerPendingImagesBar";
 import { ComposerPendingLinksBar } from "./composer/ComposerPendingLinksBar";
 import { ComposerSendButton } from "./composer/ComposerSendButton";
+import {
+  DISPATCH_IMAGE_ACCEPT,
+  useComposerImages,
+} from "../lib/use-composer-images";
 import {
   COMPOSER_MAX_LINK_ATTACHMENTS,
   composeMessageTextWithLinks,
@@ -180,19 +179,6 @@ const STARTER_PROMPTS = [
   "生成可试玩原型并安排自动化 QA 验收",
 ] as const;
 
-const DISPATCH_IMAGE_ACCEPT = DISPATCH_IMAGE_ALLOWED_MIME_TYPES.join(",");
-
-interface PendingImageAttachment {
-  localId: string;
-  file: File | null;
-  previewUrl: string;
-  name: string;
-  sizeBytes: number;
-  status: "uploading" | "uploaded" | "error";
-  attachment?: DispatchAttachment;
-  errorMessage?: string;
-}
-
 interface LightboxGalleryState {
   items: MediaLightboxItem[];
   index: number;
@@ -224,13 +210,6 @@ function extractMessageAttachments(msg: DispatchMessage): DispatchAttachment[] {
     });
   }
   return out;
-}
-
-function formatAttachmentBytes(sizeBytes: number): string {
-  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return "";
-  if (sizeBytes < 1024) return `${sizeBytes} B`;
-  if (sizeBytes < 1024 * 1024) return `${Math.max(1, Math.round(sizeBytes / 1024))} KB`;
-  return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function detectDesktopViewport(): boolean {
@@ -328,9 +307,6 @@ export function ProjectDispatcherChatView({
     Record<string, boolean>
   >({});
   const [sending, setSending] = useState(false);
-  const [pendingAttachments, setPendingAttachments] = useState<
-    PendingImageAttachment[]
-  >([]);
   const [pendingLinks, setPendingLinks] = useState<PendingLinkAttachment[]>([]);
   const [pendingQuotes, setPendingQuotes] = useState<ChatQuote[]>([]);
   const [inlineQuoteTarget, setInlineQuoteTarget] = useState<ChatQuote | null>(
@@ -344,8 +320,6 @@ export function ProjectDispatcherChatView({
     openContextMenu,
     closeContextMenu,
   } = useQuoteContextMenu();
-  const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [isDraggingImages, setIsDraggingImages] = useState(false);
   const [lightboxState, setLightboxState] = useState<LightboxGalleryState | null>(
     null,
   );
@@ -421,9 +395,6 @@ export function ProjectDispatcherChatView({
   const sendControllerRef = useRef<AbortController | null>(null);
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
-  const pendingAttachmentsRef = useRef<PendingImageAttachment[]>([]);
-  pendingAttachmentsRef.current = pendingAttachments;
   const activeProjectIdRef = useRef<string | null>(null);
   activeProjectIdRef.current = activeProject?.id ?? null;
   const requestSeqRef = useRef(0);
@@ -493,15 +464,31 @@ export function ProjectDispatcherChatView({
         cancelAnimationFrame(scrollSpyRafRef.current);
       }
       postSwitchObserverCleanupRef.current?.();
-      for (const item of pendingAttachmentsRef.current) {
-        if (item.previewUrl.startsWith("blob:")) {
-          URL.revokeObjectURL(item.previewUrl);
-        }
-      }
     };
   }, []);
 
   const projectId = activeProject?.id ?? null;
+  const {
+    imageInputRef,
+    pendingAttachments,
+    setPendingAttachments,
+    attachmentError,
+    setAttachmentError,
+    isDraggingImages,
+    hasUploadingAttachments,
+    hasFailedAttachments,
+    readyAttachments,
+    clearPendingAttachments,
+    enqueueImageFiles,
+    handleRemovePendingAttachment,
+    handleRetryPendingAttachment,
+    handleComposerPaste,
+    handleComposerDragOver,
+    handleComposerDragLeave,
+    handleComposerDrop,
+  } = useComposerImages(projectId, {
+    maxImages: DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+  });
   const version = projectId ? dispatchVersionByProject[projectId] ?? 0 : 0;
 
   useLayoutEffect(() => {
@@ -1060,236 +1047,12 @@ export function ProjectDispatcherChatView({
     pinScrollContainerToBottom,
   ]);
 
-  const clearPendingAttachments = useCallback(() => {
-    setPendingAttachments((prev) => {
-      for (const item of prev) {
-        if (item.previewUrl.startsWith("blob:")) {
-          URL.revokeObjectURL(item.previewUrl);
-        }
-      }
-      return [];
-    });
-    setAttachmentError(null);
-    setIsDraggingImages(false);
-  }, []);
-
   useEffect(() => {
-    clearPendingAttachments();
     setPendingLinks([]);
     setLightboxState(null);
-  }, [projectId, clearPendingAttachments]);
+  }, [projectId]);
 
   useAutoResizeTextarea(textareaRef, draftText);
-
-  const uploadSinglePendingAttachment = useCallback(
-    async (targetProjectId: string, localId: string, file: File) => {
-      try {
-        const attachment = await api.uploadDispatchAttachment(
-          targetProjectId,
-          file,
-        );
-        if (activeProjectIdRef.current !== targetProjectId) {
-          return;
-        }
-        setPendingAttachments((prev) =>
-          prev.map((item) =>
-            item.localId === localId
-              ? {
-                  ...item,
-                  status: "uploaded",
-                  attachment,
-                  errorMessage: undefined,
-                }
-              : item,
-          ),
-        );
-      } catch (err) {
-        if (activeProjectIdRef.current !== targetProjectId) {
-          return;
-        }
-        const message =
-          err instanceof ApiError
-            ? err.message
-            : err instanceof Error
-              ? err.message
-              : "上传图片失败，请重试";
-        setPendingAttachments((prev) =>
-          prev.map((item) =>
-            item.localId === localId
-              ? { ...item, status: "error", errorMessage: message }
-              : item,
-          ),
-        );
-      }
-    },
-    [],
-  );
-
-  const enqueueImageFiles = useCallback(
-    (rawFiles: File[]) => {
-      if (!projectId || rawFiles.length === 0) {
-        return;
-      }
-      const errors: string[] = [];
-      const existingCount = pendingAttachmentsRef.current.length;
-      const availableSlots = Math.max(
-        0,
-        DISPATCH_MESSAGE_MAX_ATTACHMENTS - existingCount,
-      );
-
-      let candidates = rawFiles;
-      if (availableSlots === 0) {
-        setAttachmentError(
-          `单条消息最多附带 ${DISPATCH_MESSAGE_MAX_ATTACHMENTS} 张图片，请先移除已有图片再添加`,
-        );
-        return;
-      }
-      if (rawFiles.length > availableSlots) {
-        errors.push(
-          `单条消息最多附带 ${DISPATCH_MESSAGE_MAX_ATTACHMENTS} 张图片，已仅保留前 ${availableSlots} 张`,
-        );
-        candidates = rawFiles.slice(0, availableSlots);
-      }
-
-      const accepted: PendingImageAttachment[] = [];
-      for (const file of candidates) {
-        const check = validateDispatchImageMeta(file.type, file.size, file.name);
-        if (!check.ok) {
-          errors.push(`${file.name || "图片"}：${check.message ?? "图片不符合上传要求"}`);
-          continue;
-        }
-        const localId = `pimg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        const previewUrl =
-          typeof URL.createObjectURL === "function"
-            ? URL.createObjectURL(file)
-            : "";
-        accepted.push({
-          localId,
-          file,
-          previewUrl,
-          name: file.name || "pasted-image.png",
-          sizeBytes: file.size,
-          status: "uploading",
-        });
-      }
-
-      setAttachmentError(errors.length > 0 ? errors.join("；") : null);
-
-      if (accepted.length === 0) {
-        return;
-      }
-
-      setPendingAttachments((prev) => [...prev, ...accepted]);
-      for (const item of accepted) {
-        if (item.file) {
-          void uploadSinglePendingAttachment(projectId, item.localId, item.file);
-        }
-      }
-    },
-    [projectId, uploadSinglePendingAttachment],
-  );
-
-  const handleRemovePendingAttachment = useCallback((localId: string) => {
-    setPendingAttachments((prev) => {
-      const target = prev.find((item) => item.localId === localId);
-      if (target && target.previewUrl.startsWith("blob:")) {
-        URL.revokeObjectURL(target.previewUrl);
-      }
-      return prev.filter((item) => item.localId !== localId);
-    });
-  }, []);
-
-  const handleRetryPendingAttachment = useCallback(
-    (localId: string) => {
-      if (!projectId) {
-        return;
-      }
-      const target = pendingAttachmentsRef.current.find(
-        (item) => item.localId === localId,
-      );
-      if (!target?.file) {
-        return;
-      }
-      setAttachmentError(null);
-      setPendingAttachments((prev) =>
-        prev.map((item) =>
-          item.localId === localId
-            ? { ...item, status: "uploading", errorMessage: undefined }
-            : item,
-        ),
-      );
-      void uploadSinglePendingAttachment(projectId, localId, target.file);
-    },
-    [projectId, uploadSinglePendingAttachment],
-  );
-
-  const handleComposerPaste = useCallback(
-    (e: ClipboardEvent<HTMLTextAreaElement>) => {
-      const files: File[] = [];
-      const items = Array.from(e.clipboardData?.items ?? []);
-      for (const item of items) {
-        if (item.kind === "file") {
-          const file = item.getAsFile();
-          if (file) {
-            files.push(file);
-          }
-        }
-      }
-      if (files.length === 0 && e.clipboardData?.files?.length) {
-        files.push(...Array.from(e.clipboardData.files));
-      }
-      if (files.length > 0) {
-        e.preventDefault();
-        enqueueImageFiles(files);
-      }
-    },
-    [enqueueImageFiles],
-  );
-
-  const handleComposerDragOver = useCallback((e: DragEvent<HTMLDivElement>) => {
-    if (
-      e.dataTransfer?.types &&
-      Array.from(e.dataTransfer.types).includes("Files")
-    ) {
-      e.preventDefault();
-      setIsDraggingImages(true);
-    }
-  }, []);
-
-  const handleComposerDragLeave = useCallback((e: DragEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-      setIsDraggingImages(false);
-    }
-  }, []);
-
-  const handleComposerDrop = useCallback(
-    (e: DragEvent<HTMLDivElement>) => {
-      e.preventDefault();
-      setIsDraggingImages(false);
-      const files = Array.from(e.dataTransfer?.files ?? []);
-      if (files.length > 0) {
-        enqueueImageFiles(files);
-      }
-    },
-    [enqueueImageFiles],
-  );
-
-  const hasUploadingAttachments = pendingAttachments.some(
-    (item) => item.status === "uploading",
-  );
-  const hasFailedAttachments = pendingAttachments.some(
-    (item) => item.status === "error",
-  );
-  const readyAttachments = useMemo(
-    () =>
-      pendingAttachments
-        .filter(
-          (item): item is PendingImageAttachment & { attachment: DispatchAttachment } =>
-            item.status === "uploaded" && Boolean(item.attachment),
-        )
-        .map((item) => item.attachment),
-    [pendingAttachments],
-  );
 
   const handleSendMessage = async (
     overrideText?: string,
@@ -4157,145 +3920,16 @@ export function ProjectDispatcherChatView({
                 }}
               />
 
-              {attachmentError && (
-                <div
-                  data-testid="dispatch-attachment-error"
-                  className="gs-callout gs-callout-danger mb-2 flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[11.5px]"
-                >
-                  <span className="min-w-0 break-words">{attachmentError}</span>
-                  <button
-                    type="button"
-                    aria-label="关闭图片错误提示"
-                    onClick={() => setAttachmentError(null)}
-                    className="shrink-0 rounded-md p-0.5 opacity-75 hover:opacity-100 transition"
-                  >
-                    <StudioIcon name="close" size="xs" />
-                  </button>
-                </div>
-              )}
-
-              {pendingAttachments.length > 0 && (
-                <div
-                  data-testid="dispatch-pending-attachments"
-                  className="mb-2 flex flex-wrap items-center gap-2"
-                >
-                  {pendingAttachments.map((item) => {
-                    const thumbSrc =
-                      item.previewUrl ||
-                      (item.attachment && projectId
-                        ? dispatchAttachmentUrl(projectId, item.attachment.id)
-                        : "");
-                    return (
-                      <div
-                        key={item.localId}
-                        data-testid={`pending-attachment-${item.localId}`}
-                        data-status={item.status}
-                        className={`group relative flex items-center gap-2 rounded-xl border p-1.5 pr-7 text-[11px] bg-[var(--gs-surface-subtle)] ${
-                          item.status === "error"
-                            ? "border-[var(--gs-danger-border)]"
-                            : "border-[var(--gs-border)]"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          disabled={!thumbSrc}
-                          onClick={() => {
-                            if (!thumbSrc) return;
-                            const readyItems: MediaLightboxItem[] = pendingAttachments
-                              .map((pa) => {
-                                const src =
-                                  pa.previewUrl ||
-                                  (pa.attachment && projectId
-                                    ? dispatchAttachmentUrl(projectId, pa.attachment.id)
-                                    : "");
-                                if (!src) return null;
-                                return {
-                                  id: `pending:${pa.localId}`,
-                                  src,
-                                  alt: pa.name,
-                                  title: pa.name,
-                                  sourcePath: pa.name,
-                                  sourceLabel: "待发送附件",
-                                  sizeBytes: pa.sizeBytes,
-                                };
-                              })
-                              .filter((x): x is NonNullable<typeof x> => x !== null);
-                            const idx = readyItems.findIndex(
-                              (x) => x.id === `pending:${item.localId}`,
-                            );
-                            if (readyItems.length > 0) {
-                              setLightboxState({
-                                items: readyItems,
-                                index: idx >= 0 ? idx : 0,
-                              });
-                            }
-                          }}
-                          title={thumbSrc ? `点击放大预览：${item.name}` : item.name}
-                          className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] disabled:cursor-default"
-                        >
-                          {thumbSrc ? (
-                            <img
-                              src={thumbSrc}
-                              alt={item.name}
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center gs-text-muted">
-                              <StudioIcon name="image" size="sm" />
-                            </div>
-                          )}
-                          {item.status === "uploading" && (
-                            <div className="gs-modal-scrim absolute inset-0 flex items-center justify-center text-[var(--gs-terminal-text)]">
-                              <StudioIcon name="loader" size="xs" spin />
-                            </div>
-                          )}
-                        </button>
-                        <div className="min-w-0 max-w-[140px]">
-                          <div className="truncate font-medium text-[var(--gs-text)]">
-                            {item.name}
-                          </div>
-                          {item.status === "uploading" ? (
-                            <div className="gs-text-muted">上传中…</div>
-                          ) : item.status === "error" ? (
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate gs-status-text-danger">
-                                {item.errorMessage || "上传失败"}
-                              </span>
-                              {item.file && (
-                                <button
-                                  type="button"
-                                  data-testid="retry-pending-attachment"
-                                  onClick={() =>
-                                    handleRetryPendingAttachment(item.localId)
-                                  }
-                                  className="shrink-0 font-semibold text-[var(--gs-text-strong)] hover:underline"
-                                >
-                                  重试
-                                </button>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="gs-text-muted">
-                              {formatAttachmentBytes(item.sizeBytes) || "已就绪"}
-                            </div>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          data-testid="remove-pending-attachment"
-                          aria-label={`移除图片 ${item.name}`}
-                          onClick={() =>
-                            handleRemovePendingAttachment(item.localId)
-                          }
-                          className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--gs-surface)] border border-[var(--gs-border)] text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
-                        >
-                          <StudioIcon name="close" size="xs" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+              <ComposerPendingImagesBar
+                projectId={projectId}
+                items={pendingAttachments}
+                error={attachmentError}
+                onDismissError={() => setAttachmentError(null)}
+                onRemove={handleRemovePendingAttachment}
+                onRetry={handleRetryPendingAttachment}
+                onPreview={(items, index) => setLightboxState({ items, index })}
+                testIdPrefix="dispatch"
+              />
 
               <ComposerPendingLinksBar
                 links={pendingLinks}
