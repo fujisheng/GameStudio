@@ -438,5 +438,17 @@ export const ServerToWebEventSchema = z.discriminatedUnion("type", [
     deviceRecordId: z.string().min(1),
     ts: z.number().int(),
   }),
+  z.object({
+    type: z.literal("server.restarting"),
+    reason: z.string().min(1),
+    mode: z.enum(["daemon_restart", "self_respawn"]),
+    serverVersion: z.string().min(1).optional(),
+    activeTasksCount: z.number().int().nonnegative(),
+    runningWorkersCount: z.number().int().nonnegative(),
+    queuedTicketsCount: z.number().int().nonnegative(),
+    mergingTicketsCount: z.number().int().nonnegative(),
+    willAutoResume: z.boolean(),
+    ts: z.number().int(),
+  }),
 ]);
 export type ServerToWebEvent = z.infer<typeof ServerToWebEventSchema>;

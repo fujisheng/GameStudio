@@ -3003,6 +3003,50 @@ export class SchedulingOrchestrator {
     };
   }
 
+  getContinuitySnapshot(): {
+    activeTasksCount: number;
+    runningWorkersCount: number;
+    queuedTicketsCount: number;
+    mergingTicketsCount: number;
+    willAutoResume: boolean;
+  } {
+    if (!this.deps.db.open) {
+      return {
+        activeTasksCount: 0,
+        runningWorkersCount: 0,
+        queuedTicketsCount: 0,
+        mergingTicketsCount: 0,
+        willAutoResume: true,
+      };
+    }
+    const rows = this.deps.db
+      .prepare(
+        `SELECT status, COUNT(*) AS c
+         FROM scheduling_tickets
+         WHERE archived_at IS NULL
+           AND ended_at IS NULL
+           AND status IN ('running', 'queued', 'merging')
+         GROUP BY status`,
+      )
+      .all() as Array<{ status: string; c: number }>;
+    let runningWorkersCount = 0;
+    let queuedTicketsCount = 0;
+    let mergingTicketsCount = 0;
+    for (const row of rows) {
+      if (row.status === "running") runningWorkersCount = row.c;
+      else if (row.status === "queued") queuedTicketsCount = row.c;
+      else if (row.status === "merging") mergingTicketsCount = row.c;
+    }
+    return {
+      activeTasksCount:
+        runningWorkersCount + queuedTicketsCount + mergingTicketsCount,
+      runningWorkersCount,
+      queuedTicketsCount,
+      mergingTicketsCount,
+      willAutoResume: true,
+    };
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
@@ -6903,6 +6947,13 @@ export class SchedulingOrchestrator {
           payload: { exploreTurn: true },
         });
       }
+    } catch (err) {
+      if (err instanceof EffectShutdownAbortError || this.closed) {
+        throw err instanceof EffectShutdownAbortError
+          ? err
+          : new EffectShutdownAbortError("Server shutting down");
+      }
+      throw err;
     } finally {
       this.activeExploreTurns.delete(payload.projectId);
       this.exploreTurnActedProjects.delete(payload.projectId);

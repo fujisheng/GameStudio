@@ -96,6 +96,7 @@ export function buildLaunchAgentPlist(config) {
     ["STUDIO_DATA_DIR", config.dataDir],
     ["STUDIO_HOST", config.host],
     ["STUDIO_PORT", String(config.port)],
+    ["STUDIO_SUPERVISED", "1"],
     ["STUDIO_WEB_DIST_DIR", config.webDistDir],
   ];
 

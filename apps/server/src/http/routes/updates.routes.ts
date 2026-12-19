@@ -172,21 +172,40 @@ export async function registerUpdateRoutes(
           : "manual_update_restart";
       reply.header("Cache-Control", "no-store, no-cache, must-revalidate");
       const scheduledAt = Date.now();
+      const continuity = ctx.schedulingOrchestrator.getContinuitySnapshot();
       if (!ctx.onRequestServerRestart) {
         return {
           ok: false,
           mode: "unsupported" as const,
           scheduledAt,
+          serverStartedAt: ctx.serverStartedAt,
           serverVersion: ctx.updateDistributionService.serverVersion,
+          continuity,
           message: "当前运行模式未挂载自动重启控制器，请在桌面端托盘或部署宿主中手动重启服务端",
         };
       }
       const res = await ctx.onRequestServerRestart({ reason });
+      if (res.mode !== "unsupported") {
+        ctx.wsHub.broadcastToWeb(null, {
+          type: "server.restarting",
+          reason,
+          mode: res.mode,
+          serverVersion: ctx.updateDistributionService.serverVersion,
+          activeTasksCount: continuity.activeTasksCount,
+          runningWorkersCount: continuity.runningWorkersCount,
+          queuedTicketsCount: continuity.queuedTicketsCount,
+          mergingTicketsCount: continuity.mergingTicketsCount,
+          willAutoResume: continuity.willAutoResume,
+          ts: scheduledAt,
+        });
+      }
       return {
         ok: res.mode !== "unsupported",
         mode: res.mode,
         scheduledAt,
+        serverStartedAt: ctx.serverStartedAt,
         serverVersion: ctx.updateDistributionService.serverVersion,
+        continuity,
         message: res.message,
       };
     },

@@ -62,6 +62,7 @@ describe("scripts/server-daemon.mjs LaunchAgent generator (TDD)", () => {
     );
     expect(plist).toContain("<key>STUDIO_HOST</key>\n    <string>0.0.0.0</string>");
     expect(plist).toContain("<key>STUDIO_PORT</key>\n    <string>3900</string>");
+    expect(plist).toContain("<key>STUDIO_SUPERVISED</key>\n    <string>1</string>");
     expect(plist).toContain("<key>STUDIO_WEB_DIST_DIR</key>");
     expect(plist).toContain(
       "<key>WorkingDirectory</key>\n  <string>/Users/tester</string>",

@@ -302,28 +302,39 @@ function sendNotFoundJson(
   });
 }
 
+function resolveLiveWebDist(webDistDir: string | null): {
+  realWebDistDir: string;
+  realIndexHtmlPath: string;
+} | null {
+  if (!webDistDir) return null;
+  const indexCandidate = path.join(webDistDir, "index.html");
+  try {
+    if (
+      !fs.existsSync(webDistDir) ||
+      !fs.existsSync(indexCandidate) ||
+      !fs.statSync(indexCandidate).isFile()
+    ) {
+      return null;
+    }
+    const realWebDistDir = fs.realpathSync(webDistDir);
+    const realIndexHtmlPath = fs.realpathSync(path.join(realWebDistDir, "index.html"));
+    return { realWebDistDir, realIndexHtmlPath };
+  } catch {
+    return null;
+  }
+}
+
 function registerStaticSpaAndNotFound(
   app: FastifyInstance,
   webDistDir: string | null,
 ): void {
-  const indexCandidate = webDistDir ? path.join(webDistDir, "index.html") : null;
-  const hasWebDist = Boolean(
-    webDistDir &&
-      indexCandidate &&
-      fs.existsSync(webDistDir) &&
-      fs.existsSync(indexCandidate) &&
-      fs.statSync(indexCandidate).isFile(),
-  );
-  const realWebDistDir =
-    hasWebDist && webDistDir ? fs.realpathSync(webDistDir) : null;
-  const realIndexHtmlPath =
-    realWebDistDir !== null
-      ? fs.realpathSync(path.join(realWebDistDir, "index.html"))
-      : null;
-
-  if (realWebDistDir && realIndexHtmlPath) {
+  if (webDistDir) {
     app.get("/", async (req, reply) => {
-      return sendStaticAssetFile(req, reply, realIndexHtmlPath, "index.html", false);
+      const live = resolveLiveWebDist(webDistDir);
+      if (!live) {
+        return sendNotFoundJson(req, reply, "/");
+      }
+      return sendStaticAssetFile(req, reply, live.realIndexHtmlPath, "index.html", false);
     });
   }
 
@@ -335,9 +346,11 @@ function registerStaticSpaAndNotFound(
       return sendNotFoundJson(req, reply, rawPathname);
     }
 
-    if (!realWebDistDir || !realIndexHtmlPath) {
+    const live = resolveLiveWebDist(webDistDir);
+    if (!live) {
       return sendNotFoundJson(req, reply, rawPathname);
     }
+    const { realWebDistDir, realIndexHtmlPath } = live;
 
     if (req.method !== "GET" && req.method !== "HEAD") {
       return sendNotFoundJson(req, reply, rawPathname);
@@ -816,6 +829,7 @@ export async function buildServer(
       studioPluginService,
     );
 
+    const serverStartedAt = Date.now();
     const ctx: AppContext = {
       config,
       db,
@@ -850,10 +864,10 @@ export async function buildServer(
       updateDistributionService,
       studioPluginService,
       unityPreviewService,
+      serverStartedAt,
       onRequestServerRestart: options?.onRequestServerRestart,
     };
 
-    const serverStartedAt = Date.now();
     const loadedWebBuildId = readWebBuildId(config.webDistDir);
     const serverModulePath = fileURLToPath(import.meta.url);
     const loadedServerMtimeMs = safeStatMtimeMs(serverModulePath);
@@ -910,6 +924,7 @@ export async function buildServer(
           cachedDrift.serverSourceAhead,
       );
       const pendingMigrationsCount = countPendingMigrations(db);
+      const continuity = schedulingOrchestrator.getContinuitySnapshot();
 
       return {
         status: "ok",
@@ -922,6 +937,7 @@ export async function buildServer(
         buildMismatch,
         serverCodeStale,
         pendingMigrationsCount,
+        continuity,
       };
     });
 

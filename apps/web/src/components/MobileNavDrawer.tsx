@@ -59,6 +59,9 @@ export interface MobileNavDrawerProps {
   onOpenSettings: (section: SettingsSection, anchorId?: string | null) => void;
   onOpenAccountModal: () => void;
   onRefreshAll: () => void;
+  onReloadClientUi?: () => void;
+  onRestartServer?: () => void;
+  restartingServer?: boolean;
   onLogout: () => void;
 }
 
@@ -104,6 +107,9 @@ export function MobileNavDrawer({
   onOpenSettings,
   onOpenAccountModal,
   onRefreshAll,
+  onReloadClientUi,
+  onRestartServer,
+  restartingServer = false,
   onLogout,
 }: MobileNavDrawerProps) {
   const presence = useAnimatedPresence(open, MOTION_DURATIONS.panel);
@@ -667,6 +673,46 @@ export function MobileNavDrawer({
                 />
                 <span>刷新全部数据</span>
               </button>
+
+              {onReloadClientUi && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="mobile-drawer-reload-client-ui"
+                  onClick={() => {
+                    onAccountMenuOpenChange(false);
+                    onClose();
+                    onReloadClientUi();
+                  }}
+                  className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition"
+                >
+                  <StudioIcon name="refresh" size="md" tone="muted" />
+                  <span>刷新客户端界面</span>
+                </button>
+              )}
+
+              {onRestartServer && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="mobile-drawer-restart-server"
+                  disabled={restartingServer}
+                  onClick={() => {
+                    onAccountMenuOpenChange(false);
+                    onClose();
+                    onRestartServer();
+                  }}
+                  className="gs-nav-item flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition disabled:opacity-50"
+                >
+                  <StudioIcon
+                    name="refresh"
+                    size="md"
+                    tone="muted"
+                    spin={restartingServer}
+                  />
+                  <span>{restartingServer ? "正在重启服务端..." : "重启服务端"}</span>
+                </button>
+              )}
 
               <div className="my-1 border-t border-[var(--gs-hairline)]" />
 
