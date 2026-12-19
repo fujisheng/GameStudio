@@ -172,8 +172,10 @@ export type OrcaWorkerJobStatus =
 export interface StudioSettings {
   dispatcherAgent: string;
   dispatcherModel: string;
+  dispatcherEffort: string;
   workerAgent: string;
   workerModel: string;
+  workerEffort: string;
   outputLanguage: OutputLanguage;
   trustLevel: TrustLevel;
   maxAutoHealRounds: number;
@@ -436,8 +438,10 @@ interface SettingsRow {
   id: string;
   dispatcher_agent: string;
   dispatcher_model: string;
+  dispatcher_effort?: string;
   worker_agent: string;
   worker_model: string;
+  worker_effort?: string;
   output_language?: string;
   trust_level: TrustLevel;
   max_auto_heal_rounds: number;
@@ -549,8 +553,10 @@ function mapSettingsRow(row: SettingsRow): StudioSettings {
   return {
     dispatcherAgent: row.dispatcher_agent,
     dispatcherModel: row.dispatcher_model,
+    dispatcherEffort: row.dispatcher_effort ?? "",
     workerAgent: row.worker_agent,
     workerModel: row.worker_model,
+    workerEffort: row.worker_effort ?? "",
     outputLanguage: normalizeOutputLanguage(row.output_language),
     trustLevel: row.trust_level,
     maxAutoHealRounds: row.max_auto_heal_rounds,
@@ -811,8 +817,10 @@ export class DispatcherService {
     patch: Partial<{
       dispatcherAgent: string;
       dispatcherModel: string;
+      dispatcherEffort: string;
       workerAgent: string;
       workerModel: string;
+      workerEffort: string;
       outputLanguage: OutputLanguage;
       trustLevel: TrustLevel;
       maxAutoHealRounds: number;
@@ -859,10 +867,18 @@ export class DispatcherService {
         "dispatcher_model",
         patch.dispatcherModel !== undefined ? patch.dispatcherModel.trim() : undefined,
       ],
+      [
+        "dispatcher_effort",
+        patch.dispatcherEffort !== undefined ? patch.dispatcherEffort.trim() : undefined,
+      ],
       ["worker_agent", patch.workerAgent?.trim()],
       [
         "worker_model",
         patch.workerModel !== undefined ? patch.workerModel.trim() : undefined,
+      ],
+      [
+        "worker_effort",
+        patch.workerEffort !== undefined ? patch.workerEffort.trim() : undefined,
       ],
       [
         "output_language",
@@ -930,7 +946,8 @@ export class DispatcherService {
     const next = this.getSettings();
     const coordinatorTargetChanged =
       previous.dispatcherAgent.trim() !== next.dispatcherAgent.trim() ||
-      previous.dispatcherModel.trim() !== next.dispatcherModel.trim();
+      previous.dispatcherModel.trim() !== next.dispatcherModel.trim() ||
+      previous.dispatcherEffort.trim() !== next.dispatcherEffort.trim();
     const outputLanguageChanged =
       previous.outputLanguage !== next.outputLanguage;
     this.schedulingOrchestrator.onSettingsUpdated({

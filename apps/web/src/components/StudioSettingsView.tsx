@@ -12,9 +12,11 @@ import {
   compareCapabilityTiers,
   getOutputLanguageMeta,
   inferModelCapabilityTier,
+  normalizeLegacyModelSelection,
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
+  parseModelDisplayMeta,
   parseRelayPairingString,
   type ModelFallbackPolicy,
   type OutputLanguage,
@@ -94,11 +96,13 @@ import {
 } from "../lib/store";
 import { createDefaultBuiltinPluginRecords } from "../lib/plugins";
 import {
+  ModelEffortSelect,
   ModelSelect,
   NumberOptionSelect,
   SettingsRow,
   SettingsSection,
   SettingsSwitch,
+  sanitizeCleanBaseModels,
 } from "./settings/SettingsControls";
 import { StudioSelect } from "./ui/StudioSelect";
 
@@ -258,11 +262,17 @@ export function StudioSettingsView() {
   const [dispatcherModel, setDispatcherModel] = useState(
     studioSettings?.dispatcherModel ?? "",
   );
+  const [dispatcherEffort, setDispatcherEffort] = useState(
+    studioSettings?.dispatcherEffort ?? "",
+  );
   const [workerAgent, setWorkerAgent] = useState(
     studioSettings?.workerAgent ?? "antigravity",
   );
   const [workerModel, setWorkerModel] = useState(
     studioSettings?.workerModel ?? "",
+  );
+  const [workerEffort, setWorkerEffort] = useState(
+    studioSettings?.workerEffort ?? "",
   );
   const [outputLanguage, setOutputLanguage] = useState<OutputLanguage>(() =>
     normalizeOutputLanguage(studioSettings?.outputLanguage),
@@ -334,8 +344,10 @@ export function StudioSettingsView() {
     (source: NonNullable<typeof studioSettings>) => {
       setDispatcherAgent(source.dispatcherAgent);
       setDispatcherModel(source.dispatcherModel);
+      setDispatcherEffort(source.dispatcherEffort ?? "");
       setWorkerAgent(source.workerAgent);
       setWorkerModel(source.workerModel);
+      setWorkerEffort(source.workerEffort ?? "");
       setOutputLanguage(normalizeOutputLanguage(source.outputLanguage));
       setTrustLevel(source.trustLevel);
       setMaxAutoHealRounds(source.maxAutoHealRounds);
@@ -589,6 +601,102 @@ export function StudioSettingsView() {
     [providers],
   );
 
+  const getDefaultModelForProvider = useCallback(
+    (providerId: string) => {
+      const provider = providers.find((p) => p.id === providerId);
+      if (!provider) return null;
+      const defaultId = provider.defaultModelId?.trim();
+      if (!defaultId) return null;
+      return provider.models?.find((m) => m.id === defaultId) ?? null;
+    },
+    [providers],
+  );
+
+  const resolveModelAndEffortView = useCallback(
+    (
+      providerId: string,
+      rawModelId: string,
+      rawEffort: string | undefined,
+      fallbackProviderId?: string,
+      fallbackModelId?: string,
+    ) => {
+      const provider = providers.find((p) => p.id === providerId);
+      const models = sanitizeCleanBaseModels(provider?.models ?? []);
+      const normalized = normalizeLegacyModelSelection(
+        rawModelId,
+        rawEffort ?? "",
+        models,
+      );
+      const defaultModel = getDefaultModelForProvider(providerId);
+      const defaultModelHint = defaultModel
+        ? (defaultModel.displayName?.trim() ||
+          parseModelDisplayMeta(defaultModel.id, defaultModel.name).displayName)
+        : null;
+
+      let effectiveModel = normalized.matchedModel;
+      if (!effectiveModel && !normalized.modelId) {
+        if (fallbackProviderId && fallbackProviderId === providerId && fallbackModelId) {
+          effectiveModel =
+            models.find((m) => m.id === fallbackModelId.trim()) ?? defaultModel;
+        } else {
+          effectiveModel = defaultModel;
+        }
+      }
+
+      const supportedEfforts = effectiveModel?.supportedEfforts;
+      const hasSupportedEfforts = Boolean(
+        supportedEfforts && supportedEfforts.length > 0,
+      );
+      const hasAnyEffortMetadata = Boolean(
+        provider?.supportsEffort ||
+          provider?.thoughtConfigOptionId ||
+          models.some((m) => (m.supportedEfforts?.length ?? 0) > 0),
+      );
+      const isModelExplicitlyUnsupported = Boolean(
+        effectiveModel && hasAnyEffortMetadata && !hasSupportedEfforts,
+      );
+
+      return {
+        displayModelId: normalized.modelId,
+        displayEffort: normalized.effort,
+        matchedModel: normalized.matchedModel,
+        effectiveModel,
+        defaultModelHint,
+        supportedEfforts,
+        defaultEffort: effectiveModel?.defaultEffort ?? null,
+        isModelExplicitlyUnsupported,
+      };
+    },
+    [providers, getDefaultModelForProvider],
+  );
+
+  const reconcileEffortForModel = useCallback(
+    (
+      currentEffort: string | undefined,
+      providerId: string,
+      nextModelId: string,
+    ): string => {
+      const cleanEffort = (currentEffort ?? "").trim();
+      if (!cleanEffort) return "";
+      const models = sanitizeCleanBaseModels(getModelsForProvider(providerId));
+      const targetModelId =
+        nextModelId.trim() ||
+        getDefaultModelForProvider(providerId)?.id ||
+        "";
+      const targetModel = targetModelId
+        ? models.find((m) => m.id === targetModelId)
+        : null;
+      if (!targetModel) return cleanEffort;
+      const efforts = targetModel.supportedEfforts;
+      if (!efforts || efforts.length === 0) return "";
+      const matched = efforts.find(
+        (opt) => opt.value.toLowerCase() === cleanEffort.toLowerCase(),
+      );
+      return matched ? matched.value : "";
+    },
+    [getModelsForProvider, getDefaultModelForProvider],
+  );
+
   const shouldClearIncompatibleModel = useCallback(
     (currentModel: string, prevProviderId: string, nextProviderId: string) => {
       const trimmed = currentModel.trim();
@@ -636,8 +744,10 @@ export function StudioSettingsView() {
       const res = await api.updateStudioSettings({
         dispatcherAgent,
         dispatcherModel,
+        dispatcherEffort,
         workerAgent,
         workerModel,
+        workerEffort,
         outputLanguage,
         trustLevel,
         maxAutoHealRounds,
@@ -921,7 +1031,7 @@ export function StudioSettingsView() {
   return (
     <div
       data-testid="studio-settings-view"
-      className="gs-settings-shell mx-auto w-full max-w-[940px] min-w-0"
+      className="gs-settings-shell mx-auto w-full max-w-[1040px] min-w-0"
     >
       <div className="gs-settings-layout">
         {/* 左侧分组导航与搜索（3 组 9 分类，窄屏自动折叠为顶部胶囊条） */}
@@ -1011,7 +1121,7 @@ export function StudioSettingsView() {
         </aside>
 
         {/* 右侧设置内容区 */}
-        <div className="flex-1 min-w-0 w-full space-y-6">
+        <div className="gs-settings-content-container flex-1 min-w-0 w-full space-y-6">
           {notice && (
             <div className="gs-callout gs-callout-neutral flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs">
               <StudioIcon name="check-circle" size="sm" tone="secondary" />
@@ -1752,18 +1862,29 @@ export function StudioSettingsView() {
                               </span>
                             )}
                           </div>
-                          <span
-                            title={
-                              p.available
-                                ? (p.resolvedPath ?? undefined)
-                                : (p.error ?? undefined)
-                            }
-                            className="text-[11px] gs-text-muted shrink-0 tabular-nums"
-                          >
-                            {p.available
-                              ? `${p.models?.length ?? 0} 个模型`
-                              : "未就绪"}
-                          </span>
+                          <div className="flex items-center gap-2 shrink-0">
+                            {p.available &&
+                              (p.supportsEffort ||
+                                p.models?.some(
+                                  (m) => (m.supportedEfforts?.length ?? 0) > 0,
+                                )) && (
+                                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] leading-none shrink-0">
+                                  支持档位
+                                </span>
+                              )}
+                            <span
+                              title={
+                                p.available
+                                  ? (p.resolvedPath ?? undefined)
+                                  : (p.error ?? undefined)
+                              }
+                              className="text-[11px] gs-text-muted shrink-0 tabular-nums"
+                            >
+                              {p.available
+                                ? `${p.models?.length ?? 0} 个模型`
+                                : "未就绪"}
+                            </span>
+                          </div>
                         </div>
                       ))
                     )}
@@ -1779,85 +1900,229 @@ export function StudioSettingsView() {
                         highlightedAnchor === "settings-default-models-section"
                       }
                     >
-                      <SettingsRow label="总控">
-                        <StudioSelect
-                          ariaLabel="总控 CLI"
-                          testId="settings-dispatcher-agent"
-                          value={dispatcherAgent}
-                          disabled={!canManage}
-                          onChange={(nextProvider) => {
-                            markSettingsDirty();
-                            if (
-                              shouldClearIncompatibleModel(
-                                dispatcherModel,
-                                dispatcherAgent,
-                                nextProvider,
-                              )
-                            ) {
-                              setDispatcherModel("");
-                            }
-                            setDispatcherAgent(nextProvider);
-                          }}
-                          options={knownAgentIds.map((id) => ({
-                            value: id,
-                            label: providerDisplayLabel(id),
-                          }))}
-                          className="w-full sm:w-[170px] max-w-full min-w-0"
-                        />
-                        <ModelSelect
-                          testId="settings-dispatcher-model"
-                          ariaLabel="总控模型"
-                          value={dispatcherModel}
-                          models={dispatcherModelOptions}
-                          emptyLabel="CLI 默认"
-                          disabled={!canManage}
-                          onChange={(nextModel) => {
-                            markSettingsDirty();
-                            setDispatcherModel(nextModel);
-                          }}
-                          className="w-full sm:w-[240px] max-w-full min-w-0"
-                        />
-                      </SettingsRow>
+                      <div className="gs-model-matrix-head gs-model-matrix-row-default">
+                        <span>角色</span>
+                        <div className="gs-model-matrix-fields gs-model-matrix-fields-default">
+                          <span>CLI</span>
+                          <span>模型</span>
+                          <span>档位</span>
+                        </div>
+                      </div>
 
-                      <SettingsRow label="默认 Worker">
-                        <StudioSelect
-                          ariaLabel="默认 Worker CLI"
-                          testId="settings-worker-agent"
-                          value={workerAgent}
-                          disabled={!canManage}
-                          onChange={(nextProvider) => {
-                            markSettingsDirty();
-                            if (
-                              shouldClearIncompatibleModel(
-                                workerModel,
-                                workerAgent,
-                                nextProvider,
-                              )
-                            ) {
-                              setWorkerModel("");
-                            }
-                            setWorkerAgent(nextProvider);
-                          }}
-                          options={knownAgentIds.map((id) => ({
-                            value: id,
-                            label: providerDisplayLabel(id),
-                          }))}
-                          className="w-full sm:w-[170px] max-w-full min-w-0"
-                        />
-                        <ModelSelect
-                          testId="settings-worker-model"
-                          ariaLabel="默认 Worker 模型"
-                          value={workerModel}
-                          models={workerModelOptions}
-                          emptyLabel="CLI 默认"
-                          disabled={!canManage}
-                          onChange={(nextModel) => {
-                            markSettingsDirty();
-                            setWorkerModel(nextModel);
-                          }}
-                          className="w-full sm:w-[240px] max-w-full min-w-0"
-                        />
-                      </SettingsRow>
+                      {(() => {
+                        const dispView = resolveModelAndEffortView(
+                          dispatcherAgent,
+                          dispatcherModel,
+                          dispatcherEffort,
+                        );
+                        const workerView = resolveModelAndEffortView(
+                          workerAgent,
+                          workerModel,
+                          workerEffort,
+                        );
+                        return (
+                          <>
+                            <div className="gs-model-matrix-row gs-model-matrix-row-default">
+                              <div className="gs-model-row-title">
+                                <span className="font-medium text-[var(--gs-text)]">
+                                  总控
+                                </span>
+                                <span className="text-[11px] gs-text-muted">
+                                  全局调度
+                                </span>
+                              </div>
+                              <div className="gs-model-matrix-fields gs-model-matrix-fields-default">
+                                <div className="gs-model-field gs-model-field-cli">
+                                  <span className="gs-model-field-label">CLI</span>
+                                  <StudioSelect
+                                    ariaLabel="总控 CLI"
+                                    testId="settings-dispatcher-agent"
+                                    value={dispatcherAgent}
+                                    disabled={!canManage}
+                                    onChange={(nextProvider) => {
+                                      markSettingsDirty();
+                                      if (
+                                        shouldClearIncompatibleModel(
+                                          dispView.displayModelId,
+                                          dispatcherAgent,
+                                          nextProvider,
+                                        )
+                                      ) {
+                                        setDispatcherModel("");
+                                        setDispatcherEffort("");
+                                      } else {
+                                        setDispatcherEffort((prev) =>
+                                          reconcileEffortForModel(
+                                            prev,
+                                            nextProvider,
+                                            dispView.displayModelId,
+                                          ),
+                                        );
+                                      }
+                                      setDispatcherAgent(nextProvider);
+                                    }}
+                                    options={knownAgentIds.map((id) => ({
+                                      value: id,
+                                      label: providerDisplayLabel(id),
+                                    }))}
+                                    className="w-full min-w-0"
+                                  />
+                                </div>
+                                <div className="gs-model-field gs-model-field-model">
+                                  <span className="gs-model-field-label">模型</span>
+                                  <ModelSelect
+                                    testId="settings-dispatcher-model"
+                                    ariaLabel="总控模型"
+                                    value={dispView.displayModelId}
+                                    models={dispatcherModelOptions}
+                                    emptyLabel="CLI 默认"
+                                    defaultModelHint={dispView.defaultModelHint}
+                                    disabled={!canManage}
+                                    onChange={(nextModel) => {
+                                      markSettingsDirty();
+                                      setDispatcherModel(nextModel);
+                                      setDispatcherEffort(
+                                        reconcileEffortForModel(
+                                          dispView.displayEffort,
+                                          dispatcherAgent,
+                                          nextModel,
+                                        ),
+                                      );
+                                    }}
+                                    className="w-full min-w-0"
+                                  />
+                                </div>
+                                <div className="gs-model-field gs-model-field-effort">
+                                  <span className="gs-model-field-label">档位</span>
+                                  <ModelEffortSelect
+                                    testId="settings-dispatcher-effort"
+                                    ariaLabel="总控模型档位"
+                                    value={dispView.displayEffort}
+                                    supportedEfforts={dispView.supportedEfforts}
+                                    defaultEffort={dispView.defaultEffort}
+                                    isModelExplicitlyUnsupported={
+                                      dispView.isModelExplicitlyUnsupported
+                                    }
+                                    emptyLabel="默认"
+                                    disabled={!canManage}
+                                    onChange={(nextEffort) => {
+                                      markSettingsDirty();
+                                      if (
+                                        dispatcherModel !==
+                                        dispView.displayModelId
+                                      ) {
+                                        setDispatcherModel(
+                                          dispView.displayModelId,
+                                        );
+                                      }
+                                      setDispatcherEffort(nextEffort);
+                                    }}
+                                    className="w-full min-w-0"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="gs-model-matrix-row gs-model-matrix-row-default">
+                              <div className="gs-model-row-title">
+                                <span className="font-medium text-[var(--gs-text)]">
+                                  默认 Worker
+                                </span>
+                                <span className="text-[11px] gs-text-muted">
+                                  后台执行
+                                </span>
+                              </div>
+                              <div className="gs-model-matrix-fields gs-model-matrix-fields-default">
+                                <div className="gs-model-field gs-model-field-cli">
+                                  <span className="gs-model-field-label">CLI</span>
+                                  <StudioSelect
+                                    ariaLabel="默认 Worker CLI"
+                                    testId="settings-worker-agent"
+                                    value={workerAgent}
+                                    disabled={!canManage}
+                                    onChange={(nextProvider) => {
+                                      markSettingsDirty();
+                                      if (
+                                        shouldClearIncompatibleModel(
+                                          workerView.displayModelId,
+                                          workerAgent,
+                                          nextProvider,
+                                        )
+                                      ) {
+                                        setWorkerModel("");
+                                        setWorkerEffort("");
+                                      } else {
+                                        setWorkerEffort((prev) =>
+                                          reconcileEffortForModel(
+                                            prev,
+                                            nextProvider,
+                                            workerView.displayModelId,
+                                          ),
+                                        );
+                                      }
+                                      setWorkerAgent(nextProvider);
+                                    }}
+                                    options={knownAgentIds.map((id) => ({
+                                      value: id,
+                                      label: providerDisplayLabel(id),
+                                    }))}
+                                    className="w-full min-w-0"
+                                  />
+                                </div>
+                                <div className="gs-model-field gs-model-field-model">
+                                  <span className="gs-model-field-label">模型</span>
+                                  <ModelSelect
+                                    testId="settings-worker-model"
+                                    ariaLabel="默认 Worker 模型"
+                                    value={workerView.displayModelId}
+                                    models={workerModelOptions}
+                                    emptyLabel="CLI 默认"
+                                    defaultModelHint={workerView.defaultModelHint}
+                                    disabled={!canManage}
+                                    onChange={(nextModel) => {
+                                      markSettingsDirty();
+                                      setWorkerModel(nextModel);
+                                      setWorkerEffort(
+                                        reconcileEffortForModel(
+                                          workerView.displayEffort,
+                                          workerAgent,
+                                          nextModel,
+                                        ),
+                                      );
+                                    }}
+                                    className="w-full min-w-0"
+                                  />
+                                </div>
+                                <div className="gs-model-field gs-model-field-effort">
+                                  <span className="gs-model-field-label">档位</span>
+                                  <ModelEffortSelect
+                                    testId="settings-worker-effort"
+                                    ariaLabel="默认 Worker 模型档位"
+                                    value={workerView.displayEffort}
+                                    supportedEfforts={workerView.supportedEfforts}
+                                    defaultEffort={workerView.defaultEffort}
+                                    isModelExplicitlyUnsupported={
+                                      workerView.isModelExplicitlyUnsupported
+                                    }
+                                    emptyLabel="默认"
+                                    disabled={!canManage}
+                                    onChange={(nextEffort) => {
+                                      markSettingsDirty();
+                                      if (
+                                        workerModel !== workerView.displayModelId
+                                      ) {
+                                        setWorkerModel(workerView.displayModelId);
+                                      }
+                                      setWorkerEffort(nextEffort);
+                                    }}
+                                    className="w-full min-w-0"
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          </>
+                        );
+                      })()}
                     </SettingsSection>
 
                     <SettingsSection
@@ -1869,6 +2134,16 @@ export function StudioSettingsView() {
                         highlightedAnchor === "settings-task-routing-section"
                       }
                     >
+                      <div className="gs-model-matrix-head gs-model-matrix-row-routing">
+                        <span>研发岗位</span>
+                        <div className="gs-model-matrix-fields gs-model-matrix-fields-routing">
+                          <span>CLI</span>
+                          <span>模型</span>
+                          <span>档位</span>
+                        </div>
+                        <span className="text-right pr-2">备选</span>
+                      </div>
+
                       {SCHEDULING_TASK_TYPE_META.map((meta) => {
                         const rule = taskRouting[meta.id] ?? {
                           enabled: true,
@@ -1880,6 +2155,13 @@ export function StudioSettingsView() {
                         const rowModelOptions = getModelsForProvider(
                           effectiveProviderForRow,
                         );
+                        const rowView = resolveModelAndEffortView(
+                          effectiveProviderForRow,
+                          rule.modelId,
+                          rule.effort,
+                          workerAgent,
+                          workerModel,
+                        );
                         const rowFallbacks = rule.fallbacks ?? [];
                         const isExpanded =
                           Boolean(expandedTaskFallbacks[meta.id]) ||
@@ -1888,93 +2170,184 @@ export function StudioSettingsView() {
                           <div
                             key={meta.id}
                             data-testid={`settings-task-routing-row-${meta.id}`}
-                            className="px-4 py-2.5 space-y-2 text-xs"
+                            className="px-3.5 py-2.5 sm:px-4 space-y-2 text-xs"
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2.5 min-w-0">
-                              <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-                                <SettingsSwitch
-                                  testId={`settings-task-routing-enabled-${meta.id}`}
-                                  ariaLabel={`启用${meta.label}路由`}
-                                  checked={rule.enabled}
-                                  disabled={!canManage}
-                                  onChange={(checked) => {
-                                    markSettingsDirty();
-                                    setTaskRouting((prev) => ({
+                            <div className="gs-model-matrix-row gs-model-matrix-row-routing gs-model-matrix-row-inner">
+                              <div className="flex items-center justify-between gap-2 min-w-0 gs-model-routing-head-cell">
+                                <div className="flex items-center gap-2.5 min-w-0 shrink-0">
+                                  <SettingsSwitch
+                                    testId={`settings-task-routing-enabled-${meta.id}`}
+                                    ariaLabel={`启用${meta.label}路由`}
+                                    checked={rule.enabled}
+                                    disabled={!canManage}
+                                    onChange={(checked) => {
+                                      markSettingsDirty();
+                                      setTaskRouting((prev) => ({
+                                        ...prev,
+                                        [meta.id]: {
+                                          ...prev[meta.id],
+                                          enabled: checked,
+                                        },
+                                      }));
+                                    }}
+                                  />
+                                  <span
+                                    title={`${meta.label} — ${meta.description}`}
+                                    className="font-medium text-[var(--gs-text)] whitespace-nowrap"
+                                  >
+                                    {meta.shortLabel}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedTaskFallbacks((prev) => ({
                                       ...prev,
-                                      [meta.id]: {
-                                        ...prev[meta.id],
-                                        enabled: checked,
-                                      },
-                                    }));
-                                  }}
-                                />
-                                <span
-                                  title={meta.label}
-                                  className="font-medium text-[var(--gs-text)] whitespace-nowrap"
+                                      [meta.id]: !isExpanded,
+                                    }))
+                                  }
+                                  className="gs-model-fallback-btn-inline inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)] transition shrink-0"
                                 >
-                                  {meta.shortLabel}
-                                </span>
+                                  <StudioIcon
+                                    name={
+                                      isExpanded
+                                        ? "chevron-down"
+                                        : "chevron-right"
+                                    }
+                                    size="xs"
+                                  />
+                                  <span>
+                                    备选
+                                    {rowFallbacks.length > 0
+                                      ? ` · ${rowFallbacks.length}`
+                                      : ""}
+                                  </span>
+                                </button>
                               </div>
 
-                              <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0 max-w-full">
-                                <StudioSelect
-                                  testId={`settings-task-routing-provider-${meta.id}`}
-                                  ariaLabel={`${meta.label} CLI`}
-                                  value={rule.providerId}
-                                  disabled={!canManage || !rule.enabled}
-                                  onChange={(nextProvider) => {
-                                    const prevEffective =
-                                      rule.providerId.trim() || workerAgent;
-                                    const nextEffective =
-                                      nextProvider.trim() || workerAgent;
-                                    const nextModel =
-                                      shouldClearIncompatibleModel(
-                                        rule.modelId,
-                                        prevEffective,
-                                        nextEffective,
-                                      )
+                              <div className="gs-model-matrix-fields gs-model-matrix-fields-routing">
+                                <div className="gs-model-field gs-model-field-cli">
+                                  <span className="gs-model-field-label">CLI</span>
+                                  <StudioSelect
+                                    testId={`settings-task-routing-provider-${meta.id}`}
+                                    ariaLabel={`${meta.label} CLI`}
+                                    value={rule.providerId}
+                                    disabled={!canManage || !rule.enabled}
+                                    onChange={(nextProvider) => {
+                                      const prevEffective =
+                                        rule.providerId.trim() || workerAgent;
+                                      const nextEffective =
+                                        nextProvider.trim() || workerAgent;
+                                      const incompatible =
+                                        shouldClearIncompatibleModel(
+                                          rowView.displayModelId,
+                                          prevEffective,
+                                          nextEffective,
+                                        );
+                                      const nextModel = incompatible
                                         ? ""
-                                        : rule.modelId;
-                                    markSettingsDirty();
-                                    setTaskRouting((prev) => ({
-                                      ...prev,
-                                      [meta.id]: {
-                                        ...prev[meta.id],
-                                        providerId: nextProvider,
-                                        modelId: nextModel,
-                                      },
-                                    }));
-                                  }}
-                                  options={[
-                                    { value: "", label: "跟随默认" },
-                                    ...knownAgentIds.map((id) => ({
-                                      value: id,
-                                      label: providerDisplayLabel(id),
-                                    })),
-                                  ]}
-                                  className="w-full sm:w-[156px] max-w-full min-w-0"
-                                />
+                                        : rowView.displayModelId;
+                                      const nextEffort = incompatible
+                                        ? ""
+                                        : reconcileEffortForModel(
+                                            rowView.displayEffort,
+                                            nextEffective,
+                                            nextModel,
+                                          );
+                                      markSettingsDirty();
+                                      setTaskRouting((prev) => {
+                                        const cur = {
+                                          ...prev[meta.id],
+                                          providerId: nextProvider,
+                                          modelId: nextModel,
+                                        };
+                                        if (nextEffort) {
+                                          cur.effort = nextEffort;
+                                        } else {
+                                          delete cur.effort;
+                                        }
+                                        return { ...prev, [meta.id]: cur };
+                                      });
+                                    }}
+                                    options={[
+                                      { value: "", label: "跟随默认" },
+                                      ...knownAgentIds.map((id) => ({
+                                        value: id,
+                                        label: providerDisplayLabel(id),
+                                      })),
+                                    ]}
+                                    className="w-full min-w-0"
+                                  />
+                                </div>
 
-                                <ModelSelect
-                                  testId={`settings-task-routing-model-${meta.id}`}
-                                  ariaLabel={`${meta.label} 模型`}
-                                  value={rule.modelId}
-                                  models={rowModelOptions}
-                                  emptyLabel="跟随默认"
-                                  disabled={!canManage || !rule.enabled}
-                                  onChange={(val) => {
-                                    markSettingsDirty();
-                                    setTaskRouting((prev) => ({
-                                      ...prev,
-                                      [meta.id]: {
-                                        ...prev[meta.id],
-                                        modelId: val,
-                                      },
-                                    }));
-                                  }}
-                                  className="w-full sm:w-[220px] max-w-full min-w-0"
-                                />
+                                <div className="gs-model-field gs-model-field-model">
+                                  <span className="gs-model-field-label">模型</span>
+                                  <ModelSelect
+                                    testId={`settings-task-routing-model-${meta.id}`}
+                                    ariaLabel={`${meta.label} 模型`}
+                                    value={rowView.displayModelId}
+                                    models={rowModelOptions}
+                                    emptyLabel="跟随默认"
+                                    defaultModelHint={rowView.defaultModelHint}
+                                    disabled={!canManage || !rule.enabled}
+                                    onChange={(val) => {
+                                      const nextEffort = reconcileEffortForModel(
+                                        rowView.displayEffort,
+                                        effectiveProviderForRow,
+                                        val,
+                                      );
+                                      markSettingsDirty();
+                                      setTaskRouting((prev) => {
+                                        const cur = {
+                                          ...prev[meta.id],
+                                          modelId: val,
+                                        };
+                                        if (nextEffort) {
+                                          cur.effort = nextEffort;
+                                        } else {
+                                          delete cur.effort;
+                                        }
+                                        return { ...prev, [meta.id]: cur };
+                                      });
+                                    }}
+                                    className="w-full min-w-0"
+                                  />
+                                </div>
 
+                                <div className="gs-model-field gs-model-field-effort">
+                                  <span className="gs-model-field-label">档位</span>
+                                  <ModelEffortSelect
+                                    testId={`settings-task-routing-effort-${meta.id}`}
+                                    ariaLabel={`${meta.label} 模型档位`}
+                                    value={rowView.displayEffort}
+                                    supportedEfforts={rowView.supportedEfforts}
+                                    defaultEffort={rowView.defaultEffort}
+                                    isModelExplicitlyUnsupported={
+                                      rowView.isModelExplicitlyUnsupported
+                                    }
+                                    emptyLabel="跟随默认"
+                                    disabled={!canManage || !rule.enabled}
+                                    onChange={(nextEffort) => {
+                                      markSettingsDirty();
+                                      setTaskRouting((prev) => {
+                                        const cur = {
+                                          ...prev[meta.id],
+                                          modelId: rowView.displayModelId,
+                                        };
+                                        if (nextEffort) {
+                                          cur.effort = nextEffort;
+                                        } else {
+                                          delete cur.effort;
+                                        }
+                                        return { ...prev, [meta.id]: cur };
+                                      });
+                                    }}
+                                    className="w-full min-w-0"
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="gs-model-fallback-btn-col flex items-center justify-end">
                                 <button
                                   type="button"
                                   data-testid={`settings-task-routing-fallbacks-toggle-${meta.id}`}
@@ -1984,7 +2357,7 @@ export function StudioSettingsView() {
                                       [meta.id]: !isExpanded,
                                     }))
                                   }
-                                  className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)] transition"
+                                  className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)] transition whitespace-nowrap"
                                 >
                                   <StudioIcon
                                     name={
@@ -2005,13 +2378,20 @@ export function StudioSettingsView() {
                             </div>
 
                             {isExpanded && (
-                              <div className="pl-11 space-y-1.5 pt-0.5">
+                              <div className="gs-model-fallback-panel space-y-1.5 pt-1">
                                 {rowFallbacks.map((fb, idx) => {
                                   const fbModels = getModelsForProvider(
                                     fb.providerId,
                                   );
-                                  const fbTier = fb.modelId.trim()
-                                    ? inferModelCapabilityTier(fb.modelId)
+                                  const fbView = resolveModelAndEffortView(
+                                    fb.providerId,
+                                    fb.modelId,
+                                    fb.effort,
+                                  );
+                                  const fbTier = fbView.displayModelId
+                                    ? inferModelCapabilityTier(
+                                        fbView.displayModelId,
+                                      )
                                     : null;
                                   const isWeakForTask = Boolean(
                                     fbTier &&
@@ -2024,117 +2404,207 @@ export function StudioSettingsView() {
                                   return (
                                     <div
                                       key={`${meta.id}-fb-${idx}`}
-                                      className="flex flex-wrap items-center gap-1.5"
+                                      className="gs-model-fallback-row"
                                     >
-                                      <span className="text-[10.5px] gs-text-muted w-4 shrink-0 tabular-nums">
+                                      <span className="text-[10.5px] gs-text-muted w-5 shrink-0 tabular-nums">
                                         #{idx + 1}
                                       </span>
-                                      <StudioSelect
-                                        testId={`settings-task-routing-fallback-provider-${meta.id}-${idx}`}
-                                        ariaLabel={`${meta.label} 备选 ${idx + 1} CLI`}
-                                        value={fb.providerId}
-                                        disabled={!canManage || !rule.enabled}
-                                        size="sm"
-                                        onChange={(nextProv) => {
-                                          const nextModel =
-                                            shouldClearIncompatibleModel(
-                                              fb.modelId,
-                                              fb.providerId,
-                                              nextProv,
-                                            )
-                                              ? ""
-                                              : fb.modelId;
-                                          markSettingsDirty();
-                                          setTaskRouting((prev) => {
-                                            const list = [
-                                              ...(prev[meta.id]?.fallbacks ??
-                                                []),
-                                            ];
-                                            list[idx] = {
-                                              ...list[idx]!,
-                                              providerId: nextProv,
-                                              modelId: nextModel,
-                                            };
-                                            return {
-                                              ...prev,
-                                              [meta.id]: {
-                                                ...prev[meta.id],
-                                                fallbacks: list,
-                                              },
-                                            };
-                                          });
-                                        }}
-                                        options={knownAgentIds.map((id) => ({
-                                          value: id,
-                                          label: id,
-                                        }))}
-                                        className="w-32 shrink-0"
-                                      />
-                                      <ModelSelect
-                                        testId={`settings-task-routing-fallback-model-${meta.id}-${idx}`}
-                                        ariaLabel={`${meta.label} 备选 ${idx + 1} 模型`}
-                                        value={fb.modelId}
-                                        models={fbModels}
-                                        emptyLabel="选择备选模型"
-                                        disabled={!canManage || !rule.enabled}
-                                        size="sm"
-                                        onChange={(val) => {
-                                          markSettingsDirty();
-                                          setTaskRouting((prev) => {
-                                            const list = [
-                                              ...(prev[meta.id]?.fallbacks ??
-                                                []),
-                                            ];
-                                            list[idx] = {
-                                              ...list[idx]!,
-                                              modelId: val,
-                                            };
-                                            return {
-                                              ...prev,
-                                              [meta.id]: {
-                                                ...prev[meta.id],
-                                                fallbacks: list,
-                                              },
-                                            };
-                                          });
-                                        }}
-                                        className="min-w-0 flex-1"
-                                      />
-                                      {isWeakForTask && (
-                                        <span
-                                          data-testid={`settings-task-routing-fallback-weak-warn-${meta.id}-${idx}`}
-                                          className="gs-badge gs-badge-warning text-[10px] shrink-0"
-                                        >
-                                          低于底线
-                                        </span>
-                                      )}
-                                      {canManage && (
-                                        <button
-                                          type="button"
-                                          aria-label="删除备选模型"
-                                          onClick={() => {
-                                            markSettingsDirty();
-                                            setTaskRouting((prev) => {
-                                              const nextList = (
-                                                prev[meta.id]?.fallbacks ?? []
-                                              ).filter((_, j) => j !== idx);
-                                              return {
-                                                ...prev,
-                                                [meta.id]: {
-                                                  ...prev[meta.id],
-                                                  fallbacks:
-                                                    nextList.length > 0
-                                                      ? nextList
-                                                      : undefined,
-                                                },
-                                              };
-                                            });
-                                          }}
-                                          className="gs-icon-btn rounded-md p-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
-                                        >
-                                          <StudioIcon name="close" size="xs" />
-                                        </button>
-                                      )}
+                                      <div className="gs-model-matrix-fields gs-model-matrix-fields-fallback">
+                                        <div className="gs-model-field gs-model-field-cli">
+                                          <span className="gs-model-field-label">
+                                            CLI
+                                          </span>
+                                          <StudioSelect
+                                            testId={`settings-task-routing-fallback-provider-${meta.id}-${idx}`}
+                                            ariaLabel={`${meta.label} 备选 ${idx + 1} CLI`}
+                                            value={fb.providerId}
+                                            disabled={!canManage || !rule.enabled}
+                                            size="sm"
+                                            onChange={(nextProv) => {
+                                              const incompatible =
+                                                shouldClearIncompatibleModel(
+                                                  fbView.displayModelId,
+                                                  fb.providerId,
+                                                  nextProv,
+                                                );
+                                              const nextModel = incompatible
+                                                ? ""
+                                                : fbView.displayModelId;
+                                              const nextEffort = incompatible
+                                                ? ""
+                                                : reconcileEffortForModel(
+                                                    fbView.displayEffort,
+                                                    nextProv,
+                                                    nextModel,
+                                                  );
+                                              markSettingsDirty();
+                                              setTaskRouting((prev) => {
+                                                const list = [
+                                                  ...(prev[meta.id]?.fallbacks ??
+                                                    []),
+                                                ];
+                                                const entry = {
+                                                  ...list[idx]!,
+                                                  providerId: nextProv,
+                                                  modelId: nextModel,
+                                                };
+                                                if (nextEffort) {
+                                                  entry.effort = nextEffort;
+                                                } else {
+                                                  delete entry.effort;
+                                                }
+                                                list[idx] = entry;
+                                                return {
+                                                  ...prev,
+                                                  [meta.id]: {
+                                                    ...prev[meta.id],
+                                                    fallbacks: list,
+                                                  },
+                                                };
+                                              });
+                                            }}
+                                            options={knownAgentIds.map((id) => ({
+                                              value: id,
+                                              label: providerDisplayLabel(id),
+                                            }))}
+                                            className="w-full min-w-0"
+                                          />
+                                        </div>
+                                        <div className="gs-model-field gs-model-field-model">
+                                          <span className="gs-model-field-label">
+                                            模型
+                                          </span>
+                                          <ModelSelect
+                                            testId={`settings-task-routing-fallback-model-${meta.id}-${idx}`}
+                                            ariaLabel={`${meta.label} 备选 ${idx + 1} 模型`}
+                                            value={fbView.displayModelId}
+                                            models={fbModels}
+                                            emptyLabel="选择备选模型"
+                                            defaultModelHint={
+                                              fbView.defaultModelHint
+                                            }
+                                            disabled={!canManage || !rule.enabled}
+                                            size="sm"
+                                            onChange={(val) => {
+                                              const nextEffort =
+                                                reconcileEffortForModel(
+                                                  fbView.displayEffort,
+                                                  fb.providerId,
+                                                  val,
+                                                );
+                                              markSettingsDirty();
+                                              setTaskRouting((prev) => {
+                                                const list = [
+                                                  ...(prev[meta.id]?.fallbacks ??
+                                                    []),
+                                                ];
+                                                const entry = {
+                                                  ...list[idx]!,
+                                                  modelId: val,
+                                                };
+                                                if (nextEffort) {
+                                                  entry.effort = nextEffort;
+                                                } else {
+                                                  delete entry.effort;
+                                                }
+                                                list[idx] = entry;
+                                                return {
+                                                  ...prev,
+                                                  [meta.id]: {
+                                                    ...prev[meta.id],
+                                                    fallbacks: list,
+                                                  },
+                                                };
+                                              });
+                                            }}
+                                            className="w-full min-w-0"
+                                          />
+                                        </div>
+                                        <div className="gs-model-field gs-model-field-effort">
+                                          <span className="gs-model-field-label">
+                                            档位
+                                          </span>
+                                          <ModelEffortSelect
+                                            testId={`settings-task-routing-fallback-effort-${meta.id}-${idx}`}
+                                            ariaLabel={`${meta.label} 备选 ${idx + 1} 模型档位`}
+                                            value={fbView.displayEffort}
+                                            supportedEfforts={
+                                              fbView.supportedEfforts
+                                            }
+                                            defaultEffort={fbView.defaultEffort}
+                                            isModelExplicitlyUnsupported={
+                                              fbView.isModelExplicitlyUnsupported
+                                            }
+                                            emptyLabel="默认"
+                                            disabled={!canManage || !rule.enabled}
+                                            size="sm"
+                                            onChange={(nextEffort) => {
+                                              markSettingsDirty();
+                                              setTaskRouting((prev) => {
+                                                const list = [
+                                                  ...(prev[meta.id]?.fallbacks ??
+                                                    []),
+                                                ];
+                                                const entry = {
+                                                  ...list[idx]!,
+                                                  modelId: fbView.displayModelId,
+                                                };
+                                                if (nextEffort) {
+                                                  entry.effort = nextEffort;
+                                                } else {
+                                                  delete entry.effort;
+                                                }
+                                                list[idx] = entry;
+                                                return {
+                                                  ...prev,
+                                                  [meta.id]: {
+                                                    ...prev[meta.id],
+                                                    fallbacks: list,
+                                                  },
+                                                };
+                                              });
+                                            }}
+                                            className="w-full min-w-0"
+                                          />
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center justify-end gap-1.5 shrink-0">
+                                        {isWeakForTask && (
+                                          <span
+                                            data-testid={`settings-task-routing-fallback-weak-warn-${meta.id}-${idx}`}
+                                            className="gs-badge gs-badge-warning text-[10px] shrink-0"
+                                          >
+                                            低于底线
+                                          </span>
+                                        )}
+                                        {canManage && (
+                                          <button
+                                            type="button"
+                                            aria-label="删除备选模型"
+                                            onClick={() => {
+                                              markSettingsDirty();
+                                              setTaskRouting((prev) => {
+                                                const nextList = (
+                                                  prev[meta.id]?.fallbacks ?? []
+                                                ).filter((_, j) => j !== idx);
+                                                return {
+                                                  ...prev,
+                                                  [meta.id]: {
+                                                    ...prev[meta.id],
+                                                    fallbacks:
+                                                      nextList.length > 0
+                                                        ? nextList
+                                                        : undefined,
+                                                  },
+                                                };
+                                              });
+                                            }}
+                                            className="gs-icon-btn rounded-md p-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                                          >
+                                            <StudioIcon name="close" size="xs" />
+                                          </button>
+                                        )}
+                                      </div>
                                     </div>
                                   );
                                 })}
@@ -3004,102 +3474,196 @@ export function StudioSettingsView() {
                                 const fbModels = getModelsForProvider(
                                   fb.providerId,
                                 );
+                                const fbView = resolveModelAndEffortView(
+                                  fb.providerId,
+                                  fb.modelId,
+                                  fb.effort,
+                                );
                                 return (
                                   <div
                                     key={`global-fb-${idx}`}
-                                    className="flex flex-wrap items-center gap-1.5"
+                                    className="gs-model-fallback-row"
                                   >
-                                    <span className="text-[10.5px] gs-text-muted w-4 shrink-0 tabular-nums">
+                                    <span className="text-[10.5px] gs-text-muted w-5 shrink-0 tabular-nums">
                                       #{idx + 1}
                                     </span>
-                                    <StudioSelect
-                                      testId={`settings-global-fallback-provider-${idx}`}
-                                      ariaLabel={`全局备选 ${idx + 1} CLI`}
-                                      value={fb.providerId}
-                                      disabled={
-                                        !canManage ||
-                                        !modelFallbackPolicy.enabled
-                                      }
-                                      size="sm"
-                                      onChange={(nextProv) => {
-                                        const nextModel =
-                                          shouldClearIncompatibleModel(
-                                            fb.modelId,
-                                            fb.providerId,
-                                            nextProv,
-                                          )
-                                            ? ""
-                                            : fb.modelId;
-                                        markSettingsDirty();
-                                        setModelFallbackPolicy((prev) => {
-                                          const next = [
-                                            ...prev.globalFallbacks,
-                                          ];
-                                          next[idx] = {
-                                            ...next[idx]!,
-                                            providerId: nextProv,
-                                            modelId: nextModel,
-                                          };
-                                          return {
-                                            ...prev,
-                                            globalFallbacks: next,
-                                          };
-                                        });
-                                      }}
-                                      options={knownAgentIds.map((id) => ({
-                                        value: id,
-                                        label: id,
-                                      }))}
-                                      className="w-32 shrink-0"
-                                    />
-                                    <ModelSelect
-                                      testId={`settings-global-fallback-model-${idx}`}
-                                      ariaLabel={`全局备选 ${idx + 1} 模型`}
-                                      value={fb.modelId}
-                                      models={fbModels}
-                                      emptyLabel="选择备选模型"
-                                      disabled={
-                                        !canManage ||
-                                        !modelFallbackPolicy.enabled
-                                      }
-                                      size="sm"
-                                      onChange={(val) => {
-                                        markSettingsDirty();
-                                        setModelFallbackPolicy((prev) => {
-                                          const next = [
-                                            ...prev.globalFallbacks,
-                                          ];
-                                          next[idx] = {
-                                            ...next[idx]!,
-                                            modelId: val,
-                                          };
-                                          return {
-                                            ...prev,
-                                            globalFallbacks: next,
-                                          };
-                                        });
-                                      }}
-                                      className="min-w-0 flex-1"
-                                    />
-                                    {canManage && (
-                                      <button
-                                        type="button"
-                                        aria-label="移除全局备选"
-                                        onClick={() => {
-                                          markSettingsDirty();
-                                          setModelFallbackPolicy((prev) => ({
-                                            ...prev,
-                                            globalFallbacks:
-                                              prev.globalFallbacks.filter(
-                                                (_, j) => j !== idx,
-                                              ),
-                                          }));
-                                        }}
-                                        className="gs-icon-btn rounded-md p-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
-                                      >
-                                        <StudioIcon name="close" size="xs" />
-                                      </button>
-                                    )}
+                                    <div className="gs-model-matrix-fields gs-model-matrix-fields-fallback">
+                                      <div className="gs-model-field gs-model-field-cli">
+                                        <span className="gs-model-field-label">
+                                          CLI
+                                        </span>
+                                        <StudioSelect
+                                          testId={`settings-global-fallback-provider-${idx}`}
+                                          ariaLabel={`全局备选 ${idx + 1} CLI`}
+                                          value={fb.providerId}
+                                          disabled={
+                                            !canManage ||
+                                            !modelFallbackPolicy.enabled
+                                          }
+                                          size="sm"
+                                          onChange={(nextProv) => {
+                                            const incompatible =
+                                              shouldClearIncompatibleModel(
+                                                fbView.displayModelId,
+                                                fb.providerId,
+                                                nextProv,
+                                              );
+                                            const nextModel = incompatible
+                                              ? ""
+                                              : fbView.displayModelId;
+                                            const nextEffort = incompatible
+                                              ? ""
+                                              : reconcileEffortForModel(
+                                                  fbView.displayEffort,
+                                                  nextProv,
+                                                  nextModel,
+                                                );
+                                            markSettingsDirty();
+                                            setModelFallbackPolicy((prev) => {
+                                              const next = [
+                                                ...prev.globalFallbacks,
+                                              ];
+                                              const entry = {
+                                                ...next[idx]!,
+                                                providerId: nextProv,
+                                                modelId: nextModel,
+                                              };
+                                              if (nextEffort) {
+                                                entry.effort = nextEffort;
+                                              } else {
+                                                delete entry.effort;
+                                              }
+                                              next[idx] = entry;
+                                              return {
+                                                ...prev,
+                                                globalFallbacks: next,
+                                              };
+                                            });
+                                          }}
+                                          options={knownAgentIds.map((id) => ({
+                                            value: id,
+                                            label: providerDisplayLabel(id),
+                                          }))}
+                                          className="w-full min-w-0"
+                                        />
+                                      </div>
+                                      <div className="gs-model-field gs-model-field-model">
+                                        <span className="gs-model-field-label">
+                                          模型
+                                        </span>
+                                        <ModelSelect
+                                          testId={`settings-global-fallback-model-${idx}`}
+                                          ariaLabel={`全局备选 ${idx + 1} 模型`}
+                                          value={fbView.displayModelId}
+                                          models={fbModels}
+                                          emptyLabel="选择备选模型"
+                                          defaultModelHint={
+                                            fbView.defaultModelHint
+                                          }
+                                          disabled={
+                                            !canManage ||
+                                            !modelFallbackPolicy.enabled
+                                          }
+                                          size="sm"
+                                          onChange={(val) => {
+                                            const nextEffort =
+                                              reconcileEffortForModel(
+                                                fbView.displayEffort,
+                                                fb.providerId,
+                                                val,
+                                              );
+                                            markSettingsDirty();
+                                            setModelFallbackPolicy((prev) => {
+                                              const next = [
+                                                ...prev.globalFallbacks,
+                                              ];
+                                              const entry = {
+                                                ...next[idx]!,
+                                                modelId: val,
+                                              };
+                                              if (nextEffort) {
+                                                entry.effort = nextEffort;
+                                              } else {
+                                                delete entry.effort;
+                                              }
+                                              next[idx] = entry;
+                                              return {
+                                                ...prev,
+                                                globalFallbacks: next,
+                                              };
+                                            });
+                                          }}
+                                          className="w-full min-w-0"
+                                        />
+                                      </div>
+                                      <div className="gs-model-field gs-model-field-effort">
+                                        <span className="gs-model-field-label">
+                                          档位
+                                        </span>
+                                        <ModelEffortSelect
+                                          testId={`settings-global-fallback-effort-${idx}`}
+                                          ariaLabel={`全局备选 ${idx + 1} 模型档位`}
+                                          value={fbView.displayEffort}
+                                          supportedEfforts={
+                                            fbView.supportedEfforts
+                                          }
+                                          defaultEffort={fbView.defaultEffort}
+                                          isModelExplicitlyUnsupported={
+                                            fbView.isModelExplicitlyUnsupported
+                                          }
+                                          emptyLabel="默认"
+                                          disabled={
+                                            !canManage ||
+                                            !modelFallbackPolicy.enabled
+                                          }
+                                          size="sm"
+                                          onChange={(nextEffort) => {
+                                            markSettingsDirty();
+                                            setModelFallbackPolicy((prev) => {
+                                              const next = [
+                                                ...prev.globalFallbacks,
+                                              ];
+                                              const entry = {
+                                                ...next[idx]!,
+                                                modelId: fbView.displayModelId,
+                                              };
+                                              if (nextEffort) {
+                                                entry.effort = nextEffort;
+                                              } else {
+                                                delete entry.effort;
+                                              }
+                                              next[idx] = entry;
+                                              return {
+                                                ...prev,
+                                                globalFallbacks: next,
+                                              };
+                                            });
+                                          }}
+                                          className="w-full min-w-0"
+                                        />
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center justify-end shrink-0">
+                                      {canManage && (
+                                        <button
+                                          type="button"
+                                          aria-label="移除全局备选"
+                                          onClick={() => {
+                                            markSettingsDirty();
+                                            setModelFallbackPolicy((prev) => ({
+                                              ...prev,
+                                              globalFallbacks:
+                                                prev.globalFallbacks.filter(
+                                                  (_, j) => j !== idx,
+                                                ),
+                                            }));
+                                          }}
+                                          className="gs-icon-btn rounded-md p-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                                        >
+                                          <StudioIcon name="close" size="xs" />
+                                        </button>
+                                      )}
+                                    </div>
                                   </div>
                                 );
                               },

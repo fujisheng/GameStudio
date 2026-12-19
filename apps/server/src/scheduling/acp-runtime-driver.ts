@@ -2,10 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { AcpClient } from "./acp-client.js";
+import { normalizeLegacyModelSelection } from "@gamestudio/protocol";
+import { AcpClient, type AcpNewSessionResult } from "./acp-client.js";
 import {
   AcpProviderRegistry,
   extractSessionModels,
+  extractThoughtLevelConfig,
   pickPreferredSubscriptionModel,
   resolveProviderFailoverProfile,
   type AcpProviderDescriptor,
@@ -49,8 +51,11 @@ interface WarmCoordinatorEntry {
   coordDir: string;
   providerId: string;
   modelId: string | null;
+  modelEffort: string | null;
   resolvedModelId: string | null;
   modelConfigOptionId: string | null;
+  thoughtConfigOptionId: string | null;
+  latestConfigOptions: AcpNewSessionResult["configOptions"];
   usesSetModelApi: boolean;
   client: AcpClient;
   sessionId: string;
@@ -61,6 +66,7 @@ interface WarmCoordinatorEntry {
   pendingSwitch: {
     providerId: string;
     modelId: string | null;
+    modelEffort: string | null;
     reason?: string;
   } | null;
   turnChain: Promise<unknown>;
@@ -74,6 +80,8 @@ interface ActiveWorkerEntry {
   mcpToken: string;
   providerId: string;
   modelConfigOptionId: string | null;
+  thoughtConfigOptionId: string | null;
+  latestConfigOptions: AcpNewSessionResult["configOptions"];
   usesSetModelApi: boolean;
   turnChain: Promise<unknown>;
   cancelRequested?: boolean;
@@ -85,29 +93,132 @@ async function applyAcpSessionModelSwitch(
   modelConfigOptionId: string | null,
   usesSetModelApi: boolean,
   targetModel: string,
-): Promise<void> {
+): Promise<AcpNewSessionResult["configOptions"]> {
   if (modelConfigOptionId) {
     try {
-      await client.setConfigOption(sessionId, modelConfigOptionId, targetModel);
-      return;
+      return await client.setConfigOption(sessionId, modelConfigOptionId, targetModel);
     } catch {
       await client.setModel(sessionId, targetModel);
-      return;
+      return [];
     }
   }
   if (usesSetModelApi) {
     try {
       await client.setModel(sessionId, targetModel);
-      return;
+      return [];
     } catch {
-      await client.setConfigOption(sessionId, "model", targetModel);
-      return;
+      return await client.setConfigOption(sessionId, "model", targetModel);
     }
   }
   try {
-    await client.setConfigOption(sessionId, "model", targetModel);
+    return await client.setConfigOption(sessionId, "model", targetModel);
   } catch {
     await client.setModel(sessionId, targetModel);
+    return [];
+  }
+}
+
+async function applyAcpSessionEffortSwitch(
+  client: AcpClient,
+  sessionId: string,
+  latestConfigOptions: AcpNewSessionResult["configOptions"],
+  fallbackThoughtConfigId: string | null,
+  targetEffort: string | null,
+): Promise<{
+  appliedEffort: string | null;
+  thoughtConfigOptionId: string | null;
+  configOptions: AcpNewSessionResult["configOptions"];
+}> {
+  const thoughtCfg = extractThoughtLevelConfig(latestConfigOptions);
+  const configOptionId = thoughtCfg?.configOptionId ?? fallbackThoughtConfigId;
+  if (!configOptionId) {
+    return {
+      appliedEffort: null,
+      thoughtConfigOptionId: null,
+      configOptions: latestConfigOptions,
+    };
+  }
+
+  const normalizedTarget = targetEffort?.trim() || null;
+  if (!normalizedTarget) {
+    if (
+      thoughtCfg?.hasDefaultOption &&
+      thoughtCfg.currentValue &&
+      thoughtCfg.currentValue.toLowerCase() !== "default"
+    ) {
+      try {
+        const updated = await client.setConfigOption(
+          sessionId,
+          configOptionId,
+          "default",
+        );
+        return {
+          appliedEffort: null,
+          thoughtConfigOptionId: configOptionId,
+          configOptions: updated.length > 0 ? updated : latestConfigOptions,
+        };
+      } catch {
+        // 忽略重置回默认失败，保持当前会话运行
+      }
+    }
+    return {
+      appliedEffort: null,
+      thoughtConfigOptionId: configOptionId,
+      configOptions: latestConfigOptions,
+    };
+  }
+
+  let matchedValue: string | null = null;
+  if (thoughtCfg && thoughtCfg.options.length > 0) {
+    const matched = thoughtCfg.options.find(
+      (o) => o.value.toLowerCase() === normalizedTarget.toLowerCase(),
+    );
+    if (!matched) {
+      return {
+        appliedEffort: null,
+        thoughtConfigOptionId: configOptionId,
+        configOptions: latestConfigOptions,
+      };
+    }
+    matchedValue = matched.value;
+    if (
+      thoughtCfg.currentValue &&
+      thoughtCfg.currentValue.toLowerCase() === matched.value.toLowerCase()
+    ) {
+      return {
+        appliedEffort: matched.value,
+        thoughtConfigOptionId: configOptionId,
+        configOptions: latestConfigOptions,
+      };
+    }
+  } else if (thoughtCfg && thoughtCfg.options.length === 0) {
+    // 明确返回空选项，该模型不支持档位调节
+    return {
+      appliedEffort: null,
+      thoughtConfigOptionId: configOptionId,
+      configOptions: latestConfigOptions,
+    };
+  } else {
+    matchedValue = normalizedTarget;
+  }
+
+  try {
+    const updated = await client.setConfigOption(
+      sessionId,
+      configOptionId,
+      matchedValue,
+    );
+    return {
+      appliedEffort: matchedValue,
+      thoughtConfigOptionId: configOptionId,
+      configOptions: updated.length > 0 ? updated : latestConfigOptions,
+    };
+  } catch {
+    return {
+      appliedEffort: null,
+      thoughtConfigOptionId: configOptionId,
+      configOptions: latestConfigOptions,
+    };
   }
 }
 
@@ -296,8 +407,10 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     projectId: string,
     providerId: string,
     modelId?: string | null,
+    modelEffort?: string | null,
   ): boolean {
     const normalizedModel = modelId?.trim() || null;
+    const normalizedEffort = modelEffort?.trim() || null;
     const maxTurns = Math.max(1, this.options.maxWarmCoordinatorTurns ?? 8);
     const entry = this.warmCoordinators.get(projectId);
     if (!entry) return false;
@@ -308,6 +421,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         entry.coordDir === expectedCoordDir &&
         entry.providerId === providerId &&
         entry.modelId === normalizedModel &&
+        entry.modelEffort === normalizedEffort &&
         entry.turnCount < maxTurns,
     );
   }
@@ -316,8 +430,9 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     projectId: string,
     providerId: string,
     modelId?: string | null,
+    modelEffort?: string | null,
   ): boolean {
-    if (!this.hasReusableWarmEntry(projectId, providerId, modelId)) {
+    if (!this.hasReusableWarmEntry(projectId, providerId, modelId, modelEffort)) {
       return false;
     }
     const entry = this.warmCoordinators.get(projectId);
@@ -332,6 +447,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     return {
       providerId: entry.providerId,
       modelId: entry.modelId,
+      modelEffort: entry.modelEffort,
       resolvedModelId: entry.resolvedModelId,
       sessionId: entry.sessionId,
       activeTurns: entry.activeTurnCount,
@@ -371,18 +487,25 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
 
   private async applySwitchToIdleEntry(
     entry: WarmCoordinatorEntry,
-    target: { providerId: string; modelId: string | null },
+    target: {
+      providerId: string;
+      modelId: string | null;
+      modelEffort?: string | null;
+    },
   ): Promise<CoordinatorSwitchResult> {
     const normalizedModel = target.modelId?.trim() || null;
+    const normalizedEffort = target.modelEffort?.trim() || null;
     if (
       entry.providerId === target.providerId &&
-      entry.modelId === normalizedModel
+      entry.modelId === normalizedModel &&
+      entry.modelEffort === normalizedEffort
     ) {
       return {
         status: "noop",
         mode: null,
         activeProviderId: entry.providerId,
         activeModelId: entry.resolvedModelId ?? entry.modelId,
+        activeModelEffort: entry.modelEffort,
         sessionPreserved: true,
       };
     }
@@ -391,26 +514,54 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     const mode = resolveModelSwitchMode({
       fromProviderId: entry.providerId,
       toProviderId: target.providerId,
-      toModelId: normalizedModel,
+      toModelId: normalizedModel ?? entry.modelId,
       profile: resolveProviderFailoverProfile(desc, target.providerId),
     });
 
-    if (mode === "same_cli_hot_switch" && normalizedModel && entry.client.isAlive()) {
+    const canHotSwitchEffortOnly =
+      entry.providerId === target.providerId &&
+      entry.modelId === normalizedModel &&
+      entry.modelEffort !== normalizedEffort &&
+      Boolean(entry.thoughtConfigOptionId) &&
+      entry.client.isAlive();
+
+    if (
+      (canHotSwitchEffortOnly ||
+        (mode === "same_cli_hot_switch" && normalizedModel)) &&
+      entry.client.isAlive()
+    ) {
       try {
-        await applyAcpSessionModelSwitch(
+        let nextOpts = entry.latestConfigOptions;
+        if (normalizedModel && normalizedModel !== entry.modelId) {
+          const updated = await applyAcpSessionModelSwitch(
+            entry.client,
+            entry.sessionId,
+            entry.modelConfigOptionId,
+            entry.usesSetModelApi,
+            normalizedModel,
+          );
+          if (updated.length > 0) {
+            nextOpts = updated;
+          }
+          entry.modelId = normalizedModel;
+          entry.resolvedModelId = normalizedModel;
+        }
+        const effortResult = await applyAcpSessionEffortSwitch(
           entry.client,
           entry.sessionId,
-          entry.modelConfigOptionId,
-          entry.usesSetModelApi,
-          normalizedModel,
+          nextOpts,
+          entry.thoughtConfigOptionId,
+          normalizedEffort,
         );
-        entry.modelId = normalizedModel;
-        entry.resolvedModelId = normalizedModel;
+        entry.latestConfigOptions = effortResult.configOptions;
+        entry.thoughtConfigOptionId = effortResult.thoughtConfigOptionId;
+        entry.modelEffort = effortResult.appliedEffort ?? normalizedEffort;
         return {
           status: "applied",
           mode: "same_cli_hot_switch",
           activeProviderId: entry.providerId,
-          activeModelId: normalizedModel,
+          activeModelId: entry.resolvedModelId ?? entry.modelId,
+          activeModelEffort: entry.modelEffort,
           sessionPreserved: true,
         };
       } catch {
@@ -420,6 +571,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           mode: "same_cli_restart",
           activeProviderId: target.providerId,
           activeModelId: normalizedModel,
+          activeModelEffort: normalizedEffort,
           sessionPreserved: false,
         };
       }
@@ -431,6 +583,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       mode,
       activeProviderId: target.providerId,
       activeModelId: normalizedModel,
+      activeModelEffort: normalizedEffort,
       sessionPreserved: false,
     };
   }
@@ -440,6 +593,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     spec: CoordinatorSwitchRequest,
   ): Promise<CoordinatorSwitchResult> {
     const normalizedModel = spec.modelId?.trim() || null;
+    const normalizedEffort = spec.modelEffort?.trim() || null;
     const entry = this.warmCoordinators.get(projectId);
     if (!entry || !entry.client.isAlive()) {
       this.coordEpoch.set(projectId, (this.coordEpoch.get(projectId) ?? 0) + 1);
@@ -454,14 +608,15 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     const mode = resolveModelSwitchMode({
       fromProviderId: entry.providerId,
       toProviderId: spec.providerId,
-      toModelId: normalizedModel,
+      toModelId: normalizedModel ?? entry.modelId,
       profile: resolveProviderFailoverProfile(desc, spec.providerId),
     });
 
     if (entry.activeTurnCount > 0) {
       if (
         entry.providerId === spec.providerId &&
-        entry.modelId === normalizedModel
+        entry.modelId === normalizedModel &&
+        entry.modelEffort === normalizedEffort
       ) {
         entry.pendingSwitch = null;
         return {
@@ -469,12 +624,14 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           mode: null,
           activeProviderId: entry.providerId,
           activeModelId: entry.resolvedModelId ?? entry.modelId,
+          activeModelEffort: entry.modelEffort,
           sessionPreserved: true,
         };
       }
       entry.pendingSwitch = {
         providerId: spec.providerId,
         modelId: normalizedModel,
+        modelEffort: normalizedEffort,
         reason: spec.reason,
       };
       return {
@@ -482,6 +639,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         mode,
         activeProviderId: entry.providerId,
         activeModelId: entry.resolvedModelId ?? entry.modelId,
+        activeModelEffort: entry.modelEffort,
         sessionPreserved: mode === "same_cli_hot_switch",
       };
     }
@@ -498,7 +656,8 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       if (current.activeTurnCount > 0) {
         if (
           current.providerId === spec.providerId &&
-          current.modelId === normalizedModel
+          current.modelId === normalizedModel &&
+          current.modelEffort === normalizedEffort
         ) {
           current.pendingSwitch = null;
           return {
@@ -506,12 +665,14 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
             mode: null,
             activeProviderId: current.providerId,
             activeModelId: current.resolvedModelId ?? current.modelId,
+            activeModelEffort: current.modelEffort,
             sessionPreserved: true,
           };
         }
         current.pendingSwitch = {
           providerId: spec.providerId,
           modelId: normalizedModel,
+          modelEffort: normalizedEffort,
           reason: spec.reason,
         };
         return {
@@ -519,12 +680,14 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           mode,
           activeProviderId: current.providerId,
           activeModelId: current.resolvedModelId ?? current.modelId,
+          activeModelEffort: current.modelEffort,
           sessionPreserved: mode === "same_cli_hot_switch",
         };
       }
       return this.applySwitchToIdleEntry(current, {
         providerId: spec.providerId,
         modelId: normalizedModel,
+        modelEffort: normalizedEffort,
       });
     });
   }
@@ -544,6 +707,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     canManageProjects?: boolean;
     providerId: string;
     modelId?: string | null;
+    modelEffort?: string | null;
   }): Promise<void> {
     if (this.closed) return;
     const resolvedRole: "coordinator" | "global_coordinator" =
@@ -552,7 +716,15 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         ? "global_coordinator"
         : "coordinator");
     const normalizedModel = spec.modelId?.trim() || null;
-    if (this.hasReusableWarmEntry(spec.projectId, spec.providerId, normalizedModel)) {
+    const normalizedEffort = spec.modelEffort?.trim() || null;
+    if (
+      this.hasReusableWarmEntry(
+        spec.projectId,
+        spec.providerId,
+        normalizedModel,
+        normalizedEffort,
+      )
+    ) {
       return;
     }
     const existingWarmup = this.pendingWarmups.get(spec.projectId);
@@ -565,6 +737,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       spec.projectId,
       spec.providerId,
       normalizedModel,
+      normalizedEffort,
       resolvedRole,
       spec.allowedProjectIds ?? null,
       spec.authorUserId ?? null,
@@ -603,6 +776,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     canManageProjects?: boolean;
     providerId: string;
     modelId?: string | null;
+    modelEffort?: string | null;
     prompt: string;
     images?: PromptImageInput[];
     onModelResolved?: (modelId: string) => void;
@@ -614,6 +788,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         ? "global_coordinator"
         : "coordinator");
     const normalizedModel = spec.modelId?.trim() || null;
+    const normalizedEffort = spec.modelEffort?.trim() || null;
     const maxTurns = Math.max(1, this.options.maxWarmCoordinatorTurns ?? 8);
 
     const { activeEntry, run } = await this.enqueueCoordOp(
@@ -634,7 +809,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           resolvedRole,
         );
 
-        // Reuse idle same-CLI warm session via unified in-session hot-switch when model changed
+        // Reuse idle same-CLI warm session via unified in-session hot-switch when model or effort changed
         if (
           entry &&
           entry.client.isAlive() &&
@@ -642,12 +817,14 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           entry.role === resolvedRole &&
           entry.coordDir === expectedCoordDir &&
           entry.providerId === spec.providerId &&
-          entry.modelId !== normalizedModel &&
+          (entry.modelId !== normalizedModel ||
+            entry.modelEffort !== normalizedEffort) &&
           entry.turnCount < maxTurns
         ) {
           await this.applySwitchToIdleEntry(entry, {
             providerId: spec.providerId,
             modelId: normalizedModel,
+            modelEffort: normalizedEffort,
           });
           entry = this.warmCoordinators.get(spec.projectId);
         }
@@ -660,6 +837,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           entry.coordDir !== expectedCoordDir ||
           entry.providerId !== spec.providerId ||
           entry.modelId !== normalizedModel ||
+          entry.modelEffort !== normalizedEffort ||
           entry.turnCount >= maxTurns;
 
         if (needsNewWarmSession) {
@@ -670,6 +848,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
             spec.projectId,
             spec.providerId,
             normalizedModel,
+            normalizedEffort,
             resolvedRole,
             spec.allowedProjectIds ?? null,
             spec.authorUserId ?? null,
@@ -770,6 +949,7 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     projectId: string,
     providerId: string,
     modelId: string | null,
+    modelEffort: string | null = null,
     role: "coordinator" | "global_coordinator" = "coordinator",
     allowedProjectIds: Set<string> | null = null,
     authorUserId: string | null = null,
@@ -865,23 +1045,44 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       }
 
       const extractedModels = extractSessionModels(sess);
+      const cachedModels =
+        this.registry.getCachedProviders({ triggerBackgroundRefresh: false })
+          ?.find((p) => p.id === providerId)?.models ?? extractedModels.models;
+      const legacyNormalized = normalizeLegacyModelSelection(
+        modelId ?? "",
+        modelEffort ?? "",
+        cachedModels.length > 0 ? cachedModels : extractedModels.models,
+      );
+      const targetModelRaw = legacyNormalized.modelId || null;
+      const targetEffort = legacyNormalized.effort || null;
       const effectiveModel =
-        modelId ??
+        targetModelRaw ??
         pickPreferredSubscriptionModel(
           extractedModels.currentModelId ?? undefined,
           extractedModels.models.map((m) => ({ value: m.id, name: m.name })),
         );
+      let latestConfigOptions = sess.configOptions;
       if (effectiveModel && effectiveModel !== extractedModels.currentModelId) {
         if (extractedModels.configOptionId) {
-          await client.setConfigOption(
+          const updated = await client.setConfigOption(
             sess.sessionId,
             extractedModels.configOptionId,
             effectiveModel,
           );
+          if (updated.length > 0) {
+            latestConfigOptions = updated;
+          }
         } else {
           await client.setModel(sess.sessionId, effectiveModel);
         }
       }
+      const effortApplied = await applyAcpSessionEffortSwitch(
+        client,
+        sess.sessionId,
+        latestConfigOptions,
+        extractedModels.thoughtConfigOptionId,
+        targetEffort,
+      );
       const resolvedModelId =
         effectiveModel ?? extractedModels.currentModelId ?? null;
       const usesSetModelApi =
@@ -899,8 +1100,11 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         coordDir,
         providerId,
         modelId,
+        modelEffort: targetEffort ?? effortApplied.appliedEffort,
         resolvedModelId,
         modelConfigOptionId: extractedModels.configOptionId,
+        thoughtConfigOptionId: effortApplied.thoughtConfigOptionId,
+        latestConfigOptions: effortApplied.configOptions,
         usesSetModelApi,
         client,
         sessionId: sess.sessionId,
@@ -987,23 +1191,47 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           : spec.initialPrompt;
 
       const extractedModels = extractSessionModels(sess);
+      const cachedWorkerModels =
+        this.registry.getCachedProviders({ triggerBackgroundRefresh: false })
+          ?.find((p) => p.id === spec.providerId)?.models ?? extractedModels.models;
+      const workerLegacy = normalizeLegacyModelSelection(
+        spec.modelId ?? "",
+        spec.modelEffort ?? "",
+        cachedWorkerModels.length > 0
+          ? cachedWorkerModels
+          : extractedModels.models,
+      );
+      const workerModelRaw = workerLegacy.modelId || null;
+      const workerEffort = workerLegacy.effort || null;
       const effectiveModel =
-        spec.modelId?.trim() ||
+        workerModelRaw ||
         pickPreferredSubscriptionModel(
           extractedModels.currentModelId ?? undefined,
           extractedModels.models.map((m) => ({ value: m.id, name: m.name })),
         );
+      let workerConfigOptions = sess.configOptions;
       if (effectiveModel && effectiveModel !== extractedModels.currentModelId) {
         if (extractedModels.configOptionId) {
-          await client.setConfigOption(
+          const updated = await client.setConfigOption(
             sess.sessionId,
             extractedModels.configOptionId,
             effectiveModel,
           );
+          if (updated.length > 0) {
+            workerConfigOptions = updated;
+          }
         } else {
           await client.setModel(sess.sessionId, effectiveModel);
         }
       }
+      const workerEffortApplied = await applyAcpSessionEffortSwitch(
+        client,
+        sess.sessionId,
+        workerConfigOptions,
+        extractedModels.thoughtConfigOptionId,
+        workerEffort,
+      );
+      workerConfigOptions = workerEffortApplied.configOptions;
       const resolvedModelId =
         effectiveModel ?? extractedModels.currentModelId ?? null;
       if (resolvedModelId) {
@@ -1039,6 +1267,8 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         mcpToken,
         providerId: spec.providerId,
         modelConfigOptionId: extractedModels.configOptionId,
+        thoughtConfigOptionId: workerEffortApplied.thoughtConfigOptionId,
+        latestConfigOptions: workerConfigOptions,
         usesSetModelApi:
           !extractedModels.configOptionId &&
           Array.isArray(sess.models?.availableModels) &&

@@ -128,6 +128,7 @@ export interface SchedulingTicket {
   activeAssignmentId: string | null;
   providerId: string;
   modelId: string | null;
+  modelEffort?: string | null;
   modelTier?: "t1" | "t2" | "t3";
   modelSource?: ExecutionModelSource;
   latestReport: TicketReport | null;
@@ -157,6 +158,7 @@ export interface SchedulingAssignment {
   role: AssignmentRole;
   providerId: string;
   modelId: string | null;
+  modelEffort?: string | null;
   driverSessionId: string | null;
   status: AssignmentStatus;
   lastError: string | null;

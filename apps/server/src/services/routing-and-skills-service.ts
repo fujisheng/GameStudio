@@ -28,6 +28,7 @@ export interface RoutingSettingsLike {
 export interface WorkerRoutingSettingsLike {
   workerAgent: string;
   workerModel: string;
+  workerEffort?: string;
   tierT1Model?: string;
   tierT2Model?: string;
   tierT3Model?: string;
@@ -38,6 +39,7 @@ export interface ResolvedWorkerRouting {
   taskType: SchedulingTaskType;
   providerId: string;
   modelId: string | null;
+  modelEffort: string | null;
   modelTier: ModelTier;
   modelSource: ExecutionModelSource;
   ruleMatched: boolean;
@@ -224,6 +226,7 @@ export function resolveWorkerRouting(input: {
   currentTier?: ModelTier | null;
   explicitProviderId?: string | null;
   explicitModelId?: string | null;
+  explicitEffort?: string | null;
   settings: WorkerRoutingSettingsLike;
   forceEscalate?: boolean;
 }): ResolvedWorkerRouting {
@@ -239,11 +242,19 @@ export function resolveWorkerRouting(input: {
   const ruleEnabled = Boolean(rule && rule.enabled !== false);
   const ruleProvider = ruleEnabled ? rule.providerId.trim() : "";
   const ruleModel = ruleEnabled ? rule.modelId.trim() : "";
+  const ruleEffort = ruleEnabled ? (rule.effort?.trim() ?? "") : "";
 
   const defaultProvider = input.settings.workerAgent.trim() || "antigravity";
+  const defaultEffort = input.settings.workerEffort?.trim() || "";
   const explicitProvider = input.explicitProviderId?.trim() || "";
   const providerId = explicitProvider || ruleProvider || defaultProvider;
   const switchedProviderFromDefault = providerId !== defaultProvider;
+  const explicitEffort = input.explicitEffort?.trim() || "";
+  const resolvedEffort =
+    explicitEffort ||
+    ruleEffort ||
+    (switchedProviderFromDefault ? "" : defaultEffort) ||
+    null;
 
   const tierResolution = resolveJobTierAndModel({
     roleLabel: input.roleLabel,
@@ -269,6 +280,7 @@ export function resolveWorkerRouting(input: {
       taskType,
       providerId,
       modelId: explicitModel,
+      modelEffort: resolvedEffort,
       modelTier: tierResolution.tier,
       modelSource: "explicit",
       ruleMatched: Boolean(ruleProvider && !explicitProvider),
@@ -280,6 +292,7 @@ export function resolveWorkerRouting(input: {
       taskType,
       providerId,
       modelId: ruleModel,
+      modelEffort: resolvedEffort,
       modelTier: tierResolution.tier,
       modelSource: "task_type_rule",
       ruleMatched: true,
@@ -293,6 +306,7 @@ export function resolveWorkerRouting(input: {
       taskType,
       providerId,
       modelId: null,
+      modelEffort: resolvedEffort,
       modelTier: tierResolution.tier,
       modelSource: "executor_default",
       ruleMatched: Boolean(ruleProvider && !explicitProvider),
@@ -303,6 +317,7 @@ export function resolveWorkerRouting(input: {
     taskType,
     providerId,
     modelId: tierResolution.modelId,
+    modelEffort: resolvedEffort,
     modelTier: tierResolution.tier,
     modelSource: tierResolution.modelSource,
     ruleMatched: false,

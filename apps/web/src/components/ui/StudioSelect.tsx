@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import { StudioIcon, type StudioIconName } from "../icons";
 import {
   computeSelectPopoverPosition,
+  filterNormalizedSelectOptions,
   findNextEnabledOptionIndex,
   findTypeaheadOptionIndex,
   normalizeSelectOptions,
@@ -22,6 +23,40 @@ import {
   type StudioSelectOptionOrGroup,
 } from "../../lib/select-controls";
 import { getFlatControlSizeClass } from "../../lib/theme-tokens";
+
+/** 4 格单色推理档位强度指示条（仅使用 currentColor 与 --gs-border-strong，自适应双主题与 6 套调色板） */
+export function EffortSignalBars({
+  level,
+  muted = false,
+  className = "",
+}: {
+  level: 0 | 1 | 2 | 3 | 4;
+  muted?: boolean;
+  className?: string;
+}) {
+  const heights = [4, 6, 8, 10] as const;
+  return (
+    <span
+      aria-hidden="true"
+      data-level={level}
+      className={`gs-effort-bars inline-flex items-end gap-[1.5px] shrink-0 ${
+        muted ? "opacity-55" : ""
+      } ${className}`.trim()}
+    >
+      {heights.map((height, idx) => {
+        const active = level > 0 && idx < level;
+        return (
+          <span
+            key={height}
+            data-active={active ? "true" : "false"}
+            style={{ height: `${height}px` }}
+            className="gs-effort-bar"
+          />
+        );
+      })}
+    </span>
+  );
+}
 
 export interface StudioSelectProps {
   value: string;
@@ -33,6 +68,10 @@ export interface StudioSelectProps {
   preserveUnknownValue?: boolean;
   size?: "sm" | "md";
   leadingIcon?: StudioIconName;
+  searchable?: boolean;
+  searchPlaceholder?: string;
+  preferredMenuWidth?: number;
+  triggerMeta?: string;
   id?: string;
   ariaLabel?: string;
   ariaLabelledBy?: string;
@@ -54,6 +93,10 @@ export function StudioSelect({
   preserveUnknownValue = true,
   size = "md",
   leadingIcon,
+  searchable = false,
+  searchPlaceholder = "搜索选项…",
+  preferredMenuWidth = 0,
+  triggerMeta,
   id,
   ariaLabel,
   ariaLabelledBy,
@@ -67,6 +110,7 @@ export function StudioSelect({
   const listboxId = useId();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const listboxRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const typeaheadRef = useRef<{ buffer: string; timer: number | null }>({
     buffer: "",
@@ -74,6 +118,7 @@ export function StudioSelect({
   });
 
   const [open, setOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [popoverPos, setPopoverPos] = useState<SelectPopoverPosition | null>(
     null,
@@ -89,15 +134,23 @@ export function StudioSelect({
     [options, value, preserveUnknownValue, emptyLabel],
   );
 
-  const { topOptions, groups, flatOptions } = normalized;
-  const selectedOption = flatOptions.find((opt) => opt.value === value);
+  const displayed = useMemo(
+    () =>
+      searchable
+        ? filterNormalizedSelectOptions(normalized, searchQuery)
+        : normalized,
+    [normalized, searchable, searchQuery],
+  );
+
+  const { topOptions, groups, flatOptions } = displayed;
+  const selectedOption = normalized.flatOptions.find((opt) => opt.value === value);
   const selectedLabel = resolveSelectedOptionLabel(
-    flatOptions,
+    normalized.flatOptions,
     value,
     placeholder,
   );
   const isPlaceholderShown =
-    value === "" && !flatOptions.some((o) => o.value === "");
+    value === "" && !normalized.flatOptions.some((o) => o.value === "");
 
   const optionIndexByValue = useMemo(() => {
     const map = new Map<string, number>();
@@ -107,6 +160,7 @@ export function StudioSelect({
 
   const closeMenu = useCallback((restoreFocus = false) => {
     setOpen(false);
+    setSearchQuery("");
     setHighlightedIndex(-1);
     if (restoreFocus) {
       triggerRef.current?.focus();
@@ -116,24 +170,50 @@ export function StudioSelect({
   const openMenu = useCallback(
     (initialDirection?: "first" | "last") => {
       if (disabled) return;
-      const selectedIdx = flatOptions.findIndex(
+      setSearchQuery("");
+      const selectedIdx = normalized.flatOptions.findIndex(
         (opt) => opt.value === value && !opt.disabled,
       );
       let nextIdx = selectedIdx;
       if (initialDirection) {
-        nextIdx = findNextEnabledOptionIndex(flatOptions, -1, initialDirection);
+        nextIdx = findNextEnabledOptionIndex(
+          normalized.flatOptions,
+          -1,
+          initialDirection,
+        );
       } else if (nextIdx < 0) {
-        nextIdx = findNextEnabledOptionIndex(flatOptions, -1, "first");
+        nextIdx = findNextEnabledOptionIndex(
+          normalized.flatOptions,
+          -1,
+          "first",
+        );
       }
       setHighlightedIndex(nextIdx);
       setOpen(true);
     },
-    [disabled, flatOptions, value],
+    [disabled, normalized.flatOptions, value],
   );
+
+  useEffect(() => {
+    if (!open || !searchable) return;
+    const raf = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus?.({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [open, searchable]);
+
+  useEffect(() => {
+    if (!open || !searchable) return;
+    if (!searchQuery.trim()) return;
+    setHighlightedIndex(
+      findNextEnabledOptionIndex(flatOptions, -1, "first"),
+    );
+  }, [open, searchable, searchQuery, flatOptions]);
 
   useEffect(() => {
     if (disabled && open) {
       setOpen(false);
+      setSearchQuery("");
     }
   }, [disabled, open]);
 
@@ -161,12 +241,13 @@ export function StudioSelect({
       },
       viewportWidth: window.innerWidth || 1280,
       viewportHeight: window.innerHeight || 800,
-      optionCount: flatOptions.length,
+      optionCount: flatOptions.length + (searchable ? 1 : 0),
       groupCount: groups.length,
       minWidth: Math.max(160, Math.round(rect.width)),
+      preferredMinWidth: preferredMenuWidth,
     });
     setPopoverPos(pos);
-  }, [flatOptions.length, groups.length]);
+  }, [flatOptions.length, groups.length, searchable, preferredMenuWidth]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -232,6 +313,12 @@ export function StudioSelect({
     };
 
     const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+      const target = event.target as Node | null;
+      const isSearchFocused = Boolean(
+        searchInputRef.current &&
+          (document.activeElement === searchInputRef.current ||
+            (target && searchInputRef.current.contains(target))),
+      );
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -258,7 +345,7 @@ export function StudioSelect({
         );
         return;
       }
-      if (event.key === "Home") {
+      if (event.key === "Home" && !isSearchFocused) {
         event.preventDefault();
         event.stopPropagation();
         setHighlightedIndex(
@@ -266,7 +353,7 @@ export function StudioSelect({
         );
         return;
       }
-      if (event.key === "End") {
+      if (event.key === "End" && !isSearchFocused) {
         event.preventDefault();
         event.stopPropagation();
         setHighlightedIndex(
@@ -274,18 +361,19 @@ export function StudioSelect({
         );
         return;
       }
-      if (event.key === "Enter" || event.key === " ") {
+      if (event.key === "Enter" || (event.key === " " && !isSearchFocused)) {
         event.preventDefault();
         event.stopPropagation();
         const opt = flatOptions[highlightedIndex];
         if (opt && !opt.disabled) {
           handleSelectOption(opt);
-        } else {
+        } else if (!isSearchFocused) {
           closeMenu(true);
         }
         return;
       }
       if (
+        !isSearchFocused &&
         event.key.length === 1 &&
         !event.ctrlKey &&
         !event.metaKey &&
@@ -390,6 +478,12 @@ export function StudioSelect({
         }}
         className={`gs-select-option gs-no-press ${tabularNums ? "tabular-nums" : ""}`}
       >
+        {opt.effortLevel !== undefined && (
+          <EffortSignalBars
+            level={opt.effortLevel}
+            muted={opt.value === ""}
+          />
+        )}
         <span
           title={opt.hint ? `${opt.label} ${opt.hint}` : opt.label}
           className="min-w-0 flex-1 truncate text-left"
@@ -403,6 +497,11 @@ export function StudioSelect({
             </span>
           )}
         </span>
+        {opt.badge && (
+          <span className="gs-select-option-badge shrink-0 tabular-nums">
+            {opt.badge}
+          </span>
+        )}
         {isSelected && (
           <StudioIcon
             name="check"
@@ -429,9 +528,42 @@ export function StudioSelect({
             onClick={(e) => e.stopPropagation()}
             className={`gs-select-popover gs-glass-popover z-[70] overflow-y-auto overscroll-contain gs-scroll-pane ${menuClassName}`.trim()}
           >
+            {searchable && (
+              <div className="gs-select-search">
+                <StudioIcon
+                  name="search"
+                  size="xs"
+                  tone="muted"
+                  className="shrink-0"
+                />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  data-testid={testId ? `${testId}-search` : undefined}
+                  aria-label={searchPlaceholder}
+                  placeholder={searchPlaceholder}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="gs-select-search-input"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label="清空搜索"
+                    onClick={() => {
+                      setSearchQuery("");
+                      searchInputRef.current?.focus();
+                    }}
+                    className="gs-icon-btn rounded p-0.5 gs-text-muted hover:text-[var(--gs-text)] shrink-0"
+                  >
+                    <StudioIcon name="close" size="xs" />
+                  </button>
+                )}
+              </div>
+            )}
             {flatOptions.length === 0 ? (
-              <div className="px-2.5 py-2 text-[11.5px] gs-text-muted">
-                暂无可选项
+              <div className="px-2.5 py-2.5 text-center text-[11.5px] gs-text-muted">
+                {searchQuery.trim() ? "无匹配选项" : "暂无可选项"}
               </div>
             ) : (
               <>
@@ -495,6 +627,12 @@ export function StudioSelect({
             className="shrink-0"
           />
         )}
+        {selectedOption?.effortLevel !== undefined && (
+          <EffortSignalBars
+            level={selectedOption.effortLevel}
+            muted={selectedOption.value === ""}
+          />
+        )}
         <span
           title={selectedLabel}
           style={
@@ -506,7 +644,12 @@ export function StudioSelect({
             isPlaceholderShown ? "gs-text-muted" : ""
           }`}
         >
-          {selectedLabel}
+          <span>{selectedLabel}</span>
+          {triggerMeta && (
+            <span className="ml-1 text-[10.5px] font-normal gs-text-muted">
+              {triggerMeta}
+            </span>
+          )}
         </span>
         <StudioIcon
           name="chevron-down"

@@ -1,4 +1,10 @@
-import type { ModelSwitchMode } from "@gamestudio/protocol";
+import type {
+  DiscoveredModelEffortOption,
+  DiscoveredProviderModel,
+  ModelSwitchMode,
+} from "@gamestudio/protocol";
+
+export type { DiscoveredModelEffortOption, DiscoveredProviderModel };
 
 export type SessionRole =
   | "coordinator"
@@ -102,11 +108,6 @@ export const EXPLORER_SANDBOX_POLICY: SandboxPolicy = {
   allowWeb: false,
 };
 
-export interface DiscoveredProviderModel {
-  id: string;
-  name: string;
-}
-
 export interface DiscoveredProviderInfo {
   id: string;
   displayName: string;
@@ -117,6 +118,8 @@ export interface DiscoveredProviderInfo {
   supportsStdioMcp: boolean;
   modes?: string[];
   defaultModelId?: string | null;
+  thoughtConfigOptionId?: string | null;
+  supportsEffort?: boolean;
   models?: DiscoveredProviderModel[];
   error?: string | null;
 }
@@ -126,6 +129,7 @@ export interface DriverStartSessionSpec {
   role: SessionRole;
   providerId: string;
   modelId?: string | null;
+  modelEffort?: string | null;
   cwd: string;
   ticketId?: string;
   assignmentId?: string;
@@ -194,6 +198,7 @@ export interface RuntimeStatus {
 export interface CoordinatorSwitchRequest {
   providerId: string;
   modelId?: string | null;
+  modelEffort?: string | null;
   mode?: ModelSwitchMode;
   reason?: string;
 }
@@ -203,12 +208,14 @@ export interface CoordinatorSwitchResult {
   mode: ModelSwitchMode | null;
   activeProviderId?: string;
   activeModelId?: string | null;
+  activeModelEffort?: string | null;
   sessionPreserved?: boolean;
 }
 
 export interface WarmCoordinatorInfo {
   providerId: string;
   modelId: string | null;
+  modelEffort?: string | null;
   resolvedModelId: string | null;
   sessionId: string;
   activeTurns: number;
@@ -224,6 +231,7 @@ export interface AgentRuntimeDriver {
     projectId: string,
     providerId: string,
     modelId?: string | null,
+    modelEffort?: string | null,
   ): boolean;
   getWarmCoordinatorInfo?(projectId: string): WarmCoordinatorInfo | null;
   listWarmCoordinatorKeys?(): string[];
@@ -240,6 +248,7 @@ export interface AgentRuntimeDriver {
     canManageProjects?: boolean;
     providerId: string;
     modelId?: string | null;
+    modelEffort?: string | null;
     prompt: string;
     images?: PromptImageInput[];
     mcpToken?: string;
@@ -279,6 +288,7 @@ export interface AgentRuntimeDriver {
     canManageProjects?: boolean;
     providerId: string;
     modelId?: string | null;
+    modelEffort?: string | null;
   }): Promise<void>;
   listProviders(forceRefresh?: boolean): Promise<DiscoveredProviderInfo[]>;
   checkHealth(forceRefresh?: boolean): Promise<RuntimeHealthStatus>;

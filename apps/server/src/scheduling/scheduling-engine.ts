@@ -93,6 +93,7 @@ interface TicketRow {
   active_assignment_id: string | null;
   provider_id: string;
   model_id: string | null;
+  model_effort?: string | null;
   model_tier?: string | null;
   model_source?: string | null;
   latest_report_json: string | null;
@@ -120,6 +121,7 @@ interface AssignmentRow {
   role: "worker" | "integrator";
   provider_id: string;
   model_id: string | null;
+  model_effort?: string | null;
   driver_session_id: string | null;
   status: AssignmentStatus;
   last_error: string | null;
@@ -217,6 +219,7 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
     activeAssignmentId: row.active_assignment_id,
     providerId: row.provider_id,
     modelId: row.model_id,
+    modelEffort: row.model_effort?.trim() || null,
     modelTier,
     modelSource: parsedModelSource?.success
       ? parsedModelSource.data
@@ -248,6 +251,7 @@ function mapAssignmentRow(row: AssignmentRow): SchedulingAssignment {
     role: row.role,
     providerId: row.provider_id,
     modelId: row.model_id,
+    modelEffort: row.model_effort?.trim() || null,
     driverSessionId: row.driver_session_id,
     status: row.status,
     lastError: row.last_error,
@@ -1272,6 +1276,7 @@ export class SchedulingEngine {
         });
         const providerId = liveRouting.providerId;
         const modelId = liveRouting.modelId;
+        const modelEffort = liveRouting.modelEffort ?? "";
         const taskType: SchedulingTaskType = liveRouting.taskType;
         const modelTier: ModelTier = liveRouting.modelTier;
         const modelSource: ExecutionModelSource = liveRouting.modelSource;
@@ -1342,11 +1347,11 @@ export class SchedulingEngine {
                  id, project_id, title, mandate, producer_verbatim, coordinator_summary, mandate_fidelity_json,
                  role_label, task_type, status, workspace_mode,
                  depends_on_json, dependency_spec_json, origin_message_id, origin_scope, origin_global_message_id,
-                 active_assignment_id, provider_id, model_id,
+                 active_assignment_id, provider_id, model_id, model_effort,
                  model_tier, model_source,
                  intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
                  created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               ticketId,
@@ -1368,6 +1373,7 @@ export class SchedulingEngine {
               hasUnmetDep ? null : assignmentId,
               providerId,
               modelId,
+              modelEffort,
               modelTier,
               modelSource,
               intentLaneJson,
@@ -1393,10 +1399,10 @@ export class SchedulingEngine {
             this.db
               .prepare(
                 `INSERT INTO scheduling_assignments (
-                   id, ticket_id, attempt_no, role, provider_id, model_id, status, created_at
-                 ) VALUES (?, ?, 1, 'worker', ?, ?, 'pending', ?)`,
+                   id, ticket_id, attempt_no, role, provider_id, model_id, model_effort, status, created_at
+                 ) VALUES (?, ?, 1, 'worker', ?, ?, ?, 'pending', ?)`,
               )
-              .run(assignmentId, ticketId, providerId, modelId, now);
+              .run(assignmentId, ticketId, providerId, modelId, modelEffort, now);
           }
 
           this.db
@@ -2627,6 +2633,7 @@ export class SchedulingEngine {
             taskType: ticket.taskType ?? ("coding" as SchedulingTaskType),
             providerId: ticket.providerId,
             modelId: ticket.modelId,
+            modelEffort: ticket.modelEffort ?? null,
             modelTier: ticket.modelTier ?? ("t2" as ModelTier),
             modelSource: ticket.modelSource ?? ("explicit" as ExecutionModelSource),
           };
@@ -2635,8 +2642,8 @@ export class SchedulingEngine {
       this.db
         .prepare(
           `INSERT INTO scheduling_assignments (
-             id, ticket_id, attempt_no, role, provider_id, model_id, status, created_at
-           ) VALUES (?, ?, ?, 'worker', ?, ?, 'pending', ?)`,
+             id, ticket_id, attempt_no, role, provider_id, model_id, model_effort, status, created_at
+           ) VALUES (?, ?, ?, 'worker', ?, ?, ?, 'pending', ?)`,
         )
         .run(
           assignmentId,
@@ -2644,6 +2651,7 @@ export class SchedulingEngine {
           nextAttemptNo,
           nextRouting.providerId,
           nextRouting.modelId,
+          nextRouting.modelEffort ?? "",
           now,
         );
 
@@ -2651,7 +2659,7 @@ export class SchedulingEngine {
         .prepare(
           `UPDATE scheduling_tickets
            SET status = 'queued', active_assignment_id = ?,
-               provider_id = ?, model_id = ?, model_tier = ?, model_source = ?, task_type = ?,
+               provider_id = ?, model_id = ?, model_effort = ?, model_tier = ?, model_source = ?, task_type = ?,
                retained_reason = NULL, ended_at = NULL, human_action = NULL, updated_at = ?
            WHERE id = ?`,
         )
@@ -2659,6 +2667,7 @@ export class SchedulingEngine {
           assignmentId,
           nextRouting.providerId,
           nextRouting.modelId,
+          nextRouting.modelEffort ?? "",
           nextRouting.modelTier,
           nextRouting.modelSource,
           nextRouting.taskType,

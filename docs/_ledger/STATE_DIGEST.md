@@ -1,36 +1,22 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
-- **引擎类型**: web | **会话状态**: new_outcome | **任务进度**: 97/97 | **已压缩轮数**: 6
-- **当前主线目标**: 持续推进 Super Agent Harness v2、任务前置依赖调度、卡片右键引用与划词批注体验、移动端与多端自动发包热更（v0.4.17）与仓库/文档同步一致性。
-- **最新进展**: v0.4.17 (b23) 已完成跨端版本同步与全量基线验证（186 个测试文件 / 1087 个用例全绿、桌面端 Rust 23 项单测全绿），涵盖任务前置依赖调度（Migration 030）、卡片右键引用与划词批注重做、进行中任务报告刷新防闪烁、移动端多页面布局修复与 Windows 启动加固，同步提交最新改动至 GitHub、触发多平台 Release 发布并同步制作人本地环境。
+- **引擎类型**: web | **会话状态**: new_outcome | **任务进度**: 134/134 | **已压缩轮数**: 6
+- **当前主线目标**: 按照你推荐的方式做
+- **最新进展**: 工单已完成并合入主干
 
 ## 近期任务记录
-- [Release & Git Operations Engineer] 当前进行中工单全部完成后提交改动到 GitHub 并发布多平台正式版 v0.4.17 (b23) 并同步本地环境 (done, T1)
-- [Task Dependency Scheduling Engineer] 按调研报告推荐方案落地任务前置依赖调度机制（Migration 030、快照锁集屏障、异常决策卡与四层渐进架构） (done, T2)
-- [Frontend Interaction Engineer] 重做引用与批注交互：卡片选中右键引用、批注仅保留划词批注并覆盖报告/Wiki 等场景 (done, T2)
-- [Mobile Layout Engineer] 梳理并修复手机端多页面布局错乱问题（简洁、交互明晰、信息传达准确） (done, T2)
-- [Frontend Stability Engineer] 修复进行中任务报告画面持续刷新闪烁问题（保持报告及时更新且画面不跳动） (done, T2)
-- [Desktop Startup & Release Engineer] 修复 Windows 最新版安装启动报错与运行中转圈图标偏心旋转问题，建立 Windows 打包服务端烟测闭环 (done, T2)
-- [Release & Git Operations Engineer] 提交最新改动到 GitHub、发布多平台正式版 v0.4.16 (b22) 并同步本地环境 (done, T1)
-- [Chat Quotes & Runtime Hardening Engineer] 落地会话划词内联引用（Migration 029）、报告正文内联批注层、服务端更新热重启端点与多端更新流加固 (done, T2)
-- [Release & Git Operations Engineer] 提交最新改动到 GitHub 并发布多平台正式版 v0.4.15 (b21) (done, T2)
-- [Task Report & Review Workflow Engineer] 落地八类结构化任务报告分型、划词批注与一键转总控执行闭环、极简输入与统一返回导航重构 (done, T3)
-- [Release & Git Operations Engineer] 提交最新版本改动到 GitHub 并发布多平台正式版 v0.4.14 (b20) (done, T2)
-- [Super Agent Workflow Optimization Engineer] 基于深度调研报告落地 Super Agent Harness v2（Auto/Explore、C2 Explorer、Sprint Contract、分级盲审、品味档案与单跳钩子） (done, T3)
-- [Release & Git Operations Engineer] 提交最新改动到 GitHub 并发布 v0.4.13 (b19)，端到端验证手机 APP 双通道热更新链路 (done, T2)
-- [Mandate Fidelity & Model Switch Engineer] 工单目标保真（原话透传）、运行中切换总控模型无缝交接、任务卡片统计一致性修复 (done, T3)
-- [Settings Information Architecture Engineer] 设置中心信息架构重设计：收口为 3 组 9 分类设置中心 (done, T3)
-- [Artifact Semantics Discussion Facilitator] 产物目录语义讨论：项目级 .gamestudio 仅放中间产物，固化产物仍放对应目标目录（先讨论确认再落地） (done, T3)
-- [Language Preference & Agent Output Engineer] 输出语言设置：全局设置中可选择输出语言，所有 Worker 后续输出按所选语言执行 (done, T3)
-- [Worker Report & Run Feedback Engineer] Worker 详细输出异常修复：结束后最终汇报仍转圈、汇报工具频繁报错、工具失败项去除红色告警样式 (done, T3)
-- [Onboarding & Workspace UX Engineer] 初次使用项目接入体验优化：已有项目可选择工作区、新建项目可选择目录、.gamestudio 统一存放 GameStudio 相关产物 (done, T3)
-- [Windows Runtime & ACP Engineer] Windows 启动 ACP 检测异常修复：启动时检测不到 ACP 并提示未就绪 (done, T3)
-- [Local Launch & Runtime Engineer] 本地启动 APP 自动拉起服务端：解决单纯启动本地 App 不会自动启动服务端的问题 (done, T3)
-- [Release & Repository Engineer] GitHub 仓库 gamestudio 可见性改为公开：公开前敏感信息核查与切换验证 (done, T2)
-- [Frontend Visual Polish Engineer] UI 文本精简与信息层级统一：去除解释性长文案改问号提示、白灰阶文字色系统一、子 Worker 对话段落感优化（含手机 APP） (done, T2)
-- [Frontend Interaction Engineer] 任务报告「全部」筛选下的选中项显示异常修复：被标中的条目只剩一点点/显示不完整 (done, T2)
-- [Release Automation Engineer] GitHub 自动化发包管线与热更新接入：自动化出包、发布与热更分发 (done, T3)
-- [Release & Repository Engineer] GitHub 仓库创建与 GameStudio 代码首推：仅本项目代码 + 完善 README 与项目文档 (done, T1)
+- [任务依赖调度机制实施工程师] 按调研报告推荐方案落地任务前置依赖调度机制（快照锁集屏障、异常决策卡与四层渐进架构） (done, T3)
+- [任务调度依赖调研工程师] 调研任务前置依赖调度机制并输出调研报告与方案（先不要实施） (done, T2)
+- [Release & Git Operations Engineer] 当前进行中工单全部完成后提交改动到 GitHub 并发布新版本 (done, T2)
+- [移动端布局体验工程师] 梳理并修复手机端多页面布局错乱问题（简洁、交互明晰、信息传达准确） (done, T3)
+- [引用与批注交互重构工程师] 重做引用与批注交互：卡片选中右键引用、批注仅保留划词批注并覆盖报告/Wiki 等场景 (done, T3)
+- [任务报告刷新稳定性工程师] 修复进行中任务报告画面持续刷新闪烁问题（保持报告及时更新且画面不跳动） (done, T3)
+- [开发] 修复 Windows 最新版安装启动报错（服务端启动即退出）并在无本地 Windows 环境条件下建立可验证的 Windows 修复闭环 (done, T3)
+- [开发] 修复运行中转圈图标偏心旋转问题（恢复同心旋转） (done, T3)
+- [开发] 提交最新改动到 GitHub、发布新版本并将制作人本地环境同步到最新 (done, T1)
+- [开发] 探索模式特效调整为半流光质感（基于已合入的「自动 / 探索」模式切换 UI 迭代） (done, T3)
+- [开发] 全端在线更新与服务端重启可靠性修复（含手机端与 Windows 端）及 Windows 启动异常弹窗问题排查 (done, T3)
+- [开发] 会话（总控对话与子 Worker）提供 Codex 式引用能力，总控对话支持引用整片内容/卡片 (done, T3)
 
 ## 最近记忆压缩快照 (#6)
 ### 前序累积脉络

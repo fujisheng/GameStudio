@@ -57,8 +57,10 @@ import {
 const UpdateStudioSettingsSchema = z.object({
   dispatcherAgent: z.string().trim().min(1).optional(),
   dispatcherModel: z.string().optional(),
+  dispatcherEffort: z.string().trim().max(40).optional(),
   workerAgent: z.string().trim().min(1).optional(),
   workerModel: z.string().optional(),
+  workerEffort: z.string().trim().max(40).optional(),
   outputLanguage: OutputLanguageSchema.optional(),
   trustLevel: z
     .enum(["confirm_every_step", "key_decisions", "full_auto"])

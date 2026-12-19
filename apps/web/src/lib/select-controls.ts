@@ -3,6 +3,9 @@ export interface StudioSelectOption {
   label: string;
   disabled?: boolean;
   hint?: string;
+  badge?: string;
+  keywords?: string;
+  effortLevel?: 0 | 1 | 2 | 3 | 4;
   fontFamily?: string;
 }
 
@@ -96,6 +99,44 @@ export function resolveSelectedOptionLabel(
   if (matched) return matched.label;
   if (value !== "") return value;
   return placeholder;
+}
+
+/** 按关键词过滤规范化后的下拉选项与分组（保留匹配项及对应分组标题） */
+export function filterNormalizedSelectOptions(
+  normalized: NormalizedSelectOptions,
+  query: string,
+): NormalizedSelectOptions {
+  const clean = query.trim().toLowerCase();
+  if (!clean) return normalized;
+
+  const matches = (opt: StudioSelectOption, groupLabel?: string): boolean => {
+    const haystack = [
+      opt.label,
+      opt.value,
+      opt.hint ?? "",
+      opt.badge ?? "",
+      opt.keywords ?? "",
+      groupLabel ?? "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(clean);
+  };
+
+  const topOptions = normalized.topOptions.filter((opt) => matches(opt));
+  const groups: StudioSelectGroup[] = [];
+  for (const group of normalized.groups) {
+    const filtered = group.options.filter((opt) => matches(opt, group.label));
+    if (filtered.length > 0) {
+      groups.push({ label: group.label, options: filtered });
+    }
+  }
+  const flatOptions = [
+    ...topOptions,
+    ...groups.flatMap((group) => group.options),
+  ];
+
+  return { topOptions, groups, flatOptions };
 }
 
 export function findNextEnabledOptionIndex(
@@ -197,6 +238,7 @@ export function computeSelectPopoverPosition(params: {
   optionCount: number;
   groupCount?: number;
   minWidth?: number;
+  preferredMinWidth?: number;
   maxMenuHeight?: number;
   margin?: number;
   gap?: number;
@@ -208,6 +250,7 @@ export function computeSelectPopoverPosition(params: {
     optionCount,
     groupCount = 0,
     minWidth = 160,
+    preferredMinWidth = 0,
     maxMenuHeight = 320,
     margin = 8,
     gap = 4,
@@ -216,7 +259,7 @@ export function computeSelectPopoverPosition(params: {
   const safeVw = Math.max(240, viewportWidth);
   const safeVh = Math.max(240, viewportHeight);
   const width = Math.min(
-    Math.max(Math.round(triggerRect.width), minWidth),
+    Math.max(Math.round(triggerRect.width), minWidth, preferredMinWidth),
     Math.max(120, safeVw - margin * 2),
   );
   const left = Math.max(
