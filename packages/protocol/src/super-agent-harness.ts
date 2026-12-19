@@ -331,6 +331,44 @@ export const ExplorePlanStatusSchema = z.enum([
 ]);
 export type ExplorePlanStatus = z.infer<typeof ExplorePlanStatusSchema>;
 
+export const ExploreOpenQuestionSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  question: z.string().trim().min(1).max(1000),
+  options: z.array(z.string().trim().min(1).max(240)).max(6).default([]),
+  recommendedOption: z.string().trim().min(1).max(240).optional(),
+  selectedOption: z.string().trim().max(400).nullable().optional(),
+  resolved: z.boolean().default(false),
+});
+export type ExploreOpenQuestion = z.infer<typeof ExploreOpenQuestionSchema>;
+
+export const ExplorePlanRevisionSchema = z.object({
+  revision: z.number().int().min(1),
+  summary: z.string().trim().min(1).max(800),
+  addressedAnnotationIds: z.array(z.string().trim().min(1)).max(100).default([]),
+  producerNote: z.string().trim().max(2000).optional(),
+  createdAt: z.number().int(),
+});
+export type ExplorePlanRevision = z.infer<typeof ExplorePlanRevisionSchema>;
+
+export const CreativeReportCardPayloadSchema = z.object({
+  planId: z.string().min(1),
+  title: z.string().trim().min(1).max(200),
+  status: ExplorePlanStatusSchema,
+  lane: IntentLaneSchema,
+  revision: z.number().int().min(1).default(1),
+  revising: z.boolean().default(false),
+  summaryExcerpt: z.string().max(400).default(""),
+  latestChangeSummary: z.string().max(400).default(""),
+  openQuestionCount: z.number().int().nonnegative().default(0),
+  openAnnotationCount: z.number().int().nonnegative().default(0),
+  taskCount: z.number().int().nonnegative().default(0),
+  expandedTicketIds: z.array(z.string()).default([]),
+  updatedAt: z.number().int(),
+});
+export type CreativeReportCardPayload = z.infer<
+  typeof CreativeReportCardPayloadSchema
+>;
+
 export const ExplorePlanSchema = z.object({
   id: z.string().min(1),
   projectId: z.string().min(1),
@@ -338,6 +376,14 @@ export const ExplorePlanSchema = z.object({
   lane: IntentLaneSchema.default("L3_tech_explore"),
   title: z.string().trim().min(1).max(200),
   summary: z.string().trim().max(4000).default(""),
+  proposalMd: z.string().max(40_000).default(""),
+  openQuestions: z.array(ExploreOpenQuestionSchema).max(6).default([]),
+  revision: z.number().int().min(1).default(1),
+  revisions: z.array(ExplorePlanRevisionSchema).max(30).default([]),
+  revising: z.boolean().default(false),
+  latestExplorerNote: z.string().trim().max(2000).default(""),
+  anchorMessageId: z.string().trim().min(1).nullable().optional(),
+  expandedAt: z.number().int().nullable().optional(),
   goals: z.array(z.string().trim().min(1).max(400)).max(12).default([]),
   nonGoals: z.array(z.string().trim().min(1).max(400)).max(12).default([]),
   lockedDecisions: z.array(z.string().trim().min(1).max(400)).max(15).default([]),
@@ -352,6 +398,83 @@ export const ExplorePlanSchema = z.object({
   updatedAt: z.number().int(),
 });
 export type ExplorePlan = z.infer<typeof ExplorePlanSchema>;
+
+/** 判断创意报告是否已定稿并转为执行工单（含历史脏状态兜底） */
+export function isExplorePlanConverted(
+  plan: Pick<ExplorePlan, "status" | "expandedTicketIds">,
+): boolean {
+  return plan.status === "expanded" || (plan.expandedTicketIds?.length ?? 0) > 0;
+}
+
+const REVISION_ANNOTATION_KIND_LABELS: Readonly<Record<string, string>> = {
+  issue: "问题待改",
+  suggestion: "优化建议",
+  question: "疑问核实",
+  followup: "延伸想法",
+};
+
+export interface CompileExplorePlanRevisionPromptInput {
+  planTitle: string;
+  currentRevision: number;
+  annotations: ReadonlyArray<{
+    id: string;
+    kind: string;
+    commentMd: string;
+    anchor?: {
+      sectionKey?: string | null;
+      sectionLabel?: string | null;
+      quoteText?: string | null;
+    } | null;
+  }>;
+  questionAnswers?: ReadonlyArray<{
+    questionId: string;
+    question: string;
+    answer: string;
+  }>;
+  producerNote?: string;
+}
+
+/**
+ * 将创意报告上的划词批注、待拍板问题回答与补充说明编译为只读 Explorer 的原地修订指令。
+ */
+export function compileExplorePlanRevisionPrompt(
+  input: CompileExplorePlanRevisionPromptInput,
+): string {
+  const lines: string[] = [
+    `【创意报告批注修订轮次】请基于当前创意报告《${input.planTitle}》（当前版本：v${input.currentRevision}）原地修订并升级为 v${input.currentRevision + 1}。`,
+    "请逐条回应并吸纳下方制作人批注与拍板回答，把更新后的完整方案写入 `explorer_update_plan`（含 `proposalMd`、`openQuestions`、`tasks`、`changeSummary` 与 `resolvedAnnotationIds`），不要在主总控对话流输出长篇回复。",
+  ];
+
+  if (input.annotations.length > 0) {
+    lines.push("", `### 待吸纳的划词批注（共 ${input.annotations.length} 条）`);
+    input.annotations.forEach((ann, index) => {
+      const kindLabel = REVISION_ANNOTATION_KIND_LABELS[ann.kind] ?? ann.kind;
+      const sectionPart = ann.anchor?.sectionLabel?.trim()
+        ? ` · 定位区块：${ann.anchor.sectionLabel.trim()}`
+        : ann.anchor?.sectionKey?.trim()
+          ? ` · 定位区块：${ann.anchor.sectionKey.trim()}`
+          : "";
+      lines.push(`${index + 1}. [批注ID：${ann.id} · ${kindLabel}${sectionPart}]`);
+      if (ann.anchor?.quoteText?.trim()) {
+        lines.push(`   原文引用：「${ann.anchor.quoteText.trim()}」`);
+      }
+      lines.push(`   制作人批注：${ann.commentMd.trim()}`);
+    });
+  }
+
+  if (input.questionAnswers && input.questionAnswers.length > 0) {
+    lines.push("", "### 制作人对报告待确认问题的回答");
+    input.questionAnswers.forEach((qa, idx) => {
+      lines.push(`${idx + 1}. [${qa.questionId}] ${qa.question} -> 制作人选择：${qa.answer}`);
+    });
+  }
+
+  if (input.producerNote?.trim()) {
+    lines.push("", `### 制作人本轮补充说明\n${input.producerNote.trim()}`);
+  }
+
+  return lines.join("\n");
+}
 
 function normalizeTargetFile(raw: string): string {
   return raw

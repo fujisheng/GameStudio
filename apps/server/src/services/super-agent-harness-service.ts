@@ -11,7 +11,10 @@ import {
   TasteProfileCategorySchema,
   TasteProfileSchema,
   auditAndNormalizeExploreTodoPlan,
+  isExplorePlanConverted,
+  type ExploreOpenQuestion,
   type ExplorePlan,
+  type ExplorePlanRevision,
   type ExplorePlanStatus,
   type ExploreTodoTask,
   type IntentLane,
@@ -296,9 +299,20 @@ function renderPlanMarkdown(plan: ExplorePlan, promoteToWiki = false): string {
       : []),
     `# ${plan.title}`,
     "",
-    `- **Plan ID**: \`${plan.id}\` | **轨道**: \`${plan.lane}\` | **状态**: \`${plan.status}\``,
+    `- **Plan ID**: \`${plan.id}\` | **版本**: \`v${plan.revision}\` | **轨道**: \`${plan.lane}\` | **状态**: \`${plan.status}\``,
     "",
     plan.summary ? `## 核心摘要\n${plan.summary}\n` : "",
+    plan.proposalMd ? `## 创意构想与方案说明\n${plan.proposalMd}\n` : "",
+    ...(plan.openQuestions.length > 0
+      ? [
+          "## 待确认决策",
+          ...plan.openQuestions.map(
+            (q, idx) =>
+              `${idx + 1}. ${q.question}${q.selectedOption ? `（已选：${q.selectedOption}）` : q.recommendedOption ? `（推荐：${q.recommendedOption}）` : ""}`,
+          ),
+          "",
+        ]
+      : []),
     ...(plan.goals.length > 0
       ? ["## 目标（Goals）", ...plan.goals.map((g) => `- ${g}`), ""]
       : []),
@@ -324,6 +338,16 @@ function renderPlanMarkdown(plan: ExplorePlan, promoteToWiki = false): string {
               t.dependsOnKeys.length > 0 ? ` | 依赖: ${t.dependsOnKeys.join(", ")}` : "";
             return `${idx + 1}. [${t.selected ? "x" : " "}] **${t.title}** (\`${t.key}\`, ${t.taskType}, ${t.executionGranularity}${files}${deps})\n   - 目标：${t.goal}`;
           }),
+          "",
+        ]
+      : []),
+    ...(plan.revisions.length > 0
+      ? [
+          "## 修订记录",
+          ...plan.revisions.map(
+            (r) =>
+              `- **v${r.revision}**（${new Date(r.createdAt).toISOString().slice(0, 16).replace("T", " ")}）：${r.summary}${r.addressedAnnotationIds.length > 0 ? `（吸纳 ${r.addressedAnnotationIds.length} 条批注）` : ""}`,
+          ),
           "",
         ]
       : []),
@@ -354,14 +378,35 @@ export class SuperAgentHarnessService {
     this.evolutionService = evo;
   }
 
+  listExpandedTicketIdsFromDb(planId: string): string[] {
+    try {
+      const rows = this.db
+        .prepare(
+          `SELECT id FROM scheduling_tickets
+           WHERE explore_plan_id = ?
+           ORDER BY created_at ASC`,
+        )
+        .all(planId) as Array<{ id: string }>;
+      return rows.map((r) => r.id);
+    } catch {
+      return [];
+    }
+  }
+
   private mapPlanRow(row: ExplorePlanRow): ExplorePlan {
     const parsedPlan = parseJson<Record<string, unknown>>(row.plan_json, {});
-    const expanded = parseJson<string[]>(row.expanded_ticket_ids_json, []);
+    const jsonExpanded = parseJson<string[]>(row.expanded_ticket_ids_json, []);
+    const dbExpanded = this.listExpandedTicketIdsFromDb(row.id);
+    const expanded = Array.from(new Set([...jsonExpanded, ...dbExpanded]));
+    const effectiveStatus: ExplorePlanStatus =
+      row.status === "expanded" || expanded.length > 0
+        ? "expanded"
+        : (row.status as ExplorePlanStatus);
     return ExplorePlanSchema.parse({
       ...parsedPlan,
       id: row.id,
       projectId: row.project_id,
-      status: row.status,
+      status: effectiveStatus,
       lane: row.lane,
       title: row.title,
       summary: row.summary,
@@ -372,6 +417,24 @@ export class SuperAgentHarnessService {
     });
   }
 
+  assertPlanNotExpanded(planId: string): ExplorePlan {
+    const existing = this.getPlan(planId);
+    if (!existing) {
+      throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
+    }
+    if (
+      isExplorePlanConverted(existing) ||
+      this.listExpandedTicketIdsFromDb(planId).length > 0
+    ) {
+      throw new ServiceError(
+        "该创意报告已定稿并转为执行工单，不可重复转换或修改",
+        409,
+        "PLAN_ALREADY_EXPANDED",
+      );
+    }
+    return existing;
+  }
+
   createOrUpdatePlan(input: {
     id?: string;
     projectId: string;
@@ -379,6 +442,16 @@ export class SuperAgentHarnessService {
     status?: ExplorePlanStatus;
     title: string;
     summary?: string;
+    proposalMd?: string;
+    openQuestions?: ExploreOpenQuestion[];
+    changeSummary?: string;
+    addressedAnnotationIds?: string[];
+    producerNote?: string;
+    latestExplorerNote?: string;
+    anchorMessageId?: string | null;
+    expandedAt?: number | null;
+    revising?: boolean;
+    bumpRevision?: boolean;
     goals?: string[];
     nonGoals?: string[];
     lockedDecisions?: string[];
@@ -391,7 +464,51 @@ export class SuperAgentHarnessService {
     this.deps.projectService.requireProjectById(input.projectId);
     const now = Date.now();
     const existing = input.id ? this.getPlan(input.id) : null;
+    if (existing && isExplorePlanConverted(existing)) {
+      throw new ServiceError(
+        "该创意报告已定稿并转为执行工单，不可重复转换或修改",
+        409,
+        "PLAN_ALREADY_EXPANDED",
+      );
+    }
     const id = existing?.id ?? input.id ?? `plan-${crypto.randomUUID().slice(0, 8)}`;
+
+    const shouldBump = Boolean(
+      existing && (input.bumpRevision === true || input.changeSummary?.trim()),
+    );
+    const nextRevision = existing
+      ? shouldBump
+        ? existing.revision + 1
+        : existing.revision
+      : 1;
+    const prevRevisions = existing?.revisions ?? [];
+    const nextRevisions: ExplorePlanRevision[] = existing
+      ? shouldBump
+        ? [
+            ...prevRevisions,
+            {
+              revision: nextRevision,
+              summary:
+                input.changeSummary?.trim() ||
+                `根据制作人反馈修订为 v${nextRevision}`,
+              addressedAnnotationIds: Array.from(
+                new Set(input.addressedAnnotationIds ?? []),
+              ),
+              ...(input.producerNote?.trim()
+                ? { producerNote: input.producerNote.trim() }
+                : {}),
+              createdAt: now,
+            },
+          ].slice(-30)
+        : prevRevisions
+      : [
+          {
+            revision: 1,
+            summary: input.changeSummary?.trim() || "生成首版创意报告",
+            addressedAnnotationIds: [],
+            createdAt: now,
+          },
+        ];
 
     const rawCandidate = ExplorePlanSchema.parse({
       id,
@@ -400,6 +517,30 @@ export class SuperAgentHarnessService {
       lane: input.lane ?? existing?.lane ?? "L3_tech_explore",
       title: input.title.trim() || existing?.title || "方案探索",
       summary: input.summary ?? existing?.summary ?? "",
+      proposalMd:
+        input.proposalMd !== undefined
+          ? input.proposalMd
+          : existing?.proposalMd ?? "",
+      openQuestions:
+        input.openQuestions !== undefined
+          ? input.openQuestions
+          : existing?.openQuestions ?? [],
+      revision: nextRevision,
+      revisions: nextRevisions,
+      revising:
+        input.revising !== undefined ? input.revising : existing?.revising ?? false,
+      latestExplorerNote:
+        input.latestExplorerNote !== undefined
+          ? input.latestExplorerNote
+          : existing?.latestExplorerNote ?? "",
+      anchorMessageId:
+        input.anchorMessageId !== undefined
+          ? input.anchorMessageId
+          : existing?.anchorMessageId ?? null,
+      expandedAt:
+        input.expandedAt !== undefined
+          ? input.expandedAt
+          : existing?.expandedAt ?? null,
       goals: input.goals ?? existing?.goals ?? [],
       nonGoals: input.nonGoals ?? existing?.nonGoals ?? [],
       lockedDecisions: input.lockedDecisions ?? existing?.lockedDecisions ?? [],
@@ -426,7 +567,7 @@ export class SuperAgentHarnessService {
           `UPDATE explore_plans
            SET status = ?, lane = ?, title = ?, summary = ?, plan_json = ?,
                preview_html_path = ?, updated_at = ?
-           WHERE id = ?`,
+           WHERE id = ? AND status != 'expanded'`,
         )
         .run(
           audited.status,
@@ -482,7 +623,12 @@ export class SuperAgentHarnessService {
     const row = this.db
       .prepare(
         `SELECT * FROM explore_plans
-         WHERE project_id = ? AND status IN ('exploring', 'ready')
+         WHERE project_id = ?
+           AND status IN ('exploring', 'ready')
+           AND (expanded_ticket_ids_json IS NULL OR expanded_ticket_ids_json = '' OR expanded_ticket_ids_json = '[]')
+           AND NOT EXISTS (
+             SELECT 1 FROM scheduling_tickets st WHERE st.explore_plan_id = explore_plans.id
+           )
          ORDER BY updated_at DESC LIMIT 1`,
       )
       .get(projectId) as ExplorePlanRow | undefined;
@@ -500,11 +646,63 @@ export class SuperAgentHarnessService {
     return rows.map((r) => this.mapPlanRow(r));
   }
 
+  setPlanAnchorMessageId(planId: string, anchorMessageId: string): ExplorePlan | null {
+    const existing = this.getPlan(planId);
+    if (!existing) return null;
+    const now = Date.now();
+    const updated: ExplorePlan = {
+      ...existing,
+      anchorMessageId,
+      updatedAt: now,
+    };
+    this.db
+      .prepare(`UPDATE explore_plans SET plan_json = ?, updated_at = ? WHERE id = ?`)
+      .run(JSON.stringify(updated), now, planId);
+    return this.getPlan(planId);
+  }
+
+  appendAddressedAnnotationsToLatestRevision(
+    planId: string,
+    annotationIds: ReadonlyArray<string>,
+  ): ExplorePlan | null {
+    const existing = this.getPlan(planId);
+    if (!existing || annotationIds.length === 0) return existing;
+    const now = Date.now();
+    const revisions = [...existing.revisions];
+    if (revisions.length > 0) {
+      const last = revisions[revisions.length - 1]!;
+      revisions[revisions.length - 1] = {
+        ...last,
+        addressedAnnotationIds: Array.from(
+          new Set([...last.addressedAnnotationIds, ...annotationIds]),
+        ),
+      };
+    } else {
+      revisions.push({
+        revision: existing.revision,
+        summary: `已吸纳 ${annotationIds.length} 条批注`,
+        addressedAnnotationIds: Array.from(new Set(annotationIds)),
+        createdAt: now,
+      });
+    }
+    const updated: ExplorePlan = {
+      ...existing,
+      revisions,
+      updatedAt: now,
+    };
+    this.db
+      .prepare(`UPDATE explore_plans SET plan_json = ?, updated_at = ? WHERE id = ?`)
+      .run(JSON.stringify(updated), now, planId);
+    return this.getPlan(planId);
+  }
+
   updatePlanByUser(
     planId: string,
     patch: {
       title?: string;
       summary?: string;
+      proposalMd?: string;
+      openQuestions?: ExploreOpenQuestion[];
       goals?: string[];
       nonGoals?: string[];
       lockedDecisions?: string[];
@@ -514,9 +712,13 @@ export class SuperAgentHarnessService {
       status?: ExplorePlanStatus;
     },
   ): ExplorePlan {
-    const existing = this.getPlan(planId);
-    if (!existing) {
-      throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
+    const existing = this.assertPlanNotExpanded(planId);
+    if (patch.status === "expanded") {
+      throw new ServiceError(
+        "请通过定稿转工单接口将创意报告转为执行工单",
+        400,
+        "INVALID_PLAN_STATUS",
+      );
     }
     return this.createOrUpdatePlan({
       id: existing.id,
@@ -525,6 +727,12 @@ export class SuperAgentHarnessService {
       status: patch.status ?? existing.status,
       title: patch.title ?? existing.title,
       summary: patch.summary ?? existing.summary,
+      proposalMd:
+        patch.proposalMd !== undefined ? patch.proposalMd : existing.proposalMd,
+      openQuestions:
+        patch.openQuestions !== undefined
+          ? patch.openQuestions
+          : existing.openQuestions,
       goals: patch.goals ?? existing.goals,
       nonGoals: patch.nonGoals ?? existing.nonGoals,
       lockedDecisions: patch.lockedDecisions ?? existing.lockedDecisions,
@@ -542,10 +750,15 @@ export class SuperAgentHarnessService {
       throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
     }
     const now = Date.now();
+    const mergedTicketIds = Array.from(
+      new Set([...existing.expandedTicketIds, ...expandedTicketIds]),
+    );
     const updated: ExplorePlan = {
       ...existing,
       status: "expanded",
-      expandedTicketIds,
+      revising: false,
+      expandedAt: existing.expandedAt ?? now,
+      expandedTicketIds: mergedTicketIds,
       updatedAt: now,
     };
     this.db
@@ -557,7 +770,7 @@ export class SuperAgentHarnessService {
              updated_at = ?
          WHERE id = ?`,
       )
-      .run(JSON.stringify(updated), JSON.stringify(expandedTicketIds), now, planId);
+      .run(JSON.stringify(updated), JSON.stringify(mergedTicketIds), now, planId);
     return this.getPlan(planId)!;
   }
 

@@ -17,6 +17,7 @@ import {
   buildOutputLanguageReminder,
   buildWorkerTaskReportPromptSection,
   classifyIntentLane,
+  compileExplorePlanRevisionPrompt,
   composeWorkerDirectMessageWithQuotes,
   deriveEffectiveTextWithQuotes,
   detectStandingWorkflowRuleIntent,
@@ -26,6 +27,7 @@ import {
   formatSprintContractPromptSection,
   groupTasksForExpansion,
   hasSendableChatQuoteContent,
+  isExplorePlanConverted,
   normalizeDispatchDecisionReply,
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
@@ -35,7 +37,9 @@ import {
   type BlindReviewResult,
   type ChatInteractionMode,
   type ChatQuote,
+  type CreativeReportCardPayload,
   type DependencyBlockedUpstream,
+  type ExploreOpenQuestion,
   type ExplorePlan,
   type ForceReleaseDependenciesRequest,
   type GlobalCoordCreateProjectArgs,
@@ -77,6 +81,7 @@ import {
   resolveUnboundProjectScratchDir,
 } from "../services/gamestudio-paths.js";
 import type { ProjectService } from "../services/project-service.js";
+import { ReportAnnotationService } from "../services/report-annotation-service.js";
 import { TaskReportService } from "../services/task-report-service.js";
 import {
   materializeAndCompileProgressiveSkills,
@@ -532,12 +537,25 @@ export class SchedulingOrchestrator {
   readonly driver: AgentRuntimeDriver;
   readonly attachments: DispatchAttachmentService;
   readonly taskReports: TaskReportService;
+  readonly reportAnnotations: ReportAnnotationService;
   readonly workerStreams: WorkerStreamStore;
   readonly harness: SuperAgentHarnessService;
 
   private readonly activeCoordTurns = new Set<string>();
   private readonly activeExploreTurns = new Set<string>();
   private readonly exploreTurnActedProjects = new Set<string>();
+  private readonly activeExplorePlanIdsByProject = new Map<string, string>();
+  private readonly expandingPlanIds = new Set<string>();
+  private readonly activeExploreRevisionContext = new Map<
+    string,
+    {
+      planId: string;
+      submittedAnnotationIds: string[];
+      producerNote: string;
+      updatedPlanId?: string;
+      touchedPlan: boolean;
+    }
+  >();
   private readonly hooksEvaluatedTicketIds = new Set<string>();
   private readonly triggerIntentCache = new Map<
     string,
@@ -624,6 +642,7 @@ export class SchedulingOrchestrator {
     this.failoverResolver = new ModelFailoverResolver(this.quotaCooldowns);
     this.attachments = new DispatchAttachmentService(deps.db, deps.config);
     this.taskReports = new TaskReportService(deps.db);
+    this.reportAnnotations = new ReportAnnotationService(deps.db);
     this.harness = new SuperAgentHarnessService(deps.db, {
       dataDir: deps.config.dataDir,
       projectService: deps.projectService,
@@ -811,56 +830,166 @@ export class SchedulingOrchestrator {
           this.deps.onBroadcastDispatchUpdated?.(projectId);
           return { messageId };
         },
-        onExplorerUpdatePlan: ({ projectId, planId, ...rest }) => {
+        onExplorerUpdatePlan: ({
+          projectId,
+          planId,
+          changeSummary,
+          resolvedAnnotationIds,
+          ...rest
+        }) => {
+          const revCtx = this.activeExploreRevisionContext.get(projectId);
+          const candidateId = this.resolveEditableExplorePlanId(
+            projectId,
+            revCtx?.planId ?? planId,
+          );
+          const existing = candidateId ? this.harness.getPlan(candidateId) : null;
+          const isTargetRevision = Boolean(
+            revCtx && candidateId && candidateId === revCtx.planId,
+          );
+          const isFillingInitialPlaceholder = Boolean(
+            existing &&
+              existing.status === "exploring" &&
+              !existing.proposalMd.trim() &&
+              existing.tasks.length === 0 &&
+              existing.openQuestions.length === 0 &&
+              existing.revision === 1 &&
+              !isTargetRevision,
+          );
+
+          const explicitlyResolved = Array.from(
+            new Set(resolvedAnnotationIds ?? []),
+          );
+          if (candidateId && explicitlyResolved.length > 0) {
+            this.reportAnnotations.markAnnotationsResolvedByIds(
+              projectId,
+              "explore_plan",
+              candidateId,
+              explicitlyResolved,
+            );
+          }
+
           const plan = this.harness.createOrUpdatePlan({
-            id: planId,
+            ...(candidateId ? { id: candidateId } : {}),
             projectId,
             ...rest,
+            revising: true,
+            ...(existing
+              ? isFillingInitialPlaceholder
+                ? {
+                    bumpRevision: false,
+                    changeSummary: undefined,
+                  }
+                : {
+                    bumpRevision:
+                      isTargetRevision ||
+                      Boolean(changeSummary?.trim()) ||
+                      Boolean(rest.proposalMd?.trim() && rest.proposalMd !== existing.proposalMd),
+                    changeSummary:
+                      changeSummary?.trim() ||
+                      (isTargetRevision
+                        ? `结合 ${revCtx!.submittedAnnotationIds.length} 条批注更新方案`
+                        : undefined),
+                    addressedAnnotationIds: explicitlyResolved,
+                    ...(isTargetRevision && revCtx?.producerNote
+                      ? { producerNote: revCtx.producerNote }
+                      : {}),
+                  }
+              : {
+                  changeSummary: changeSummary?.trim() || "生成首版创意报告",
+                }),
           });
+          this.activeExplorePlanIdsByProject.set(projectId, plan.id);
+          if (revCtx) {
+            revCtx.touchedPlan = true;
+            revCtx.updatedPlanId = plan.id;
+          }
+          this.exploreTurnActedProjects.add(projectId);
+          this.upsertCreativeReportAnchorMessage(projectId, plan, { revising: true });
           this.deps.onBroadcastDispatchUpdated?.(projectId);
           return { plan };
         },
         onExplorerAskUser: ({ projectId, planId, question, options }) => {
           this.exploreTurnActedProjects.add(projectId);
-          supersedePendingDecisionCards(this.deps.db, projectId, {
-            onlyCoordinatorCards: true,
-            excludeMessageIds: this.turnCreatedDecisionIds.get(projectId),
-            reason: "已被更新的探索确认替代",
-          });
           const normalized = normalizeProductDecisionCard({ question, options });
-          const messageId = this.insertDispatchMessage(projectId, {
-            role: "dispatcher",
-            kind: "decision_card",
-            contentMd: normalized.question,
-            status: "pending_decision",
-            payload: {
-              exploreTurn: true,
-              ...(planId ? { explorePlanId: planId } : {}),
-              title: "方案探索需要你的拍板",
-              question: normalized.question,
-              ...(normalized.truncatedCount > 0
-                ? { truncatedCount: normalized.truncatedCount }
-                : {}),
-              options: normalized.options.map((label, idx) => ({
-                id: `opt_${idx + 1}`,
-                label,
-              })),
-            },
+          const editableId = this.resolveEditableExplorePlanId(projectId, planId);
+          let plan = editableId ? this.harness.getPlan(editableId) : null;
+          if (!plan) {
+            plan = this.harness.createOrUpdatePlan({
+              projectId,
+              status: "exploring",
+              title: "创意方案报告",
+              summary: normalized.question.slice(0, 180),
+              revising: true,
+            });
+          }
+          const recOption =
+            normalized.options.find((o) => /推荐|★/.test(o)) ??
+            normalized.options[0];
+          const nextQuestion: ExploreOpenQuestion = {
+            id: `q-${crypto.randomUUID().slice(0, 6)}`,
+            question: normalized.question.slice(0, 1000),
+            options: normalized.options.slice(0, 6),
+            ...(recOption ? { recommendedOption: recOption.slice(0, 240) } : {}),
+            selectedOption: null,
+            resolved: false,
+          };
+          const normKey = (s: string) => s.replace(/\s+/g, "").toLowerCase();
+          const existingIdx = plan.openQuestions.findIndex(
+            (q) => normKey(q.question) === normKey(nextQuestion.question),
+          );
+          const mergedQuestions =
+            existingIdx >= 0
+              ? plan.openQuestions.map((q, idx) =>
+                  idx === existingIdx
+                    ? { ...q, options: nextQuestion.options, recommendedOption: nextQuestion.recommendedOption }
+                    : q,
+                )
+              : [...plan.openQuestions, nextQuestion].slice(-6);
+          const updatedPlan = this.harness.createOrUpdatePlan({
+            id: plan.id,
+            projectId,
+            title: plan.title,
+            openQuestions: mergedQuestions,
+            revising: true,
           });
-          this.turnCreatedDecisionIds.get(projectId)?.add(messageId);
+          this.activeExplorePlanIdsByProject.set(projectId, updatedPlan.id);
+          const anchorId = this.upsertCreativeReportAnchorMessage(
+            projectId,
+            updatedPlan,
+            { revising: true },
+          );
           this.syncProjectThreadState(projectId);
           this.deps.onBroadcastDispatchUpdated?.(projectId);
-          return { messageId };
+          return { messageId: anchorId, planId: updatedPlan.id };
         },
         onExplorerReply: ({ projectId, text }) => {
           this.exploreTurnActedProjects.add(projectId);
-          this.insertDispatchMessage(projectId, {
-            role: "dispatcher",
-            kind: "text",
-            contentMd: text,
-            status: "sent",
-            payload: { exploreTurn: true },
-          });
+          const cleanNote = text.trim();
+          if (!cleanNote) return;
+          const editableId = this.resolveEditableExplorePlanId(projectId, null);
+          let plan = editableId ? this.harness.getPlan(editableId) : null;
+          if (!plan) {
+            plan = this.harness.createOrUpdatePlan({
+              projectId,
+              status: "exploring",
+              title: "创意方案报告",
+              summary: cleanNote.slice(0, 200),
+              proposalMd: cleanNote,
+              latestExplorerNote: cleanNote.slice(0, 2000),
+              revising: true,
+            });
+          } else {
+            plan = this.harness.createOrUpdatePlan({
+              id: plan.id,
+              projectId,
+              title: plan.title,
+              latestExplorerNote: cleanNote.slice(0, 2000),
+              ...(plan.proposalMd.trim().length === 0 ? { proposalMd: cleanNote } : {}),
+              revising: true,
+            });
+          }
+          this.activeExplorePlanIdsByProject.set(projectId, plan.id);
+          this.upsertCreativeReportAnchorMessage(projectId, plan, { revising: true });
           this.syncProjectThreadState(projectId);
           this.deps.onBroadcastDispatchUpdated?.(projectId);
         },
@@ -1769,6 +1898,15 @@ export class SchedulingOrchestrator {
           attachmentIds?: string[];
           quotes?: ChatQuote[];
           lane?: IntentLane;
+          planId?: string;
+          isRevision?: boolean;
+          submittedAnnotationIds?: string[];
+          producerNote?: string;
+          questionAnswers?: Array<{
+            questionId: string;
+            question: string;
+            answer: string;
+          }>;
         };
         await this.handleExploreTurnEffect(p);
       },
@@ -4451,6 +4589,30 @@ export class SchedulingOrchestrator {
       this.deps.onBroadcastDispatchUpdated?.(projectId);
     } else if (classification.shouldEnterExplore) {
       const nextGoal = effectiveSummaryText.replace(/\s+/g, " ").trim().slice(0, 180);
+      const editableActivePlan =
+        activeExplorePlan && !isExplorePlanConverted(activeExplorePlan)
+          ? activeExplorePlan
+          : null;
+      const draftPlan = editableActivePlan
+        ? this.harness.createOrUpdatePlan({
+            id: editableActivePlan.id,
+            projectId,
+            lane: classification.lane,
+            title: editableActivePlan.title,
+            revising: true,
+          })
+        : this.harness.createOrUpdatePlan({
+            projectId,
+            lane: classification.lane,
+            status: "exploring",
+            title: nextGoal.slice(0, 60) || "创意报告草案",
+            summary: nextGoal,
+            proposalMd: "",
+            revising: true,
+          });
+      this.activeExplorePlanIdsByProject.set(projectId, draftPlan.id);
+      this.upsertCreativeReportAnchorMessage(projectId, draftPlan, { revising: true });
+
       this.deps.db.transaction(() => {
         this.deps.db
           .prepare(
@@ -4462,13 +4624,14 @@ export class SchedulingOrchestrator {
                  updated_at = ?
              WHERE project_id = ?`,
           )
-          .run(nextGoal, nextGoal, "已接收消息，正在只读探索规划方案…", now, projectId);
+          .run(nextGoal, nextGoal, "正在创意报告中梳理构想…", now, projectId);
 
         this.effects.enqueue("explore_turn", `${projectId}:explore:${userMsgId}`, {
           projectId,
           triggerId: userMsgId,
           text: cleanText,
           lane: classification.lane,
+          planId: draftPlan.id,
           ...(quotes.length > 0 ? { quotes } : {}),
           ...(boundAttachments.length > 0
             ? { attachmentIds: boundAttachments.map((a) => a.id) }
@@ -4721,11 +4884,17 @@ export class SchedulingOrchestrator {
     }
 
     if (payload.exploreTurn === true) {
+      const rawPlanId =
+        typeof payload.explorePlanId === "string" && payload.explorePlanId.trim()
+          ? payload.explorePlanId.trim()
+          : null;
+      const editablePlanId = this.resolveEditableExplorePlanId(projectId, rawPlanId);
       this.effects.enqueue("explore_turn", `${projectId}:explore_decision:${messageId}`, {
         projectId,
         triggerId: messageId,
         text: `【制作人针对探索澄清卡的答复】：${chosenLabel}`,
         lane: "L3_tech_explore",
+        ...(editablePlanId ? { planId: editablePlanId } : {}),
       });
     } else {
       this.effects.enqueue("route_turn", `${projectId}:decision:${messageId}`, {
@@ -6776,6 +6945,154 @@ export class SchedulingOrchestrator {
     }
   }
 
+  private resolveEditableExplorePlanId(
+    projectId: string,
+    preferredPlanId?: string | null,
+  ): string | null {
+    const candidates = [
+      preferredPlanId,
+      this.activeExplorePlanIdsByProject.get(projectId),
+      this.harness.getActivePlanForProject(projectId)?.id,
+    ];
+    for (const cid of candidates) {
+      const clean = cid?.trim();
+      if (!clean) continue;
+      const existing = this.harness.getPlan(clean);
+      if (
+        existing &&
+        existing.projectId === projectId &&
+        !isExplorePlanConverted(existing) &&
+        this.harness.listExpandedTicketIdsFromDb(existing.id).length === 0
+      ) {
+        return existing.id;
+      }
+    }
+    return null;
+  }
+
+  private buildCreativeReportCardPayload(
+    projectId: string,
+    plan: ExplorePlan,
+    revisingOverride?: boolean,
+  ): CreativeReportCardPayload {
+    const openAnnotationCount =
+      this.reportAnnotations.countOpenAnnotationsForTarget(
+        projectId,
+        "explore_plan",
+        plan.id,
+      );
+    const revising =
+      revisingOverride ??
+      (plan.revising ||
+        this.activeExplorePlanIdsByProject.get(projectId) === plan.id);
+    const rawExcerpt =
+      plan.summary.trim() ||
+      plan.proposalMd
+        .replace(/^#+\s*/gm, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    const latestChangeSummary =
+      plan.revisions[plan.revisions.length - 1]?.summary ?? "";
+    const openQuestionCount = plan.openQuestions.filter((q) => !q.resolved).length;
+    return {
+      planId: plan.id,
+      title: plan.title,
+      status: isExplorePlanConverted(plan) ? "expanded" : plan.status,
+      lane: plan.lane,
+      revision: plan.revision,
+      revising,
+      summaryExcerpt: rawExcerpt.slice(0, 180),
+      latestChangeSummary: latestChangeSummary.slice(0, 180),
+      openQuestionCount,
+      openAnnotationCount,
+      taskCount: plan.tasks.length,
+      expandedTicketIds: plan.expandedTicketIds,
+      updatedAt: plan.updatedAt,
+    };
+  }
+
+  private upsertCreativeReportAnchorMessage(
+    projectId: string,
+    plan: ExplorePlan,
+    opts?: { revising?: boolean },
+  ): string {
+    const card = this.buildCreativeReportCardPayload(
+      projectId,
+      plan,
+      opts?.revising,
+    );
+    const contentMd = isExplorePlanConverted(plan)
+      ? `创意报告已定稿并转为 ${plan.expandedTicketIds.length} 个执行工单：《${plan.title}》`
+      : card.revising
+        ? `正在整理创意报告 v${plan.revision}：《${plan.title}》`
+        : `创意报告 v${plan.revision} 已就绪：《${plan.title}》`;
+
+    let existingRow: { id: string; payload_json: string } | undefined;
+    if (plan.anchorMessageId) {
+      existingRow = this.deps.db
+        .prepare(
+          `SELECT id, payload_json FROM dispatch_messages WHERE id = ? AND project_id = ? LIMIT 1`,
+        )
+        .get(plan.anchorMessageId, projectId) as
+        | { id: string; payload_json: string }
+        | undefined;
+    }
+    if (!existingRow) {
+      existingRow = this.deps.db
+        .prepare(
+          `SELECT id, payload_json FROM dispatch_messages
+           WHERE project_id = ? AND role = 'dispatcher'
+             AND json_extract(payload_json, '$.creativeReportCard.planId') = ?
+           ORDER BY created_at ASC LIMIT 1`,
+        )
+        .get(projectId, plan.id) as
+        | { id: string; payload_json: string }
+        | undefined;
+    }
+
+    if (existingRow) {
+      let prevPayload: Record<string, unknown> = {};
+      try {
+        prevPayload = JSON.parse(existingRow.payload_json) as Record<string, unknown>;
+      } catch {
+        prevPayload = {};
+      }
+      const nextPayload = {
+        ...prevPayload,
+        exploreTurn: true,
+        creativeReportCard: card,
+      };
+      this.deps.db
+        .prepare(
+          `UPDATE dispatch_messages
+           SET content_md = ?, payload_json = ?
+           WHERE id = ?`,
+        )
+        .run(contentMd, JSON.stringify(nextPayload), existingRow.id);
+      if (plan.anchorMessageId !== existingRow.id) {
+        this.harness.setPlanAnchorMessageId(plan.id, existingRow.id);
+      }
+      return existingRow.id;
+    }
+
+    const msgId = this.insertDispatchMessage(projectId, {
+      role: "dispatcher",
+      kind: "text",
+      contentMd,
+      status: "sent",
+      payload: {
+        exploreTurn: true,
+        creativeReportCard: card,
+      },
+    });
+    this.harness.setPlanAnchorMessageId(plan.id, msgId);
+    return msgId;
+  }
+
+  syncCreativeReportAnchor(projectId: string, plan: ExplorePlan): void {
+    this.upsertCreativeReportAnchorMessage(projectId, plan);
+  }
+
   private async handleExploreTurnEffect(payload: {
     projectId: string;
     triggerId: string;
@@ -6783,6 +7100,15 @@ export class SchedulingOrchestrator {
     attachmentIds?: string[];
     quotes?: ChatQuote[];
     lane?: IntentLane;
+    planId?: string;
+    isRevision?: boolean;
+    submittedAnnotationIds?: string[];
+    producerNote?: string;
+    questionAnswers?: Array<{
+      questionId: string;
+      question: string;
+      answer: string;
+    }>;
   }): Promise<void> {
     if (this.closed) {
       throw new EffectShutdownAbortError("Server shutting down");
@@ -6853,7 +7179,11 @@ export class SchedulingOrchestrator {
       return "";
     })();
     const tasteBlock = this.harness.buildTastePromptBlock(projectRoot);
-    const activePlan = this.harness.getActivePlanForProject(payload.projectId);
+    const editablePlanId = this.resolveEditableExplorePlanId(
+      payload.projectId,
+      payload.planId,
+    );
+    const activePlan = editablePlanId ? this.harness.getPlan(editablePlanId) : null;
     const lane = payload.lane ?? activePlan?.lane ?? "L3_tech_explore";
 
     const attachedQuotes = this.resolveQuotesFromTrigger(
@@ -6868,15 +7198,15 @@ export class SchedulingOrchestrator {
       payload.text.trim() ||
       (attachedQuotes.length > 0
         ? deriveEffectiveTextWithQuotes("", attachedQuotes)
-        : "（请先研读现有工程与方案草案并给出探索建议）");
+        : "（请先研读现有工程与创意报告草案并给出方案建议）");
 
     const initialPrompt = [
-      `你正在 GameStudio C2 只读探索顾问沙箱（role=explorer）中协助制作人打磨「${project.name}」（引擎：${project.engineType}，轨道：${lane}）的执行方案。`,
+      `你正在 GameStudio C2 只读创意探索顾问沙箱（role=explorer）中协助制作人打磨「${project.name}」（引擎：${project.engineType}，轨道：${lane}）的创意报告。`,
       "- **严格只读纪律**：你只能读取工程源码、配置和项目账本以核实事实，**严禁修改任何文件、严禁执行命令或直接派单**。",
-      "- **结构化工具**：",
-      "  1. 使用 `explorer_update_plan` 创建或持续修订右侧活方案与文件级 `targetFiles` Task Todo 清单（包含 goals、nonGoals、lockedDecisions、defaultAssumptions、acceptanceCriteria）；同文件耦合步骤请标注 `executionGranularity='substep'`，独立文件可设为 `ticket`。",
-      "  2. 仅遇到影响全局/不可逆边界或强主观审美选择时，用 `explorer_ask_user` 发最多 3 个编号问题（首个选项必须带系统推荐默认）。",
-      "  3. 用 `explorer_reply` 在主对话流向制作人简明阐述方案结论与关键权衡。",
+      "- **结构化工具（严禁在主总控对话堆叠长回复）**：",
+      "  1. 使用 `explorer_update_plan` 创建或原地修订创意报告：将完整创意构想、方案对比与关键权衡以 Markdown 写入 `proposalMd`；将待制作人拍板的关键分歧（最多 3 题，首个选项带推荐默认）写入 `openQuestions`；同时维护文件级 `targetFiles` Task Todo 清单（同文件耦合步骤标注 `executionGranularity='substep'`，独立文件设为 `ticket`）。",
+      "  2. 如为批注修订轮次，请在 `changeSummary` 简述本版修改要点，并在 `resolvedAnnotationIds` 回传本轮已吸纳的批注 ID。",
+      "  3. `explorer_ask_user` 与 `explorer_reply` 均会被自动收纳进创意报告内部，不会刷屏到主总控对话流。",
       lane === "L3_visual_anchor"
         ? "- **视觉锚点优先（L3_visual_anchor）**：优先确定画风/布局方向与关键约束，给出 `visualAnchorRefs` / `previewHtmlPath` 建议并锁死 Non-Goals 后再允许展开施工工单。"
         : "",
@@ -6887,7 +7217,7 @@ export class SchedulingOrchestrator {
       ...(repoMapExcerpt ? ["", "## 目录索引（REPO_MAP.md）", repoMapExcerpt] : []),
       ...(tasteBlock ? ["", tasteBlock] : []),
       ...(activePlan
-        ? ["", "## 当前活跃探索方案草案", JSON.stringify(activePlan, null, 2)]
+        ? ["", "## 当前创意报告草案", JSON.stringify(activePlan, null, 2)]
         : []),
       ...(promptImages.length > 0
         ? [
@@ -6909,6 +7239,19 @@ export class SchedulingOrchestrator {
     let explorerSessionId: string | null = null;
     this.activeExploreTurns.add(payload.projectId);
     this.exploreTurnActedProjects.delete(payload.projectId);
+    if (activePlan) {
+      this.activeExplorePlanIdsByProject.set(payload.projectId, activePlan.id);
+    }
+    if (payload.isRevision && activePlan) {
+      this.activeExploreRevisionContext.set(payload.projectId, {
+        planId: activePlan.id,
+        submittedAnnotationIds: payload.submittedAnnotationIds ?? [],
+        producerNote: payload.producerNote ?? "",
+        touchedPlan: false,
+      });
+    } else {
+      this.activeExploreRevisionContext.delete(payload.projectId);
+    }
     this.syncProjectThreadState(payload.projectId);
     this.deps.onBroadcastDispatchUpdated?.(payload.projectId);
 
@@ -6935,17 +7278,66 @@ export class SchedulingOrchestrator {
         },
       });
       explorerSessionId = explorerSessionId ?? handle.sessionId;
+      const revCtx = this.activeExploreRevisionContext.get(payload.projectId);
+      const fallbackText = handle.text.trim();
+      if (!this.exploreTurnActedProjects.has(payload.projectId) && fallbackText) {
+        const targetId = this.resolveEditableExplorePlanId(
+          payload.projectId,
+          revCtx?.planId ?? activePlan?.id,
+        );
+        const existingTarget = targetId ? this.harness.getPlan(targetId) : null;
+        const nextPlan = existingTarget
+          ? this.harness.createOrUpdatePlan({
+              id: existingTarget.id,
+              projectId: payload.projectId,
+              title: existingTarget.title,
+              proposalMd: existingTarget.proposalMd.trim()
+                ? existingTarget.proposalMd
+                : fallbackText,
+              latestExplorerNote: fallbackText.slice(0, 2000),
+              ...(revCtx
+                ? {
+                    bumpRevision: true,
+                    changeSummary: `结合 ${revCtx.submittedAnnotationIds.length} 条批注修订创意报告`,
+                    producerNote: revCtx.producerNote || undefined,
+                  }
+                : {}),
+              status: existingTarget.status === "exploring" ? "ready" : existingTarget.status,
+              revising: false,
+            })
+          : this.harness.createOrUpdatePlan({
+              projectId: payload.projectId,
+              lane,
+              status: "ready",
+              title: payload.text.trim().slice(0, 60) || "创意方案报告",
+              summary: fallbackText.slice(0, 220),
+              proposalMd: fallbackText,
+              latestExplorerNote: fallbackText.slice(0, 2000),
+              revising: false,
+            });
+        this.activeExplorePlanIdsByProject.set(payload.projectId, nextPlan.id);
+        if (revCtx) {
+          revCtx.touchedPlan = true;
+          revCtx.updatedPlanId = nextPlan.id;
+        }
+      }
+
       if (
-        !this.exploreTurnActedProjects.has(payload.projectId) &&
-        handle.text.trim()
+        revCtx &&
+        revCtx.touchedPlan &&
+        revCtx.submittedAnnotationIds.length > 0
       ) {
-        this.insertDispatchMessage(payload.projectId, {
-          role: "dispatcher",
-          kind: "text",
-          contentMd: handle.text.trim(),
-          status: "sent",
-          payload: { exploreTurn: true },
-        });
+        const resolvedPlanId = revCtx.updatedPlanId ?? revCtx.planId;
+        this.reportAnnotations.markAnnotationsResolvedByIds(
+          payload.projectId,
+          "explore_plan",
+          resolvedPlanId,
+          revCtx.submittedAnnotationIds,
+        );
+        this.harness.appendAddressedAnnotationsToLatestRevision(
+          resolvedPlanId,
+          revCtx.submittedAnnotationIds,
+        );
       }
     } catch (err) {
       if (err instanceof EffectShutdownAbortError || this.closed) {
@@ -6955,8 +7347,40 @@ export class SchedulingOrchestrator {
       }
       throw err;
     } finally {
+      const trackedPlanId =
+        this.activeExploreRevisionContext.get(payload.projectId)?.updatedPlanId ??
+        this.activeExploreRevisionContext.get(payload.projectId)?.planId ??
+        this.activeExplorePlanIdsByProject.get(payload.projectId) ??
+        activePlan?.id;
       this.activeExploreTurns.delete(payload.projectId);
       this.exploreTurnActedProjects.delete(payload.projectId);
+      this.activeExplorePlanIdsByProject.delete(payload.projectId);
+      this.activeExploreRevisionContext.delete(payload.projectId);
+      if (trackedPlanId) {
+        const latestPlan = this.harness.getPlan(trackedPlanId);
+        if (latestPlan && !isExplorePlanConverted(latestPlan)) {
+          const settled = this.harness.createOrUpdatePlan({
+            id: latestPlan.id,
+            projectId: payload.projectId,
+            title: latestPlan.title,
+            status:
+              latestPlan.status === "exploring" &&
+              (latestPlan.proposalMd.trim().length > 0 ||
+                latestPlan.tasks.length > 0 ||
+                latestPlan.openQuestions.length > 0)
+                ? "ready"
+                : latestPlan.status,
+            revising: false,
+          });
+          this.upsertCreativeReportAnchorMessage(payload.projectId, settled, {
+            revising: false,
+          });
+        } else if (latestPlan) {
+          this.upsertCreativeReportAnchorMessage(payload.projectId, latestPlan, {
+            revising: false,
+          });
+        }
+      }
       if (explorerSessionId) {
         await this.driver.stopSession(explorerSessionId).catch(() => undefined);
       }
@@ -9812,15 +10236,219 @@ export class SchedulingOrchestrator {
     this.effects.kick();
   }
 
+  private queryExpandedTicketsForPlans(
+    planIds: ReadonlyArray<string>,
+  ): Record<
+    string,
+    Array<{
+      id: string;
+      title: string;
+      roleLabel: string;
+      status: string;
+      updatedAt: number;
+    }>
+  > {
+    const out: Record<
+      string,
+      Array<{
+        id: string;
+        title: string;
+        roleLabel: string;
+        status: string;
+        updatedAt: number;
+      }>
+    > = {};
+    const unique = Array.from(new Set(planIds.filter(Boolean)));
+    if (unique.length === 0) return out;
+    const placeholders = unique.map(() => "?").join(", ");
+    const rows = this.deps.db
+      .prepare(
+        `SELECT id, explore_plan_id, title, role_label, status, updated_at
+         FROM scheduling_tickets
+         WHERE explore_plan_id IN (${placeholders})
+         ORDER BY created_at ASC`,
+      )
+      .all(...unique) as Array<{
+      id: string;
+      explore_plan_id: string;
+      title: string;
+      role_label: string;
+      status: string;
+      updated_at: number;
+    }>;
+    for (const r of rows) {
+      const list = out[r.explore_plan_id] ?? [];
+      list.push({
+        id: r.id,
+        title: r.title,
+        roleLabel: r.role_label,
+        status: r.status,
+        updatedAt: r.updated_at,
+      });
+      out[r.explore_plan_id] = list;
+    }
+    return out;
+  }
+
+  private hydrateLiveRevising(projectId: string, plan: ExplorePlan): ExplorePlan {
+    const liveRevising =
+      !isExplorePlanConverted(plan) &&
+      (this.activeExplorePlanIdsByProject.get(projectId) === plan.id ||
+        (this.activeExploreTurns.has(projectId) &&
+          this.harness.getActivePlanForProject(projectId)?.id === plan.id));
+    if (liveRevising === plan.revising) return plan;
+    return { ...plan, revising: liveRevising };
+  }
+
   getHarnessState(projectId: string) {
     this.deps.projectService.requireProjectById(projectId);
     const projectRoot = this.resolveProjectRoot(projectId);
+    const rawActive = this.harness.getActivePlanForProject(projectId);
+    const rawPlans = this.harness.listPlansForProject(projectId);
+    const plans = rawPlans.map((p) => this.hydrateLiveRevising(projectId, p));
+    const activePlan = rawActive
+      ? this.hydrateLiveRevising(projectId, rawActive)
+      : null;
+    const expandedTicketsByPlanId = this.queryExpandedTicketsForPlans(
+      plans.map((p) => p.id),
+    );
     return {
-      activePlan: this.harness.getActivePlanForProject(projectId),
-      plans: this.harness.listPlansForProject(projectId),
+      activePlan,
+      plans,
+      expandedTicketsByPlanId,
       hooks: this.harness.readProjectHooks(projectRoot),
       projectTasteProfile: this.harness.getTasteProfile("project", projectRoot),
       studioTasteProfile: this.harness.getTasteProfile("studio", null),
+    };
+  }
+
+  getExplorePlanDetail(projectId: string, planId: string) {
+    this.deps.projectService.requireProjectById(projectId);
+    const existing = this.harness.getPlan(planId);
+    if (!existing || existing.projectId !== projectId) {
+      throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
+    }
+    const plan = this.hydrateLiveRevising(projectId, existing);
+    const ticketMap = this.queryExpandedTicketsForPlans([plan.id]);
+    return {
+      plan,
+      expandedTickets: ticketMap[plan.id] ?? [],
+    };
+  }
+
+  reviseExplorePlan(
+    projectId: string,
+    planId: string,
+    input: {
+      annotationIds?: string[];
+      questionAnswers?: Array<{ questionId: string; answer: string }>;
+      producerNote?: string;
+    },
+  ): { plan: ExplorePlan; submittedAnnotationCount: number; queued: true } {
+    this.deps.projectService.requireProjectById(projectId);
+    let plan = this.harness.assertPlanNotExpanded(planId);
+    if (plan.projectId !== projectId) {
+      throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
+    }
+    if (this.activeExploreTurns.has(projectId)) {
+      throw new ServiceError(
+        "当前创意报告正在修订中，请等待本轮完成后再提交新批注",
+        409,
+        "PLAN_REVISION_IN_PROGRESS",
+      );
+    }
+
+    const answerList = (input.questionAnswers ?? []).filter(
+      (qa) => qa.questionId.trim() && qa.answer.trim(),
+    );
+    const resolvedAnswers: Array<{
+      questionId: string;
+      question: string;
+      answer: string;
+    }> = [];
+    if (answerList.length > 0) {
+      const answerMap = new Map(answerList.map((a) => [a.questionId, a.answer.trim()]));
+      const nextQuestions = plan.openQuestions.map((q) => {
+        const picked = answerMap.get(q.id);
+        if (!picked) return q;
+        resolvedAnswers.push({ questionId: q.id, question: q.question, answer: picked });
+        return { ...q, selectedOption: picked, resolved: true };
+      });
+      plan = this.harness.updatePlanByUser(planId, {
+        openQuestions: nextQuestions,
+      });
+    }
+
+    const listed = this.reportAnnotations.listAnnotations(projectId, {
+      targetKind: "explore_plan",
+      targetKey: planId,
+      status: "open",
+    });
+    const wantedIds =
+      input.annotationIds && input.annotationIds.length > 0
+        ? new Set(input.annotationIds)
+        : null;
+    const selectedAnnotations = wantedIds
+      ? listed.annotations.filter((a) => wantedIds.has(a.id))
+      : listed.annotations;
+
+    const cleanNote = (input.producerNote ?? "").trim();
+    if (
+      selectedAnnotations.length === 0 &&
+      resolvedAnswers.length === 0 &&
+      !cleanNote
+    ) {
+      throw new ServiceError(
+        "请至少添加一条划词批注、选择待确认问题或填写补充说明后再提交修订",
+        400,
+        "VALIDATION_ERROR",
+      );
+    }
+
+    const compiledPrompt = compileExplorePlanRevisionPrompt({
+      planTitle: plan.title,
+      currentRevision: plan.revision,
+      annotations: selectedAnnotations.map((a) => ({
+        id: a.id,
+        kind: a.kind,
+        commentMd: a.commentMd,
+        anchor: a.anchor,
+      })),
+      questionAnswers: resolvedAnswers,
+      producerNote: cleanNote || undefined,
+    });
+
+    const revisingPlan = this.harness.createOrUpdatePlan({
+      id: plan.id,
+      projectId,
+      title: plan.title,
+      revising: true,
+    });
+    this.activeExplorePlanIdsByProject.set(projectId, revisingPlan.id);
+    this.upsertCreativeReportAnchorMessage(projectId, revisingPlan, {
+      revising: true,
+    });
+
+    const revTriggerId = `rev-${crypto.randomUUID().slice(0, 8)}`;
+    this.effects.enqueue("explore_turn", `${projectId}:explore_rev:${revTriggerId}`, {
+      projectId,
+      triggerId: revTriggerId,
+      text: compiledPrompt,
+      lane: revisingPlan.lane,
+      planId: revisingPlan.id,
+      isRevision: true,
+      submittedAnnotationIds: selectedAnnotations.map((a) => a.id),
+      producerNote: cleanNote,
+      questionAnswers: resolvedAnswers,
+    });
+    this.syncProjectThreadState(projectId);
+    this.deps.onBroadcastDispatchUpdated?.(projectId);
+    this.effects.kick();
+
+    return {
+      plan: revisingPlan,
+      submittedAnnotationCount: selectedAnnotations.length,
+      queued: true,
     };
   }
 
@@ -9841,9 +10469,11 @@ export class SchedulingOrchestrator {
       options,
     );
     const nextPlan =
-      existing.status === "exploring" || existing.status === "ready"
+      !isExplorePlanConverted(existing) &&
+      (existing.status === "exploring" || existing.status === "ready")
         ? this.harness.markPlanStatus(planId, "saved")
         : existing;
+    this.upsertCreativeReportAnchorMessage(projectId, nextPlan);
     this.deps.onBroadcastDispatchUpdated?.(projectId);
     return { plan: nextPlan, artifactPath };
   }
@@ -9854,84 +10484,106 @@ export class SchedulingOrchestrator {
     options?: { selectedTaskKeys?: string[] },
   ): { plan: ExplorePlan; tickets: SchedulingTicket[] } {
     this.deps.projectService.requireProjectById(projectId);
-    let plan = this.harness.getPlan(planId);
-    if (!plan || plan.projectId !== projectId) {
-      throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
+    if (this.expandingPlanIds.has(planId)) {
+      throw new ServiceError(
+        "该创意报告正在转换为执行工单，请勿重复点击",
+        409,
+        "PLAN_EXPAND_IN_PROGRESS",
+      );
     }
-    if (options?.selectedTaskKeys) {
-      const selectedSet = new Set(options.selectedTaskKeys);
-      plan = this.harness.updatePlanByUser(planId, {
-        tasks: plan.tasks.map((t) => ({ ...t, selected: selectedSet.has(t.key) })),
-      });
+    if (this.activeExplorePlanIdsByProject.get(projectId) === planId) {
+      throw new ServiceError(
+        "当前创意报告仍在修订中，请等待本轮更新完成后再定稿转工单",
+        409,
+        "PLAN_REVISION_IN_PROGRESS",
+      );
     }
-    const groups = groupTasksForExpansion(plan.tasks);
-    if (groups.length === 0) {
-      throw new ServiceError("当前方案中没有可展开的已选任务", 400, "NO_SELECTED_TASKS");
-    }
-    const projectRoot = this.resolveProjectRoot(projectId);
-    this.harness.savePlanArtifactToWorkspace(projectRoot, planId);
+    this.expandingPlanIds.add(planId);
+    try {
+      let plan = this.harness.assertPlanNotExpanded(planId);
+      if (plan.projectId !== projectId) {
+        throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
+      }
+      if (options?.selectedTaskKeys) {
+        const selectedSet = new Set(options.selectedTaskKeys);
+        plan = this.harness.updatePlanByUser(planId, {
+          tasks: plan.tasks.map((t) => ({ ...t, selected: selectedSet.has(t.key) })),
+        });
+      }
+      const groups = groupTasksForExpansion(plan.tasks);
+      if (groups.length === 0) {
+        throw new ServiceError("当前方案中没有可展开的已选任务", 400, "NO_SELECTED_TASKS");
+      }
+      const projectRoot = this.resolveProjectRoot(projectId);
+      this.harness.savePlanArtifactToWorkspace(projectRoot, planId);
 
-    const tickets = this.engine.createExpandedPlanTickets(
-      projectId,
-      plan,
-      groups,
-      (group) =>
-        buildDefaultSprintContract({
-          contractId: `sc-${plan!.id}-${group.primary.key}`,
-          lane: plan!.lane,
-          verificationDomain:
-            plan!.lane === "L3_visual_anchor" ? "subjective_visual" : "objective",
-          title: group.primary.title,
-          text: group.primary.goal,
-          goals: [group.primary.goal, ...group.substeps.map((s) => s.goal)],
-          nonGoals: plan!.nonGoals,
-          defaultAssumptions: plan!.defaultAssumptions,
-          targetFiles: Array.from(
-            new Set([
-              ...group.primary.targetFiles,
-              ...group.substeps.flatMap((s) => s.targetFiles),
-            ]),
-          ),
-          visualAnchorRefs: plan!.visualAnchorRefs,
-          acceptanceCriteria:
-            group.primary.acceptanceCriteria.length > 0
-              ? group.primary.acceptanceCriteria
-              : plan!.acceptanceCriteria,
-          sourcePlanId: plan!.id,
-        }),
-    );
-
-    const expandedPlan = this.harness.markPlanExpanded(
-      planId,
-      tickets.map((t) => t.id),
-    );
-    const capsuleId = this.ensureProgressCapsule(projectId, tickets);
-    for (const t of tickets) {
-      this.ticketCapsuleMap.set(t.id, capsuleId);
-      this.engine.setTicketCapsuleId(t.id, capsuleId);
-      recordExecutionEvent(this.deps.db, {
+      const tickets = this.engine.createExpandedPlanTickets(
         projectId,
-        capsuleMessageId: capsuleId,
-        jobId: t.id,
-        kind: "worker_queued",
-        fromNodeId: "coordinator",
-        toNodeId: `worker:${t.id}`,
-        actorRole: t.roleLabel,
-        agentId: t.providerId,
-        modelId: t.modelId,
-        effectiveModelLabel: t.modelId || "默认模型",
-        modelTier: t.modelTier ?? "t2",
-        title: `展开方案工单：${t.title}`,
-        detailMd: t.mandate.slice(0, 320),
-        status: "queued",
+        plan,
+        groups,
+        (group) =>
+          buildDefaultSprintContract({
+            contractId: `sc-${plan!.id}-${group.primary.key}`,
+            lane: plan!.lane,
+            verificationDomain:
+              plan!.lane === "L3_visual_anchor" ? "subjective_visual" : "objective",
+            title: group.primary.title,
+            text: group.primary.goal,
+            goals: [group.primary.goal, ...group.substeps.map((s) => s.goal)],
+            nonGoals: plan!.nonGoals,
+            defaultAssumptions: plan!.defaultAssumptions,
+            targetFiles: Array.from(
+              new Set([
+                ...group.primary.targetFiles,
+                ...group.substeps.flatMap((s) => s.targetFiles),
+              ]),
+            ),
+            visualAnchorRefs: plan!.visualAnchorRefs,
+            acceptanceCriteria:
+              group.primary.acceptanceCriteria.length > 0
+                ? group.primary.acceptanceCriteria
+                : plan!.acceptanceCriteria,
+            sourcePlanId: plan!.id,
+          }),
+      );
+
+      const expandedPlan = this.harness.markPlanExpanded(
+        planId,
+        tickets.map((t) => t.id),
+      );
+      this.upsertCreativeReportAnchorMessage(projectId, expandedPlan, {
+        revising: false,
       });
-      this.syncTicketProjection(t.id);
+      const capsuleId = this.ensureProgressCapsule(projectId, tickets);
+      for (const t of tickets) {
+        this.ticketCapsuleMap.set(t.id, capsuleId);
+        this.engine.setTicketCapsuleId(t.id, capsuleId);
+        recordExecutionEvent(this.deps.db, {
+          projectId,
+          capsuleMessageId: capsuleId,
+          jobId: t.id,
+          kind: "worker_queued",
+          fromNodeId: "coordinator",
+          toNodeId: `worker:${t.id}`,
+          actorRole: t.roleLabel,
+          agentId: t.providerId,
+          modelId: t.modelId,
+          effectiveModelLabel: t.modelId || "默认模型",
+          modelTier: t.modelTier ?? "t2",
+          title: `展开方案工单：${t.title}`,
+          detailMd: t.mandate.slice(0, 320),
+          status: "queued",
+        });
+        this.syncTicketProjection(t.id);
+      }
+      this.refreshCapsuleMessage(capsuleId, projectId);
+      this.syncProjectThreadState(projectId);
+      this.deps.onBroadcastDispatchUpdated?.(projectId);
+      this.effects.kick();
+      return { plan: expandedPlan, tickets };
+    } finally {
+      this.expandingPlanIds.delete(planId);
     }
-    this.refreshCapsuleMessage(capsuleId, projectId);
-    this.syncProjectThreadState(projectId);
-    this.deps.onBroadcastDispatchUpdated?.(projectId);
-    this.effects.kick();
-    return { plan: expandedPlan, tickets };
   }
 
   skipExplorePlanToDispatch(
@@ -9939,11 +10591,12 @@ export class SchedulingOrchestrator {
     planId: string,
   ): { plan: ExplorePlan; queued: true } {
     this.deps.projectService.requireProjectById(projectId);
-    const plan = this.harness.getPlan(planId);
-    if (!plan || plan.projectId !== projectId) {
+    const plan = this.harness.assertPlanNotExpanded(planId);
+    if (plan.projectId !== projectId) {
       throw new ServiceError(`Explore plan '${planId}' not found`, 404, "PLAN_NOT_FOUND");
     }
     const updated = this.harness.markPlanStatus(planId, "saved");
+    this.upsertCreativeReportAnchorMessage(projectId, updated, { revising: false });
     const triggerText = [
       `直接按方案诉求派单执行：${plan.title}`,
       plan.summary ? `背景摘要：${plan.summary}` : "",

@@ -1,9 +1,10 @@
 import { z } from "zod";
 
-/** 报告批注关联目标类型：五维结构化任务报告 / 报告关联或知识库文档 */
+/** 报告批注关联目标类型：五维结构化任务报告 / 报告关联或知识库文档 / 创意报告 */
 export const ReportAnnotationTargetKindSchema = z.enum([
   "task_report",
   "document",
+  "explore_plan",
 ]);
 export type ReportAnnotationTargetKind = z.infer<
   typeof ReportAnnotationTargetKindSchema
@@ -281,9 +282,11 @@ export function compileReportAnnotationsForCoordinator(
   const sourceDesc =
     input.targetKind === "task_report"
       ? `任务报告《${title}》（任务 ID：${input.targetKey}）`
-      : `报告/文档《${title}》（路径：${input.targetKey}${
-          input.sourceTaskId ? `，来源任务：${input.sourceTaskId}` : ""
-        }）`;
+      : input.targetKind === "explore_plan"
+        ? `创意报告《${title}》（方案 ID：${input.targetKey}）`
+        : `报告/文档《${title}》（路径：${input.targetKey}${
+            input.sourceTaskId ? `，来源任务：${input.sourceTaskId}` : ""
+          }）`;
 
   const lines: string[] = [
     `【报告批注转任务】针对 ${sourceDesc}`,

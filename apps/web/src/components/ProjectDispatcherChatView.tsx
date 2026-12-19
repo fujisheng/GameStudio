@@ -54,6 +54,7 @@ import {
   hasSendableChatQuoteContent,
   type ChatInteractionMode,
   type ChatQuote,
+  type CreativeReportCardPayload,
   type DispatchAttachment,
   type DispatchMessage,
   type DispatchMessagePagination,
@@ -63,6 +64,7 @@ import {
   type StandingRuleProposal,
   type WorkerJob,
 } from "../lib/api";
+import { isExplorePlanConverted } from "@gamestudio/protocol";
 
 const EMPTY_MESSAGES: DispatchMessage[] = [];
 const EMPTY_JOBS: WorkerJob[] = [];
@@ -246,6 +248,7 @@ export function ProjectDispatcherChatView({
     setActiveCapabilityRun,
     openKnowledgeDoc,
     openTaskReport,
+    openCreativeReport,
     openProjectView,
     openTaskInspector,
     setProjectKnowledgeCount,
@@ -303,6 +306,9 @@ export function ProjectDispatcherChatView({
   const [activeExplorePlan, setActiveExplorePlan] = useState<ExplorePlan | null>(
     null,
   );
+  const [expandedLegacyExploreMsgIds, setExpandedLegacyExploreMsgIds] = useState<
+    Record<string, boolean>
+  >({});
   const [solidifiedProposalIds, setSolidifiedProposalIds] = useState<
     Record<string, boolean>
   >({});
@@ -791,7 +797,10 @@ export function ProjectDispatcherChatView({
             .getProjectHarnessState(projectId)
             .then((harnessRes) => {
               if (requestSeqRef.current === reqSeq) {
-                setActiveExplorePlan(harnessRes?.activePlan ?? null);
+                const candidate = harnessRes?.activePlan ?? null;
+                setActiveExplorePlan(
+                  candidate && !isExplorePlanConverted(candidate) ? candidate : null,
+                );
               }
             })
             .catch(() => undefined);
@@ -3509,6 +3518,167 @@ export function ProjectDispatcherChatView({
                     );
                   }
 
+                  /* 创意报告入口卡（唯一原地更新卡片，收敛全部创意讨论噪音） */
+                  const creativeCard =
+                    msg.payload &&
+                    typeof msg.payload.creativeReportCard === "object" &&
+                    msg.payload.creativeReportCard !== null
+                      ? (msg.payload.creativeReportCard as CreativeReportCardPayload)
+                      : null;
+                  if (creativeCard) {
+                    const cardConverted = isExplorePlanConverted({
+                      status: creativeCard.status,
+                      expandedTicketIds: creativeCard.expandedTicketIds ?? [],
+                    });
+                    const cardRevising = !cardConverted && Boolean(creativeCard.revising);
+                    const excerpt =
+                      creativeCard.latestChangeSummary?.trim() ||
+                      creativeCard.summaryExcerpt?.trim() ||
+                      "点击打开创意报告查看详情、划词批注或继续迭代。";
+                    return (
+                      <div
+                        key={msg.id}
+                        data-message-id={msg.id}
+                        data-message-role={msg.role}
+                        data-highlighted={highlightAttr}
+                        data-spacing-tier={spacing.tier}
+                        data-testid={`creative-report-chat-card-${creativeCard.planId}`}
+                        data-converted={cardConverted ? "true" : "false"}
+                        className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
+                      >
+                        <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
+                          <StudioIcon name="lightbulb" size="sm" weight="duotone" />
+                        </div>
+                        <div className="min-w-0 flex-1 rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] px-4 py-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                              <span className="text-[12.5px] font-semibold text-[var(--gs-text-strong)] truncate">
+                                {creativeCard.title}
+                              </span>
+                              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-mono tabular-nums">
+                                v{creativeCard.revision}
+                              </span>
+                              {cardRevising ? (
+                                <span className="gs-badge gs-badge-success inline-flex items-center gap-1 px-1.5 py-0 text-[10px]">
+                                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--gs-success)] gs-dot-breathe" />
+                                  <span>修订中</span>
+                                </span>
+                              ) : cardConverted ? (
+                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] tabular-nums">
+                                  已定稿 · 已转 {creativeCard.expandedTicketIds.length} 个工单
+                                </span>
+                              ) : (
+                                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                                  创意报告待审阅
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <p className="text-[11.5px] leading-relaxed gs-text-secondary line-clamp-2">
+                            {excerpt}
+                          </p>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--gs-hairline)]">
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px] gs-text-muted tabular-nums">
+                              {!cardConverted && creativeCard.openQuestionCount > 0 && (
+                                <>
+                                  <span>待确认 {creativeCard.openQuestionCount} 题</span>
+                                  <span aria-hidden="true">·</span>
+                                </>
+                              )}
+                              {!cardConverted && creativeCard.openAnnotationCount > 0 && (
+                                <>
+                                  <span>待处理批注 {creativeCard.openAnnotationCount} 条</span>
+                                  <span aria-hidden="true">·</span>
+                                </>
+                              )}
+                              <span>
+                                {cardConverted
+                                  ? `关联工单 ${creativeCard.expandedTicketIds.length} 项`
+                                  : `拟拆工单 ${creativeCard.taskCount} 项`}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                data-testid={`open-creative-report-btn-${creativeCard.planId}`}
+                                onClick={() =>
+                                  openCreativeReport?.(
+                                    creativeCard.planId,
+                                    activeProject?.id,
+                                    { mode: "drawer" },
+                                  )
+                                }
+                                className={`${
+                                  cardConverted
+                                    ? "gs-btn-ghost border"
+                                    : "gs-btn-primary"
+                                } inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium`}
+                              >
+                                <StudioIcon name="file-text" size="xs" />
+                                <span>
+                                  {cardConverted ? "查看定稿报告" : "打开创意报告"}
+                                </span>
+                              </button>
+                              {!cardConverted && (
+                                <button
+                                  type="button"
+                                  data-testid={`open-creative-report-fullpage-btn-${creativeCard.planId}`}
+                                  onClick={() =>
+                                    openCreativeReport?.(
+                                      creativeCard.planId,
+                                      activeProject?.id,
+                                      { mode: "fullpage", navigationMode: "drill" },
+                                    )
+                                  }
+                                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium"
+                                >
+                                  <span>宽屏批注</span>
+                                  <StudioIcon name="arrow-up-right" size="xs" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  /* 历史遗留探索长回复默认安静折叠，避免主总控对话噪音 */
+                  const isLegacyExploreMsg =
+                    msg.payload?.exploreTurn === true && msg.kind === "text";
+                  if (isLegacyExploreMsg && !expandedLegacyExploreMsgIds[msg.id]) {
+                    return (
+                      <div
+                        key={msg.id}
+                        data-message-id={msg.id}
+                        data-message-role={msg.role}
+                        data-spacing-tier="tight"
+                        className="gs-chat-row flex items-center gap-3"
+                      >
+                        <div className="h-6 w-6 shrink-0" />
+                        <button
+                          type="button"
+                          data-testid={`legacy-explore-msg-collapsed-${msg.id}`}
+                          onClick={() =>
+                            setExpandedLegacyExploreMsgIds((prev) => ({
+                              ...prev,
+                              [msg.id]: true,
+                            }))
+                          }
+                          className="gs-btn-ghost inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                        >
+                          <StudioIcon name="lightbulb" size="xs" />
+                          <span className="truncate">
+                            历史创意讨论已折叠 · 点击展开查看
+                          </span>
+                          <StudioIcon name="chevron-right" size="xs" />
+                        </button>
+                      </div>
+                    );
+                  }
+
                   /* 普通助手回复：去框化高可读排版 */
                   return (
                     <div
@@ -3533,6 +3703,25 @@ export function ProjectDispatcherChatView({
                         <StudioIcon name="bot" size="sm" />
                       </div>
                       <div className={`min-w-0 flex-1 ${msgQuoteStateClass}`}>
+                        {isLegacyExploreMsg && (
+                          <div className="mb-1 flex items-center justify-between gap-2">
+                            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]">
+                              历史创意讨论
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedLegacyExploreMsgIds((prev) => ({
+                                  ...prev,
+                                  [msg.id]: false,
+                                }))
+                              }
+                              className="text-[10.5px] gs-text-muted hover:text-[var(--gs-text)]"
+                            >
+                              收起
+                            </button>
+                          </div>
+                        )}
                         <MarkdownContent
                           content={msg.contentMd}
                           context={{ surface: "chat", projectId }}
@@ -3853,7 +4042,7 @@ export function ProjectDispatcherChatView({
             onDragLeave={handleComposerDragLeave}
             onDrop={handleComposerDrop}
             aboveShell={
-              activeExplorePlan ? (() => {
+              activeExplorePlan && !isExplorePlanConverted(activeExplorePlan) ? (() => {
                 const planTargetId = `explore-plan:${activeExplorePlan.id}`;
                 const planQuoteSummary = getQuotedTargetSummary(
                   quotedTargetIndex,
@@ -3863,7 +4052,7 @@ export function ProjectDispatcherChatView({
                   <div
                     data-quote-target-id={planTargetId}
                     data-quote-target-kind="explore_plan"
-                    data-quote-source-label="探索方案草案"
+                    data-quote-source-label="创意报告草案"
                     data-quote-title={activeExplorePlan.title}
                     data-quote-state={planQuoteSummary.state}
                     data-card-selected={selectedCardId === planTargetId ? "true" : "false"}
@@ -3876,7 +4065,7 @@ export function ProjectDispatcherChatView({
                         cardId: planTargetId,
                         quote: buildExplorePlanQuote(activeExplorePlan),
                         copyText: `${activeExplorePlan.title}\n${activeExplorePlan.summary}`,
-                        headerLabel: `探索方案 · ${activeExplorePlan.title}`,
+                        headerLabel: `创意报告 · ${activeExplorePlan.title}`,
                         isCard: true,
                       })
                     }
@@ -3889,16 +4078,22 @@ export function ProjectDispatcherChatView({
                     } ${selectedCardId === planTargetId ? "gs-quote-card-selected" : ""}`}
                   >
                     <span className="truncate">
-                      探索方案草案就绪：{activeExplorePlan.title}（{activeExplorePlan.tasks.length} 项待展开）
+                      {activeExplorePlan.revising ? "正在更新创意报告" : "创意报告待审阅"}：{activeExplorePlan.title}（v{activeExplorePlan.revision} · {activeExplorePlan.tasks.length} 项拟拆工单）
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         data-testid="open-active-explore-plan-btn"
-                        onClick={() => openExecutionDrawer("report", null, null)}
+                        onClick={() =>
+                          openCreativeReport?.(
+                            activeExplorePlan.id,
+                            activeProject?.id,
+                            { mode: "drawer" },
+                          )
+                        }
                         className="gs-btn-ghost shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
                       >
-                        查看与展开工单
+                        打开审阅与批注
                       </button>
                     </div>
                   </div>
@@ -3998,7 +4193,7 @@ export function ProjectDispatcherChatView({
                 }}
                 placeholder={
                   chatMode === "explore"
-                    ? `只读探索模式（不改代码）：描述目标或疑问，一起梳理「${activeProject.name}」执行方案…`
+                    ? `创意探索模式（不改代码）：描述创意想法，系统将输出可批注打磨的创意报告，定稿后再转工单…`
                     : `给「${activeProject.name}」发消息，或键入 / 调用能力…`
                 }
                 className="gs-chat-input gs-composer-textarea w-full resize-none bg-transparent px-0.5 py-0.5 text-[var(--gs-text)] focus:outline-none placeholder:text-[var(--gs-text-muted)]"

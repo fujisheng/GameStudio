@@ -46,6 +46,8 @@ export interface ReportInlineAnnotationLayerProps {
   flashedAnnotationId?: string | null;
   onHoverAnnotation?: (id: string | null) => void;
   onRequestConvertInDrawer?: (annotationId: string) => void;
+  convertActionLabel?: string;
+  readOnly?: boolean;
   onQuoteSelection?: (anchor: ReportAnnotationAnchor) => void;
   quoteActionLabel?: string;
   suppressedToolbar?: boolean;
@@ -100,6 +102,8 @@ export function ReportInlineAnnotationLayer({
   flashedAnnotationId = null,
   onHoverAnnotation,
   onRequestConvertInDrawer,
+  convertActionLabel = "去转任务",
+  readOnly = false,
   onQuoteSelection,
   quoteActionLabel = "引用",
   suppressedToolbar = false,
@@ -363,7 +367,7 @@ export function ReportInlineAnnotationLayer({
 
   // 监听正文的划词选中，实时在选区上方出现轻量浮动胶囊条 [引用] + [批注]
   useEffect(() => {
-    if (!active || suppressedToolbar || contextMenu?.open) {
+    if (!active || readOnly || suppressedToolbar || contextMenu?.open) {
       setSelectionBar(null);
       return;
     }
@@ -475,7 +479,7 @@ export function ReportInlineAnnotationLayer({
       window.removeEventListener("transitionend", scheduleSyncSelection, true);
       container?.removeEventListener("animationend", scheduleSyncSelection);
     };
-  }, [active, containerRef, contextMenu?.open, resolveSelectionGeometry, suppressedToolbar]);
+  }, [active, containerRef, contextMenu?.open, readOnly, resolveSelectionGeometry, suppressedToolbar]);
 
   // 监听选区上鼠标右键：弹出含「引用选中内容」「划词批注」「复制选中文本」的上下文菜单；无选区则放行给宿主
   useEffect(() => {
@@ -510,12 +514,16 @@ export function ReportInlineAnnotationLayer({
                 },
               ]
             : []),
-          {
-            id: "annotate",
-            label: "划词批注",
-            icon: "edit",
-            onSelect: () => openDraftFromSelection(selState),
-          },
+          ...(!readOnly
+            ? [
+                {
+                  id: "annotate",
+                  label: "划词批注",
+                  icon: "edit" as const,
+                  onSelect: () => openDraftFromSelection(selState),
+                },
+              ]
+            : []),
           {
             id: "copy",
             label: "复制选中文本",
@@ -544,6 +552,7 @@ export function ReportInlineAnnotationLayer({
     onQuoteSelection,
     openContextMenu,
     openDraftFromSelection,
+    readOnly,
     resolveSelectionGeometry,
   ]);
 
@@ -837,6 +846,7 @@ export function ReportInlineAnnotationLayer({
 
       {/* 4. 划词轻量浮动胶囊条：[引用] + [批注]（Portal 至 body 避开父级层叠与裁剪） */}
       {selectionBar &&
+        !readOnly &&
         !suppressedToolbar &&
         !contextMenu?.open &&
         typeof document !== "undefined" &&
@@ -1107,7 +1117,7 @@ export function ReportInlineAnnotationLayer({
               </p>
             )}
 
-            {!popoverEditing && (
+            {!popoverEditing && !readOnly && (
               <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-[var(--gs-hairline)]">
                 <div className="flex items-center gap-1">
                   <button
@@ -1152,7 +1162,7 @@ export function ReportInlineAnnotationLayer({
                     }}
                     className="gs-btn-primary inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
                   >
-                    <span>去转任务</span>
+                    <span>{convertActionLabel}</span>
                     <StudioIcon name="arrow-right" size="xs" />
                   </button>
                 )}
