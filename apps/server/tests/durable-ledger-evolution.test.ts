@@ -260,7 +260,7 @@ describe("GameStudio Self-Hosted ACP: Recovery, Ledgers, Tiering, Gate & Evoluti
       const t1 = json.tickets.find((t) => t.id === ticket1Id);
       const t2 = json.tickets.find((t) => t.id === ticket2Id);
       expect(t1?.status).toBe("failed");
-      expect(t2?.status).toBe("queued");
+      expect(t2?.status).toBe("waiting_deps");
     }, { timeout: 5000 });
 
     // Dependent QA ticket must not launch before ticket1 succeeds

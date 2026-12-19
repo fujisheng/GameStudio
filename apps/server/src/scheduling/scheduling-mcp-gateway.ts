@@ -3,6 +3,10 @@ import http from "node:http";
 import { z } from "zod";
 import {
   DEFAULT_OUTPUT_LANGUAGE,
+  DependencyBarrierModeSchema,
+  DependencyBarrierScopeSchema,
+  DependencyConditionSchema,
+  DependencyFailurePolicySchema,
   ExploreTodoTaskSchema,
   GlobalCoordCreateProjectArgsSchema,
   GlobalCoordGetTicketReportArgsSchema,
@@ -16,6 +20,7 @@ import {
   SchedulingTaskTypeSchema,
   TASK_REPORT_TYPES,
   TaskReportPayloadSchema,
+  TicketDependencySpecSchema,
   auditCoordinatorBoundary,
   buildOutputLanguageReminder,
   formatCoordinatorBoundaryRejection,
@@ -303,9 +308,25 @@ const CoordRouteItemSchema = z.discriminatedUnion("kind", [
     roleLabel: z.string().optional(),
     taskType: SchedulingTaskTypeSchema.optional(),
     workspaceMode: z.enum(["isolated_worktree", "serial_shared"]).optional(),
+    localKey: z.string().trim().min(1).max(80).optional(),
     dependsOn: z.array(z.string()).optional(),
+    dependsOnKeys: z.array(z.string()).optional(),
+    dependencySpec: TicketDependencySpecSchema.partial().optional(),
     providerId: z.string().optional(),
     modelId: z.string().nullable().optional(),
+  }),
+  z.object({
+    kind: z.literal("update_deps"),
+    triggerId: z.string().min(1),
+    ticketId: z.string().min(1),
+    addDependsOn: z.array(z.string()).optional(),
+    removeDependsOn: z.array(z.string()).optional(),
+    detachBarrier: z.boolean().optional(),
+    barrier: DependencyBarrierModeSchema.optional(),
+    barrierScope: DependencyBarrierScopeSchema.optional(),
+    condition: DependencyConditionSchema.optional(),
+    onFailure: DependencyFailurePolicySchema.optional(),
+    reason: z.string().optional(),
   }),
   z.object({
     kind: z.literal("attach"),
@@ -518,6 +539,33 @@ function normalizeGlobalCoordCreateProjectArgs(
   return cleaned;
 }
 
+function normalizeCoordRouteArgs(
+  rawArgs: Record<string, unknown>,
+): Record<string, unknown> {
+  const cleaned = stripNullAndBlankOptionalProps(rawArgs, ["replyText"]);
+  if (Array.isArray(cleaned.decisions)) {
+    cleaned.decisions = cleaned.decisions.map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        return item;
+      }
+      return stripNullAndBlankOptionalProps(item as Record<string, unknown>, [
+        "ticketId",
+        "title",
+        "mandate",
+        "roleLabel",
+        "taskType",
+        "workspaceMode",
+        "localKey",
+        "providerId",
+        "modelId",
+        "note",
+        "reason",
+      ]);
+    });
+  }
+  return cleaned;
+}
+
 function normalizeGlobalCoordRouteArgs(
   rawArgs: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -535,6 +583,7 @@ function normalizeGlobalCoordRouteArgs(
         "roleLabel",
         "taskType",
         "workspaceMode",
+        "localKey",
         "providerId",
         "modelId",
         "note",
@@ -821,7 +870,7 @@ const COORDINATOR_TOOLS: McpToolDefinition[] = [
             type: "object",
             required: ["kind", "triggerId"],
             properties: {
-              kind: { type: "string", enum: ["accept", "attach", "stop", "ignore"] },
+              kind: { type: "string", enum: ["accept", "attach", "stop", "ignore", "update_deps"] },
               triggerId: { type: "string" },
               ticketId: { type: "string" },
               title: { type: "string" },
@@ -838,7 +887,48 @@ const COORDINATOR_TOOLS: McpToolDefinition[] = [
                   "可选任务类型（design / coding / frontend_ui / art_audio / qa_verify / docs_ops / integration），用于按工作室路由规则自动匹配 CLI 与模型",
               },
               workspaceMode: { type: "string", enum: ["isolated_worktree", "serial_shared"] },
-              dependsOn: { type: "array", items: { type: "string" } },
+              localKey: {
+                type: "string",
+                description: "可选：同批次内临时标识，供同批后续决策通过 dependsOnKeys 引用建立先后依赖",
+              },
+              dependsOn: {
+                type: "array",
+                items: { type: "string" },
+                description:
+                  "前置依赖工单 ID 数组；存在前置等待要求时必填，全部合入后才启动本工单（严禁仅在 mandate 口头写等待）",
+              },
+              dependsOnKeys: {
+                type: "array",
+                items: { type: "string" },
+                description: "可选：引用同批次内前面 accept 项的 localKey 建立依赖关系",
+              },
+              dependencySpec: {
+                type: "object",
+                description:
+                  "可选结构化依赖策略：barrier（snapshot_active=快照锁定当前活跃写工单，drain_writes=动态排空，none=默认）、barrierScope（write_tickets=排除纯调研单，all_active=含调研单）、condition（merged/settled/artifact_ready）、onFailure（hold_and_ask/fail_fast/proceed_on_settled）、explicitNoWait（明确不等现有任务时传 true）",
+                properties: {
+                  barrier: { type: "string", enum: ["none", "snapshot_active", "drain_writes"] },
+                  barrierScope: { type: "string", enum: ["write_tickets", "all_active"] },
+                  condition: { type: "string", enum: ["merged", "settled", "artifact_ready"] },
+                  onFailure: { type: "string", enum: ["hold_and_ask", "fail_fast", "proceed_on_settled"] },
+                  explicitNoWait: { type: "boolean" },
+                  maxDrainDefers: { type: "integer", minimum: 0, maximum: 50 },
+                },
+              },
+              addDependsOn: {
+                type: "array",
+                items: { type: "string" },
+                description: "update_deps 专用：追加的前置工单 ID 列表",
+              },
+              removeDependsOn: {
+                type: "array",
+                items: { type: "string" },
+                description: "update_deps 专用：移除的前置工单 ID 列表",
+              },
+              detachBarrier: {
+                type: "boolean",
+                description: "update_deps 专用：是否解除当前汇聚屏障",
+              },
               providerId: { type: "string" },
               modelId: { type: "string" },
               note: {
@@ -1047,7 +1137,7 @@ const GLOBAL_COORDINATOR_TOOLS: McpToolDefinition[] = [
             type: "object",
             required: ["kind", "triggerId"],
             properties: {
-              kind: { type: "string", enum: ["accept", "attach", "stop", "ignore"] },
+              kind: { type: "string", enum: ["accept", "attach", "stop", "ignore", "update_deps"] },
               triggerId: { type: "string" },
               projectId: { type: "string" },
               ticketId: { type: "string" },
@@ -1056,7 +1146,33 @@ const GLOBAL_COORDINATOR_TOOLS: McpToolDefinition[] = [
               roleLabel: { type: "string" },
               taskType: { type: "string", enum: [...SCHEDULING_TASK_TYPES] },
               workspaceMode: { type: "string", enum: ["isolated_worktree", "serial_shared"] },
-              dependsOn: { type: "array", items: { type: "string" } },
+              localKey: { type: "string", description: "可选：同项目同批临时键，供 dependsOnKeys 引用" },
+              dependsOn: {
+                type: "array",
+                items: { type: "string" },
+                description: "前置依赖工单 ID 数组（存在等待语义时必填）",
+              },
+              dependsOnKeys: {
+                type: "array",
+                items: { type: "string" },
+                description: "引用同项目同批 accept 的 localKey",
+              },
+              dependencySpec: {
+                type: "object",
+                description:
+                  "可选依赖策略：barrier（none/snapshot_active/drain_writes）、barrierScope（write_tickets/all_active）、condition、onFailure、explicitNoWait",
+                properties: {
+                  barrier: { type: "string", enum: ["none", "snapshot_active", "drain_writes"] },
+                  barrierScope: { type: "string", enum: ["write_tickets", "all_active"] },
+                  condition: { type: "string", enum: ["merged", "settled", "artifact_ready"] },
+                  onFailure: { type: "string", enum: ["hold_and_ask", "fail_fast", "proceed_on_settled"] },
+                  explicitNoWait: { type: "boolean" },
+                  maxDrainDefers: { type: "integer", minimum: 0, maximum: 50 },
+                },
+              },
+              addDependsOn: { type: "array", items: { type: "string" } },
+              removeDependsOn: { type: "array", items: { type: "string" } },
+              detachBarrier: { type: "boolean" },
               providerId: { type: "string" },
               modelId: { type: "string" },
               note: { type: "string" },
@@ -2172,7 +2288,7 @@ export class SchedulingMcpGateway {
       }
 
       case "coord_route": {
-        const parsed = CoordRouteArgsSchema.parse(rawArgs);
+        const parsed = CoordRouteArgsSchema.parse(normalizeCoordRouteArgs(rawArgs));
         const trimmedReply = parsed.replyText?.trim() ?? "";
         if (trimmedReply) {
           const replyAudit = auditCoordinatorBoundary({
@@ -2186,6 +2302,7 @@ export class SchedulingMcpGateway {
         const results = this.deps.engine.routeBatch(
           session.projectId,
           parsed.decisions as RouteDecisionItem[],
+          trimmedReply ? { replyText: trimmedReply } : undefined,
         );
         const acceptedDecisions = (
           parsed.decisions as RouteDecisionItem[]
@@ -2486,105 +2603,147 @@ export class SchedulingMcpGateway {
           }
         }
 
-        const results: GlobalRouteDecisionResult[] = [];
-        for (const item of parsed.decisions) {
+        const results: GlobalRouteDecisionResult[] = new Array(parsed.decisions.length);
+        const groupIndicesByProject = new Map<string, number[]>();
+        for (let i = 0; i < parsed.decisions.length; i++) {
+          const item = parsed.decisions[i]!;
           if (item.kind === "ignore") {
             const [res] = this.deps.engine.routeBatch(
               item.projectId ?? "__studio_global__",
               [{ kind: "ignore", triggerId: item.triggerId, reason: item.reason }],
               { originScope: "studio_global", originGlobalMessageId: item.triggerId },
             );
-            results.push({ ...(res!), ...(item.projectId ? { projectId: item.projectId } : {}) });
+            results[i] = { ...(res!), ...(item.projectId ? { projectId: item.projectId } : {}) };
             continue;
           }
-
           const targetProjectId = item.projectId;
           if (
             session.allowedProjectIds !== undefined &&
             session.allowedProjectIds !== null &&
             !session.allowedProjectIds.has(targetProjectId)
           ) {
-            results.push({
+            results[i] = {
               kind: item.kind,
               triggerId: item.triggerId,
               projectId: targetProjectId,
               accepted: false,
               refusedReason: `Access denied for project '${targetProjectId}'`,
-            });
+            };
             continue;
           }
           if (
             this.callbacks.onGlobalCoordProjectExists &&
             !this.callbacks.onGlobalCoordProjectExists(targetProjectId)
           ) {
-            results.push({
+            results[i] = {
               kind: item.kind,
               triggerId: item.triggerId,
               projectId: targetProjectId,
               accepted: false,
               refusedReason: `Project '${targetProjectId}' not found`,
-            });
+            };
             continue;
           }
+          const bucket = groupIndicesByProject.get(targetProjectId) ?? [];
+          bucket.push(i);
+          groupIndicesByProject.set(targetProjectId, bucket);
+        }
 
-          const producerUtterances: ProducerUtterance[] = this.callbacks
-            .onGlobalCoordReadProducerUtterances
-            ? this.callbacks.onGlobalCoordReadProducerUtterances(item.triggerId)
-            : (
-                this.callbacks.onGlobalCoordReadProducerContext?.(
-                  item.triggerId,
-                ) ?? []
-              )
-                .map((t) => t.trim())
-                .filter(Boolean)
-                .map((text) => ({
-                  triggerId: item.triggerId,
-                  source: "user_message" as const,
-                  text,
-                }));
-          const producerTexts = producerUtterances.map((u) => u.text);
-          const singleDecision: RouteDecisionItem =
-            item.kind === "accept"
-              ? {
-                  kind: "accept",
-                  triggerId: item.triggerId,
-                  title: item.title,
-                  mandate: item.mandate,
-                  roleLabel: item.roleLabel,
-                  taskType: item.taskType,
-                  workspaceMode: item.workspaceMode,
-                  dependsOn: item.dependsOn,
-                  providerId: item.providerId,
-                  modelId: item.modelId,
-                  priorityHuman: item.priorityHuman,
-                }
-              : item.kind === "attach"
+        // 按项目分组执行以支持同项目同批 localKey + dependsOnKeys DAG 解析
+        for (const [targetProjectId, indices] of groupIndicesByProject.entries()) {
+          const singleDecisions: RouteDecisionItem[] = [];
+          const mergedUtterances: ProducerUtterance[] = [];
+          const seenUtterKey = new Set<string>();
+          for (const idx of indices) {
+            const item = parsed.decisions[idx]!;
+            if (item.kind === "ignore") continue;
+            const producerUtterances: ProducerUtterance[] = this.callbacks
+              .onGlobalCoordReadProducerUtterances
+              ? this.callbacks.onGlobalCoordReadProducerUtterances(item.triggerId)
+              : (
+                  this.callbacks.onGlobalCoordReadProducerContext?.(
+                    item.triggerId,
+                  ) ?? []
+                )
+                  .map((t) => t.trim())
+                  .filter(Boolean)
+                  .map((text) => ({
+                    triggerId: item.triggerId,
+                    source: "user_message" as const,
+                    text,
+                  }));
+            for (const u of producerUtterances) {
+              const uk = `${u.triggerId}::${u.source}::${u.text}`;
+              if (!seenUtterKey.has(uk)) {
+                seenUtterKey.add(uk);
+                mergedUtterances.push(u);
+              }
+            }
+            const singleDecision: RouteDecisionItem =
+              item.kind === "accept"
                 ? {
-                    kind: "attach",
+                    kind: "accept",
                     triggerId: item.triggerId,
-                    ticketId: item.ticketId,
-                    note: item.note,
+                    title: item.title,
+                    mandate: item.mandate,
+                    roleLabel: item.roleLabel,
+                    taskType: item.taskType,
+                    workspaceMode: item.workspaceMode,
+                    localKey: item.localKey,
+                    dependsOn: item.dependsOn,
+                    dependsOnKeys: item.dependsOnKeys,
+                    dependencySpec: item.dependencySpec,
+                    providerId: item.providerId,
+                    modelId: item.modelId,
+                    priorityHuman: item.priorityHuman,
                   }
-                : {
-                    kind: "stop",
-                    triggerId: item.triggerId,
-                    ticketId: item.ticketId,
-                    reason: item.reason,
-                  };
-          const [res] = this.deps.engine.routeBatch(
+                : item.kind === "update_deps"
+                  ? {
+                      kind: "update_deps",
+                      triggerId: item.triggerId,
+                      ticketId: item.ticketId,
+                      addDependsOn: item.addDependsOn,
+                      removeDependsOn: item.removeDependsOn,
+                      detachBarrier: item.detachBarrier,
+                      barrier: item.barrier,
+                      barrierScope: item.barrierScope,
+                      condition: item.condition,
+                      onFailure: item.onFailure,
+                      reason: item.reason,
+                    }
+                  : item.kind === "attach"
+                    ? {
+                        kind: "attach",
+                        triggerId: item.triggerId,
+                        ticketId: item.ticketId,
+                        note: item.note,
+                      }
+                    : {
+                        kind: "stop",
+                        triggerId: item.triggerId,
+                        ticketId: item.ticketId,
+                        reason: item.reason,
+                      };
+            singleDecisions.push(singleDecision);
+          }
+
+          const batchResults = this.deps.engine.routeBatch(
             targetProjectId,
-            [singleDecision],
+            singleDecisions,
             {
               originScope: "studio_global",
-              originGlobalMessageId: item.triggerId,
-              producerTexts,
-              producerUtterances,
+              originGlobalMessageId: singleDecisions[0]?.triggerId ?? null,
+              producerTexts: mergedUtterances.map((u) => u.text),
+              producerUtterances: mergedUtterances,
+              ...(trimmedReply ? { replyText: trimmedReply } : {}),
             },
           );
-          results.push({
-            ...(res!),
-            projectId: targetProjectId,
-          });
+          for (let j = 0; j < indices.length; j++) {
+            results[indices[j]!] = {
+              ...(batchResults[j]!),
+              projectId: targetProjectId,
+            };
+          }
         }
 
         const acceptedDecisions = parsed.decisions.filter(

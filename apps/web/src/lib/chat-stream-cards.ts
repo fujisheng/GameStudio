@@ -7,6 +7,9 @@ export interface CapsuleJobMeta {
   taskTitle?: string;
   roleLabel?: string;
   status?: string;
+  ticketStatus?: string | null;
+  dependencyProgress?: WorkerJob["dependencyProgress"];
+  dependencyBlocked?: WorkerJob["dependencyBlocked"];
   attemptNo?: number;
   agentId?: string;
   modelId?: string | null;
@@ -123,6 +126,9 @@ export function buildActiveTurnWorkerChips(
         roleLabel: j.roleLabel,
         taskTitle: j.taskTitle,
         status: j.status,
+        ticketStatus: j.ticketStatus ?? meta?.ticketStatus ?? null,
+        dependencyProgress: j.dependencyProgress ?? meta?.dependencyProgress ?? null,
+        dependencyBlocked: j.dependencyBlocked ?? meta?.dependencyBlocked ?? null,
         livePhaseText: formatLiveActivityHeadline(j.liveActivity),
         recoveryState,
         attemptNo,

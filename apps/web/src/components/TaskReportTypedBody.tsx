@@ -1,10 +1,14 @@
+import { useRef, type MouseEvent as ReactMouseEvent } from "react";
 import { StudioIcon } from "./icons";
 import {
+  type ReportAnnotationAnchor,
   type TaskReportDiffFileSummary,
   type TaskReportDiffFilesResponse,
   type TaskReportProcessArtifact,
   type TaskReportRecord,
 } from "../lib/api";
+import { isEditableEventTarget } from "../lib/chat-quotes-ui";
+import type { TargetReportAnnotationsController } from "../lib/use-target-report-annotations";
 import { AudioMediaCard, VideoMediaCard } from "../lib/markdown-plugins";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import {
@@ -25,6 +29,13 @@ import {
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { InlineMediaThumbnail } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
+import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
+import {
+  QuoteContextMenu,
+  copyTextSafely,
+  useQuoteContextMenu,
+  type QuoteContextMenuItem,
+} from "./quotes";
 import { TaskReportChangedFilesList } from "./TaskReportChangedFilesList";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 
@@ -50,10 +61,22 @@ export interface TaskReportTypedBodyProps {
   onOpenKnowledgeDoc: (path: string) => void;
   onStartEdit: () => void;
   flashedSectionKey?: string | null;
-  onAnnotateSection?: (sectionKey: string, sectionLabel: string) => void;
-  annotatingArtifactPath?: string | null;
-  annotationsOpen?: boolean;
-  onToggleAnnotateArtifact?: (path: string) => void;
+  artifactAnnotationsController?: TargetReportAnnotationsController | null;
+  hoveredArtifactAnnotationId?: string | null;
+  flashedArtifactAnnotationId?: string | null;
+  onHoverArtifactAnnotation?: (id: string | null) => void;
+  onRequestConvertArtifactInDrawer?: (
+    artifactPath: string,
+    annotationId: string,
+  ) => void;
+  onQuoteArtifactCard?: (
+    artifactPath: string,
+    excerpt?: string | null,
+  ) => void;
+  onQuoteArtifactSelection?: (
+    artifactPath: string,
+    anchor: ReportAnnotationAnchor,
+  ) => void;
 }
 
 export function TaskReportTypedBody({
@@ -78,14 +101,25 @@ export function TaskReportTypedBody({
   onOpenKnowledgeDoc,
   onStartEdit,
   flashedSectionKey = null,
-  onAnnotateSection,
-  annotatingArtifactPath = null,
-  annotationsOpen = false,
-  onToggleAnnotateArtifact,
+  artifactAnnotationsController = null,
+  hoveredArtifactAnnotationId = null,
+  flashedArtifactAnnotationId = null,
+  onHoverArtifactAnnotation,
+  onRequestConvertArtifactInDrawer,
+  onQuoteArtifactCard,
+  onQuoteArtifactSelection,
 }: TaskReportTypedBodyProps) {
   const { reportType } = resolveClientReportType(report);
   const spec = getTaskReportTypeSpec(reportType);
   const typedData = getClientTypedData(report);
+  const artifactPreviewRef = useRef<HTMLDivElement | null>(null);
+  const {
+    selectedCardId,
+    clearSelection,
+    contextMenu: artifactContextMenu,
+    openContextMenu: openArtifactContextMenu,
+    closeContextMenu: closeArtifactContextMenu,
+  } = useQuoteContextMenu();
 
   const sectionAnnotationAttrs = (sectionKey: string, sectionLabel: string) => ({
     "data-annotation-section-key": sectionKey,
@@ -95,19 +129,87 @@ export function TaskReportTypedBody({
   const flashClass = (sectionKey: string) =>
     flashedSectionKey === sectionKey ? "gs-annotation-flash" : "";
 
-  const renderAnnotateButton = (sectionKey: string, sectionLabel: string) => {
-    if (!onAnnotateSection) return null;
-    return (
-      <button
-        type="button"
-        data-testid={`section-annotate-trigger-${sectionKey}`}
-        onClick={() => onAnnotateSection(sectionKey, sectionLabel)}
-        className="gs-annotation-section-trigger gs-btn-ghost inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] shrink-0"
-      >
-        <StudioIcon name="edit" size="xs" />
-        <span>批注此段</span>
-      </button>
+  const handleOpenArtifactPillContextMenu = (
+    e: ReactMouseEvent<HTMLElement>,
+    artifactPath: string,
+  ) => {
+    if (isEditableEventTarget(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const items: QuoteContextMenuItem[] = [
+      ...(onQuoteArtifactCard
+        ? [
+            {
+              id: "quote",
+              label: "引用此过程产物到总控对话",
+              icon: "quote" as const,
+              onSelect: () => {
+                const excerpt =
+                  previewArtifactPath === artifactPath
+                    ? previewArtifactContent
+                    : null;
+                onQuoteArtifactCard(artifactPath, excerpt);
+              },
+            },
+          ]
+        : []),
+      {
+        id: "copy",
+        label: "复制产物路径",
+        icon: "copy" as const,
+        dividerBefore: Boolean(onQuoteArtifactCard),
+        onSelect: () => void copyTextSafely(artifactPath),
+      },
+    ];
+    openArtifactContextMenu(e.clientX, e.clientY, items, {
+      cardId: artifactPath,
+      headerLabel: "过程产物",
+    });
+  };
+
+  const handleOpenArtifactPreviewContextMenu = (
+    e: ReactMouseEvent<HTMLElement>,
+    artifactPath: string,
+  ) => {
+    if (isEditableEventTarget(e.target)) return;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
+      return;
+    }
+    if (!onQuoteArtifactCard) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const hasPreviewBody = Boolean(
+      previewArtifactPath === artifactPath && previewArtifactContent,
     );
+    const items: QuoteContextMenuItem[] = [
+      {
+        id: "quote",
+        label: "引用此过程产物到总控对话",
+        icon: "quote" as const,
+        onSelect: () =>
+          onQuoteArtifactCard(
+            artifactPath,
+            hasPreviewBody ? previewArtifactContent : null,
+          ),
+      },
+      {
+        id: "copy",
+        label: hasPreviewBody ? "复制文档内容" : "复制产物路径",
+        icon: "copy" as const,
+        dividerBefore: true,
+        onSelect: () =>
+          void copyTextSafely(
+            hasPreviewBody
+              ? (previewArtifactContent ?? artifactPath)
+              : artifactPath,
+          ),
+      },
+    ];
+    openArtifactContextMenu(e.clientX, e.clientY, items, {
+      cardId: artifactPath,
+      headerLabel: "过程产物",
+    });
   };
 
   const hasArchContent = Boolean(
@@ -134,7 +236,6 @@ export function TaskReportTypedBody({
             <span>{heading}</span>
             <span className="gs-wiki-count-badge">{report.decisions.length}</span>
           </h3>
-          {renderAnnotateButton("decisions", heading)}
         </div>
         {report.decisions.length === 0 ? (
           <p className="text-xs gs-text-muted">
@@ -194,7 +295,6 @@ export function TaskReportTypedBody({
               {report.technicalChoices.length}
             </span>
           </h3>
-          {renderAnnotateButton("technicalChoices", heading)}
         </div>
         {report.technicalChoices.length === 0 ? (
           <p className="text-xs gs-text-muted">暂未记录技术选型。</p>
@@ -255,7 +355,6 @@ export function TaskReportTypedBody({
             <StudioIcon name="network" size="sm" tone="muted" />
             <span>{heading}</span>
           </h3>
-          {renderAnnotateButton("architecture", heading)}
         </div>
         {!hasArchContent ? (
           <p className="text-xs gs-text-muted">暂未记录架构设计。</p>
@@ -417,14 +516,22 @@ export function TaskReportTypedBody({
             <div className="flex flex-wrap gap-1.5 min-w-0">
               {docArtifacts.map((art) => {
                 const selected = previewArtifactPath === art.path;
+                const cardSelected = selectedCardId === art.path;
                 return (
                   <button
                     key={art.path}
                     type="button"
+                    data-testid={`process-artifact-pill-${art.path}`}
+                    data-card-selected={cardSelected ? "true" : "false"}
                     title={art.path}
                     data-active={selected ? "true" : "false"}
                     onClick={() => onTogglePreviewArtifact(art.path)}
-                    className="gs-wiki-pill inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-left text-[11px] font-mono"
+                    onContextMenu={(e) =>
+                      handleOpenArtifactPillContextMenu(e, art.path)
+                    }
+                    className={`gs-wiki-pill inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-left text-[11px] font-mono ${
+                      cardSelected ? "gs-quote-card-selected" : ""
+                    }`}
                   >
                     <StudioIcon name="file-text" size="xs" className="shrink-0" />
                     <span className="truncate">{art.path}</span>
@@ -433,26 +540,19 @@ export function TaskReportTypedBody({
               })}
             </div>
             {previewArtifactPath && (
-              <div className="border-t border-[var(--gs-hairline)] pt-3 max-h-96 overflow-y-auto gs-scroll-pane flex flex-col gap-2">
+              <div
+                ref={artifactPreviewRef}
+                data-testid="process-artifact-preview"
+                data-annotation-nested-root="true"
+                onContextMenu={(e) =>
+                  handleOpenArtifactPreviewContextMenu(e, previewArtifactPath)
+                }
+                className="relative border-t border-[var(--gs-hairline)] pt-3 pr-10 max-h-96 overflow-y-auto gs-scroll-pane flex flex-col gap-2"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10.5px] gs-text-muted truncate">
                     {previewArtifactPath}
                   </span>
-                  {onToggleAnnotateArtifact && (
-                    <button
-                      type="button"
-                      data-testid="process-artifact-annotate-btn"
-                      onClick={() => onToggleAnnotateArtifact(previewArtifactPath)}
-                      className="gs-btn-ghost shrink-0 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
-                    >
-                      <StudioIcon name="edit" size="xs" />
-                      <span>
-                        {annotatingArtifactPath === previewArtifactPath && annotationsOpen
-                          ? "切回主报告批注"
-                          : "批注此文档"}
-                      </span>
-                    </button>
-                  )}
                 </div>
                 {loadingArtifact ? (
                   <div className="text-xs gs-text-muted">正在加载过程产物…</div>
@@ -473,8 +573,55 @@ export function TaskReportTypedBody({
                     {previewArtifactContent ?? ""}
                   </pre>
                 )}
+                {artifactAnnotationsController && (
+                  <ReportInlineAnnotationLayer
+                    containerRef={artifactPreviewRef}
+                    active={
+                      (previewArtifactKind === "markdown" ||
+                        previewArtifactKind === "text" ||
+                        previewArtifactKind === "json") &&
+                      !loadingArtifact &&
+                      !artifactError
+                    }
+                    controller={artifactAnnotationsController}
+                    hoveredAnnotationId={hoveredArtifactAnnotationId}
+                    flashedAnnotationId={flashedArtifactAnnotationId}
+                    onHoverAnnotation={onHoverArtifactAnnotation}
+                    onRequestConvertInDrawer={
+                      onRequestConvertArtifactInDrawer
+                        ? (annId) =>
+                            onRequestConvertArtifactInDrawer(
+                              previewArtifactPath,
+                              annId,
+                            )
+                        : undefined
+                    }
+                    onQuoteSelection={
+                      onQuoteArtifactSelection
+                        ? (anchor) =>
+                            onQuoteArtifactSelection(
+                              previewArtifactPath,
+                              anchor,
+                            )
+                        : undefined
+                    }
+                    quoteActionLabel="引用"
+                    suppressedToolbar={Boolean(artifactContextMenu?.open)}
+                  />
+                )}
               </div>
             )}
+            <QuoteContextMenu
+              open={Boolean(artifactContextMenu?.open)}
+              x={artifactContextMenu?.x ?? 0}
+              y={artifactContextMenu?.y ?? 0}
+              headerLabel={artifactContextMenu?.headerLabel}
+              items={artifactContextMenu?.items ?? []}
+              onClose={() => {
+                closeArtifactContextMenu();
+                clearSelection();
+              }}
+            />
           </div>
         )}
 
@@ -533,7 +680,6 @@ export function TaskReportTypedBody({
             <StudioIcon name="wrench" size="sm" tone="muted" />
             <span>{heading}</span>
           </h3>
-          {renderAnnotateButton("implementation", heading)}
         </div>
 
         {report.implementation.approach ? (
@@ -603,7 +749,6 @@ export function TaskReportTypedBody({
             <StudioIcon name="check-circle" size="sm" tone="muted" />
             <span>{heading}</span>
           </h3>
-          {renderAnnotateButton("outcome", heading)}
         </div>
 
         {report.outcome.achieved ? (
@@ -702,7 +847,6 @@ export function TaskReportTypedBody({
         </span>
         <div className="inline-flex items-center gap-2">
           <span className="text-[11px] gs-text-muted">{spec.tagline}</span>
-          {renderAnnotateButton("executiveSummary", "执行摘要")}
         </div>
       </div>
       {report.executiveSummary ? (
@@ -736,9 +880,6 @@ export function TaskReportTypedBody({
             {...sectionAnnotationAttrs("artShowcase", "视听成品展台")}
             className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("artShowcase")}`}
           >
-            <div className="flex items-center justify-end">
-              {renderAnnotateButton("artShowcase", "视听成品展台")}
-            </div>
             {renderVisualMediaGallery("视听成品展台")}
           </section>
         )}
@@ -756,7 +897,6 @@ export function TaskReportTypedBody({
                 <span>视听资产规格清单</span>
                 <span className="gs-wiki-count-badge">{art!.assetSpecs.length}</span>
               </h3>
-              {renderAnnotateButton("artSpecs", "视听资产规格清单")}
             </div>
             <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
               {art!.assetSpecs.map((item, idx) => (
@@ -804,7 +944,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="palette" size="sm" tone="muted" />
                 <span>风格方向与创作依据</span>
               </h3>
-              {renderAnnotateButton("artCreative", "风格方向与创作依据")}
             </div>
             {art.creativeDirection && (
               <div className="text-xs leading-relaxed text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
@@ -834,7 +973,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="wand" size="sm" tone="muted" />
                 <span>制作管线与引擎集成</span>
               </h3>
-              {renderAnnotateButton("artPipeline", "制作管线与引擎集成")}
             </div>
             {art.productionPipeline && (
               <MarkdownContent
@@ -865,7 +1003,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="check-circle" size="sm" tone="muted" />
                 <span>视听质检核查项</span>
               </h3>
-              {renderAnnotateButton("artReview", "视听质检核查项")}
             </div>
             <ul className="list-disc pl-5 text-xs text-[var(--gs-text)] space-y-1">
               {art!.reviewChecklist.map((chk, idx) => (
@@ -903,7 +1040,6 @@ export function TaskReportTypedBody({
               <StudioIcon name="wrench" size="sm" tone="muted" />
               <span>故障诊断卡（现象 → 根因 → 修复）</span>
             </h3>
-            {renderAnnotateButton("bugfixDiagnosis", "故障诊断卡（现象 → 根因 → 修复）")}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 min-w-0">
             <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-1.5 min-w-0">
@@ -958,7 +1094,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="shield-check" size="sm" tone="muted" />
                 <span>回归验证清单</span>
               </h3>
-              {renderAnnotateButton("bugfixRegression", "回归验证清单")}
             </div>
             <ul className="list-disc pl-5 text-xs text-[var(--gs-text)] space-y-1">
               {bug!.regressionChecks.map((chk, idx) => (
@@ -991,9 +1126,6 @@ export function TaskReportTypedBody({
             {...sectionAnnotationAttrs("uiShowcase", "界面视觉实机效果图")}
             className={`gs-doc-section flex flex-col gap-3.5 min-w-0 ${flashClass("uiShowcase")}`}
           >
-            <div className="flex items-center justify-end">
-              {renderAnnotateButton("uiShowcase", "界面视觉实机效果图")}
-            </div>
             {renderVisualMediaGallery("界面视觉实机效果图")}
           </section>
         )}
@@ -1010,7 +1142,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="palette" size="sm" tone="muted" />
                 <span>视觉与交互改进对照</span>
               </h3>
-              {renderAnnotateButton("uiComparison", "视觉与交互改进对照")}
             </div>
             {ui?.visualDirection && (
               <div className="text-xs leading-relaxed text-[var(--gs-text)] break-words [overflow-wrap:anywhere]">
@@ -1077,7 +1208,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="check-circle" size="sm" tone="muted" />
                 <span>双主题与多端实机验收</span>
               </h3>
-              {renderAnnotateButton("uiChecks", "双主题与多端实机验收")}
             </div>
             <ul className="list-disc pl-5 text-xs text-[var(--gs-text)] space-y-1">
               {ui!.responsiveAndThemeChecks.map((chk, idx) => (
@@ -1131,7 +1261,6 @@ export function TaskReportTypedBody({
                   )}
                 </>
               )}
-              {renderAnnotateButton("designMechanics", "核心玩法机制与体验目标")}
             </div>
           </div>
 
@@ -1190,7 +1319,6 @@ export function TaskReportTypedBody({
                 <span>三态需求锁定表</span>
                 <span className="gs-wiki-count-badge">{reqs.length}</span>
               </h3>
-              {renderAnnotateButton("designRequirements", "三态需求锁定表")}
             </div>
             <div className="gs-doc-entry-list flex flex-col gap-2 min-w-0">
               {reqs.map((r, idx) => {
@@ -1229,7 +1357,6 @@ export function TaskReportTypedBody({
           >
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold">待拍板 / 开放问题</div>
-              {renderAnnotateButton("designOpenQuestions", "待拍板 / 开放问题")}
             </div>
             <ul className="list-disc pl-5 text-xs space-y-1">
               {des!.openQuestions.map((q, i) => (
@@ -1267,7 +1394,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="search-check" size="sm" tone="muted" />
                 <span>最终推荐方案与下一步行动</span>
               </h3>
-              {renderAnnotateButton("researchRecommendation", "最终推荐方案与下一步行动")}
             </div>
             {res?.recommendation && (
               <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3.5">
@@ -1304,7 +1430,6 @@ export function TaskReportTypedBody({
                 <span>候选方案横向对比矩阵</span>
                 <span className="gs-wiki-count-badge">{res!.optionsComparison.length}</span>
               </h3>
-              {renderAnnotateButton("researchMatrix", "候选方案横向对比矩阵")}
             </div>
             <div className="gs-report-two-col min-w-0">
               {res!.optionsComparison.map((opt, idx) => {
@@ -1353,7 +1478,6 @@ export function TaskReportTypedBody({
                 <span>关键发现与分级证据</span>
                 <span className="gs-wiki-count-badge">{res!.findings.length}</span>
               </h3>
-              {renderAnnotateButton("researchFindings", "关键发现与分级证据")}
             </div>
             <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
               {res!.findings.map((f, idx) => {
@@ -1394,7 +1518,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="book-open" size="sm" tone="muted" />
                 <span>调研问题与研究方法</span>
               </h3>
-              {renderAnnotateButton("researchMethodology", "调研问题与研究方法")}
             </div>
             {res?.methodology && (
               <p className="text-xs gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
@@ -1463,7 +1586,6 @@ export function TaskReportTypedBody({
                   P2 {p2Count}
                 </span>
               )}
-              {renderAnnotateButton("qaVerdict", "验收结论与测试范围")}
             </div>
           </div>
           {qa?.testScope && (
@@ -1495,7 +1617,6 @@ export function TaskReportTypedBody({
                 <span>分级缺陷清单</span>
                 <span className="gs-wiki-count-badge">{defects.length}</span>
               </h3>
-              {renderAnnotateButton("qaDefects", "分级缺陷清单")}
             </div>
             <div className="gs-doc-entry-list flex flex-col gap-2.5 min-w-0">
               {defects.map((def, idx) => {
@@ -1542,7 +1663,6 @@ export function TaskReportTypedBody({
                 <span>测试验证矩阵</span>
                 <span className="gs-wiki-count-badge">{qa!.testMatrix.length}</span>
               </h3>
-              {renderAnnotateButton("qaTestMatrix", "测试验证矩阵")}
             </div>
             <div className="gs-doc-entry-list flex flex-col gap-2 min-w-0">
               {qa!.testMatrix.map((row, idx) => {
@@ -1606,7 +1726,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="rocket" size="sm" tone="muted" />
                 <span>发布范围与变更清单</span>
               </h3>
-              {renderAnnotateButton("releaseScope", "发布范围与变更清单")}
             </div>
             {rel?.releaseScope && (
               <p className="text-xs text-[var(--gs-text)] leading-relaxed break-words [overflow-wrap:anywhere]">
@@ -1634,7 +1753,6 @@ export function TaskReportTypedBody({
                 <span>交付产物与目标渠道</span>
                 <span className="gs-wiki-count-badge">{rel!.artifacts.length}</span>
               </h3>
-              {renderAnnotateButton("releaseArtifacts", "交付产物与目标渠道")}
             </div>
             <div className="gs-doc-entry-list flex flex-col gap-2 min-w-0">
               {rel!.artifacts.map((art, idx) => (
@@ -1673,7 +1791,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="terminal" size="sm" tone="muted" />
                 <span>操作流水与执行步骤</span>
               </h3>
-              {renderAnnotateButton("releaseSteps", "操作流水与执行步骤")}
             </div>
             <ol className="list-decimal pl-5 text-xs text-[var(--gs-text)] space-y-1">
               {rel!.operationsSteps.map((s, i) => (
@@ -1694,7 +1811,6 @@ export function TaskReportTypedBody({
                 <StudioIcon name="retry" size="sm" tone="muted" />
                 <span>回滚预案与应急策略</span>
               </h3>
-              {renderAnnotateButton("releaseRollback", "回滚预案与应急策略")}
             </div>
             <p className="text-xs gs-text-secondary leading-relaxed break-words [overflow-wrap:anywhere]">
               {rel.rollbackPlan}

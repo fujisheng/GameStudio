@@ -33,6 +33,94 @@ export interface ResolvedAnnotationLayout {
   sectionEl: HTMLElement | null;
 }
 
+/** 虚下划线相对文字选区矩形底边的留白偏移（px），避免紧贴字体基线压低可读性 */
+export const ANNOTATION_UNDERLINE_BOTTOM_OFFSET_PX = 2;
+
+const ANNOTATION_OVERLAP_TOLERANCE_PX = 2;
+
+const ANNOTATION_STATUS_PRIORITY: Readonly<
+  Record<ReportAnnotation["status"], number>
+> = {
+  open: 3,
+  converted: 2,
+  resolved: 1,
+};
+
+function rectsNearlyEqual(a: RelativeRect, b: RelativeRect): boolean {
+  return (
+    Math.abs(a.left - b.left) <= ANNOTATION_OVERLAP_TOLERANCE_PX &&
+    Math.abs(a.top - b.top) <= ANNOTATION_OVERLAP_TOLERANCE_PX &&
+    Math.abs(a.width - b.width) <= ANNOTATION_OVERLAP_TOLERANCE_PX &&
+    Math.abs(a.height - b.height) <= ANNOTATION_OVERLAP_TOLERANCE_PX
+  );
+}
+
+/**
+ * 对同一正文区域重合的多条批注高亮矩形去重，仅保留最高优先级的一层可见渲染，
+ * 避免半透明底色在 z-10 上层多次叠加导致正文发暗发糊。
+ * 优先级：active > open(3) > converted(2) > resolved(1) > 输入顺序。
+ */
+export function deduplicateOverlappingAnnotationRects(
+  items: ReadonlyArray<{
+    annotationId: string;
+    status: ReportAnnotation["status"];
+    active: boolean;
+    rects: ReadonlyArray<RelativeRect>;
+  }>,
+): Map<string, Set<number>> {
+  const flattened: Array<{
+    annotationId: string;
+    rectIndex: number;
+    rect: RelativeRect;
+    activeRank: number;
+    statusRank: number;
+    order: number;
+  }> = [];
+
+  items.forEach((item, order) => {
+    const activeRank = item.active ? 1 : 0;
+    const statusRank = ANNOTATION_STATUS_PRIORITY[item.status] ?? 0;
+    item.rects.forEach((rect, rectIndex) => {
+      flattened.push({
+        annotationId: item.annotationId,
+        rectIndex,
+        rect,
+        activeRank,
+        statusRank,
+        order,
+      });
+    });
+  });
+
+  flattened.sort((a, b) => {
+    if (a.activeRank !== b.activeRank) return b.activeRank - a.activeRank;
+    if (a.statusRank !== b.statusRank) return b.statusRank - a.statusRank;
+    if (a.order !== b.order) return a.order - b.order;
+    return a.rectIndex - b.rectIndex;
+  });
+
+  const keptRects: RelativeRect[] = [];
+  const suppressed = new Map<string, Set<number>>();
+
+  for (const entry of flattened) {
+    const overlapsExisting = keptRects.some((kept) =>
+      rectsNearlyEqual(kept, entry.rect),
+    );
+    if (overlapsExisting) {
+      let indices = suppressed.get(entry.annotationId);
+      if (!indices) {
+        indices = new Set<number>();
+        suppressed.set(entry.annotationId, indices);
+      }
+      indices.add(entry.rectIndex);
+    } else {
+      keptRects.push(entry.rect);
+    }
+  }
+
+  return suppressed;
+}
+
 const BLOCK_TAGS = new Set([
   "ADDRESS",
   "ARTICLE",
@@ -108,11 +196,15 @@ function findNearestBlockElement(
   return root;
 }
 
-function shouldIgnoreTextNode(node: Text): boolean {
+function shouldIgnoreTextNode(node: Text, root: HTMLElement): boolean {
   if (!node.nodeValue || node.nodeValue.length === 0) return true;
   const el = node.parentElement;
   if (!el) return true;
   if (isNodeInsideAnnotationUi(el)) return true;
+  const nestedRoot = el.closest('[data-annotation-nested-root="true"]');
+  if (nestedRoot && nestedRoot !== root) {
+    return true;
+  }
   if (el.closest('script, style, noscript, [aria-hidden="true"]')) {
     return true;
   }
@@ -135,7 +227,7 @@ export function buildAnnotatableTextIndex(
   let current = walker.nextNode();
   while (current) {
     const textNode = current as Text;
-    if (!shouldIgnoreTextNode(textNode)) {
+    if (!shouldIgnoreTextNode(textNode, root)) {
       const block = findNearestBlockElement(textNode, root);
       const raw = textNode.nodeValue ?? "";
 

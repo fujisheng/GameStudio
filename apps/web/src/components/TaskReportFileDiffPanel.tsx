@@ -17,6 +17,7 @@ import {
   normalizeDiffPath,
   splitDiffFilePath,
 } from "../lib/report-diff-utils";
+import { preserveIfUnchanged } from "../lib/stable-refresh";
 
 export interface TaskReportFileDiffPanelProps {
   projectId: string;
@@ -51,6 +52,9 @@ export function TaskReportFileDiffPanel({
   const [retryTick, setRetryTick] = useState(0);
 
   const requestSeqRef = useRef(0);
+  const loadedFileTargetRef = useRef<string | null>(null);
+  const diffDataRef = useRef<TaskReportFileDiffResponse | null>(null);
+  diffDataRef.current = diffData;
   const filesRef = useRef(files);
   filesRef.current = files;
 
@@ -95,15 +99,24 @@ export function TaskReportFileDiffPanel({
   useEffect(() => {
     const seq = ++requestSeqRef.current;
     let cancelled = false;
+    const fileTargetKey = `${projectId}::${taskId}::${normalizeDiffPath(filePath)}`;
+    const isSameFileTarget = loadedFileTargetRef.current === fileTargetKey;
+    const hasExistingDiff = isSameFileTarget && diffDataRef.current !== null;
 
-    setDiffData(null);
-    setHunks([]);
-    setError(null);
-    setLoading(true);
-    setLoadingMore(false);
-    setImgNewError(false);
-    setImgOldError(false);
-    setCopiedPath(false);
+    if (!isSameFileTarget) {
+      loadedFileTargetRef.current = fileTargetKey;
+      setDiffData(null);
+      setHunks([]);
+      setError(null);
+      setLoading(true);
+      setLoadingMore(false);
+      setImgNewError(false);
+      setImgOldError(false);
+      setCopiedPath(false);
+    } else if (!hasExistingDiff) {
+      setError(null);
+      setLoading(true);
+    }
 
     const oldPathHint =
       findMatchingDiffFile(filesRef.current, filePath)?.oldPath ?? matchedOldPath;
@@ -125,14 +138,17 @@ export function TaskReportFileDiffPanel({
         ) {
           return;
         }
-        setDiffData(res);
-        setHunks(res.hunks);
+        setError(null);
+        setDiffData((prev) => preserveIfUnchanged(prev, res));
+        setHunks((prev) => preserveIfUnchanged(prev, res.hunks));
       })
       .catch((err) => {
         if (cancelled || seq !== requestSeqRef.current) {
           return;
         }
-        setError(err instanceof Error ? err.message : "加载文件 Diff 失败");
+        if (!hasExistingDiff) {
+          setError(err instanceof Error ? err.message : "加载文件 Diff 失败");
+        }
       })
       .finally(() => {
         if (!cancelled && seq === requestSeqRef.current) {

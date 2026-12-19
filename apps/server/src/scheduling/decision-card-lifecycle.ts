@@ -37,6 +37,12 @@ export function isMergeQueueDecisionPayload(
   return payload.mergeQueueDecision === true;
 }
 
+export function isDependencyDecisionPayload(
+  payload: Record<string, unknown>,
+): boolean {
+  return payload.dependencyDecision === true;
+}
+
 function markCardSupersededStmt(
   db: Database.Database,
   row: { id: string; payload_json: string },
@@ -155,7 +161,7 @@ export function reconcileStaleDecisionCards(
   const seenLatestCoordProject = new Set<string>();
 
   const getTicketStmt = db.prepare(
-    `SELECT status, archived_at, ended_at FROM scheduling_tickets WHERE id = ? LIMIT 1`,
+    `SELECT status, archived_at, ended_at, dependency_blocked_json FROM scheduling_tickets WHERE id = ? LIMIT 1`,
   );
   const getJobStmt = db.prepare(
     `SELECT status, archived_at FROM orca_worker_jobs WHERE id = ? LIMIT 1`,
@@ -185,8 +191,14 @@ export function reconcileStaleDecisionCards(
 
     if (ticketId) {
       const isMerge = isMergeQueueDecisionPayload(payload);
+      const isDep = isDependencyDecisionPayload(payload);
       const ticket = getTicketStmt.get(ticketId) as
-        | { status: string; archived_at: number | null; ended_at: number | null }
+        | {
+            status: string;
+            archived_at: number | null;
+            ended_at: number | null;
+            dependency_blocked_json: string | null;
+          }
         | undefined;
 
       let staleReason: string | null = null;
@@ -196,6 +208,13 @@ export function reconcileStaleDecisionCards(
         } else if (isMerge) {
           if (ticket.status !== "merge_blocked") {
             staleReason = "合并决策已处理或工单已结束";
+          }
+        } else if (isDep) {
+          if (
+            ticket.status !== "waiting_deps" ||
+            !ticket.dependency_blocked_json
+          ) {
+            staleReason = "前置依赖已恢复或已处理";
           }
         } else if (ticket.status !== "waiting_human") {
           staleReason = "关联工单已继续或结束";
@@ -207,6 +226,8 @@ export function reconcileStaleDecisionCards(
         if (job) {
           if (job.archived_at !== null) {
             staleReason = "关联工单已归档";
+          } else if (isDep) {
+            staleReason = "前置依赖已恢复或已处理";
           } else if (job.status !== "needs_input") {
             staleReason = "关联工单已继续或结束";
           }
@@ -220,7 +241,7 @@ export function reconcileStaleDecisionCards(
         continue;
       }
 
-      const dedupeKey = `${row.project_id}:${ticketId}:${isMerge ? "merge" : "worker"}`;
+      const dedupeKey = `${row.project_id}:${ticketId}:${isMerge ? "merge" : isDep ? "dependency" : "worker"}`;
       if (seenLatestTicketKey.has(dedupeKey)) {
         staleUpdates.push({ row, reason: "已被更新的工单确认替代" });
         continue;

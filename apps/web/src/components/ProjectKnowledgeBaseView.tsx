@@ -5,7 +5,9 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
+import type { ChatQuote } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import {
   api,
@@ -33,14 +35,34 @@ import {
 import { useTargetReportAnnotations } from "../lib/use-target-report-annotations";
 import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
 import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
+import {
+  QuoteContextMenu,
+  copyTextSafely,
+  useQuoteContextMenu,
+  type QuoteContextMenuItem,
+} from "./quotes";
+import {
+  buildWikiDocCardQuote,
+  buildWikiDocSelectionQuote,
+  isEditableEventTarget,
+} from "../lib/chat-quotes-ui";
 import { resolveMediaUrl } from "../lib/runtime";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
+import {
+  MobileActionOverflowMenu,
+  type MobileOverflowActionItem,
+} from "./ui/MobileActionOverflowMenu";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import { useStudio } from "../lib/store";
 import { useBackOverlay } from "../lib/back-overlay-registry";
 import { computeKnowledgeDocsSignature } from "../lib/sidebar-unread";
+import {
+  createCoalescedRefresher,
+  preserveIfUnchanged,
+  type CoalescedRefresher,
+} from "../lib/stable-refresh";
 import {
   areWikiFiltersEqual,
   buildActiveWikiFilterChips,
@@ -320,9 +342,17 @@ export function ProjectKnowledgeBaseView({
     openTaskReport,
     openWorkerLiveSession,
     dispatchVersionByProject,
+    stageQuoteToProjectChat,
   } = useStudio();
 
   const dispatchVersion = dispatchVersionByProject[projectId] ?? 0;
+  const {
+    selectedCardId,
+    clearSelection,
+    contextMenu,
+    openContextMenu,
+    closeContextMenu,
+  } = useQuoteContextMenu();
 
   const [listing, setListing] = useState<ProjectKnowledgeListing | null>(null);
   const [listingProjectId, setListingProjectId] = useState<string | null>(null);
@@ -457,7 +487,7 @@ export function ProjectKnowledgeBaseView({
       for (const entry of res?.counts ?? []) {
         map[makeAnnotationCountKey(entry.targetKind, entry.targetKey)] = entry;
       }
-      setAnnotationCountsMap(map);
+      setAnnotationCountsMap((prev) => preserveIfUnchanged(prev, map));
     } catch {
       // 忽略批注计数拉取异常以保障 Wiki 阅读体验
     }
@@ -516,33 +546,82 @@ export function ProjectKnowledgeBaseView({
     }
   }, [projectId]);
 
-  const loadKnowledge = useCallback(async () => {
-    const targetProjectId = projectId;
-    setLoadingList(true);
-    setListError(null);
-    try {
-      const next = await api.getProjectKnowledge(targetProjectId);
-      if (activeProjectIdRef.current !== targetProjectId) {
-        return;
+  const loadedKnowledgeProjectRef = useRef<string | null>(null);
+  const knowledgeReqSeqRef = useRef(0);
+  const listingRef = useRef<ProjectKnowledgeListing | null>(null);
+  listingRef.current = listing;
+
+  const loadKnowledge = useCallback(
+    async (opts?: { showLoading?: boolean }) => {
+      const targetProjectId = projectId;
+      const isProjectLoaded =
+        loadedKnowledgeProjectRef.current === targetProjectId &&
+        listingRef.current !== null;
+      const showSpinner = opts?.showLoading === true || !isProjectLoaded;
+      const reqSeq = ++knowledgeReqSeqRef.current;
+      if (showSpinner) {
+        setLoadingList(true);
       }
-      setListing(next);
-      setListingProjectId(targetProjectId);
-      setProjectKnowledgeCount(targetProjectId, next.counts.all);
-      reportProjectSubviewSignals?.(targetProjectId, {
-        knowledge: { docs: computeKnowledgeDocsSignature(next.items) },
-      });
-    } catch (err) {
-      if (activeProjectIdRef.current === targetProjectId) {
-        setListError(
-          err instanceof Error ? err.message : "加载 Wiki 目录失败",
-        );
+      if (!isProjectLoaded || opts?.showLoading) {
+        setListError(null);
       }
-    } finally {
-      if (activeProjectIdRef.current === targetProjectId) {
-        setLoadingList(false);
+      try {
+        const next = await api.getProjectKnowledge(targetProjectId);
+        if (
+          activeProjectIdRef.current !== targetProjectId ||
+          knowledgeReqSeqRef.current !== reqSeq
+        ) {
+          return;
+        }
+        loadedKnowledgeProjectRef.current = targetProjectId;
+        setListing((prev) => preserveIfUnchanged(prev, next));
+        setListingProjectId(targetProjectId);
+        setListError(null);
+        setProjectKnowledgeCount(targetProjectId, next.counts.all);
+        reportProjectSubviewSignals?.(targetProjectId, {
+          knowledge: { docs: computeKnowledgeDocsSignature(next.items) },
+        });
+      } catch (err) {
+        if (
+          activeProjectIdRef.current === targetProjectId &&
+          knowledgeReqSeqRef.current === reqSeq &&
+          (!isProjectLoaded || opts?.showLoading)
+        ) {
+          setListError(
+            err instanceof Error ? err.message : "加载 Wiki 目录失败",
+          );
+        }
+      } finally {
+        if (
+          activeProjectIdRef.current === targetProjectId &&
+          knowledgeReqSeqRef.current === reqSeq
+        ) {
+          setLoadingList(false);
+        }
       }
+    },
+    [projectId, reportProjectSubviewSignals, setProjectKnowledgeCount],
+  );
+
+  const loadKnowledgeRef = useRef(loadKnowledge);
+  loadKnowledgeRef.current = loadKnowledge;
+  const knowledgeRefresherRef = useRef<CoalescedRefresher | null>(null);
+  const getKnowledgeRefresher = useCallback(() => {
+    if (!knowledgeRefresherRef.current) {
+      knowledgeRefresherRef.current = createCoalescedRefresher(
+        () => loadKnowledgeRef.current({ showLoading: false }),
+        { minIntervalMs: 350 },
+      );
     }
-  }, [projectId, reportProjectSubviewSignals, setProjectKnowledgeCount]);
+    return knowledgeRefresherRef.current;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      knowledgeRefresherRef.current?.dispose();
+      knowledgeRefresherRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     setStructurePanelOpen(false);
@@ -560,6 +639,8 @@ export function ProjectKnowledgeBaseView({
     );
 
     if (switchedProject) {
+      loadedKnowledgeProjectRef.current = null;
+      knowledgeReqSeqRef.current += 1;
       pendingFilterAutoPickRef.current = false;
       setListingProjectId(null);
       setListing(null);
@@ -572,9 +653,17 @@ export function ProjectKnowledgeBaseView({
     }
   }, [projectId, setMobilePane]);
 
+  const knowledgeEffectProjectRef = useRef<string | null>(null);
   useEffect(() => {
-    void loadKnowledge();
-  }, [loadKnowledge, dispatchVersion]);
+    const refresher = getKnowledgeRefresher();
+    if (knowledgeEffectProjectRef.current !== projectId) {
+      knowledgeEffectProjectRef.current = projectId;
+      refresher.reset();
+      refresher.trigger({ immediate: true });
+      return;
+    }
+    refresher.trigger();
+  }, [projectId, dispatchVersion, getKnowledgeRefresher]);
 
   // 外部导航（如看板、任务报告或右侧检查栏调用 openKnowledgeDoc）同步目标文档，但严禁清空或覆盖筛选条件
   useEffect(() => {
@@ -755,13 +844,15 @@ export function ProjectKnowledgeBaseView({
       setCreateOpen(false);
       setStructurePanelOpen(false);
       setDrawerFocusAnnotationId(null);
+      clearSelection();
+      closeContextMenu();
       if (typeof enterMobileSubPane === "function") {
         enterMobileSubPane("knowledge", docPath);
       } else {
         setMobilePane("reader");
       }
     },
-    [enterMobileSubPane, projectId, setMobilePane],
+    [clearSelection, closeContextMenu, enterMobileSubPane, projectId, setMobilePane],
   );
 
   // 文档自动选择协调：
@@ -986,6 +1077,7 @@ export function ProjectKnowledgeBaseView({
     const openAnnCount =
       annotationCountsMap[makeAnnotationCountKey("document", item.path)]
         ?.openCount ?? 0;
+    const contextSelected = selectedCardId === `kb:${item.path}`;
     return (
       <button
         key={item.path}
@@ -993,11 +1085,13 @@ export function ProjectKnowledgeBaseView({
         data-testid="kb-doc-item"
         data-path={item.path}
         data-selected={selected ? "true" : "false"}
+        data-card-selected={contextSelected ? "true" : "false"}
         aria-current={selected ? "page" : undefined}
         onClick={() => handleSelectDoc(item.path)}
+        onContextMenu={(e) => handleOpenWikiDocItemContextMenu(e, item)}
         className={`gs-wiki-doc-row gs-no-press w-full min-w-0 max-w-full rounded-lg pl-3 pr-2.5 py-2.5 sm:py-2 text-left flex flex-col items-stretch overflow-hidden gap-1 ${
           isMutedHistorical && !selected ? "opacity-75 hover:opacity-100" : ""
-        }`}
+        } ${contextSelected ? "gs-quote-card-selected" : ""}`}
       >
         <div className="flex w-full items-center justify-between gap-2 min-w-0">
           <span className="inline-flex flex-1 items-center gap-2 min-w-0 overflow-hidden text-[13px] leading-[1.35]">
@@ -1112,6 +1206,99 @@ export function ProjectKnowledgeBaseView({
     "wiki-annotations",
   );
 
+  const stageWikiQuote = (quote: ChatQuote) => {
+    stageQuoteToProjectChat?.(projectId, quote, { navigateToChat: true });
+  };
+
+  const handleOpenWikiDocItemContextMenu = (
+    e: ReactMouseEvent<HTMLElement>,
+    item: ProjectKnowledgeItem,
+  ) => {
+    if (isEditableEventTarget(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const docTitle = item.title || item.name || item.path;
+    const items: QuoteContextMenuItem[] = [
+      {
+        id: "quote",
+        label: "引用此文档到总控对话",
+        icon: "quote",
+        onSelect: () =>
+          stageWikiQuote(
+            buildWikiDocCardQuote({
+              path: item.path,
+              title: docTitle,
+              excerpt: item.excerpt,
+              projectId,
+              isProcessArtifact: false,
+              sourceTaskId: item.producedByJobId ?? null,
+            }),
+          ),
+      },
+      {
+        id: "copy",
+        label: "复制文档路径",
+        icon: "copy",
+        dividerBefore: true,
+        onSelect: () => void copyTextSafely(item.path),
+      },
+    ];
+    openContextMenu(e.clientX, e.clientY, items, {
+      cardId: `kb:${item.path}`,
+      headerLabel: "Wiki 文档",
+    });
+  };
+
+  const handleOpenWikiArticleContextMenu = (
+    e: ReactMouseEvent<HTMLElement>,
+  ) => {
+    if (!activeItem || createOpen || structurePanelOpen) return;
+    if (isEditableEventTarget(e.target)) return;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    const docTitle = activeItem.title || activeItem.name || activeItem.path;
+    const hasTextContent =
+      (activeItem.kind === "markdown" ||
+        activeItem.kind === "text" ||
+        activeItem.kind === "json") &&
+      Boolean(fileContent);
+    const items: QuoteContextMenuItem[] = [
+      {
+        id: "quote",
+        label: "引用此文档到总控对话",
+        icon: "quote",
+        onSelect: () =>
+          stageWikiQuote(
+            buildWikiDocCardQuote({
+              path: activeItem.path,
+              title: docTitle,
+              excerpt: hasTextContent ? fileContent : activeItem.excerpt,
+              projectId,
+              isProcessArtifact: false,
+              sourceTaskId: activeItem.producedByJobId ?? null,
+            }),
+          ),
+      },
+      {
+        id: "copy",
+        label: hasTextContent ? "复制文档正文" : "复制文档路径",
+        icon: "copy",
+        dividerBefore: true,
+        onSelect: () =>
+          void copyTextSafely(
+            hasTextContent ? (fileContent ?? activeItem.path) : activeItem.path,
+          ),
+      },
+    ];
+    openContextMenu(e.clientX, e.clientY, items, {
+      headerLabel: `Wiki · ${docTitle}`,
+    });
+  };
+
   const handleRequestConvertInDrawer = (annotationId: string) => {
     setDrawerFocusAnnotationId(annotationId);
     setAnnotationsOpen(true);
@@ -1169,9 +1356,9 @@ export function ProjectKnowledgeBaseView({
           mobilePane === "reader" ? "hidden lg:flex" : "flex flex-1 lg:flex-none"
         }`}
       >
-        <div className="gs-wiki-header px-4 pt-4 pb-3 border-b flex flex-col gap-3 min-w-0">
-          {/* 1. 顶部标题与操作行 */}
-          <div ref={governanceMenuRef} className="relative flex items-center justify-between gap-2 min-w-0">
+        <div className="gs-wiki-header px-3 pt-2.5 pb-2.5 lg:px-4 lg:pt-4 lg:pb-3 border-b flex flex-col gap-2 lg:gap-3 min-w-0">
+          {/* 1. 顶部标题与操作行（桌面显示；移动端已由 MobileAppHeader 承载标题，动作收口进搜索行） */}
+          <div ref={governanceMenuRef} className="hidden lg:flex relative items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-[var(--gs-surface)] border border-[var(--gs-border)]">
                 <StudioIcon name="book-open" size="sm" tone="primary" />
@@ -1297,7 +1484,7 @@ export function ProjectKnowledgeBaseView({
                 type="button"
                 aria-label="刷新 Wiki"
                 title="刷新 Wiki 目录"
-                onClick={() => void loadKnowledge()}
+                onClick={() => void loadKnowledge({ showLoading: true })}
                 className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border"
               >
                 <StudioIcon name="refresh" size="sm" spin={loadingList} />
@@ -1323,35 +1510,116 @@ export function ProjectKnowledgeBaseView({
             </div>
           </div>
 
-          {/* 2. Raycast 风格命令搜索栏 */}
-          <div className="gs-wiki-search-shell relative flex items-center rounded-lg">
-            <StudioIcon name="search" size="sm" tone="muted" className="pointer-events-none absolute left-2.5" />
-            <input
-              ref={searchInputRef}
-              type="text"
-              data-testid="kb-search-input"
-              value={filters.query}
-              onChange={(e) => updateFilter("query", e.target.value)}
-              placeholder="搜索标题、路径或正文摘要…"
-              className="w-full bg-transparent pl-8 pr-8 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
-            />
-            {filters.query ? (
-              <button
-                type="button"
-                aria-label="清空搜索词"
-                onClick={() => updateFilter("query", "")}
-                className="gs-icon-btn absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded gs-text-muted hover:text-[var(--gs-text)]"
-              >
-                <StudioIcon name="close" size="xs" />
-              </button>
-            ) : (
-              <kbd
-                aria-hidden="true"
-                className="pointer-events-none absolute right-2 hidden sm:inline-flex h-4 min-w-4 items-center justify-center rounded border border-[var(--gs-border)] px-1 font-mono text-[10px] gs-text-muted"
-              >
-                /
-              </kbd>
-            )}
+          {/* 2. Raycast 风格命令搜索栏（移动端同排收纳筛选切换与治理/新建溢出菜单） */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <div className="gs-wiki-search-shell relative flex flex-1 min-w-0 items-center rounded-lg">
+              <StudioIcon name="search" size="sm" tone="muted" className="pointer-events-none absolute left-2.5" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                data-testid="kb-search-input"
+                value={filters.query}
+                onChange={(e) => updateFilter("query", e.target.value)}
+                placeholder="搜索标题、路径或正文摘要…"
+                className="w-full bg-transparent pl-8 pr-8 py-2 sm:py-1.5 text-base sm:text-[12px] text-[var(--gs-text)] placeholder:text-[var(--gs-text-muted)] focus:outline-none"
+              />
+              {filters.query ? (
+                <button
+                  type="button"
+                  aria-label="清空搜索词"
+                  onClick={() => updateFilter("query", "")}
+                  className="gs-icon-btn absolute right-1.5 inline-flex h-5 w-5 items-center justify-center rounded gs-text-muted hover:text-[var(--gs-text)]"
+                >
+                  <StudioIcon name="close" size="xs" />
+                </button>
+              ) : (
+                <kbd
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2 hidden sm:inline-flex h-4 min-w-4 items-center justify-center rounded border border-[var(--gs-border)] px-1 font-mono text-[10px] gs-text-muted"
+                >
+                  /
+                </kbd>
+              )}
+            </div>
+
+            <button
+              type="button"
+              data-testid="wiki-mobile-filters-toggle"
+              aria-label="展开筛选与排序"
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen((v) => !v)}
+              className={`lg:hidden gs-icon-btn gs-btn-ghost relative inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium ${
+                filtersOpen || advancedFilterCount > 0 || !canonicalOnly
+                  ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                  : ""
+              }`}
+            >
+              <StudioIcon name="sliders" size="xs" />
+              {(advancedFilterCount + (!canonicalOnly ? 1 : 0)) > 0 && (
+                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--gs-accent)] px-1 text-[9.5px] font-semibold text-[var(--gs-accent-fg)] tabular-nums">
+                  {advancedFilterCount + (!canonicalOnly ? 1 : 0)}
+                </span>
+              )}
+            </button>
+
+            <div className="lg:hidden shrink-0">
+              <MobileActionOverflowMenu
+                testId="wiki-mobile-list-more-actions"
+                ariaLabel="Wiki 列表操作"
+                items={[
+                  {
+                    id: "new-doc",
+                    label: "新建文档",
+                    icon: "plus",
+                    onClick: () => {
+                      setStructurePanelOpen(false);
+                      setCreateOpen(true);
+                      setMobilePane("reader");
+                    },
+                  },
+                  {
+                    id: "structure-health",
+                    label: structureAudit
+                      ? `结构合规体检 (${structureAudit.complianceScore} 分)`
+                      : "结构合规体检",
+                    icon: "shield-check",
+                    onClick: () => {
+                      setCreateOpen(false);
+                      setStructurePanelOpen(true);
+                      setMobilePane("reader");
+                    },
+                  },
+                  {
+                    id: "refresh-ledgers",
+                    label: refreshingLedgers
+                      ? "刷新账本中…"
+                      : "0-Token 刷新三账本",
+                    icon: "refresh",
+                    disabled: refreshingLedgers,
+                    onClick: () => void handleRefreshLedgers(),
+                  },
+                  ...(listing?.governance && listing.governance.excludedCount > 0
+                    ? [
+                        {
+                          id: "governance-audit",
+                          label: governanceOpen
+                            ? "收起治理审计"
+                            : `治理审计 (${listing.governance.excludedCount})`,
+                          icon: "archive" as const,
+                          onClick: () => setGovernanceOpen((v) => !v),
+                        },
+                      ]
+                    : []),
+                  {
+                    id: "refresh-list",
+                    label: "刷新目录",
+                    icon: "refresh",
+                    dividerBefore: true,
+                    onClick: () => void loadKnowledge(),
+                  },
+                ]}
+              />
+            </div>
           </div>
 
           {/* 3. 核心三账本单行快捷条（治理维护动作已统一收口至右上角治理菜单） */}
@@ -1375,12 +1643,14 @@ export function ProjectKnowledgeBaseView({
                 </button>
               );
             })}
-            <StudioHelpTip
-              testId="wiki-ledgers-help"
-              title={UI_HELP_COPY.threeLedgers.title}
-              content={UI_HELP_COPY.threeLedgers.body}
-              className="ml-0.5"
-            />
+            <span className="hidden lg:inline-flex">
+              <StudioHelpTip
+                testId="wiki-ledgers-help"
+                title={UI_HELP_COPY.threeLedgers.title}
+                content={UI_HELP_COPY.threeLedgers.body}
+                className="ml-0.5"
+              />
+            </span>
           </div>
 
           {/* 按需展开的 Wiki 准入边界治理审计面板（默认收起，不占常规目录高度） */}
@@ -1455,11 +1725,11 @@ export function ProjectKnowledgeBaseView({
             </div>
           )}
 
-          {/* 4. Notion 风格领域分段筛选轨道 */}
+          {/* 4. Notion 风格领域分段筛选轨道（移动端单行横滑，桌面 3 列网格） */}
           <div
             role="tablist"
             aria-label="Wiki 领域分类筛选"
-            className="gs-wiki-category-tray grid grid-cols-3 gap-1 rounded-xl"
+            className="gs-wiki-category-tray flex flex-nowrap overflow-x-auto gs-mobile-pill-rail lg:grid lg:grid-cols-3 gap-1 rounded-xl"
           >
             {CATEGORY_TABS.map((tab) => {
               const active = filters.category === tab.key;
@@ -1472,7 +1742,7 @@ export function ProjectKnowledgeBaseView({
                   data-testid={`kb-filter-${tab.key}`}
                   data-active={active ? "true" : "false"}
                   onClick={() => updateFilter("category", tab.key)}
-                  className="gs-wiki-category-tab inline-flex min-w-0 overflow-hidden items-center justify-between gap-1 rounded-lg px-1.5 py-1 text-[11.5px] font-medium"
+                  className="gs-wiki-category-tab inline-flex shrink-0 lg:shrink min-w-0 overflow-hidden items-center justify-between gap-1 rounded-lg px-2.5 lg:px-1.5 py-1.5 lg:py-1 text-[11.5px] font-medium"
                 >
                   <span className="min-w-0 truncate">{tab.label}</span>
                   <span className="gs-wiki-count-badge shrink-0">{counts[tab.key]}</span>
@@ -1481,8 +1751,12 @@ export function ProjectKnowledgeBaseView({
             })}
           </div>
 
-          {/* 5. 现行切换 + 高阶筛选 + 排序工具行 */}
-          <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+          {/* 5. 现行切换 + 高阶筛选 + 排序工具行（移动端随筛选按钮按需展开） */}
+          <div
+            className={`${
+              filtersOpen ? "flex" : "hidden lg:flex"
+            } flex-wrap items-center justify-between gap-1.5 min-w-0`}
+          >
             <button
               type="button"
               role="switch"
@@ -1848,11 +2122,11 @@ export function ProjectKnowledgeBaseView({
       {/* 右侧 Stripe Docs 风格正文阅读 / 新建文档画布 */}
       <main
         ref={attachReaderRef}
-        className={`gs-split-main flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-4 py-4 sm:px-9 sm:py-7 ${
+        className={`gs-split-main flex-1 min-w-0 min-h-0 flex-col overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-3.5 py-3 sm:px-9 sm:py-7 ${
           mobilePane === "list" ? "hidden lg:flex" : "flex"
         }`}
       >
-        <div className="mb-3 flex items-center justify-between gap-2 lg:hidden">
+        <div className="gs-mobile-reader-bar mb-3 flex items-center justify-between gap-2 pb-2.5 border-b lg:hidden">
           <button
             type="button"
             data-testid="wiki-mobile-back-to-list"
@@ -1865,16 +2139,89 @@ export function ProjectKnowledgeBaseView({
                 setMobilePane("list");
               }
             }}
-            className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium lg:hidden"
+            className="gs-btn-ghost inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium shrink-0 lg:hidden"
           >
             <StudioIcon name="arrow-left" size="sm" />
             <span>返回目录</span>
           </button>
-          {activeItem && !createOpen && (
-            <span className="truncate text-xs font-medium gs-text-muted">
-              {activeItem.title}
-            </span>
-          )}
+
+          {activeItem && !createOpen && !structurePanelOpen ? (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-testid="wiki-mobile-annotations-btn"
+                onClick={() => {
+                  setDrawerFocusAnnotationId(null);
+                  setAnnotationsOpen((v) => !v);
+                }}
+                className={`${
+                  annotationsOpen ? "gs-btn-primary" : "gs-btn-ghost border"
+                } inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-medium`}
+              >
+                <StudioIcon name="edit" size="xs" />
+                <span>{wikiToggleButtonLabel}</span>
+              </button>
+              <MobileActionOverflowMenu
+                testId="wiki-mobile-more-actions"
+                ariaLabel="文档更多操作"
+                items={((): MobileOverflowActionItem[] => {
+                  const list: MobileOverflowActionItem[] = [
+                    {
+                      id: "copy-path",
+                      label: copiedPath ? "已复制路径" : "复制文档路径",
+                      icon: copiedPath ? "check" : "copy",
+                      onClick: () => handleCopyPath(activeItem.path),
+                    },
+                  ];
+                  if (activeItem.kind === "markdown" && !activeItem.isLedger) {
+                    list.push(
+                      {
+                        id: "toggle-lifecycle",
+                        label: activeIsHistorical ? "恢复为现行基线" : "标记为已替代",
+                        icon: "check-circle",
+                        disabled: updatingStatus,
+                        onClick: () =>
+                          void handleToggleDocLifecycle(
+                            activeItem,
+                            activeIsHistorical ? "canonical" : "superseded",
+                          ),
+                      },
+                      {
+                        id: "exclude-wiki",
+                        label:
+                          updatingAdmissionPath === activeItem.path
+                            ? "处理中…"
+                            : "移出 Wiki",
+                        icon: "archive",
+                        disabled: updatingAdmissionPath === activeItem.path,
+                        onClick: () =>
+                          void handleUpdateDocAdmission(activeItem.path, false),
+                      },
+                    );
+                  }
+                  if (activeItem.producedByJobId) {
+                    list.push({
+                      id: "view-report",
+                      label: "查看产出任务报告",
+                      icon: "file-text",
+                      dividerBefore: true,
+                      onClick: () => {
+                        if (openTaskReport) {
+                          openTaskReport(activeItem.producedByJobId!, projectId);
+                        } else {
+                          openExecutionDrawer(
+                            "report",
+                            activeItem.producedByJobId,
+                          );
+                        }
+                      },
+                    });
+                  }
+                  return list;
+                })()}
+              />
+            </div>
+          ) : null}
         </div>
         <div
           key={
@@ -2041,12 +2388,13 @@ export function ProjectKnowledgeBaseView({
           ) : (
             <article
               ref={articleRef}
-              className="relative mx-auto w-full max-w-[820px] min-w-0 flex flex-col gap-6 pb-10 pr-9 sm:pr-10"
+              onContextMenu={handleOpenWikiArticleContextMenu}
+              className="relative mx-auto w-full max-w-[820px] min-w-0 flex flex-col gap-5 lg:gap-6 pb-10 pr-0 lg:pr-10"
             >
-              {/* Stripe Docs 风格文档头部元信息区 */}
-              <header className="flex flex-col gap-3 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                  <div className="flex items-center gap-2 min-w-0 flex-1 max-w-full text-[11.5px] font-mono gs-text-muted">
+              {/* Stripe Docs 风格文档头部元信息区（移动端标题置顶，桌面保持原序） */}
+              <header className="flex flex-col gap-2.5 lg:gap-3 min-w-0 border-b border-[var(--gs-wiki-hairline)] pb-4 lg:pb-5">
+                <div className="order-2 lg:order-1 flex flex-wrap items-center justify-between gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0 flex-1 max-w-full text-[11px] lg:text-[11.5px] font-mono gs-text-muted">
                     <span title={activeItem.path} className="min-w-0 truncate">
                       {activeItem.path}
                     </span>
@@ -2054,7 +2402,7 @@ export function ProjectKnowledgeBaseView({
                       type="button"
                       data-testid="wiki-copy-path-button"
                       onClick={() => handleCopyPath(activeItem.path)}
-                      className="gs-icon-btn inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-sans shrink-0 hover:bg-[var(--gs-surface-hover)]"
+                      className="hidden sm:inline-flex gs-icon-btn items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-sans shrink-0 hover:bg-[var(--gs-surface-hover)]"
                     >
                       {copiedPath ? (
                         <>
@@ -2078,7 +2426,7 @@ export function ProjectKnowledgeBaseView({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
+                  <div className="hidden lg:flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
                       data-testid="wiki-doc-annotations-toggle"
@@ -2151,8 +2499,8 @@ export function ProjectKnowledgeBaseView({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                  <h2 className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[22px] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
+                <div className="order-1 lg:order-2 flex flex-wrap items-center gap-2 lg:gap-2.5 min-w-0">
+                  <h2 className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[18px] lg:text-[22px] leading-[1.3] font-semibold tracking-[-0.02em] text-[var(--gs-text)]">
                     {activeItem.title}
                   </h2>
                   {activeItemStatus && (
@@ -2168,29 +2516,29 @@ export function ProjectKnowledgeBaseView({
                   {activeItem.docType &&
                     DOC_TYPE_LABEL_MAP[activeItem.docType] !==
                       CATEGORY_LABEL_MAP[activeItem.category] && (
-                      <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                      <span className="hidden sm:inline-flex gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
                         {DOC_TYPE_LABEL_MAP[activeItem.docType]}
                       </span>
                     )}
                   {activeItem.docVersion && (
-                    <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px] font-mono">
+                    <span className="hidden sm:inline-flex gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px] font-mono">
                       v{activeItem.docVersion}
                     </span>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px] gs-text-muted">
+                <div className="order-3 flex flex-wrap items-center gap-x-3 lg:gap-x-4 gap-y-1.5 text-[11.5px] gs-text-muted">
                   {activeItemSource && (
-                    <span className="inline-flex items-center gap-1.5">
+                    <span className="hidden sm:inline-flex items-center gap-1.5">
                       <StudioIcon name="layers" size="xs" />
                       <span>{SOURCE_LABEL_MAP[activeItemSource]}</span>
                     </span>
                   )}
-                  <span className="inline-flex items-center gap-1.5">
+                  <span className="hidden sm:inline-flex items-center gap-1.5">
                     {renderKindIcon(activeItem.kind, "xs")}
                     <span>{KIND_LABEL_MAP[activeItem.kind]}</span>
                   </span>
-                  <span className="tabular-nums">
+                  <span className="hidden sm:inline tabular-nums">
                     {formatFileSize(activeItem.sizeBytes)}
                   </span>
                   <span className="inline-flex items-center gap-1.5 tabular-nums">
@@ -2437,7 +2785,9 @@ export function ProjectKnowledgeBaseView({
                 containerRef={articleRef}
                 active={
                   canAnnotateActiveDoc &&
-                  activeItem.kind === "markdown" &&
+                  (activeItem.kind === "markdown" ||
+                    activeItem.kind === "text" ||
+                    activeItem.kind === "json") &&
                   !loadingFile &&
                   !fileError
                 }
@@ -2446,6 +2796,24 @@ export function ProjectKnowledgeBaseView({
                 flashedAnnotationId={flashedAnnotationId}
                 onHoverAnnotation={setHoveredAnnotationId}
                 onRequestConvertInDrawer={handleRequestConvertInDrawer}
+                onQuoteSelection={(anchor) =>
+                  stageWikiQuote(
+                    buildWikiDocSelectionQuote({
+                      path: activeItem.path,
+                      title: activeItem.title || activeItem.name || activeItem.path,
+                      quoteText: anchor.quoteText ?? "",
+                      sectionKey: anchor.sectionKey,
+                      sectionLabel: anchor.sectionLabel,
+                      prefixText: anchor.prefixText,
+                      suffixText: anchor.suffixText,
+                      projectId,
+                      isProcessArtifact: false,
+                      sourceTaskId: activeItem.producedByJobId ?? null,
+                    }),
+                  )
+                }
+                quoteActionLabel="引用"
+                suppressedToolbar={Boolean(contextMenu?.open)}
               />
             </article>
           )}
@@ -2509,6 +2877,18 @@ export function ProjectKnowledgeBaseView({
         index={wikiLightboxIdx ?? 0}
         onIndexChange={(next) => setWikiLightboxIdx(next)}
         onClose={() => setWikiLightboxIdx(null)}
+      />
+
+      <QuoteContextMenu
+        open={Boolean(contextMenu?.open)}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        headerLabel={contextMenu?.headerLabel}
+        items={contextMenu?.items ?? []}
+        onClose={() => {
+          closeContextMenu();
+          clearSelection();
+        }}
       />
     </div>
   );

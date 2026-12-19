@@ -1,13 +1,21 @@
 import type {
+  DependencyBarrierMode,
+  DependencyBarrierScope,
+  DependencyCondition,
+  DependencyFailurePolicy,
   ExecutionModelSource,
   IntentLane,
   MandateFidelityMetadata,
   SchedulingTaskType,
   SprintContract,
   TaskReportPayload,
+  TicketDependencyBlockedState,
+  TicketDependencyProgress,
+  TicketDependencySpec,
 } from "@gamestudio/protocol";
 
 export type TicketStatus =
+  | "waiting_deps"
   | "queued"
   | "running"
   | "waiting_human"
@@ -112,6 +120,10 @@ export interface SchedulingTicket {
   mergeCommitSha: string | null;
   retainedReason: string | null;
   dependsOn: string[];
+  dependencySpec?: TicketDependencySpec | null;
+  dependencyBlocked?: TicketDependencyBlockedState | null;
+  dependencyProgress?: TicketDependencyProgress | null;
+  drainDeferCount?: number;
   originMessageId: string | null;
   activeAssignmentId: string | null;
   providerId: string;
@@ -193,7 +205,10 @@ export type RouteDecisionItem =
       roleLabel?: string;
       taskType?: SchedulingTaskType;
       workspaceMode?: WorkspaceMode;
+      localKey?: string;
       dependsOn?: string[];
+      dependsOnKeys?: string[];
+      dependencySpec?: Partial<TicketDependencySpec>;
       providerId?: string;
       modelId?: string | null;
       priorityHuman?: boolean;
@@ -201,6 +216,19 @@ export type RouteDecisionItem =
       sprintContract?: SprintContract | null;
       explorePlanId?: string | null;
       hookDepth?: number;
+    }
+  | {
+      kind: "update_deps";
+      triggerId: string;
+      ticketId: string;
+      addDependsOn?: string[];
+      removeDependsOn?: string[];
+      detachBarrier?: boolean;
+      barrier?: DependencyBarrierMode;
+      barrierScope?: DependencyBarrierScope;
+      condition?: DependencyCondition;
+      onFailure?: DependencyFailurePolicy;
+      reason?: string;
     }
   | {
       kind: "attach";
@@ -228,10 +256,12 @@ export interface RouteDecisionResult {
   refusedReason?: string;
   reason?: string;
   fidelityWarnings?: string[];
+  waitingDeps?: boolean;
 }
 
 export type GlobalRouteDecisionItem =
   | (Extract<RouteDecisionItem, { kind: "accept" }> & { projectId: string })
+  | (Extract<RouteDecisionItem, { kind: "update_deps" }> & { projectId: string })
   | (Extract<RouteDecisionItem, { kind: "attach" }> & { projectId: string })
   | (Extract<RouteDecisionItem, { kind: "stop" }> & { projectId: string })
   | (Extract<RouteDecisionItem, { kind: "ignore" }> & { projectId?: string });

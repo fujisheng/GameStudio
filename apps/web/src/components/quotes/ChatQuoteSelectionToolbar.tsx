@@ -1,4 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { ChatQuote, ChatQuoteSourceSession } from "../../lib/api";
 import { extractChatSelectionQuote } from "../../lib/chat-quotes-ui";
 import { StudioIcon } from "../icons";
@@ -7,6 +8,7 @@ export interface ChatQuoteSelectionToolbarProps {
   containerRef: RefObject<HTMLElement | null>;
   sourceSession: ChatQuoteSourceSession;
   active: boolean;
+  suppressed?: boolean;
   onQuoteSelection: (quote: ChatQuote) => void;
   onAnnotateSelection: (quote: ChatQuote) => void;
   testId?: string;
@@ -19,13 +21,14 @@ interface FloatingQuoteToolbarState {
 }
 
 /**
- * Codex 式会话划词引用浮动胶囊条：在被选文本上方就近展示「引用」与「就地批注」。
- * 仅在选区位于带有 data-quote-target-id 的会话条目内部时激活，滚动时自动隐藏。
+ * Codex 式会话划词引用浮动胶囊条：在被选文本上方就近展示「引用」与「批注」。
+ * 仅在选区位于带有 data-quote-target-id 的会话条目内部且未被右键菜单抑制时激活。
  */
 export function ChatQuoteSelectionToolbar({
   containerRef,
   sourceSession,
   active,
+  suppressed = false,
   onQuoteSelection,
   onAnnotateSelection,
   testId = "chat-quote-selection-toolbar",
@@ -35,16 +38,19 @@ export function ChatQuoteSelectionToolbar({
   );
 
   useEffect(() => {
-    if (!active) {
+    if (!active || suppressed) {
       setFloating(null);
       return;
     }
 
+    const container = containerRef.current;
+    let syncRafId: number | null = null;
+
     const syncSelection = () => {
-      const container = containerRef.current;
+      const curContainer = containerRef.current;
       const sel =
         typeof window !== "undefined" ? window.getSelection() : null;
-      const quote = extractChatSelectionQuote(container, sel, sourceSession);
+      const quote = extractChatSelectionQuote(curContainer, sel, sourceSession);
       if (!quote || !sel || sel.rangeCount === 0) {
         setFloating(null);
         return;
@@ -64,24 +70,59 @@ export function ChatQuoteSelectionToolbar({
       setFloating({ quote, top, left });
     };
 
+    const scheduleSync = () => {
+      if (typeof window === "undefined") return;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) return;
+      if (syncRafId !== null) {
+        window.cancelAnimationFrame(syncRafId);
+      }
+      syncRafId = window.requestAnimationFrame(() => {
+        syncRafId = null;
+        syncSelection();
+      });
+    };
+
     const handleClear = () => {
       setFloating(null);
     };
+
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined" && container
+        ? new ResizeObserver(() => scheduleSync())
+        : null;
+    if (resizeObserver && container) {
+      resizeObserver.observe(container);
+      if (container.parentElement) {
+        resizeObserver.observe(container.parentElement);
+      }
+    }
 
     document.addEventListener("selectionchange", syncSelection);
     document.addEventListener("mouseup", syncSelection);
     document.addEventListener("keyup", syncSelection);
     window.addEventListener("scroll", handleClear, true);
+    window.addEventListener("resize", scheduleSync);
+    window.addEventListener("transitionend", scheduleSync, true);
+    container?.addEventListener("animationend", scheduleSync);
 
     return () => {
+      if (syncRafId !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(syncRafId);
+        syncRafId = null;
+      }
+      resizeObserver?.disconnect();
       document.removeEventListener("selectionchange", syncSelection);
       document.removeEventListener("mouseup", syncSelection);
       document.removeEventListener("keyup", syncSelection);
       window.removeEventListener("scroll", handleClear, true);
+      window.removeEventListener("resize", scheduleSync);
+      window.removeEventListener("transitionend", scheduleSync, true);
+      container?.removeEventListener("animationend", scheduleSync);
     };
-  }, [active, containerRef, sourceSession]);
+  }, [active, suppressed, containerRef, sourceSession]);
 
-  if (!active || !floating) {
+  if (!active || suppressed || !floating || typeof document === "undefined") {
     return null;
   }
 
@@ -93,7 +134,7 @@ export function ChatQuoteSelectionToolbar({
     }
   };
 
-  return (
+  return createPortal(
     <div
       data-testid={testId}
       data-quote-ignore-selection="true"
@@ -101,7 +142,7 @@ export function ChatQuoteSelectionToolbar({
         position: "fixed",
         top: `${floating.top}px`,
         left: `${floating.left}px`,
-        zIndex: 60,
+        zIndex: 85,
       }}
       className="gs-annotation-selection-bar rounded-full border p-1 flex items-center gap-1"
     >
@@ -123,6 +164,7 @@ export function ChatQuoteSelectionToolbar({
       <button
         type="button"
         data-testid="chat-quote-selection-annotate-btn"
+        title="对选中文字添加划词批注"
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           const picked = floating.quote;
@@ -133,8 +175,9 @@ export function ChatQuoteSelectionToolbar({
         className="gs-btn-ghost inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
       >
         <StudioIcon name="edit" size="xs" />
-        <span>就地批注</span>
+        <span>批注</span>
       </button>
-    </div>
+    </div>,
+    document.body,
   );
 }

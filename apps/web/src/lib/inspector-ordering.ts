@@ -46,7 +46,7 @@ export function sortJobsNewestFirst(jobs: readonly WorkerJob[]): WorkerJob[] {
 export interface JobActivityContext {
   ticketById?: ReadonlyMap<
     string,
-    Pick<SchedulingTicket, "status" | "recovery">
+    Pick<SchedulingTicket, "status" | "recovery" | "dependencyBlocked">
   >;
   mergeByTicketId?: ReadonlyMap<string, Pick<MergeQueueItem, "status">>;
 }
@@ -86,6 +86,8 @@ export function getWorkerActivityPriority(
     ticket?.status === "waiting_human" ||
     ticket?.status === "merge_blocked" ||
     ticket?.status === "ready_to_merge" ||
+    (ticket?.status === "waiting_deps" &&
+      Boolean(ticket?.dependencyBlocked?.abnormalUpstreams?.length)) ||
     mergeItem?.status === "needs_human" ||
     Boolean(ticket?.recovery)
   ) {
@@ -95,6 +97,7 @@ export function getWorkerActivityPriority(
   if (
     job.status === "queued" ||
     ticket?.status === "queued" ||
+    ticket?.status === "waiting_deps" ||
     hasAnyActiveSession
   ) {
     return 2;
@@ -271,6 +274,8 @@ export function getWorkerStatusLabel(status: WorkerJobStatus | string): string {
       return "启动中";
     case "planning":
       return "规划中";
+    case "waiting_deps":
+      return "等待前置";
     case "queued":
       return "排队中";
     case "needs_input":

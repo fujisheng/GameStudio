@@ -280,6 +280,11 @@ jobs:
           Set-Location apps/desktop
           node ../../scripts/stage-desktop-server.mjs --target "${{ matrix.target }}" --skip-if-arch-mismatch
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:TMPDIR = $env:RUNNER_TEMP
+          node ../../scripts/verify-desktop-server-smoke.mjs --runtime-dir src-tauri/resources/server-runtime
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path src-tauri/Cargo.toml --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx tauri build --config src-tauri/tauri.github.conf.json --target ${{ matrix.target }} --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = (node -p "require('./package.json').version").Trim()

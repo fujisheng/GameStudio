@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from "react";
 import { parseFidelityMandate } from "@gamestudio/protocol";
 import { FidelityMandateView } from "./FidelityMandateView";
 import { StudioIcon } from "./icons";
@@ -7,9 +15,13 @@ import {
   ChatInlineQuoteComposer,
   ChatQuoteSelectionToolbar,
   ComposerPendingQuotesBar,
+  copyTextSafely,
   MessageQuoteList,
+  QuoteContextMenu,
   QuoteSourceBadge,
   useChatQuoteHighlights,
+  useQuoteContextMenu,
+  type QuoteContextMenuItem,
 } from "./quotes";
 import { ChatComposerShell } from "./ui/ChatComposerShell";
 import { ChatScrollToBottomButton } from "./ui/ChatScrollToBottomButton";
@@ -22,7 +34,10 @@ import {
   appendPendingChatQuote,
   buildQuotedTargetIndex,
   buildWorkerEntryQuote,
+  extractChatSelectionQuote,
   getQuotedTargetSummary,
+  isEditableEventTarget,
+  shouldIgnoreCardSelectClick,
 } from "../lib/chat-quotes-ui";
 import {
   hasSendableChatQuoteContent,
@@ -445,6 +460,14 @@ export function WorkerLiveChatPanel({
   const sendPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const {
+    selectedCardId,
+    setSelectedCardId,
+    clearSelection,
+    contextMenu,
+    openContextMenu,
+    closeContextMenu,
+  } = useQuoteContextMenu();
 
   const pendingQuotes = controlledPendingQuotes ?? uncontrolledQuotes;
   const setPendingQuotes = useCallback(
@@ -625,6 +648,110 @@ export function WorkerLiveChatPanel({
     }
     handleStageQuote(updatedQuote);
   };
+
+  const handleEntryContextMenu = useCallback(
+    (
+      e: ReactMouseEvent<HTMLElement>,
+      entry: WorkerStreamEntry,
+      copyText: string,
+      options?: { isCard?: boolean },
+    ) => {
+      if (isEditableEventTarget(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const sel = typeof window !== "undefined" ? window.getSelection() : null;
+      const selQuote = canSendMessage
+        ? extractChatSelectionQuote(
+            streamInnerRef.current,
+            sel,
+            "worker_session",
+          )
+        : null;
+      const selectedText =
+        sel && !sel.isCollapsed ? sel.toString().trim() : "";
+
+      if (selQuote && selQuote.targetId === entry.id) {
+        openContextMenu(
+          e.clientX,
+          e.clientY,
+          [
+            {
+              id: "quote",
+              label: "引用选中内容",
+              icon: "quote",
+              onSelect: () => {
+                try {
+                  window.getSelection()?.removeAllRanges();
+                } catch {
+                  // ignore
+                }
+                handleStageQuote(selQuote);
+              },
+            },
+            {
+              id: "annotate",
+              label: "划词批注",
+              icon: "edit",
+              onSelect: () => {
+                try {
+                  window.getSelection()?.removeAllRanges();
+                } catch {
+                  // ignore
+                }
+                handleOpenInlineQuote(selQuote);
+              },
+            },
+            {
+              id: "copy",
+              label: "复制选中文本",
+              icon: "copy",
+              dividerBefore: true,
+              onSelect: () => void copyTextSafely(selQuote.quoteText),
+            },
+          ],
+          { headerLabel: selQuote.sourceLabel },
+        );
+        return;
+      }
+
+      const items: QuoteContextMenuItem[] = [];
+      if (canSendMessage) {
+        const entryQuote = buildWorkerEntryQuote(entry, {
+          roleLabel,
+          taskTitle,
+        });
+        items.push({
+          id: "quote",
+          label: options?.isCard ? "引用此内容" : "引用此消息",
+          icon: "quote",
+          onSelect: () => handleStageQuote(entryQuote),
+        });
+      }
+      const copyTarget = selectedText || copyText;
+      if (copyTarget) {
+        items.push({
+          id: "copy",
+          label: selectedText ? "复制选中文本" : "复制内容",
+          icon: "copy",
+          dividerBefore: items.length > 0,
+          onSelect: () => void copyTextSafely(copyTarget),
+        });
+      }
+      openContextMenu(e.clientX, e.clientY, items, {
+        cardId: entry.id,
+        headerLabel: options?.isCard ? formatProgressSubjectLabel(entry.subject) : roleLabel,
+      });
+    },
+    [
+      canSendMessage,
+      handleOpenInlineQuote,
+      handleStageQuote,
+      openContextMenu,
+      roleLabel,
+      taskTitle,
+    ],
+  );
 
   const lastEntryFingerprint = useMemo(() => {
     const last = displayEntries[displayEntries.length - 1];
@@ -858,6 +985,11 @@ export function WorkerLiveChatPanel({
         <div
           ref={featherScrollRef}
             onScroll={handleScroll}
+            onClick={(e) => {
+              if (!shouldIgnoreCardSelectClick(e) && selectedCardId) {
+                clearSelection();
+              }
+            }}
             data-testid="worker-chat-stream"
             className={`bg-[var(--gs-bg)] gs-selectable gs-scroll-feather ${streamHeightClass} overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane ${
               isCanvas ? "px-3.5 sm:px-8 py-4 sm:py-6" : "px-3.5 py-3"
@@ -919,10 +1051,18 @@ export function WorkerLiveChatPanel({
                         </button>
                         {expanded && (
                           <div
-                            className="gs-stream-reveal gs-worker-plain-prose pl-3 border-l border-[var(--gs-hairline)] text-[12.5px] text-[var(--gs-text-secondary)] break-words"
+                            className={`gs-stream-reveal gs-worker-plain-prose gs-quote-card-selectable pl-3 border-l border-[var(--gs-hairline)] text-[12.5px] text-[var(--gs-text-secondary)] break-words ${
+                              selectedCardId === entry.id ? "gs-quote-card-selected" : ""
+                            }`}
                             data-quote-target-id={entry.id}
                             data-quote-target-kind="worker_origin"
                             data-quote-source-label="任务目标"
+                            data-card-selected={selectedCardId === entry.id ? "true" : "false"}
+                            onContextMenu={(e) =>
+                              handleEntryContextMenu(e, entry, entry.body, {
+                                isCard: true,
+                              })
+                            }
                           >
                             <FidelityMandateView
                               rawText={entry.body}
@@ -961,6 +1101,9 @@ export function WorkerLiveChatPanel({
                         data-quote-target-kind="worker_user"
                         data-quote-source-label="制作人纠偏"
                         data-quote-state={entryQuoteSummary.state}
+                        onContextMenu={(e) =>
+                          handleEntryContextMenu(e, entry, entry.body)
+                        }
                         className={`group flex flex-col items-end gap-1 transition ${
                           isEntryHighlighted ? "gs-message-jump-highlight" : ""
                         } ${entryQuoteStateClass}`}
@@ -997,18 +1140,6 @@ export function WorkerLiveChatPanel({
                           <QuoteSourceBadge
                             targetId={entry.id}
                             summary={entryQuoteSummary}
-                            variant="message"
-                            canQuote={canSendMessage}
-                            onQuote={() =>
-                              handleStageQuote(
-                                buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
-                              )
-                            }
-                            onInlineAnnotate={() =>
-                              handleOpenInlineQuote(
-                                buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
-                              )
-                            }
                             onJumpToReference={() => {
                               if (entryQuoteSummary.state === "draft") {
                                 inputRef.current?.focus();
@@ -1346,9 +1477,21 @@ export function WorkerLiveChatPanel({
                         data-quote-target-kind="worker_progress"
                         data-quote-source-label={formatProgressSubjectLabel(entry.subject)}
                         data-quote-state={entryQuoteSummary.state}
-                        className={`group transition ${containerClass} ${
+                        data-card-selected={selectedCardId === entry.id ? "true" : "false"}
+                        onClick={(e) => {
+                          if (shouldIgnoreCardSelectClick(e)) return;
+                          setSelectedCardId(entry.id);
+                        }}
+                        onContextMenu={(e) =>
+                          handleEntryContextMenu(e, entry, entry.body, {
+                            isCard: true,
+                          })
+                        }
+                        className={`group gs-quote-card-selectable transition ${containerClass} ${
                           isEntryHighlighted ? "gs-message-jump-highlight" : ""
-                        } ${entryQuoteStateClass}`}
+                        } ${entryQuoteStateClass} ${
+                          selectedCardId === entry.id ? "gs-quote-card-selected" : ""
+                        }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
                           <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text-secondary)]">
@@ -1382,18 +1525,6 @@ export function WorkerLiveChatPanel({
                             <QuoteSourceBadge
                               targetId={entry.id}
                               summary={entryQuoteSummary}
-                              variant="message"
-                              canQuote={canSendMessage}
-                              onQuote={() =>
-                                handleStageQuote(
-                                  buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
-                                )
-                              }
-                              onInlineAnnotate={() =>
-                                handleOpenInlineQuote(
-                                  buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
-                                )
-                              }
                               onJumpToReference={() => {
                                 if (entryQuoteSummary.state === "draft") {
                                   inputRef.current?.focus();
@@ -1527,6 +1658,9 @@ export function WorkerLiveChatPanel({
                         roleLabel ? `${roleLabel} 回复` : "Worker 回复"
                       }
                       data-quote-state={entryQuoteSummary.state}
+                      onContextMenu={(e) =>
+                        handleEntryContextMenu(e, entry, entry.body)
+                      }
                       title={
                         entryClock
                           ? `${roleLabel} Worker · ${entryClock}`
@@ -1559,18 +1693,6 @@ export function WorkerLiveChatPanel({
                         <QuoteSourceBadge
                           targetId={entry.id}
                           summary={entryQuoteSummary}
-                          variant="message"
-                          canQuote={canSendMessage}
-                          onQuote={() =>
-                            handleStageQuote(
-                              buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
-                            )
-                          }
-                          onInlineAnnotate={() =>
-                            handleOpenInlineQuote(
-                              buildWorkerEntryQuote(entry, { roleLabel, taskTitle }),
-                            )
-                          }
                           onJumpToReference={() => {
                             if (entryQuoteSummary.state === "draft") {
                               inputRef.current?.focus();
@@ -1645,8 +1767,18 @@ export function WorkerLiveChatPanel({
           containerRef={streamInnerRef}
           sourceSession="worker_session"
           active={canSendMessage}
+          suppressed={Boolean(contextMenu?.open)}
           onQuoteSelection={handleStageQuote}
           onAnnotateSelection={handleOpenInlineQuote}
+        />
+
+        <QuoteContextMenu
+          open={Boolean(contextMenu?.open)}
+          x={contextMenu?.x ?? 0}
+          y={contextMenu?.y ?? 0}
+          headerLabel={contextMenu?.headerLabel}
+          items={contextMenu?.items ?? []}
+          onClose={closeContextMenu}
         />
 
         {/* 向上阅读历史时的新消息回到底部圆形悬浮钮 */}

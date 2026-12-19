@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LAN_DISCOVERY_UDP_PORT } from "@gamestudio/protocol";
+import { stripWindowsExtendedPathPrefix } from "./scheduling/process-spawn.js";
 
 /** 服务端运行配置与核心阈值常量 */
 export interface ServerConfig {
@@ -37,10 +38,18 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function resolveSafeConfiguredPath(rawPath: string): string {
+  const cleaned = stripWindowsExtendedPathPrefix(rawPath.trim());
+  if (/^[A-Za-z]:[\\/]/.test(cleaned) || cleaned.startsWith("\\\\")) {
+    return process.platform === "win32" ? path.win32.resolve(cleaned) : cleaned;
+  }
+  return path.resolve(cleaned);
+}
+
 function resolveWebDistDir(env: NodeJS.ProcessEnv): string | null {
   const explicitDir = env.STUDIO_WEB_DIST_DIR?.trim();
   if (explicitDir) {
-    return path.resolve(explicitDir);
+    return resolveSafeConfiguredPath(explicitDir);
   }
 
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -62,7 +71,7 @@ function resolveWebDistDir(env: NodeJS.ProcessEnv): string | null {
 /** 从环境变量解析 Server 配置并填充生产级默认值 */
 export function loadServerConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const dataDir = env.STUDIO_DATA_DIR?.trim()
-    ? path.resolve(env.STUDIO_DATA_DIR.trim())
+    ? resolveSafeConfiguredPath(env.STUDIO_DATA_DIR.trim())
     : path.join(os.homedir(), ".gamestudio");
 
   const tokenSecret =

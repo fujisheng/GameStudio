@@ -1,6 +1,6 @@
 ---
 status: canonical
-version: 1.1
+version: 1.2
 doc_type: architecture
 wiki: true
 ---
@@ -62,3 +62,25 @@ wiki: true
   - 仅在点击顶部「批注转任务」按钮或内联浮卡「去转任务」时，从任务报告/Wiki 左侧索引 `<aside>` 槽位平滑划出左侧批注栏（`data-placement="left"`；移动端 `< 1024px` 为左滑层并接入 `useBackOverlay`），彻底取消正文右侧额外弹出的批注窗口，也不挤占中间正文或全局右侧检查栏（`ExecutionInspectorDrawer`）空间；
   - 左侧批注栏以「勾选待转条目（取消勾选即保留为纯注释）→ 总控拆单提交 → 派生工单回溯」为主序列，序号 `1/2/3/4` 与正文边注严格一致；
   - 在右侧检查栏 `InspectorTaskReportBody` 内保留紧凑可折叠批注入口，在总控对话气泡顶部为 `reportReviewConversion` 消息渲染来源报告回跳条。
+
+---
+
+## v1.2 交互范式重构：卡片选中右键引用 & 纯划词批注（2026-12-19）
+
+围绕制作人实机反馈重构引用与批注边界，彻底取消卡片/区块显式操作按钮与整片卡片批注，实现全工作台统一体验：
+
+1. **交互范式二元分离（引用 vs. 批注）**
+   - **引用（Quote）**：
+     - 卡片/消息/状态行/列表项：采用「左键点击选中（`data-card-selected` + `.gs-quote-card-selected`）或右键自动选中 → `QuoteContextMenu` 上下文菜单 → 引用」（同时提供纯复制操作，**卡片级右键菜单严格不渲染任何批注动作**）。
+     - 局部文本：划选正文后弹出轻量浮动胶囊条（会话区 `ChatQuoteSelectionToolbar`、报告/Wiki/检查栏 `ReportInlineAnnotationLayer` 内的 `report-selection-toolbar`：`[引用]` + `[批注]`）或直接右键选区呼出菜单（`引用选中内容` / `划词批注` / `复制选中文本`）。
+   - **批注（Annotate · Selection-Only）**：
+     - **全工作台仅保留划词批注**，全面废除报告区块「批注此段」（`section-annotate-trigger-*`）、内联过程文档「批注此文档」（`process-artifact-annotate-btn`）、`ReportAnnotationsPanel` 无划词整篇批注表单、以及所有卡片级批注入口。
+     - 报告/Wiki/检查栏保持两步式交互：划选文本 → 轻浮胶囊条 → 点击「批注」后方才就地展开 `inline-annotation-composer`（落盘后以虚下划线 + 防碰撞右侧序号标回显）。
+2. **协议与跨视图引用总线扩展**
+   - `@gamestudio/protocol` 中的 `ChatQuoteSourceSessionSchema` 新增 `"task_report"` / `"wiki_doc"`，`ChatQuoteTargetKindSchema` 新增 `"task_report"` / `"wiki_doc"` / `"process_artifact"`，`formatChatQuotesForPrompt` 同步输出 `来源报告` / `来源文档` / `文档路径` / `所属章节` / `关联任务`。
+   - `StudioProvider` 提供 `stageQuoteToProjectChat` / `stageQuoteToGlobalChat` 队列及跨视图跳转支持（处于当前会话页时原地注入待发引用栏，避免关闭右侧停靠检查栏）。
+   - 已发送消息内的引用卡点击跳回原来源：`task_report` 跳回对应任务报告、`wiki_doc` 跳回对应 Wiki 文档、`process_artifact` 优先切到所属任务报告或归档产物视图。
+3. **全场景矩阵覆盖**
+   - **三大会话视图**：`ProjectDispatcherChatView`、`StudioGlobalDispatcherChatView`（含跨项目进度卡与子任务行 `global-capsule-job-*`）、`WorkerLiveChatPanel`（只读归档会话仅保留复制）以及 `TurnExecutionStatusCard` / `ExplorePlanPanel`。
+   - **任务报告与过程产物**：`ProjectTaskReportsView`（左侧列表 `task-report-item` / `legacy-artifact-item-*`、汇总区 6 类卡片、单任务详情、归档产物 Markdown/Text/JSON）、`TaskReportTypedBody` 内嵌过程文档容器以 `data-annotation-nested-root="true"` 隔离选区并挂载独立 `ReportInlineAnnotationLayer`。
+   - **项目 Wiki 与右侧停靠检查栏**：`ProjectKnowledgeBaseView`（左侧 `kb-doc-item` 右键、正文非选区右键、Markdown/Text/JSON 划词引用与划词批注）及 `InspectorTaskReportBody` / `ExecutionInspectorDrawer`。

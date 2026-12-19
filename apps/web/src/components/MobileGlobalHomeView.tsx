@@ -649,10 +649,12 @@ export function MobileGlobalHomeView({
                   能力库
                 </span>
               </span>
-              {studioSkillsCount > 0 && (
+              {studioSkillsCount > 0 ? (
                 <span className="text-[11.5px] gs-text-muted tabular-nums shrink-0">
                   {studioSkillsCount}
                 </span>
+              ) : (
+                <StudioIcon name="chevron-right" size="xs" tone="muted" />
               )}
             </button>
 

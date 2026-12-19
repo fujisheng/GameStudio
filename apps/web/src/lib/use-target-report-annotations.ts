@@ -9,6 +9,7 @@ import {
   type ReportAnnotationTargetKind,
   type UpdateReportAnnotationInput,
 } from "./api";
+import { preserveIfUnchanged } from "./stable-refresh";
 
 export interface ReportAnnotationTargetDescriptor {
   targetKind: ReportAnnotationTargetKind;
@@ -81,6 +82,8 @@ export function useTargetReportAnnotations({
   const [error, setError] = useState<string | null>(null);
 
   const activeTargetSignatureRef = useRef<string>("");
+  const loadedSignatureRef = useRef<string | null>(null);
+  const reqSeqRef = useRef(0);
   const currentSignature = target
     ? `${projectId}::${target.targetKind}::${target.targetKey}`
     : "";
@@ -98,39 +101,67 @@ export function useTargetReportAnnotations({
       !targetKey ||
       typeof api.listReportAnnotations !== "function"
     ) {
+      loadedSignatureRef.current = null;
+      reqSeqRef.current += 1;
       setAnnotations([]);
       setConversions([]);
       setError(null);
+      setLoading(false);
       return;
     }
 
     const requestSig = `${projectId}::${targetKind}::${targetKey}`;
-    setLoading(true);
-    setError(null);
+    const isSameTargetLoaded = loadedSignatureRef.current === requestSig;
+    const reqSeq = ++reqSeqRef.current;
+    if (!isSameTargetLoaded) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await api.listReportAnnotations(projectId, {
         targetKind,
         targetKey,
       });
-      if (activeTargetSignatureRef.current !== requestSig) return;
+      if (
+        activeTargetSignatureRef.current !== requestSig ||
+        reqSeqRef.current !== reqSeq
+      ) {
+        return;
+      }
+      loadedSignatureRef.current = requestSig;
       const list = Array.isArray(res?.annotations) ? res.annotations : [];
       const convList = Array.isArray(res?.conversions) ? res.conversions : [];
-      setAnnotations(sortAnnotationsChronologically(list));
-      setConversions(convList);
+      const sorted = sortAnnotationsChronologically(list);
+      setAnnotations((prev) => preserveIfUnchanged(prev, sorted));
+      setConversions((prev) => preserveIfUnchanged(prev, convList));
+      setError(null);
     } catch (err) {
-      if (activeTargetSignatureRef.current === requestSig) {
+      if (
+        activeTargetSignatureRef.current === requestSig &&
+        reqSeqRef.current === reqSeq &&
+        !isSameTargetLoaded
+      ) {
         setError(err instanceof Error ? err.message : "加载报告批注失败");
       }
     } finally {
-      if (activeTargetSignatureRef.current === requestSig) {
+      if (
+        activeTargetSignatureRef.current === requestSig &&
+        reqSeqRef.current === reqSeq
+      ) {
         setLoading(false);
       }
     }
   }, [projectId, targetKind, targetKey]);
 
   useEffect(() => {
+    if (loadedSignatureRef.current !== currentSignature) {
+      reqSeqRef.current += 1;
+      setAnnotations([]);
+      setConversions([]);
+      setError(null);
+    }
     void reload();
-  }, [reload, refreshTrigger]);
+  }, [currentSignature, reload, refreshTrigger]);
 
   const createAnnotation = useCallback(
     async (

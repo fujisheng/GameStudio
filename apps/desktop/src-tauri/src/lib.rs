@@ -484,24 +484,29 @@ where
 }
 
 pub fn read_bundled_runtime_fingerprint(studio_root: &Path) -> BundledRuntimeFingerprint {
-    let server_version = fs::read_to_string(studio_root.join("apps/server/package.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .and_then(|v| {
-            v.get("version")
-                .and_then(|s| s.as_str())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        });
-    let web_build_id = fs::read_to_string(studio_root.join("apps/web/dist/build-meta.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-        .and_then(|v| {
-            v.get("buildId")
-                .and_then(|s| s.as_str())
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        });
+    let clean_root = normalize_windows_verbatim_path(studio_root);
+    let server_version =
+        fs::read_to_string(join_path_segments(&clean_root, &["apps", "server", "package.json"]))
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|v| {
+                v.get("version")
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+            });
+    let web_build_id = fs::read_to_string(join_path_segments(
+        &clean_root,
+        &["apps", "web", "dist", "build-meta.json"],
+    ))
+    .ok()
+    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+    .and_then(|v| {
+        v.get("buildId")
+            .and_then(|s| s.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    });
     BundledRuntimeFingerprint {
         server_version,
         web_build_id,
@@ -816,6 +821,183 @@ fn read_log_tail(log_path: &Path, max_lines: usize) -> String {
     lines[start..].join(" | ")
 }
 
+/// 读取本次启动尝试新增的日志摘要：优先保留前部错误标题行 + 后部堆栈尾行，
+/// 避免较长堆栈把 `Error: ...` 顶行截断，并隔离历史日志噪音。
+pub fn read_launch_failure_excerpt(
+    log_path: &Path,
+    start_offset: u64,
+    max_lines: usize,
+) -> String {
+    let max_lines = max_lines.max(2);
+    let raw_slice = fs::read(log_path)
+        .ok()
+        .map(|bytes| {
+            let start = usize::try_from(start_offset).unwrap_or(bytes.len());
+            if start < bytes.len() {
+                String::from_utf8_lossy(&bytes[start..]).into_owned()
+            } else {
+                String::new()
+            }
+        })
+        .unwrap_or_default();
+
+    let lines: Vec<&str> = raw_slice
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+
+    if lines.is_empty() {
+        return read_log_tail(log_path, max_lines);
+    }
+    if lines.len() <= max_lines {
+        return lines.join(" | ");
+    }
+    let head_count = 3.min(max_lines.saturating_sub(1));
+    let tail_count = max_lines.saturating_sub(head_count);
+    let mut selected: Vec<&str> = Vec::with_capacity(max_lines + 1);
+    selected.extend_from_slice(&lines[..head_count]);
+    selected.push("...");
+    selected.extend_from_slice(&lines[lines.len().saturating_sub(tail_count)..]);
+    selected.join(" | ")
+}
+
+fn is_windows_reserved_device_name(seg: &str) -> bool {
+    let stem = seg.split('.').next().unwrap_or(seg);
+    matches!(
+        stem.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// 剥离 Windows Win32 verbatim/扩展长度路径前缀（`\\?\C:\...` -> `C:\...`、
+/// `\\?\UNC\server\share\...` -> `\\server\share\...`）并将混用正斜杠规范为反斜杠。
+///
+/// Tauri v2 在 Windows 上 `app.path().resource_dir()` 返回 `std::fs::canonicalize()`
+/// 产生的 `\\?\` 路径，直接传给 Node.js v22.20+（如 v22.24.0）会在 `run_main` / `realpathSync`
+/// 触发 `EISDIR: lstat 'C:\'` 崩溃（nodejs/node#60435）。
+pub fn strip_windows_verbatim_prefix(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let is_unc_verbatim = raw.len() >= 9
+        && raw.starts_with(r"\\?\")
+        && raw[4..7].eq_ignore_ascii_case("UNC")
+        && matches!(bytes.get(7), Some(b'\\') | Some(b'/'));
+    let is_drive_verbatim = raw.len() >= 7
+        && raw.starts_with(r"\\?\")
+        && bytes[4].is_ascii_alphabetic()
+        && bytes[5] == b':'
+        && matches!(bytes[6], b'\\' | b'/');
+
+    if !is_unc_verbatim && !is_drive_verbatim {
+        return raw.to_string();
+    }
+
+    let candidate = if is_unc_verbatim {
+        format!(r"\\{}", raw[8..].replace('/', r"\"))
+    } else {
+        raw[4..].replace('/', r"\")
+    };
+
+    if candidate.len() >= 248 {
+        return raw.to_string();
+    }
+
+    for (idx, seg) in candidate.split('\\').filter(|s| !s.is_empty()).enumerate() {
+        if idx == 0 && seg.len() == 2 && seg.as_bytes()[0].is_ascii_alphabetic() && seg.as_bytes()[1] == b':' {
+            continue;
+        }
+        if seg == "."
+            || seg == ".."
+            || seg.ends_with('.')
+            || seg.ends_with(' ')
+            || is_windows_reserved_device_name(seg)
+        {
+            return raw.to_string();
+        }
+    }
+
+    candidate
+}
+
+fn normalize_windows_verbatim_path(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let cleaned = strip_windows_verbatim_prefix(&raw);
+    PathBuf::from(cleaned)
+}
+
+fn join_path_segments(base: &Path, segments: &[&str]) -> PathBuf {
+    let mut out = base.to_path_buf();
+    for seg in segments {
+        out.push(seg);
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedServerLaunchPaths {
+    pub root: PathBuf,
+    pub node_bin: PathBuf,
+    pub entry_js: PathBuf,
+    pub web_dist: PathBuf,
+    pub data_dir: PathBuf,
+}
+
+pub fn prepare_server_launch_paths(
+    resolved_root: &Path,
+    node_bin: &Path,
+    data_dir: &Path,
+    is_windows: bool,
+) -> PreparedServerLaunchPaths {
+    let root_str = strip_windows_verbatim_prefix(&resolved_root.to_string_lossy());
+    let node_str = strip_windows_verbatim_prefix(&node_bin.to_string_lossy());
+    let data_str = strip_windows_verbatim_prefix(&data_dir.to_string_lossy());
+
+    if is_windows {
+        let root_win = root_str.replace('/', r"\");
+        let node_win = node_str.replace('/', r"\");
+        let data_win = data_str.replace('/', r"\");
+        let entry_win = join_subpath(&root_win, &["apps", "server", "dist", "index.js"], true);
+        let web_win = join_subpath(&root_win, &["apps", "web", "dist"], true);
+        return PreparedServerLaunchPaths {
+            root: PathBuf::from(root_win),
+            node_bin: PathBuf::from(node_win),
+            entry_js: PathBuf::from(entry_win),
+            web_dist: PathBuf::from(web_win),
+            data_dir: PathBuf::from(data_win),
+        };
+    }
+
+    let root = PathBuf::from(root_str);
+    PreparedServerLaunchPaths {
+        entry_js: join_path_segments(&root, &["apps", "server", "dist", "index.js"]),
+        web_dist: join_path_segments(&root, &["apps", "web", "dist"]),
+        root,
+        node_bin: PathBuf::from(node_str),
+        data_dir: PathBuf::from(data_str),
+    }
+}
+
 pub fn parse_windows_netstat_listening_pids(output: &str, port: u16) -> Vec<u32> {
     let port_suffix = format!(":{port}");
     let mut pids = Vec::new();
@@ -1050,30 +1232,38 @@ pub fn build_enriched_path_with(
     existing_path: Option<&str>,
 ) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(parent) = parent_dir_str(&node_bin.to_string_lossy(), is_windows) {
+    let clean_node_str = if is_windows {
+        strip_windows_verbatim_prefix(&node_bin.to_string_lossy())
+    } else {
+        node_bin.to_string_lossy().into_owned()
+    };
+    if let Some(parent) = parent_dir_str(&clean_node_str, is_windows) {
         parts.push(parent);
     }
 
     if is_windows {
-        if let Some(home) = home_dir.map(str::trim).filter(|s| !s.is_empty()) {
-            parts.push(join_subpath(home, &[".opencode", "bin"], true));
-            parts.push(join_subpath(home, &[".local", "bin"], true));
-            parts.push(join_subpath(home, &[".antigravity", "bin"], true));
-            parts.push(join_subpath(home, &[".bun", "bin"], true));
-            parts.push(join_subpath(home, &["scoop", "shims"], true));
+        if let Some(home_raw) = home_dir.map(str::trim).filter(|s| !s.is_empty()) {
+            let home = strip_windows_verbatim_prefix(home_raw);
+            parts.push(join_subpath(&home, &[".opencode", "bin"], true));
+            parts.push(join_subpath(&home, &[".local", "bin"], true));
+            parts.push(join_subpath(&home, &[".antigravity", "bin"], true));
+            parts.push(join_subpath(&home, &[".bun", "bin"], true));
+            parts.push(join_subpath(&home, &["scoop", "shims"], true));
         }
-        if let Some(ad) = app_data.map(str::trim).filter(|s| !s.is_empty()) {
-            parts.push(join_subpath(ad, &["npm"], true));
+        if let Some(ad_raw) = app_data.map(str::trim).filter(|s| !s.is_empty()) {
+            let ad = strip_windows_verbatim_prefix(ad_raw);
+            parts.push(join_subpath(&ad, &["npm"], true));
         }
-        if let Some(lad) = local_app_data.map(str::trim).filter(|s| !s.is_empty()) {
-            parts.push(join_subpath(lad, &["Programs", "Antigravity", "bin"], true));
-            parts.push(join_subpath(lad, &["pnpm"], true));
+        if let Some(lad_raw) = local_app_data.map(str::trim).filter(|s| !s.is_empty()) {
+            let lad = strip_windows_verbatim_prefix(lad_raw);
+            parts.push(join_subpath(&lad, &["Programs", "Antigravity", "bin"], true));
+            parts.push(join_subpath(&lad, &["pnpm"], true));
         }
         if let Some(existing) = existing_path {
             for raw in existing.split(';') {
-                let clean = raw.trim().trim_matches('"').trim();
+                let clean = strip_windows_verbatim_prefix(raw.trim().trim_matches('"').trim());
                 if !clean.is_empty() {
-                    parts.push(clean.to_string());
+                    parts.push(clean);
                 }
             }
         }
@@ -1179,16 +1369,17 @@ pub fn find_node_binary_for_root_with(
     if let Some(explicit) = explicit_node_env {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
-            let p = PathBuf::from(trimmed);
+            let p = normalize_windows_verbatim_path(&PathBuf::from(trimmed));
             if p.is_file() {
                 return Some(p);
             }
         }
     }
 
+    let clean_root = normalize_windows_verbatim_path(studio_root);
     let bin_name = if cfg!(windows) { "node.exe" } else { "node" };
-    if !studio_root.as_os_str().is_empty() {
-        let bundled = studio_root.join("bin").join(bin_name);
+    if !clean_root.as_os_str().is_empty() {
+        let bundled = clean_root.join("bin").join(bin_name);
         if bundled.is_file() {
             return Some(bundled);
         }
@@ -1301,7 +1492,8 @@ fn find_node_binary() -> Option<PathBuf> {
 }
 
 fn has_server_entry(dir: &Path) -> bool {
-    dir.join("apps/server/dist/index.js").is_file()
+    let clean = normalize_windows_verbatim_path(dir);
+    join_path_segments(&clean, &["apps", "server", "dist", "index.js"]).is_file()
 }
 
 pub fn resolve_studio_root_with(
@@ -1314,7 +1506,7 @@ pub fn resolve_studio_root_with(
     if let Some(explicit) = explicit_env {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
-            let p = PathBuf::from(trimmed);
+            let p = normalize_windows_verbatim_path(&PathBuf::from(trimmed));
             if has_server_entry(&p) {
                 return Some(ResolvedServerRoot {
                     root: p,
@@ -1325,7 +1517,8 @@ pub fn resolve_studio_root_with(
     }
 
     if let Some(cwd_path) = cwd {
-        for ancestor in cwd_path.ancestors().take(7) {
+        let clean_cwd = normalize_windows_verbatim_path(cwd_path);
+        for ancestor in clean_cwd.ancestors().take(7) {
             if has_server_entry(ancestor) {
                 return Some(ResolvedServerRoot {
                     root: ancestor.to_path_buf(),
@@ -1336,9 +1529,10 @@ pub fn resolve_studio_root_with(
     }
 
     if let Some(res_dir) = resource_dir {
+        let clean_res = normalize_windows_verbatim_path(res_dir);
         for candidate in [
-            res_dir.join("server-runtime"),
-            res_dir.join("resources/server-runtime"),
+            clean_res.join("server-runtime"),
+            join_path_segments(&clean_res, &["resources", "server-runtime"]),
         ] {
             if has_server_entry(&candidate) {
                 return Some(ResolvedServerRoot {
@@ -1350,8 +1544,9 @@ pub fn resolve_studio_root_with(
     }
 
     if let Some(exe) = exe_path {
-        if let Some(contents_dir) = exe.parent().and_then(Path::parent) {
-            let mac_bundled = contents_dir.join("Resources/server-runtime");
+        let clean_exe = normalize_windows_verbatim_path(exe);
+        if let Some(contents_dir) = clean_exe.parent().and_then(Path::parent) {
+            let mac_bundled = join_path_segments(contents_dir, &["Resources", "server-runtime"]);
             if has_server_entry(&mac_bundled) {
                 return Some(ResolvedServerRoot {
                     root: mac_bundled,
@@ -1359,7 +1554,7 @@ pub fn resolve_studio_root_with(
                 });
             }
         }
-        if let Some(exe_parent) = exe.parent() {
+        if let Some(exe_parent) = clean_exe.parent() {
             let sibling_bundled = exe_parent.join("server-runtime");
             if has_server_entry(&sibling_bundled) {
                 return Some(ResolvedServerRoot {
@@ -1379,9 +1574,10 @@ pub fn resolve_studio_root_with(
     }
 
     if let Some(legacy) = legacy_root {
-        if has_server_entry(legacy) {
+        let clean_legacy = normalize_windows_verbatim_path(legacy);
+        if has_server_entry(&clean_legacy) {
             return Some(ResolvedServerRoot {
-                root: legacy.to_path_buf(),
+                root: clean_legacy,
                 source: "legacy",
             });
         }
@@ -1411,7 +1607,7 @@ fn resolve_studio_root(resource_dir: Option<&Path>) -> Option<ResolvedServerRoot
 }
 
 fn current_app_bundle_path() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
+    let exe = normalize_windows_verbatim_path(&std::env::current_exe().ok()?);
     for ancestor in exe.ancestors() {
         if ancestor.extension().and_then(|e| e.to_str()) == Some("app") {
             return Some(ancestor.to_path_buf());
@@ -1506,18 +1702,23 @@ fn spawn_local_server_on_port_with_context(
         "未找到内置或本地 GameStudio 服务端运行目录（server-runtime / GAMESTUDIO_ROOT）"
             .to_string()
     })?;
-    let data_dir = data_dir_override
+    let data_dir_raw = data_dir_override
         .map(Path::to_path_buf)
         .unwrap_or_else(resolve_data_dir);
-    let node_bin = find_node_binary_for_root(&resolved.root)
+    let node_bin_raw = find_node_binary_for_root(&resolved.root)
         .ok_or_else(|| "未找到本机或内置 Node.js 运行环境".to_string())?;
-    let entry_js = resolved.root.join("apps/server/dist/index.js");
-    if !entry_js.is_file() {
-        return Err(format!("服务端入口不存在: {}", entry_js.display()));
+    let launch = prepare_server_launch_paths(
+        &resolved.root,
+        &node_bin_raw,
+        &data_dir_raw,
+        cfg!(windows),
+    );
+    if !launch.entry_js.is_file() {
+        return Err(format!("服务端入口不存在: {}", launch.entry_js.display()));
     }
-    let web_dist = resolved.root.join("apps/web/dist");
-    let _ = fs::create_dir_all(&data_dir);
-    let log_path = daemon_log_path(&data_dir);
+    let _ = fs::create_dir_all(&launch.data_dir);
+    let log_path = daemon_log_path(&launch.data_dir);
+    let log_start_offset = fs::metadata(&log_path).map(|m| m.len()).unwrap_or(0);
 
     let (stdout_stdio, stderr_stdio) = match OpenOptions::new()
         .create(true)
@@ -1531,12 +1732,23 @@ fn spawn_local_server_on_port_with_context(
         Err(_) => (Stdio::null(), Stdio::null()),
     };
 
-    let enriched_path = build_enriched_path(&node_bin);
+    let enriched_path = build_enriched_path(&launch.node_bin);
 
-    let mut cmd = Command::new(&node_bin);
-    cmd.arg(&entry_js)
-        .current_dir(&resolved.root)
-        .env("STUDIO_DATA_DIR", &data_dir)
+    append_desktop_launch_log(
+        &launch.data_dir,
+        &format!(
+            "spawning local server on :{port} (source={}, node={}, entry={}, cwd={})",
+            resolved.source,
+            launch.node_bin.display(),
+            launch.entry_js.display(),
+            launch.root.display(),
+        ),
+    );
+
+    let mut cmd = Command::new(&launch.node_bin);
+    cmd.arg(&launch.entry_js)
+        .current_dir(&launch.root)
+        .env("STUDIO_DATA_DIR", &launch.data_dir)
         .env("STUDIO_HOST", "0.0.0.0")
         .env("STUDIO_PORT", port.to_string())
         .env("PATH", enriched_path)
@@ -1544,8 +1756,8 @@ fn spawn_local_server_on_port_with_context(
         .stdout(stdout_stdio)
         .stderr(stderr_stdio);
 
-    if web_dist.join("index.html").is_file() {
-        cmd.env("STUDIO_WEB_DIST_DIR", &web_dist);
+    if launch.web_dist.join("index.html").is_file() {
+        cmd.env("STUDIO_WEB_DIST_DIR", &launch.web_dist);
     }
 
     if let Ok(admin_pwd) = std::env::var("STUDIO_ADMIN_PASSWORD") {
@@ -1557,11 +1769,12 @@ fn spawn_local_server_on_port_with_context(
 
     if let Some(tmp_dir) = resolve_tmp_dir_with(
         std::env::var("TMPDIR").ok(),
-        &data_dir,
+        &launch.data_dir,
         Path::new(LEGACY_LOCAL_DATA_DIR).exists(),
     ) {
-        let _ = fs::create_dir_all(&tmp_dir);
-        cmd.env("TMPDIR", tmp_dir);
+        let clean_tmp = normalize_windows_verbatim_path(&tmp_dir);
+        let _ = fs::create_dir_all(&clean_tmp);
+        cmd.env("TMPDIR", clean_tmp);
     }
 
     #[cfg(unix)]
@@ -1610,7 +1823,7 @@ fn spawn_local_server_on_port_with_context(
 
         match child.try_wait() {
             Ok(Some(status)) => {
-                let tail = read_log_tail(&log_path, 8);
+                let tail = read_launch_failure_excerpt(&log_path, log_start_offset, 10);
                 if let Ok(mut pid_guard) = state.daemon_pid.lock() {
                     *pid_guard = None;
                 }
@@ -1639,7 +1852,7 @@ fn spawn_local_server_on_port_with_context(
         return Ok(true);
     }
 
-    let tail = read_log_tail(&log_path, 8);
+    let tail = read_launch_failure_excerpt(&log_path, log_start_offset, 10);
     Err(if tail.is_empty() {
         format!(
             "等待本机服务端 (:{port}) 就绪超时，请查看日志: {}",
@@ -2386,8 +2599,9 @@ fn relaunch_desktop_in_place(app: &AppHandle, _data_dir: &Path) {
 
     #[cfg(windows)]
     {
-        if let Ok(exe_path) = std::env::current_exe() {
-            let lock_path = desktop_instance_lock_path(_data_dir);
+        if let Ok(exe_path_raw) = std::env::current_exe() {
+            let exe_path = normalize_windows_verbatim_path(&exe_path_raw);
+            let lock_path = normalize_windows_verbatim_path(&desktop_instance_lock_path(_data_dir));
             let script = format!(
                 "$oldPid={current_pid}; $exe='{}'; $lock='{}'; \
                  for ($i=0; $i -lt 80; $i++) {{ if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) {{ break }}; Start-Sleep -Milliseconds 100 }}; \
@@ -3254,7 +3468,12 @@ mod tests {
 
         let home_dir = tmp.join("home");
         for ver in ["v9.11.2", "v22.9.0", "v24.22.2"] {
-            let nvm_bin = home_dir.join(".nvm/versions/node").join(ver).join("bin");
+            let ver_dir = join_path_segments(&home_dir, &[".nvm", "versions", "node", ver]);
+            let nvm_bin = if cfg!(windows) {
+                ver_dir
+            } else {
+                ver_dir.join("bin")
+            };
             fs::create_dir_all(&nvm_bin).unwrap();
             fs::write(nvm_bin.join(bundled_node_name), "node").unwrap();
         }
@@ -3270,12 +3489,18 @@ mod tests {
         let picked_nvm =
             find_node_binary_for_root_with(&studio_root, None, None, Some(&home_dir), &[])
                 .expect("should find nvm node");
-        assert_eq!(
-            picked_nvm,
-            home_dir
-                .join(".nvm/versions/node/v24.22.2/bin")
-                .join(bundled_node_name)
-        );
+        let expected_nvm = if cfg!(windows) {
+            join_path_segments(
+                &home_dir,
+                &[".nvm", "versions", "node", "v24.22.2", bundled_node_name],
+            )
+        } else {
+            join_path_segments(
+                &home_dir,
+                &[".nvm", "versions", "node", "v24.22.2", "bin", bundled_node_name],
+            )
+        };
+        assert_eq!(picked_nvm, expected_nvm);
 
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -3773,6 +3998,209 @@ Active Connections
         );
 
         drop(guard);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn strips_windows_verbatim_and_unc_prefixes_while_preserving_edge_cases() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(
+                r"\\?\C:\Users\Alice\AppData\Local\GameStudio\server-runtime\apps/server/dist/index.js"
+            ),
+            r"C:\Users\Alice\AppData\Local\GameStudio\server-runtime\apps\server\dist\index.js"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\d:/GameStudio/server-runtime"),
+            r"d:\GameStudio\server-runtime"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(
+                r"\\?\UNC\fileserver\share\GameStudio\apps/server/dist/index.js"
+            ),
+            r"\\fileserver\share\GameStudio\apps\server\dist\index.js"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix("/Applications/GameStudio.app/Contents/Resources"),
+            "/Applications/GameStudio.app/Contents/Resources"
+        );
+        // Reserved Win32 device names and >248-byte paths must keep verbatim prefix intact
+        let reserved = r"\\?\C:\Users\Alice\CON\file.js";
+        assert_eq!(strip_windows_verbatim_prefix(reserved), reserved);
+        let long_path = format!(r"\\?\C:\{}\index.js", "a".repeat(250));
+        assert_eq!(strip_windows_verbatim_prefix(&long_path), long_path);
+    }
+
+    #[test]
+    fn prepares_server_launch_paths_without_verbatim_prefix_or_mixed_slashes() {
+        let prepared = prepare_server_launch_paths(
+            Path::new(r"\\?\C:\Users\Alice\AppData\Local\GameStudio\server-runtime"),
+            Path::new(r"\\?\C:\Users\Alice\AppData\Local\GameStudio\server-runtime\bin\node.exe"),
+            Path::new(r"\\?\C:\Users\Alice\.gamestudio"),
+            true,
+        );
+        assert_eq!(
+            prepared.root.to_string_lossy(),
+            r"C:\Users\Alice\AppData\Local\GameStudio\server-runtime"
+        );
+        assert_eq!(
+            prepared.node_bin.to_string_lossy(),
+            r"C:\Users\Alice\AppData\Local\GameStudio\server-runtime\bin\node.exe"
+        );
+        assert_eq!(
+            prepared.entry_js.to_string_lossy(),
+            r"C:\Users\Alice\AppData\Local\GameStudio\server-runtime\apps\server\dist\index.js"
+        );
+        assert_eq!(
+            prepared.web_dist.to_string_lossy(),
+            r"C:\Users\Alice\AppData\Local\GameStudio\server-runtime\apps\web\dist"
+        );
+        assert_eq!(
+            prepared.data_dir.to_string_lossy(),
+            r"C:\Users\Alice\.gamestudio"
+        );
+        assert!(!prepared.entry_js.to_string_lossy().contains('/'));
+        assert!(!prepared.entry_js.to_string_lossy().starts_with(r"\\?\"));
+    }
+
+    #[test]
+    fn builds_enriched_path_stripping_windows_verbatim_prefix() {
+        let win_path = build_enriched_path_with(
+            Path::new(r"\\?\C:\Users\Alice\AppData\Local\GameStudio\server-runtime\bin\node.exe"),
+            true,
+            Some(r"\\?\C:\Users\Alice"),
+            Some(r"C:\Users\Alice\AppData\Roaming"),
+            Some(r"C:\Users\Alice\AppData\Local"),
+            Some(r"C:\Windows\System32"),
+        );
+        assert!(!win_path.contains(r"\\?\"), "PATH must not leak verbatim prefix: {win_path}");
+        let entries: Vec<&str> = win_path.split(';').collect();
+        assert!(entries.contains(&r"C:\Users\Alice\AppData\Local\GameStudio\server-runtime\bin"));
+        assert!(entries.contains(&r"C:\Users\Alice\.local\bin"));
+    }
+
+    #[test]
+    fn extracts_launch_failure_excerpt_from_current_attempt_keeping_header_and_tail() {
+        let tmp = std::env::temp_dir().join(format!("gs-log-excerpt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let log_path = tmp.join("server-daemon.log");
+
+        let stale_prefix = "old stale boot log line 1\nold stale boot log line 2\n";
+        fs::write(&log_path, stale_prefix).unwrap();
+        let offset = fs::metadata(&log_path).unwrap().len();
+
+        let new_attempt = [
+            "Error: EISDIR: illegal operation on a directory, lstat 'C:\\'",
+            "    at Object.realpathSync (node:fs:2744:25)",
+            "    at toRealPath (node:internal/modules/helpers:61:13)",
+            "    at Module._findPath (node:internal/modules/cjs/loader:746:22)",
+            "    at resolveMainPath (node:internal/modules/run_main:39:23)",
+            "    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:163:20)",
+            "    at node:internal/main/run_main_module:36:49 {",
+            "  errno: -4068,",
+            "  code: 'EISDIR',",
+            "  syscall: 'lstat',",
+            "  path: 'C:\\'",
+            "}",
+            "Node.js v22.24.0",
+        ]
+        .join("\n");
+        let mut f = OpenOptions::new().append(true).open(&log_path).unwrap();
+        writeln!(f, "{new_attempt}").unwrap();
+
+        let excerpt = read_launch_failure_excerpt(&log_path, offset, 8);
+        assert!(
+            !excerpt.contains("old stale boot log"),
+            "excerpt must ignore previous run logs: {excerpt}"
+        );
+        assert!(
+            excerpt.contains("Error: EISDIR"),
+            "excerpt must preserve top error headline: {excerpt}"
+        );
+        assert!(
+            excerpt.contains("Node.js v22.24.0"),
+            "excerpt must preserve trailing diagnostic lines: {excerpt}"
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn spawn_local_server_succeeds_when_resource_dir_is_canonicalized_verbatim_path() {
+        let Some(node_bin) = find_node_binary() else {
+            panic!("node.exe must exist on Windows test runner");
+        };
+
+        let tmp = std::env::temp_dir().join(format!("gs-win-verbatim-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let data_dir = tmp.join("data");
+        let res_dir = tmp.join("Resources");
+        let server_runtime = res_dir.join("server-runtime");
+        let entry_dir = join_path_segments(&server_runtime, &["apps", "server", "dist"]);
+        let web_dir = join_path_segments(&server_runtime, &["apps", "web", "dist"]);
+        fs::create_dir_all(&entry_dir).unwrap();
+        fs::create_dir_all(&web_dir).unwrap();
+        fs::create_dir_all(server_runtime.join("bin")).unwrap();
+        fs::copy(&node_bin, server_runtime.join("bin").join("node.exe")).unwrap();
+        fs::write(web_dir.join("index.html"), "<html>ok</html>").unwrap();
+
+        let entry_js = entry_dir.join("index.js");
+        fs::write(
+            &entry_js,
+            r#"const http = require("node:http");
+const port = Number(process.env.STUDIO_PORT || 0);
+const badArgs = [process.argv[1], process.cwd(), process.env.STUDIO_WEB_DIST_DIR, process.env.STUDIO_DATA_DIR]
+  .filter((v) => typeof v === "string" && v.startsWith("\\\\?\\"));
+if (badArgs.length > 0) {
+  console.error("Verbatim prefix leaked to node process:", badArgs);
+  process.exit(2);
+}
+const srv = http.createServer((req, res) => {
+  if (req.url === "/healthz") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", port, argv1: process.argv[1] }));
+    return;
+  }
+  res.writeHead(404);
+  res.end();
+});
+srv.listen(port, "127.0.0.1");
+"#,
+        )
+        .unwrap();
+
+        // std::fs::canonicalize on Windows produces a real \\?\C:\... verbatim path,
+        // matching Tauri v2's app.path().resource_dir() on Windows installations.
+        let verbatim_res_dir = fs::canonicalize(&res_dir).unwrap();
+        assert!(
+            verbatim_res_dir.to_string_lossy().starts_with(r"\\?\"),
+            "expected Windows canonicalize to return verbatim path, got {}",
+            verbatim_res_dir.display()
+        );
+
+        let probe_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let test_port = probe_listener.local_addr().unwrap().port();
+        drop(probe_listener);
+
+        let state = DesktopState::default();
+        let started = spawn_local_server_on_port_with_context(
+            &state,
+            test_port,
+            Some(&verbatim_res_dir),
+            Some(&data_dir),
+            Some(Path::new(r"C:\")),
+            Duration::from_secs(10),
+        )
+        .expect("Windows verbatim resource_dir must launch node.exe cleanly without EISDIR");
+        assert!(started);
+        assert_eq!(probe_local_server_health(test_port), LocalServerProbe::Healthy);
+
+        if let Some(pid) = state.daemon_pid.lock().unwrap().take() {
+            let _ = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .status();
+        }
         let _ = fs::remove_dir_all(&tmp);
     }
 }

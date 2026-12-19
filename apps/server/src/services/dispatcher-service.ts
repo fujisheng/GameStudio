@@ -56,6 +56,9 @@ import {
   type TasteProfile,
   type TasteProfileCategory,
   type TasteProfileScope,
+  type TicketDependencyBlockedState,
+  type TicketDependencyProgress,
+  type TicketDependencySpec,
   type UpdateReportAnnotationInput,
   type UpsertTaskReportInput,
   type WorkerLiveActivityProtocol,
@@ -246,6 +249,11 @@ export interface OrcaWorkerJob {
   intentLane?: IntentLane | null;
   sprintContract?: SprintContract | null;
   dependsOnJobIds: string[];
+  ticketStatus?: string | null;
+  dependencySpec?: TicketDependencySpec | null;
+  dependencyBlocked?: TicketDependencyBlockedState | null;
+  dependencyProgress?: TicketDependencyProgress | null;
+  drainDeferCount?: number;
   attemptNo: number;
   maxAutoHealRounds: number;
   status: OrcaWorkerJobStatus;
@@ -3632,11 +3640,15 @@ export class DispatcherService {
   private enrichJobWithTicketFidelity(
     job: OrcaWorkerJob,
     preloadedTicket?: {
+      status?: string | null;
       producerVerbatim?: string | null;
       coordinatorSummary?: string | null;
       mandateFidelity?: MandateFidelityMetadata | null;
       intentLane?: IntentLane | null;
       sprintContract?: SprintContract | null;
+      dependencySpec?: TicketDependencySpec | null;
+      dependencyBlocked?: TicketDependencyBlockedState | null;
+      drainDeferCount?: number;
     } | null,
   ): OrcaWorkerJob {
     const ticket =
@@ -3644,13 +3656,20 @@ export class DispatcherService {
         ? preloadedTicket
         : this.schedulingOrchestrator.engine.getTicket(job.id);
     if (!ticket) return job;
+    const dependencyProgress =
+      this.schedulingOrchestrator.engine.getTicketDependencyProgress(job.id);
     return {
       ...job,
+      ticketStatus: ticket.status ?? null,
       producerVerbatim: ticket.producerVerbatim ?? null,
       coordinatorSummary: ticket.coordinatorSummary ?? null,
       mandateFidelity: ticket.mandateFidelity ?? null,
       intentLane: ticket.intentLane ?? null,
       sprintContract: ticket.sprintContract ?? null,
+      dependencySpec: ticket.dependencySpec ?? null,
+      dependencyBlocked: ticket.dependencyBlocked ?? null,
+      dependencyProgress,
+      drainDeferCount: ticket.drainDeferCount ?? 0,
     };
   }
 

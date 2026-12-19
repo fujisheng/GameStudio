@@ -7,6 +7,7 @@ import {
   useState,
   type ClipboardEvent,
   type DragEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
   DISPATCH_IMAGE_ALLOWED_MIME_TYPES,
@@ -30,15 +31,22 @@ import {
   buildQuotedTargetIndex,
   buildStatusCardQuote,
   buildWorkerChipCardQuote,
+  extractChatSelectionQuote,
   getQuotedTargetSummary,
+  isEditableEventTarget,
+  shouldIgnoreCardSelectClick,
 } from "../lib/chat-quotes-ui";
 import {
   ChatInlineQuoteComposer,
   ChatQuoteSelectionToolbar,
   ComposerPendingQuotesBar,
+  copyTextSafely,
   MessageQuoteList,
+  QuoteContextMenu,
   QuoteSourceBadge,
   useChatQuoteHighlights,
+  useQuoteContextMenu,
+  type QuoteContextMenuItem,
 } from "./quotes";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
@@ -249,6 +257,8 @@ export function ProjectDispatcherChatView({
     refreshRuntimeAndDispatch,
     markDecisionResolved,
     openProjectChat,
+    queuedChatQuotesByProject,
+    consumeQueuedProjectChatQuotes,
     openCreateProjectModal,
     can,
     loadingData,
@@ -302,6 +312,14 @@ export function ProjectDispatcherChatView({
   const [inlineQuoteTarget, setInlineQuoteTarget] = useState<ChatQuote | null>(
     null,
   );
+  const {
+    selectedCardId,
+    setSelectedCardId,
+    clearSelection,
+    contextMenu,
+    openContextMenu,
+    closeContextMenu,
+  } = useQuoteContextMenu();
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isDraggingImages, setIsDraggingImages] = useState(false);
   const [lightboxState, setLightboxState] = useState<LightboxGalleryState | null>(
@@ -2055,6 +2073,27 @@ export function ProjectDispatcherChatView({
     textareaRef.current?.focus();
   }, []);
 
+  // 从报告、Wiki 或右侧停靠栏注入的待发引用自动入栏并聚焦输入框
+  const queuedForProject = activeProject?.id
+    ? queuedChatQuotesByProject?.[activeProject.id]
+    : undefined;
+  useEffect(() => {
+    if (!activeProject?.id || !queuedForProject?.length || !consumeQueuedProjectChatQuotes) {
+      return;
+    }
+    const items = consumeQueuedProjectChatQuotes(activeProject.id);
+    if (items.length === 0) return;
+    setPendingQuotes((prev) => {
+      let next = prev;
+      for (const item of items) {
+        next = appendPendingChatQuote(next, item);
+      }
+      return next;
+    });
+    const timer = setTimeout(() => textareaRef.current?.focus(), 20);
+    return () => clearTimeout(timer);
+  }, [activeProject?.id, queuedForProject, consumeQueuedProjectChatQuotes]);
+
   const handleOpenInlineQuote = useCallback((quote: ChatQuote) => {
     setInlineQuoteTarget(quote);
   }, []);
@@ -2066,8 +2105,131 @@ export function ProjectDispatcherChatView({
     await handleSendMessage("", undefined, [updatedQuote], nextMode);
   };
 
+  const openChatTargetContextMenu = useCallback(
+    (
+      e: ReactMouseEvent<HTMLElement>,
+      params: {
+        cardId?: string | null;
+        quote: ChatQuote;
+        copyText?: string;
+        headerLabel?: string;
+        isCard?: boolean;
+      },
+    ) => {
+      if (isEditableEventTarget(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const sel = typeof window !== "undefined" ? window.getSelection() : null;
+      const selQuote = extractChatSelectionQuote(
+        messagesInnerRef.current,
+        sel,
+        "project_dispatch",
+      );
+      const selectedText =
+        sel && !sel.isCollapsed ? sel.toString().trim() : "";
+
+      if (selQuote) {
+        openContextMenu(
+          e.clientX,
+          e.clientY,
+          [
+            {
+              id: "quote",
+              label: "引用选中内容",
+              icon: "quote",
+              onSelect: () => {
+                try {
+                  window.getSelection()?.removeAllRanges();
+                } catch {
+                  // ignore
+                }
+                handleStageQuote(selQuote);
+              },
+            },
+            {
+              id: "annotate",
+              label: "划词批注",
+              icon: "edit",
+              onSelect: () => {
+                try {
+                  window.getSelection()?.removeAllRanges();
+                } catch {
+                  // ignore
+                }
+                handleOpenInlineQuote(selQuote);
+              },
+            },
+            {
+              id: "copy",
+              label: "复制选中文本",
+              icon: "copy",
+              dividerBefore: true,
+              onSelect: () => void copyTextSafely(selQuote.quoteText),
+            },
+          ],
+          { headerLabel: selQuote.sourceLabel },
+        );
+        return;
+      }
+
+      const items: QuoteContextMenuItem[] = [
+        {
+          id: "quote",
+          label: params.isCard ? "引用此卡片" : "引用此消息",
+          icon: "quote",
+          onSelect: () => handleStageQuote(params.quote),
+        },
+      ];
+      const copyBody = (selectedText || params.copyText || params.quote.quoteText).trim();
+      if (copyBody) {
+        items.push({
+          id: "copy",
+          label: selectedText ? "复制选中文本" : "复制内容",
+          icon: "copy",
+          dividerBefore: true,
+          onSelect: () => void copyTextSafely(copyBody),
+        });
+      }
+
+      openContextMenu(e.clientX, e.clientY, items, {
+        cardId: params.cardId,
+        headerLabel: params.headerLabel ?? params.quote.sourceLabel,
+      });
+    },
+    [handleOpenInlineQuote, handleStageQuote, openContextMenu],
+  );
+
   const handleJumpToQuotedSource = useCallback(
     (quote: ChatQuote) => {
+      if (quote.targetKind === "task_report") {
+        openTaskReport?.(
+          quote.targetId,
+          quote.meta?.projectId || projectId || undefined,
+        );
+        return;
+      }
+      if (quote.targetKind === "wiki_doc") {
+        openKnowledgeDoc?.(
+          quote.targetId,
+          quote.meta?.projectId || projectId || undefined,
+        );
+        return;
+      }
+      if (quote.targetKind === "process_artifact") {
+        if (quote.meta?.sourceTaskId) {
+          openTaskReport?.(
+            quote.meta.sourceTaskId,
+            quote.meta?.projectId || projectId || undefined,
+          );
+        } else {
+          openKnowledgeDoc?.(
+            quote.targetId,
+            quote.meta?.projectId || projectId || undefined,
+          );
+        }
+        return;
+      }
       if (
         quote.targetKind === "status_card" ||
         quote.targetKind === "worker_card" ||
@@ -2089,7 +2251,7 @@ export function ProjectDispatcherChatView({
       }
       void handleSelectOutlineMessage(quote.targetId);
     },
-    [handleSelectOutlineMessage],
+    [handleSelectOutlineMessage, openKnowledgeDoc, openTaskReport, projectId],
   );
 
   const updateScrollSpyActiveUser = useCallback(() => {
@@ -2585,7 +2747,7 @@ export function ProjectDispatcherChatView({
         <div
           key={`${activeProject.id}:board`}
           ref={featherBoardScrollRef}
-          className="gs-view-enter gs-scroll-feather flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-4 sm:px-5 py-4"
+          className="gs-view-enter gs-scroll-feather flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane px-3 sm:px-5 py-3 sm:py-4"
         >
           <ProjectTaskKanbanBoard
             projectName={activeProject.name}
@@ -2759,6 +2921,11 @@ export function ProjectDispatcherChatView({
                 ref={featherChatScrollRef}
                 data-testid="dispatch-chat-scroll-container"
                 onScroll={handleScrollContainerScroll}
+                onClick={(e) => {
+                  if (!shouldIgnoreCardSelectClick(e) && selectedCardId) {
+                    clearSelection();
+                  }
+                }}
                 className={CHAT_CANVAS_SCROLL_CLASS}
               >
                 <div
@@ -2923,6 +3090,12 @@ export function ProjectDispatcherChatView({
                         data-quote-target-kind="user_message"
                         data-quote-source-label="制作人消息"
                         data-quote-state={msgQuoteSummary.state}
+                        onContextMenu={(e) =>
+                          openChatTargetContextMenu(e, {
+                            quote: buildDispatchMessageQuote(msg, "project_dispatch"),
+                            copyText: msg.contentMd,
+                          })
+                        }
                         className={`group gs-msg-enter gs-chat-row gs-chat-inline-stack flex flex-col items-end transition ${highlightClass}`}
                       >
                         {reportConversion && (
@@ -3010,17 +3183,6 @@ export function ProjectDispatcherChatView({
                           <QuoteSourceBadge
                             targetId={msg.id}
                             summary={msgQuoteSummary}
-                            variant="message"
-                            onQuote={() =>
-                              handleStageQuote(
-                                buildDispatchMessageQuote(msg, "project_dispatch"),
-                              )
-                            }
-                            onInlineAnnotate={() =>
-                              handleOpenInlineQuote(
-                                buildDispatchMessageQuote(msg, "project_dispatch"),
-                              )
-                            }
                             onJumpToReference={jumpToRefMsg}
                           />
                         </div>
@@ -3096,12 +3258,52 @@ export function ProjectDispatcherChatView({
                       typeof msg.payload.question === "string"
                         ? msg.payload.question
                         : msg.contentMd;
-                    const options = Array.isArray(msg.payload.options)
-                      ? (msg.payload.options as Array<{
-                          id: string;
-                          label: string;
-                          description?: string;
-                        }>)
+                    const options: Array<{
+                      id: string;
+                      label: string;
+                      description?: string;
+                    }> = Array.isArray(msg.payload.options)
+                      ? msg.payload.options
+                          .map((raw, idx) => {
+                            if (typeof raw === "string") {
+                              const clean = raw.trim();
+                              return clean
+                                ? { id: `opt-${idx + 1}`, label: clean }
+                                : null;
+                            }
+                            if (raw && typeof raw === "object") {
+                              const obj = raw as {
+                                id?: unknown;
+                                label?: unknown;
+                                description?: unknown;
+                              };
+                              const label =
+                                typeof obj.label === "string"
+                                  ? obj.label.trim()
+                                  : "";
+                              if (!label) return null;
+                              const id =
+                                typeof obj.id === "string" && obj.id.trim()
+                                  ? obj.id.trim()
+                                  : `opt-${idx + 1}`;
+                              const description =
+                                typeof obj.description === "string" &&
+                                obj.description.trim()
+                                  ? obj.description.trim()
+                                  : undefined;
+                              return { id, label, ...(description ? { description } : {}) };
+                            }
+                            return null;
+                          })
+                          .filter(
+                            (
+                              item,
+                            ): item is {
+                              id: string;
+                              label: string;
+                              description?: string;
+                            } => item !== null,
+                          )
                       : [];
                     const isPending = msg.status === "pending_decision";
                     const isResolved = msg.status === "resolved";
@@ -3142,11 +3344,27 @@ export function ProjectDispatcherChatView({
                         <div
                           data-testid={`decision-card-${msg.id}`}
                           data-decision-status={msg.status}
-                          className={`gs-stack-list min-w-0 flex-1 rounded-2xl p-4 pl-5 ${
+                          data-card-selected={selectedCardId === msg.id ? "true" : "false"}
+                          onClick={(e) => {
+                            if (shouldIgnoreCardSelectClick(e)) return;
+                            setSelectedCardId(msg.id);
+                          }}
+                          onContextMenu={(e) =>
+                            openChatTargetContextMenu(e, {
+                              cardId: msg.id,
+                              quote: buildDispatchMessageQuote(msg, "project_dispatch"),
+                              copyText: `${title}\n${question}`,
+                              headerLabel: `决策确认卡 · ${title}`,
+                              isCard: true,
+                            })
+                          }
+                          className={`gs-stack-list gs-quote-card-selectable min-w-0 flex-1 rounded-2xl p-4 pl-5 ${
                             isPending
                               ? "gs-editorial-card gs-editorial-card-warning"
                               : "gs-surface-subtle border opacity-85"
-                          } ${msgQuoteStateClass}`}
+                          } ${msgQuoteStateClass} ${
+                            selectedCardId === msg.id ? "gs-quote-card-selected" : ""
+                          }`}
                         >
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <span
@@ -3181,17 +3399,6 @@ export function ProjectDispatcherChatView({
                               <QuoteSourceBadge
                                 targetId={msg.id}
                                 summary={msgQuoteSummary}
-                                variant="card"
-                                onQuote={() =>
-                                  handleStageQuote(
-                                    buildDispatchMessageQuote(msg, "project_dispatch"),
-                                  )
-                                }
-                                onInlineAnnotate={() =>
-                                  handleOpenInlineQuote(
-                                    buildDispatchMessageQuote(msg, "project_dispatch"),
-                                  )
-                                }
                                 onJumpToReference={jumpToRefMsg}
                               />
                             </div>
@@ -3296,11 +3503,26 @@ export function ProjectDispatcherChatView({
                         </div>
                         <div
                           data-testid={`outcome-card-${msg.id}`}
-                          className={`gs-stack-list min-w-0 flex-1 rounded-2xl p-4 pl-5 ${
+                          data-card-selected={selectedCardId === msg.id ? "true" : "false"}
+                          onClick={(e) => {
+                            if (shouldIgnoreCardSelectClick(e)) return;
+                            setSelectedCardId(msg.id);
+                          }}
+                          onContextMenu={(e) =>
+                            openChatTargetContextMenu(e, {
+                              cardId: msg.id,
+                              quote: buildDispatchMessageQuote(msg, "project_dispatch"),
+                              copyText: msg.contentMd,
+                              isCard: true,
+                            })
+                          }
+                          className={`gs-stack-list gs-quote-card-selectable min-w-0 flex-1 rounded-2xl p-4 pl-5 ${
                             anyFailed
                               ? "gs-editorial-card gs-editorial-card-warning"
                               : "gs-card border"
-                          } ${msgQuoteStateClass}`}
+                          } ${msgQuoteStateClass} ${
+                            selectedCardId === msg.id ? "gs-quote-card-selected" : ""
+                          }`}
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span
@@ -3316,17 +3538,6 @@ export function ProjectDispatcherChatView({
                               <QuoteSourceBadge
                                 targetId={msg.id}
                                 summary={msgQuoteSummary}
-                                variant="card"
-                                onQuote={() =>
-                                  handleStageQuote(
-                                    buildDispatchMessageQuote(msg, "project_dispatch"),
-                                  )
-                                }
-                                onInlineAnnotate={() =>
-                                  handleOpenInlineQuote(
-                                    buildDispatchMessageQuote(msg, "project_dispatch"),
-                                  )
-                                }
                                 onJumpToReference={jumpToRefMsg}
                               />
                               <button
@@ -3425,7 +3636,22 @@ export function ProjectDispatcherChatView({
                           <StudioIcon name="alert-triangle" size="sm" />
                         </div>
                         <div
-                          className={`gs-editorial-card gs-editorial-card-danger gs-chat-prose-compact min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 text-[var(--gs-text)] ${msgQuoteStateClass}`}
+                          data-card-selected={selectedCardId === msg.id ? "true" : "false"}
+                          onClick={(e) => {
+                            if (shouldIgnoreCardSelectClick(e)) return;
+                            setSelectedCardId(msg.id);
+                          }}
+                          onContextMenu={(e) =>
+                            openChatTargetContextMenu(e, {
+                              cardId: msg.id,
+                              quote: buildDispatchMessageQuote(msg, "project_dispatch"),
+                              copyText: msg.contentMd,
+                              isCard: true,
+                            })
+                          }
+                          className={`gs-editorial-card gs-editorial-card-danger gs-chat-prose-compact gs-quote-card-selectable min-w-0 flex-1 rounded-2xl px-4 py-3 pl-5 text-[var(--gs-text)] ${msgQuoteStateClass} ${
+                            selectedCardId === msg.id ? "gs-quote-card-selected" : ""
+                          }`}
                         >
                           <div className="mb-1.5 flex items-center justify-between gap-2">
                             <span className="text-[11px] font-semibold gs-status-text-danger">
@@ -3434,17 +3660,6 @@ export function ProjectDispatcherChatView({
                             <QuoteSourceBadge
                               targetId={msg.id}
                               summary={msgQuoteSummary}
-                              variant="card"
-                              onQuote={() =>
-                                handleStageQuote(
-                                  buildDispatchMessageQuote(msg, "project_dispatch"),
-                                )
-                              }
-                              onInlineAnnotate={() =>
-                                handleOpenInlineQuote(
-                                  buildDispatchMessageQuote(msg, "project_dispatch"),
-                                )
-                              }
                               onJumpToReference={jumpToRefMsg}
                             />
                           </div>
@@ -3479,6 +3694,12 @@ export function ProjectDispatcherChatView({
                       data-quote-target-kind="assistant_message"
                       data-quote-source-label="总控回复"
                       data-quote-state={msgQuoteSummary.state}
+                      onContextMenu={(e) =>
+                        openChatTargetContextMenu(e, {
+                          quote: buildDispatchMessageQuote(msg, "project_dispatch"),
+                          copyText: msg.contentMd,
+                        })
+                      }
                       className={`group gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                     >
                       <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
@@ -3493,17 +3714,6 @@ export function ProjectDispatcherChatView({
                           <QuoteSourceBadge
                             targetId={msg.id}
                             summary={msgQuoteSummary}
-                            variant="message"
-                            onQuote={() =>
-                              handleStageQuote(
-                                buildDispatchMessageQuote(msg, "project_dispatch"),
-                              )
-                            }
-                            onInlineAnnotate={() =>
-                              handleOpenInlineQuote(
-                                buildDispatchMessageQuote(msg, "project_dispatch"),
-                              )
-                            }
                             onJumpToReference={jumpToRefMsg}
                           />
                         </div>
@@ -3646,13 +3856,21 @@ export function ProjectDispatcherChatView({
                     }}
                     quoteTargetId="turn-status-card"
                     quoteSummary={statusQuoteSummary}
-                    onQuoteStatusCard={() => handleStageQuote(statusQuote)}
-                    onInlineAnnotateStatusCard={() =>
-                      handleOpenInlineQuote(statusQuote)
+                    selected={selectedCardId === "turn-status-card"}
+                    selectedWorkerId={selectedCardId}
+                    onSelectStatusCard={() => setSelectedCardId("turn-status-card")}
+                    onContextMenuStatusCard={(e) =>
+                      openChatTargetContextMenu(e, {
+                        cardId: "turn-status-card",
+                        quote: statusQuote,
+                        copyText: `${derivedStatus.stageLabel} · ${derivedStatus.headline}\n${derivedStatus.detail}`,
+                        isCard: true,
+                      })
                     }
-                    onQuoteWorkerChip={(w) =>
-                      handleStageQuote(
-                        buildWorkerChipCardQuote({
+                    onContextMenuWorkerChip={(e, w) =>
+                      openChatTargetContextMenu(e, {
+                        cardId: w.id,
+                        quote: buildWorkerChipCardQuote({
                           sourceSession: "project_dispatch",
                           parentCardId: "turn-status-card",
                           workerId: w.id,
@@ -3661,7 +3879,10 @@ export function ProjectDispatcherChatView({
                           status: w.status,
                           livePhaseText: w.livePhaseText,
                         }),
-                      )
+                        copyText: `${w.roleLabel} · ${w.taskTitle}`,
+                        headerLabel: `Worker 任务卡 · ${w.taskTitle}`,
+                        isCard: true,
+                      })
                     }
                     onJumpToReferencingMessage={() => {
                       if (statusQuoteSummary.state === "draft") {
@@ -3702,8 +3923,18 @@ export function ProjectDispatcherChatView({
                 containerRef={messagesInnerRef}
                 sourceSession="project_dispatch"
                 active={Boolean(projectId)}
+                suppressed={Boolean(contextMenu?.open)}
                 onQuoteSelection={handleStageQuote}
                 onAnnotateSelection={handleOpenInlineQuote}
+              />
+
+              <QuoteContextMenu
+                open={Boolean(contextMenu?.open)}
+                x={contextMenu?.x ?? 0}
+                y={contextMenu?.y ?? 0}
+                headerLabel={contextMenu?.headerLabel}
+                items={contextMenu?.items ?? []}
+                onClose={closeContextMenu}
               />
 
               <ChatScrollToBottomButton
@@ -3808,29 +4039,32 @@ export function ProjectDispatcherChatView({
                     data-quote-source-label="探索方案草案"
                     data-quote-title={activeExplorePlan.title}
                     data-quote-state={planQuoteSummary.state}
-                    className={`mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] gs-text-secondary ${
+                    data-card-selected={selectedCardId === planTargetId ? "true" : "false"}
+                    onClick={(e) => {
+                      if (shouldIgnoreCardSelectClick(e)) return;
+                      setSelectedCardId(planTargetId);
+                    }}
+                    onContextMenu={(e) =>
+                      openChatTargetContextMenu(e, {
+                        cardId: planTargetId,
+                        quote: buildExplorePlanQuote(activeExplorePlan),
+                        copyText: `${activeExplorePlan.title}\n${activeExplorePlan.summary}`,
+                        headerLabel: `探索方案 · ${activeExplorePlan.title}`,
+                        isCard: true,
+                      })
+                    }
+                    className={`mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px] gs-text-secondary gs-quote-card-selectable ${
                       planQuoteSummary.state === "draft"
                         ? "gs-quoted-target-draft"
                         : planQuoteSummary.state === "referenced"
                           ? "gs-quoted-target-referenced"
                           : ""
-                    }`}
+                    } ${selectedCardId === planTargetId ? "gs-quote-card-selected" : ""}`}
                   >
                     <span className="truncate">
                       探索方案草案就绪：{activeExplorePlan.title}（{activeExplorePlan.tasks.length} 项待展开）
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        data-testid={`quote-trigger-explore-plan-${activeExplorePlan.id}`}
-                        onClick={() =>
-                          handleStageQuote(buildExplorePlanQuote(activeExplorePlan))
-                        }
-                        className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
-                      >
-                        <StudioIcon name="quote" size="xs" />
-                        <span>引用草案</span>
-                      </button>
                       <button
                         type="button"
                         data-testid="open-active-explore-plan-btn"

@@ -32,3 +32,38 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: npm test
+
+  verify-windows:
+    name: Windows Bundled Server Smoke & Rust Desktop Launcher Tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
+          key: ci-windows-x64
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - name: Stage Windows bundled server runtime
+        run: node scripts/stage-desktop-server.mjs --target x86_64-pc-windows-msvc
+      - name: Smoke test staged Windows bundled server (node.exe + healthz + login)
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: node scripts/verify-desktop-server-smoke.mjs --runtime-dir apps/desktop/src-tauri/resources/server-runtime
+      - name: Run Windows desktop Rust launcher tests (including \\?\ verbatim resource_dir regression)
+        run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
+      - name: Run Windows cross-platform Vitest suites
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: npx vitest run apps/server/tests/windows-startup-resilience.test.ts apps/server/tests/windows-acp-detection.test.ts apps/server/tests/desktop-server-staging.test.ts
+      - name: Clean staged desktop runtime
+        if: always()
+        run: node scripts/stage-desktop-server.mjs --clean

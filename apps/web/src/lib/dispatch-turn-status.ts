@@ -449,7 +449,12 @@ export function deriveTurnExecutionStatus(
   const activeWorkers = batchJobs.filter((j) =>
     ["running", "starting"].includes(j.status),
   );
-  const queuedWorkers = batchJobs.filter((j) => j.status === "queued");
+  const waitingDepsWorkers = batchJobs.filter(
+    (j) => j.ticketStatus === "waiting_deps",
+  );
+  const queuedWorkers = batchJobs.filter(
+    (j) => j.status === "queued" && j.ticketStatus !== "waiting_deps",
+  );
   const needsInputWorkers = batchJobs.filter((j) => j.status === "needs_input");
   const doneWorkers = batchJobs.filter((j) => j.status === "done");
   const failedWorkers = batchJobs.filter((j) =>
@@ -457,14 +462,18 @@ export function deriveTurnExecutionStatus(
   );
   const totalWorkersCount = batchJobs.length;
   const firstActiveWorker =
-    activeWorkers[0] ?? needsInputWorkers[0] ?? queuedWorkers[0] ?? null;
+    activeWorkers[0] ??
+    needsInputWorkers[0] ??
+    queuedWorkers[0] ??
+    waitingDepsWorkers[0] ??
+    null;
   const activeWorkerLabel = firstActiveWorker
     ? `${firstActiveWorker.roleLabel} · ${firstActiveWorker.taskTitle}`
     : null;
 
   const baseCounts = {
     activeWorkersCount: activeWorkers.length,
-    queuedWorkersCount: queuedWorkers.length,
+    queuedWorkersCount: queuedWorkers.length + waitingDepsWorkers.length,
     needsInputWorkersCount: needsInputWorkers.length,
     doneWorkersCount: doneWorkers.length,
     failedWorkersCount: failedWorkers.length,
@@ -680,7 +689,10 @@ export function deriveTurnExecutionStatus(
 
   // 6. 后台 Worker 执行中
   const hasRunningJobs =
-    activeWorkers.length > 0 || queuedWorkers.length > 0 || needsInputWorkers.length > 0;
+    activeWorkers.length > 0 ||
+    queuedWorkers.length > 0 ||
+    waitingDepsWorkers.length > 0 ||
+    needsInputWorkers.length > 0;
   if (thread?.status === "working" || hasRunningJobs) {
     const startedAt =
       pendingTurn?.sentAt ??
@@ -690,6 +702,9 @@ export function deriveTurnExecutionStatus(
       nowMs;
     const countParts = [
       `${activeWorkers.length} 执行中`,
+      ...(waitingDepsWorkers.length > 0
+        ? [`${waitingDepsWorkers.length} 等待前置`]
+        : []),
       `${queuedWorkers.length} 排队中`,
       ...(needsInputWorkers.length > 0
         ? [`${needsInputWorkers.length} 待确认`]

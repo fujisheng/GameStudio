@@ -1887,13 +1887,28 @@ describe("SchedulingOrchestrator Server & ACP API Integration (TDD)", () => {
       });
       const tJson = (await tRes.json()) as { tickets: Array<{ id: string; status: string }> };
       expect(tJson.tickets.find((t) => t.id === upId)?.status).toBe("failed");
+      // 事件驱动 waiting_deps 模型：上游失败后下游挂起在 waiting_deps，零 launch_assignment 空转并弹出 3 选 1 决策卡
+      expect(tJson.tickets.find((t) => t.id === downId)?.status).toBe("waiting_deps");
 
       const effRow = server.db
         .prepare("SELECT due_at FROM scheduling_effects WHERE kind = 'launch_assignment' AND effect_key = ?")
         .get(downId) as { due_at: number } | undefined;
-      expect(effRow).toBeDefined();
-      // Pushed back >= 15s (not spinning every 300ms!)
-      expect(effRow!.due_at - Date.now()).toBeGreaterThanOrEqual(10_000);
+      expect(effRow).toBeUndefined();
+
+      const dRes = await fetch(`${httpBase}/api/projects/${projectId}/dispatch`, {
+        headers: { Cookie: cookie },
+      });
+      const dJson = (await dRes.json()) as {
+        messages: Array<{ kind: string; status: string; payload?: Record<string, unknown> }>;
+      };
+      const depCard = dJson.messages.find(
+        (m) =>
+          m.kind === "decision_card" &&
+          m.status === "pending_decision" &&
+          m.payload?.dependencyDecision === true &&
+          m.payload?.ticketId === downId,
+      );
+      expect(depCard).toBeDefined();
     }, { timeout: 4000 });
 
     // Retry upstream -> succeeds -> downstream MUST wake immediately (<1500ms, NOT waiting 30s!)
@@ -2376,7 +2391,7 @@ describe("SchedulingOrchestrator Server & ACP API Integration (TDD)", () => {
       const a = tJson.tickets.find((x) => x.id === ticketA);
       const b = tJson.tickets.find((x) => x.id === ticketB);
       expect(a?.status).toBe("merge_blocked");
-      expect(b?.status).toBe("queued");
+      expect(b?.status).toBe("waiting_deps");
       ticketAWorktreePath = a?.worktreePath ?? "";
       const cards = dJson.messages.filter(
         (m) =>

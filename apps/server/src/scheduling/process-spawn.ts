@@ -12,6 +12,51 @@ export interface PlatformSpawnSpec {
 
 const WINDOWS_CMD_UNSAFE_RE = /[\s"&<>|^()%!]/;
 const CONTROL_CHAR_RE = /[\r\n\0]/;
+const WINDOWS_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+
+/**
+ * Strips Windows Win32 verbatim/extended-length prefixes (`\\?\C:\...` -> `C:\...`,
+ * `\\?\UNC\server\share\...` -> `\\server\share\...`) and normalizes mixed forward
+ * slashes when safe (length < 248, no reserved Win32 device names or relative segments).
+ *
+ * Prevents Node.js 22+ Windows `realpathSync` / `run_main` regressions (`EISDIR: lstat 'C:\'`,
+ * nodejs/node#60435) triggered by Tauri `resource_dir()` canonicalized verbatim paths.
+ */
+export function stripWindowsExtendedPathPrefix(rawPath: string): string {
+  if (!rawPath) {
+    return rawPath;
+  }
+  const hasDriveVerbatim = /^\\\\\?\\[A-Za-z]:[\\/]/.test(rawPath);
+  const hasUncVerbatim = /^\\\\\?\\UNC[\\/]/i.test(rawPath);
+  if (!hasDriveVerbatim && !hasUncVerbatim) {
+    return rawPath;
+  }
+
+  let candidate: string;
+  if (hasUncVerbatim) {
+    const rest = rawPath.slice(8).replace(/\//g, "\\");
+    candidate = `\\\\${rest}`;
+  } else {
+    candidate = rawPath.slice(4).replace(/\//g, "\\");
+  }
+
+  if (candidate.length >= 248) {
+    return rawPath;
+  }
+
+  const segments = candidate.split("\\").filter(Boolean);
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i]!;
+    if (i === 0 && /^[A-Za-z]:$/.test(seg)) {
+      continue;
+    }
+    if (seg === "." || seg === ".." || /[. ]$/.test(seg) || WINDOWS_RESERVED_DEVICE_RE.test(seg)) {
+      return rawPath;
+    }
+  }
+
+  return candidate;
+}
 
 /**
  * Looks up an environment variable key case-insensitively (required on Windows where
@@ -125,7 +170,7 @@ export function resolvePlatformSpawnSpec(
 
 /**
  * Cross-platform direct CLI entrypoint check handling Windows drive-letter case differences
- * (e.g. `c:\...` vs `C:\...`) between `import.meta.url` and `process.argv[1]`.
+ * (e.g. `c:\...` vs `C:\...`) and verbatim `\\?\` prefixes between `import.meta.url` and `process.argv[1]`.
  */
 export function isDirectEntryPoint(
   metaUrl: string,
@@ -136,11 +181,18 @@ export function isDirectEntryPoint(
     return false;
   }
   try {
+    if (platform === "win32") {
+      const normalizeWinPath = (raw: string): string => {
+        const cleaned = stripWindowsExtendedPathPrefix(raw.trim()).replace(/\//g, "\\");
+        return path.win32.normalize(cleaned).toLowerCase();
+      };
+      const metaRaw = metaUrl.startsWith("file:///") && /^file:\/\/\/[A-Za-z]:\//.test(metaUrl)
+        ? decodeURIComponent(metaUrl.slice("file:///".length))
+        : fileURLToPath(metaUrl);
+      return normalizeWinPath(metaRaw) === normalizeWinPath(argv1);
+    }
     const entryPath = path.resolve(fileURLToPath(metaUrl));
     const argvPath = path.resolve(argv1);
-    if (platform === "win32") {
-      return entryPath.toLowerCase() === argvPath.toLowerCase();
-    }
     return entryPath === argvPath;
   } catch {
     return false;

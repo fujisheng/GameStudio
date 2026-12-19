@@ -18,6 +18,8 @@ import {
 } from "../src/components/icons";
 import { MobileAppHeader } from "../src/components/MobileAppHeader";
 import { MobileNavDrawer } from "../src/components/MobileNavDrawer";
+import { TurnExecutionStatusCard } from "../src/components/TurnExecutionStatusCard";
+import type { DerivedTurnExecutionStatus } from "../src/lib/dispatch-turn-status";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
 
@@ -498,6 +500,200 @@ describe("6. Codebase-Wide Zero-Third-Party-Icon-Pack & On-Grid Size Guard", () 
           `${rel} uses off-grid numeric StudioIcon size={${px}}`,
         ).toBe(true);
       }
+    }
+  });
+});
+
+function computeSvgArcCenter(
+  x1: number,
+  y1: number,
+  rx: number,
+  ry: number,
+  phiDeg: number,
+  fA: number,
+  fS: number,
+  x2: number,
+  y2: number,
+): { cx: number; cy: number } {
+  const phi = (phiDeg * Math.PI) / 180;
+  const dx2 = (x1 - x2) / 2;
+  const dy2 = (y1 - y2) / 2;
+  const x1p = Math.cos(phi) * dx2 + Math.sin(phi) * dy2;
+  const y1p = -Math.sin(phi) * dx2 + Math.cos(phi) * dy2;
+  let rx2 = rx * rx;
+  let ry2 = ry * ry;
+  const x1p2 = x1p * x1p;
+  const y1p2 = y1p * y1p;
+  const lambda = x1p2 / rx2 + y1p2 / ry2;
+  if (lambda > 1) {
+    rx *= Math.sqrt(lambda);
+    ry *= Math.sqrt(lambda);
+    rx2 = rx * rx;
+    ry2 = ry * ry;
+  }
+  const sign = fA === fS ? -1 : 1;
+  const sq = Math.max(
+    0,
+    (rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2) / (rx2 * y1p2 + ry2 * x1p2),
+  );
+  const coef = sign * Math.sqrt(sq);
+  const cxp = coef * ((rx * y1p) / ry);
+  const cyp = coef * (-(ry * x1p) / rx);
+  return {
+    cx: Math.cos(phi) * cxp - Math.sin(phi) * cyp + (x1 + x2) / 2,
+    cy: Math.sin(phi) * cxp + Math.cos(phi) * cyp + (y1 + y2) / 2,
+  };
+}
+
+describe("7. Concentric Spinner Geometry, Rotation Origin & Container Alignment Guards", () => {
+  it("renders LoaderArcGlyph with strictly concentric equal-stroke circles and zero path eccentricity", () => {
+    for (const size of ["xs", "sm", "md", "xl"] as const) {
+      const { container, unmount } = render(
+        <StudioIcon name="loader" size={size} spin />,
+      );
+      const svg = container.querySelector("svg");
+      expect(svg?.getAttribute("data-studio-icon")).toBe("loader");
+      expect(svg?.className.baseVal).toContain("gs-icon-spin");
+
+      expect(container.querySelectorAll("path").length).toBe(0);
+      const track = container.querySelector("circle.gs-loader-track");
+      const arc = container.querySelector("circle.gs-loader-arc");
+      expect(track, `loader(${size}) track`).not.toBeNull();
+      expect(arc, `loader(${size}) arc`).not.toBeNull();
+
+      expect(track?.getAttribute("cx")).toBe("128");
+      expect(track?.getAttribute("cy")).toBe("128");
+      expect(track?.getAttribute("r")).toBe("82");
+      expect(arc?.getAttribute("cx")).toBe("128");
+      expect(arc?.getAttribute("cy")).toBe("128");
+      expect(arc?.getAttribute("r")).toBe("82");
+
+      const trackSw = Number(track?.getAttribute("stroke-width"));
+      const arcSw = Number(arc?.getAttribute("stroke-width"));
+      expect(Number.isFinite(trackSw) && trackSw > 0).toBe(true);
+      expect(arcSw).toBe(trackSw);
+
+      const dash = (arc?.getAttribute("stroke-dasharray") ?? "")
+        .trim()
+        .split(/\s+/)
+        .map(Number);
+      expect(dash.length).toBe(2);
+      expect(dash[0]).toBeGreaterThan(0);
+      expect(dash[1]).toBeGreaterThan(0);
+      expect(Math.abs(dash[0]! + dash[1]! - 2 * Math.PI * 82)).toBeLessThan(0.1);
+      expect(arc?.getAttribute("transform")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("aligns RefreshGlyph arcs and arrowheads strictly concentrically around (128, 128)", () => {
+    const { container } = render(<StudioIcon name="refresh" size="md" spin />);
+    const paths = Array.from(container.querySelectorAll("path"));
+    expect(paths.length).toBe(2);
+
+    for (const p of paths) {
+      const d = p.getAttribute("d") ?? "";
+      const m = /^M([\d.]+)\s+([\d.]+)A([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([01])\s+([01])\s+([\d.]+)\s+([\d.]+)$/.exec(d);
+      expect(m, `arc path d="${d}"`).not.toBeNull();
+      const center = computeSvgArcCenter(
+        Number(m![1]),
+        Number(m![2]),
+        Number(m![3]),
+        Number(m![4]),
+        Number(m![5]),
+        Number(m![6]),
+        Number(m![7]),
+        Number(m![8]),
+        Number(m![9]),
+      );
+      expect(Math.abs(center.cx - 128)).toBeLessThan(0.05);
+      expect(Math.abs(center.cy - 128)).toBeLessThan(0.05);
+    }
+
+    const polylines = Array.from(container.querySelectorAll("polyline"));
+    expect(polylines.length).toBe(2);
+    const pts1 = (polylines[0]?.getAttribute("points") ?? "").trim().split(/\s+/).map(Number);
+    const pts2 = (polylines[1]?.getAttribute("points") ?? "").trim().split(/\s+/).map(Number);
+    expect(pts1.length).toBe(6);
+    expect(pts2.length).toBe(6);
+    for (let i = 0; i < 6; i += 1) {
+      expect(Math.abs(pts1[i]! + pts2[i]! - 256)).toBeLessThan(0.05);
+    }
+  });
+
+  it("defines explicit transform-origin/transform-box, stationary loader track, and reduced-motion safeguards in index.css", () => {
+    const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
+    expect(indexCss).toMatch(/\.gs-icon-spin\s*\{[\s\S]*transform-box:\s*view-box;[\s\S]*transform-origin:\s*(center|50%\s+50%);/);
+    expect(indexCss).toMatch(/\.gs-icon-spin\[data-studio-icon="loader"\]\s*\{[\s\S]*animation:\s*none;/);
+    expect(indexCss).toMatch(
+      /\.gs-icon-spin\[data-studio-icon="loader"\]\s+\.gs-loader-arc\s*\{[\s\S]*transform-box:\s*fill-box;[\s\S]*transform-origin:\s*(center|50%\s+50%);[\s\S]*animation:\s*gsIconSpin\b/,
+    );
+    expect(indexCss).toMatch(/prefers-reduced-motion:\s*reduce[\s\S]*\.gs-icon-spin[\s\S]*\.gs-loader-arc[\s\S]*animation:\s*none\s*!important/);
+    expect(indexCss).toMatch(/data-reduced-motion="true"[\s\S]*\.gs-icon-spin[\s\S]*\.gs-loader-arc[\s\S]*animation:\s*none\s*!important/);
+  });
+
+  it("uses an even-pixel circular wrapper around the TurnExecutionStatusCard spinner to avoid sub-pixel eccentricity", () => {
+    const workingStatus: DerivedTurnExecutionStatus = {
+      stage: "working",
+      stageLabel: "执行中",
+      headline: "正在推进当前任务",
+      detail: "1 个后台任务运行中",
+      elapsedMs: 1200,
+      steps: [
+        { key: "received", label: "已接收", state: "done" },
+        { key: "planning", label: "规划", state: "done" },
+        { key: "working", label: "执行", state: "active" },
+      ],
+      activeWorkersCount: 1,
+      queuedWorkersCount: 0,
+      needsInputWorkersCount: 0,
+      doneWorkersCount: 0,
+      failedWorkersCount: 0,
+      totalWorkersCount: 1,
+      activeWorkerLabel: "开发 · 修复转圈图标",
+      canRetry: false,
+      retryKind: null,
+      retryText: null,
+      canRestoreDraft: false,
+      canRefresh: false,
+      isPlanningCompat: false,
+    };
+
+    const { container } = render(
+      <TurnExecutionStatusCard
+        status={workingStatus}
+        activeAgent="codex"
+        effectiveModelLabel="gpt-5.4"
+      />,
+    );
+    const loaderSvg = container.querySelector('svg[data-studio-icon="loader"]');
+    expect(loaderSvg).not.toBeNull();
+    const wrapper = loaderSvg?.parentElement;
+    expect(wrapper?.className).toContain("h-[24px]");
+    expect(wrapper?.className).toContain("w-[24px]");
+    expect(wrapper?.className).not.toContain("h-6");
+    expect(wrapper?.className).not.toContain("w-6");
+  });
+
+  it("does not spin asymmetric folder-sync icon directly across web components", () => {
+    const walk = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walk(full));
+        else if (full.endsWith(".tsx")) out.push(full);
+      }
+      return out;
+    };
+
+    const componentFiles = walk(path.join(WEB_ROOT, "src/components"));
+    for (const file of componentFiles) {
+      const content = fs.readFileSync(file, "utf8");
+      const rel = path.relative(WEB_ROOT, file);
+      expect(
+        content,
+        `${rel} should not spin asymmetric folder-sync icon`,
+      ).not.toMatch(/<StudioIcon\b[^>]*name="folder-sync"[^>]*\bspin\b/);
     }
   });
 });

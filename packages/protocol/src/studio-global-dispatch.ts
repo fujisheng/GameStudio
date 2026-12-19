@@ -10,6 +10,15 @@ import {
 import { ProjectEngineTypeSchema, ProjectStatusSchema } from "./enums.js";
 import { SchedulingTaskTypeSchema } from "./scheduling-routing.js";
 import { TaskReportSourceSchema, TaskReportTypeSchema } from "./task-reports.js";
+import {
+  TicketDependencyBlockedStateSchema,
+  TicketDependencyProgressSchema,
+  TicketDependencySpecSchema,
+  DependencyBarrierModeSchema,
+  DependencyBarrierScopeSchema,
+  DependencyConditionSchema,
+  DependencyFailurePolicySchema,
+} from "./scheduling-dependencies.js";
 import { WorkerLivePhaseSchema } from "./worker-stream.js";
 
 /** 工作室通用区全局总控保留作用域 ID（禁止写入 projects 表） */
@@ -41,6 +50,7 @@ export type StudioGlobalBoardTaskStatus = z.infer<
 >;
 
 export const StudioGlobalTicketStatusSchema = z.enum([
+  "waiting_deps",
   "queued",
   "running",
   "waiting_human",
@@ -103,6 +113,8 @@ export const StudioGlobalBoardTaskItemSchema = z.object({
   reportSummary: z.string().nullable().optional(),
   isStale: z.boolean(),
   staleReason: z.string().nullable().optional(),
+  dependencyProgress: TicketDependencyProgressSchema.nullable().optional(),
+  dependencyBlocked: TicketDependencyBlockedStateSchema.nullable().optional(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative(),
   finishedAt: z.number().int().nonnegative().nullable(),
@@ -242,10 +254,27 @@ export const GlobalRouteDecisionItemSchema = z.discriminatedUnion("kind", [
     roleLabel: z.string().optional(),
     taskType: SchedulingTaskTypeSchema.optional(),
     workspaceMode: z.enum(["isolated_worktree", "serial_shared"]).optional(),
+    localKey: z.string().trim().min(1).max(80).optional(),
     dependsOn: z.array(z.string()).optional(),
+    dependsOnKeys: z.array(z.string()).optional(),
+    dependencySpec: TicketDependencySpecSchema.partial().optional(),
     providerId: z.string().optional(),
     modelId: z.string().nullable().optional(),
     priorityHuman: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal("update_deps"),
+    triggerId: z.string().min(1),
+    projectId: z.string().min(1),
+    ticketId: z.string().min(1),
+    addDependsOn: z.array(z.string()).optional(),
+    removeDependsOn: z.array(z.string()).optional(),
+    detachBarrier: z.boolean().optional(),
+    barrier: DependencyBarrierModeSchema.optional(),
+    barrierScope: DependencyBarrierScopeSchema.optional(),
+    condition: DependencyConditionSchema.optional(),
+    onFailure: DependencyFailurePolicySchema.optional(),
+    reason: z.string().optional(),
   }),
   z.object({
     kind: z.literal("attach"),

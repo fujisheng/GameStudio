@@ -29,6 +29,9 @@ export const CHAT_QUOTE_KIND_LABEL: Readonly<Record<ChatQuoteTargetKind, string>
     worker_progress: "阶段汇报",
     worker_origin: "任务目标",
     worker_tool: "工具执行输出",
+    task_report: "任务报告",
+    wiki_doc: "Wiki 文档",
+    process_artifact: "过程产物",
   };
 
 export const CHAT_QUOTE_INTENT_META: Readonly<
@@ -102,6 +105,9 @@ const VALID_TARGET_KINDS = new Set<ChatQuoteTargetKind>([
   "worker_progress",
   "worker_origin",
   "worker_tool",
+  "task_report",
+  "wiki_doc",
+  "process_artifact",
 ]);
 
 function parseTargetKindAttr(raw: string | null): ChatQuoteTargetKind {
@@ -449,6 +455,207 @@ export function buildWorkerEntryQuote(
     quoteText: normalizeExcerpt(rawBody, 800) || sourceLabel,
     intent: "default",
   };
+}
+
+/**
+ * 构建整份任务报告卡片的结构化引用（用于报告列表卡右键 / 汇总页报告卡右键 / 检查栏报告右键）。
+ */
+export function buildTaskReportCardQuote(params: {
+  taskId: string;
+  title: string;
+  roleLabel?: string;
+  summary?: string | null;
+  projectId?: string | null;
+}): ChatQuote {
+  const meta: Record<string, string> = {
+    taskId: params.taskId,
+  };
+  if (params.projectId?.trim()) meta.projectId = params.projectId.trim();
+  if (params.roleLabel?.trim()) meta.roleLabel = params.roleLabel.trim();
+
+  const excerpt =
+    normalizeExcerpt(params.summary ?? "", 800) ||
+    params.title.trim() ||
+    params.taskId;
+
+  return {
+    id: makeQuoteId(),
+    sourceSession: "task_report",
+    scope: "card",
+    targetKind: "task_report",
+    targetId: params.taskId,
+    sourceLabel: "任务报告",
+    title: params.title.trim() || params.taskId,
+    quoteText: excerpt,
+    meta,
+    intent: "default",
+  };
+}
+
+/**
+ * 构建任务报告正文划词选区的结构化引用。
+ */
+export function buildTaskReportSelectionQuote(params: {
+  taskId: string;
+  reportTitle: string;
+  quoteText: string;
+  sectionKey?: string | null;
+  sectionLabel?: string | null;
+  prefixText?: string | null;
+  suffixText?: string | null;
+  projectId?: string | null;
+}): ChatQuote {
+  const meta: Record<string, string> = {
+    taskId: params.taskId,
+  };
+  if (params.projectId?.trim()) meta.projectId = params.projectId.trim();
+  if (params.sectionKey?.trim()) meta.sectionKey = params.sectionKey.trim();
+  if (params.sectionLabel?.trim()) meta.sectionLabel = params.sectionLabel.trim();
+
+  const cleanTitle = params.reportTitle.trim() || params.taskId;
+  const fullTitle = params.sectionLabel?.trim()
+    ? `${cleanTitle} · ${params.sectionLabel.trim()}`
+    : cleanTitle;
+
+  return {
+    id: makeQuoteId(),
+    sourceSession: "task_report",
+    scope: "selection",
+    targetKind: "task_report",
+    targetId: params.taskId,
+    ...(params.sectionKey?.trim() ? { subTargetId: params.sectionKey.trim() } : {}),
+    sourceLabel: "任务报告",
+    title: fullTitle.slice(0, 200),
+    quoteText: normalizeExcerpt(params.quoteText, 800) || cleanTitle,
+    ...(params.prefixText?.trim() ? { prefixText: params.prefixText.trim().slice(-120) } : {}),
+    ...(params.suffixText?.trim() ? { suffixText: params.suffixText.trim().slice(0, 120) } : {}),
+    meta,
+    intent: "default",
+  };
+}
+
+/**
+ * 构建 Wiki 文档或过程产物卡片的结构化引用（用于左侧列表卡右键 / 正文右键）。
+ */
+export function buildWikiDocCardQuote(params: {
+  path: string;
+  title: string;
+  excerpt?: string | null;
+  projectId?: string | null;
+  isProcessArtifact?: boolean;
+  sourceTaskId?: string | null;
+}): ChatQuote {
+  const isProc = Boolean(params.isProcessArtifact);
+  const meta: Record<string, string> = {
+    docPath: params.path,
+  };
+  if (params.projectId?.trim()) meta.projectId = params.projectId.trim();
+  if (params.sourceTaskId?.trim()) meta.sourceTaskId = params.sourceTaskId.trim();
+
+  const excerpt =
+    normalizeExcerpt(params.excerpt ?? "", 800) ||
+    params.title.trim() ||
+    params.path;
+
+  return {
+    id: makeQuoteId(),
+    sourceSession: isProc ? "task_report" : "wiki_doc",
+    scope: "card",
+    targetKind: isProc ? "process_artifact" : "wiki_doc",
+    targetId: params.path,
+    sourceLabel: isProc ? "过程产物" : "Wiki 文档",
+    title: params.title.trim() || params.path,
+    quoteText: excerpt,
+    meta,
+    intent: "default",
+  };
+}
+
+/**
+ * 构建 Wiki 文档或过程产物正文划词选区的结构化引用。
+ */
+export function buildWikiDocSelectionQuote(params: {
+  path: string;
+  title: string;
+  quoteText: string;
+  sectionKey?: string | null;
+  sectionLabel?: string | null;
+  prefixText?: string | null;
+  suffixText?: string | null;
+  projectId?: string | null;
+  isProcessArtifact?: boolean;
+  sourceTaskId?: string | null;
+}): ChatQuote {
+  const isProc = Boolean(params.isProcessArtifact);
+  const meta: Record<string, string> = {
+    docPath: params.path,
+  };
+  if (params.projectId?.trim()) meta.projectId = params.projectId.trim();
+  if (params.sourceTaskId?.trim()) meta.sourceTaskId = params.sourceTaskId.trim();
+  if (params.sectionKey?.trim()) meta.sectionKey = params.sectionKey.trim();
+  if (params.sectionLabel?.trim()) meta.sectionLabel = params.sectionLabel.trim();
+
+  const cleanTitle = params.title.trim() || params.path;
+  const fullTitle = params.sectionLabel?.trim()
+    ? `${cleanTitle} · ${params.sectionLabel.trim()}`
+    : cleanTitle;
+
+  return {
+    id: makeQuoteId(),
+    sourceSession: isProc ? "task_report" : "wiki_doc",
+    scope: "selection",
+    targetKind: isProc ? "process_artifact" : "wiki_doc",
+    targetId: params.path,
+    ...(params.sectionKey?.trim() ? { subTargetId: params.sectionKey.trim() } : {}),
+    sourceLabel: isProc ? "过程产物" : "Wiki 文档",
+    title: fullTitle.slice(0, 200),
+    quoteText: normalizeExcerpt(params.quoteText, 800) || cleanTitle,
+    ...(params.prefixText?.trim() ? { prefixText: params.prefixText.trim().slice(-120) } : {}),
+    ...(params.suffixText?.trim() ? { suffixText: params.suffixText.trim().slice(0, 120) } : {}),
+    meta,
+    intent: "default",
+  };
+}
+
+/** 判断事件目标是否落在交互控件或可编辑元素内，避免拦截原生右键/点击选中 */
+export function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!target || typeof Node === "undefined") return false;
+  const node = target as Node;
+  const el =
+    node.nodeType === Node.ELEMENT_NODE
+      ? (node as Element)
+      : node.parentElement;
+  if (!el) return false;
+  return Boolean(
+    el.closest(
+      'input, textarea, select, [contenteditable="true"], [contenteditable=""]',
+    ),
+  );
+}
+
+/** 判断卡片左键点击是否应被忽略（落在按钮/链接/输入框或刚完成拖选文本） */
+export function shouldIgnoreCardSelectClick(event: {
+  target: EventTarget | null;
+}): boolean {
+  if (!event.target || typeof Node === "undefined") return false;
+  const node = event.target as Node;
+  const el =
+    node.nodeType === Node.ELEMENT_NODE
+      ? (node as Element)
+      : node.parentElement;
+  if (!el) return false;
+  if (
+    el.closest(
+      'button, a, input, textarea, select, label, [role="button"], [role="menuitem"], [data-quote-ignore-selection="true"], [data-annotation-ui="true"]',
+    )
+  ) {
+    return true;
+  }
+  const sel = typeof window !== "undefined" ? window.getSelection() : null;
+  if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
+    return true;
+  }
+  return false;
 }
 
 /**

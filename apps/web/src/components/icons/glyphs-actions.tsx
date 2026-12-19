@@ -9,22 +9,22 @@ export const RefreshGlyph = createStudioGlyph(
       <>
         {isDuotone && <circle cx="128" cy="128" r="78" {...duotoneProps} />}
         <path
-          d="M66.5 80A78 78 0 0 1 194 87"
+          d="M66.54 79.98A78 78 0 0 1 194.15 86.67"
           stroke="currentColor"
           strokeWidth={curveSw}
         />
         <polyline
-          points="196 59 194 87 166 85"
+          points="196.15 58.67 194.15 86.67 166.15 84.67"
           stroke="currentColor"
           strokeWidth={curveSw}
         />
         <path
-          d="M189.5 176A78 78 0 0 1 62 169"
+          d="M189.46 176.02A78 78 0 0 1 61.85 169.33"
           stroke="currentColor"
           strokeWidth={curveSw}
         />
         <polyline
-          points="60 197 62 169 90 171"
+          points="59.85 197.33 61.85 169.33 89.85 171.33"
           stroke="currentColor"
           strokeWidth={curveSw}
         />
@@ -774,21 +774,49 @@ export const QuoteGlyph = createStudioGlyph(
   ),
 );
 
-/** 加载指示环：细轨道 + 240° 圆头开放弧 */
+const LOADER_RADIUS = 82;
+const LOADER_CIRCUMFERENCE = Number((2 * Math.PI * LOADER_RADIUS).toFixed(2));
+const LOADER_ARC_LENGTH = Number((LOADER_CIRCUMFERENCE * (240 / 360)).toFixed(2));
+const LOADER_GAP_LENGTH = Number((LOADER_CIRCUMFERENCE - LOADER_ARC_LENGTH).toFixed(2));
+const LOADER_ARC_OFFSET = Number((LOADER_CIRCUMFERENCE * 0.25).toFixed(2));
+
+/** 加载指示环：严格同心静止底轨 + 等线宽 240° 圆头开放弧（围绕 128,128 零偏摆旋转） */
 export const LoaderArcGlyph = createStudioGlyph("LoaderArcGlyph", ({ sw, weight }) => (
   <>
     <circle
       cx="128"
       cy="128"
-      r="82"
+      r={LOADER_RADIUS}
       stroke="currentColor"
       strokeWidth={sw}
-      opacity={weight === "duotone" ? 0.24 : 0.18}
+      opacity={weight === "duotone" ? 0.26 : 0.22}
+      className="gs-loader-track"
     />
-    <path
-      d="M128 46a82 82 0 1 1-71 41"
+    <circle
+      cx="128"
+      cy="128"
+      r={LOADER_RADIUS}
       stroke="currentColor"
-      strokeWidth={sw + 2}
+      strokeWidth={sw}
+      strokeDasharray={`${LOADER_ARC_LENGTH} ${LOADER_GAP_LENGTH}`}
+      strokeDashoffset={LOADER_ARC_OFFSET}
+      className="gs-loader-arc"
     />
   </>
 ));
+
+/** 横向更多操作三点 */
+export const MoreHorizontalGlyph = createStudioGlyph(
+  "MoreHorizontalGlyph",
+  ({ sw, isDuotone, duotoneProps }) => {
+    const r = Math.max(12, Math.round(sw * 0.72));
+    return (
+      <>
+        {isDuotone && <rect x="34" y="88" width="188" height="80" rx="40" {...duotoneProps} />}
+        <circle cx="66" cy="128" r={r} fill="currentColor" />
+        <circle cx="128" cy="128" r={r} fill="currentColor" />
+        <circle cx="190" cy="128" r={r} fill="currentColor" />
+      </>
+    );
+  },
+);

@@ -29,6 +29,7 @@ export function mapTicketStatusToJobStatus(
   status: TicketStatus,
 ): "queued" | "starting" | "running" | "needs_input" | "done" | "failed" | "stopped" {
   switch (status) {
+    case "waiting_deps":
     case "queued":
       return "queued";
     case "running":
@@ -260,7 +261,7 @@ export function reconcileGlobalDecisionCards(db: Database.Database): number {
      FROM dispatch_messages WHERE id = ? LIMIT 1`,
   );
   const getTicketStmt = db.prepare(
-    `SELECT status, archived_at FROM scheduling_tickets WHERE id = ? LIMIT 1`,
+    `SELECT status, archived_at, dependency_blocked_json FROM scheduling_tickets WHERE id = ? LIMIT 1`,
   );
   const now = Date.now();
   let changed = 0;
@@ -319,15 +320,22 @@ export function reconcileGlobalDecisionCards(db: Database.Database): number {
           : null;
       if (ticketId) {
         const ticket = getTicketStmt.get(ticketId) as
-          | { status: string; archived_at: number | null }
+          | {
+              status: string;
+              archived_at: number | null;
+              dependency_blocked_json: string | null;
+            }
           | undefined;
         const isMerge = payload.mergeQueueDecision === true;
+        const isDep = payload.dependencyDecision === true;
         const stillValid =
           ticket &&
           ticket.archived_at === null &&
           (isMerge
             ? ticket.status === "merge_blocked"
-            : ticket.status === "waiting_human");
+            : isDep
+              ? ticket.status === "waiting_deps" && Boolean(ticket.dependency_blocked_json)
+              : ticket.status === "waiting_human");
         if (!stillValid) {
           const nextPayload = {
             ...payload,
@@ -359,6 +367,13 @@ export function mirrorProjectDecisionCardToGlobal(
     question: string;
     options: Array<{ id: string; label: string; description?: string }>;
     isMergeDecision?: boolean;
+    isDependencyDecision?: boolean;
+    abnormalUpstreams?: Array<{
+      ticketId: string;
+      title: string;
+      status: string;
+      reason?: string;
+    }>;
     conflictingFiles?: string[];
     worktreePath?: string | null;
     mergeConflictBrief?: MergeConflictBrief | null;
@@ -379,12 +394,16 @@ export function mirrorProjectDecisionCardToGlobal(
     payload: {
       decisionKind: opts.isMergeDecision
         ? "merge_decision"
-        : "ticket_human_action",
+        : opts.isDependencyDecision
+          ? "dependency_decision"
+          : "ticket_human_action",
       projectId: opts.projectId,
       projectName: opts.projectName,
       ticketId: opts.ticketId,
       workerJobId: opts.ticketId,
       mergeQueueDecision: opts.isMergeDecision === true,
+      ...(opts.isDependencyDecision ? { dependencyDecision: true } : {}),
+      ...(opts.abnormalUpstreams ? { abnormalUpstreams: opts.abnormalUpstreams } : {}),
       ...(opts.conflictingFiles ? { conflictingFiles: opts.conflictingFiles } : {}),
       ...(opts.worktreePath !== undefined ? { worktreePath: opts.worktreePath } : {}),
       ...(opts.mergeConflictBrief ? { mergeConflictBrief: opts.mergeConflictBrief } : {}),
@@ -440,14 +459,20 @@ export function syncGlobalThreadState(
     digest = "有跨项目调度或工单需要你的确认";
   } else if (
     globalTickets.some((t) =>
-      ["queued", "running", "ready_to_merge", "merging"].includes(t.status),
+      ["waiting_deps", "queued", "running", "ready_to_merge", "merging"].includes(t.status),
     )
   ) {
     status = "working";
+    const waitingDepsCount = globalTickets.filter(
+      (t) => t.status === "waiting_deps",
+    ).length;
     const activeCount = globalTickets.filter((t) =>
       ["queued", "running", "ready_to_merge", "merging"].includes(t.status),
     ).length;
-    digest = `${activeCount} 项跨项目工单正在后台推进`;
+    digest =
+      activeCount > 0
+        ? `${activeCount} 项跨项目工单正在后台推进${waitingDepsCount > 0 ? `（${waitingDepsCount} 项等待前置）` : ""}`
+        : `${waitingDepsCount} 项跨项目工单等待前置完成`;
   } else if (opts.waitingNetworkReason) {
     status = "working";
     digest = "网络中断，通用总控等待恢复后自动继续";
@@ -510,6 +535,9 @@ export function buildGlobalCapsuleJobsPayload(
       effectiveModelLabel: t.modelId || "默认模型",
       worktreeMode: t.worktreePath ? `path:${t.worktreePath}` : t.workspaceMode,
       dependsOnJobIds: t.dependsOn,
+      dependencySpec: t.dependencySpec ?? null,
+      dependencyBlocked: t.dependencyBlocked ?? null,
+      dependencyProgress: engine.getTicketDependencyProgress(t.id),
       lastError: t.retainedReason ?? latestAsg?.lastError ?? null,
       resultSummary: t.latestReport?.summary ?? null,
       liveActivity,

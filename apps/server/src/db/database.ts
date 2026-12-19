@@ -114,11 +114,27 @@ export function runMigrations(
       continue;
     }
     const sql = fs.readFileSync(entry.fullPath, "utf8");
+    const disableForeignKeys = /^--\s*gamestudio:foreign_keys=off\b/im.test(sql);
     const applyOne = db.transaction(() => {
       db.exec(sql);
       insertMigration.run(entry.name, Date.now());
     });
-    applyOne();
+    if (disableForeignKeys) {
+      db.pragma("foreign_keys = OFF");
+      try {
+        applyOne();
+        const violations = db.pragma("foreign_key_check") as unknown[];
+        if (violations.length > 0) {
+          throw new Error(
+            `Foreign key check failed after migration '${entry.name}': ${JSON.stringify(violations.slice(0, 5))}`,
+          );
+        }
+      } finally {
+        db.pragma("foreign_keys = ON");
+      }
+    } else {
+      applyOne();
+    }
   }
 }
 

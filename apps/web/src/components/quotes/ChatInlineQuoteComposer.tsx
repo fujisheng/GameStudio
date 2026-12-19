@@ -13,8 +13,8 @@ export interface ChatInlineQuoteComposerProps {
 }
 
 /**
- * 文档流内联引用/批注框（严禁使用遮罩浮层）：
- * 紧跟在被引用消息或卡片下方顺流展开，支持切换「转为任务 / 仅作注释」并一键入栏或直发。
+ * 文档流划词内联批注框（仅用于局部划词批注，严禁使用遮罩浮层）：
+ * 紧跟在被划词消息下方顺流展开，支持切换「转为任务 / 仅作注释」并一键入栏或直发。
  */
 export function ChatInlineQuoteComposer({
   quote,
@@ -77,7 +77,7 @@ export function ChatInlineQuoteComposer({
             className="shrink-0"
           />
           <span className="text-[11px] font-semibold text-[var(--gs-text-strong)] truncate">
-            {formatChatQuoteHeader(quote)}
+            划词批注 · {formatChatQuoteHeader(quote)}
           </span>
         </div>
 

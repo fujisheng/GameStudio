@@ -135,13 +135,17 @@ export function QuickTriageView() {
       data-testid="quick-triage-view"
       className="mx-auto max-w-4xl space-y-4 sm:space-y-6"
     >
-      <div className="gs-card rounded-2xl border p-3 sm:p-5 flex items-center justify-between gap-3 sm:gap-4">
+      <div
+        className={`gs-card rounded-2xl border p-3 sm:p-5 items-center justify-between gap-3 sm:gap-4 ${
+          totalCount === 0 ? "hidden lg:flex" : "flex"
+        }`}
+      >
         <div className="flex items-center gap-3.5 min-w-0">
           <div className="hidden sm:flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] border border-[var(--gs-hairline)] text-[var(--gs-text-strong)]">
             <StudioIcon name="zap" size="lg" tone="primary" />
           </div>
           <div className="min-w-0 flex items-center gap-1.5">
-            <h1 className="text-[15px] font-semibold tracking-tight text-[var(--gs-text-strong)] truncate">
+            <h1 className="hidden lg:block text-[15px] font-semibold tracking-tight text-[var(--gs-text-strong)] truncate">
               待我拍板
             </h1>
             <StudioHelpTip
@@ -173,32 +177,32 @@ export function QuickTriageView() {
               data-testid={`triage-decision-${item.messageId}`}
               className="gs-editorial-card gs-editorial-card-warning rounded-2xl p-3.5 pl-4 sm:p-5 sm:pl-6 space-y-2.5 sm:space-y-3.5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center justify-between gap-2 min-w-0">
                   <span
                     title={isGlobal ? "工作室通用" : item.projectName}
                     className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2.5 py-0.5 text-xs font-semibold"
                   >
                     {isGlobal ? "工作室通用" : item.projectName}
                   </span>
-                  <h2 className="text-sm font-semibold tracking-tight">
-                    {item.title}
-                  </h2>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      isGlobal
+                        ? setActiveTab("global_chat", { navigationMode: "drill" })
+                        : openProjectChat(item.projectId, {
+                            navigationMode: "drill",
+                          })
+                    }
+                    className="inline-flex shrink-0 items-center gap-1 text-xs text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] hover:underline"
+                  >
+                    <span>{isGlobal ? "进入通用调度" : "进入该项目对话"}</span>
+                    <StudioIcon name="arrow-right" size="sm" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    isGlobal
-                      ? setActiveTab("global_chat", { navigationMode: "drill" })
-                      : openProjectChat(item.projectId, {
-                          navigationMode: "drill",
-                        })
-                  }
-                  className="inline-flex items-center gap-1 text-xs text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] hover:underline"
-                >
-                  <span>{isGlobal ? "进入通用调度" : "进入该项目对话"}</span>
-                  <StudioIcon name="arrow-right" size="sm" />
-                </button>
+                <h2 className="text-sm font-semibold tracking-tight break-words [overflow-wrap:anywhere]">
+                  {item.title}
+                </h2>
               </div>
 
               {item.mergeQueueDecision ? (
@@ -379,7 +383,7 @@ export function QuickTriageView() {
             <span>暂无待确认事项</span>
           </h3>
           <p className="text-xs gs-text-muted">
-            可在左侧项目对话继续需求或验收。
+            可进入项目对话继续需求或验收。
           </p>
         </div>
       )}

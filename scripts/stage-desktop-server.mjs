@@ -320,9 +320,19 @@ function parseCliArgs(argv) {
   return opts;
 }
 
+function normalizeEntryComparePath(rawPath) {
+  const trimmed = String(rawPath || "").trim();
+  const stripped = /^\\\\\?\\[A-Za-z]:[\\/]/.test(trimmed)
+    ? trimmed.slice(4)
+    : trimmed;
+  const resolved = path.resolve(stripped);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
 const isDirectEntry =
   typeof process.argv[1] === "string" &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  normalizeEntryComparePath(process.argv[1]) ===
+    normalizeEntryComparePath(fileURLToPath(import.meta.url));
 
 if (isDirectEntry) {
   const opts = parseCliArgs(process.argv.slice(2));

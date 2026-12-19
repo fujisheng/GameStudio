@@ -940,7 +940,7 @@ export function StudioSettingsView() {
               placeholder="搜索设置…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="gs-input h-8 w-full rounded-xl border pl-7 pr-7 text-xs"
+              className="gs-input h-9 sm:h-8 w-full rounded-xl border pl-7 pr-7 text-base sm:text-xs"
             />
             {searchQuery && (
               <button
@@ -976,11 +976,16 @@ export function StudioSettingsView() {
                       data-testid={`settings-nav-${item.id}`}
                       data-active={active ? "true" : "false"}
                       aria-current={active ? "page" : undefined}
-                      onClick={() => {
+                      onClick={(e) => {
                         setSearchQuery("");
                         setSection(item.id);
                         setNotice(null);
                         setError(null);
+                        e.currentTarget.scrollIntoView?.({
+                          behavior: "smooth",
+                          inline: "center",
+                          block: "nearest",
+                        });
                       }}
                       className={`flex min-h-[36px] md:min-h-0 md:w-full min-w-0 items-center gap-2.5 rounded-full md:rounded-xl border px-3.5 md:px-3 py-2 text-left transition shrink-0 ${
                         active
@@ -1097,14 +1102,14 @@ export function StudioSettingsView() {
             <div key={section} className="gs-view-enter space-y-6">
               <header
                 data-testid="settings-section-header"
-                className="border-b border-[var(--gs-hairline)] pb-3.5 space-y-1"
+                className="border-b border-[var(--gs-hairline)] pb-2.5 lg:pb-3.5 space-y-1"
               >
-                <div className="text-[11px] font-medium gs-text-muted">
+                <div className="hidden lg:block text-[11px] font-medium gs-text-muted">
                   {activeGroupMeta.label}
                 </div>
                 <h1
                   data-testid="settings-section-title"
-                  className="text-base font-semibold tracking-[-0.015em] text-[var(--gs-text-strong)]"
+                  className="hidden lg:block text-base font-semibold tracking-[-0.015em] text-[var(--gs-text-strong)]"
                 >
                   {activeSectionMeta.label}
                 </h1>

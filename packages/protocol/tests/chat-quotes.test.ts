@@ -71,16 +71,24 @@ describe("@gamestudio/protocol chat-quotes contracts (TDD)", () => {
       "worker_card",
       "error_card",
       "explore_plan",
+      "task_report",
+      "wiki_doc",
+      "process_artifact",
     ] as const;
 
     for (const targetKind of cardKinds) {
+      const sourceSession =
+        targetKind === "progress_capsule"
+          ? "global_dispatch"
+          : targetKind === "task_report"
+            ? "task_report"
+            : targetKind === "wiki_doc" || targetKind === "process_artifact"
+              ? "wiki_doc"
+              : "project_dispatch";
       const cardQuote = ChatQuoteSchema.parse(
         makeSampleQuote({
           id: `qt-card-${targetKind}`,
-          sourceSession:
-            targetKind === "progress_capsule"
-              ? "global_dispatch"
-              : "project_dispatch",
+          sourceSession,
           scope: "card",
           targetKind,
           targetId: `card-${targetKind}`,
@@ -93,6 +101,7 @@ describe("@gamestudio/protocol chat-quotes contracts (TDD)", () => {
       );
       expect(cardQuote.scope).toBe("card");
       expect(cardQuote.targetKind).toBe(targetKind);
+      expect(cardQuote.sourceSession).toBe(sourceSession);
     }
 
     // 拒绝空 quoteText 或超长字段
@@ -263,6 +272,58 @@ describe("@gamestudio/protocol chat-quotes contracts (TDD)", () => {
     });
     expect(audit.allowed).toBe(true);
     expect(audit.violations).toHaveLength(0);
+    const reportAndWikiQuotes: ChatQuote[] = [
+      makeSampleQuote({
+        id: "qt-rep-1",
+        sourceSession: "task_report",
+        scope: "card",
+        targetKind: "task_report",
+        targetId: "tkt-combat-01",
+        sourceLabel: "任务报告",
+        title: "打击感调优报告",
+        quoteText: "已完成 4 帧受击顿帧验证。",
+        meta: { taskId: "tkt-combat-01", roleLabel: "战斗策划" },
+      }),
+      makeSampleQuote({
+        id: "qt-wiki-1",
+        sourceSession: "wiki_doc",
+        scope: "selection",
+        targetKind: "wiki_doc",
+        targetId: "docs/design/combat.md",
+        sourceLabel: "Wiki 文档",
+        title: "战斗系统策划案",
+        quoteText: "轻击硬直窗口为 120ms",
+        meta: { docPath: "docs/design/combat.md", sectionLabel: "核心帧数表" },
+      }),
+      makeSampleQuote({
+        id: "qt-proc-1",
+        sourceSession: "task_report",
+        scope: "card",
+        targetKind: "process_artifact",
+        targetId: "docs/reports/audit.md",
+        sourceLabel: "过程产物",
+        title: "专项自检记录",
+        quoteText: "验证全部通过",
+        meta: { docPath: "docs/reports/audit.md", sourceTaskId: "tkt-combat-01" },
+      }),
+    ];
+
+    const reportFormatted = formatChatQuotesForPrompt(reportAndWikiQuotes, {
+      channel: "coordinator",
+    });
+    expect(reportFormatted).toContain("tkt-combat-01");
+    expect(reportFormatted).toContain("docs/design/combat.md");
+    expect(reportFormatted).toContain("docs/reports/audit.md");
+    expect(reportFormatted).toContain("打击感调优报告");
+    expect(reportFormatted).toContain("轻击硬直窗口为 120ms");
+
+    const reportAudit = auditCoordinatorBoundary({
+      channel: "coord_route_mandate",
+      text: reportFormatted,
+      producerTexts: [reportFormatted],
+    });
+    expect(reportAudit.allowed).toBe(true);
+    expect(reportAudit.violations).toHaveLength(0);
   });
 
   it("composes worker direct message with quotes cleanly and handles empty/extract helpers", () => {

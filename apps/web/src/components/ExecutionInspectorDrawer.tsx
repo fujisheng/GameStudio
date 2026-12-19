@@ -10,6 +10,7 @@ import { StudioIcon } from "./icons";
 import { StudioSelect } from "./ui/StudioSelect";
 import {
   api,
+  ApiError,
   type ChatQuote,
   type DiscoveredProviderInfo,
   type ExplorePlan,
@@ -27,6 +28,11 @@ import {
   type WorkerSessionSummary,
   type WorkerStreamEntry,
 } from "../lib/api";
+import {
+  createCoalescedRefresher,
+  preserveIfUnchanged,
+  type CoalescedRefresher,
+} from "../lib/stable-refresh";
 import {
   resolveInspectorMode,
   selectCurrentTaskJobs,
@@ -179,6 +185,7 @@ export function ExecutionInspectorDrawer() {
     openKnowledgeDoc,
     openTaskReport,
     openProjectView,
+    projectViewMode,
     selectedProjectId,
     projects,
     effectiveRightPanelWidth,
@@ -195,6 +202,8 @@ export function ExecutionInspectorDrawer() {
     isCompletedJobUnread,
     markCompletedJobSeen,
     sendShortcut,
+    stageQuoteToProjectChat,
+    stageQuoteToGlobalChat,
   } = useStudio();
 
   const closeDrawerOnMobile = useCallback(() => {
@@ -202,6 +211,18 @@ export function ExecutionInspectorDrawer() {
       closeExecutionDrawer();
     }
   }, [closeExecutionDrawer]);
+
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncViewport = () => setIsMobileViewport(window.innerWidth < 1024);
+    syncViewport();
+    window.addEventListener("resize", syncViewport);
+    return () => window.removeEventListener("resize", syncViewport);
+  }, []);
 
   const isInGlobalView =
     activeTab === "global_board" ||
@@ -221,6 +242,29 @@ export function ExecutionInspectorDrawer() {
   const projectId = activeProject?.id ?? null;
   const version = projectId ? (dispatchVersionByProject[projectId] ?? 0) : 0;
 
+  const handleDrawerQuoteToChat = useCallback(
+    (quote: ChatQuote) => {
+      if (isInGlobalView) {
+        stageQuoteToGlobalChat?.(quote, {
+          navigateToChat: activeTab !== "global_chat",
+        });
+        return;
+      }
+      if (!projectId) return;
+      stageQuoteToProjectChat?.(projectId, quote, {
+        navigateToChat: !(activeTab === "chat" && projectViewMode === "chat"),
+      });
+    },
+    [
+      activeTab,
+      isInGlobalView,
+      projectId,
+      projectViewMode,
+      stageQuoteToGlobalChat,
+      stageQuoteToProjectChat,
+    ],
+  );
+
   const inspectorScope = isGlobalQueueMode
     ? "global_queue"
     : resolveInspectorMode(selectedExecutionJobId);
@@ -235,6 +279,8 @@ export function ExecutionInspectorDrawer() {
     SchedulingTicket[]
   >([]);
   const [mergeQueue, setMergeQueue] = useState<MergeQueueItem[]>([]);
+  const [depsExpandedTicketId, setDepsExpandedTicketId] = useState<string | null>(null);
+  const [selectedAddDepId, setSelectedAddDepId] = useState<string>("");
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [logs, setLogs] = useState<WorkerLogEntry[]>([]);
   const [streamEntries, setStreamEntries] = useState<WorkerStreamEntry[]>([]);
@@ -302,6 +348,15 @@ export function ExecutionInspectorDrawer() {
   const [loadingGlobalQueue, setLoadingGlobalQueue] = useState(false);
   const [globalQueueError, setGlobalQueueError] = useState<string | null>(null);
   const prevProjectIdRef = useRef<string | null>(null);
+  const activeProjectIdRef = useRef<string | null>(projectId);
+  activeProjectIdRef.current = projectId;
+  const globalQueueBoardRef = useRef<StudioGlobalBoardResponse | null>(null);
+  globalQueueBoardRef.current = globalQueueBoard;
+  const globalQueueSeqRef = useRef(0);
+  const stateReqSeqRef = useRef(0);
+  const logsLoadedTargetRef = useRef<string | null>(null);
+  const traceLoadedTargetRef = useRef<string | null>(null);
+  const traceReqSeqRef = useRef(0);
   const sheetTouchStartYRef = useRef<number | null>(null);
   const [sheetDragY, setSheetDragY] = useState(0);
   const presence = useAnimatedPresence(
@@ -319,6 +374,10 @@ export function ExecutionInspectorDrawer() {
   useEffect(() => {
     if (prevProjectIdRef.current !== projectId) {
       prevProjectIdRef.current = projectId;
+      stateReqSeqRef.current += 1;
+      traceReqSeqRef.current += 1;
+      traceLoadedTargetRef.current = null;
+      logsLoadedTargetRef.current = null;
       setSelectedJobId(selectedExecutionJobId ?? null);
       setExpandedWorkerJobId(null);
       setFocusedWorkerDetailExpanded(true);
@@ -360,36 +419,56 @@ export function ExecutionInspectorDrawer() {
     if (!executionDrawerOpen || !isGlobalQueueMode) {
       return;
     }
-    setLoadingGlobalQueue((prev) => prev || !globalQueueBoard);
+    const reqSeq = ++globalQueueSeqRef.current;
+    const hasData = Boolean(globalQueueBoardRef.current);
+    if (!hasData) {
+      setLoadingGlobalQueue(true);
+    }
     try {
       const res = await api.getGlobalDispatchBoard({ limit: 40 });
-      setGlobalQueueBoard(res);
+      if (globalQueueSeqRef.current !== reqSeq) {
+        return;
+      }
+      setGlobalQueueBoard((prev) => preserveIfUnchanged(prev, res));
       setGlobalQueueError(null);
     } catch (err) {
+      if (globalQueueSeqRef.current !== reqSeq) {
+        return;
+      }
       setGlobalQueueError(
         err instanceof Error ? err.message : "加载全工作室执行队列失败",
       );
     } finally {
-      setLoadingGlobalQueue(false);
+      if (globalQueueSeqRef.current === reqSeq) {
+        setLoadingGlobalQueue(false);
+      }
     }
-  }, [executionDrawerOpen, isGlobalQueueMode, globalQueueBoard]);
+  }, [executionDrawerOpen, isGlobalQueueMode]);
 
   useEffect(() => {
     void loadGlobalQueue();
-  }, [executionDrawerOpen, isGlobalQueueMode, globalBoardVersion]);
+  }, [executionDrawerOpen, isGlobalQueueMode, globalBoardVersion, loadGlobalQueue]);
 
   const loadState = useCallback(async () => {
     if (!executionDrawerOpen || !projectId || isGlobalQueueMode) {
       return;
     }
+    const targetProjectId = projectId;
+    const reqSeq = ++stateReqSeqRef.current;
     const [res, sched] = await Promise.all([
-      api.getProjectDispatch(projectId).catch(() => null),
-      api.getSchedulingTickets(projectId).catch(() => null),
+      api.getProjectDispatch(targetProjectId).catch(() => null),
+      api.getSchedulingTickets(targetProjectId).catch(() => null),
     ]);
+    if (
+      activeProjectIdRef.current !== targetProjectId ||
+      stateReqSeqRef.current !== reqSeq
+    ) {
+      return;
+    }
     if (res) {
-      setDispatchState(res);
+      setDispatchState((prev) => preserveIfUnchanged(prev, res));
       reportCompletedJobsSnapshot?.(
-        projectId,
+        targetProjectId,
         res.jobs ?? [],
         selectedExecutionJobId ?? null,
       );
@@ -407,8 +486,12 @@ export function ExecutionInspectorDrawer() {
       });
     }
     if (sched) {
-      setSchedulingTickets(Array.isArray(sched.tickets) ? sched.tickets : []);
-      setMergeQueue(Array.isArray(sched.mergeQueue) ? sched.mergeQueue : []);
+      const nextTickets = Array.isArray(sched.tickets) ? sched.tickets : [];
+      const nextMergeQueue = Array.isArray(sched.mergeQueue)
+        ? sched.mergeQueue
+        : [];
+      setSchedulingTickets((prev) => preserveIfUnchanged(prev, nextTickets));
+      setMergeQueue((prev) => preserveIfUnchanged(prev, nextMergeQueue));
     }
   }, [
     executionDrawerOpen,
@@ -416,6 +499,7 @@ export function ExecutionInspectorDrawer() {
     isGlobalQueueMode,
     selectedExecutionJobId,
     selectedExecutionCapsuleId,
+    reportCompletedJobsSnapshot,
   ]);
 
   useEffect(() => {
@@ -570,116 +654,329 @@ export function ExecutionInspectorDrawer() {
   }, [discoveredProviders, runtimeStatus?.providers]);
 
   // Fetch five-dimension structured task report (tkt-460655cc) for the active task
-  const loadStructuredReport = useCallback(async () => {
-    if (!executionDrawerOpen || !projectId || !activeTaskId) {
+  const structuredReportTargetKey =
+    executionDrawerOpen && projectId && activeTaskId
+      ? `${projectId}::${activeTaskId}`
+      : null;
+  const structuredReportTargetRef = useRef<string | null>(null);
+  const structuredReportSeqRef = useRef(0);
+  const structuredReportRef = useRef<TaskReportRecord | null>(null);
+  structuredReportRef.current = structuredReport;
+  const latestStructuredParamsRef = useRef({
+    targetKey: structuredReportTargetKey,
+    projectId,
+    activeTaskId,
+  });
+  latestStructuredParamsRef.current = {
+    targetKey: structuredReportTargetKey,
+    projectId,
+    activeTaskId,
+  };
+
+  const fetchStructuredReportNow = useCallback(async () => {
+    const {
+      targetKey: reqTarget,
+      projectId: pid,
+      activeTaskId: tid,
+    } = latestStructuredParamsRef.current;
+    if (!reqTarget || !pid || !tid) {
       setStructuredReport(null);
       setLoadingStructuredReport(false);
       return;
     }
-    setLoadingStructuredReport(true);
+    const reqSeq = ++structuredReportSeqRef.current;
+    const hasSameTargetData =
+      structuredReportRef.current?.projectId === pid &&
+      structuredReportRef.current?.taskId === tid;
+    if (!hasSameTargetData) {
+      setLoadingStructuredReport(true);
+    }
     try {
-      const res = await api.getProjectTaskReport(projectId, activeTaskId);
-      setStructuredReport(res?.report ?? null);
-    } catch {
-      setStructuredReport(null);
+      const res = await api.getProjectTaskReport(pid, tid);
+      if (
+        structuredReportTargetRef.current !== reqTarget ||
+        structuredReportSeqRef.current !== reqSeq
+      ) {
+        return;
+      }
+      setStructuredReport((prev) =>
+        preserveIfUnchanged(prev, res?.report ?? null),
+      );
+    } catch (err) {
+      if (
+        structuredReportTargetRef.current !== reqTarget ||
+        structuredReportSeqRef.current !== reqSeq
+      ) {
+        return;
+      }
+      const isNotFound = err instanceof ApiError && err.status === 404;
+      if (isNotFound || !hasSameTargetData) {
+        setStructuredReport(null);
+      }
     } finally {
-      setLoadingStructuredReport(false);
+      if (
+        structuredReportTargetRef.current === reqTarget &&
+        structuredReportSeqRef.current === reqSeq
+      ) {
+        setLoadingStructuredReport(false);
+      }
     }
-  }, [executionDrawerOpen, projectId, activeTaskId]);
+  }, []);
+
+  const structuredReportRefresherRef = useRef<CoalescedRefresher | null>(null);
+  const getStructuredReportRefresher = useCallback(() => {
+    if (!structuredReportRefresherRef.current) {
+      structuredReportRefresherRef.current = createCoalescedRefresher(
+        () => fetchStructuredReportNow(),
+        { minIntervalMs: 350 },
+      );
+    }
+    return structuredReportRefresherRef.current;
+  }, [fetchStructuredReportNow]);
 
   useEffect(() => {
-    setStructuredReport(null);
-    if (!executionDrawerOpen || !projectId || !activeTaskId) {
+    return () => {
+      structuredReportRefresherRef.current?.dispose();
+      structuredReportRefresherRef.current = null;
+    };
+  }, []);
+
+  const loadStructuredReport = useCallback(async () => {
+    const { targetKey } = latestStructuredParamsRef.current;
+    if (!targetKey) {
+      structuredReportTargetRef.current = null;
+      structuredReportSeqRef.current += 1;
+      structuredReportRefresherRef.current?.reset();
+      setStructuredReport(null);
       setLoadingStructuredReport(false);
       return;
     }
-    let cancelled = false;
-    setLoadingStructuredReport(true);
-    void api
-      .getProjectTaskReport(projectId, activeTaskId)
-      .then((res) => {
-        if (!cancelled) {
-          setStructuredReport(res?.report ?? null);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setStructuredReport(null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingStructuredReport(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [executionDrawerOpen, projectId, activeTaskId, version]);
+    getStructuredReportRefresher().trigger({ immediate: true });
+  }, [getStructuredReportRefresher]);
 
   useEffect(() => {
-    setActiveExplorePlan(null);
-    setPreferTaskReportOverPlan(false);
-    if (
-      !executionDrawerOpen ||
-      !projectId ||
-      typeof api.getProjectHarnessState !== "function"
-    ) {
+    const prevTarget = structuredReportTargetRef.current;
+    const refresher = getStructuredReportRefresher();
+    if (prevTarget !== structuredReportTargetKey) {
+      structuredReportTargetRef.current = structuredReportTargetKey;
+      structuredReportSeqRef.current += 1;
+      refresher.reset();
+      if (!structuredReportTargetKey) {
+        setStructuredReport(null);
+        setLoadingStructuredReport(false);
+        return;
+      }
+      setStructuredReport(null);
+      setLoadingStructuredReport(true);
+      refresher.trigger({ immediate: true });
       return;
     }
-    let cancelled = false;
-    void api
-      .getProjectHarnessState(projectId)
-      .then((res) => {
-        if (!cancelled) {
-          setActiveExplorePlan(res?.activePlan ?? null);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setActiveExplorePlan(null);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [executionDrawerOpen, projectId, version]);
+    if (structuredReportTargetKey) {
+      refresher.trigger();
+    }
+  }, [structuredReportTargetKey, version, getStructuredReportRefresher]);
+
+  const explorePlanTargetKey =
+    executionDrawerOpen &&
+    projectId &&
+    typeof api.getProjectHarnessState === "function"
+      ? projectId
+      : null;
+  const explorePlanTargetRef = useRef<string | null>(null);
+  const explorePlanSeqRef = useRef(0);
+  const activeExplorePlanRef = useRef<ExplorePlan | null>(null);
+  activeExplorePlanRef.current = activeExplorePlan;
+  const latestExplorePlanTargetRef = useRef<string | null>(explorePlanTargetKey);
+  latestExplorePlanTargetRef.current = explorePlanTargetKey;
+
+  const fetchExplorePlanNow = useCallback(async () => {
+    const reqTarget = latestExplorePlanTargetRef.current;
+    if (!reqTarget || typeof api.getProjectHarnessState !== "function") {
+      return;
+    }
+    const reqSeq = ++explorePlanSeqRef.current;
+    try {
+      const res = await api.getProjectHarnessState(reqTarget);
+      if (
+        explorePlanTargetRef.current !== reqTarget ||
+        explorePlanSeqRef.current !== reqSeq
+      ) {
+        return;
+      }
+      const nextPlan = res?.activePlan ?? null;
+      const prevPlanId = activeExplorePlanRef.current?.id ?? null;
+      setActiveExplorePlan((prev) => preserveIfUnchanged(prev, nextPlan));
+      if (nextPlan && nextPlan.id !== prevPlanId) {
+        setPreferTaskReportOverPlan(false);
+      }
+    } catch {
+      if (
+        explorePlanTargetRef.current !== reqTarget ||
+        explorePlanSeqRef.current !== reqSeq
+      ) {
+        return;
+      }
+      if (!activeExplorePlanRef.current) {
+        setActiveExplorePlan(null);
+      }
+    }
+  }, []);
+
+  const explorePlanRefresherRef = useRef<CoalescedRefresher | null>(null);
+  const getExplorePlanRefresher = useCallback(() => {
+    if (!explorePlanRefresherRef.current) {
+      explorePlanRefresherRef.current = createCoalescedRefresher(
+        () => fetchExplorePlanNow(),
+        { minIntervalMs: 350 },
+      );
+    }
+    return explorePlanRefresherRef.current;
+  }, [fetchExplorePlanNow]);
 
   useEffect(() => {
-    setDiffFilesManifest(null);
+    return () => {
+      explorePlanRefresherRef.current?.dispose();
+      explorePlanRefresherRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const prevTarget = explorePlanTargetRef.current;
+    const refresher = getExplorePlanRefresher();
+    if (prevTarget !== explorePlanTargetKey) {
+      explorePlanTargetRef.current = explorePlanTargetKey;
+      explorePlanSeqRef.current += 1;
+      refresher.reset();
+      setActiveExplorePlan(null);
+      setPreferTaskReportOverPlan(false);
+      if (explorePlanTargetKey) {
+        refresher.trigger({ immediate: true });
+      }
+      return;
+    }
+    if (explorePlanTargetKey) {
+      refresher.trigger();
+    }
+  }, [explorePlanTargetKey, version, getExplorePlanRefresher]);
+
+  const diffFilesTargetKey =
+    executionDrawerOpen &&
+    executionDrawerTab === "report" &&
+    projectId &&
+    activeTaskId &&
+    typeof api.getTaskReportDiffFiles === "function"
+      ? `${projectId}::${activeTaskId}`
+      : null;
+  const diffFilesTargetRef = useRef<string | null>(null);
+  const diffFilesSeqRef = useRef(0);
+  const diffFilesManifestRef = useRef<TaskReportDiffFilesResponse | null>(null);
+  diffFilesManifestRef.current = diffFilesManifest;
+  const lastDiffRefreshNonceRef = useRef(diffRefreshNonce);
+  const latestDiffParamsRef = useRef({
+    targetKey: diffFilesTargetKey,
+    projectId,
+    activeTaskId,
+  });
+  latestDiffParamsRef.current = {
+    targetKey: diffFilesTargetKey,
+    projectId,
+    activeTaskId,
+  };
+
+  const fetchDiffFilesNow = useCallback(async () => {
+    const {
+      targetKey: reqTarget,
+      projectId: pid,
+      activeTaskId: tid,
+    } = latestDiffParamsRef.current;
     if (
-      !executionDrawerOpen ||
-      executionDrawerTab !== "report" ||
-      !projectId ||
-      !activeTaskId ||
+      !reqTarget ||
+      !pid ||
+      !tid ||
       typeof api.getTaskReportDiffFiles !== "function"
     ) {
+      setDiffFilesManifest(null);
       setLoadingDiffFiles(false);
       return;
     }
-    let cancelled = false;
-    setLoadingDiffFiles(true);
-    void api
-      .getTaskReportDiffFiles(projectId, activeTaskId)
-      .then((res) => {
-        if (!cancelled) {
-          setDiffFilesManifest(res ?? null);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setDiffFilesManifest(null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoadingDiffFiles(false);
-        }
-      });
+    const reqSeq = ++diffFilesSeqRef.current;
+    const hasSameTargetData =
+      diffFilesManifestRef.current?.projectId === pid &&
+      diffFilesManifestRef.current?.taskId === tid;
+    if (!hasSameTargetData) {
+      setLoadingDiffFiles(true);
+    }
+    try {
+      const res = await api.getTaskReportDiffFiles(pid, tid);
+      if (
+        diffFilesTargetRef.current !== reqTarget ||
+        diffFilesSeqRef.current !== reqSeq
+      ) {
+        return;
+      }
+      setDiffFilesManifest((prev) => preserveIfUnchanged(prev, res ?? null));
+    } catch (err) {
+      if (
+        diffFilesTargetRef.current !== reqTarget ||
+        diffFilesSeqRef.current !== reqSeq
+      ) {
+        return;
+      }
+      const isNotFound = err instanceof ApiError && err.status === 404;
+      if (isNotFound || !hasSameTargetData) {
+        setDiffFilesManifest(null);
+      }
+    } finally {
+      if (
+        diffFilesTargetRef.current === reqTarget &&
+        diffFilesSeqRef.current === reqSeq
+      ) {
+        setLoadingDiffFiles(false);
+      }
+    }
+  }, []);
+
+  const diffFilesRefresherRef = useRef<CoalescedRefresher | null>(null);
+  const getDiffFilesRefresher = useCallback(() => {
+    if (!diffFilesRefresherRef.current) {
+      diffFilesRefresherRef.current = createCoalescedRefresher(
+        () => fetchDiffFilesNow(),
+        { minIntervalMs: 350 },
+      );
+    }
+    return diffFilesRefresherRef.current;
+  }, [fetchDiffFilesNow]);
+
+  useEffect(() => {
     return () => {
-      cancelled = true;
+      diffFilesRefresherRef.current?.dispose();
+      diffFilesRefresherRef.current = null;
     };
-  }, [executionDrawerOpen, executionDrawerTab, projectId, activeTaskId, version, diffRefreshNonce]);
+  }, []);
+
+  useEffect(() => {
+    const prevTarget = diffFilesTargetRef.current;
+    const nonceChanged = lastDiffRefreshNonceRef.current !== diffRefreshNonce;
+    lastDiffRefreshNonceRef.current = diffRefreshNonce;
+    const refresher = getDiffFilesRefresher();
+    if (prevTarget !== diffFilesTargetKey) {
+      diffFilesTargetRef.current = diffFilesTargetKey;
+      diffFilesSeqRef.current += 1;
+      refresher.reset();
+      if (!diffFilesTargetKey) {
+        setDiffFilesManifest(null);
+        setLoadingDiffFiles(false);
+        return;
+      }
+      setDiffFilesManifest(null);
+      setLoadingDiffFiles(true);
+      refresher.trigger({ immediate: true });
+      return;
+    }
+    if (diffFilesTargetKey) {
+      refresher.trigger({ immediate: nonceChanged });
+    }
+  }, [diffFilesTargetKey, version, diffRefreshNonce, getDiffFilesRefresher]);
 
   const reconciledDiffFiles = useMemo(
     () =>
@@ -703,8 +1000,12 @@ export function ExecutionInspectorDrawer() {
       setLoadingLogs(false);
       return;
     }
+    const targetKey = `${projectId}::${logTargetJobId}::${effectiveSelectedAssignmentId ?? ""}`;
+    const isSameTargetLoaded = logsLoadedTargetRef.current === targetKey;
     const reqId = ++logsReqIdRef.current;
-    setLoadingLogs(true);
+    if (!isSameTargetLoaded) {
+      setLoadingLogs(true);
+    }
     try {
       const res = await api.getDispatchWorkerLogs(
         projectId,
@@ -716,25 +1017,33 @@ export function ExecutionInspectorDrawer() {
       if (reqId !== logsReqIdRef.current) {
         return;
       }
-      setLogs(res.messages ?? []);
-      setStreamEntries(Array.isArray(res.entries) ? res.entries : []);
-      setWorkerSessions(Array.isArray(res.workers) ? res.workers : []);
+      logsLoadedTargetRef.current = targetKey;
+      const nextMessages = res.messages ?? [];
+      const nextEntries = Array.isArray(res.entries) ? res.entries : [];
+      const nextWorkers = Array.isArray(res.workers) ? res.workers : [];
+      setLogs((prev) => preserveIfUnchanged(prev, nextMessages));
+      setStreamEntries((prev) => preserveIfUnchanged(prev, nextEntries));
+      setWorkerSessions((prev) => preserveIfUnchanged(prev, nextWorkers));
       setCanSendWorkerMessage(
         typeof res.canSendMessage === "boolean" ? res.canSendMessage : null,
       );
       setCannotSendWorkerReason(res.cannotSendReason ?? null);
       if (res.liveActivity !== undefined) {
-        setLiveActivityOverride(res.liveActivity ?? null);
+        setLiveActivityOverride((prev) =>
+          preserveIfUnchanged(prev, res.liveActivity ?? null),
+        );
       }
     } catch {
       if (reqId !== logsReqIdRef.current) {
         return;
       }
-      setLogs([]);
-      setStreamEntries([]);
-      setWorkerSessions([]);
-      setCanSendWorkerMessage(null);
-      setCannotSendWorkerReason(null);
+      if (!isSameTargetLoaded) {
+        setLogs([]);
+        setStreamEntries([]);
+        setWorkerSessions([]);
+        setCanSendWorkerMessage(null);
+        setCannotSendWorkerReason(null);
+      }
     } finally {
       if (reqId === logsReqIdRef.current) {
         setLoadingLogs(false);
@@ -749,6 +1058,7 @@ export function ExecutionInspectorDrawer() {
 
   useEffect(() => {
     logsReqIdRef.current += 1;
+    logsLoadedTargetRef.current = null;
     setLogs([]);
     setStreamEntries([]);
     setWorkerSessions([]);
@@ -759,6 +1069,7 @@ export function ExecutionInspectorDrawer() {
   }, [logTargetJobId]);
 
   useEffect(() => {
+    logsLoadedTargetRef.current = null;
     setLogs([]);
     setStreamEntries([]);
   }, [effectiveSelectedAssignmentId]);
@@ -783,7 +1094,9 @@ export function ExecutionInspectorDrawer() {
     }
     return subscribeWorkerStream(logTargetJobId, (ev) => {
       if (ev.liveActivity !== undefined) {
-        setLiveActivityOverride(ev.liveActivity ?? null);
+        setLiveActivityOverride((prev) =>
+          preserveIfUnchanged(prev, ev.liveActivity ?? null),
+        );
       }
       if (
         effectiveSelectedAssignmentId &&
@@ -828,7 +1141,12 @@ export function ExecutionInspectorDrawer() {
     if (!executionDrawerOpen || executionDrawerTab !== "trace" || !projectId) {
       return;
     }
-    setLoadingTrace(true);
+    const targetKey = `${projectId}::${isTaskFocused ? `task:${activeTaskId ?? ""}` : traceScope}::${effectiveTraceCapsuleId ?? ""}`;
+    const isSameTargetLoaded = traceLoadedTargetRef.current === targetKey;
+    const reqSeq = ++traceReqSeqRef.current;
+    if (!isSameTargetLoaded) {
+      setLoadingTrace(true);
+    }
     try {
       const next = await api.getProjectExecutionTrace(projectId, {
         capsuleMessageId:
@@ -837,20 +1155,32 @@ export function ExecutionInspectorDrawer() {
             : (effectiveTraceCapsuleId ?? undefined),
         scope: isTaskFocused ? "latest" : traceScope,
       });
-      setTraceData(next);
+      if (traceReqSeqRef.current !== reqSeq) {
+        return;
+      }
+      traceLoadedTargetRef.current = targetKey;
+      setTraceData((prev) => preserveIfUnchanged(prev, next));
       setTraceError(null);
     } catch (err) {
-      setTraceError(
-        err instanceof Error ? err.message : "加载执行轨迹失败",
-      );
+      if (traceReqSeqRef.current !== reqSeq) {
+        return;
+      }
+      if (!isSameTargetLoaded) {
+        setTraceError(
+          err instanceof Error ? err.message : "加载执行轨迹失败",
+        );
+      }
     } finally {
-      setLoadingTrace(false);
+      if (traceReqSeqRef.current === reqSeq) {
+        setLoadingTrace(false);
+      }
     }
   }, [
     executionDrawerOpen,
     executionDrawerTab,
     projectId,
     isTaskFocused,
+    activeTaskId,
     effectiveTraceCapsuleId,
     traceScope,
   ]);
@@ -879,7 +1209,12 @@ export function ExecutionInspectorDrawer() {
         return;
       }
       void loadState();
-      if (executionDrawerTab === "workers" && logTargetJobId) {
+      if (executionDrawerTab === "report" && structuredReportTargetKey) {
+        getStructuredReportRefresher().trigger();
+        if (diffFilesTargetKey) {
+          getDiffFilesRefresher().trigger();
+        }
+      } else if (executionDrawerTab === "workers" && logTargetJobId) {
         void loadLogs();
       } else if (executionDrawerTab === "trace") {
         void loadTrace();
@@ -891,10 +1226,14 @@ export function ExecutionInspectorDrawer() {
     projectId,
     hasActiveDrawerJob,
     executionDrawerTab,
+    structuredReportTargetKey,
+    diffFilesTargetKey,
     logTargetJobId,
     loadState,
     loadLogs,
     loadTrace,
+    getStructuredReportRefresher,
+    getDiffFilesRefresher,
   ]);
 
   if (!presence.mounted || (!isGlobalQueueMode && !activeProject)) {
@@ -1121,6 +1460,65 @@ export function ExecutionInspectorDrawer() {
       bumpProjectDispatchVersion(projectId);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : "立即重试工单失败");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleAddDependency = async (ticketId: string, depTicketId: string) => {
+    if (!projectId || busyAction || !depTicketId.trim()) {
+      return;
+    }
+    setBusyAction(true);
+    setActionError(null);
+    try {
+      await api.updateTicketDependencies(projectId, ticketId, {
+        addDependsOn: [depTicketId.trim()],
+      });
+      setSelectedAddDepId("");
+      await loadState();
+      bumpProjectDispatchVersion(projectId);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "追加前置依赖失败");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRemoveDependency = async (ticketId: string, depTicketId: string) => {
+    if (!projectId || busyAction || !depTicketId.trim()) {
+      return;
+    }
+    setBusyAction(true);
+    setActionError(null);
+    try {
+      await api.updateTicketDependencies(projectId, ticketId, {
+        removeDependsOn: [depTicketId.trim()],
+      });
+      await loadState();
+      bumpProjectDispatchVersion(projectId);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "移除前置依赖失败");
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleForceReleaseDependencies = async (ticketId: string) => {
+    if (!projectId || busyAction) {
+      return;
+    }
+    setBusyAction(true);
+    setActionError(null);
+    try {
+      await api.forceReleaseTicketDependencies(projectId, ticketId, {
+        detachBarrier: true,
+        reason: "制作人在检查栏跳过前置立即执行",
+      });
+      await loadState();
+      bumpProjectDispatchVersion(projectId);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "跳过前置放行失败");
     } finally {
       setBusyAction(false);
     }
@@ -1505,7 +1903,11 @@ export function ExecutionInspectorDrawer() {
                     </span>
                   )}
                   <StatusSignalIndicator
-                    signal={resolveWorkerJobSignal(focusedStatus)}
+                    signal={resolveWorkerJobSignal(focusedStatus, {
+                      ticketStatus: focusedTicket?.status,
+                      dependencyProgress: focusedTicket?.dependencyProgress,
+                      dependencyBlocked: focusedTicket?.dependencyBlocked,
+                    })}
                     size="sm"
                     showQuietIcon
                   />
@@ -1587,6 +1989,21 @@ export function ExecutionInspectorDrawer() {
               >
                 <StudioIcon name="refresh" size="sm" />
               </button>
+              {isMobileViewport && (
+                <button
+                  type="button"
+                  data-testid="execution-drawer-mobile-close"
+                  aria-label="收起详情面板"
+                  title="收起详情面板"
+                  onClick={() => {
+                    void triggerHapticFeedback("light");
+                    closeExecutionDrawer();
+                  }}
+                  className="lg:hidden gs-icon-btn gs-nav-item rounded-md p-1.5 gs-text-muted transition"
+                >
+                  <StudioIcon name="close" size="sm" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -1596,21 +2013,46 @@ export function ExecutionInspectorDrawer() {
               data-testid="drawer-focused-task-header"
               className={`gs-inspector-task-banner shrink-0 ${
                 executionDrawerTab === "workers" || isDiffViewActive
-                  ? "px-3.5 py-2 space-y-1.5"
-                  : "px-4 py-3 space-y-2"
+                  ? "px-3 py-2 lg:px-3.5 space-y-1.5"
+                  : "px-3 py-2.5 lg:px-4 lg:py-3 space-y-2"
               }`}
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <span
-                    className={`${getStatusBadgeClass(getWorkerStatusTone(focusedStatus))} px-2 py-0.5 text-[10.5px] font-semibold`}
-                  >
-                    <StatusSignalIndicator
-                      signal={resolveWorkerJobSignal(focusedStatus)}
-                      showQuietIcon
-                    />
-                    <span>{getWorkerStatusLabel(focusedStatus)}</span>
-                  </span>
+                  {(() => {
+                    const focusedSignal = resolveWorkerJobSignal(focusedStatus, {
+                      ticketStatus: focusedTicket?.status,
+                      dependencyProgress: focusedTicket?.dependencyProgress,
+                      dependencyBlocked: focusedTicket?.dependencyBlocked,
+                    });
+                    const isFocusedDepWaiting =
+                      focusedTicket?.status === "waiting_deps";
+                    const isFocusedDepBlocked =
+                      isFocusedDepWaiting &&
+                      Boolean(
+                        focusedTicket?.dependencyBlocked?.abnormalUpstreams
+                          ?.length,
+                      );
+                    const headerBadgeTone = isFocusedDepBlocked
+                      ? "warning"
+                      : isFocusedDepWaiting
+                        ? "neutral"
+                        : getWorkerStatusTone(focusedStatus);
+                    const headerBadgeLabel = isFocusedDepWaiting
+                      ? focusedSignal.label
+                      : getWorkerStatusLabel(focusedStatus);
+                    return (
+                      <span
+                        className={`${getStatusBadgeClass(headerBadgeTone)} px-2 py-0.5 text-[10.5px] font-semibold`}
+                      >
+                        <StatusSignalIndicator
+                          signal={focusedSignal}
+                          showQuietIcon
+                        />
+                        <span>{headerBadgeLabel}</span>
+                      </span>
+                    );
+                  })()}
                   {focusedAttemptNo > 1 && (
                     <span className="gs-badge gs-badge-warning px-1.5 py-0.5 text-[10px]">
                       自愈第 {focusedAttemptNo} 轮
@@ -1657,7 +2099,7 @@ export function ExecutionInspectorDrawer() {
               </h3>
 
               {executionDrawerTab !== "workers" && !isDiffViewActive && (
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] gs-text-muted">
+                <div className="hidden sm:flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] gs-text-muted">
                   {focusedAgentId && (
                     <span className="font-mono text-[var(--gs-text-secondary)] truncate max-w-full">
                       {focusedAgentId} · {focusedModelLabel}
@@ -1715,6 +2157,208 @@ export function ExecutionInspectorDrawer() {
                   )}
                 </div>
               )}
+
+              {focusedTicket &&
+                (focusedTicket.status === "waiting_deps" ||
+                  (focusedTicket.dependsOn?.length ?? 0) > 0 ||
+                  (focusedTicket.dependencyProgress?.total ?? 0) > 0 ||
+                  (focusedTicket.dependencySpec?.barrier &&
+                    focusedTicket.dependencySpec.barrier !== "none")) &&
+                (() => {
+                  const progress = focusedTicket.dependencyProgress ?? null;
+                  const depItems = progress?.items ?? [];
+                  const isWaitingDeps = focusedTicket.status === "waiting_deps";
+                  const canEditDeps =
+                    focusedTicket.status === "waiting_deps" ||
+                    focusedTicket.status === "queued";
+                  const abnormalCount =
+                    focusedTicket.dependencyBlocked?.abnormalUpstreams?.length ?? 0;
+                  const isExpanded =
+                    depsExpandedTicketId === focusedTicket.id ||
+                    (depsExpandedTicketId === null && isWaitingDeps);
+                  const existingDepIds = new Set<string>([
+                    focusedTicket.id,
+                    ...(focusedTicket.dependsOn ?? []),
+                    ...depItems.map((it) => it.ticketId),
+                  ]);
+                  const addCandidates = schedulingTickets.filter(
+                    (cand) =>
+                      !existingDepIds.has(cand.id) &&
+                      cand.status !== "merged" &&
+                      cand.status !== "stopped",
+                  );
+                  const barrierLabel =
+                    focusedTicket.dependencySpec?.barrier === "snapshot_active"
+                      ? "快照锁集"
+                      : focusedTicket.dependencySpec?.barrier === "drain_writes"
+                        ? `动态排空${
+                            (focusedTicket.drainDeferCount ?? 0) > 0
+                              ? `·顺延${focusedTicket.drainDeferCount}次`
+                              : ""
+                          }`
+                        : null;
+                  return (
+                    <div
+                      data-testid={`drawer-ticket-dependencies-${focusedTicket.id}`}
+                      className={`rounded-lg border px-2.5 py-2 text-[11px] space-y-1.5 ${
+                        abnormalCount > 0
+                          ? "gs-callout gs-callout-warning border-[var(--gs-warning-border)]"
+                          : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDepsExpandedTicketId((prev) =>
+                              prev === focusedTicket.id ? "" : focusedTicket.id,
+                            )
+                          }
+                          className="flex items-center gap-1.5 min-w-0 text-left font-medium text-[var(--gs-text)]"
+                        >
+                          <StudioIcon name="clock" size="xs" tone="muted" />
+                          <span className="truncate">
+                            前置依赖
+                            {progress && progress.total > 0
+                              ? ` (${progress.satisfied}/${progress.total})`
+                              : ""}
+                          </span>
+                          {barrierLabel && (
+                            <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] shrink-0">
+                              {barrierLabel}
+                            </span>
+                          )}
+                          {abnormalCount > 0 && (
+                            <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[9.5px] shrink-0">
+                              {abnormalCount} 项异常
+                            </span>
+                          )}
+                        </button>
+                        {isWaitingDeps && (
+                          <button
+                            type="button"
+                            data-testid={`drawer-force-release-deps-${focusedTicket.id}`}
+                            disabled={busyAction}
+                            onClick={() =>
+                              void handleForceReleaseDependencies(focusedTicket.id)
+                            }
+                            className="gs-btn-ghost shrink-0 rounded-md border border-[var(--gs-border-strong)] px-2 py-0.5 text-[10px] font-medium text-[var(--gs-text)] disabled:opacity-50"
+                          >
+                            跳过前置立即执行
+                          </button>
+                        )}
+                      </div>
+
+                      {isExpanded && (
+                        <div className="space-y-1 pt-0.5">
+                          {depItems.length > 0 ? (
+                            depItems.map((dep) => {
+                              const depDotClass =
+                                dep.resolution === "satisfied"
+                                  ? "bg-[var(--gs-success)]"
+                                  : dep.resolution === "failed"
+                                    ? "bg-[var(--gs-warning)]"
+                                    : dep.resolution === "skipped"
+                                      ? "bg-[var(--gs-border-strong)]"
+                                      : "bg-[var(--gs-text-muted)]";
+                              return (
+                                <div
+                                  key={dep.ticketId}
+                                  className="flex items-center justify-between gap-2 min-w-0 rounded-md px-1.5 py-1 bg-[var(--gs-surface)] border border-[var(--gs-hairline)]"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openExecutionDrawer(
+                                        "report",
+                                        dep.ticketId,
+                                        null,
+                                        projectId ?? undefined,
+                                        "project",
+                                      )
+                                    }
+                                    className="flex items-center gap-1.5 min-w-0 flex-1 text-left hover:underline"
+                                  >
+                                    <span
+                                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${depDotClass}`}
+                                    />
+                                    <span className="truncate text-[var(--gs-text)]">
+                                      {dep.title}
+                                    </span>
+                                    <span className="shrink-0 text-[10px] gs-text-muted font-mono">
+                                      {dep.resolution === "satisfied"
+                                        ? "已满足"
+                                        : dep.resolution === "skipped"
+                                          ? "已跳过"
+                                          : dep.resolution === "failed"
+                                            ? "异常"
+                                            : "等待中"}
+                                    </span>
+                                  </button>
+                                  {canEditDeps && dep.resolution !== "satisfied" && (
+                                    <button
+                                      type="button"
+                                      aria-label={`移除前置 ${dep.title}`}
+                                      data-testid={`drawer-remove-dep-${focusedTicket.id}-${dep.ticketId}`}
+                                      disabled={busyAction}
+                                      onClick={() =>
+                                        void handleRemoveDependency(
+                                          focusedTicket.id,
+                                          dep.ticketId,
+                                        )
+                                      }
+                                      className="gs-icon-btn rounded p-0.5 text-[11px] gs-text-muted hover:text-[var(--gs-danger)] shrink-0 disabled:opacity-40"
+                                    >
+                                      ×
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })
+                          ) : (
+                            <p className="text-[10.5px] gs-text-muted">
+                              当前无显式前置工单（已启用汇聚屏障或等待评估）
+                            </p>
+                          )}
+
+                          {canEditDeps && addCandidates.length > 0 && (
+                            <div className="flex items-center gap-1.5 pt-1">
+                              <StudioSelect
+                                ariaLabel="追加前置工单"
+                                testId={`drawer-add-dep-select-${focusedTicket.id}`}
+                                size="sm"
+                                value={selectedAddDepId}
+                                onChange={(nextValue) =>
+                                  setSelectedAddDepId(nextValue)
+                                }
+                                placeholder="选择要追加的前置工单…"
+                                options={addCandidates.map((cand) => ({
+                                  value: cand.id,
+                                  label: `${cand.title} (${cand.id})`,
+                                }))}
+                                className="min-w-0 flex-1 text-[10.5px]"
+                              />
+                              <button
+                                type="button"
+                                data-testid={`drawer-add-dep-btn-${focusedTicket.id}`}
+                                disabled={!selectedAddDepId || busyAction}
+                                onClick={() =>
+                                  void handleAddDependency(
+                                    focusedTicket.id,
+                                    selectedAddDepId,
+                                  )
+                                }
+                                className="gs-btn-ghost h-7 shrink-0 rounded-md border border-[var(--gs-border-strong)] px-2 text-[10.5px] font-medium disabled:opacity-40"
+                              >
+                                追加
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
               {hasFocusedActions && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
@@ -2198,6 +2842,7 @@ export function ExecutionInspectorDrawer() {
                           projectId: projectId ?? undefined,
                         })
                       }
+                      onQuoteToChat={handleDrawerQuoteToChat}
                     />
                   ) : (
                     <>
@@ -2232,6 +2877,7 @@ export function ExecutionInspectorDrawer() {
                           busy={explorePlanBusy}
                           hasTaskReports={currentTaskJobs.length > 0}
                           onViewTaskReports={() => setPreferTaskReportOverPlan(true)}
+                          onQuoteToChat={handleDrawerQuoteToChat}
                           onToggleTask={async (taskKey, nextSelected) => {
                             if (!projectId || typeof api.updateExplorePlan !== "function") {
                               return;
@@ -2490,6 +3136,7 @@ export function ExecutionInspectorDrawer() {
                                 projectId: projectId ?? undefined,
                               })
                             }
+                            onQuoteToChat={handleDrawerQuoteToChat}
                           />
                         </>
                       )}
@@ -2972,6 +3619,13 @@ export function ExecutionInspectorDrawer() {
                                 (isCompletedJobUnread?.(projectId!, job) ?? false);
                               const cardSignal = resolveWorkerJobSignal(job.status, {
                                 unreadCompletion: cardUnread,
+                                ticketStatus: ticket?.status ?? job.ticketStatus,
+                                dependencyProgress:
+                                  ticket?.dependencyProgress ??
+                                  job.dependencyProgress,
+                                dependencyBlocked:
+                                  ticket?.dependencyBlocked ??
+                                  job.dependencyBlocked,
                               });
                               const cardLiveActivity =
                                 (isExpanded ? liveActivityOverride : null) ??
@@ -3042,9 +3696,23 @@ export function ExecutionInspectorDrawer() {
                                       </span>
                                     </div>
                                     <span
-                                      className={`${getStatusBadgeClass(tone)} px-1.5 py-0.5 text-[10px] shrink-0`}
+                                      className={`${getStatusBadgeClass(
+                                        (ticket?.status ?? job.ticketStatus) ===
+                                          "waiting_deps"
+                                          ? (ticket?.dependencyBlocked
+                                              ?.abnormalUpstreams?.length ??
+                                              job.dependencyBlocked
+                                                ?.abnormalUpstreams?.length ??
+                                              0) > 0
+                                            ? "warning"
+                                            : "neutral"
+                                          : tone,
+                                      )} px-1.5 py-0.5 text-[10px] shrink-0`}
                                     >
-                                      {getWorkerStatusLabel(job.status)}
+                                      {(ticket?.status ?? job.ticketStatus) ===
+                                      "waiting_deps"
+                                        ? cardSignal.label
+                                        : getWorkerStatusLabel(job.status)}
                                       {job.attemptNo > 1
                                         ? ` · 自愈#${job.attemptNo}`
                                         : ""}
@@ -3166,10 +3834,10 @@ export function ExecutionInspectorDrawer() {
                                     </div>
                                   )}
 
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10.5px] gs-text-muted pt-0.5 min-w-0">
+                                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-[10.5px] gs-text-muted pt-0.5 min-w-0">
                                     <span
                                       title={`${job.agentId} · ${job.effectiveModelLabel ?? job.modelId ?? "默认模型"}`}
-                                      className="min-w-0 flex-1 truncate font-mono"
+                                      className="basis-full sm:basis-auto min-w-0 sm:flex-1 truncate font-mono"
                                     >
                                       {job.agentId} ·{" "}
                                       {job.effectiveModelLabel ??

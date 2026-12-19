@@ -3,11 +3,13 @@ import { z } from "zod";
 /** 单条会话消息最多附带的引用条目数 */
 export const CHAT_MESSAGE_MAX_QUOTES = 6;
 
-/** 发起引用所在的会话类型 */
+/** 发起引用所在的会话或内容视图类型 */
 export const ChatQuoteSourceSessionSchema = z.enum([
   "project_dispatch",
   "global_dispatch",
   "worker_session",
+  "task_report",
+  "wiki_doc",
 ]);
 export type ChatQuoteSourceSession = z.infer<typeof ChatQuoteSourceSessionSchema>;
 
@@ -31,6 +33,9 @@ export const ChatQuoteTargetKindSchema = z.enum([
   "worker_progress",
   "worker_origin",
   "worker_tool",
+  "task_report",
+  "wiki_doc",
+  "process_artifact",
 ]);
 export type ChatQuoteTargetKind = z.infer<typeof ChatQuoteTargetKindSchema>;
 
@@ -163,7 +168,24 @@ export function formatChatQuotesForPrompt(
       `${idx + 1}. [${sanitizePromptLine(q.sourceLabel)} · ${scopeLabel} | 意图：${intentLabel} | id=${sanitizePromptLine(idLabel)}]`,
     );
     if (q.title?.trim()) {
-      lines.push(`   卡片标题：${sanitizePromptLine(q.title)}`);
+      const titlePrefix =
+        q.targetKind === "task_report"
+          ? "来源报告"
+          : q.targetKind === "wiki_doc" || q.targetKind === "process_artifact"
+            ? "来源文档"
+            : "卡片标题";
+      lines.push(`   ${titlePrefix}：${sanitizePromptLine(q.title)}`);
+    }
+    if (q.meta?.docPath?.trim() && q.meta.docPath.trim() !== q.targetId) {
+      lines.push(`   文档路径：${sanitizePromptLine(q.meta.docPath)}`);
+    } else if (q.targetKind === "wiki_doc" || q.targetKind === "process_artifact") {
+      lines.push(`   文档路径：${sanitizePromptLine(q.targetId)}`);
+    }
+    if (q.meta?.sectionLabel?.trim()) {
+      lines.push(`   所属章节：${sanitizePromptLine(q.meta.sectionLabel)}`);
+    }
+    if (q.meta?.sourceTaskId?.trim()) {
+      lines.push(`   关联任务：${sanitizePromptLine(q.meta.sourceTaskId)}`);
     }
     lines.push(`   原文引文：「${sanitizePromptLine(q.quoteText)}」`);
     if (q.prefixText?.trim() || q.suffixText?.trim()) {

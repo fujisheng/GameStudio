@@ -200,17 +200,19 @@ export function StudioGlobalBoardView() {
       className="mx-auto max-w-6xl min-w-0 space-y-5"
     >
       {/* 顶部标题与克制动作栏（零数字墙、零值隐藏） */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="text-base font-semibold tracking-tight text-[var(--gs-text-strong)]">
+            <h1 className="hidden lg:block text-base font-semibold tracking-tight text-[var(--gs-text-strong)]">
               项目总览
             </h1>
-            <StudioHelpTip
-              testId="global-board-overview-help"
-              title="跨项目总览"
-              content="集中展示所有游戏的推进状态、待办确认与任务报告；点击任一条目在右侧栏查看详情，或下钻进入单项目。"
-            />
+            <span className="hidden lg:inline-flex">
+              <StudioHelpTip
+                testId="global-board-overview-help"
+                title="跨项目总览"
+                content="集中展示所有游戏的推进状态、待办确认与任务报告；点击任一条目在右侧栏查看详情，或下钻进入单项目。"
+              />
+            </span>
             {board &&
               (board.capacity.used > 0 || board.capacity.queued > 0) && (
                 <span
@@ -254,7 +256,7 @@ export function StudioGlobalBoardView() {
       {/* 模式切换与过滤工具条 */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div
-          className="gs-segmented inline-flex items-center gap-1 rounded-xl p-1"
+          className="gs-segmented grid grid-cols-3 md:inline-flex items-center gap-1 rounded-xl p-1 w-full md:w-auto"
           role="tablist"
           aria-label="全局看板视图切换"
         >
@@ -264,7 +266,7 @@ export function StudioGlobalBoardView() {
             aria-selected={mode === "by_project"}
             data-testid="global-board-mode-by_project"
             onClick={() => setMode("by_project")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 md:py-1 text-xs font-medium transition ${
               mode === "by_project"
                 ? "gs-segmented-item-active text-[var(--gs-text)]"
                 : "text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
@@ -279,14 +281,14 @@ export function StudioGlobalBoardView() {
             aria-selected={mode === "kanban"}
             data-testid="global-board-mode-kanban"
             onClick={() => setMode("kanban")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 md:py-1 text-xs font-medium transition ${
               mode === "kanban"
                 ? "gs-segmented-item-active text-[var(--gs-text)]"
                 : "text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
             }`}
           >
             <StudioIcon name="kanban" size="xs" />
-            <span>跨项目看板</span>
+            <span className="truncate">跨项目看板</span>
           </button>
           <button
             type="button"
@@ -294,7 +296,7 @@ export function StudioGlobalBoardView() {
             aria-selected={mode === "reports"}
             data-testid="global-board-mode-reports"
             onClick={() => setMode("reports")}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 md:py-1 text-xs font-medium transition ${
               mode === "reports"
                 ? "gs-segmented-item-active text-[var(--gs-text)]"
                 : "text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
@@ -349,22 +351,24 @@ export function StudioGlobalBoardView() {
               tone="muted"
               className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
             />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索项目、工单或报告…"
-              data-testid="global-board-search-input"
-              className="gs-input h-8 w-full sm:w-56 rounded-lg pl-7 pr-2.5 text-xs"
-            />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索项目、工单或报告…"
+                data-testid="global-board-search-input"
+                className="gs-input h-9 sm:h-8 w-full sm:w-56 rounded-lg pl-7 pr-2.5 text-base sm:text-xs"
+              />
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* 移动端紧凑状态筛选胶囊条 */}
+      {/* 移动端紧凑状态筛选胶囊条（看板模式已自带泳道筛选胶囊，避免双排重复） */}
       <div
         data-testid="global-board-mobile-status-rail"
-        className="gs-mobile-pill-rail flex md:hidden items-center gap-1.5 overflow-x-auto pb-0.5"
+        className={`gs-mobile-pill-rail ${
+          mode === "kanban" ? "hidden" : "flex md:hidden"
+        } items-center gap-1.5 overflow-x-auto pb-0.5`}
       >
         {(
           [
@@ -705,7 +709,9 @@ export function StudioGlobalBoardView() {
                 lane.statuses.includes(t.status),
               );
               const hiddenOnMobile =
-                mobileKanbanLane !== "all" && mobileKanbanLane !== lane.key;
+                mobileKanbanLane !== "all"
+                  ? mobileKanbanLane !== lane.key
+                  : tasks.length > 0 && laneTasks.length === 0;
               return (
                 <div
                   key={lane.key}
@@ -856,15 +862,12 @@ export function StudioGlobalBoardView() {
                   onClick={() => inspectReport(report)}
                   className="min-w-0 flex-1 text-left space-y-1.5 group"
                 >
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     <span
                       title={report.projectName}
-                      className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 text-[11px] font-semibold truncate"
+                      className="gs-badge gs-badge-neutral gs-badge-clamp max-w-[180px] px-2 py-0.5 text-[10.5px] font-semibold truncate"
                     >
                       {report.projectName}
-                    </span>
-                    <span className="min-w-0 max-w-full text-[13.5px] font-semibold text-[var(--gs-text)] group-hover:underline break-words [overflow-wrap:anywhere]">
-                      {report.title}
                     </span>
                     {report.reportType && (
                       <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10.5px]">
@@ -877,6 +880,9 @@ export function StudioGlobalBoardView() {
                     <span className="gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10.5px] tabular-nums">
                       完整度 {report.completenessScore}/{report.completenessTotal}
                     </span>
+                  </div>
+                  <div className="min-w-0 max-w-full text-[13.5px] font-semibold text-[var(--gs-text)] group-hover:underline break-words [overflow-wrap:anywhere]">
+                    {report.title}
                   </div>
                   <p className="text-xs leading-relaxed text-[var(--gs-text-secondary)] break-words [overflow-wrap:anywhere]">
                     {report.executiveSummary}

@@ -206,6 +206,16 @@ export function extractSelectionAnchorFromContainer(
   ) {
     return null;
   }
+  const startEl = getElementFromNode(range.startContainer);
+  const endEl = getElementFromNode(range.endContainer);
+  const startNested = startEl?.closest('[data-annotation-nested-root="true"]');
+  const endNested = endEl?.closest('[data-annotation-nested-root="true"]');
+  if (
+    (startNested && startNested !== container) ||
+    (endNested && endNested !== container)
+  ) {
+    return null;
+  }
   const rawQuote = selection.toString().replace(/\s+/g, " ").trim();
   if (!rawQuote || rawQuote.length < 2) {
     return null;
@@ -213,7 +223,6 @@ export function extractSelectionAnchorFromContainer(
   const quoteText =
     rawQuote.length > 600 ? `${rawQuote.slice(0, 599)}…` : rawQuote;
 
-  const startEl = getElementFromNode(range.startContainer);
   const sectionEl = startEl?.closest("[data-annotation-section-key]") as HTMLElement | null;
   let sectionKey = sectionEl?.getAttribute("data-annotation-section-key")?.trim() || undefined;
   let sectionLabel =

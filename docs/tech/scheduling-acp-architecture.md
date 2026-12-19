@@ -206,3 +206,22 @@ GameStudio 采用**单一、持久、高响应、订阅 CLI 优先的自研 ACP�
    - `POST /api/projects/:projectId/scheduling/tickets/:ticketId/handoff` 允许制作人主动将非 `done` 工单同工作区切换至指定 `providerId` / `modelId` 并附带 `note`。
 3. **执行轨迹与 Web UI 全链路呈现**（[execution-trace-service.ts](file:///Volumes/FData/GameStudio/apps/server/src/services/execution-trace-service.ts)、[ExecutionTraceNetworkView.tsx](file:///Volumes/FData/GameStudio/apps/web/src/components/ExecutionTraceNetworkView.tsx)、[WorkerLiveChatPanel.tsx](file:///Volumes/FData/GameStudio/apps/web/src/components/WorkerLiveChatPanel.tsx)、[ExecutionInspectorDrawer.tsx](file:///Volumes/FData/GameStudio/apps/web/src/components/ExecutionInspectorDrawer.tsx)、[StudioSettingsView.tsx](file:///Volumes/FData/GameStudio/apps/web/src/components/StudioSettingsView.tsx)）：
    - 执行图自动为 `scheduling_interactions` 合成 `peer:${ticketId}:${providerId}` 协同节点与 `handoff | consult | review | delegate` 边，单任务聚焦过滤器保留对应邻接节点；Worker 实时流为 4 类协同事件渲染独立语义卡片；右侧检查栏支持在详情头与 Worker 队列卡片就地发起手动切换 CLI；设置中心提供 3 项阶段二策略开关。
+
+## 13. 任务前置依赖调度 v2（Dependency-Aware Scheduling v2）
+
+依据调研报告 `docs/tech/task-dependency-scheduling-research-and-plan-v1.md` 拍板方案，在自研 ACP + SQLite 引擎上构建四层纵深依赖调度架构（零新增外部中间件）：
+
+1. **L1 协议与表达层（`packages/protocol/src/scheduling-dependencies.ts`）**：
+   - 扩展 `coord_route` / `global_coord_route` 支持 `localKey` + `dependsOnKeys`（同批 DAG 拆单）、`dependencySpec`（汇聚屏障 `none | snapshot_active | drain_writes`、作用域 `write_tickets | all_active`、条件 `merged | settled | artifact_ready`、异常策略 `hold_and_ask | fail_fast | proceed_on_settled` 与 `explicitNoWait`）以及动态编排动作 `kind: "update_deps"`。
+   - 导出单一来源 `DEPENDENCY_SCHEDULING_PROMPT_RULES`、`auditDependencyIntent` 与 `formatDependencyIntentRejection`，并同步更新 `StudioGlobalTicketStatusSchema`（增加 `waiting_deps`）。
+2. **L2 确定性双防线层（意图守卫 + 图安全校验）**：
+   - **`auditDependencyIntent`**：拦截「自然语言承诺等待/汇聚、点名活跃工单 ID、或存在活跃写工单时的不可逆发版/提交任务」但漏绑 `dependsOn` / `barrier` 且未传 `explicitNoWait` 的派单请求（返回 `DEPENDENCY_INTENT_UNBOUND` 促使总控同轮自纠；纯调研工单自动豁免）。
+   - **静态图安全校验（`dependency-manager.ts`）**：建单与 `update_deps` 事务内执行自环（`SELF_DEPENDENCY`）、存在性（`DEPENDENCY_NOT_FOUND`）、跨项目隔离（`CROSS_PROJECT_DEPENDENCY_FORBIDDEN`）与全图 DFS 环检测（`CYCLIC_DEPENDENCY`）。
+   - **快照锁集屏障（默认 `snapshot_active` + `write_tickets`）**：在受理瞬间确定性展开当前未终结写工单（自动排除纯调研只读单），避免轻量模型漏抄 ID 或被只读调研阻塞；支持 `drain_writes` 动态排空与 `maxDrainDefers` 防饥饿上限。
+3. **L3 事件驱动状态机与资源隔离引擎（迁移 `030_task_dependency_scheduling.sql`）**：
+   - 重建 `scheduling_tickets`（在 `database.ts` 事务外关闭外键并执行 `foreign_key_check`）将 `waiting_deps` 升格为一等状态，并新建 `scheduling_ticket_dependencies` 边表（`depends_on_ticket_id` 刻意不设级联删除外键，配合 `deleteTicketPermanently` / `archiveTicket` 下游评估彻底阻断幽灵放行）。
+   - 纯事件驱动 `evaluateTicketDependencies` / `evaluateDependentsOfUpstream` 彻底移除 `EffectsQueue` 的 `3s/30s` 依赖空转轮询与重启惊群；`waiting_deps` 零槽位、零 Worktree、零 `launch_assignment`。
+   - 上游失败/停止/合入受阻/归档/删除时默认 `hold_and_ask` 推送去重 3 选 1 决策卡（`wait_fix` / `skip_and_proceed` / `cancel_ticket`，与 `reconcileStaleDecisionCards` / 全局镜像同步防误作废）；支持 `fail_fast` 级联终止与 `proceed_on_settled` 终态放行；`EffectsQueue` 支持关键路径优先级排序让阻塞汇聚屏障的上游优先获槽。
+4. **L4 控制面 API 与静谧 UI 可见性**：
+   - `dispatch.routes.ts` 新增 `PATCH /api/projects/:projectId/scheduling/tickets/:ticketId/dependencies` 与 `POST /api/projects/:projectId/scheduling/tickets/:ticketId/dependencies/force-release`（均校验 `task_manage` 权限与 Zod Schema）。
+   - 前端状态信号、执行状态卡（`TurnExecutionStatusCard`）、跨项目胶囊（`StudioGlobalDispatcherChatView`）、任务看板（`ProjectTaskKanbanBoard`）、执行协作网与右侧停靠检查栏（`ExecutionInspectorDrawer`）复用 `--gs-*` 令牌静谧呈现 `等待前置 (x/y)` / `前置异常`、屏障徽标及就地增删/强制放行操作。

@@ -7,7 +7,10 @@ import { buildServer, type BuiltServer } from "./app.js";
 import { loadServerConfig, type ServerConfig } from "./config.js";
 import { TranscriptCoalescer } from "./realtime/transcript-buffer.js";
 import { WsHub } from "./realtime/ws-hub.js";
-import { isDirectEntryPoint } from "./scheduling/process-spawn.js";
+import {
+  isDirectEntryPoint,
+  stripWindowsExtendedPathPrefix,
+} from "./scheduling/process-spawn.js";
 import { ProjectService } from "./services/project-service.js";
 
 export {
@@ -40,7 +43,7 @@ async function startMain(): Promise<void> {
         process.env.XPC_SERVICE_NAME?.includes("com.gamestudio.server"),
     );
 
-    const entryPath = fileURLToPath(import.meta.url);
+    const entryPath = stripWindowsExtendedPathPrefix(fileURLToPath(import.meta.url));
     const delayMs = 250;
     const timer = setTimeout(() => {
       console.log(
@@ -161,7 +164,7 @@ async function startMain(): Promise<void> {
         port: config.port,
         host: config.host,
         startedAt: Date.now(),
-        entryPath: fileURLToPath(import.meta.url),
+        entryPath: stripWindowsExtendedPathPrefix(fileURLToPath(import.meta.url)),
       }),
       "utf8",
     );

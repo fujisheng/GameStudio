@@ -12,6 +12,7 @@ import {
 import {
   USER_PERMISSION_PRESETS,
   type CapabilityRunResult,
+  type ChatQuote,
   type Discussion,
   type Member,
   type Project,
@@ -111,6 +112,7 @@ import {
   type ConnectionChannel,
   type ConnectionResolution,
 } from "./lan-discovery";
+import { appendPendingChatQuote } from "./chat-quotes-ui";
 import {
   executionDrawerReducer,
   INITIAL_EXECUTION_DRAWER_STATE,
@@ -488,6 +490,19 @@ interface StudioContextValue {
   pendingGlobalMentionProjectIds: string[];
   setPendingGlobalMentionProjectIds: (ids: string[]) => void;
   openGlobalChatWithProjects: (projectIds: string[]) => void;
+  queuedChatQuotesByProject: Record<string, ChatQuote[]>;
+  stageQuoteToProjectChat: (
+    projectId: string,
+    quote: ChatQuote,
+    options?: { navigateToChat?: boolean },
+  ) => void;
+  consumeQueuedProjectChatQuotes: (projectId: string) => ChatQuote[];
+  queuedGlobalChatQuotes: ChatQuote[];
+  stageQuoteToGlobalChat: (
+    quote: ChatQuote,
+    options?: { navigateToChat?: boolean },
+  ) => void;
+  consumeQueuedGlobalChatQuotes: () => ChatQuote[];
   executionDrawerOpen: boolean;
   executionDrawerTab: ExecutionDrawerTab;
   selectedExecutionJobId: string | null;
@@ -1142,6 +1157,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [globalDispatchVersion, setGlobalDispatchVersion] = useState(0);
   const [pendingGlobalMentionProjectIds, setPendingGlobalMentionProjectIds] =
     useState<string[]>([]);
+  const [queuedChatQuotesByProject, setQueuedChatQuotesByProject] = useState<
+    Record<string, ChatQuote[]>
+  >({});
+  const queuedChatQuotesByProjectRef = useRef<Record<string, ChatQuote[]>>({});
+  queuedChatQuotesByProjectRef.current = queuedChatQuotesByProject;
+  const [queuedGlobalChatQuotes, setQueuedGlobalChatQuotes] = useState<
+    ChatQuote[]
+  >([]);
+  const queuedGlobalChatQuotesRef = useRef<ChatQuote[]>([]);
+  queuedGlobalChatQuotesRef.current = queuedGlobalChatQuotes;
   const [executionDrawer, dispatchExecutionDrawer] = useReducer(
     executionDrawerReducer,
     INITIAL_EXECUTION_DRAWER_STATE,
@@ -4074,6 +4099,87 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const stageQuoteToProjectChat = useCallback(
+    (
+      projectId: string,
+      quote: ChatQuote,
+      options?: { navigateToChat?: boolean },
+    ) => {
+      if (!projectId) return;
+      const curList = queuedChatQuotesByProjectRef.current[projectId] ?? [];
+      const nextList = appendPendingChatQuote(curList, quote);
+      queuedChatQuotesByProjectRef.current = {
+        ...queuedChatQuotesByProjectRef.current,
+        [projectId]: nextList,
+      };
+      setQueuedChatQuotesByProject((prev) => ({
+        ...prev,
+        [projectId]: appendPendingChatQuote(prev[projectId] ?? [], quote),
+      }));
+      if (options?.navigateToChat !== false) {
+        const alreadyOnProjectChat =
+          activeTabRef.current === "chat" &&
+          selectedProjectIdRef.current === projectId &&
+          projectViewModeRef.current === "chat";
+        if (!alreadyOnProjectChat) {
+          openProjectChat(projectId, { navigationMode: "drill" });
+        }
+      }
+    },
+    [openProjectChat],
+  );
+
+  const consumeQueuedProjectChatQuotes = useCallback(
+    (projectId: string): ChatQuote[] => {
+      if (!projectId) return [];
+      const items = queuedChatQuotesByProjectRef.current[projectId] ?? [];
+      if (items.length === 0) return [];
+      const nextMap = { ...queuedChatQuotesByProjectRef.current };
+      delete nextMap[projectId];
+      queuedChatQuotesByProjectRef.current = nextMap;
+      setQueuedChatQuotesByProject((prev) => {
+        if (!(projectId in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[projectId];
+        return copy;
+      });
+      return items;
+    },
+    [],
+  );
+
+  const stageQuoteToGlobalChat = useCallback(
+    (quote: ChatQuote, options?: { navigateToChat?: boolean }) => {
+      const nextList = appendPendingChatQuote(
+        queuedGlobalChatQuotesRef.current,
+        quote,
+      );
+      queuedGlobalChatQuotesRef.current = nextList;
+      setQueuedGlobalChatQuotes((prev) => appendPendingChatQuote(prev, quote));
+      if (
+        options?.navigateToChat !== false &&
+        activeTabRef.current !== "global_chat"
+      ) {
+        recordNavigationBeforeJump(
+          { activeTab: "global_chat" },
+          { navigationMode: "drill" },
+        );
+        clearWorkerSessionFocus();
+        markOutcomeKeySeenRef.current(GLOBAL_OUTCOME_KEY);
+        setActiveTabState("global_chat");
+      }
+    },
+    [clearWorkerSessionFocus, recordNavigationBeforeJump, setActiveTabState],
+  );
+
+  const consumeQueuedGlobalChatQuotes = useCallback((): ChatQuote[] => {
+    const items = queuedGlobalChatQuotesRef.current;
+    if (items.length === 0) return [];
+    queuedGlobalChatQuotesRef.current = [];
+    setQueuedGlobalChatQuotes([]);
+    return items;
+  }, []);
+
   const openWorkerLiveSession = useCallback(
     (
       jobId: string,
@@ -4806,6 +4912,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       pendingGlobalMentionProjectIds,
       setPendingGlobalMentionProjectIds,
       openGlobalChatWithProjects,
+      queuedChatQuotesByProject,
+      stageQuoteToProjectChat,
+      consumeQueuedProjectChatQuotes,
+      queuedGlobalChatQuotes,
+      stageQuoteToGlobalChat,
+      consumeQueuedGlobalChatQuotes,
       executionDrawerOpen,
       executionDrawerTab,
       selectedExecutionJobId,
@@ -4995,6 +5107,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       globalDispatchVersion,
       bumpGlobalDispatchVersion,
       pendingGlobalMentionProjectIds,
+      queuedChatQuotesByProject,
+      stageQuoteToProjectChat,
+      consumeQueuedProjectChatQuotes,
+      queuedGlobalChatQuotes,
+      stageQuoteToGlobalChat,
+      consumeQueuedGlobalChatQuotes,
       executionDrawerOpen,
       executionDrawerTab,
       selectedExecutionJobId,

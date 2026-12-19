@@ -20,6 +20,7 @@ import {
 } from "../lib/store";
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
 import { upsertWorkerStreamEntry } from "../lib/worker-stream-presenter";
+import { preserveIfUnchanged } from "../lib/stable-refresh";
 
 const EMPTY_WORKER_SESSIONS: WorkerSessionSummary[] = [];
 
@@ -76,6 +77,14 @@ export function ProjectWorkerLiveSessionView({
   const [busyAction, setBusyAction] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const loadedLogsKeyRef = useRef<string | null>(null);
+  const logsReqSeqRef = useRef(0);
+  const currentLogsTargetKey =
+    projectId && jobId
+      ? `${projectId}::${jobId}::${selectedAssignmentId ?? ""}`
+      : null;
+  const activeLogsTargetKeyRef = useRef<string | null>(currentLogsTargetKey);
+  activeLogsTargetKeyRef.current = currentLogsTargetKey;
 
   const contextJob = useMemo(
     () => jobs.find((j) => j.id === jobId) ?? null,
@@ -107,8 +116,13 @@ export function ProjectWorkerLiveSessionView({
   );
 
   const loadLogs = useCallback(async () => {
-    if (!projectId || !jobId) return;
-    setLoading(true);
+    if (!projectId || !jobId || !currentLogsTargetKey) return;
+    const targetKey = currentLogsTargetKey;
+    const isSameTargetLoaded = loadedLogsKeyRef.current === targetKey;
+    const reqSeq = ++logsReqSeqRef.current;
+    if (!isSameTargetLoaded) {
+      setLoading(true);
+    }
     try {
       const res = await api.getDispatchWorkerLogs(
         projectId,
@@ -117,12 +131,24 @@ export function ProjectWorkerLiveSessionView({
         false,
         selectedAssignmentId ?? undefined,
       );
-      setFetchedJob(res.job);
-      setWorkers(Array.isArray(res.workers) ? res.workers : []);
-      setEntries(Array.isArray(res.entries) ? res.entries : []);
-      setRawLogs(Array.isArray(res.messages) ? res.messages : []);
+      if (
+        activeLogsTargetKeyRef.current !== targetKey ||
+        logsReqSeqRef.current !== reqSeq
+      ) {
+        return;
+      }
+      loadedLogsKeyRef.current = targetKey;
+      const nextWorkers = Array.isArray(res.workers) ? res.workers : [];
+      const nextEntries = Array.isArray(res.entries) ? res.entries : [];
+      const nextRawLogs = Array.isArray(res.messages) ? res.messages : [];
+      setFetchedJob((prev) => preserveIfUnchanged(prev, res.job));
+      setWorkers((prev) => preserveIfUnchanged(prev, nextWorkers));
+      setEntries((prev) => preserveIfUnchanged(prev, nextEntries));
+      setRawLogs((prev) => preserveIfUnchanged(prev, nextRawLogs));
       if (res.liveActivity !== undefined) {
-        setLiveActivity(res.liveActivity ?? null);
+        setLiveActivity((prev) =>
+          preserveIfUnchanged(prev, res.liveActivity ?? null),
+        );
       }
       if (typeof res.canSendMessage === "boolean") {
         setCanSendMessage(res.canSendMessage);
@@ -130,19 +156,34 @@ export function ProjectWorkerLiveSessionView({
       setCannotSendReason(res.cannotSendReason ?? null);
       setError(null);
     } catch (err) {
-      setError(
-        err instanceof ApiError && err.status === 401
-          ? "登录状态已过期，正在返回登录页…"
-          : err instanceof Error
-            ? err.message
-            : "加载 Worker 实时会话失败",
-      );
+      if (
+        activeLogsTargetKeyRef.current !== targetKey ||
+        logsReqSeqRef.current !== reqSeq
+      ) {
+        return;
+      }
+      if (!isSameTargetLoaded) {
+        setError(
+          err instanceof ApiError && err.status === 401
+            ? "登录状态已过期，正在返回登录页…"
+            : err instanceof Error
+              ? err.message
+              : "加载 Worker 实时会话失败",
+        );
+      }
     } finally {
-      setLoading(false);
+      if (
+        activeLogsTargetKeyRef.current === targetKey &&
+        logsReqSeqRef.current === reqSeq
+      ) {
+        setLoading(false);
+      }
     }
-  }, [projectId, jobId, selectedAssignmentId]);
+  }, [projectId, jobId, selectedAssignmentId, currentLogsTargetKey]);
 
   useEffect(() => {
+    loadedLogsKeyRef.current = null;
+    logsReqSeqRef.current += 1;
     setSelectedAssignmentId(null);
     setEntries([]);
     setRawLogs([]);
@@ -497,11 +538,11 @@ export function ProjectWorkerLiveSessionView({
           <button
             type="button"
             onClick={handleDockRight}
-            aria-label="停靠右侧栏"
-            title="停靠右侧栏"
+            aria-label="查看任务详情"
+            title="查看任务详情"
             className="gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border"
           >
-            <StudioIcon name="panel-right-open" size="xs" />
+            <StudioIcon name="file-text" size="xs" />
           </button>
         </div>
       </div>

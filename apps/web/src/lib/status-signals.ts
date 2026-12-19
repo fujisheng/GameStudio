@@ -1,4 +1,8 @@
 import type { DispatchThreadStatus } from "./api";
+import type {
+  TicketDependencyBlockedState,
+  TicketDependencyProgress,
+} from "@gamestudio/protocol";
 import type { ProjectSubviewKey } from "./sidebar-unread";
 import {
   getStatusBadgeClass,
@@ -87,8 +91,35 @@ export function resolveWorkerJobSignal(
     recoveryState?: "waiting_network" | "auto_retrying" | null;
     unreadCompletion?: boolean;
     isBlockedQueued?: boolean;
+    ticketStatus?: string | null;
+    dependencyProgress?: TicketDependencyProgress | null;
+    dependencyBlocked?: TicketDependencyBlockedState | null;
   },
 ): StatusSignalSpec {
+  if (
+    options?.ticketStatus === "waiting_deps" ||
+    status === "waiting_deps"
+  ) {
+    if (
+      options?.dependencyBlocked &&
+      options.dependencyBlocked.abnormalUpstreams.length > 0
+    ) {
+      return buildSpec("attention", "warning", "前置异常", {
+        showDot: true,
+        breathing: false,
+      });
+    }
+    const progress = options?.dependencyProgress;
+    const label =
+      progress && progress.total > 0
+        ? `等待前置 (${progress.satisfied}/${progress.total})`
+        : "等待前置";
+    return buildSpec("quiet", "neutral", label, {
+      showDot: false,
+      breathing: false,
+      quietIcon: "clock",
+    });
+  }
   if (status === "queued" && options?.recoveryState === "waiting_network") {
     return buildSpec("attention", "warning", "等待网络恢复", {
       showDot: true,

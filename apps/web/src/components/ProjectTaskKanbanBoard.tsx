@@ -3,6 +3,10 @@ import { StudioIcon } from "./icons";
 import { MediaLightbox } from "./media";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
+import {
+  MobileActionOverflowMenu,
+  type MobileOverflowActionItem,
+} from "./ui/MobileActionOverflowMenu";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
@@ -328,6 +332,7 @@ export function ProjectTaskKanbanBoard({
   const [mobileLaneFilter, setMobileLaneFilter] = useState<
     "all" | KanbanColumnKey
   >("all");
+  const [mobileToolbarOpen, setMobileToolbarOpen] = useState(false);
 
   // 已完成区折叠与分组控制
   const [doneExpandedOverride, setDoneExpandedOverride] = useState<
@@ -1148,11 +1153,11 @@ export function ProjectTaskKanbanBoard({
       {/* 精炼 Linear 风格工作区头部 + 进度 + 搜索筛选 + 清理入口 */}
       <div
         data-testid="project-kanban-summary"
-        className="gs-board-header rounded-xl border px-4 py-3 space-y-3"
+        className="gs-board-header rounded-xl border px-3 py-2.5 sm:px-4 sm:py-3 space-y-2.5 sm:space-y-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            <h1 className="text-[13.5px] font-semibold tracking-tight text-[var(--gs-text)]">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 min-w-0">
+            <h1 className="hidden lg:inline text-[13.5px] font-semibold tracking-tight text-[var(--gs-text)]">
               任务看板
             </h1>
             <span className="rounded-md bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--gs-text)]">
@@ -1193,11 +1198,81 @@ export function ProjectTaskKanbanBoard({
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <button
               type="button"
+              data-testid="kanban-mobile-search-toggle"
+              aria-label="搜索与筛选任务"
+              aria-expanded={mobileToolbarOpen}
+              onClick={() => setMobileToolbarOpen((v) => !v)}
+              className={`md:hidden gs-icon-btn gs-btn-ghost inline-flex h-8 w-8 items-center justify-center rounded-xl border transition ${
+                mobileToolbarOpen || Boolean(searchQuery) || quickFilter !== "all"
+                  ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                  : ""
+              }`}
+            >
+              <StudioIcon name="search" size="sm" />
+            </button>
+
+            <div className="md:hidden">
+              <MobileActionOverflowMenu
+                testId="kanban-mobile-more-actions"
+                ariaLabel="看板更多操作"
+                items={((): MobileOverflowActionItem[] => {
+                  const list: MobileOverflowActionItem[] = [
+                    {
+                      id: "filter-all",
+                      label: `全部任务 (${totalCount})`,
+                      icon: "layers",
+                      onClick: () => setQuickFilter("all"),
+                    },
+                    {
+                      id: "filter-active",
+                      label: `仅看活跃 (${activeCount})`,
+                      icon: "activity",
+                      onClick: () => setQuickFilter("active"),
+                    },
+                    {
+                      id: "filter-stale",
+                      label: `仅看已过期 (${staleCount})`,
+                      icon: "clock",
+                      onClick: () => setQuickFilter("stale"),
+                    },
+                  ];
+                  if (onBatchCleanup) {
+                    list.push({
+                      id: "batch-cleanup",
+                      label:
+                        defaultCleanupCandidates.totalCount > 0
+                          ? `清理过期/受阻 (${defaultCleanupCandidates.totalCount})`
+                          : "清理过期/受阻",
+                      icon: "sparkles",
+                      dividerBefore: true,
+                      disabled: allCleanableItems.length === 0,
+                      onClick: () => openBatchCleanupModal("stale_and_blocked"),
+                    });
+                  }
+                  if (archivedJobsCount > 0 || onLoadArchivedItems) {
+                    list.push({
+                      id: "archived",
+                      label:
+                        archivedJobsCount > 0
+                          ? `已归档 (${archivedJobsCount})`
+                          : "已归档",
+                      icon: "archive",
+                      dividerBefore: !onBatchCleanup,
+                      onClick: () => void handleToggleArchivedPanel(),
+                    });
+                  }
+                  return list;
+                })()}
+              />
+            </div>
+
+            <button
+              type="button"
               data-testid="kanban-refresh-button"
               aria-label="刷新任务看板"
               title="刷新任务看板"
               onClick={onRefreshNow}
-              className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 items-center justify-center rounded-lg border transition"
+              className="gs-icon-btn gs-btn-ghost inline-flex h-8 w-8 md:h-7 md:w-7 items-center justify-center rounded-xl md:rounded-lg border transition"
             >
               <StudioIcon name="refresh" size="xs" spin={loading} />
             </button>
@@ -1237,8 +1312,12 @@ export function ProjectTaskKanbanBoard({
           </div>
         </div>
 
-        {/* 第二行工具条：搜索、视图筛选、批量清理与归档回收站 */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--gs-board-hairline)]">
+        {/* 第二行工具条：搜索、视图筛选、批量清理与归档回收站（移动端随搜索按钮展开） */}
+        <div
+          className={`${
+            mobileToolbarOpen ? "flex" : "hidden md:flex"
+          } flex-wrap items-center justify-between gap-2 pt-2 md:pt-1 border-t border-[var(--gs-board-hairline)]`}
+        >
           <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
             <div className="relative flex-1 min-w-[180px] max-w-[300px]">
               <StudioIcon name="search" size="sm" tone="muted" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -1660,7 +1739,9 @@ export function ProjectTaskKanbanBoard({
             const isCompactEmptyCol = !isDoneCol && colCount === 0 && allActiveColsEmpty;
             const isExpandedDoneCol = isDoneCol && allActiveColsEmpty;
             const hiddenOnMobile =
-              mobileLaneFilter !== "all" && mobileLaneFilter !== col.key;
+              mobileLaneFilter !== "all"
+                ? mobileLaneFilter !== col.key
+                : colCount === 0 && totalCount > 0;
 
             return (
               <section
@@ -1944,8 +2025,23 @@ export function ProjectTaskKanbanBoard({
                       const depNames = job.dependsOnJobIds
                         .map(
                           (depId) => jobTitleMap.get(depId) ?? depId.slice(0, 8),
-                        )
-                        .slice(0, 2);
+                        );
+                      const isWaitingDeps = job.ticketStatus === "waiting_deps";
+                      const depBlockedCount =
+                        job.dependencyBlocked?.abnormalUpstreams?.length ?? 0;
+                      const depSignal = isWaitingDeps
+                        ? resolveWorkerJobSignal(job.status, {
+                            ticketStatus: job.ticketStatus,
+                            dependencyProgress: job.dependencyProgress,
+                            dependencyBlocked: job.dependencyBlocked,
+                          })
+                        : null;
+                      const displayBadgeLabel = depSignal?.label ?? statusMeta.label;
+                      const displayBadgeClass = isWaitingDeps
+                        ? depBlockedCount > 0
+                          ? "gs-badge gs-badge-warning"
+                          : "gs-badge gs-badge-neutral"
+                        : statusMeta.badgeClass;
 
                       return (
                         <div
@@ -1975,16 +2071,21 @@ export function ProjectTaskKanbanBoard({
 
                             <div className="flex items-center gap-1 shrink-0">
                               <span
-                                className={`px-1.5 py-0.5 text-[10px] ${statusMeta.badgeClass}`}
+                                className={`px-1.5 py-0.5 text-[10px] ${displayBadgeClass}`}
                               >
-                                {statusMeta.active ? (
+                                {isWaitingDeps ? (
+                                  <StudioIcon
+                                    name={depBlockedCount > 0 ? "alert-triangle" : "clock"}
+                                    size="xs"
+                                  />
+                                ) : statusMeta.active ? (
                                   <StudioIcon name="loader" size="xs" spin />
                                 ) : isBlockedQueued ||
                                   job.status === "failed" ||
                                   job.status === "needs_input" ? (
                                   <StudioIcon name="alert-triangle" size="xs" />
                                 ) : null}
-                                <span>{statusMeta.label}</span>
+                                <span>{displayBadgeLabel}</span>
                               </span>
 
                               {onDeleteJob && (
@@ -2101,8 +2202,18 @@ export function ProjectTaskKanbanBoard({
                           )}
 
                           {depNames.length > 0 && (
-                            <div className="truncate rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1 text-[10px] gs-text-muted">
-                              前置: {depNames.join(" / ")}
+                            <div
+                              data-testid={`kanban-job-deps-${job.id}`}
+                              title={`前置依赖：${depNames.join("、")}`}
+                              className={`truncate rounded-md px-2 py-1 text-[10px] ${
+                                isWaitingDeps && depBlockedCount > 0
+                                  ? "gs-callout gs-callout-warning gs-status-text-warning"
+                                  : "bg-[var(--gs-surface-subtle)] gs-text-muted"
+                              }`}
+                            >
+                              {isWaitingDeps && job.dependencyProgress
+                                ? `前置 (${job.dependencyProgress.satisfied}/${job.dependencyProgress.total}): ${depNames.join(" / ")}`
+                                : `前置: ${depNames.join(" / ")}`}
                             </div>
                           )}
 

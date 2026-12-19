@@ -32,6 +32,7 @@ import {
   MaximizeGlyph,
   MinimizeGlyph,
   MinusGlyph,
+  MoreHorizontalGlyph,
   PaperclipGlyph,
   PauseGlyph,
   PlayGlyph,
@@ -640,6 +641,14 @@ export const STUDIO_ICON_REGISTRY = {
     sourceName: "MinusGlyph",
     replacesLegacy: "Phosphor:Minus",
     semanticNote: "减少/缩小",
+  },
+  "more-horizontal": {
+    component: MoreHorizontalGlyph,
+    source: "studio-craft",
+    category: "action",
+    sourceName: "MoreHorizontalGlyph",
+    replacesLegacy: "Phosphor:DotsThree",
+    semanticNote: "更多次级操作菜单",
   },
   message: {
     component: MessageGlyph,

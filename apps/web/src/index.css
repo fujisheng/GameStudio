@@ -1266,6 +1266,7 @@ html[data-theme="dark"] .gs-segmented-thumb {
   display: inline-block;
   flex-shrink: 0;
   vertical-align: middle;
+  transform-origin: center;
   color: var(--gs-icon-default);
   transition:
     color var(--gs-dur-fast) var(--gs-ease-standard),
@@ -1336,6 +1337,18 @@ button:disabled:not([class*="disabled:opacity-"]) .gs-icon {
 }
 
 .gs-icon-spin {
+  transform-box: view-box;
+  transform-origin: center;
+  animation: gsIconSpin 0.85s linear infinite;
+}
+
+.gs-icon-spin[data-studio-icon="loader"] {
+  animation: none;
+}
+
+.gs-icon-spin[data-studio-icon="loader"] .gs-loader-arc {
+  transform-box: fill-box;
+  transform-origin: center;
   animation: gsIconSpin 0.85s linear infinite;
 }
 
@@ -2377,6 +2390,7 @@ html[data-theme="light"] .gs-keep-dark .bg-slate-900\/80 {
   }
 
   .gs-icon-spin,
+  .gs-loader-arc,
   .gs-dot-breathe,
   .animate-pulse,
   .gs-sidebar-unread-dot,
@@ -2384,6 +2398,7 @@ html[data-theme="light"] .gs-keep-dark .bg-slate-900\/80 {
     animation: none !important;
   }
 
+  .gs-loader-arc,
   .gs-dot-breathe,
   .animate-pulse,
   .gs-stream-reveal {
@@ -2428,6 +2443,7 @@ html[data-reduced-motion="true"] *::after {
 }
 
 html[data-reduced-motion="true"] .gs-icon-spin,
+html[data-reduced-motion="true"] .gs-loader-arc,
 html[data-reduced-motion="true"] .gs-dot-breathe,
 html[data-reduced-motion="true"] .animate-pulse,
 html[data-reduced-motion="true"] .gs-sidebar-unread-dot,
@@ -4543,6 +4559,23 @@ html[data-palette="amber"] {
   }
 }
 
+@media (max-width: 767px) {
+  .gs-settings-nav {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 0.375rem;
+    padding-bottom: 0.25rem;
+  }
+
+  .gs-settings-nav > button,
+  .gs-settings-nav button {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+
 /* 看板 / 讨论区 / 创作工坊容器查询锚点与响应式栅格 */
 .gs-kanban-container,
 .gs-discussions-container,
@@ -5049,6 +5082,11 @@ html[data-theme="dark"] .gs-composer-mode-btn[data-mode="explore"] {
   border-bottom: 2px dashed var(--gs-annotation-underline-active);
 }
 
+.gs-annotation-underline-rect[data-overlap-suppressed="true"] {
+  background-color: transparent;
+  border-bottom-color: transparent;
+}
+
 .gs-annotation-draft-rect {
   border-radius: 2px;
   background-color: var(--gs-annotation-draft-bg);
@@ -5132,6 +5170,14 @@ html[data-theme="dark"] .gs-composer-mode-btn[data-mode="explore"] {
   flex-shrink: 0;
 }
 
+.gs-annotation-selection-bar {
+  background-color: var(--gs-surface-elevated, var(--gs-surface));
+  border-color: var(--gs-border-strong);
+  box-shadow: var(--gs-shadow-popover, var(--gs-shadow-floating));
+  color: var(--gs-text);
+  animation: gsPopIn var(--gs-dur-fast) var(--gs-ease-spring);
+}
+
 .gs-annotation-inline-composer,
 .gs-annotation-inline-popover {
   background-color: var(--gs-surface-elevated, var(--gs-surface));
@@ -5158,6 +5204,7 @@ html[data-theme="dark"] .gs-composer-mode-btn[data-mode="explore"] {
 
 @media (prefers-reduced-motion: reduce) {
   .gs-left-annotations-drawer,
+  .gs-annotation-selection-bar,
   .gs-annotation-inline-composer,
   .gs-annotation-inline-popover {
     animation: none !important;
@@ -5165,6 +5212,7 @@ html[data-theme="dark"] .gs-composer-mode-btn[data-mode="explore"] {
 }
 
 html[data-reduced-motion="true"] .gs-left-annotations-drawer,
+html[data-reduced-motion="true"] .gs-annotation-selection-bar,
 html[data-reduced-motion="true"] .gs-annotation-inline-composer,
 html[data-reduced-motion="true"] .gs-annotation-inline-popover {
   animation: none !important;
@@ -5193,18 +5241,6 @@ html[data-reduced-motion="true"] .gs-annotation-inline-popover {
   border-color: var(--gs-annotation-underline-active);
 }
 
-.gs-annotation-section-trigger {
-  opacity: 0.72;
-  transition:
-    opacity var(--gs-dur-fast) var(--gs-ease-standard),
-    color var(--gs-dur-fast) var(--gs-ease-standard);
-}
-
-.gs-annotation-section-trigger:hover,
-.gs-annotation-section-trigger:focus-visible {
-  opacity: 1;
-}
-
 @keyframes gsAnnotationFlash {
   0% {
     box-shadow: 0 0 0 2px var(--gs-ring);
@@ -5222,8 +5258,59 @@ html[data-reduced-motion="true"] .gs-annotation-inline-popover {
 }
 
 /* ============================================================================
- * Chat Quotes (Codex 式会话引用、卡片引用态标识与文档流内联批注框)
+ * Chat Quotes (选中卡片右键引用、状态标识与极简上下文菜单)
  * ============================================================================ */
+.gs-quote-card-selectable {
+  transition:
+    border-color var(--gs-dur-fast) var(--gs-ease-standard),
+    box-shadow var(--gs-dur-fast) var(--gs-ease-standard),
+    background-color var(--gs-dur-fast) var(--gs-ease-standard);
+}
+
+.gs-quote-card-selected {
+  border-color: var(--gs-accent) !important;
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--gs-accent) 42%, transparent);
+  background-color: color-mix(in srgb, var(--gs-accent-soft) 36%, var(--gs-surface));
+}
+
+.gs-context-menu {
+  background-color: var(--gs-surface-elevated, var(--gs-surface));
+  border-color: var(--gs-border-strong);
+  box-shadow: var(--gs-shadow-popover, var(--gs-shadow-floating));
+  color: var(--gs-text);
+  animation: gsPopIn var(--gs-dur-fast) var(--gs-ease-spring);
+}
+
+.gs-context-menu-header {
+  color: var(--gs-text-muted);
+  border-bottom: 1px solid var(--gs-hairline);
+  margin-bottom: 0.25rem;
+}
+
+.gs-context-menu-divider {
+  background-color: var(--gs-hairline);
+}
+
+.gs-context-menu-item {
+  color: var(--gs-text);
+  transition:
+    background-color var(--gs-dur-fast) var(--gs-ease-standard),
+    color var(--gs-dur-fast) var(--gs-ease-standard);
+}
+
+.gs-context-menu-item:hover:not(:disabled),
+.gs-context-menu-item:focus-visible:not(:disabled) {
+  background-color: var(--gs-surface-hover);
+  color: var(--gs-text-strong);
+  outline: none;
+}
+
+.gs-context-menu-item-danger:hover:not(:disabled),
+.gs-context-menu-item-danger:focus-visible:not(:disabled) {
+  background-color: var(--gs-danger-soft);
+  color: var(--gs-danger);
+}
+
 .gs-quoted-target-draft:not(.gs-card):not(.gs-editorial-card):not(.gs-surface-subtle):not(.gs-callout):not(.gs-user-bubble) {
   border-radius: 0.75rem;
   padding: 0.5rem 0.75rem;
@@ -5319,23 +5406,6 @@ html[data-reduced-motion="true"] .gs-annotation-inline-popover {
   color: var(--gs-warning);
 }
 
-.gs-quote-actions-reveal {
-  opacity: 0;
-  transition: opacity var(--gs-dur-fast) var(--gs-ease-standard);
-}
-
-.group:hover .gs-quote-actions-reveal,
-.group:focus-within .gs-quote-actions-reveal,
-.gs-quote-actions-reveal:focus-within {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .gs-quote-actions-reveal {
-    opacity: 0.9;
-  }
-}
-
 ::highlight(gs-quote-draft) {
   background-color: color-mix(in srgb, var(--gs-warning-soft) 90%, transparent);
   color: inherit;
@@ -5348,12 +5418,16 @@ html[data-reduced-motion="true"] .gs-annotation-inline-popover {
 
 @media (prefers-reduced-motion: reduce) {
   .gs-quote-pending-chip,
-  .gs-quote-actions-reveal {
+  .gs-quote-card-selectable,
+  .gs-context-menu {
     transition: none !important;
+    animation: none !important;
   }
 }
 
 html[data-reduced-motion="true"] .gs-quote-pending-chip,
-html[data-reduced-motion="true"] .gs-quote-actions-reveal {
+html[data-reduced-motion="true"] .gs-quote-card-selectable,
+html[data-reduced-motion="true"] .gs-context-menu {
   transition: none !important;
+  animation: none !important;
 }

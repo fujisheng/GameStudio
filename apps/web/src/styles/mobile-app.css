@@ -127,3 +127,14 @@ html[data-theme="dark"] .gs-mobile-grouped-list {
     box-shadow: none;
   }
 }
+
+/* Mobile reader bar & technical metadata disclosure */
+.gs-mobile-reader-bar {
+  border-color: var(--gs-hairline);
+}
+
+.gs-mobile-meta-disclosure {
+  background-color: var(--gs-surface-subtle);
+  border-color: var(--gs-border);
+  color: var(--gs-text-secondary);
+}

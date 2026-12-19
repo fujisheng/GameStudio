@@ -33,6 +33,11 @@ import type {
   StandingRuleProposal,
   TasteProfile,
   TasteProfileCategory,
+  ForceReleaseDependenciesRequest,
+  TicketDependencyBlockedState,
+  TicketDependencyProgress,
+  TicketDependencySpec,
+  UpdateTicketDependenciesRequest,
   ExecutionTraceBatchSummary,
   ExecutionTraceCoordinatorMeta,
   ExecutionTraceEdge,
@@ -278,6 +283,11 @@ export type {
   StandingRuleProposal,
   TasteProfile,
   TasteProfileCategory,
+  ForceReleaseDependenciesRequest,
+  TicketDependencyBlockedState,
+  TicketDependencyProgress,
+  TicketDependencySpec,
+  UpdateTicketDependenciesRequest,
   ExecutionTraceCoordinatorMeta,
   ExecutionTraceEdge,
   ExecutionTraceEdgeKind,
@@ -604,6 +614,7 @@ export interface SchedulingTicket {
   roleLabel: string;
   taskType?: SchedulingTaskType;
   status:
+    | "waiting_deps"
     | "queued"
     | "running"
     | "waiting_human"
@@ -622,6 +633,10 @@ export interface SchedulingTicket {
   mergeCommitSha: string | null;
   retainedReason: string | null;
   dependsOn: string[];
+  dependencySpec?: TicketDependencySpec | null;
+  dependencyBlocked?: TicketDependencyBlockedState | null;
+  dependencyProgress?: TicketDependencyProgress | null;
+  drainDeferCount?: number;
   originMessageId: string | null;
   activeAssignmentId: string | null;
   providerId: string;
@@ -846,6 +861,11 @@ export interface WorkerJob {
   intentLane?: IntentLane | null;
   sprintContract?: SprintContract | null;
   dependsOnJobIds: string[];
+  ticketStatus?: SchedulingTicket["status"] | null;
+  dependencySpec?: TicketDependencySpec | null;
+  dependencyBlocked?: TicketDependencyBlockedState | null;
+  dependencyProgress?: TicketDependencyProgress | null;
+  drainDeferCount?: number;
   attemptNo: number;
   maxAutoHealRounds: number;
   status: WorkerJobStatus;
@@ -892,7 +912,7 @@ export type KnowledgeSortBy =
   | "title_asc"
   | "path_asc";
 
-export type {
+  export type {
   ApplyProjectStandardizationBody,
   ClassifiedProjectDoc,
   KnowledgeAdmissionScope,
@@ -3066,6 +3086,34 @@ export const api = {
       {
         method: "POST",
         body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  updateTicketDependencies(
+    projectId: string,
+    ticketId: string,
+    body: UpdateTicketDependenciesRequest,
+  ) {
+    return requestJson<{ ticket: SchedulingTicket }>(
+      `/api/projects/${encodeURIComponent(projectId)}/scheduling/tickets/${encodeURIComponent(ticketId)}/dependencies`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  forceReleaseTicketDependencies(
+    projectId: string,
+    ticketId: string,
+    body?: Partial<ForceReleaseDependenciesRequest>,
+  ) {
+    return requestJson<{ ticket: SchedulingTicket }>(
+      `/api/projects/${encodeURIComponent(projectId)}/scheduling/tickets/${encodeURIComponent(ticketId)}/dependencies/force-release`,
+      {
+        method: "POST",
+        body: JSON.stringify(body ?? {}),
       },
     );
   },

@@ -422,4 +422,164 @@ describe("Chat Quotes Persistence & Prompt Injection across Sessions (TDD)", () 
       ).toBe(true);
     });
   });
+
+  it("4. 项目总控与全局总控支持 task_report / wiki_doc / process_artifact 跨视图引用持久化与 Prompt 注入", async () => {
+    const driver = new FakeAcpDriver();
+    const projectPrompts: string[] = [];
+    const globalPrompts: string[] = [];
+    driver.onCoordinatorTurn = async ({ role, prompt, mcpHttpUrl }) => {
+      if (role === "global_coordinator") {
+        globalPrompts.push(prompt);
+        await callMcpTool(mcpHttpUrl!, "global_coord_reply", {
+          text: "已收到报告与 Wiki 引用。",
+        });
+      } else {
+        projectPrompts.push(prompt);
+        await callMcpTool(mcpHttpUrl!, "coord_reply", {
+          text: "已收到报告、Wiki 与过程产物引用。",
+        });
+      }
+    };
+
+    const { httpBase, cookie, project } = await setupServer(driver);
+
+    const crossQuotes: ChatQuote[] = [
+      {
+        id: "qt-cross-rep-1",
+        sourceSession: "task_report",
+        scope: "card",
+        targetKind: "task_report",
+        targetId: "tkt-combat-eval",
+        sourceLabel: "任务报告",
+        title: "战斗手感评测报告",
+        quoteText: "受击顿帧需固定在 4 帧，避免拖慢出招节奏。",
+        meta: {
+          projectId: project.id,
+          sectionLabel: "核心结论",
+          sourceTaskId: "tkt-combat-eval",
+        },
+        intent: "task",
+        note: "按此结论校准动作参数",
+      },
+      {
+        id: "qt-cross-wiki-2",
+        sourceSession: "wiki_doc",
+        scope: "selection",
+        targetKind: "wiki_doc",
+        targetId: "docs/design/combat-spec.md",
+        sourceLabel: "Wiki 文档",
+        title: "战斗数值规范 · 格挡窗口",
+        quoteText: "完美格挡判定窗口 140ms",
+        prefixText: "默认配置：",
+        suffixText: "触发反击",
+        meta: {
+          projectId: project.id,
+          docPath: "docs/design/combat-spec.md",
+          sectionLabel: "格挡窗口",
+        },
+        intent: "default",
+      },
+      {
+        id: "qt-cross-proc-3",
+        sourceSession: "task_report",
+        scope: "selection",
+        targetKind: "process_artifact",
+        targetId: "docs/reports/playtest-notes.md",
+        sourceLabel: "过程产物",
+        title: "试玩采样记录",
+        quoteText: "低端机在连续受击时掉帧 12%",
+        meta: {
+          projectId: project.id,
+          docPath: "docs/reports/playtest-notes.md",
+          sectionLabel: "性能记录",
+          sourceTaskId: "tkt-combat-eval",
+        },
+        intent: "note",
+        note: "后续需要验证 30fps 保底",
+      },
+    ];
+
+    const projPostRes = await fetch(
+      `${httpBase}/api/projects/${project.id}/dispatch/messages`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          text: "请结合这三份引用材料制定下一步修改",
+          quotes: crossQuotes,
+        }),
+      },
+    );
+    expect(projPostRes.status).toBe(202);
+    const projPostJson = (await projPostRes.json()) as {
+      userMessage: { id: string; payload: { quotes?: ChatQuote[] } };
+    };
+    expect(projPostJson.userMessage.payload.quotes).toHaveLength(3);
+    expect(
+      projPostJson.userMessage.payload.quotes?.map((q) => q.targetKind),
+    ).toEqual(["task_report", "wiki_doc", "process_artifact"]);
+
+    const projGetRes = await fetch(
+      `${httpBase}/api/projects/${project.id}/dispatch`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(projGetRes.status).toBe(200);
+    const projGetJson = (await projGetRes.json()) as {
+      messages: Array<{ id: string; payload: { quotes?: ChatQuote[] } }>;
+    };
+    const persistedProj = projGetJson.messages.find(
+      (m) => m.id === projPostJson.userMessage.id,
+    );
+    expect(persistedProj?.payload.quotes).toHaveLength(3);
+    expect(persistedProj?.payload.quotes?.[1]?.meta?.docPath).toBe(
+      "docs/design/combat-spec.md",
+    );
+
+    await vi.waitFor(() => {
+      expect(projectPrompts.length).toBeGreaterThanOrEqual(1);
+    });
+    const projPrompt = projectPrompts[projectPrompts.length - 1]!;
+    expect(projPrompt).toContain("来源报告：战斗手感评测报告");
+    expect(projPrompt).toContain("来源文档：战斗数值规范 · 格挡窗口");
+    expect(projPrompt).toContain("文档路径：docs/design/combat-spec.md");
+    expect(projPrompt).toContain("文档路径：docs/reports/playtest-notes.md");
+    expect(projPrompt).toContain("所属章节：核心结论");
+    expect(projPrompt).toContain("所属章节：格挡窗口");
+    expect(projPrompt).toContain("关联任务：tkt-combat-eval");
+
+    const globalPostRes = await fetch(`${httpBase}/api/dispatch/global/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        text: "全局总控同步查看这两处报告和文档",
+        targetProjectIds: [project.id],
+        quotes: crossQuotes.slice(0, 2),
+      }),
+    });
+    expect(globalPostRes.status).toBe(202);
+    const globalPostJson = (await globalPostRes.json()) as {
+      userMessage: { id: string; payload: { quotes?: ChatQuote[] } };
+    };
+    expect(globalPostJson.userMessage.payload.quotes).toHaveLength(2);
+
+    const globalGetRes = await fetch(`${httpBase}/api/dispatch/global`, {
+      headers: { Cookie: cookie },
+    });
+    expect(globalGetRes.status).toBe(200);
+    const globalGetJson = (await globalGetRes.json()) as {
+      messages: Array<{ id: string; payload: { quotes?: ChatQuote[] } }>;
+    };
+    const persistedGlobal = globalGetJson.messages.find(
+      (m) => m.id === globalPostJson.userMessage.id,
+    );
+    expect(persistedGlobal?.payload.quotes).toHaveLength(2);
+
+    await vi.waitFor(() => {
+      expect(globalPrompts.length).toBeGreaterThanOrEqual(1);
+    });
+    const globalPrompt = globalPrompts[globalPrompts.length - 1]!;
+    expect(globalPrompt).toContain("来源报告：战斗手感评测报告");
+    expect(globalPrompt).toContain("来源文档：战斗数值规范 · 格挡窗口");
+    expect(globalPrompt).toContain("文档路径：docs/design/combat-spec.md");
+  });
 });

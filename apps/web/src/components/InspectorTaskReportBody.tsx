@@ -1,10 +1,19 @@
-import { useEffect, useId, useMemo, useState } from "react";
-import { parseFidelityMandate } from "@gamestudio/protocol";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
+import { parseFidelityMandate, type ChatQuote } from "@gamestudio/protocol";
 import { FidelityMandateView } from "./FidelityMandateView";
 import { StudioIcon } from "./icons";
 import {
   api,
   type GateReport,
+  type ReportAnnotation,
+  type ReportAnnotationAnchor,
   type TaskReportDiffFileSummary,
   type TaskReportRecord,
   type TaskReportSource,
@@ -31,6 +40,24 @@ import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 import type { WorkerLiveActivity } from "../lib/api";
 import { ReportAnnotationsPanel } from "./ReportAnnotationsPanel";
+import { ReportInlineAnnotationLayer } from "./ReportInlineAnnotationLayer";
+import {
+  findQuoteRangeInContainer,
+  findSectionElement,
+} from "../lib/report-annotation-dom";
+import { useTargetReportAnnotations } from "../lib/use-target-report-annotations";
+import {
+  QuoteContextMenu,
+  copyTextSafely,
+  useQuoteContextMenu,
+  type QuoteContextMenuItem,
+} from "./quotes";
+import {
+  buildTaskReportCardQuote,
+  buildTaskReportSelectionQuote,
+  isEditableEventTarget,
+} from "../lib/chat-quotes-ui";
+import { preserveIfUnchanged } from "../lib/stable-refresh";
 
 type DimensionKey =
   | "decisions"
@@ -80,6 +107,7 @@ export interface InspectorTaskReportBodyProps {
   onOpenKnowledgeDoc: (path: string) => void;
   onOpenCoordinatorChat?: () => void;
   onOpenWorkerSession?: (taskId: string) => void;
+  onQuoteToChat?: (quote: ChatQuote) => void;
 }
 
 export function InspectorTaskReportBody({
@@ -100,11 +128,28 @@ export function InspectorTaskReportBody({
   onOpenKnowledgeDoc,
   onOpenCoordinatorChat,
   onOpenWorkerSession,
+  onQuoteToChat,
 }: InspectorTaskReportBodyProps) {
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [annotationsExpanded, setAnnotationsExpanded] = useState(false);
-  const [openAnnotationCount, setOpenAnnotationCount] = useState(0);
   const [annotationRefreshNonce, setAnnotationRefreshNonce] = useState(0);
+  const [hoveredAnnotationId, setHoveredAnnotationId] = useState<string | null>(
+    null,
+  );
+  const [flashedAnnotationId, setFlashedAnnotationId] = useState<string | null>(
+    null,
+  );
+  const [drawerFocusAnnotationId, setDrawerFocusAnnotationId] = useState<
+    string | null
+  >(null);
+  const reportBodyRef = useRef<HTMLDivElement | null>(null);
+  const {
+    selectedCardId,
+    clearSelection,
+    contextMenu,
+    openContextMenu,
+    closeContextMenu,
+  } = useQuoteContextMenu();
   const [selectedReportDocPath, setSelectedReportDocPath] = useState<
     string | null
   >(null);
@@ -195,6 +240,29 @@ export function InspectorTaskReportBody({
     return list;
   }, [structuredReport]);
 
+  const annotationTarget = useMemo(
+    () =>
+      projectId && taskId
+        ? {
+            targetKind: "task_report" as const,
+            targetKey: taskId,
+            targetTitle: structuredReport?.title || job?.taskTitle || taskId,
+            sourceTaskId: taskId,
+          }
+        : null,
+    [projectId, taskId, structuredReport?.title, job?.taskTitle],
+  );
+
+  const annotationsController = useTargetReportAnnotations({
+    projectId: projectId ?? "",
+    target: annotationTarget,
+    refreshTrigger: annotationRefreshNonce,
+  });
+
+  const openAnnotationCount = annotationsController.annotations.filter(
+    (a) => a.status === "open",
+  ).length;
+
   // Reset local disclosure state when switching tasks
   useEffect(() => {
     setSelectedReportDocPath(null);
@@ -204,38 +272,12 @@ export function InspectorTaskReportBody({
     setImplFilesExpanded(false);
     setLightboxIdx(null);
     setAnnotationsExpanded(false);
-  }, [taskId]);
-
-  useEffect(() => {
-    if (
-      !projectId ||
-      !taskId ||
-      typeof api.listReportAnnotations !== "function"
-    ) {
-      setOpenAnnotationCount(0);
-      return;
-    }
-    let cancelled = false;
-    void api
-      .listReportAnnotations(projectId, {
-        targetKind: "task_report",
-        targetKey: taskId,
-      })
-      .then((res) => {
-        if (!cancelled) {
-          const openCount = (res?.annotations ?? []).filter(
-            (a) => a.status === "open",
-          ).length;
-          setOpenAnnotationCount(openCount);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setOpenAnnotationCount(0);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId, taskId, annotationRefreshNonce]);
+    setDrawerFocusAnnotationId(null);
+    setHoveredAnnotationId(null);
+    setFlashedAnnotationId(null);
+    clearSelection();
+    closeContextMenu();
+  }, [clearSelection, closeContextMenu, taskId]);
 
   // Smart default: auto-open the first populated structured dimension once report loads
   useEffect(() => {
@@ -246,20 +288,37 @@ export function InspectorTaskReportBody({
     });
   }, [populatedDimensions]);
 
+  const loadedReportDocKeyRef = useRef<string | null>(null);
+  const reportDocSeqRef = useRef(0);
+
   // Load inline preview for selected deliverable doc
   useEffect(() => {
-    if (!projectId || !effectiveReportDoc) {
+    const docKey =
+      projectId && effectiveReportDoc?.path
+        ? `${projectId}::${effectiveReportDoc.path}`
+        : null;
+    if (!projectId || !effectiveReportDoc || !docKey) {
+      loadedReportDocKeyRef.current = null;
+      reportDocSeqRef.current += 1;
       setReportDocContent(null);
       setReportDocKind(null);
+      setLoadingReportDoc(false);
       return;
     }
+    const isSameDoc = loadedReportDocKeyRef.current === docKey;
+    const reqSeq = ++reportDocSeqRef.current;
     let cancelled = false;
-    setLoadingReportDoc(true);
+    if (!isSameDoc) {
+      setLoadingReportDoc(true);
+    }
     void api
       .getProjectKnowledgeFile(projectId, effectiveReportDoc.path)
       .then((res) => {
-        if (!cancelled) {
-          setReportDocContent(res.content);
+        if (!cancelled && reportDocSeqRef.current === reqSeq) {
+          loadedReportDocKeyRef.current = docKey;
+          setReportDocContent((prev) =>
+            preserveIfUnchanged(prev, res.content),
+          );
           setReportDocKind(
             res.item.kind === "markdown" || res.item.kind === "json"
               ? res.item.kind
@@ -268,13 +327,13 @@ export function InspectorTaskReportBody({
         }
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!cancelled && reportDocSeqRef.current === reqSeq && !isSameDoc) {
           setReportDocContent(null);
           setReportDocKind(null);
         }
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!cancelled && reportDocSeqRef.current === reqSeq) {
           setLoadingReportDoc(false);
         }
       });
@@ -407,12 +466,120 @@ export function InspectorTaskReportBody({
     setExpandedDims((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const handleOpenReportContextMenu = (
+    e: ReactMouseEvent<HTMLElement>,
+    cardId?: string,
+  ) => {
+    if (isEditableEventTarget(e.target)) return;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
+      return;
+    }
+    if (!onQuoteToChat && !effectiveSummary) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const reportTitle = structuredReport?.title || job?.taskTitle || taskId;
+    const items: QuoteContextMenuItem[] = [
+      ...(onQuoteToChat
+        ? [
+            {
+              id: "quote",
+              label: "引用此报告到总控对话",
+              icon: "quote" as const,
+              onSelect: () =>
+                onQuoteToChat(
+                  buildTaskReportCardQuote({
+                    taskId,
+                    title: reportTitle,
+                    roleLabel: structuredReport?.roleLabel || job?.roleLabel,
+                    summary: effectiveSummary,
+                    projectId,
+                  }),
+                ),
+            },
+          ]
+        : []),
+      {
+        id: "copy",
+        label: effectiveSummary ? "复制核心结论" : "复制报告标题",
+        icon: "copy" as const,
+        dividerBefore: Boolean(onQuoteToChat),
+        onSelect: () => void copyTextSafely(effectiveSummary || reportTitle),
+      },
+    ];
+    openContextMenu(e.clientX, e.clientY, items, {
+      ...(cardId ? { cardId } : {}),
+      headerLabel: `任务报告 · ${reportTitle}`,
+    });
+  };
+
+  const handleLocateAnnotation = (ann: ReportAnnotation) => {
+    const container = reportBodyRef.current;
+    if (!container) return;
+    let scrolled = false;
+    if (ann.anchor.quoteText) {
+      const range = findQuoteRangeInContainer(container, ann.anchor);
+      if (range) {
+        const el =
+          range.startContainer.nodeType === Node.ELEMENT_NODE
+            ? (range.startContainer as HTMLElement)
+            : range.startContainer.parentElement;
+        if (el) {
+          el.scrollIntoView?.({ behavior: "smooth", block: "center" });
+          scrolled = true;
+        }
+      }
+    }
+    if (!scrolled && ann.anchor.sectionKey) {
+      const secEl = findSectionElement(container, ann.anchor.sectionKey);
+      secEl?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    }
+    setFlashedAnnotationId(ann.id);
+    setTimeout(() => {
+      setFlashedAnnotationId((cur) => (cur === ann.id ? null : cur));
+    }, 1600);
+  };
+
+  const handleQuoteSelectionFromLayer = (anchor: ReportAnnotationAnchor) => {
+    if (!onQuoteToChat) return;
+    const reportTitle = structuredReport?.title || job?.taskTitle || taskId;
+    onQuoteToChat(
+      buildTaskReportSelectionQuote({
+        taskId,
+        reportTitle,
+        quoteText: anchor.quoteText ?? "",
+        sectionKey: anchor.sectionKey,
+        sectionLabel: anchor.sectionLabel,
+        prefixText: anchor.prefixText,
+        suffixText: anchor.suffixText,
+        projectId,
+      }),
+    );
+  };
+
   return (
-    <div data-testid="drawer-task-report-view" className="gs-stack-section">
+    <div
+      ref={reportBodyRef}
+      data-testid="drawer-task-report-view"
+      onContextMenu={(e) => handleOpenReportContextMenu(e)}
+      className="relative gs-stack-section pr-8"
+    >
       {/* ============ 1. 核心结论与达成效果（最高优先级） ============ */}
       <section
         data-testid="drawer-report-summary-section"
-        className="gs-doc-surface space-y-3"
+        data-annotation-section-key="executiveSummary"
+        data-annotation-section-label="核心结论与验收"
+        data-card-selected={
+          selectedCardId === `drawer-report:${taskId}` ? "true" : "false"
+        }
+        onContextMenu={(e) =>
+          handleOpenReportContextMenu(e, `drawer-report:${taskId}`)
+        }
+        className={`gs-doc-surface space-y-3 rounded-xl ${
+          selectedCardId === `drawer-report:${taskId}`
+            ? "gs-quote-card-selected"
+            : ""
+        }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -430,19 +597,21 @@ export function InspectorTaskReportBody({
                   <span>{activeTypeSpec.shortLabel}</span>
                 </span>
                 <span
-                  className={`${SOURCE_META[structuredReport.source].badgeClass} px-1.5 py-0 text-[10px]`}
+                  className={`hidden sm:inline-flex ${SOURCE_META[structuredReport.source].badgeClass} px-1.5 py-0 text-[10px]`}
                 >
                   {SOURCE_META[structuredReport.source].label}
                 </span>
-                <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-mono tabular-nums">
+                <span className="hidden sm:inline-flex gs-badge gs-badge-neutral px-1.5 py-0 text-[10px] font-mono tabular-nums">
                   完整度 {structuredReport.completeness.score}/
                   {structuredReport.completeness.total}
                 </span>
-                <StudioHelpTip
-                  testId="drawer-fivedim-help"
-                  title={UI_HELP_COPY.fiveDimReport.title}
-                  content={UI_HELP_COPY.fiveDimReport.body}
-                />
+                <span className="hidden sm:inline-flex">
+                  <StudioHelpTip
+                    testId="drawer-fivedim-help"
+                    title={UI_HELP_COPY.fiveDimReport.title}
+                    content={UI_HELP_COPY.fiveDimReport.body}
+                  />
+                </span>
               </>
             )}
             {loadingStructuredReport && !structuredReport && (
@@ -752,16 +921,6 @@ export function InspectorTaskReportBody({
                 </span>
               )}
             </button>
-            {onOpenFullTaskReport && (
-              <button
-                type="button"
-                onClick={() => onOpenFullTaskReport(taskId, projectId)}
-                className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
-              >
-                <StudioIcon name="edit" size="xs" />
-                <span>精读划词批注</span>
-              </button>
-            )}
           </div>
 
           {annotationsExpanded && (
@@ -774,6 +933,11 @@ export function InspectorTaskReportBody({
               }
               sourceTaskId={taskId}
               layout="compact"
+              controller={annotationsController}
+              hoveredAnnotationId={hoveredAnnotationId}
+              onHoverAnnotation={setHoveredAnnotationId}
+              focusAnnotationId={drawerFocusAnnotationId}
+              onLocateAnnotation={handleLocateAnnotation}
               onOpenCoordinatorChat={onOpenCoordinatorChat}
               onOpenTaskReport={
                 onOpenFullTaskReport
@@ -1530,6 +1694,39 @@ export function InspectorTaskReportBody({
             </button>
           ) : null
         }
+      />
+
+      {projectId && (
+        <ReportInlineAnnotationLayer
+          key={`inspector:${projectId}:${taskId}`}
+          containerRef={reportBodyRef}
+          active={Boolean(projectId && (structuredReport || job))}
+          controller={annotationsController}
+          hoveredAnnotationId={hoveredAnnotationId}
+          flashedAnnotationId={flashedAnnotationId}
+          onHoverAnnotation={setHoveredAnnotationId}
+          onRequestConvertInDrawer={(annId) => {
+            setDrawerFocusAnnotationId(annId);
+            setAnnotationsExpanded(true);
+          }}
+          onQuoteSelection={
+            onQuoteToChat ? handleQuoteSelectionFromLayer : undefined
+          }
+          quoteActionLabel="引用"
+          suppressedToolbar={Boolean(contextMenu?.open)}
+        />
+      )}
+
+      <QuoteContextMenu
+        open={Boolean(contextMenu?.open)}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        headerLabel={contextMenu?.headerLabel}
+        items={contextMenu?.items ?? []}
+        onClose={() => {
+          closeContextMenu();
+          clearSelection();
+        }}
       />
     </div>
   );

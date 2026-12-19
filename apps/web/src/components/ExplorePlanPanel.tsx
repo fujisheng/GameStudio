@@ -1,5 +1,15 @@
-import type { ExplorePlan, IntentLane } from "@gamestudio/protocol";
+import type { ChatQuote, ExplorePlan, IntentLane } from "@gamestudio/protocol";
+import {
+  buildExplorePlanQuote,
+  isEditableEventTarget,
+  shouldIgnoreCardSelectClick,
+} from "../lib/chat-quotes-ui";
 import { StudioIcon } from "./icons";
+import {
+  copyTextSafely,
+  QuoteContextMenu,
+  useQuoteContextMenu,
+} from "./quotes";
 
 export interface ExplorePlanPanelProps {
   plan: ExplorePlan;
@@ -10,6 +20,7 @@ export interface ExplorePlanPanelProps {
   onSkip: () => void;
   onViewTaskReports?: () => void;
   hasTaskReports?: boolean;
+  onQuoteToChat?: (quote: ChatQuote) => void;
 }
 
 const LANE_LABEL_MAP: Readonly<Record<IntentLane, string>> = {
@@ -28,12 +39,65 @@ export function ExplorePlanPanel({
   onSkip,
   onViewTaskReports,
   hasTaskReports = false,
+  onQuoteToChat,
 }: ExplorePlanPanelProps) {
   const selectedCount = plan.tasks.filter((t) => t.selected !== false).length;
+  const {
+    selectedCardId,
+    setSelectedCardId,
+    contextMenu,
+    openContextMenu,
+    closeContextMenu,
+  } = useQuoteContextMenu();
+  const planSelected = selectedCardId === plan.id;
 
   return (
     <div data-testid="explore-plan-panel" className="gs-stack-section">
-      <section className="gs-doc-surface space-y-3">
+      <section
+        data-card-selected={planSelected ? "true" : "false"}
+        onClick={(e) => {
+          if (shouldIgnoreCardSelectClick(e)) return;
+          setSelectedCardId(plan.id);
+        }}
+        onContextMenu={(e) => {
+          if (isEditableEventTarget(e.target)) return;
+          const sel = typeof window !== "undefined" ? window.getSelection() : null;
+          if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          const summaryText = [plan.title, plan.summary, ...plan.goals]
+            .filter(Boolean)
+            .join("\n");
+          openContextMenu(
+            e.clientX,
+            e.clientY,
+            [
+              ...(onQuoteToChat
+                ? [
+                    {
+                      id: "quote",
+                      label: "引用此探索方案",
+                      icon: "quote" as const,
+                      onSelect: () => onQuoteToChat(buildExplorePlanQuote(plan)),
+                    },
+                  ]
+                : []),
+              {
+                id: "copy",
+                label: "复制方案摘要",
+                icon: "copy" as const,
+                onSelect: () => void copyTextSafely(summaryText),
+              },
+            ],
+            { cardId: plan.id, headerLabel: `探索方案 · ${plan.title}` },
+          );
+        }}
+        className={`gs-doc-surface gs-quote-card-selectable space-y-3 rounded-xl border border-transparent p-2 -m-2 ${
+          planSelected ? "gs-quote-card-selected" : ""
+        }`}
+      >
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="space-y-1 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -210,6 +274,15 @@ export function ExplorePlanPanel({
           </button>
         </div>
       </section>
+
+      <QuoteContextMenu
+        open={Boolean(contextMenu?.open)}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        headerLabel={contextMenu?.headerLabel}
+        items={contextMenu?.items ?? []}
+        onClose={closeContextMenu}
+      />
     </div>
   );
 }

@@ -4,8 +4,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
-  type KeyboardEvent,
 } from "react";
 import {
   api,
@@ -42,8 +40,6 @@ export interface ReportAnnotationsPanelProps {
   hoveredAnnotationId?: string | null;
   onHoverAnnotation?: (id: string | null) => void;
   focusAnnotationId?: string | null;
-  pendingAnchor?: ReportAnnotationAnchor | null;
-  onClearPendingAnchor?: () => void;
   onLocateAnchor?: (anchor: ReportAnnotationAnchor) => void;
   onLocateAnnotation?: (annotation: ReportAnnotation) => void;
   onOpenCoordinatorChat?: () => void;
@@ -82,8 +78,6 @@ export function ReportAnnotationsPanel({
   hoveredAnnotationId = null,
   onHoverAnnotation,
   focusAnnotationId = null,
-  pendingAnchor,
-  onClearPendingAnchor,
   onLocateAnchor,
   onLocateAnnotation,
   onOpenCoordinatorChat,
@@ -116,11 +110,6 @@ export function ReportAnnotationsPanel({
   };
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-
-  // 新建批注状态
-  const [newKind, setNewKind] = useState<ReportAnnotationKind>("issue");
-  const [newComment, setNewComment] = useState("");
-  const [submittingNew, setSubmittingNew] = useState(false);
 
   // 编辑既有批注状态
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -228,61 +217,6 @@ export function ReportAnnotationsPanel({
     () => openAnnotations.filter((a) => selectedIds.has(a.id)).map((a) => a.id),
     [openAnnotations, selectedIds],
   );
-
-  const submitNewAnnotation = async () => {
-    const clean = newComment.trim();
-    if (!clean || submittingNew) return;
-    setSubmittingNew(true);
-    clearError();
-    setConvertFeedback(null);
-    try {
-      if (controller) {
-        const created = await controller.createAnnotation({
-          kind: newKind,
-          anchor: pendingAnchor ?? {},
-          commentMd: clean,
-        });
-        if (created) {
-          setNewComment("");
-          onClearPendingAnchor?.();
-          setSelectedIds((prev) => new Set(prev).add(created.id));
-        }
-      } else if (typeof api.createReportAnnotation === "function") {
-        const res = await api.createReportAnnotation(projectId, {
-          targetKind,
-          targetKey,
-          targetTitle,
-          sourceTaskId: sourceTaskId ?? null,
-          kind: newKind,
-          anchor: pendingAnchor ?? {},
-          commentMd: clean,
-        });
-        setNewComment("");
-        onClearPendingAnchor?.();
-        setLocalAnnotations((prev) => [...prev, res.annotation]);
-        setSelectedIds((prev) => new Set(prev).add(res.annotation.id));
-        onAnnotationsChanged?.();
-      }
-    } catch (err) {
-      if (!controller) {
-        setLocalError(err instanceof Error ? err.message : "提交批注失败");
-      }
-    } finally {
-      setSubmittingNew(false);
-    }
-  };
-
-  const handleNewFormSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    void submitNewAnnotation();
-  };
-
-  const handleTextareaKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-      e.preventDefault();
-      void submitNewAnnotation();
-    }
-  };
 
   const handleToggleStatus = async (ann: ReportAnnotation) => {
     const nextStatus: ReportAnnotationStatus =
@@ -456,98 +390,6 @@ export function ReportAnnotationsPanel({
       ? "flex flex-col gap-3 pt-2 min-w-0"
       : "flex flex-col flex-1 min-h-0 min-w-0 bg-[var(--gs-sidebar)]";
 
-  const renderNewAnnotationForm = (compactStyle = false) => (
-    <form
-      onSubmit={handleNewFormSubmit}
-      className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-3 flex flex-col gap-2 min-w-0"
-    >
-      {compactStyle && (
-        <div className="text-[11px] font-medium gs-text-muted">
-          补充整篇批注（正文可直接划词或点击区块图标内联批注）
-        </div>
-      )}
-      {pendingAnchor &&
-        (pendingAnchor.sectionLabel || pendingAnchor.quoteText) && (
-          <div
-            data-testid="report-annotation-pending-anchor"
-            className="gs-annotation-quote rounded-lg px-2.5 py-2 text-[11px] flex items-start justify-between gap-2 min-w-0"
-          >
-            <div className="flex flex-col gap-1 min-w-0">
-              {pendingAnchor.sectionLabel && (
-                <span className="font-semibold text-[var(--gs-text)] truncate">
-                  定位：{pendingAnchor.sectionLabel}
-                </span>
-              )}
-              {pendingAnchor.quoteText && (
-                <span className="italic break-words [overflow-wrap:anywhere] line-clamp-3">
-                  「{pendingAnchor.quoteText}」
-                </span>
-              )}
-            </div>
-            {onClearPendingAnchor && (
-              <button
-                type="button"
-                aria-label="清除引用定位"
-                onClick={onClearPendingAnchor}
-                className="gs-icon-btn shrink-0 rounded p-0.5 gs-text-muted"
-              >
-                <StudioIcon name="close" size="xs" />
-              </button>
-            )}
-          </div>
-        )}
-
-      <div className="flex flex-wrap items-center gap-1">
-        {ANNOTATION_KIND_ORDER.map((kindKey) => {
-          const active = newKind === kindKey;
-          return (
-            <button
-              key={kindKey}
-              type="button"
-              data-testid={`annotation-kind-${kindKey}`}
-              data-active={active ? "true" : "false"}
-              onClick={() => setNewKind(kindKey)}
-              className={`gs-wiki-pill inline-flex items-center rounded-md px-2 py-0.5 text-[10.5px] font-medium ${
-                active ? "gs-wiki-pill-accent" : ""
-              }`}
-            >
-              {ANNOTATION_KIND_META[kindKey].label}
-            </button>
-          );
-        })}
-      </div>
-
-      <textarea
-        rows={effectivePlacement === "compact" ? 2 : 2}
-        data-testid="report-annotation-input"
-        value={newComment}
-        onChange={(e) => setNewComment(e.target.value)}
-        onKeyDown={handleTextareaKeyDown}
-        placeholder="写下整篇级补充批注…（⌘/Ctrl + Enter 保存）"
-        className="gs-input w-full rounded-xl border px-2.5 py-2 text-xs leading-relaxed resize-y"
-      />
-
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10.5px] gs-text-muted truncate">
-          {pendingAnchor?.quoteText
-            ? "已锚定划词片段"
-            : pendingAnchor?.sectionLabel
-              ? "已锚定区块"
-              : "仅作整篇补充注释或参与转任务"}
-        </span>
-        <button
-          type="submit"
-          data-testid="report-annotation-submit-btn"
-          disabled={!newComment.trim() || submittingNew}
-          className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45 shrink-0"
-        >
-          <StudioIcon name="plus" size="xs" />
-          <span>{submittingNew ? "保存中…" : "添加批注"}</span>
-        </button>
-      </div>
-    </form>
-  );
-
   const renderAnnotationList = () => (
     <div className="flex flex-col gap-2 min-w-0">
       {openAnnotations.length > 0 && (
@@ -576,7 +418,7 @@ export function ReportAnnotationsPanel({
       ) : visibleAnnotations.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--gs-border)] px-3 py-5 text-center text-[11.5px] gs-text-muted">
           {annotations.length === 0
-            ? "暂无批注。直接在右侧报告正文划词即可内联添加批注。"
+            ? "暂无划词批注。直接在正文划选文字，点击「批注」即可添加。"
             : "当前筛选下暂无批注。"}
         </div>
       ) : (
@@ -1039,12 +881,10 @@ export function ReportAnnotationsPanel({
           <>
             {renderAnnotationList()}
             {renderConvertConsole()}
-            {renderNewAnnotationForm(true)}
             {renderConversionsHistory()}
           </>
         ) : (
           <>
-            {renderNewAnnotationForm(false)}
             {renderAnnotationList()}
             {renderConvertConsole()}
             {renderConversionsHistory()}

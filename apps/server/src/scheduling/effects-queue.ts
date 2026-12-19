@@ -78,6 +78,10 @@ interface RegisteredHandler {
  */
 export class EffectsQueue {
   private readonly handlers = new Map<EffectKind, RegisteredHandler>();
+  private readonly prioritySorters = new Map<
+    EffectKind,
+    (items: EffectRecord[]) => EffectRecord[]
+  >();
   private readonly inFlight = new Set<string>();
   private readonly inFlightPromises = new Set<Promise<void>>();
   private readonly activeByKind = new Map<EffectKind, number>();
@@ -134,6 +138,14 @@ export class EffectsQueue {
     if (!this.stopped && !this.paused) {
       this.scheduleWake();
     }
+  }
+
+  /** 注册同 kind 就绪队列优先级排序器（默认 FIFO seq ASC） */
+  registerPrioritySorter(
+    kind: EffectKind,
+    sorter: (items: EffectRecord[]) => EffectRecord[],
+  ): void {
+    this.prioritySorters.set(kind, sorter);
   }
 
   enqueue(
@@ -388,23 +400,14 @@ export class EffectsQueue {
         )
         .all(now) as EffectRow[];
 
-      for (const row of rows) {
-        if (this.stopped || this.paused) break;
-        const reg = this.handlers.get(row.kind);
-        if (!reg) continue;
-        const compositeKey = `${row.kind}::${row.effect_key}`;
-        if (this.inFlight.has(compositeKey)) continue;
-        const activeCount = this.activeByKind.get(row.kind) ?? 0;
-        if (activeCount >= reg.getConcurrency()) continue;
-
+      const parsedItems: EffectRecord[] = rows.map((row) => {
         let payload: Record<string, unknown> = {};
         try {
           payload = JSON.parse(row.payload_json) as Record<string, unknown>;
         } catch {
           payload = {};
         }
-
-        const item: EffectRecord = {
+        return {
           kind: row.kind,
           effectKey: row.effect_key,
           seq: row.seq,
@@ -416,9 +419,39 @@ export class EffectsQueue {
           createdAt: row.created_at,
           updatedAt: row.updated_at,
         };
+      });
+
+      // 对注册了优先级排序器的 kind（如关键路径加权 launch_assignment）重排就绪项
+      let orderedItems: EffectRecord[] = parsedItems;
+      if (this.prioritySorters.size > 0 && parsedItems.length > 1) {
+        const grouped = new Map<EffectKind, EffectRecord[]>();
+        for (const it of parsedItems) {
+          if (!this.prioritySorters.has(it.kind)) continue;
+          const bucket = grouped.get(it.kind) ?? [];
+          bucket.push(it);
+          grouped.set(it.kind, bucket);
+        }
+        for (const [kind, bucket] of grouped.entries()) {
+          if (bucket.length <= 1) continue;
+          const sortedBucket = this.prioritySorters.get(kind)!(bucket);
+          let cursor = 0;
+          orderedItems = orderedItems.map((it) =>
+            it.kind === kind ? sortedBucket[cursor++]! : it,
+          );
+        }
+      }
+
+      for (const item of orderedItems) {
+        if (this.stopped || this.paused) break;
+        const reg = this.handlers.get(item.kind);
+        if (!reg) continue;
+        const compositeKey = `${item.kind}::${item.effectKey}`;
+        if (this.inFlight.has(compositeKey)) continue;
+        const activeCount = this.activeByKind.get(item.kind) ?? 0;
+        if (activeCount >= reg.getConcurrency()) continue;
 
         this.inFlight.add(compositeKey);
-        this.activeByKind.set(row.kind, activeCount + 1);
+        this.activeByKind.set(item.kind, activeCount + 1);
         const execPromise = this.executeOne(item, reg.run, compositeKey);
         this.inFlightPromises.add(execPromise);
         void execPromise.finally(() => {

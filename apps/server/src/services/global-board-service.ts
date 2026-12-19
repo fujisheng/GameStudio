@@ -328,6 +328,10 @@ export class GlobalBoardService {
             ? row.model_tier
             : "t2";
 
+        const ticketMeta = this.schedulingOrchestrator.engine.getTicket(row.id);
+        const dependencyProgress = ticketMeta
+          ? this.schedulingOrchestrator.engine.getTicketDependencyProgress(row.id)
+          : null;
         return {
           id: row.id,
           projectId: row.project_id,
@@ -338,6 +342,8 @@ export class GlobalBoardService {
           taskType: parsedTaskType?.success ? parsedTaskType.data : "coding",
           status: row.status,
           ticketStatus: row.ticket_status ?? null,
+          dependencyProgress,
+          dependencyBlocked: ticketMeta?.dependencyBlocked ?? null,
           originScope:
             row.origin_scope === "studio_global" ? "studio_global" : "project",
           originGlobalMessageId: row.origin_global_message_id ?? null,

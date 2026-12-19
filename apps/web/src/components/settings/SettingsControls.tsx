@@ -121,7 +121,7 @@ export function SettingsRow({
   return (
     <div
       data-testid={testId}
-      className={`${className ?? "flex"} flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 text-xs min-w-0`}
+      className={`${className ?? "flex"} flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3.5 py-2.5 sm:px-4 sm:py-3 text-xs min-w-0`}
     >
       <div className="min-w-0 flex-1">
         <div className="inline-flex flex-wrap items-center gap-1.5 font-medium text-[var(--gs-text)] break-words">

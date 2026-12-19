@@ -554,7 +554,10 @@ export function buildProjectExecutionTrace(params: {
       modelTier: job.modelTier ?? "t2",
       modelSource: resolved.modelSource,
       worktreeMode: job.worktreeMode,
-      status: job.status,
+      status:
+        (job as { ticketStatus?: string | null }).ticketStatus === "waiting_deps"
+          ? "waiting_deps"
+          : job.status,
       attemptNo: job.attemptNo,
       dependsOnJobIds: job.dependsOnJobIds.filter((depId) =>
         scopedJobIds.has(depId),
@@ -851,7 +854,10 @@ export function buildProjectExecutionTrace(params: {
           detailMd:
             (job.status === "done" ? job.resultSummary : job.lastError) ??
             job.taskTitle,
-          status: job.status,
+          status:
+        (job as { ticketStatus?: string | null }).ticketStatus === "waiting_deps"
+          ? "waiting_deps"
+          : job.status,
           origIdx: origSeq++,
         });
       }

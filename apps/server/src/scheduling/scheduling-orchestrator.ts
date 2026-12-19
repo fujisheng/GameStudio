@@ -5,6 +5,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import {
   COORDINATOR_ROLE_BOUNDARY_RULES,
+  DEPENDENCY_SCHEDULING_PROMPT_RULES,
   MANDATE_FIDELITY_PROMPT_RULES,
   MAX_HOOK_CHAIN_DEPTH,
   ManualHandoffRequestSchema,
@@ -34,7 +35,9 @@ import {
   type BlindReviewResult,
   type ChatInteractionMode,
   type ChatQuote,
+  type DependencyBlockedUpstream,
   type ExplorePlan,
+  type ForceReleaseDependenciesRequest,
   type GlobalCoordCreateProjectArgs,
   type GlobalCoordReadHistoryArgs,
   type GlobalCoordStarterGenre,
@@ -57,6 +60,7 @@ import {
   type SubscriptionUsageSummary,
   type TaskTypeRoutingRule,
   type TrustLevel,
+  type UpdateTicketDependenciesRequest,
   type WorkerSessionSummary,
   type WorkerStreamEntry,
 } from "@gamestudio/protocol";
@@ -100,10 +104,12 @@ import {
 } from "./cross-cli-collaboration.js";
 import {
   extractDecisionTicketId,
+  isDependencyDecisionPayload,
   isMergeQueueDecisionPayload,
   reconcileStaleDecisionCards,
   supersedePendingDecisionCards,
 } from "./decision-card-lifecycle.js";
+import type { DependencyEvalAction } from "./dependency-manager.js";
 import { EffectLaterError, EffectShutdownAbortError, EffectsQueue } from "./effects-queue.js";
 import {
   RecoveryTracker,
@@ -318,6 +324,7 @@ function mapTicketStatusToJobStatus(
   status: TicketStatus,
 ): "queued" | "starting" | "running" | "needs_input" | "done" | "failed" | "stopped" {
   switch (status) {
+    case "waiting_deps":
     case "queued":
       return "queued";
     case "running":
@@ -673,6 +680,9 @@ export class SchedulingOrchestrator {
         }
         this.syncTicketProjection(ticketId);
       },
+      onDependencyActions: (actions) => {
+        this.handleDependencyEvaluationActions(actions);
+      },
     });
     this.worktrees = new WorktreeManager();
     this.mergeQueue = new MergeQueueService(
@@ -731,7 +741,7 @@ export class SchedulingOrchestrator {
                 found.sprintContract = contract;
                 acceptedTickets.push(found);
               }
-            } else if (d.kind === "attach" || d.kind === "stop") {
+            } else if (d.kind === "attach" || d.kind === "stop" || d.kind === "update_deps") {
               this.projectTicketState(d.ticketId);
             }
           }
@@ -962,7 +972,7 @@ export class SchedulingOrchestrator {
                 list.push(t);
                 acceptedByProject.set(t.projectId, list);
               }
-            } else if ((d.kind === "attach" || d.kind === "stop") && res.ticketId) {
+            } else if ((d.kind === "attach" || d.kind === "stop" || d.kind === "update_deps") && res.ticketId) {
               if (d.projectId) affectedProjectIds.add(d.projectId);
               this.projectTicketState(res.ticketId);
             }
@@ -1793,6 +1803,16 @@ export class SchedulingOrchestrator {
       },
       { concurrency: () => this.slots.getMaxSlots() + 1 },
     );
+    this.effects.registerPrioritySorter("launch_assignment", (items) => {
+      return [...items].sort((a, b) => {
+        const pa = Boolean((a.payload as { priorityHuman?: boolean }).priorityHuman);
+        const pb = Boolean((b.payload as { priorityHuman?: boolean }).priorityHuman);
+        const scoreA = this.engine.computeCriticalPathLaunchScore(a.effectKey, pa);
+        const scoreB = this.engine.computeCriticalPathLaunchScore(b.effectKey, pb);
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        return a.seq - b.seq;
+      });
+    });
 
     this.effects.registerHandler(
       "deliver_input",
@@ -1903,6 +1923,12 @@ export class SchedulingOrchestrator {
         });
       }
       this.projectTicketState(tid);
+      if (terminalTicket) {
+        this.engine.evaluateDependentsOfUpstream(tid, terminalTicket.projectId);
+      }
+    }
+    if (reconciled.dependencyActions.length > 0) {
+      this.handleDependencyEvaluationActions(reconciled.dependencyActions);
     }
     for (const tid of reconciled.recoveredTicketIds) {
       this.projectTicketState(tid);
@@ -3407,11 +3433,79 @@ export class SchedulingOrchestrator {
     return {
       tickets: this.engine.listTickets(projectId).map((t) => ({
         ...t,
+        dependencyProgress: this.engine.getTicketDependencyProgress(t.id),
         liveActivity: this.activityTracker.get(t.id),
         recovery: this.recoveryTracker.get(t.id),
       })),
       mergeQueue: this.mergeQueue.listProjectQueue(projectId),
     };
+  }
+
+  updateTicketDependencies(
+    projectId: string,
+    ticketId: string,
+    patch: UpdateTicketDependenciesRequest,
+  ): SchedulingTicket {
+    const existing = this.engine.getTicket(ticketId);
+    if (!existing || existing.projectId !== projectId) {
+      throw new ServiceError(
+        `Ticket '${ticketId}' not found in project '${projectId}'`,
+        404,
+        "TICKET_NOT_FOUND",
+      );
+    }
+    try {
+      const { ticket } = this.engine.updateTicketDependencies(ticketId, patch);
+      this.projectTicketState(ticketId);
+      this.effects.kick();
+      return ticket;
+    } catch (err) {
+      throw new ServiceError(
+        err instanceof Error ? err.message : String(err),
+        400,
+        "INVALID_DEPENDENCY_UPDATE",
+      );
+    }
+  }
+
+  forceReleaseTicketDependencies(
+    projectId: string,
+    ticketId: string,
+    opts?: ForceReleaseDependenciesRequest,
+  ): SchedulingTicket {
+    const existing = this.engine.getTicket(ticketId);
+    if (!existing || existing.projectId !== projectId) {
+      throw new ServiceError(
+        `Ticket '${ticketId}' not found in project '${projectId}'`,
+        404,
+        "TICKET_NOT_FOUND",
+      );
+    }
+    const { ticket } = this.engine.forceReleaseDependencies(ticketId, {
+      skipTicketIds: opts?.skipTicketIds,
+      detachBarrier: opts?.detachBarrier ?? true,
+    });
+    supersedePendingDecisionCards(this.deps.db, projectId, {
+      ticketId,
+      reason: opts?.reason?.trim() || "制作人已强制放行前置依赖",
+    });
+    recordExecutionEvent(this.deps.db, {
+      projectId,
+      capsuleMessageId: this.getTicketCapsuleId(ticketId),
+      jobId: ticketId,
+      kind: "decision_resolved",
+      fromNodeId: "user",
+      toNodeId: `worker:${ticketId}`,
+      actorRole: "创作者",
+      agentId: "human",
+      effectiveModelLabel: "强制放行",
+      title: `强制放行前置依赖：${ticket.title}`,
+      detailMd: opts?.reason?.trim() || "已跳过剩余阻塞前置并释放进入排队",
+      status: "done",
+    });
+    this.projectTicketState(ticketId);
+    this.effects.kick();
+    return ticket;
   }
 
   async approveTicketMerge(
@@ -4279,6 +4373,7 @@ export class SchedulingOrchestrator {
 
     const ticketId = extractDecisionTicketId(payload);
     const isMergeDecision = isMergeQueueDecisionPayload(payload);
+    const isDependencyDecision = isDependencyDecisionPayload(payload);
 
     if (ticketId) {
       const ticket = this.engine.getTicket(ticketId);
@@ -4287,7 +4382,9 @@ export class SchedulingOrchestrator {
         ticket.archivedAt === null &&
         (isMergeDecision
           ? ticket.status === "merge_blocked"
-          : ticket.status === "waiting_human");
+          : isDependencyDecision
+            ? ticket.status === "waiting_deps" && Boolean(ticket.dependencyBlocked)
+            : ticket.status === "waiting_human");
       if (!isTicketStillWaiting) {
         supersedePendingDecisionCards(this.deps.db, projectId, {
           ticketId,
@@ -4333,6 +4430,54 @@ export class SchedulingOrchestrator {
       reconcileGlobalDecisionCards(this.deps.db);
       this.syncProjectThreadState(projectId);
       this.deps.onBroadcastDispatchUpdated?.(projectId);
+      this.syncGlobalThreadState();
+      this.deps.onBroadcastStudioDispatchUpdated?.([projectId]);
+      return;
+    }
+
+    if (ticketId && isDependencyDecision) {
+      const rawChoice = (normalized.choice ?? "").trim();
+      const rawAbnormal = Array.isArray(payload.abnormalUpstreams)
+        ? (payload.abnormalUpstreams as Array<{ ticketId?: string }>)
+            .map((u) => (typeof u?.ticketId === "string" ? u.ticketId : ""))
+            .filter(Boolean)
+        : [];
+      const isSkip =
+        rawChoice === "skip_and_proceed" || /skip|跳过|放行|立即/i.test(chosenLabel);
+      const isCancel =
+        rawChoice === "cancel_ticket" || /cancel|取消|终止/i.test(chosenLabel);
+
+      recordExecutionEvent(this.deps.db, {
+        projectId,
+        capsuleMessageId: this.getTicketCapsuleId(ticketId),
+        jobId: ticketId,
+        kind: "decision_resolved",
+        fromNodeId: "user",
+        toNodeId: `worker:${ticketId}`,
+        actorRole: "创作者",
+        agentId: "human",
+        effectiveModelLabel: "依赖决策",
+        title: isSkip
+          ? "跳过异常前置并放行"
+          : isCancel
+            ? "一并取消下游工单"
+            : "继续等待前置修复",
+        detailMd: chosenLabel,
+        status: "done",
+        createdAt: now,
+      });
+
+      if (isSkip) {
+        this.engine.skipBlockedDependencies(ticketId, rawAbnormal);
+        this.effects.kick();
+      } else if (isCancel) {
+        await this.stopTicket(projectId, ticketId);
+      } else {
+        this.engine.markDependencyWaitingForFix(ticketId);
+      }
+
+      reconcileGlobalDecisionCards(this.deps.db);
+      this.projectTicketState(ticketId);
       this.syncGlobalThreadState();
       this.deps.onBroadcastStudioDispatchUpdated?.([projectId]);
       return;
@@ -5281,10 +5426,18 @@ export class SchedulingOrchestrator {
         ? "当前全工作室暂无活动工单"
         : activeTickets
             .slice(0, 20)
-            .map(
-              (t) =>
-                `- [${projectNameById.get(t.projectId) ?? t.projectId}] ${t.id} | status=${t.status} | role=${t.roleLabel} | title=${t.title}`,
-            )
+            .map((t) => {
+              const kindTag = isParallelResearchTicket(t) ? "research" : "write";
+              const depsSuffix =
+                t.dependsOn.length > 0
+                  ? ` | deps=[${t.dependsOn.join(",")}]`
+                  : "";
+              const barrierSuffix =
+                t.dependencySpec?.barrier && t.dependencySpec.barrier !== "none"
+                  ? ` | barrier=${t.dependencySpec.barrier}`
+                  : "";
+              return `- [${projectNameById.get(t.projectId) ?? t.projectId}] ${t.id} | status=${t.status} | kind=${kindTag} | role=${t.roleLabel}${depsSuffix}${barrierSuffix} | title=${t.title}`;
+            })
             .join("\n");
 
     const buildGlobalPrompt = (): {
@@ -5321,7 +5474,7 @@ export class SchedulingOrchestrator {
             "当前跨项目活动工单摘要：",
             activeTicketSummary,
             "",
-            `OpenCode \`execute\` 请直接调用 \`tools.${mcpNs}.<tool>\`（无需 \`tools.search\`）：常用 \`global_coord_route\`（可带 \`replyText\` 一步回复）、\`global_coord_create_project\`、\`global_coord_read_history\`、\`global_coord_update_project_status\`、\`global_coord_get_studio_health\`、\`global_coord_list_capabilities\`、\`global_coord_get_ticket_report\`、\`global_coord_retry_ticket\`、\`global_coord_request_status\`、\`global_coord_ask_user\`、\`global_coord_reply\`；调用回复/确认工具后请立即结束回合。若制作人承接前文要求创建项目或推进既有诉求，优先复用当前会话上下文或调用 \`global_coord_read_history\` 提取既有项目名称/定位/引擎后直接调用 \`global_coord_create_project\` / \`global_coord_route\` 执行。严禁盲猜项目或在正文产出技术方案/竞品分析/复刻方案（即使工具异常也严禁直接输出方案长文）。系统会自动锚定制作人原话逐字原文并拦截 \`verbatim_tampered\` / \`contradictory_negation\` 偏差。`,
+            `OpenCode \`execute\` 请直接调用 \`tools.${mcpNs}.<tool>\`（无需 \`tools.search\`）：常用 \`global_coord_route\`（可带 \`replyText\` 一步回复；存在前置等待或发版汇聚需求时必须在 \`dependsOn\` / \`dependsOnKeys\` / \`dependencySpec.barrier='snapshot_active'\` 中声明，或用 \`kind: 'update_deps'\` 调整依赖）、\`global_coord_create_project\`、\`global_coord_read_history\`、\`global_coord_update_project_status\`、\`global_coord_get_studio_health\`、\`global_coord_list_capabilities\`、\`global_coord_get_ticket_report\`、\`global_coord_retry_ticket\`、\`global_coord_request_status\`、\`global_coord_ask_user\`、\`global_coord_reply\`；调用回复/确认工具后请立即结束回合。若制作人承接前文要求创建项目或推进既有诉求，优先复用当前会话上下文或调用 \`global_coord_read_history\` 提取既有项目名称/定位/引擎后直接调用 \`global_coord_create_project\` / \`global_coord_route\` 执行。严禁盲猜项目或在正文产出技术方案/竞品分析/复刻方案（即使工具异常也严禁直接输出方案长文）。系统会自动锚定制作人原话逐字原文并拦截 \`verbatim_tampered\` / \`contradictory_negation\` 偏差。`,
             "",
             buildOutputLanguageReminder(liveOutputLanguage),
           ]
@@ -5385,6 +5538,9 @@ export class SchedulingOrchestrator {
           "工单目标保真规范（系统自动锚定逐字原文，并执行 `verbatim_tampered` / `contradictory_negation` 结构性拦截）：",
           ...MANDATE_FIDELITY_PROMPT_RULES.map((l) => `- [保真] ${l}`),
           "",
+          "前置依赖调度规则（系统将执行 `DEPENDENCY_INTENT_UNBOUND` 防漏拦截与环检测）：",
+          ...DEPENDENCY_SCHEDULING_PROMPT_RULES.map((l) => `- [依赖] ${l}`),
+          "",
           `OpenCode Code-Mode (\`execute\`) 直调速查（请直接调用 \`tools.${mcpNs}.<tool>\`，禁止先执行 \`tools.search\` 摸索工具名）：`,
           `[只读态势与查询]`,
           `- 列项目摘要：\`await tools.${mcpNs}.global_coord_list_projects({})\``,
@@ -5398,7 +5554,7 @@ export class SchedulingOrchestrator {
           `- 新建/导入项目：\`await tools.${mcpNs}.global_coord_create_project({ name, idea, engineType?, genre?, artStyle?, localPath?, autoStart?, requireConfirmation?, triggerId })\`（创建托管新项目后可紧接在同一轮调用 \`global_coord_route\` 为其派发首条工单；传入 \`localPath\` 或 \`requireConfirmation: true\` 时会自动弹确认卡）`,
           `- 调整项目状态（非破坏性）：\`await tools.${mcpNs}.global_coord_update_project_status({ projectId, status: "active"|"paused"|"archived", reason? })\``,
           `[跨项目调度与工单控制]`,
-          `- 派单/并入/终止并一步回复：\`await tools.${mcpNs}.global_coord_route({ decisions: [{ kind: "accept"|"attach"|"stop"|"ignore", triggerId, projectId, title?, mandate?, roleLabel?, taskType?, ticketId?, note?, reason? }], replyText? })\``,
+          `- 派单/并入/改依赖/终止并一步回复：\`await tools.${mcpNs}.global_coord_route({ decisions: [{ kind: "accept"|"attach"|"update_deps"|"stop"|"ignore", triggerId, projectId, title?, mandate?, roleLabel?, taskType?, localKey?, dependsOn?, dependsOnKeys?, dependencySpec?, addDependsOn?, removeDependsOn?, detachBarrier?, ticketId?, note?, reason? }], replyText? })\``,
           `- 追加只读背景：\`await tools.${mcpNs}.global_coord_note({ projectId, ticketId, text })\``,
           `- 重试失败/停止工单：\`await tools.${mcpNs}.global_coord_retry_ticket({ projectId, ticketId })\``,
           `- 催报运行中工单进展：\`await tools.${mcpNs}.global_coord_request_status({ projectId, ticketId })\``,
@@ -5781,7 +5937,14 @@ export class SchedulingOrchestrator {
         previewSource.length > 200
           ? `${previewSource.slice(0, 200)}…`
           : previewSource;
-      return `- ${t.id} | status=${t.status} | role=${t.roleLabel} | title=${t.title} | mandate=${mandatePreview}`;
+      const kindTag = isParallelResearchTicket(t) ? "research" : "write";
+      const depsSuffix =
+        t.dependsOn.length > 0 ? ` | deps=[${t.dependsOn.join(",")}]` : "";
+      const barrierSuffix =
+        t.dependencySpec?.barrier && t.dependencySpec.barrier !== "none"
+          ? ` | barrier=${t.dependencySpec.barrier}`
+          : "";
+      return `- ${t.id} | status=${t.status} | kind=${kindTag} | role=${t.roleLabel}${depsSuffix}${barrierSuffix} | title=${t.title} | mandate=${mandatePreview}`;
     });
     const recentCompletedLines = completedTickets
       .slice(-5)
@@ -5854,7 +6017,7 @@ export class SchedulingOrchestrator {
           "当前项目工单摘要：",
           activeTicketSummary,
           "",
-          "请直接调用 `coord_route`（可附带 `replyText` 一步回复） / `coord_ask_user` / `coord_reply`（在 OpenCode `execute` 中直接调用 `tools[\"gs-coordinator\"].<tool>`，无需先 `tools.search`；调用回复类工具后请立即结束回合；若消息为【报告批注转任务】，请严格遵循制作人的拆单偏好在一次 `coord_route` 中拆分为 1 个或多个独立隔离工单并完整保留批注原话）；遵守既有角色边界红线（严禁产出技术方案，方案交由 Worker 自主设计）与工单目标保真规范（系统自动锚定制作人原话逐字原文，严禁 `verbatim_tampered` 或 `contradictory_negation`）。",
+          "请直接调用 `coord_route`（可附带 `replyText` 一步回复；存在前置等待或发版汇聚需求时必须在 `dependsOn` / `dependsOnKeys` / `dependencySpec.barrier='snapshot_active'` 声明，或用 `kind: 'update_deps'` 调整依赖） / `coord_ask_user` / `coord_reply`（在 OpenCode `execute` 中直接调用 `tools[\"gs-coordinator\"].<tool>`，无需先 `tools.search`；调用回复类工具后请立即结束回合；若消息为【报告批注转任务】，请严格遵循制作人的拆单偏好在一次 `coord_route` 中拆分为 1 个或多个独立隔离工单并完整保留批注原话）；遵守既有角色边界红线（严禁产出技术方案，方案交由 Worker 自主设计）与工单目标保真规范（系统自动锚定制作人原话逐字原文，严禁 `verbatim_tampered` 或 `contradictory_negation`）。",
           "",
           buildOutputLanguageReminder(liveOutputLanguage),
         ]
@@ -5931,8 +6094,11 @@ export class SchedulingOrchestrator {
         "工单目标保真规范（系统自动锚定制作人逐字原文，并执行 `verbatim_tampered` / `contradictory_negation` 结构性拦截）：",
         ...MANDATE_FIDELITY_PROMPT_RULES.map((line) => `- [保真] ${line}`),
         "",
+        "前置依赖调度规则（系统将执行 `DEPENDENCY_INTENT_UNBOUND` 防漏拦截与环检测）：",
+        ...DEPENDENCY_SCHEDULING_PROMPT_RULES.map((line) => `- [依赖] ${line}`),
+        "",
         "OpenCode Code-Mode (`execute`) 直调速查（请直接调用，禁止先 `tools.search`）：",
-        '- 派单/并入/终止并一步回复：`await tools["gs-coordinator"].coord_route({ decisions: [{ kind: "accept"|"attach"|"stop"|"ignore", triggerId, title?, mandate?, roleLabel?, taskType?, ticketId?, note?, reason? }], replyText? })`',
+        '- 派单/并入/改依赖/终止并一步回复：`await tools["gs-coordinator"].coord_route({ decisions: [{ kind: "accept"|"attach"|"update_deps"|"stop"|"ignore", triggerId, title?, mandate?, roleLabel?, taskType?, localKey?, dependsOn?, dependsOnKeys?, dependencySpec?, addDependsOn?, removeDependsOn?, detachBarrier?, ticketId?, note?, reason? }], replyText? })`',
         '- 纯状态/说明回复：`await tools["gs-coordinator"].coord_reply({ text })`',
         '- 反问确认卡：`await tools["gs-coordinator"].coord_ask_user({ question, options? })`',
         '- 查工单明细：`await tools["gs-coordinator"].coord_list_tickets({})`',
@@ -6606,20 +6772,10 @@ export class SchedulingOrchestrator {
       return;
     }
 
-    for (const depId of ticket.dependsOn) {
-      const dep = this.engine.getTicket(depId);
-      if (dep && dep.status !== "merged") {
-        const depDelay =
-          dep.status === "failed" ||
-          dep.status === "stopped" ||
-          dep.status === "merge_blocked"
-            ? 30_000
-            : 3_000;
-        throw new EffectLaterError(
-          depDelay,
-          `Waiting for dependency ${depId} (${dep.status})`,
-        );
-      }
+    // 发射前纯事件驱动依赖守卫：绝不再用 3s/30s EffectLaterError 伪轮询空转
+    const depCheck = this.engine.recheckDependenciesBeforeLaunch(ticket.id);
+    if (depCheck.blocked) {
+      return;
     }
 
     // Proactive quota avoidance: skip cooled or below-buffer subscription pools before spawning a doomed CLI process
@@ -8339,11 +8495,15 @@ export class SchedulingOrchestrator {
           taskTitle: t.title,
           roleLabel: t.roleLabel,
           status: mapTicketStatusToJobStatus(t.status),
+          ticketStatus: t.status,
           attemptNo: 1,
           agentId: t.providerId,
           modelId: t.modelId,
           worktreeMode: t.workspaceMode,
           dependsOnJobIds: t.dependsOn,
+          dependencySpec: t.dependencySpec ?? null,
+          dependencyBlocked: t.dependencyBlocked ?? null,
+          dependencyProgress: this.engine.getTicketDependencyProgress(t.id),
           intentLane: t.intentLane ?? null,
           sprintContract: t.sprintContract ?? null,
         })),
@@ -8383,12 +8543,16 @@ export class SchedulingOrchestrator {
         taskTitle: t.title,
         roleLabel: t.roleLabel,
         status: mapTicketStatusToJobStatus(t.status),
+        ticketStatus: t.status,
         attemptNo: asgs.length || 1,
         agentId: t.providerId,
         modelId: t.modelId,
         effectiveModelLabel: t.modelId || "默认模型",
         worktreeMode: t.worktreePath ? `path:${t.worktreePath}` : t.workspaceMode,
         dependsOnJobIds: t.dependsOn,
+        dependencySpec: t.dependencySpec ?? null,
+        dependencyBlocked: t.dependencyBlocked ?? null,
+        dependencyProgress: this.engine.getTicketDependencyProgress(t.id),
         intentLane: t.intentLane ?? null,
         sprintContract: t.sprintContract ?? null,
         lastError: t.retainedReason ?? latestAsg?.lastError ?? null,
@@ -8551,14 +8715,22 @@ export class SchedulingOrchestrator {
       digest = "有工单或合入需要你的确认";
     } else if (
       tickets.some((t) =>
-        ["queued", "running", "ready_to_merge", "merging"].includes(t.status),
+        ["waiting_deps", "queued", "running", "ready_to_merge", "merging"].includes(
+          t.status,
+        ),
       )
     ) {
       status = "working";
+      const waitingDepsCount = tickets.filter(
+        (t) => t.status === "waiting_deps",
+      ).length;
       const runningCount = tickets.filter((t) =>
         ["queued", "running", "ready_to_merge", "merging"].includes(t.status),
       ).length;
-      digest = `${runningCount} 个工单正在后台推进`;
+      digest =
+        runningCount > 0
+          ? `${runningCount} 个工单正在后台推进${waitingDepsCount > 0 ? `（${waitingDepsCount} 个等待前置）` : ""}`
+          : `${waitingDepsCount} 个工单正在等待前置完成`;
     } else if (
       this.recoveryTracker.get(`coord:${projectId}`)?.state === "waiting_network"
     ) {
@@ -8718,15 +8890,204 @@ export class SchedulingOrchestrator {
   }
 
   private wakeDependentTickets(upstreamTicketId: string, projectId: string): void {
-    const dependents = this.engine
-      .listTickets(projectId)
-      .filter(
-        (t) =>
-          t.status === "queued" &&
-          t.dependsOn.includes(upstreamTicketId),
-      );
-    for (const dep of dependents) {
-      this.effects.rescheduleDueNow("launch_assignment", dep.id);
+    this.engine.evaluateDependentsOfUpstream(upstreamTicketId, projectId);
+  }
+
+  private handleDependencyEvaluationActions(
+    actions: DependencyEvalAction[],
+  ): void {
+    const affectedProjects = new Set<string>();
+    const hasRelease = actions.some((a) => a.kind === "released_to_queued");
+
+    for (const action of actions) {
+      affectedProjects.add(action.projectId);
+      const ticket = this.engine.getTicket(action.ticketId);
+      const capId = this.getTicketCapsuleId(action.ticketId);
+
+      if (action.kind === "released_to_queued") {
+        supersedePendingDecisionCards(this.deps.db, action.projectId, {
+          ticketId: action.ticketId,
+          reason: "前置依赖已全部满足，工单已自动放行",
+        });
+        if (ticket) {
+          recordExecutionEvent(this.deps.db, {
+            projectId: action.projectId,
+            capsuleMessageId: capId,
+            jobId: action.ticketId,
+            kind: "worker_queued",
+            fromNodeId: "coordinator",
+            toNodeId: `worker:${action.ticketId}`,
+            actorRole: ticket.roleLabel,
+            agentId: ticket.providerId,
+            modelId: ticket.modelId,
+            effectiveModelLabel: ticket.modelId || "默认模型",
+            title: `前置已满足，释放启动：${ticket.title}`,
+            detailMd: "全部前置依赖已就绪，已原子切换至 queued 并准备基于最新主干启动",
+            status: "queued",
+          });
+        }
+        this.projectTicketState(action.ticketId);
+        continue;
+      }
+
+      if (action.kind === "cleared_block" || action.kind === "demoted_to_waiting_deps") {
+        if (action.kind === "cleared_block") {
+          supersedePendingDecisionCards(this.deps.db, action.projectId, {
+            ticketId: action.ticketId,
+            reason: "前置异常已恢复",
+          });
+        }
+        this.projectTicketState(action.ticketId);
+        continue;
+      }
+
+      if (action.kind === "drain_deferred") {
+        if (ticket) {
+          recordExecutionEvent(this.deps.db, {
+            projectId: action.projectId,
+            capsuleMessageId: capId,
+            jobId: action.ticketId,
+            kind: "worker_queued",
+            fromNodeId: "coordinator",
+            toNodeId: `worker:${action.ticketId}`,
+            actorRole: ticket.roleLabel,
+            agentId: ticket.providerId,
+            modelId: ticket.modelId,
+            effectiveModelLabel: ticket.modelId || "默认模型",
+            title: `动态排空顺延（第 ${action.drainDeferCount} 次）：${ticket.title}`,
+            detailMd: `检测到新增活跃写工单 ${action.addedUpstreamIds.join("、")}，已自动追加等待`,
+            status: "waiting_deps",
+          });
+        }
+        this.projectTicketState(action.ticketId);
+        continue;
+      }
+
+      if (action.kind === "failed_fast") {
+        supersedePendingDecisionCards(this.deps.db, action.projectId, {
+          ticketId: action.ticketId,
+          reason: "上游异常触发级联终止（fail_fast）",
+        });
+        this.recordTerminalFailureArtifacts(
+          action.projectId,
+          action.ticketId,
+          ticket,
+          "stopped",
+          action.reason,
+          "dependency_failed_fast",
+        );
+        this.projectTicketState(action.ticketId);
+        continue;
+      }
+
+      if (action.kind === "needs_decision" && ticket) {
+        this.ensureDependencyBlockedDecisionCard(
+          action.projectId,
+          ticket,
+          action.abnormalUpstreams,
+        );
+        this.projectTicketState(action.ticketId);
+      }
+    }
+
+    for (const pid of affectedProjects) {
+      this.syncProjectThreadState(pid);
+      this.deps.onBroadcastDispatchUpdated?.(pid);
+    }
+    if (hasRelease) {
+      this.effects.kick();
+    }
+  }
+
+  private ensureDependencyBlockedDecisionCard(
+    projectId: string,
+    ticket: SchedulingTicket,
+    abnormalUpstreams: DependencyBlockedUpstream[],
+  ): void {
+    const signature = abnormalUpstreams
+      .map((u) => `${u.ticketId}:${u.status}`)
+      .sort()
+      .join("|");
+    const existingRows = this.deps.db
+      .prepare(
+        `SELECT id, payload_json FROM dispatch_messages
+         WHERE project_id = ? AND kind = 'decision_card' AND status = 'pending_decision'`,
+      )
+      .all(projectId) as Array<{ id: string; payload_json: string }>;
+    for (const r of existingRows) {
+      const p = parseJsonObjectSafe(r.payload_json);
+      if (
+        p.dependencyDecision === true &&
+        p.ticketId === ticket.id &&
+        p.abnormalSignature === signature
+      ) {
+        return;
+      }
+    }
+
+    supersedePendingDecisionCards(this.deps.db, projectId, {
+      ticketId: ticket.id,
+      reason: "前置异常状态已更新",
+    });
+
+    const summaryLines = abnormalUpstreams.map((u) => {
+      const st =
+        u.status === "deleted"
+          ? "已删除"
+          : u.status === "archived"
+            ? "已归档"
+            : u.status === "merge_blocked"
+              ? "合入受阻"
+              : u.status === "failed"
+                ? "执行失败"
+                : u.status === "stopped"
+                  ? "已停止"
+                  : u.status;
+      return `- **${u.title}**（\`${u.ticketId}\`，状态：${st}${u.reason ? `，原因：${u.reason}` : ""}）`;
+    });
+    const question = [
+      `工单「${ticket.title}」（\`${ticket.id}\`）正在等待的前置任务出现异常，请选择后续处理方式：`,
+      "",
+      ...summaryLines,
+    ].join("\n");
+
+    const options = [
+      { id: "wait_fix", label: "等待该前置任务修复后再继续" },
+      { id: "skip_and_proceed", label: "跳过该前置，立即放行当前任务" },
+      { id: "cancel_ticket", label: "一并取消当前下游任务" },
+    ];
+
+    const msgId = this.insertDispatchMessage(projectId, {
+      role: "dispatcher",
+      kind: "decision_card",
+      contentMd: question,
+      status: "pending_decision",
+      payload: {
+        ticketId: ticket.id,
+        workerJobId: ticket.id,
+        dependencyDecision: true,
+        abnormalSignature: signature,
+        abnormalUpstreams,
+        title: `前置依赖异常决策：${ticket.title}`,
+        question,
+        options,
+      },
+    });
+
+    if (ticket.originScope === "studio_global") {
+      const projName =
+        this.deps.projectService.getProjectById(projectId)?.name ?? projectId;
+      mirrorProjectDecisionCardToGlobal(this.deps.db, {
+        projectId,
+        projectName: projName,
+        projectMessageId: msgId,
+        ticketId: ticket.id,
+        title: `前置依赖异常决策：${ticket.title}`,
+        question,
+        options,
+        isDependencyDecision: true,
+        abnormalUpstreams,
+      });
     }
   }
 

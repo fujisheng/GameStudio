@@ -35,6 +35,10 @@ import {
   buildExplorePlanQuote,
   buildQuotedTargetIndex,
   buildStatusCardQuote,
+  buildTaskReportCardQuote,
+  buildTaskReportSelectionQuote,
+  buildWikiDocCardQuote,
+  buildWikiDocSelectionQuote,
   buildWorkerChipCardQuote,
   buildWorkerEntryQuote,
   extractChatSelectionQuote,
@@ -573,6 +577,51 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
       expect(workerQuote.scope).toBe("message");
       expect(workerQuote.targetKind).toBe("worker_progress");
 
+      const reportCardQuote = buildTaskReportCardQuote({
+        taskId: "tkt-rep-1",
+        title: "UI 重构报告",
+        roleLabel: "前端",
+        summary: "已重构上下文菜单",
+        projectId: "proj-1",
+      });
+      expect(reportCardQuote.sourceSession).toBe("task_report");
+      expect(reportCardQuote.scope).toBe("card");
+      expect(reportCardQuote.targetKind).toBe("task_report");
+      expect(reportCardQuote.targetId).toBe("tkt-rep-1");
+
+      const reportSelQuote = buildTaskReportSelectionQuote({
+        taskId: "tkt-rep-1",
+        reportTitle: "UI 重构报告",
+        sectionLabel: "达成效果",
+        quoteText: "选中卡片右键即可引用",
+        projectId: "proj-1",
+      });
+      expect(reportSelQuote.sourceSession).toBe("task_report");
+      expect(reportSelQuote.scope).toBe("selection");
+      expect(reportSelQuote.targetKind).toBe("task_report");
+
+      const wikiCardQuote = buildWikiDocCardQuote({
+        path: "docs/art/ui-design-system.md",
+        title: "UI 设计规范",
+        excerpt: "Codex 极简三栏规范",
+        projectId: "proj-1",
+      });
+      expect(wikiCardQuote.sourceSession).toBe("wiki_doc");
+      expect(wikiCardQuote.scope).toBe("card");
+      expect(wikiCardQuote.targetKind).toBe("wiki_doc");
+      expect(wikiCardQuote.targetId).toBe("docs/art/ui-design-system.md");
+
+      const wikiSelQuote = buildWikiDocSelectionQuote({
+        path: "docs/art/ui-design-system.md",
+        title: "UI 设计规范",
+        sectionLabel: "配色系统",
+        quoteText: "仅使用 --gs-* 变量",
+        projectId: "proj-1",
+      });
+      expect(wikiSelQuote.sourceSession).toBe("wiki_doc");
+      expect(wikiSelQuote.scope).toBe("selection");
+      expect(wikiSelQuote.targetKind).toBe("wiki_doc");
+
       // 去重合并与索引统计
       const pending = appendPendingChatQuote([], decQuote);
       expect(appendPendingChatQuote(pending, decQuote)).toHaveLength(1);
@@ -610,6 +659,8 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
       expect(indexCss).toContain(".gs-quote-pending-chip");
       expect(indexCss).toContain(".gs-quote-sent-card");
       expect(indexCss).toContain(".gs-quote-inline-composer");
+      expect(indexCss).toContain(".gs-quote-card-selected");
+      expect(indexCss).toContain(".gs-context-menu");
 
       const markerIdx = indexCss.indexOf(".gs-quoted-target-draft");
       expect(markerIdx).toBeGreaterThan(-1);
@@ -619,8 +670,8 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
     });
   });
 
-  describe("2. 项目总控对话引用（划词 + 整张卡片 + 文档流内联批注 + 回跳高亮）", () => {
-    it("支持划词引用、一键引用决策卡/成果卡/状态卡、原文引用态标识、发送持久化及回跳定位", async () => {
+  describe("2. 项目总控对话引用（卡片选中右键引用 + 纯划词批注 + 回跳高亮）", () => {
+    it("卡片不渲染显式引用/批注按钮；支持选中卡片后右键引用、直接右键状态卡与Worker芯片、发送持久化与回跳定位", async () => {
       const now = 1_765_000_000_000;
       const initialMessages: DispatchMessage[] = [
         {
@@ -677,8 +728,15 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
         </StudioProvider>,
       );
 
-      // 1) 在总控普通回复划词选中，弹出内联工具条并加入待发引用栏
+      // 0) 确认卡片和消息上不渲染显式引用/批注按钮
       const astRow = await screen.findByText("建议先统一顶部间距，再调整侧边栏折叠动画。");
+      expect(screen.queryByTestId("quote-trigger-msg-dec-1")).toBeNull();
+      expect(screen.queryByTestId("quote-annotate-trigger-msg-dec-1")).toBeNull();
+      expect(screen.queryByTestId("quote-trigger-msg-out-1")).toBeNull();
+      expect(screen.queryByTestId("quote-trigger-turn-status-card")).toBeNull();
+      expect(screen.queryByTestId("quote-worker-chip-job-quote-1")).toBeNull();
+
+      // 1) 在总控普通回复划词选中，弹出划词胶囊条并点击「引用」加入待发引用栏
       selectTextInsideElement(astRow, "统一顶部间距");
 
       const toolbar = await screen.findByTestId("chat-quote-selection-toolbar");
@@ -689,25 +747,46 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
       const pendingBar = await screen.findByTestId("dispatch-pending-quotes");
       expect(pendingBar).toHaveTextContent("统一顶部间距");
 
-      // 原消息展示草稿引用态标识
+      // 原消息展示只读草稿引用态标识
       const astWrapper = astRow.closest("[data-quote-target-id='msg-ast-1']") as HTMLElement;
       expect(astWrapper).toHaveAttribute("data-quote-state", "draft");
       expect(
         within(astWrapper).getByTestId("quote-source-badge-msg-ast-1"),
       ).toHaveTextContent("引用中");
 
-      // 2) 一键引用决策卡与成果验收卡及执行状态卡
-      await user.click(screen.getByTestId("quote-trigger-msg-dec-1"));
-      await user.click(screen.getByTestId("quote-trigger-msg-out-1"));
-      await user.click(screen.getByTestId("quote-trigger-turn-status-card"));
+      // 2) 左键点击决策卡非按钮区使其选中，然后右键弹出菜单引用（菜单不包含批注项）
+      const decCard = screen.getByTestId("decision-card-msg-dec-1");
+      await user.click(within(decCard).getByText("草稿保存策略"));
+      expect(decCard).toHaveAttribute("data-card-selected", "true");
 
-      expect(within(pendingBar).getAllByTestId("pending-quote-item")).toHaveLength(4);
+      fireEvent.contextMenu(decCard, { clientX: 320, clientY: 260 });
+      const ctxMenu1 = await screen.findByTestId("quote-context-menu");
+      expect(within(ctxMenu1).queryByTestId("context-menu-action-annotate")).toBeNull();
+      await user.click(within(ctxMenu1).getByTestId("context-menu-action-quote"));
+
+      // 3) 直接右键成果验收卡、执行状态卡和 Worker 任务芯片均可引用
+      const outCard = screen.getByTestId("outcome-card-msg-out-1");
+      fireEvent.contextMenu(outCard, { clientX: 340, clientY: 300 });
+      const ctxMenu2 = await screen.findByTestId("quote-context-menu");
+      await user.click(within(ctxMenu2).getByTestId("context-menu-action-quote"));
+
+      const statusCard = screen.getByTestId("message-execution-status");
+      fireEvent.contextMenu(statusCard, { clientX: 360, clientY: 340 });
+      const ctxMenu3 = await screen.findByTestId("quote-context-menu");
+      await user.click(within(ctxMenu3).getByTestId("context-menu-action-quote"));
+
+      const workerChip = screen.getByTestId("turn-status-worker-item-job-quote-1");
+      fireEvent.contextMenu(workerChip, { clientX: 380, clientY: 360 });
+      const ctxMenu4 = await screen.findByTestId("quote-context-menu");
+      await user.click(within(ctxMenu4).getByTestId("context-menu-action-quote"));
+
+      expect(within(pendingBar).getAllByTestId("pending-quote-item")).toHaveLength(5);
       expect(pendingBar).toHaveTextContent("草稿保存策略");
       expect(pendingBar).toHaveTextContent("成果验收卡");
       expect(pendingBar).toHaveTextContent("后台协同执行中");
       expect(pendingBar).toHaveTextContent("战斗手感调优");
 
-      // 3) 输入补充内容并发送
+      // 4) 输入补充内容并发送
       await user.type(
         screen.getByTestId("dispatch-chat-input"),
         "请基于这些引用一起处理",
@@ -718,7 +797,7 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
         expect(projectSentBodies).toHaveLength(1);
       });
       expect(projectSentBodies[0]?.text).toBe("请基于这些引用一起处理");
-      expect(projectSentBodies[0]?.quotes).toHaveLength(4);
+      expect(projectSentBodies[0]?.quotes).toHaveLength(5);
 
       // 发送后气泡内展示引用卡片列表，原文状态切换为「已被引用」，点击引用块高亮原文
       const userMsgRow = (
@@ -743,18 +822,18 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
       });
     });
 
-    it("支持卡片就地展开文档流内联批注框（非浮层），切换「仅作注释」与「转为任务」并直接发送", async () => {
+    it("仅保留划词批注（支持选区胶囊或选区右键触发），切换「仅作注释」并直接发送", async () => {
       const now = 1_765_000_000_000;
       const { projectSentBodies } = setupUiHarness({
         projectMessages: [
           {
-            id: "msg-dec-inline",
+            id: "msg-ast-inline",
             projectId: "proj-quote-ui",
             role: "dispatcher",
-            kind: "decision_card",
-            contentMd: "是否调整战斗镜头震动幅度",
-            payload: { title: "镜头震动确认", question: "建议微调到 0.35" },
-            status: "pending_decision",
+            kind: "text",
+            contentMd: "战斗镜头震动幅度建议微调到 0.35 以提升连击舒适度。",
+            payload: {},
+            status: "sent",
             decisionChoice: null,
             createdAt: now - 2_000,
             resolvedAt: null,
@@ -769,14 +848,24 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
         </StudioProvider>,
       );
 
-      const annotateTrigger = await screen.findByTestId(
-        "quote-annotate-trigger-msg-dec-inline",
+      const astText = await screen.findByText(
+        "战斗镜头震动幅度建议微调到 0.35 以提升连击舒适度。",
       );
-      await user.click(annotateTrigger);
+      selectTextInsideElement(astText, "微调到 0.35");
+
+      // 在划词选区上直接右键也可弹出包含「引用选中内容」与「划词批注」的上下文菜单
+      fireEvent.contextMenu(astText, { clientX: 280, clientY: 220 });
+      const ctxMenu = await screen.findByTestId("quote-context-menu");
+      expect(
+        within(ctxMenu).getByTestId("context-menu-action-quote"),
+      ).toBeInTheDocument();
+      await user.click(
+        within(ctxMenu).getByTestId("context-menu-action-annotate"),
+      );
 
       const inlineBox = await screen.findByTestId("chat-inline-quote-composer");
-      // 确认它是文档流内联卡片而不是 fixed 遮罩弹窗
       expect(inlineBox.className).not.toContain("fixed");
+      expect(inlineBox).toHaveTextContent("微调到 0.35");
 
       await user.click(within(inlineBox).getByTestId("inline-quote-intent-note"));
       await user.type(
@@ -789,6 +878,8 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
         expect(projectSentBodies).toHaveLength(1);
       });
       expect(projectSentBodies[0]?.mode).toBe("explore");
+      expect(projectSentBodies[0]?.quotes?.[0]?.scope).toBe("selection");
+      expect(projectSentBodies[0]?.quotes?.[0]?.quoteText).toBe("微调到 0.35");
       expect(projectSentBodies[0]?.quotes?.[0]?.intent).toBe("note");
       expect(projectSentBodies[0]?.quotes?.[0]?.note).toBe(
         "先记一下数值，暂不动代码",
@@ -796,8 +887,8 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
     });
   });
 
-  describe("3. 工作室通用全局总控对话引用（跨项目进度卡 + 决策卡 + 普通回复）", () => {
-    it("支持在通用总控引用跨项目进度卡与普通消息，发送携带 quotes 且点击可定位回原文", async () => {
+  describe("3. 工作室通用全局总控对话引用（跨项目进度卡右键引用 + 普通回复）", () => {
+    it("移除显式按钮，通过右键跨项目进度卡与普通消息完成引用、发送与回跳定位", async () => {
       const now = 1_765_000_000_000;
       const { globalSentBodies } = setupUiHarness({
         globalMessages: [
@@ -850,14 +941,25 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
         </StudioProvider>,
       );
 
-      // 一键引用跨项目进度卡 + 普通回复
-      const capTrigger = await screen.findByTestId("quote-trigger-gmsg-cap-1");
-      await user.click(capTrigger);
-      await user.click(screen.getByTestId("quote-trigger-gmsg-ast-1"));
+      const capRow = await screen.findByTestId("global-msg-gmsg-cap-1");
+      expect(screen.queryByTestId("quote-trigger-gmsg-cap-1")).toBeNull();
+      expect(screen.queryByTestId("quote-global-job-job-g1")).toBeNull();
+
+      // 右键跨项目进度卡引用整卡
+      fireEvent.contextMenu(capRow, { clientX: 300, clientY: 220 });
+      const ctx1 = await screen.findByTestId("quote-context-menu");
+      await user.click(within(ctx1).getByTestId("context-menu-action-quote"));
+
+      // 右键跨项目子任务行单独引用该任务卡
+      const jobItem = screen.getByTestId("global-capsule-job-job-g1");
+      fireEvent.contextMenu(jobItem, { clientX: 310, clientY: 260 });
+      const ctx2 = await screen.findByTestId("quote-context-menu");
+      await user.click(within(ctx2).getByTestId("context-menu-action-quote"));
 
       const pendingBar = await screen.findByTestId("global-pending-quotes");
       expect(within(pendingBar).getAllByTestId("pending-quote-item")).toHaveLength(2);
       expect(pendingBar).toHaveTextContent("跨项目调度进度");
+      expect(pendingBar).toHaveTextContent("实现会话引用");
 
       await user.type(
         screen.getByTestId("global-dispatch-chat-input"),
@@ -872,6 +974,7 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
       expect(globalSentBodies[0]?.quotes?.[0]?.targetKind).toBe(
         "progress_capsule",
       );
+      expect(globalSentBodies[0]?.quotes?.[1]?.targetKind).toBe("worker_card");
 
       const capEl = screen
         .getByTestId("quote-source-badge-gmsg-cap-1")
@@ -886,14 +989,13 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
       await user.click(quoteBtn);
 
       await waitFor(() => {
-        const capRow = screen.getByTestId("global-msg-gmsg-cap-1");
         expect(capRow.className).toContain("gs-message-jump-highlight");
       });
     });
   });
 
-  describe("4. 子 Worker 实时会话引用（画布模式 + 抽屉只读态保护）", () => {
-    it("支持划词引用和整片引用 Worker 消息，发送携带 quotes 并回跳高亮，只读模式隐藏可发送引用操作", async () => {
+  describe("4. 子 Worker 实时会话引用（右键整条 + 划词引用/批注 + 只读态保护）", () => {
+    it("移除消息显式按钮，支持右键引用整条阶段汇报、划词引用与只读保护", async () => {
       const now = 1_765_000_000_000;
       const entries: WorkerStreamEntry[] = [
         {
@@ -983,6 +1085,9 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
 
       const { rerender } = render(<StatefulWorkerPanel />);
 
+      expect(screen.queryByTestId("quote-trigger-wse-ast-1")).toBeNull();
+      expect(screen.queryByTestId("quote-annotate-trigger-wse-ast-1")).toBeNull();
+
       // 历史消息已存在引用块和原文被引用态标识
       const progBadge = screen.getByTestId("quote-source-badge-wse-prog-1");
       expect(progBadge).toHaveTextContent("已被引用");
@@ -997,8 +1102,19 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
         within(toolbar).getByTestId("chat-quote-selection-add-btn"),
       );
 
+      // 右键阶段总结条目整条引用
+      const progBlock = screen
+        .getByText("测试全部通过，准备合入。")
+        .closest("[data-quote-target-id='wse-prog-1']") as HTMLElement;
+      fireEvent.contextMenu(progBlock, { clientX: 280, clientY: 260 });
+      const ctxMenu = await screen.findByTestId("quote-context-menu");
+      await user.click(within(ctxMenu).getByTestId("context-menu-action-quote"));
+
       expect(screen.getByTestId("worker-pending-quotes")).toHaveTextContent(
         "键盘 ESC 关闭支持",
+      );
+      expect(screen.getByTestId("worker-pending-quotes")).toHaveTextContent(
+        "测试全部通过，准备合入。",
       );
 
       // 输入并发送
@@ -1013,12 +1129,28 @@ describe("会话引用功能全场景 TDD（总控对话 + 全局总控 + 子 Wo
             targetId: "wse-ast-1",
             quoteText: "键盘 ESC 关闭支持",
           }),
+          expect.objectContaining({
+            targetId: "wse-prog-1",
+            scope: "message",
+          }),
         ]),
       });
 
-      // 只读状态：不渲染新增引用按钮，但保留历史引用展示与原文标识
+      // 只读状态：不渲染新增引用菜单项，但保留复制与历史引用展示
       rerender(<StatefulWorkerPanel readOnly />);
-      expect(screen.queryByTestId("quote-trigger-wse-ast-1")).toBeNull();
+      fireEvent.contextMenu(
+        screen
+          .getByText("已修复列表空态，同时补齐了键盘 ESC 关闭支持。")
+          .closest("[data-quote-target-id='wse-ast-1']") as HTMLElement,
+        { clientX: 280, clientY: 200 },
+      );
+      const readOnlyMenu = await screen.findByTestId("quote-context-menu");
+      expect(
+        within(readOnlyMenu).queryByTestId("context-menu-action-quote"),
+      ).toBeNull();
+      expect(
+        within(readOnlyMenu).getByTestId("context-menu-action-copy"),
+      ).toBeInTheDocument();
       expect(screen.getByTestId("quote-source-badge-wse-prog-1")).toBeVisible();
       expect(screen.getByTestId("message-quote-list")).toHaveTextContent(
         "测试全部通过，准备合入。",

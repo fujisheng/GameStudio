@@ -10,6 +10,7 @@ import {
   DISPATCH_IMAGE_MAX_BYTES,
   ExplorePlanStatusSchema,
   ExploreTodoTaskSchema,
+  ForceReleaseDependenciesRequestSchema,
   GetGlobalDispatchStateQuerySchema,
   GetKnowledgeRawQuerySchema,
   GetProjectKnowledgeQuerySchema,
@@ -39,6 +40,7 @@ import {
   UpdateKnowledgeStatusSchema,
   UpdateReportAnnotationInputSchema,
   UpdateSubscriptionQuotaConfigSchema,
+  UpdateTicketDependenciesRequestSchema,
   UpsertTaskReportSchema,
 } from "@gamestudio/protocol";
 import { ServiceError } from "../../services/json-helpers.js";
@@ -731,6 +733,52 @@ export async function registerDispatchRoutes(
       return {
         interactions: ctx.schedulingOrchestrator.listTicketInteractions(ticketId),
       };
+    },
+  );
+
+  app.patch(
+    "/api/projects/:projectId/scheduling/tickets/:ticketId/dependencies",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, ticketId } = req.params as {
+        projectId: string;
+        ticketId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const body = validateInput(
+        UpdateTicketDependenciesRequestSchema,
+        req.body ?? {},
+      );
+      const ticket = ctx.schedulingOrchestrator.updateTicketDependencies(
+        projectId,
+        ticketId,
+        body,
+      );
+      return { ticket };
+    },
+  );
+
+  app.post(
+    "/api/projects/:projectId/scheduling/tickets/:ticketId/dependencies/force-release",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, ticketId } = req.params as {
+        projectId: string;
+        ticketId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const body = validateInput(
+        ForceReleaseDependenciesRequestSchema,
+        req.body ?? {},
+      );
+      const ticket = ctx.schedulingOrchestrator.forceReleaseTicketDependencies(
+        projectId,
+        ticketId,
+        body,
+      );
+      return { ticket };
     },
   );
 

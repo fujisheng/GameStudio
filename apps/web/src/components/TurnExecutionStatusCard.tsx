@@ -1,16 +1,25 @@
-import { useState, type ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { StudioIcon } from "./icons";
 import { QuoteSourceBadge } from "./quotes";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
-import type { QuotedTargetSummary } from "../lib/chat-quotes-ui";
+import {
+  isEditableEventTarget,
+  shouldIgnoreCardSelectClick,
+  type QuotedTargetSummary,
+} from "../lib/chat-quotes-ui";
 import {
   formatElapsedCompact,
   type DerivedTurnExecutionStatus,
   type TurnReceiptState,
 } from "../lib/dispatch-turn-status";
 import type { ChatSpacingTier } from "../lib/chat-spacing";
-import type { PendingCoordinatorSwitch, SprintContract } from "../lib/api";
+import type {
+  PendingCoordinatorSwitch,
+  SprintContract,
+  TicketDependencyBlockedState,
+  TicketDependencyProgress,
+} from "../lib/api";
 import "../styles/message-feedback.css";
 
 interface MessageReceiptBadgeProps {
@@ -75,6 +84,9 @@ export interface TurnActiveWorkerChip {
   roleLabel: string;
   taskTitle: string;
   status?: string;
+  ticketStatus?: string | null;
+  dependencyProgress?: TicketDependencyProgress | null;
+  dependencyBlocked?: TicketDependencyBlockedState | null;
   livePhaseText?: string | null;
   recoveryState?: "waiting_network" | "auto_retrying" | null;
   attemptNo?: number;
@@ -102,9 +114,14 @@ interface TurnExecutionStatusCardProps {
   onSteerWorker?: (jobId: string, message: string) => Promise<void> | void;
   quoteTargetId?: string;
   quoteSummary?: QuotedTargetSummary;
-  onQuoteStatusCard?: () => void;
-  onInlineAnnotateStatusCard?: () => void;
-  onQuoteWorkerChip?: (worker: TurnActiveWorkerChip) => void;
+  selected?: boolean;
+  selectedWorkerId?: string | null;
+  onSelectStatusCard?: () => void;
+  onContextMenuStatusCard?: (e: MouseEvent<HTMLElement>) => void;
+  onContextMenuWorkerChip?: (
+    e: MouseEvent<HTMLElement>,
+    worker: TurnActiveWorkerChip,
+  ) => void;
   onJumpToReferencingMessage?: () => void;
   inlineComposer?: ReactNode;
 }
@@ -135,9 +152,11 @@ export function TurnExecutionStatusCard({
   onSteerWorker,
   quoteTargetId = "turn-status-card",
   quoteSummary = EMPTY_STATUS_QUOTE_SUMMARY,
-  onQuoteStatusCard,
-  onInlineAnnotateStatusCard,
-  onQuoteWorkerChip,
+  selected = false,
+  selectedWorkerId = null,
+  onSelectStatusCard,
+  onContextMenuStatusCard,
+  onContextMenuWorkerChip,
   onJumpToReferencingMessage,
   inlineComposer,
 }: TurnExecutionStatusCardProps) {
@@ -222,10 +241,16 @@ export function TurnExecutionStatusCard({
       data-quote-state={quoteSummary.state}
       role="status"
       aria-live="polite"
+      onContextMenu={(e) => {
+        if (!onContextMenuStatusCard || isEditableEventTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onContextMenuStatusCard(e);
+      }}
       className="gs-status-enter gs-chat-row flex items-start gap-3"
     >
       <div
-        className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${avatarClass}`}
+        className={`mt-1 flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full ${avatarClass}`}
       >
         {isError ? (
           <StudioIcon name="alert-triangle" size="sm" />
@@ -246,7 +271,14 @@ export function TurnExecutionStatusCard({
         data-testid={
           status.isPlanningCompat ? "coordinator-planning-indicator" : undefined
         }
-        className={`min-w-0 flex-1 overflow-hidden rounded-2xl border ${cardSurfaceClass} ${cardQuoteStateClass}`}
+        data-card-selected={selected ? "true" : "false"}
+        onClick={(e) => {
+          if (!onSelectStatusCard || shouldIgnoreCardSelectClick(e)) return;
+          onSelectStatusCard();
+        }}
+        className={`gs-quote-card-selectable min-w-0 flex-1 overflow-hidden rounded-2xl border ${cardSurfaceClass} ${cardQuoteStateClass} ${
+          selected ? "gs-quote-card-selected" : ""
+        }`}
       >
         {isActive &&
           (deterministicProgressPct !== null ? (
@@ -294,10 +326,6 @@ export function TurnExecutionStatusCard({
               <QuoteSourceBadge
                 targetId={quoteTargetId}
                 summary={quoteSummary}
-                variant="card"
-                canQuote={Boolean(onQuoteStatusCard || onInlineAnnotateStatusCard)}
-                onQuote={onQuoteStatusCard}
-                onInlineAnnotate={onInlineAnnotateStatusCard}
                 onJumpToReference={onJumpToReferencingMessage}
               />
             </div>
@@ -367,7 +395,12 @@ export function TurnExecutionStatusCard({
               {activeWorkers.map((w) => {
                 const workerSignal = resolveWorkerJobSignal(
                   w.status ?? "running",
-                  { recoveryState: w.recoveryState },
+                  {
+                    recoveryState: w.recoveryState,
+                    ticketStatus: w.ticketStatus,
+                    dependencyProgress: w.dependencyProgress,
+                    dependencyBlocked: w.dependencyBlocked,
+                  },
                 );
                 const showRecoveryLabel =
                   w.recoveryState === "waiting_network" ||
@@ -377,13 +410,32 @@ export function TurnExecutionStatusCard({
                     ? `（${w.agentId ?? "antigravity"} / ${w.effectiveModelLabel ?? "默认模型"}${w.modelTier ? ` ${w.modelTier.toUpperCase()}` : ""}）`
                     : "";
                 const chipTitle =
-                  w.lastError ??
-                  `${w.roleLabel} · ${w.taskTitle}${runtimeTitle} · 点击查看任务状态与报告`;
+                  w.dependencyBlocked?.abnormalUpstreams?.length
+                    ? `前置异常：${w.dependencyBlocked.abnormalUpstreams.map((u) => u.title).join("、")}`
+                    : w.ticketStatus === "waiting_deps" &&
+                        w.dependencyProgress?.items?.length
+                      ? `等待前置：${w.dependencyProgress.items
+                          .filter((it) => it.resolution === "pending" || it.resolution === "failed")
+                          .map((it) => it.title)
+                          .join("、")}`
+                      : w.lastError ??
+                        `${w.roleLabel} · ${w.taskTitle}${runtimeTitle} · 点击查看任务状态与报告`;
                 return (
                   <div
                     key={w.id}
                     data-testid={`turn-status-worker-item-${w.id}`}
-                    className="inline-flex max-w-full items-stretch overflow-hidden rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] text-[var(--gs-text)] transition hover:border-[var(--gs-border-strong)]"
+                    data-card-selected={selectedWorkerId === w.id ? "true" : "false"}
+                    onContextMenu={(e) => {
+                      if (!onContextMenuWorkerChip || isEditableEventTarget(e.target)) {
+                        return;
+                      }
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onContextMenuWorkerChip(e, w);
+                    }}
+                    className={`gs-quote-card-selectable inline-flex max-w-full items-stretch overflow-hidden rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] text-[11px] text-[var(--gs-text)] transition hover:border-[var(--gs-border-strong)] ${
+                      selectedWorkerId === w.id ? "gs-quote-card-selected" : ""
+                    }`}
                   >
                     <button
                       type="button"
@@ -476,18 +528,6 @@ export function TurnExecutionStatusCard({
                         className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
                       >
                         <StudioIcon name="message" size="xs" />
-                      </button>
-                    )}
-                    {onQuoteWorkerChip && (
-                      <button
-                        type="button"
-                        data-testid={`quote-worker-chip-${w.id}`}
-                        aria-label={`引用任务 ${w.taskTitle}`}
-                        title="引用此 Worker 任务卡"
-                        onClick={() => onQuoteWorkerChip(w)}
-                        className="inline-flex shrink-0 items-center justify-center border-l border-[var(--gs-hairline)] px-2 py-1 gs-text-muted transition hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
-                      >
-                        <StudioIcon name="quote" size="xs" />
                       </button>
                     )}
                   </div>

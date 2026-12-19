@@ -8,14 +8,16 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import type {
   ReportAnnotation,
   ReportAnnotationAnchor,
   ReportAnnotationKind,
 } from "../lib/api";
 import {
+  ANNOTATION_UNDERLINE_BOTTOM_OFFSET_PX,
   clientRectsToRelative,
-  findSectionElement,
+  deduplicateOverlappingAnnotationRects,
   hitTestAnnotationAtPoint,
   isNodeInsideAnnotationUi,
   resolveAnnotationLayouts,
@@ -30,12 +32,11 @@ import {
 } from "../lib/report-annotations-ui";
 import type { TargetReportAnnotationsController } from "../lib/use-target-report-annotations";
 import { StudioIcon } from "./icons";
-
-export interface PendingSectionAnnotationDraft {
-  sectionKey: string;
-  sectionLabel: string;
-  nonce: number;
-}
+import {
+  copyTextSafely,
+  QuoteContextMenu,
+  useQuoteContextMenu,
+} from "./quotes";
 
 export interface ReportInlineAnnotationLayerProps {
   containerRef: RefObject<HTMLElement | null>;
@@ -44,9 +45,19 @@ export interface ReportInlineAnnotationLayerProps {
   hoveredAnnotationId?: string | null;
   flashedAnnotationId?: string | null;
   onHoverAnnotation?: (id: string | null) => void;
-  pendingSectionDraft?: PendingSectionAnnotationDraft | null;
-  onClearPendingSectionDraft?: () => void;
   onRequestConvertInDrawer?: (annotationId: string) => void;
+  onQuoteSelection?: (anchor: ReportAnnotationAnchor) => void;
+  quoteActionLabel?: string;
+  suppressedToolbar?: boolean;
+}
+
+interface SelectionToolbarState {
+  anchor: ReportAnnotationAnchor;
+  rects: RelativeRect[];
+  toolbarTop: number;
+  toolbarLeft: number;
+  composerTop: number;
+  composerLeft: number;
 }
 
 interface InlineDraftState {
@@ -55,14 +66,6 @@ interface InlineDraftState {
   top: number;
   left: number;
   autoFocus: boolean;
-  source: "selection" | "section";
-}
-
-interface SectionRailRect {
-  key: string;
-  top: number;
-  height: number;
-  annotationIds: string[];
 }
 
 function clampCardLeft(
@@ -96,15 +99,17 @@ export function ReportInlineAnnotationLayer({
   hoveredAnnotationId = null,
   flashedAnnotationId = null,
   onHoverAnnotation,
-  pendingSectionDraft = null,
-  onClearPendingSectionDraft,
   onRequestConvertInDrawer,
+  onQuoteSelection,
+  quoteActionLabel = "引用",
+  suppressedToolbar = false,
 }: ReportInlineAnnotationLayerProps) {
   const [layouts, setLayouts] = useState<ResolvedAnnotationLayout[]>([]);
-  const [sectionRails, setSectionRails] = useState<SectionRailRect[]>([]);
   const [containerWidth, setContainerWidth] = useState(760);
 
-  // 内联划词 / 区块批注草稿框状态
+  // 两步式划词交互：先弹出轻量浮动胶囊条 [引用] + [批注]，点击「批注」再展开内联输入卡
+  const [selectionBar, setSelectionBar] =
+    useState<SelectionToolbarState | null>(null);
   const [draft, setDraft] = useState<InlineDraftState | null>(null);
   const [draftKind, setDraftKind] = useState<ReportAnnotationKind>("issue");
   const [draftComment, setDraftComment] = useState("");
@@ -117,6 +122,9 @@ export function ReportInlineAnnotationLayer({
     useState<ReportAnnotationKind>("issue");
   const [popoverEditText, setPopoverEditText] = useState("");
   const [savingPopoverEdit, setSavingPopoverEdit] = useState(false);
+
+  const { contextMenu, openContextMenu, closeContextMenu } =
+    useQuoteContextMenu();
 
   const composerRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -132,7 +140,6 @@ export function ReportInlineAnnotationLayer({
     const container = containerRef.current;
     if (!active || !container) {
       setLayouts([]);
-      setSectionRails([]);
       return;
     }
     const cRect = container.getBoundingClientRect();
@@ -144,27 +151,6 @@ export function ReportInlineAnnotationLayer({
       controller.annotations,
     );
     setLayouts(nextLayouts);
-
-    // 提取仅包含区块级批注（无划词矩形）的区块引用竖线轨道
-    const railMap = new Map<string, SectionRailRect>();
-    for (const layout of nextLayouts) {
-      const secKey = layout.annotation.anchor.sectionKey;
-      if (!secKey || !layout.sectionEl || layout.rects.length > 0) continue;
-      const secRect = layout.sectionEl.getBoundingClientRect();
-      if (secRect.height <= 1) continue;
-      const existing = railMap.get(secKey);
-      if (existing) {
-        existing.annotationIds.push(layout.annotation.id);
-      } else {
-        railMap.set(secKey, {
-          key: secKey,
-          top: Math.max(0, secRect.top - cRect.top),
-          height: secRect.height,
-          annotationIds: [layout.annotation.id],
-        });
-      }
-    }
-    setSectionRails(Array.from(railMap.values()));
   }, [active, containerRef, controller.annotations]);
 
   const scheduleRecompute = useCallback(() => {
@@ -185,6 +171,8 @@ export function ReportInlineAnnotationLayer({
   useEffect(() => {
     const container = containerRef.current;
     if (!active || !container) return;
+
+    recomputeLayouts();
 
     const resizeObserver =
       typeof ResizeObserver !== "undefined"
@@ -212,6 +200,8 @@ export function ReportInlineAnnotationLayer({
 
     const handleResize = () => scheduleRecompute();
     window.addEventListener("resize", handleResize);
+    window.addEventListener("transitionend", scheduleRecompute, true);
+    container.addEventListener("animationend", scheduleRecompute);
 
     const fontSet = typeof document !== "undefined" ? document.fonts : undefined;
     void fontSet?.ready?.then(() => scheduleRecompute());
@@ -224,15 +214,19 @@ export function ReportInlineAnnotationLayer({
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
       window.removeEventListener("resize", handleResize);
+      window.removeEventListener("transitionend", scheduleRecompute, true);
+      container.removeEventListener("animationend", scheduleRecompute);
     };
-  }, [active, containerRef, scheduleRecompute]);
+  }, [active, containerRef, recomputeLayouts, scheduleRecompute]);
 
   // 关闭不可用的浮卡
   useEffect(() => {
     if (!active) {
+      setSelectionBar(null);
       setDraft(null);
       setActivePopoverId(null);
       draftLockedRef.current = false;
+      closeContextMenu();
       return;
     }
     if (
@@ -242,40 +236,7 @@ export function ReportInlineAnnotationLayer({
       setActivePopoverId(null);
       setPopoverEditing(false);
     }
-  }, [active, activePopoverId, controller.annotations]);
-
-  // 响应区块「批注此段」按钮触发的内联 Codex 引用批注框
-  useEffect(() => {
-    if (!active || !pendingSectionDraft) return;
-    const container = containerRef.current;
-    if (!container) return;
-
-    const cRect = container.getBoundingClientRect();
-    const width = cRect.width > 0 ? cRect.width : 760;
-    const secEl = findSectionElement(container, pendingSectionDraft.sectionKey);
-    const secRect = secEl?.getBoundingClientRect();
-    const top =
-      secRect && secRect.height > 0.5
-        ? Math.max(12, secRect.top - cRect.top + 32)
-        : 36;
-
-    draftLockedRef.current = true;
-    setActivePopoverId(null);
-    setPopoverEditing(false);
-    setDraftKind("issue");
-    setDraftComment("");
-    setDraft({
-      anchor: {
-        sectionKey: pendingSectionDraft.sectionKey,
-        sectionLabel: pendingSectionDraft.sectionLabel,
-      },
-      rects: [],
-      top,
-      left: clampCardLeft(12, Math.min(380, Math.max(260, width - 48)), width),
-      autoFocus: true,
-      source: "section",
-    });
-  }, [active, containerRef, pendingSectionDraft]);
+  }, [active, activePopoverId, closeContextMenu, controller.annotations]);
 
   useEffect(() => {
     if (draft?.autoFocus && draftInputRef.current) {
@@ -283,78 +244,145 @@ export function ReportInlineAnnotationLayer({
     }
   }, [draft]);
 
-  // 监听正文的划词选中，实时在选区旁内联出现 Codex 引用批注框
-  useEffect(() => {
-    if (!active) return;
+  const clearNativeSelection = useCallback(() => {
+    try {
+      window.getSelection()?.removeAllRanges();
+    } catch {
+      // ignore selection clear limits
+    }
+  }, []);
 
-    const syncSelectionDraft = (forceCapture: boolean) => {
-      const container = containerRef.current;
-      if (!container) return;
-      const sel = typeof window !== "undefined" ? window.getSelection() : null;
-      const activeEl =
-        typeof document !== "undefined" ? document.activeElement : null;
-
-      // 若正在填写批注框（已锁定或焦点在批注组件内部），绝不覆盖或关闭现有草稿
-      if (
-        draftLockedRef.current ||
-        (activeEl && isNodeInsideAnnotationUi(activeEl)) ||
-        draftCommentRef.current.trim().length > 0
-      ) {
-        return;
-      }
-
-      const anchor = extractSelectionAnchorFromContainer(container, sel);
-      if (!anchor || !sel || sel.rangeCount === 0) {
-        if (draftRef.current?.source === "selection") {
-          setDraft(null);
-        }
-        return;
-      }
-
-      if (!forceCapture && !draftRef.current) {
-        // selectionchange 仅当已经开启划词框或者用户在拖动结束时才触发，mouseup/keyup 负责首次创建
-        return;
-      }
-
-      const range = sel.getRangeAt(0);
-      const cRect = container.getBoundingClientRect();
-      const width = cRect.width > 0 ? cRect.width : 760;
-      const rawRects = Array.from(range.getClientRects?.() ?? []);
-      let relRects = clientRectsToRelative(rawRects, cRect);
-      if (relRects.length === 0) {
-        const bound = range.getBoundingClientRect?.();
-        if (bound && (bound.width > 0.5 || bound.height > 0.5)) {
-          relRects = clientRectsToRelative([bound], cRect);
-        }
-      }
-      if (relRects.length === 0) {
-        return;
-      }
-
-      const firstRect = relRects[0]!;
-      const lastRect = relRects[relRects.length - 1]!;
-      const cardWidth = Math.min(380, Math.max(260, width - 48));
-      const preferredLeft =
-        firstRect.left + firstRect.width / 2 - cardWidth / 2;
-
+  const openDraftFromSelection = useCallback(
+    (selState: {
+      anchor: ReportAnnotationAnchor;
+      rects: RelativeRect[];
+      composerTop: number;
+      composerLeft: number;
+    }) => {
+      setSelectionBar(null);
+      clearNativeSelection();
+      draftLockedRef.current = true;
       setActivePopoverId(null);
       setPopoverEditing(false);
       setDraftKind("issue");
       setDraftComment("");
       setDraft({
-        anchor,
-        rects: relRects,
-        top: Math.max(8, lastRect.top + lastRect.height + 10),
-        left: clampCardLeft(preferredLeft, cardWidth, width),
-        autoFocus: false,
-        source: "selection",
+        anchor: selState.anchor,
+        rects: selState.rects,
+        top: selState.composerTop,
+        left: selState.composerLeft,
+        autoFocus: true,
+      });
+    },
+    [clearNativeSelection],
+  );
+
+  // 从当前浏览器选区提取几何信息（复用在划词胶囊与选区右键菜单）
+  const resolveSelectionGeometry = useCallback((): SelectionToolbarState | null => {
+    const container = containerRef.current;
+    if (!container) return null;
+    const sel = typeof window !== "undefined" ? window.getSelection() : null;
+    const anchor = extractSelectionAnchorFromContainer(container, sel);
+    if (!anchor || !sel || sel.rangeCount === 0) {
+      return null;
+    }
+    const range = sel.getRangeAt(0);
+    const cRect = container.getBoundingClientRect();
+    const width = cRect.width > 0 ? cRect.width : 760;
+    const rawRects = Array.from(range.getClientRects?.() ?? []);
+    let relRects = clientRectsToRelative(rawRects, cRect);
+    const bound = range.getBoundingClientRect?.();
+    if (relRects.length === 0 && bound && (bound.width > 0.5 || bound.height > 0.5)) {
+      relRects = clientRectsToRelative([bound], cRect);
+    }
+    if (relRects.length === 0) {
+      return null;
+    }
+
+    const firstRect = relRects[0]!;
+    const lastRect = relRects[relRects.length - 1]!;
+    const cardWidth = Math.min(380, Math.max(260, width - 48));
+    const preferredLeft =
+      firstRect.left + firstRect.width / 2 - cardWidth / 2;
+
+    const anchorBox = bound && (bound.width > 0.5 || bound.height > 0.5)
+      ? bound
+      : {
+          top: cRect.top + firstRect.top,
+          bottom: cRect.top + lastRect.top + lastRect.height,
+          left: cRect.left + firstRect.left,
+          width: firstRect.width,
+        };
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1360;
+    const preferAbove = anchorBox.top > 56;
+    const toolbarTop = preferAbove
+      ? Math.max(12, anchorBox.top - 42)
+      : anchorBox.bottom + 8;
+    const toolbarWidth = onQuoteSelection ? 160 : 96;
+    const toolbarLeft = Math.min(
+      Math.max(12, anchorBox.left + anchorBox.width / 2 - toolbarWidth / 2),
+      vw - toolbarWidth - 16,
+    );
+
+    return {
+      anchor,
+      rects: relRects,
+      toolbarTop,
+      toolbarLeft,
+      composerTop: Math.max(8, lastRect.top + lastRect.height + 10),
+      composerLeft: clampCardLeft(preferredLeft, cardWidth, width),
+    };
+  }, [containerRef, onQuoteSelection]);
+
+  // 监听正文的划词选中，实时在选区上方出现轻量浮动胶囊条 [引用] + [批注]
+  useEffect(() => {
+    if (!active || suppressedToolbar || contextMenu?.open) {
+      setSelectionBar(null);
+      return;
+    }
+
+    const container = containerRef.current;
+    let syncRafId: number | null = null;
+
+    const syncSelectionToolbar = () => {
+      const activeEl =
+        typeof document !== "undefined" ? document.activeElement : null;
+      if (
+        draftLockedRef.current ||
+        (activeEl && isNodeInsideAnnotationUi(activeEl))
+      ) {
+        return;
+      }
+
+      const nextBar = resolveSelectionGeometry();
+      if (!nextBar) {
+        setSelectionBar(null);
+        return;
+      }
+      setSelectionBar(nextBar);
+    };
+
+    const scheduleSyncSelection = () => {
+      if (typeof window === "undefined") return;
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) return;
+      if (syncRafId !== null) {
+        window.cancelAnimationFrame(syncRafId);
+      }
+      syncRafId = window.requestAnimationFrame(() => {
+        syncRafId = null;
+        const currentSel = window.getSelection();
+        if (!currentSel || currentSel.isCollapsed) {
+          setSelectionBar(null);
+          return;
+        }
+        syncSelectionToolbar();
       });
     };
 
     const handlePointerOrKeyEnd = (evt: Event) => {
       const target = evt.target as Node | null;
       if (isNodeInsideAnnotationUi(target)) return;
-      // 如果用户刚从已有草稿外面重新划选，允许解锁并替换成新划选
       if (
         draftRef.current &&
         draftCommentRef.current.trim().length === 0 &&
@@ -365,24 +393,132 @@ export function ReportInlineAnnotationLayer({
         )
       ) {
         draftLockedRef.current = false;
+        setDraft(null);
       }
-      syncSelectionDraft(true);
+      syncSelectionToolbar();
     };
 
     const handleSelectionChange = () => {
-      syncSelectionDraft(false);
+      const sel = typeof window !== "undefined" ? window.getSelection() : null;
+      if (!sel || sel.isCollapsed) {
+        setSelectionBar(null);
+        return;
+      }
+      syncSelectionToolbar();
     };
+
+    const handleScroll = (evt: Event) => {
+      const target = evt.target;
+      if (target instanceof Node && isNodeInsideAnnotationUi(target)) {
+        return;
+      }
+      setSelectionBar(null);
+    };
+
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined" && container
+        ? new ResizeObserver(() => scheduleSyncSelection())
+        : null;
+    if (resizeObserver && container) {
+      resizeObserver.observe(container);
+      if (container.parentElement) {
+        resizeObserver.observe(container.parentElement);
+      }
+    }
 
     document.addEventListener("mouseup", handlePointerOrKeyEnd);
     document.addEventListener("keyup", handlePointerOrKeyEnd);
     document.addEventListener("selectionchange", handleSelectionChange);
+    window.addEventListener("scroll", handleScroll, true);
+    window.addEventListener("resize", scheduleSyncSelection);
+    window.addEventListener("transitionend", scheduleSyncSelection, true);
+    container?.addEventListener("animationend", scheduleSyncSelection);
 
     return () => {
+      if (syncRafId !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(syncRafId);
+        syncRafId = null;
+      }
+      resizeObserver?.disconnect();
       document.removeEventListener("mouseup", handlePointerOrKeyEnd);
       document.removeEventListener("keyup", handlePointerOrKeyEnd);
       document.removeEventListener("selectionchange", handleSelectionChange);
+      window.removeEventListener("scroll", handleScroll, true);
+      window.removeEventListener("resize", scheduleSyncSelection);
+      window.removeEventListener("transitionend", scheduleSyncSelection, true);
+      container?.removeEventListener("animationend", scheduleSyncSelection);
     };
-  }, [active, containerRef]);
+  }, [active, containerRef, contextMenu?.open, resolveSelectionGeometry, suppressedToolbar]);
+
+  // 监听选区上鼠标右键：弹出含「引用选中内容」「划词批注」「复制选中文本」的上下文菜单；无选区则放行给宿主
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!active || !container) return;
+
+    const handleContextMenu = (evt: MouseEvent) => {
+      const target = evt.target as Node | null;
+      if (isNodeInsideAnnotationUi(target)) return;
+      const selState = resolveSelectionGeometry();
+      if (!selState || !selState.anchor.quoteText) {
+        return;
+      }
+      evt.preventDefault();
+      evt.stopPropagation();
+      setSelectionBar(null);
+
+      openContextMenu(
+        evt.clientX,
+        evt.clientY,
+        [
+          ...(onQuoteSelection
+            ? [
+                {
+                  id: "quote",
+                  label: "引用选中内容",
+                  icon: "quote" as const,
+                  onSelect: () => {
+                    clearNativeSelection();
+                    onQuoteSelection(selState.anchor);
+                  },
+                },
+              ]
+            : []),
+          {
+            id: "annotate",
+            label: "划词批注",
+            icon: "edit",
+            onSelect: () => openDraftFromSelection(selState),
+          },
+          {
+            id: "copy",
+            label: "复制选中文本",
+            icon: "copy",
+            dividerBefore: true,
+            onSelect: () =>
+              void copyTextSafely(selState.anchor.quoteText ?? ""),
+          },
+        ],
+        {
+          headerLabel: selState.anchor.sectionLabel
+            ? `划词 · ${selState.anchor.sectionLabel}`
+            : "选中内容",
+        },
+      );
+    };
+
+    container.addEventListener("contextmenu", handleContextMenu);
+    return () => {
+      container.removeEventListener("contextmenu", handleContextMenu);
+    };
+  }, [
+    active,
+    clearNativeSelection,
+    containerRef,
+    onQuoteSelection,
+    openContextMenu,
+    openDraftFromSelection,
+    resolveSelectionGeometry,
+  ]);
 
   // 正文点击虚下划线命中测试 + 外部点击/Escape 收起浮卡
   useEffect(() => {
@@ -436,7 +572,6 @@ export function ReportInlineAnnotationLayer({
         draftLockedRef.current = false;
         setDraft(null);
         setDraftComment("");
-        onClearPendingSectionDraft?.();
       }
     };
 
@@ -448,19 +583,14 @@ export function ReportInlineAnnotationLayer({
       document.removeEventListener("mousedown", handleDocMouseDown);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [active, containerRef, layouts, activePopoverId, onClearPendingSectionDraft]);
+  }, [active, containerRef, layouts, activePopoverId]);
 
   const dismissDraft = useCallback(() => {
     draftLockedRef.current = false;
     setDraft(null);
     setDraftComment("");
-    onClearPendingSectionDraft?.();
-    try {
-      window.getSelection()?.removeAllRanges();
-    } catch {
-      // ignore jsdom selection clear limits
-    }
-  }, [onClearPendingSectionDraft]);
+    clearNativeSelection();
+  }, [clearNativeSelection]);
 
   const handleSubmitDraft = useCallback(async () => {
     const clean = draftComment.trim();
@@ -542,6 +672,22 @@ export function ReportInlineAnnotationLayer({
     }
   };
 
+  const suppressedRectMap = useMemo(
+    () =>
+      deduplicateOverlappingAnnotationRects(
+        layouts.map((layout) => ({
+          annotationId: layout.annotation.id,
+          status: layout.annotation.status,
+          active:
+            hoveredAnnotationId === layout.annotation.id ||
+            flashedAnnotationId === layout.annotation.id ||
+            activePopoverId === layout.annotation.id,
+          rects: layout.rects,
+        })),
+      ),
+    [layouts, hoveredAnnotationId, flashedAnnotationId, activePopoverId],
+  );
+
   if (!active) {
     return null;
   }
@@ -554,29 +700,7 @@ export function ReportInlineAnnotationLayer({
       data-annotation-ui="true"
       className="pointer-events-none absolute inset-0 z-10 overflow-visible"
     >
-      {/* 1. 区块级无划词批注的柔和左虚线引用轨道 */}
-      {sectionRails.map((rail) => {
-        const isRailActive = rail.annotationIds.some(
-          (id) =>
-            hoveredAnnotationId === id ||
-            flashedAnnotationId === id ||
-            activePopoverId === id,
-        );
-        return (
-          <div
-            key={rail.key}
-            aria-hidden="true"
-            data-active={isRailActive ? "true" : "false"}
-            className="gs-annotation-section-rail pointer-events-none absolute left-0"
-            style={{
-              top: `${rail.top}px`,
-              height: `${rail.height}px`,
-            }}
-          />
-        );
-      })}
-
-      {/* 2. 正文已批注内容的引用态虚下划线高亮矩形 */}
+      {/* 1. 正文已批注内容的引用态虚下划线高亮矩形 */}
       {layouts.map((layout) => {
         const { annotation: ann, rects, hasRangeMatch, desiredTop } = layout;
         const isHighlighted =
@@ -585,26 +709,31 @@ export function ReportInlineAnnotationLayer({
           activePopoverId === ann.id;
 
         if (rects.length > 0) {
-          return rects.map((rect, idx) => (
-            <span
-              key={`${ann.id}-rect-${idx}`}
-              data-testid={
-                idx === 0
-                  ? `annotation-quote-underline-${ann.id}`
-                  : undefined
-              }
-              data-annotation-id={ann.id}
-              data-status={ann.status}
-              data-active={isHighlighted ? "true" : "false"}
-              className="gs-annotation-underline-rect pointer-events-none absolute"
-              style={{
-                left: `${rect.left}px`,
-                top: `${rect.top}px`,
-                width: `${rect.width}px`,
-                height: `${rect.height}px`,
-              }}
-            />
-          ));
+          const suppressedIndices = suppressedRectMap.get(ann.id);
+          return rects.map((rect, idx) => {
+            const isSuppressed = suppressedIndices?.has(idx) ?? false;
+            return (
+              <span
+                key={`${ann.id}-rect-${idx}`}
+                data-testid={
+                  idx === 0
+                    ? `annotation-quote-underline-${ann.id}`
+                    : undefined
+                }
+                data-annotation-id={ann.id}
+                data-status={ann.status}
+                data-active={isHighlighted ? "true" : "false"}
+                data-overlap-suppressed={isSuppressed ? "true" : "false"}
+                className="gs-annotation-underline-rect pointer-events-none absolute"
+                style={{
+                  left: `${rect.left}px`,
+                  top: `${rect.top}px`,
+                  width: `${rect.width}px`,
+                  height: `${rect.height + ANNOTATION_UNDERLINE_BOTTOM_OFFSET_PX}px`,
+                }}
+              />
+            );
+          });
         }
 
         if (hasRangeMatch) {
@@ -615,6 +744,7 @@ export function ReportInlineAnnotationLayer({
               data-annotation-id={ann.id}
               data-status={ann.status}
               data-active={isHighlighted ? "true" : "false"}
+              data-overlap-suppressed="false"
               className="gs-annotation-underline-rect pointer-events-none absolute"
               style={{
                 left: "0px",
@@ -629,7 +759,7 @@ export function ReportInlineAnnotationLayer({
         return null;
       })}
 
-      {/* 3. 正在撰写中的划词临时引用虚下划线 */}
+      {/* 2. 正在撰写中的划词临时引用虚下划线 */}
       {draft?.rects.map((rect, idx) => (
         <span
           key={`draft-rect-${idx}`}
@@ -644,7 +774,7 @@ export function ReportInlineAnnotationLayer({
         />
       ))}
 
-      {/* 4. 右侧边注轨：清晰序号图标 1 / 2 / 3 / 4（防碰撞排布） */}
+      {/* 3. 右侧边注轨：清晰序号图标 1 / 2 / 3 / 4（防碰撞排布） */}
       <div className="pointer-events-none absolute top-0 right-0 bottom-0 w-8">
         {layouts.map((layout) => {
           const { annotation: ann, indexNumber, pinTop } = layout;
@@ -678,7 +808,57 @@ export function ReportInlineAnnotationLayer({
         })}
       </div>
 
-      {/* 5. Codex 引用风格内联批注输入框 */}
+      {/* 4. 划词轻量浮动胶囊条：[引用] + [批注]（Portal 至 body 避开父级层叠与裁剪） */}
+      {selectionBar &&
+        !suppressedToolbar &&
+        !contextMenu?.open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            data-testid="report-selection-toolbar"
+            data-annotation-ui="true"
+            data-quote-ignore-selection="true"
+            style={{
+              position: "fixed",
+              top: `${selectionBar.toolbarTop}px`,
+              left: `${selectionBar.toolbarLeft}px`,
+              zIndex: 85,
+            }}
+            className="gs-annotation-selection-bar pointer-events-auto rounded-full border p-1 flex items-center gap-1"
+          >
+            {onQuoteSelection && (
+              <button
+                type="button"
+                data-testid="report-selection-quote-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const picked = selectionBar.anchor;
+                  setSelectionBar(null);
+                  clearNativeSelection();
+                  onQuoteSelection(picked);
+                }}
+                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold"
+              >
+                <StudioIcon name="quote" size="xs" />
+                <span>{quoteActionLabel}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="report-selection-annotate-btn"
+              title="对选中文字添加划词批注"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => openDraftFromSelection(selectionBar)}
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
+            >
+              <StudioIcon name="edit" size="xs" />
+              <span>批注</span>
+            </button>
+          </div>,
+          document.body,
+        )}
+
+      {/* 5. Codex 引用风格内联划词批注输入框 */}
       {draft && (
         <div
           ref={composerRef}
@@ -731,7 +911,7 @@ export function ReportInlineAnnotationLayer({
               setDraftComment(e.target.value);
             }}
             onKeyDown={handleDraftTextareaKeyDown}
-            placeholder="写下批注或待修改意见…（仅作注释或后续集中转任务，⌘/Ctrl+Enter 保存）"
+            placeholder="写下针对选中文字的批注…（⌘/Ctrl+Enter 保存）"
             className="gs-input w-full rounded-lg border px-2.5 py-1.5 text-xs leading-relaxed resize-y"
           />
 
@@ -954,6 +1134,16 @@ export function ReportInlineAnnotationLayer({
           </div>
         );
       })()}
+
+      {/* 7. 划词选区右键菜单 */}
+      <QuoteContextMenu
+        open={Boolean(contextMenu?.open)}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        headerLabel={contextMenu?.headerLabel}
+        items={contextMenu?.items ?? []}
+        onClose={closeContextMenu}
+      />
     </div>
   );
 }

@@ -299,11 +299,11 @@ export function PluginStoreSection({
       }
     >
       {/* 顶部子导航：Store 浏览 / 已安装管理 / 注册插件 */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 sm:px-4 sm:py-3">
         <div
           role="tablist"
           aria-label="插件商店分类"
-          className="gs-wiki-category-tray inline-flex items-center gap-0.5 rounded-xl text-xs"
+          className="gs-wiki-category-tray max-w-full overflow-x-auto gs-mobile-pill-rail inline-flex items-center gap-0.5 rounded-xl text-xs"
         >
           <button
             type="button"
@@ -356,7 +356,7 @@ export function PluginStoreSection({
                 placeholder="搜索插件名称或引擎…"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="gs-input h-8 w-full rounded-lg border pl-7 pr-2.5 text-xs"
+                className="gs-input h-9 sm:h-8 w-full rounded-lg border pl-7 pr-2.5 text-base sm:text-xs"
               />
             </div>
             <StudioSelect
@@ -415,7 +415,7 @@ export function PluginStoreSection({
                 placeholder="例如 custom.godot-preview"
                 value={regId}
                 onChange={(e) => setRegId(e.target.value)}
-                className="gs-input h-8 w-full rounded-lg border px-2.5 text-xs font-mono"
+                className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs font-mono"
               />
             </div>
 
@@ -430,7 +430,7 @@ export function PluginStoreSection({
                 placeholder="例如 Godot HTML5 预览"
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
-                className="gs-input h-8 w-full rounded-lg border px-2.5 text-xs"
+                className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs"
               />
             </div>
           </div>
@@ -446,7 +446,7 @@ export function PluginStoreSection({
               placeholder="描述该插件负责的引擎产物与预览方式"
               value={regDesc}
               onChange={(e) => setRegDesc(e.target.value)}
-              className="gs-input h-8 w-full rounded-lg border px-2.5 text-xs"
+              className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs"
             />
           </div>
 
@@ -475,7 +475,7 @@ export function PluginStoreSection({
                 placeholder="export/web, dist, build"
                 value={regSubdirs}
                 onChange={(e) => setRegSubdirs(e.target.value)}
-                className="gs-input h-8 w-full rounded-lg border px-2.5 text-xs font-mono"
+                className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs font-mono"
               />
             </div>
           </div>
@@ -490,7 +490,7 @@ export function PluginStoreSection({
               placeholder="Godot, HTML5, WASM"
               value={regTags}
               onChange={(e) => setRegTags(e.target.value)}
-              className="gs-input h-8 w-full rounded-lg border px-2.5 text-xs"
+              className="gs-input h-9 sm:h-8 w-full rounded-lg border px-2.5 text-base sm:text-xs"
             />
           </div>
 

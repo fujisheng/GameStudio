@@ -200,8 +200,8 @@ export function ProjectPreviewView({
       className="flex flex-1 min-h-0 flex-col w-full h-full overflow-hidden"
     >
       {/* 顶部预览工作台工具条 */}
-      <div className="gs-wiki-header shrink-0 flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="gs-wiki-header shrink-0 flex flex-wrap items-center justify-between gap-2 lg:gap-3 border-b px-3.5 py-2.5 lg:px-5 lg:py-3">
+        <div className="hidden lg:flex items-center gap-2.5 min-w-0">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--gs-surface)] border border-[var(--gs-border)] text-[var(--gs-text)]">
             <StudioIcon name="gamepad" size="md" weight="duotone" />
           </div>
@@ -223,12 +223,16 @@ export function ProjectPreviewView({
           </div>
         </div>
 
-        {/* 视口比例切换（仅当前插件已产出可交互预览时显示） */}
+        <span className="lg:hidden gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10.5px] uppercase">
+          {project.engineType}
+        </span>
+
+        {/* 视口比例切换（仅当前插件已产出可交互预览时显示，移动端不显示桌面/平板切换） */}
         {activePluginMatch && canPreview && (
           <div
             role="group"
             aria-label="预览视口比例"
-            className="gs-wiki-category-tray inline-flex items-center gap-0.5 rounded-xl text-[11px]"
+            className="gs-wiki-category-tray hidden md:inline-flex items-center gap-0.5 rounded-xl text-[11px]"
           >
             {VIEWPORT_OPTIONS.map((opt) => (
               <button
@@ -287,7 +291,7 @@ export function ProjectPreviewView({
 
       {/* 主舞台区：通过游戏预览插件注册表动态分发 */}
       <div className="gs-preview-stage flex-1 min-h-0 flex flex-col overflow-hidden">
-        <div className="flex-1 min-h-0 overflow-auto gs-scroll-pane p-4 sm:p-6 flex items-center justify-center">
+        <div className="flex-1 min-h-0 overflow-auto gs-scroll-pane p-2.5 sm:p-6 flex items-center justify-center">
           {activePluginMatch ? (
             <PluginErrorBoundary
               pluginId={activePluginMatch.plugin.id}
@@ -435,14 +439,14 @@ export function ProjectPreviewView({
         {galleryItems.length > 0 && (
           <div
             data-testid="preview-qa-screenshots"
-            className="gs-surface shrink-0 border-t px-5 py-3 space-y-2.5"
+            className="gs-surface shrink-0 border-t px-3.5 py-2.5 sm:px-5 sm:py-3 space-y-2 sm:space-y-2.5"
           >
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gs-text)]">
                 <StudioIcon name="image" size="sm" tone="secondary" />
                 <span>验收截图与视觉产出 ({galleryItems.length})</span>
               </span>
-              <span className="text-[11px] gs-text-muted">
+              <span className="hidden sm:inline text-[11px] gs-text-muted">
                 点击缩略图放大检视
               </span>
             </div>

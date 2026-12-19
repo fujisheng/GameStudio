@@ -36,6 +36,10 @@ import { CapabilityResultViewer } from "./CapabilityResultViewer";
 import { MarkdownContent } from "./MarkdownContent";
 import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { StudioSelect } from "./ui/StudioSelect";
+import {
+  MobileActionOverflowMenu,
+  type MobileOverflowActionItem,
+} from "./ui/MobileActionOverflowMenu";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { useScrollFeather } from "../lib/use-scroll-feather";
 
@@ -936,9 +940,13 @@ export function ProjectCapabilitiesView({
       data-view-mode={viewMode}
       className="flex flex-1 min-h-0 flex-col w-full h-full overflow-hidden bg-[var(--gs-bg)]"
     >
-      {/* 顶部清爽双行页头：标题与操作 + 精简主筛选条（次级多维筛选与本机环境体检按需展开） */}
-      <div className="gs-wiki-header shrink-0 border-b px-5 py-3 space-y-2.5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+      {/* 顶部页头：移动端阅读态自动隐藏以释放首屏，列表态保留单行搜索与横滑分类 */}
+      <div
+        className={`gs-wiki-header shrink-0 border-b px-3.5 py-2.5 lg:px-5 lg:py-3 space-y-2 lg:space-y-2.5 ${
+          effectiveCapabilitiesPane === "reader" ? "hidden lg:block" : ""
+        }`}
+      >
+        <div className="hidden lg:flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-0.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-[16px] font-semibold tracking-[-0.02em] text-[var(--gs-text-strong)]">
@@ -1019,7 +1027,11 @@ export function ProjectCapabilitiesView({
                     onClick={() => void handleSyncLocal()}
                     className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11.5px] font-medium disabled:opacity-45"
                   >
-                    <StudioIcon name="folder-sync" size="xs" spin={syncing} />
+                    <StudioIcon
+                      name={syncing ? "loader" : "folder-sync"}
+                      size="xs"
+                      spin={syncing}
+                    />
                     <span>{syncing ? "扫描导入中…" : "同步本地"}</span>
                   </button>
                 )}
@@ -1037,17 +1049,17 @@ export function ProjectCapabilitiesView({
           </div>
         </div>
 
-        {/* 主工具栏：非空分类标签 + 项目继承开关 + 搜索 + 折叠筛选按钮 */}
+        {/* 主工具栏：移动端搜索置顶 + 分类单行横滑；桌面维持原双簇分布 */}
         {!isEmptyProjectOnly && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <div className="gs-wiki-category-tray inline-flex flex-wrap items-center gap-0.5 rounded-xl text-[11.5px]">
+          <div className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-2">
+            <div className="flex flex-nowrap lg:flex-wrap items-center gap-2 min-w-0 order-2 lg:order-1">
+              <div className="gs-wiki-category-tray flex flex-nowrap overflow-x-auto gs-mobile-pill-rail w-full lg:w-auto lg:inline-flex lg:flex-wrap items-center gap-0.5 rounded-xl text-[11.5px]">
                 <button
                   type="button"
                   data-testid="cap-category-filter-all"
                   data-active={categoryFilter === "all" ? "true" : "false"}
                   onClick={() => setCategoryFilter("all")}
-                  className="gs-wiki-category-tab inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium"
+                  className="gs-wiki-category-tab inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 lg:py-1 font-medium"
                 >
                   <span>全部</span>
                   <span className="gs-wiki-count-badge">
@@ -1061,7 +1073,7 @@ export function ProjectCapabilitiesView({
                     data-testid={`cap-category-filter-${cat}`}
                     data-active={categoryFilter === cat ? "true" : "false"}
                     onClick={() => setCategoryFilter(cat)}
-                    className="gs-wiki-category-tab inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium"
+                    className="gs-wiki-category-tab inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 lg:py-1 font-medium"
                   >
                     <span>{CAPABILITY_CATEGORY_LABELS[cat]}</span>
                     <span className="gs-wiki-count-badge">
@@ -1083,7 +1095,7 @@ export function ProjectCapabilitiesView({
                   onClick={() =>
                     setScopeFilter((prev) => (prev === "all" ? "project" : "all"))
                   }
-                  className="gs-wiki-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+                  className="hidden lg:inline-flex gs-wiki-pill items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium shrink-0"
                 >
                   <span>
                     {scopeFilter === "all" ? "已含通用能力" : "包含通用能力"}
@@ -1092,8 +1104,8 @@ export function ProjectCapabilitiesView({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0 w-full sm:w-auto">
-              <div className="gs-wiki-search-shell relative flex flex-1 sm:w-56 items-center rounded-xl px-2.5">
+            <div className="flex items-center gap-1.5 shrink-0 w-full lg:w-auto order-1 lg:order-2">
+              <div className="gs-wiki-search-shell relative flex flex-1 lg:w-56 items-center rounded-xl px-2.5">
                 <StudioIcon name="search" size="xs" tone="muted" />
                 <input
                   type="text"
@@ -1101,7 +1113,7 @@ export function ProjectCapabilitiesView({
                   value={searchText}
                   onChange={(e) => setSearchText(e.target.value)}
                   placeholder="搜索能力名称、工具或标签…"
-                  className="w-full bg-transparent px-2 py-1 text-xs text-[var(--gs-text)] placeholder:gs-text-muted focus:outline-none"
+                  className="w-full bg-transparent px-2 py-1.5 sm:py-1 text-base sm:text-xs text-[var(--gs-text)] placeholder:gs-text-muted focus:outline-none"
                 />
                 {searchText && (
                   <button
@@ -1120,7 +1132,7 @@ export function ProjectCapabilitiesView({
                 data-testid="capabilities-filter-trigger"
                 aria-expanded={filtersPopoverOpen}
                 onClick={() => setFiltersPopoverOpen((v) => !v)}
-                className={`gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-medium shrink-0 transition ${
+                className={`gs-btn-ghost inline-flex h-8 lg:h-7 items-center gap-1 rounded-xl border px-2.5 text-[11px] font-medium shrink-0 transition ${
                   filtersPopoverOpen || secondaryFilterCount > 0
                     ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
                     : ""
@@ -1145,6 +1157,67 @@ export function ProjectCapabilitiesView({
                   <span>重置</span>
                 </button>
               )}
+
+              <div className="lg:hidden shrink-0">
+                <MobileActionOverflowMenu
+                  testId="capabilities-mobile-list-more-actions"
+                  ariaLabel="能力库操作"
+                  items={((): MobileOverflowActionItem[] => {
+                    const list: MobileOverflowActionItem[] = [];
+                    if (hostTools.length > 0) {
+                      list.push({
+                        id: "doctor",
+                        label: `环境诊断 (${readyHostCount}/${hostTools.length})`,
+                        icon: "cpu",
+                        onClick: () => setDoctorPanelOpen((v) => !v),
+                      });
+                    }
+                    if (!isStudioMode) {
+                      list.push({
+                        id: "scope-toggle",
+                        label:
+                          scopeFilter === "all"
+                            ? "仅看项目专属能力"
+                            : "包含工作室通用能力",
+                        icon: "layers",
+                        onClick: () =>
+                          setScopeFilter((prev) =>
+                            prev === "all" ? "project" : "all",
+                          ),
+                      });
+                    }
+                    if (isProjectMode) {
+                      list.push({
+                        id: "global-caps",
+                        label: `通用能力库 (${studioSharedCount})`,
+                        icon: "blocks",
+                        onClick: () =>
+                          setActiveTab("capabilities", { navigationMode: "drill" }),
+                      });
+                    }
+                    if (canManageCap) {
+                      if (!isStudioMode) {
+                        list.push({
+                          id: "sync-local",
+                          label: syncing ? "扫描导入中…" : "同步本地能力",
+                          icon: "folder-sync",
+                          dividerBefore: list.length > 0,
+                          disabled: syncing || projects.length === 0,
+                          onClick: () => void handleSyncLocal(),
+                        });
+                      }
+                      list.push({
+                        id: "new-cap",
+                        label: isProjectMode ? "新建项目能力" : "新建能力包",
+                        icon: "plus",
+                        dividerBefore: isStudioMode && list.length > 0,
+                        onClick: openCreateEditor,
+                      });
+                    }
+                    return list;
+                  })()}
+                />
+              </div>
             </div>
           </div>
         )}
@@ -1502,34 +1575,76 @@ export function ProjectCapabilitiesView({
           {/* 右侧沉浸式完整详情阅读器：完整规范 + 统一工具清单 + 可交互运行台 + L2 深度参考全文 */}
           <div
             ref={detailScrollRef}
-            className={`min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-5 sm:p-6 ${
+            className={`min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather p-3.5 sm:p-6 ${
               effectiveCapabilitiesPane === "list"
                 ? "hidden lg:block"
                 : "block"
             }`}
           >
-            <div className="mb-3 flex items-center justify-between gap-2 lg:hidden">
+            <div className="gs-mobile-reader-bar mb-3 flex items-center justify-between gap-2 pb-2.5 border-b lg:hidden">
               <button
                 type="button"
                 data-testid="capabilities-mobile-back-to-list"
                 onClick={handleBackToCapabilitiesList}
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
+                className="gs-btn-ghost inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium shrink-0"
               >
                 <StudioIcon name="arrow-left" size="sm" />
-                <span>返回能力列表</span>
+                <span>能力列表</span>
               </button>
+              {canManageCap && activeSkill && (
+                <MobileActionOverflowMenu
+                  testId="capabilities-mobile-more-actions"
+                  ariaLabel="能力更多操作"
+                  items={[
+                    {
+                      id: "toggle-status",
+                      label:
+                        (activeSkill.status ?? "active") === "active"
+                          ? "停用能力"
+                          : "启用能力",
+                      icon: "check-circle",
+                      disabled: togglingStatusId === activeSkill.id,
+                      onClick: () => void handleToggleStatus(activeSkill),
+                    },
+                    ...(activeSkill.scope === "project"
+                      ? [
+                          {
+                            id: "promote",
+                            label: "升格为通用能力",
+                            icon: "arrow-up-right" as const,
+                            onClick: () => void handlePromote(activeSkill),
+                          },
+                        ]
+                      : []),
+                    {
+                      id: "edit",
+                      label: "编辑能力包",
+                      icon: "edit",
+                      onClick: () => openEditEditor(activeSkill),
+                    },
+                    {
+                      id: "delete",
+                      label: "删除能力包",
+                      icon: "trash",
+                      tone: "danger",
+                      dividerBefore: true,
+                      onClick: () => void handleDelete(activeSkill),
+                    },
+                  ]}
+                />
+              )}
             </div>
             {activeSkill && activeInventory && (
               <div
                 data-testid="capability-detail-pane"
-                className="mx-auto max-w-4xl min-w-0 space-y-5"
+                className="mx-auto max-w-4xl min-w-0 space-y-4 lg:space-y-5"
               >
-                <div className="gs-doc-surface py-1 space-y-6 min-w-0">
-                  {/* 1. 顶部能力身份与核心操作 */}
-                  <div className="space-y-3 pb-5 border-b border-[var(--gs-hairline)] min-w-0">
+                <div className="gs-doc-surface py-1 space-y-5 lg:space-y-6 min-w-0">
+                  {/* 1. 顶部能力身份与核心操作（移动端标题置顶，桌面保持原序） */}
+                  <div className="space-y-3 pb-4 lg:pb-5 border-b border-[var(--gs-hairline)] min-w-0">
                     <div className="flex flex-wrap items-start justify-between gap-3 min-w-0">
-                      <div className="space-y-2 min-w-0 max-w-full flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-col gap-2 min-w-0 max-w-full flex-1">
+                        <div className="order-2 lg:order-1 flex flex-wrap items-center gap-1.5">
                           <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
                             {
                               CAPABILITY_CATEGORY_LABELS[
@@ -1538,13 +1653,13 @@ export function ProjectCapabilitiesView({
                             }
                           </span>
                           {activeSkill.ownerRole && (
-                            <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                            <span className="hidden sm:inline-flex gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
                               {OWNER_ROLE_LABEL_MAP[activeSkill.ownerRole] ??
                                 activeSkill.ownerRole}
                             </span>
                           )}
                           {activeSkill.engineRole && (
-                            <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
+                            <span className="hidden sm:inline-flex gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px]">
                               {ENGINE_ROLE_LABEL_MAP[activeSkill.engineRole] ??
                                 activeSkill.engineRole}
                             </span>
@@ -1554,15 +1669,17 @@ export function ProjectCapabilitiesView({
                               ? "工作室通用"
                               : "项目专属"}
                           </span>
-                          {renderSourceBadge(activeSkill)}
+                          <span className="hidden sm:inline-flex">
+                            {renderSourceBadge(activeSkill)}
+                          </span>
                           {renderStatusBadge(activeSkill.status)}
                         </div>
 
-                        <h2 className="min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[20px] font-semibold tracking-[-0.02em] text-[var(--gs-text)] leading-snug">
+                        <h2 className="order-1 lg:order-2 min-w-0 max-w-full break-words [overflow-wrap:anywhere] text-[18px] lg:text-[20px] font-semibold tracking-[-0.02em] text-[var(--gs-text)] leading-snug">
                           {resolveDisplaySkillTitle(activeSkill)}
                         </h2>
 
-                        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] gs-text-muted min-w-0">
+                        <div className="order-3 flex flex-wrap items-center gap-2 font-mono text-[11px] gs-text-muted min-w-0">
                           <span className="min-w-0 break-all">
                             {activeSkill.slug} · v{activeSkill.version}
                           </span>
@@ -1579,7 +1696,7 @@ export function ProjectCapabilitiesView({
                             </span>
                           )}
                           {activeSkill.sourcePath && (
-                            <span className="break-all">
+                            <span className="hidden sm:inline break-all">
                               · {activeSkill.sourcePath}
                             </span>
                           )}
@@ -1587,7 +1704,7 @@ export function ProjectCapabilitiesView({
                       </div>
 
                       {canManageCap && (
-                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <div className="hidden lg:flex flex-wrap items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             data-testid="toggle-skill-status-button"
