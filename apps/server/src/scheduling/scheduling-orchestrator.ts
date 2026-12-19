@@ -84,7 +84,7 @@ import {
   selectSkillsForWorker,
 } from "../services/routing-and-skills-service.js";
 import type { EvolutionService } from "../services/evolution-service.js";
-import { runDeterministicPostGate } from "../services/durable-execution-service.js";
+import { runDeterministicPostGateAsync } from "../services/durable-execution-service.js";
 import type { SkillService } from "../services/skill-service.js";
 import { SuperAgentHarnessService } from "../services/super-agent-harness-service.js";
 import { resolveProviderFailoverProfile } from "./acp-provider-registry.js";
@@ -8040,7 +8040,7 @@ export class SchedulingOrchestrator {
     }
 
     if (!isWorktreeTicket) {
-      const gateReport = runDeterministicPostGate({
+      const gateReport = await runDeterministicPostGateAsync({
         workspaceRoot: projectRoot,
         gateConfigRoot: projectRoot,
         engineType: project.engineType,

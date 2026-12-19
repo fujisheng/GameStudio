@@ -5,7 +5,7 @@ import path from "node:path";
 import type Database from "better-sqlite3";
 import type { ProjectEngineType } from "@gamestudio/protocol";
 import { isGamestudioRuntimeRelPath } from "../services/gamestudio-paths.js";
-import { runDeterministicPostGate, type GateReport } from "../services/durable-execution-service.js";
+import { runDeterministicPostGateAsync, type GateReport } from "../services/durable-execution-service.js";
 import {
   isParallelResearchTicket,
   isSafeResearchDocPath,
@@ -949,13 +949,13 @@ export class MergeQueueService {
     return { delivered: true, commitSha: headSha };
   }
 
-  private runWorktreeGate(
+  private async runWorktreeGate(
     wtReal: string,
     rootReal: string,
     ticket: SchedulingTicket,
     engineType: ProjectEngineType,
-  ): GateReport {
-    return runDeterministicPostGate({
+  ): Promise<GateReport> {
+    return runDeterministicPostGateAsync({
       workspaceRoot: wtReal,
       gateConfigRoot: rootReal,
       engineType,
@@ -1107,7 +1107,7 @@ export class MergeQueueService {
       conflictingFiles: [],
       detail: "正在执行项目确定性门禁校验（构建 / 类型检查）",
     });
-    let gateReport = this.runWorktreeGate(wtReal, rootReal, ticket, context.engineType ?? "web");
+    let gateReport = await this.runWorktreeGate(wtReal, rootReal, ticket, context.engineType ?? "web");
 
     while (
       gateReport.status === "failed" &&
@@ -1159,7 +1159,7 @@ export class MergeQueueService {
           `chore(${ticketId}): apply L1 gate fix`,
         ]);
       }
-      gateReport = this.runWorktreeGate(wtReal, rootReal, ticket, context.engineType ?? "web");
+      gateReport = await this.runWorktreeGate(wtReal, rootReal, ticket, context.engineType ?? "web");
     }
 
     return { gateReport, attempts };
