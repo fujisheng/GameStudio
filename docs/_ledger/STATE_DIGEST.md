@@ -1,10 +1,12 @@
 # GameStudio · 现行系统状态摘要 (STATE_DIGEST)
 
 - **引擎类型**: web | **会话状态**: new_outcome | **任务进度**: 97/97 | **已压缩轮数**: 6
-- **当前主线目标**: 持续推进 Super Agent Harness v2、任务前置依赖调度、卡片右键引用与划词批注体验、移动端与多端自动发包热更（v0.4.17）与仓库/文档同步一致性。
-- **最新进展**: v0.4.17 (b23) 已完成跨端版本同步与全量基线验证（186 个测试文件 / 1087 个用例全绿、桌面端 Rust 23 项单测全绿），涵盖任务前置依赖调度（Migration 030）、卡片右键引用与划词批注重做、进行中任务报告刷新防闪烁、移动端多页面布局修复与 Windows 启动加固，同步提交最新改动至 GitHub、触发多平台 Release 发布并同步制作人本地环境。
+- **当前主线目标**: 持续推进 Super Agent Harness v2、分层 CLI/模型/推理档位配置、全链路零回退性能优化与多端自动发包热更（v0.4.18）及仓库/文档同步一致性。
+- **最新进展**: v0.4.18 (b24) 已完成跨端版本同步与全量基线验证（198 个测试文件 / 1124 个用例全绿、`verify:ui-real` 0 console error），涵盖分层 CLI / 模型 / 推理档位选择器与持久化（Migration 031）、全链路零回退性能优化（Migration 032、非阻塞异步门禁与 Worktree、热路径缓存与 N+1 消除、前端 WS 感知轮询退避/局部时钟/O(N) 批注与 18-chunk 分包主入口减重 40%），同步推送至 GitHub 并发布 v0.4.18。
 
 ## 近期任务记录
+- [Release & Performance Optimization Engineer] 合并分层 CLI/模型/推理档位（Migration 031）与全链路零回退性能优化（Migration 032），完成 198/198 测试文件与实机 UI 验收，发布 v0.4.18 (b24) 并同步本地服务 (done, T1)
+- [Settings & Model Effort Engineer] 优化设置中心模型选择界面：按 CLI / 模型名 / 推理档位分层展示并持久化（Migration 031），修正模型档位如实展示 (done, T2)
 - [Release & Git Operations Engineer] 当前进行中工单全部完成后提交改动到 GitHub 并发布多平台正式版 v0.4.17 (b23) 并同步本地环境 (done, T1)
 - [Task Dependency Scheduling Engineer] 按调研报告推荐方案落地任务前置依赖调度机制（Migration 030、快照锁集屏障、异常决策卡与四层渐进架构） (done, T2)
 - [Frontend Interaction Engineer] 重做引用与批注交互：卡片选中右键引用、批注仅保留划词批注并覆盖报告/Wiki 等场景 (done, T2)
