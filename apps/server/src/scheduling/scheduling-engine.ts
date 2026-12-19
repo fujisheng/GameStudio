@@ -1768,25 +1768,43 @@ export class SchedulingEngine {
     return row?.driver_session_id ?? null;
   }
 
-  /** P1 同 CLI 会话内热切换模型：同步更新工单与当前活跃 Assignment 的 model_id */
+  /** P1 同 CLI 会话内热切换模型：同步更新工单与当前活跃 Assignment 的 model_id（及可选 model_effort） */
   updateAssignmentModel(
     ticketId: string,
     assignmentId: string,
     modelId: string,
     modelTier?: ModelTier | null,
+    modelEffort?: string | null,
   ): void {
     const now = Date.now();
+    const shouldUpdateEffort = modelEffort !== undefined;
+    const cleanEffort = shouldUpdateEffort ? (modelEffort?.trim() || "") : "";
     this.db.transaction(() => {
-      this.db
-        .prepare(`UPDATE scheduling_assignments SET model_id = ? WHERE id = ?`)
-        .run(modelId, assignmentId);
-      this.db
-        .prepare(
-          `UPDATE scheduling_tickets
-           SET model_id = ?, model_tier = COALESCE(?, model_tier), updated_at = ?
-           WHERE id = ?`,
-        )
-        .run(modelId, modelTier ?? null, now, ticketId);
+      if (shouldUpdateEffort) {
+        this.db
+          .prepare(
+            `UPDATE scheduling_assignments SET model_id = ?, model_effort = ? WHERE id = ?`,
+          )
+          .run(modelId, cleanEffort, assignmentId);
+        this.db
+          .prepare(
+            `UPDATE scheduling_tickets
+             SET model_id = ?, model_effort = ?, model_tier = COALESCE(?, model_tier), updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(modelId, cleanEffort, modelTier ?? null, now, ticketId);
+      } else {
+        this.db
+          .prepare(`UPDATE scheduling_assignments SET model_id = ? WHERE id = ?`)
+          .run(modelId, assignmentId);
+        this.db
+          .prepare(
+            `UPDATE scheduling_tickets
+             SET model_id = ?, model_tier = COALESCE(?, model_tier), updated_at = ?
+             WHERE id = ?`,
+          )
+          .run(modelId, modelTier ?? null, now, ticketId);
+      }
       this.onTicketChanged?.(ticketId);
     })();
   }
@@ -1797,6 +1815,7 @@ export class SchedulingEngine {
     input: {
       providerId: string;
       modelId: string;
+      modelEffort?: string | null;
       modelTier?: ModelTier;
       taskType?: SchedulingTaskType;
       reason: string;
@@ -1859,11 +1878,12 @@ export class SchedulingEngine {
       const nextAttemptNo = maxRow.max_attempt + 1;
       const assignmentId = shortId("asg");
 
+      const cleanEffort = input.modelEffort?.trim() || "";
       this.db
         .prepare(
           `INSERT INTO scheduling_assignments (
-             id, ticket_id, attempt_no, role, provider_id, model_id, status, created_at
-           ) VALUES (?, ?, ?, 'worker', ?, ?, 'pending', ?)`,
+             id, ticket_id, attempt_no, role, provider_id, model_id, model_effort, status, created_at
+           ) VALUES (?, ?, ?, 'worker', ?, ?, ?, 'pending', ?)`,
         )
         .run(
           assignmentId,
@@ -1871,6 +1891,7 @@ export class SchedulingEngine {
           nextAttemptNo,
           input.providerId,
           input.modelId,
+          cleanEffort,
           now,
         );
 
@@ -1878,7 +1899,7 @@ export class SchedulingEngine {
         .prepare(
           `UPDATE scheduling_tickets
            SET status = 'queued', active_assignment_id = ?,
-               provider_id = ?, model_id = ?,
+               provider_id = ?, model_id = ?, model_effort = ?,
                model_tier = COALESCE(?, model_tier),
                task_type = COALESCE(?, task_type),
                retained_reason = ?,
@@ -1889,6 +1910,7 @@ export class SchedulingEngine {
           assignmentId,
           input.providerId,
           input.modelId,
+          cleanEffort,
           input.modelTier ?? null,
           input.taskType ?? null,
           input.retainedReason ?? "quota_failover",

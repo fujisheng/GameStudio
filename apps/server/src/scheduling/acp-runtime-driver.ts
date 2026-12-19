@@ -1360,6 +1360,11 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           };
         }
         entry.cancelRequested = false;
+        if (options?.images?.length) {
+          entry.client.addAllowedReadOnlyPaths(
+            options.images.map((img) => img.absPath),
+          );
+        }
         options?.onDispatched?.();
         try {
           const res = await entry.client.prompt(
@@ -1410,9 +1415,17 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
     }
   }
 
-  async switchSessionModel(sessionId: string, modelId: string): Promise<boolean> {
+  async switchSessionModel(
+    sessionId: string,
+    modelId: string,
+    modelEffort?: string | null,
+  ): Promise<boolean> {
     const targetModel = modelId.trim();
-    if (!targetModel) return false;
+    const shouldSwitchEffort = modelEffort !== undefined;
+    const normalizedEffort = shouldSwitchEffort
+      ? modelEffort?.trim() || null
+      : undefined;
+    if (!targetModel && !shouldSwitchEffort) return false;
 
     const entry = this.activeSessions.get(sessionId);
     if (entry) {
@@ -1424,13 +1437,42 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         .then(async () => {
           if (!entry.client.isAlive()) return false;
           try {
-            await applyAcpSessionModelSwitch(
-              entry.client,
-              sessionId,
-              entry.modelConfigOptionId,
-              entry.usesSetModelApi,
-              targetModel,
-            );
+            if (targetModel) {
+              const updated = await applyAcpSessionModelSwitch(
+                entry.client,
+                sessionId,
+                entry.modelConfigOptionId,
+                entry.usesSetModelApi,
+                targetModel,
+              );
+              if (updated.length > 0) {
+                entry.latestConfigOptions = updated;
+              }
+            }
+            if (shouldSwitchEffort) {
+              const hasEffortTarget = Boolean(
+                entry.thoughtConfigOptionId ||
+                  entry.latestConfigOptions.some(
+                    (c) =>
+                      c.category === "thought_level" ||
+                      /thought|effort|reasoning/i.test(c.id),
+                  ),
+              );
+              if (!targetModel && !hasEffortTarget) {
+                return false;
+              }
+              if (hasEffortTarget) {
+                const effortRes = await applyAcpSessionEffortSwitch(
+                  entry.client,
+                  sessionId,
+                  entry.latestConfigOptions,
+                  entry.thoughtConfigOptionId,
+                  normalizedEffort ?? null,
+                );
+                entry.latestConfigOptions = effortRes.configOptions;
+                entry.thoughtConfigOptionId = effortRes.thoughtConfigOptionId;
+              }
+            }
             return true;
           } catch {
             return false;
@@ -1446,15 +1488,32 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
           .then(async () => {
             if (!warm.client.isAlive()) return false;
             try {
-              await applyAcpSessionModelSwitch(
-                warm.client,
-                sessionId,
-                warm.modelConfigOptionId,
-                warm.usesSetModelApi,
-                targetModel,
-              );
-              warm.modelId = targetModel;
-              warm.resolvedModelId = targetModel;
+              if (targetModel) {
+                const updated = await applyAcpSessionModelSwitch(
+                  warm.client,
+                  sessionId,
+                  warm.modelConfigOptionId,
+                  warm.usesSetModelApi,
+                  targetModel,
+                );
+                if (updated.length > 0) {
+                  warm.latestConfigOptions = updated;
+                }
+                warm.modelId = targetModel;
+                warm.resolvedModelId = targetModel;
+              }
+              if (shouldSwitchEffort) {
+                const effortRes = await applyAcpSessionEffortSwitch(
+                  warm.client,
+                  sessionId,
+                  warm.latestConfigOptions,
+                  warm.thoughtConfigOptionId,
+                  normalizedEffort ?? null,
+                );
+                warm.latestConfigOptions = effortRes.configOptions;
+                warm.thoughtConfigOptionId = effortRes.thoughtConfigOptionId;
+                warm.modelEffort = effortRes.appliedEffort ?? normalizedEffort ?? null;
+              }
               return true;
             } catch {
               return false;

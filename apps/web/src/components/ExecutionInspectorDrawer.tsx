@@ -226,6 +226,7 @@ function ExecutionInspectorDrawerBody({
     projectViewMode,
     selectedProjectId,
     projects,
+    skills,
     effectiveRightPanelWidth,
     rightPanelMaxAllowed,
     setRightPanelWidth,
@@ -687,6 +688,22 @@ function ExecutionInspectorDrawerBody({
     }
     return Array.from(byId.values());
   }, [discoveredProviders, runtimeStatus?.providers]);
+
+  const ensureHandoffProvidersLoaded = useCallback(() => {
+    if (
+      discoveredProviders.length === 0 &&
+      (runtimeStatus?.providers?.length ?? 0) === 0
+    ) {
+      void api
+        .getRuntimeProviders()
+        .then((res) => {
+          if (res.providers.length > 0) {
+            setDiscoveredProviders(res.providers);
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, [discoveredProviders.length, runtimeStatus?.providers?.length]);
 
   // Fetch five-dimension structured task report (tkt-460655cc) for the active task
   const structuredReportTargetKey =
@@ -1367,12 +1384,14 @@ function ExecutionInspectorDrawerBody({
     override?: {
       text: string;
       quotes: ChatQuote[];
+      attachmentIds?: string[];
       preserveComposerDraft?: boolean;
     },
   ) => {
     const target = targetJob ?? activeJob;
     const clean = (override?.text ?? steerText).trim();
     const quotesToSend = override?.quotes ?? steerQuotes;
+    const attachmentIdsToSend = override?.attachmentIds?.filter(Boolean) ?? [];
     const targetTicket = target ? ticketById.get(target.id) : undefined;
     const targetCanSend =
       target && target.id === activeJob?.id
@@ -1393,7 +1412,9 @@ function ExecutionInspectorDrawerBody({
     if (
       !projectId ||
       !target ||
-      (!clean && !quotesToSend.some((q) => Boolean(q.note?.trim()))) ||
+      (!clean &&
+        !quotesToSend.some((q) => Boolean(q.note?.trim())) &&
+        attachmentIdsToSend.length === 0) ||
       busyAction ||
       !targetCanSend
     ) {
@@ -1403,20 +1424,29 @@ function ExecutionInspectorDrawerBody({
     setActionError(null);
     try {
       const res =
-        quotesToSend.length > 0
+        attachmentIdsToSend.length > 0
           ? await api.sendDispatchWorkerMessage(
               projectId,
               target.id,
               clean,
               true,
               quotesToSend,
+              attachmentIdsToSend,
             )
-          : await api.sendDispatchWorkerMessage(
-              projectId,
-              target.id,
-              clean,
-              true,
-            );
+          : quotesToSend.length > 0
+            ? await api.sendDispatchWorkerMessage(
+                projectId,
+                target.id,
+                clean,
+                true,
+                quotesToSend,
+              )
+            : await api.sendDispatchWorkerMessage(
+                projectId,
+                target.id,
+                clean,
+                true,
+              );
       if (!override?.preserveComposerDraft) {
         setSteerText("");
         setSteerQuotes([]);
@@ -1618,6 +1648,37 @@ function ExecutionInspectorDrawerBody({
       setActionError(err instanceof Error ? err.message : "触发复盘进化失败");
     } finally {
       setReflectingEvolution(false);
+    }
+  };
+
+  const handleQuickSwitchWorkerModel = async (
+    ticketId: string,
+    target: { providerId: string; modelId: string; modelEffort: string },
+  ) => {
+    if (!projectId || handoffSubmitting) {
+      return;
+    }
+    setHandoffSubmitting(true);
+    setActionError(null);
+    try {
+      const res = await api.manualHandoffTicket(projectId, ticketId, {
+        providerId: target.providerId,
+        modelId: target.modelId,
+        modelEffort: target.modelEffort,
+      });
+      await Promise.all([loadState(), loadLogs(), refreshAll()]);
+      bumpProjectDispatchVersion(projectId);
+      return {
+        switchMode: res.switchMode ?? null,
+        sessionPreserved: res.sessionPreserved,
+      };
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "切换 Worker 模型或 CLI 失败",
+      );
+      throw err;
+    } finally {
+      setHandoffSubmitting(false);
     }
   };
 
@@ -3451,6 +3512,42 @@ function ExecutionInspectorDrawerBody({
                                   onSend={() => void handleSteer()}
                                   onSendWithQuotes={(p) => handleSteer(undefined, p)}
                                   sendShortcut={sendShortcut}
+                                  skills={skills}
+                                  projectEngine={activeProject?.engineType ?? null}
+                                  onRunCapabilityResult={(result) => {
+                                    setActiveCapabilityRun(result);
+                                    openExecutionDrawer("report", activeTaskId, null);
+                                  }}
+                                  modelSwitcher={
+                                    activeTaskId
+                                      ? {
+                                          providerId: ws.providerId || "acp",
+                                          modelId: ws.modelId ?? "",
+                                          modelLabel:
+                                            ws.effectiveModelLabel ||
+                                            ws.modelId ||
+                                            "默认模型",
+                                          modelEffort: ws.modelEffort ?? null,
+                                          providers: handoffProviderOptions,
+                                          canSwitch:
+                                            !["merged", "ready_to_merge", "merging"].includes(
+                                              ws.ticketStatus || sessionStatusValue,
+                                            ),
+                                          disabledReason:
+                                            "当前工单处于合入中或已合入阶段，暂不支持切换模型或 CLI",
+                                          switching: handoffSubmitting,
+                                          isLiveSession:
+                                            ws.status === "running" ||
+                                            sessionStatusValue === "running",
+                                          onOpenMenu: ensureHandoffProvidersLoaded,
+                                          onSwitch: (target) =>
+                                            handleQuickSwitchWorkerModel(
+                                              activeTaskId,
+                                              target,
+                                            ),
+                                        }
+                                      : null
+                                  }
                                   onOpenInCanvas={() =>
                                     openWorkerLiveSession(activeTaskId, {
                                       projectId: projectId ?? undefined,
@@ -3492,6 +3589,42 @@ function ExecutionInspectorDrawerBody({
                         onSend={() => void handleSteer()}
                         onSendWithQuotes={(p) => handleSteer(undefined, p)}
                         sendShortcut={sendShortcut}
+                        skills={skills}
+                        projectEngine={activeProject?.engineType ?? null}
+                        onRunCapabilityResult={(result) => {
+                          setActiveCapabilityRun(result);
+                          openExecutionDrawer("report", activeTaskId, null);
+                        }}
+                        modelSwitcher={
+                          activeTaskId && activeJob
+                            ? {
+                                providerId: activeJob.agentId || "acp",
+                                modelId: activeJob.modelId ?? "",
+                                modelLabel:
+                                  activeJob.effectiveModelLabel ??
+                                  activeJob.modelId ??
+                                  "默认模型",
+                                modelEffort: activeJob.modelEffort ?? null,
+                                providers: handoffProviderOptions,
+                                canSwitch:
+                                  !["merged", "ready_to_merge", "merging"].includes(
+                                    activeJob.ticketStatus ?? focusedStatus,
+                                  ),
+                                disabledReason:
+                                  "当前工单处于合入中或已合入阶段，暂不支持切换模型或 CLI",
+                                switching: handoffSubmitting,
+                                isLiveSession:
+                                  focusedStatus === "running" ||
+                                  focusedStatus === "starting",
+                                onOpenMenu: ensureHandoffProvidersLoaded,
+                                onSwitch: (target) =>
+                                  handleQuickSwitchWorkerModel(
+                                    activeTaskId,
+                                    target,
+                                  ),
+                              }
+                            : null
+                        }
                         onOpenInCanvas={() =>
                           openWorkerLiveSession(activeTaskId, {
                             projectId: projectId ?? undefined,
@@ -4117,6 +4250,38 @@ function ExecutionInspectorDrawerBody({
                                         onSend={() => void handleSteer(job)}
                                         onSendWithQuotes={(p) => handleSteer(job, p)}
                                         sendShortcut={sendShortcut}
+                                        skills={skills}
+                                        projectEngine={activeProject?.engineType ?? null}
+                                        onRunCapabilityResult={(result) => {
+                                          setActiveCapabilityRun(result);
+                                          openExecutionDrawer("report", job.id, null);
+                                        }}
+                                        modelSwitcher={{
+                                          providerId: job.agentId || "acp",
+                                          modelId: job.modelId ?? "",
+                                          modelLabel:
+                                            job.effectiveModelLabel ??
+                                            job.modelId ??
+                                            "默认模型",
+                                          modelEffort: job.modelEffort ?? null,
+                                          providers: handoffProviderOptions,
+                                          canSwitch:
+                                            !["merged", "ready_to_merge", "merging"].includes(
+                                              job.ticketStatus ?? job.status,
+                                            ),
+                                          disabledReason:
+                                            "当前工单处于合入中或已合入阶段，暂不支持切换模型或 CLI",
+                                          switching: handoffSubmitting,
+                                          isLiveSession:
+                                            job.status === "running" ||
+                                            job.status === "starting",
+                                          onOpenMenu: ensureHandoffProvidersLoaded,
+                                          onSwitch: (target) =>
+                                            handleQuickSwitchWorkerModel(
+                                              job.id,
+                                              target,
+                                            ),
+                                        }}
                                         fallbackEmptySummary={
                                           job.resultSummary ?? null
                                         }

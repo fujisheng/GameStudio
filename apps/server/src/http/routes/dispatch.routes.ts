@@ -795,12 +795,16 @@ export async function registerDispatchRoutes(
       assertProjectVisible(ctx, req.authUser!, projectId);
       assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
       const body = validateInput(ManualHandoffRequestSchema, req.body);
-      const ticket = await ctx.schedulingOrchestrator.manualHandoffTicket(
+      const res = await ctx.schedulingOrchestrator.manualHandoffTicket(
         projectId,
         ticketId,
         body,
       );
-      return { ticket };
+      return {
+        ticket: res.ticket,
+        switchMode: res.switchMode,
+        sessionPreserved: res.sessionPreserved,
+      };
     },
   );
 
@@ -841,6 +845,7 @@ export async function registerDispatchRoutes(
         body.message,
         body.interrupt ?? false,
         body.quotes ?? [],
+        body.attachmentIds ?? [],
       );
     },
   );
@@ -862,6 +867,7 @@ export async function registerDispatchRoutes(
         body.message,
         body.interrupt ?? false,
         body.quotes ?? [],
+        body.attachmentIds ?? [],
       );
     },
   );

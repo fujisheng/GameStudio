@@ -1,10 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import { StudioIcon } from "../icons";
 import {
   COMPOSER_MAX_LINK_ATTACHMENTS,
@@ -22,6 +25,8 @@ export interface ComposerAttachMenuProps {
   onAddLink: (link: PendingLinkAttachment) => void;
   onOpenSlashCommands?: () => void;
   slashOpen?: boolean;
+  /** 停靠抽屉等 overflow-hidden 容器中启用 Portal 渲染，避免浮层被裁切 */
+  portal?: boolean;
   triggerTestId?: string;
   menuTestId?: string;
   imageItemTestId?: string;
@@ -43,6 +48,7 @@ export function ComposerAttachMenu({
   onAddLink,
   onOpenSlashCommands,
   slashOpen = false,
+  portal = false,
   triggerTestId = "dispatch-attach-trigger-btn",
   menuTestId = "dispatch-attach-menu",
   imageItemTestId = "dispatch-attach-image-item",
@@ -57,7 +63,50 @@ export function ComposerAttachMenu({
   const [linkError, setLinkError] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const [portalStyle, setPortalStyle] = useState<CSSProperties>({});
+
+  const syncPortalPosition = useCallback(() => {
+    if (!portal || !triggerRef.current || typeof window === "undefined") {
+      return;
+    }
+    const rect = triggerRef.current.getBoundingClientRect();
+    const shellEl = triggerRef.current.closest<HTMLElement>(
+      '[data-chat-composer-shell="true"]',
+    );
+    const shellRect = shellEl?.getBoundingClientRect() ?? null;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const desiredWidth = linkViewOpen
+      ? Math.min(288, Math.max(200, vw - 24))
+      : Math.min(228, Math.max(192, vw - 24));
+    const left = Math.max(8, Math.min(rect.left, vw - desiredWidth - 8));
+    // 优先锚定整张输入卡片顶边上方，避免弹出菜单遮挡输入框占位文字
+    const topAnchor = shellRect ? shellRect.top : rect.top;
+    const spaceAbove = topAnchor - 12;
+    const spaceBelow = vh - rect.bottom - 12;
+    if (spaceAbove >= 180 || spaceAbove >= spaceBelow) {
+      setPortalStyle({
+        position: "fixed",
+        left,
+        bottom: Math.max(8, vh - topAnchor + 8),
+        width: desiredWidth,
+        zIndex: 90,
+        transformOrigin: "bottom left",
+      });
+    } else {
+      setPortalStyle({
+        position: "fixed",
+        left,
+        top: Math.max(8, rect.bottom + 8),
+        width: desiredWidth,
+        zIndex: 90,
+        transformOrigin: "top left",
+      });
+    }
+  }, [portal, linkViewOpen]);
 
   const closeMenu = useCallback(() => {
     setMenuOpen(false);
@@ -65,13 +114,21 @@ export function ComposerAttachMenu({
     setLinkError(null);
   }, []);
 
+  useLayoutEffect(() => {
+    if (menuOpen && portal) {
+      syncPortalPosition();
+    }
+  }, [menuOpen, portal, linkViewOpen, syncPortalPosition]);
+
   useEffect(() => {
     if (!menuOpen) return;
 
     const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
       if (
         containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
+        !containerRef.current.contains(target) &&
+        !popoverRef.current?.contains(target)
       ) {
         closeMenu();
       }
@@ -85,13 +142,25 @@ export function ComposerAttachMenu({
       }
     };
 
+    const handleReposition = () => {
+      if (portal) syncPortalPosition();
+    };
+
     document.addEventListener("mousedown", handleMouseDown);
     window.addEventListener("keydown", handleKeyDown, true);
+    if (portal) {
+      window.addEventListener("resize", handleReposition);
+      window.addEventListener("scroll", handleReposition, true);
+    }
     return () => {
       document.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("keydown", handleKeyDown, true);
+      if (portal) {
+        window.removeEventListener("resize", handleReposition);
+        window.removeEventListener("scroll", handleReposition, true);
+      }
     };
-  }, [menuOpen, closeMenu]);
+  }, [menuOpen, closeMenu, portal, syncPortalPosition]);
 
   useEffect(() => {
     if (menuOpen && linkViewOpen) {
@@ -131,6 +200,7 @@ export function ComposerAttachMenu({
   return (
     <div ref={containerRef} className="relative inline-flex items-center">
       <button
+        ref={triggerRef}
         type="button"
         data-testid={triggerTestId}
         aria-label="添加附件或指令"
@@ -169,15 +239,25 @@ export function ComposerAttachMenu({
         )}
       </button>
 
-      {menuOpen && (
-        <div
-          data-testid={menuTestId}
-          role={linkViewOpen ? "dialog" : "menu"}
-          aria-label={linkViewOpen ? "添加参考链接" : "附件与指令菜单"}
-          className={`gs-composer-popover absolute bottom-[calc(100%+8px)] left-0 z-30 rounded-2xl border p-1.5 text-xs ${
-            linkViewOpen ? "w-[288px] max-w-[calc(100vw-3rem)]" : "w-[228px]"
-          }`}
-        >
+      {menuOpen &&
+        (() => {
+          const popoverNode = (
+            <div
+              ref={popoverRef}
+              data-testid={menuTestId}
+              role={linkViewOpen ? "dialog" : "menu"}
+              aria-label={linkViewOpen ? "添加参考链接" : "附件与指令菜单"}
+              style={portal ? portalStyle : undefined}
+              className={`gs-composer-popover rounded-2xl border p-1.5 text-xs ${
+                portal
+                  ? ""
+                  : `absolute bottom-[calc(100%+8px)] left-0 z-30 ${
+                      linkViewOpen
+                        ? "w-[288px] max-w-[calc(100vw-3rem)]"
+                        : "w-[228px]"
+                    }`
+              }`}
+            >
           {linkViewOpen ? (
             <div data-testid={linkFormTestId} className="space-y-2 p-1.5">
               <div className="flex items-center justify-between gap-2">
@@ -326,8 +406,13 @@ export function ComposerAttachMenu({
               )}
             </div>
           )}
-        </div>
-      )}
+            </div>
+          );
+          if (portal && typeof document !== "undefined") {
+            return createPortal(popoverNode, document.body);
+          }
+          return popoverNode;
+        })()}
     </div>
   );
 }

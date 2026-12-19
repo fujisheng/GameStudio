@@ -327,9 +327,13 @@ describe("Sub-worker session top bar relocation and redundant controls removal (
 
     const updatedShell = screen.getByTestId("worker-chat-composer-shell");
     const buttons = within(updatedShell).getAllByRole("button");
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]).toHaveAttribute("data-testid", "drawer-steer-send");
-    await user.click(buttons[0]!);
+    expect(buttons).toHaveLength(2);
+    expect(
+      within(updatedShell).getByTestId("worker-attach-trigger-btn"),
+    ).toBeInTheDocument();
+    const sendBtn = within(updatedShell).getByTestId("drawer-steer-send");
+    expect(sendBtn).toBeInTheDocument();
+    await user.click(sendBtn);
     expect(onSend).toHaveBeenCalledTimes(1);
   });
 

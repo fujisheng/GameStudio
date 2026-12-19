@@ -24,6 +24,7 @@ interface DispatchAttachmentRow {
   id: string;
   project_id: string;
   message_id: string | null;
+  worker_trigger_id?: string | null;
   uploaded_by_user_id: string | null;
   name: string;
   mime_type: string;
@@ -490,7 +491,7 @@ export class DispatchAttachmentService {
           "ATTACHMENT_NOT_FOUND",
         );
       }
-      if (row.message_id) {
+      if (row.message_id || row.worker_trigger_id) {
         throw new ServiceError(
           `图片附件 '${id}' 已关联到其他消息，请重新上传`,
           400,
@@ -532,6 +533,25 @@ export class DispatchAttachmentService {
     }
   }
 
+  /** 将已上传图片绑定到 Worker 直发消息 triggerId（独立列规避 dispatch_messages 外键约束） */
+  bindAttachmentsToWorkerTrigger(
+    projectId: string,
+    triggerId: string,
+    attachmentIds: ReadonlyArray<string>,
+  ): void {
+    if (attachmentIds.length === 0) {
+      return;
+    }
+    const stmt = this.db.prepare(
+      `UPDATE dispatch_attachments
+       SET worker_trigger_id = ?
+       WHERE id = ? AND project_id = ?`,
+    );
+    for (const id of attachmentIds) {
+      stmt.run(triggerId, id, projectId);
+    }
+  }
+
   /** 读取关联到指定消息 triggerId 集合的图片附件，附带本地只读路径与 base64 数据供 ACP 多模态透传 */
   listPromptImagesForTriggers(
     projectId: string,
@@ -548,10 +568,10 @@ export class DispatchAttachmentService {
       const byMsg = this.db
         .prepare(
           `SELECT * FROM dispatch_attachments
-           WHERE project_id = ? AND message_id IN (${placeholders})
+           WHERE project_id = ? AND (message_id IN (${placeholders}) OR worker_trigger_id IN (${placeholders}))
            ORDER BY created_at ASC`,
         )
-        .all(projectId, ...cleanTriggers) as DispatchAttachmentRow[];
+        .all(projectId, ...cleanTriggers, ...cleanTriggers) as DispatchAttachmentRow[];
       for (const r of byMsg) {
         rowsById.set(r.id, r);
       }

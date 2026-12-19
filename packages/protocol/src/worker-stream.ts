@@ -3,6 +3,10 @@ import {
   CHAT_MESSAGE_MAX_QUOTES,
   ChatQuoteSchema,
 } from "./chat-quotes.js";
+import {
+  DISPATCH_MESSAGE_MAX_ATTACHMENTS,
+  DispatchAttachmentSchema,
+} from "./dispatch-attachments.js";
 
 /** Worker 实时对话流条目类型 */
 export const WorkerStreamEntryKindSchema = z.enum([
@@ -81,6 +85,7 @@ export const WorkerStreamEntrySchema = z.object({
   deliveryStatus: WorkerStreamDeliveryStatusSchema.nullable().optional(),
   triggerId: z.string().nullable().optional(),
   quotes: z.array(ChatQuoteSchema).optional(),
+  attachments: z.array(DispatchAttachmentSchema).optional(),
   streaming: z.boolean().optional(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
@@ -97,6 +102,7 @@ export const WorkerSessionSummarySchema = z.object({
   taskTitle: z.string().min(1),
   providerId: z.string().min(1),
   modelId: z.string().nullable().default(null),
+  modelEffort: z.string().nullable().optional(),
   effectiveModelLabel: z.string().min(1),
   driverSessionId: z.string().nullable().default(null),
   status: z.enum([
@@ -125,6 +131,11 @@ export const SendWorkerMessageSchema = z
   .object({
     message: z.string().max(4000).optional().default(""),
     interrupt: z.boolean().optional().default(false),
+    attachmentIds: z
+      .array(z.string().trim().min(1).max(120))
+      .max(DISPATCH_MESSAGE_MAX_ATTACHMENTS)
+      .optional()
+      .default([]),
     quotes: z
       .array(ChatQuoteSchema)
       .max(CHAT_MESSAGE_MAX_QUOTES)
@@ -134,11 +145,13 @@ export const SendWorkerMessageSchema = z
   .transform((data) => ({
     message: data.message.trim(),
     interrupt: data.interrupt,
+    attachmentIds: Array.from(new Set(data.attachmentIds)),
     ...(data.quotes.length > 0 ? { quotes: data.quotes } : {}),
   }))
   .refine(
     (data) =>
       data.message.length > 0 ||
+      data.attachmentIds.length > 0 ||
       Boolean(data.quotes?.some((q) => Boolean(q.note?.trim()))),
     {
       message: "消息内容不能为空",
