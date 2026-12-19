@@ -166,6 +166,44 @@ function formatJobClock(
 export function ExecutionInspectorDrawer() {
   const {
     executionDrawerOpen,
+    executionDrawerScope,
+    selectedExecutionJobId,
+    selectedExecutionProjectId,
+    selectedProjectId,
+    projects,
+  } = useStudio();
+
+  const isGlobalQueueMode =
+    executionDrawerScope === "global_queue" && !selectedExecutionJobId;
+  const inspectedProjectId =
+    selectedExecutionProjectId ??
+    (selectedProjectId !== "all" ? selectedProjectId : (projects[0]?.id ?? null));
+  const activeProject =
+    (inspectedProjectId
+      ? projects.find((p) => p.id === inspectedProjectId)
+      : null) ??
+    projects[0] ??
+    null;
+
+  const presence = useAnimatedPresence(
+    executionDrawerOpen && (isGlobalQueueMode || Boolean(activeProject)),
+    MOTION_DURATIONS.panel,
+  );
+
+  if (!presence.mounted || (!isGlobalQueueMode && !activeProject)) {
+    return null;
+  }
+
+  return <ExecutionInspectorDrawerBody presencePhase={presence.phase} />;
+}
+
+function ExecutionInspectorDrawerBody({
+  presencePhase,
+}: {
+  presencePhase: ReturnType<typeof useAnimatedPresence>["phase"];
+}) {
+  const {
+    executionDrawerOpen,
     executionDrawerTab,
     selectedExecutionJobId,
     selectedExecutionCapsuleId,
@@ -197,6 +235,7 @@ export function ExecutionInspectorDrawer() {
     bumpProjectDispatchVersion,
     subscribeWorkerStream,
     runtimeStatus,
+    wsStatus,
     refreshAll,
     reportCompletedJobsSnapshot,
     isCompletedJobUnread,
@@ -359,10 +398,6 @@ export function ExecutionInspectorDrawer() {
   const traceReqSeqRef = useRef(0);
   const sheetTouchStartYRef = useRef<number | null>(null);
   const [sheetDragY, setSheetDragY] = useState(0);
-  const presence = useAnimatedPresence(
-    executionDrawerOpen && (isGlobalQueueMode || Boolean(activeProject)),
-    MOTION_DURATIONS.panel,
-  );
 
   useEffect(() => {
     if (!executionDrawerOpen) {
@@ -1204,6 +1239,7 @@ export function ExecutionInspectorDrawer() {
     if (!executionDrawerOpen || !projectId || !hasActiveDrawerJob) {
       return;
     }
+    const pollIntervalMs = wsStatus === "connected" ? 8000 : 3000;
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) {
         return;
@@ -1219,12 +1255,13 @@ export function ExecutionInspectorDrawer() {
       } else if (executionDrawerTab === "trace") {
         void loadTrace();
       }
-    }, 3000);
+    }, pollIntervalMs);
     return () => clearInterval(timer);
   }, [
     executionDrawerOpen,
     projectId,
     hasActiveDrawerJob,
+    wsStatus,
     executionDrawerTab,
     structuredReportTargetKey,
     diffFilesTargetKey,
@@ -1235,10 +1272,6 @@ export function ExecutionInspectorDrawer() {
     getStructuredReportRefresher,
     getDiffFilesRefresher,
   ]);
-
-  if (!presence.mounted || (!isGlobalQueueMode && !activeProject)) {
-    return null;
-  }
 
   const drawerTabIndex =
     executionDrawerTab === "report"
@@ -1752,7 +1785,7 @@ export function ExecutionInspectorDrawer() {
     <>
       <div
         data-testid="execution-drawer-backdrop"
-        data-motion-state={presence.phase}
+        data-motion-state={presencePhase}
         onClick={() => {
           void triggerHapticFeedback("light");
           closeExecutionDrawer();
@@ -1765,7 +1798,7 @@ export function ExecutionInspectorDrawer() {
         data-docked="true"
         data-inspector-scope={inspectorScope}
         data-mobile-sheet="true"
-        data-motion-state={presence.phase}
+        data-motion-state={presencePhase}
         data-resizing={isResizing ? "true" : "false"}
         aria-label={
           isGlobalQueueMode

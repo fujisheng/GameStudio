@@ -265,6 +265,7 @@ export function ProjectDispatcherChatView({
     syncStatus,
     syncError,
     retrySyncNow,
+    wsStatus,
   } = useStudio();
 
   const activeProject =
@@ -825,14 +826,26 @@ export function ProjectDispatcherChatView({
     (state?.jobs ?? []).some((j) =>
       ["queued", "starting", "running", "needs_input"].includes(j.status),
     );
-  const refreshIntervalMs = hasActiveWork
-    ? 3000
-    : projectViewMode === "board"
-      ? 5000
-      : 8000;
+  const isDispatchPollingSubview =
+    projectViewMode === "chat" ||
+    projectViewMode === "board" ||
+    projectViewMode === "reports" ||
+    projectViewMode === "worker_session";
+  const wsConnected = wsStatus === "connected";
+  const refreshIntervalMs = wsConnected
+    ? hasActiveWork
+      ? 12_000
+      : projectViewMode === "board"
+        ? 15_000
+        : 30_000
+    : hasActiveWork
+      ? 3000
+      : projectViewMode === "board"
+        ? 5000
+        : 8000;
 
   useEffect(() => {
-    if (!projectId || !autoRefresh) {
+    if (!projectId || !autoRefresh || !isDispatchPollingSubview) {
       return;
     }
     const timer = setInterval(() => {
@@ -842,7 +855,7 @@ export function ProjectDispatcherChatView({
       void loadDispatch({ resetWindow: false });
     }, refreshIntervalMs);
     return () => clearInterval(timer);
-  }, [projectId, autoRefresh, refreshIntervalMs, loadDispatch]);
+  }, [projectId, autoRefresh, isDispatchPollingSubview, refreshIntervalMs, loadDispatch]);
 
   const triggerMessageHighlight = useCallback((messageId: string) => {
     setHighlightedMessageId(messageId);
@@ -1724,21 +1737,22 @@ export function ProjectDispatcherChatView({
       })
     : null;
 
-  const isLiveStage =
-    derivedStatus?.stage === "received" ||
-    derivedStatus?.stage === "planning" ||
-    derivedStatus?.stage === "working";
+  // Elapsed seconds tick inside TurnExecutionStatusCard; parent only wakes once when planning timeout expires
+  const needsPlanningTimeoutCheck =
+    (derivedStatus?.stage === "received" || derivedStatus?.stage === "planning") &&
+    Number.isFinite(planningTimeoutMs) &&
+    planningTimeoutMs > 0;
 
   useEffect(() => {
-    if (!isLiveStage) {
+    if (!needsPlanningTimeoutCheck || !derivedStatus) {
       return;
     }
-    setNowMs(Date.now());
-    const timer = setInterval(() => {
+    const remainingMs = Math.max(250, planningTimeoutMs - derivedStatus.elapsedMs + 50);
+    const timer = setTimeout(() => {
       setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [isLiveStage]);
+    }, remainingMs);
+    return () => clearTimeout(timer);
+  }, [needsPlanningTimeoutCheck, planningTimeoutMs, derivedStatus?.stage, derivedStatus?.elapsedMs]);
 
   useEffect(() => {
     if (

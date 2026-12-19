@@ -2180,6 +2180,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         ? raw.pendingDecisions
         : [],
     };
+    const prevOverview = dispatchOverviewRef.current;
+    try {
+      if (JSON.stringify(prevOverview) === JSON.stringify(normalizedOverview)) {
+        return;
+      }
+    } catch {
+      // Fallback to applying update
+    }
     dispatchOverviewRef.current = normalizedOverview;
     setDispatchOverview(normalizedOverview);
     if (userRef.current) {
@@ -2255,14 +2263,30 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           api.getSubscriptionUsage(false),
         ]);
     if (runtimeRes.status === "fulfilled" && runtimeRes.value?.status) {
-      setRuntimeStatus(runtimeRes.value.status);
+      const nextRuntime = runtimeRes.value.status;
+      setRuntimeStatus((prev) => {
+        try {
+          if (prev && JSON.stringify(prev) === JSON.stringify(nextRuntime)) {
+            return prev;
+          }
+        } catch {}
+        return nextRuntime;
+      });
     }
     if (settingsRes.status === "fulfilled" && settingsRes.value?.settings) {
       applyStudioSettingsIfChanged(settingsRes.value.settings);
     }
     if (usageRes.status === "fulfilled" && usageRes.value?.usage) {
-      setSubscriptionUsage(usageRes.value.usage);
-      setSubscriptionUsageError(null);
+      const nextUsage = usageRes.value.usage;
+      setSubscriptionUsage((prev) => {
+        try {
+          if (prev && JSON.stringify(prev) === JSON.stringify(nextUsage)) {
+            return prev;
+          }
+        } catch {}
+        return nextUsage;
+      });
+      setSubscriptionUsageError((prev) => (prev === null ? prev : null));
     } else if (usageRes.status === "rejected") {
       setSubscriptionUsageError(
         usageRes.reason instanceof Error
@@ -3260,6 +3284,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           break;
         }
         case "worker.stream": {
+          const listeners = workerStreamListenersRef.current.get(ev.ticketId);
+          if (listeners && listeners.size > 0) {
+            const payload = {
+              projectId: ev.projectId,
+              ticketId: ev.ticketId,
+              assignmentId: ev.assignmentId ?? null,
+              entry: ev.entry,
+              liveActivity: ev.liveActivity ?? null,
+              ts: ev.ts,
+            };
+            for (const fn of listeners) {
+              try {
+                fn(payload);
+              } catch {}
+            }
+          }
           setLiveWorkerActivityByTicketId((prev) => {
             const existing = prev[ev.ticketId];
             const nowTs = ev.ts || Date.now();
@@ -3290,6 +3330,25 @@ export function StudioProvider({ children }: { children: ReactNode }) {
                   consecutiveFailureStreak: existing?.activity.consecutiveFailureStreak ?? 0,
                 };
             const nextSnippet = summarizeStreamEntrySnippet(ev.entry) ?? existing?.latestSnippet ?? null;
+            if (existing) {
+              const phaseUnchanged = existing.activity.phase === activity.phase;
+              const toolUnchanged =
+                (existing.activity.currentToolTitle ?? null) ===
+                (activity.currentToolTitle ?? null);
+              const countUnchanged =
+                existing.activity.toolCallCount === activity.toolCallCount &&
+                existing.activity.consecutiveFailureStreak ===
+                  activity.consecutiveFailureStreak;
+              const withinThrottleWindow = nowTs - existing.updatedAt < 500;
+              if (
+                phaseUnchanged &&
+                toolUnchanged &&
+                countUnchanged &&
+                (existing.latestSnippet === nextSnippet || withinThrottleWindow)
+              ) {
+                return prev;
+              }
+            }
             return {
               ...prev,
               [ev.ticketId]: {
@@ -3301,22 +3360,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
               },
             };
           });
-          const listeners = workerStreamListenersRef.current.get(ev.ticketId);
-          if (listeners && listeners.size > 0) {
-            const payload = {
-              projectId: ev.projectId,
-              ticketId: ev.ticketId,
-              assignmentId: ev.assignmentId ?? null,
-              entry: ev.entry,
-              liveActivity: ev.liveActivity ?? null,
-              ts: ev.ts,
-            };
-            for (const fn of listeners) {
-              try {
-                fn(payload);
-              } catch {}
-            }
-          }
           break;
         }
         case "lan.pairing_updated":
@@ -3518,14 +3561,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (authStatus !== "authenticated") {
       return;
     }
+    const intervalMs = wsStatus === "connected" ? 45_000 : 10_000;
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) {
         return;
       }
       void refreshRuntimeAndDispatch().catch(() => undefined);
-    }, 10000);
+    }, intervalMs);
     return () => clearInterval(timer);
-  }, [authStatus, refreshRuntimeAndDispatch]);
+  }, [authStatus, wsStatus, refreshRuntimeAndDispatch]);
 
   useEffect(() => {
     let active = true;
