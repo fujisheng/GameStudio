@@ -850,10 +850,10 @@ export function ProjectDispatcherChatView({
       ["queued", "starting", "running", "needs_input"].includes(j.status),
     );
   const isDispatchPollingSubview =
+    Boolean(focusedWorkerSessionJobId) ||
     projectViewMode === "chat" ||
     projectViewMode === "board" ||
-    projectViewMode === "reports" ||
-    projectViewMode === "worker_session";
+    projectViewMode === "reports";
   const wsConnected = wsStatus === "connected";
   const refreshIntervalMs = wsConnected
     ? hasActiveWork

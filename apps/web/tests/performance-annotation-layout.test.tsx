@@ -45,12 +45,8 @@ function makeController(annotations: ReportAnnotation[]): TargetReportAnnotation
     refresh: vi.fn(async () => {}),
     createAnnotation: vi.fn(async () => annotations[0]!),
     updateAnnotation: vi.fn(async () => annotations[0]!),
-    deleteAnnotation: vi.fn(async () => {}),
-    convertAnnotations: vi.fn(async () => ({
-      messageId: "m1",
-      annotationIds: [],
-      compiledPrompt: "",
-    })),
+    deleteAnnotation: vi.fn(async () => true),
+    convertAnnotations: vi.fn(async () => null),
   };
 }
 

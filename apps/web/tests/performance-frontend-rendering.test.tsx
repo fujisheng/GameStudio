@@ -121,7 +121,7 @@ describe("Frontend rendering, localized 1s clock, and WS-aware polling optimizat
       stage: "working",
       stageLabel: "执行中",
       headline: "后台正在并行推进",
-      detail: null,
+      detail: "",
       elapsedMs: 2_000,
       isPlanningCompat: false,
       steps: [
