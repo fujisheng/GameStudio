@@ -1823,12 +1823,24 @@ const TOOL_NAMES_BY_ROLE: Record<SessionRole, Set<string>> = {
   peer: new Set(PEER_TOOLS.map((t) => t.name)),
 };
 
+export type EgoBrowserMcpRpcHandler = (
+  body: Record<string, unknown>,
+) => Promise<Record<string, unknown> | null>;
+
+const EGO_BROWSER_ALLOWED_ROLES = new Set<SessionRole>([
+  "worker",
+  "explorer",
+  "integrator",
+]);
+
 export interface SchedulingMcpGatewayDeps {
   engine: SchedulingEngine;
   mergeQueue: MergeQueueService;
   streamStore?: WorkerStreamStore;
   callbacks?: SchedulingMcpCallbacks;
   getOutputLanguage?: () => OutputLanguage;
+  egoBrowserMcpHandler?: EgoBrowserMcpRpcHandler;
+  shouldMountEgoBrowserMcp?: () => boolean;
 }
 
 /**
@@ -1844,11 +1856,40 @@ export class SchedulingMcpGateway {
     Array<(ready: boolean) => void>
   >();
   private readonly callbacks: SchedulingMcpCallbacks;
+  private egoBrowserMcpHandler: EgoBrowserMcpRpcHandler | null;
+  private shouldMountEgoBrowserMcpFn: (() => boolean) | null;
   private server: http.Server | null = null;
   private boundPort: number | null = null;
 
   constructor(private readonly deps: SchedulingMcpGatewayDeps) {
     this.callbacks = deps.callbacks ?? {};
+    this.egoBrowserMcpHandler = deps.egoBrowserMcpHandler ?? null;
+    this.shouldMountEgoBrowserMcpFn = deps.shouldMountEgoBrowserMcp ?? null;
+  }
+
+  /** 动态挂载 Ego Light 内嵌浏览器 MCP 处理器（仅向 Worker/Explorer/Integrator 开放，严守 CONSTRAINTS §5） */
+  setEgoBrowserMcpBridge(
+    handler: EgoBrowserMcpRpcHandler | null,
+    shouldMount?: () => boolean,
+  ): void {
+    this.egoBrowserMcpHandler = handler;
+    this.shouldMountEgoBrowserMcpFn = shouldMount ?? null;
+  }
+
+  isEgoBrowserMcpAvailableForRole(role: SessionRole): boolean {
+    if (!this.egoBrowserMcpHandler) return false;
+    if (!EGO_BROWSER_ALLOWED_ROLES.has(role)) return false;
+    if (this.shouldMountEgoBrowserMcpFn) {
+      return this.shouldMountEgoBrowserMcpFn();
+    }
+    return true;
+  }
+
+  getEgoBrowserMcpUrl(token: string): string {
+    if (this.boundPort === null) {
+      throw new Error("SchedulingMcpGateway is not started");
+    }
+    return `http://127.0.0.1:${this.boundPort}/mcp/ego-browser/${token}`;
   }
 
   async start(): Promise<{ port: number; baseUrl: string }> {
@@ -1998,6 +2039,11 @@ export class SchedulingMcpGateway {
     res: http.ServerResponse,
   ): Promise<void> {
     const reqUrl = (req.url ?? "").split("?")[0] ?? "";
+    const egoMatch = /^\/mcp\/ego-browser\/([a-zA-Z0-9._-]+)$/.exec(reqUrl);
+    if (egoMatch) {
+      await this.handleEgoBrowserMcpRequest(req, res, egoMatch[1]!);
+      return;
+    }
     const match = /^\/mcp\/([a-zA-Z0-9._-]+)$/.exec(reqUrl);
     if (!match) {
       res.writeHead(404, { "Content-Type": "application/json" });
@@ -2085,6 +2131,109 @@ export class SchedulingMcpGateway {
     }
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(reply));
+  }
+
+  private async handleEgoBrowserMcpRequest(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    token: string,
+  ): Promise<void> {
+    const tokenRecord = this.tokens.get(token);
+    if (!tokenRecord) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Unauthorized or revoked MCP session token" }));
+      return;
+    }
+    // 严格隔离：总控（coordinator / global_coordinator）禁止调用浏览器工具
+    if (!EGO_BROWSER_ALLOWED_ROLES.has(tokenRecord.role)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: "FORBIDDEN_ROLE",
+          message: `Role '${tokenRecord.role}' is not allowed to invoke Ego Browser MCP tools`,
+        }),
+      );
+      return;
+    }
+    if (!this.egoBrowserMcpHandler || !this.isEgoBrowserMcpAvailableForRole(tokenRecord.role)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: "PLUGIN_DISABLED",
+          message: "Ego Browser plugin or Worker MCP mounting is disabled",
+        }),
+      );
+      return;
+    }
+
+    if (req.method === "GET") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      res.write(": connected\n\n");
+      this.sseClients.add(res);
+      req.on("close", () => {
+        this.sseClients.delete(res);
+      });
+      return;
+    }
+
+    if (req.method !== "POST") {
+      res.writeHead(405, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "Method not allowed" }));
+      return;
+    }
+
+    const bodyText = await new Promise<string>((resolve) => {
+      let acc = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk) => {
+        acc += chunk;
+      });
+      req.on("end", () => resolve(acc));
+    });
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(bodyText);
+    } catch {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: null,
+          error: { code: -32700, message: "Parse error" },
+        }),
+      );
+      return;
+    }
+
+    try {
+      const result = await this.egoBrowserMcpHandler(
+        (parsed && typeof parsed === "object" ? parsed : {}) as Record<string, unknown>,
+      );
+      if (result === null) {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: (parsed as { id?: unknown })?.id ?? null,
+          error: {
+            code: -32000,
+            message: err instanceof Error ? err.message : String(err),
+          },
+        }),
+      );
+    }
   }
 
   private async handleJsonRpcMessage(

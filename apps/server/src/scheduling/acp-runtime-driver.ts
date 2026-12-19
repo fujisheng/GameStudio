@@ -372,17 +372,34 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       preferredTransport === "http" ||
       (preferredTransport !== "stdio" && supportsHttpMcp);
 
+    const servers: Array<Record<string, unknown>> = [];
     if (useHttp) {
-      return [
-        {
-          type: "http",
-          name: serverName,
-          url: httpUrl,
-          headers: [],
-        },
-      ];
+      servers.push({
+        type: "http",
+        name: serverName,
+        url: httpUrl,
+        headers: [],
+      });
+    } else {
+      servers.push(buildStdioBridgeServerConfig(serverName, httpUrl));
     }
-    return [buildStdioBridgeServerConfig(serverName, httpUrl)];
+
+    // 仅当 Ego Browser 插件启用且允许挂载时，为 Worker / Explorer / Integrator 自动附加 gs-ego-browser MCP
+    if (this.options.mcpGateway.isEgoBrowserMcpAvailableForRole?.(role)) {
+      const egoUrl = this.options.mcpGateway.getEgoBrowserMcpUrl(mcpToken);
+      if (useHttp) {
+        servers.push({
+          type: "http",
+          name: "gs-ego-browser",
+          url: egoUrl,
+          headers: [],
+        });
+      } else {
+        servers.push(buildStdioBridgeServerConfig("gs-ego-browser", egoUrl));
+      }
+    }
+
+    return servers;
   }
 
   private resolveCoordinatorDir(

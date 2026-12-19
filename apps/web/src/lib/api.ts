@@ -212,6 +212,18 @@ import type {
   WorkspaceQuickRoot,
   BrowseWorkspaceDirsResponse,
   CustomPluginPreviewStatusResponse,
+  EgoBrowserCdpBody,
+  EgoBrowserConsoleEntry,
+  EgoBrowserCreateTabBody,
+  EgoBrowserEvaluateBody,
+  EgoBrowserInteractBody,
+  EgoBrowserLaunchBody,
+  EgoBrowserMode,
+  EgoBrowserNavigateBody,
+  EgoBrowserSnapshot,
+  EgoBrowserStatusResponse,
+  EgoBrowserViewportBody,
+  EgoLocalTaskSpace,
   GenerateUnitySampleBody,
   ListStudioPluginsQuery,
   PluginSettingField,
@@ -4225,6 +4237,227 @@ export const api = {
         body: JSON.stringify(payload),
       },
     );
+  },
+
+  /** Ego Light 内嵌浏览器插件：获取内核状态、探测信息与 MCP 配置 */
+  getEgoBrowserStatus(refresh = false) {
+    return requestJson<EgoBrowserStatusResponse>(
+      refresh
+        ? "/api/plugins/ego-browser/status?refresh=1"
+        : "/api/plugins/ego-browser/status",
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：启动无头内核 */
+  launchEgoBrowser(payload: EgoBrowserLaunchBody = {}) {
+    return requestJson<EgoBrowserStatusResponse>(
+      "/api/plugins/ego-browser/launch",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：停止内核 */
+  stopEgoBrowser() {
+    return requestJson<EgoBrowserStatusResponse>(
+      "/api/plugins/ego-browser/stop",
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：切换运行模式（独立内嵌内核 / 复用本机登录态） */
+  setEgoBrowserMode(mode: EgoBrowserMode) {
+    return requestJson<EgoBrowserStatusResponse>(
+      "/api/plugins/ego-browser/mode",
+      {
+        method: "PATCH",
+        body: JSON.stringify({ mode }),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：新建标签页 */
+  createEgoBrowserTab(payload: EgoBrowserCreateTabBody = {}) {
+    return requestJson<EgoBrowserStatusResponse>(
+      "/api/plugins/ego-browser/tabs",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：激活标签页 */
+  activateEgoBrowserTab(tabId: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      `/api/plugins/ego-browser/tabs/${encodeURIComponent(tabId)}/activate`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：关闭标签页 */
+  closeEgoBrowserTab(tabId: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      `/api/plugins/ego-browser/tabs/${encodeURIComponent(tabId)}`,
+      {
+        method: "DELETE",
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：导航 */
+  navigateEgoBrowser(payload: EgoBrowserNavigateBody) {
+    return requestJson<EgoBrowserStatusResponse>(
+      "/api/plugins/ego-browser/navigate",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：刷新/后退/前进 */
+  reloadEgoBrowser(tabId?: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      "/api/plugins/ego-browser/reload",
+      {
+        method: "POST",
+        body: JSON.stringify(tabId ? { tabId } : {}),
+      },
+    );
+  },
+
+  goBackEgoBrowser(tabId?: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      "/api/plugins/ego-browser/back",
+      {
+        method: "POST",
+        body: JSON.stringify(tabId ? { tabId } : {}),
+      },
+    );
+  },
+
+  goForwardEgoBrowser(tabId?: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      "/api/plugins/ego-browser/forward",
+      {
+        method: "POST",
+        body: JSON.stringify(tabId ? { tabId } : {}),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：调整视口尺寸 */
+  setEgoBrowserViewport(payload: EgoBrowserViewportBody) {
+    return requestJson<EgoBrowserStatusResponse>(
+      "/api/plugins/ego-browser/viewport",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：抓取无障碍语义 DOM 快照 */
+  captureEgoBrowserSnapshot(tabId?: string) {
+    return requestJson<EgoBrowserSnapshot>(
+      "/api/plugins/ego-browser/snapshot",
+      {
+        method: "POST",
+        body: JSON.stringify(tabId ? { tabId } : {}),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：单帧 PNG 截图 */
+  captureEgoBrowserScreenshot(payload: { tabId?: string; fullPage?: boolean } = {}) {
+    return requestJson<{
+      tabId: string;
+      format: "png";
+      dataBase64: string;
+      savedPath: string | null;
+      timestamp: number;
+    }>("/api/plugins/ego-browser/screenshot", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** Ego Light 内嵌浏览器插件：语义交互（@ref 点击/填充/按键） */
+  interactEgoBrowser(payload: EgoBrowserInteractBody) {
+    return requestJson<{ ok: true; detail: string }>(
+      "/api/plugins/ego-browser/interact",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：页面 JS 求值 */
+  evaluateEgoBrowser(payload: EgoBrowserEvaluateBody) {
+    return requestJson<{
+      tabId: string;
+      type: string;
+      value: unknown;
+      exception: string | null;
+    }>("/api/plugins/ego-browser/eval", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** Ego Light 内嵌浏览器插件：发送原生 CDP 指令 */
+  sendEgoBrowserCdp(payload: EgoBrowserCdpBody) {
+    return requestJson<{
+      tabId: string | null;
+      method: string;
+      result: Record<string, unknown>;
+    }>("/api/plugins/ego-browser/cdp", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /** Ego Light 内嵌浏览器插件：读取控制台日志 */
+  getEgoBrowserConsole(limit = 100, clear = false) {
+    return requestJson<{ entries: EgoBrowserConsoleEntry[] }>(
+      `/api/plugins/ego-browser/console?limit=${encodeURIComponent(String(limit))}${clear ? "&clear=1" : ""}`,
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：列举本机已安装 Ego Lite 桌面版 TaskSpace */
+  listEgoBrowserLocalSpaces() {
+    return requestJson<{ spaces: EgoLocalTaskSpace[] }>(
+      "/api/plugins/ego-browser/local-spaces",
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：在本机桌面版 Ego Lite 打开 URL */
+  openEgoBrowserLocalUrl(url: string) {
+    return requestJson<{ title: string; url: string; snapshot: string }>(
+      "/api/plugins/ego-browser/local-open",
+      {
+        method: "POST",
+        body: JSON.stringify({ url }),
+      },
+    );
+  },
+
+  /** Ego Light 内嵌浏览器插件：将本机 Ego TaskSpace 交还用户接管 */
+  handOffEgoBrowserLocal() {
+    return requestJson<{ ok: true }>("/api/plugins/ego-browser/local-handoff", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
   },
 
   /** 通用自定义游戏预览插件：查询可预览构建状态 */

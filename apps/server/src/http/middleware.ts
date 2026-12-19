@@ -37,6 +37,7 @@ import type { LanPairingService } from "../services/lan-pairing-service.js";
 import type { TaskService } from "../services/task-service.js";
 import type { StudioPluginService } from "../services/studio-plugin-service.js";
 import type { UnityPreviewService } from "../services/unity-preview-service.js";
+import type { EgoBrowserService } from "../services/ego-browser/ego-browser-service.js";
 import type { UpdateDistributionService } from "../services/update-distribution-service.js";
 import type { WorkflowService } from "../services/workflow-service.js";
 
@@ -234,6 +235,7 @@ export interface AppContext {
   updateDistributionService: UpdateDistributionService;
   studioPluginService: StudioPluginService;
   unityPreviewService: UnityPreviewService;
+  egoBrowserService: EgoBrowserService;
   onRequestServerRestart?: ServerRestartHook;
 }
 
