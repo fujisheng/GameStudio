@@ -597,26 +597,38 @@ export class WsHub {
 
   /** 按项目作用域广播实时事件给已鉴权 Web/PWA 客户端（严格校验用户项目权限，projectId 为 null 时全局广播） */
   broadcastToWeb(projectId: string | null, ev: ServerToWebEvent): void {
-    const payload = JSON.stringify(ev);
+    let payload: string | null = null;
+    const accessByUserId = projectId !== null ? new Map<string, boolean>() : null;
     for (const [ws, state] of this.clientSockets) {
       if (ws.readyState !== WebSocket.OPEN) {
         continue;
       }
       if (
+        state.subscribedProjectId !== null &&
         projectId !== null &&
-        !this.deps.authService.canUserAccessProject(state.userId, projectId)
+        state.subscribedProjectId !== projectId
       ) {
         continue;
       }
-      if (
-        state.subscribedProjectId === null ||
-        projectId === null ||
-        state.subscribedProjectId === projectId
-      ) {
-        this.safeWsSend(ws, payload, () => {
-          this.clientSockets.delete(ws);
-        });
+      if (projectId !== null && accessByUserId !== null) {
+        let allowed = accessByUserId.get(state.userId);
+        if (allowed === undefined) {
+          allowed = this.deps.authService.canUserAccessProject(
+            state.userId,
+            projectId,
+          );
+          accessByUserId.set(state.userId, allowed);
+        }
+        if (!allowed) {
+          continue;
+        }
       }
+      if (payload === null) {
+        payload = JSON.stringify(ev);
+      }
+      this.safeWsSend(ws, payload, () => {
+        this.clientSockets.delete(ws);
+      });
     }
   }
 
