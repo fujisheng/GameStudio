@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  DiscoveredProviderModelSchema,
   normalizeLegacyModelSelection,
   normalizeModelFallbackPolicy,
   normalizeTaskTypeRoutingConfig,
   parseModelDisplayMeta,
-  resolveEffortDisplayMeta,
   type DiscoveredProviderModel,
 } from "../src/index.js";
 
@@ -166,46 +166,24 @@ describe("model effort routing protocol helpers", () => {
     });
   });
 
-  it("resolves human-friendly effort display metadata with signal levels", () => {
-    expect(resolveEffortDisplayMeta("none")).toEqual({
-      label: "None",
-      zhHint: "关闭",
-      level: 0,
+  it("preserves raw supportedEfforts option values and names in DiscoveredProviderModelSchema", () => {
+    const parsed = DiscoveredProviderModelSchema.parse({
+      id: "gemini-4-neon",
+      name: "Gemini Neon",
+      defaultEffort: "high",
+      supportedEfforts: [
+        { value: "low", name: "Low" },
+        { value: "medium", name: "Medium" },
+        { value: "high", name: "High" },
+        { value: "xhigh", name: "Extra" },
+      ],
     });
-    expect(resolveEffortDisplayMeta("minimal")).toEqual({
-      label: "Minimal",
-      zhHint: "极简",
-      level: 1,
-    });
-    expect(resolveEffortDisplayMeta("low")).toEqual({
-      label: "Low",
-      zhHint: "低",
-      level: 1,
-    });
-    expect(resolveEffortDisplayMeta("medium")).toEqual({
-      label: "Medium",
-      zhHint: "中",
-      level: 2,
-    });
-    expect(resolveEffortDisplayMeta("high")).toEqual({
-      label: "High",
-      zhHint: "高",
-      level: 3,
-    });
-    expect(resolveEffortDisplayMeta("xhigh", "Extra")).toEqual({
-      label: "Extra",
-      zhHint: "超高",
-      level: 4,
-    });
-    expect(resolveEffortDisplayMeta("max")).toEqual({
-      label: "Max",
-      zhHint: "最高",
-      level: 4,
-    });
-    expect(resolveEffortDisplayMeta("turbo", "Turbo")).toEqual({
-      label: "Turbo",
-      zhHint: "",
-      level: 2,
-    });
+
+    expect(parsed.supportedEfforts).toEqual([
+      { value: "low", name: "Low" },
+      { value: "medium", name: "Medium" },
+      { value: "high", name: "High" },
+      { value: "xhigh", name: "Extra" },
+    ]);
   });
 });

@@ -1,4 +1,4 @@
--- GameStudio 升级迁移 032：Worker 实时会话消息图片附件持久化与独立触发器绑定（规避 dispatch_messages 外键冲突）
+-- GameStudio 升级迁移 033：Worker 实时会话消息图片附件持久化与独立触发器绑定（规避 dispatch_messages 外键冲突）
 
 ALTER TABLE dispatch_attachments ADD COLUMN worker_trigger_id TEXT;
 

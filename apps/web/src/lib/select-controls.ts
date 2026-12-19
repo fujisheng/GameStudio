@@ -5,7 +5,6 @@ export interface StudioSelectOption {
   hint?: string;
   badge?: string;
   keywords?: string;
-  effortLevel?: 0 | 1 | 2 | 3 | 4;
   fontFamily?: string;
 }
 

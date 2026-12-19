@@ -127,16 +127,27 @@ function normalizePassword(raw: string): string {
 
 /** 用户会话、多账号 RBAC 权限矩阵与 Runner 长期配对令牌管理服务 */
 export class AuthService {
+  private upgradedRbacColumnsCached = false;
+  private stmtGetUserById: Database.Statement | null = null;
+  private stmtGetProjectAccessByUserId: Database.Statement | null = null;
+
   constructor(
     private readonly db: Database.Database,
     private readonly config: ServerConfig,
   ) {}
 
   private hasUpgradedRbacColumns(): boolean {
+    if (this.upgradedRbacColumnsCached) {
+      return true;
+    }
     const rows = this.db
       .prepare("PRAGMA table_info(users)")
       .all() as Array<{ name: string }>;
-    return rows.some((r) => r.name === "permissions_json");
+    const upgraded = rows.some((r) => r.name === "permissions_json");
+    if (upgraded) {
+      this.upgradedRbacColumnsCached = true;
+    }
+    return upgraded;
   }
 
   private listProjectAccessByUserIds(userIds: string[]): Map<string, UserProjectAccess[]> {
@@ -145,15 +156,30 @@ export class AuthService {
       return result;
     }
 
-    const placeholders = userIds.map(() => "?").join(", ");
-    const rows = this.db
-      .prepare(
-        `SELECT id, user_id, project_id, permissions_override_json, created_at
-         FROM user_project_access
-         WHERE user_id IN (${placeholders})
-         ORDER BY created_at ASC`,
-      )
-      .all(...userIds) as UserProjectAccessRow[];
+    let rows: UserProjectAccessRow[];
+    if (userIds.length === 1) {
+      if (!this.stmtGetProjectAccessByUserId) {
+        this.stmtGetProjectAccessByUserId = this.db.prepare(
+          `SELECT id, user_id, project_id, permissions_override_json, created_at
+           FROM user_project_access
+           WHERE user_id = ?
+           ORDER BY created_at ASC`,
+        );
+      }
+      rows = this.stmtGetProjectAccessByUserId.all(
+        userIds[0]!,
+      ) as UserProjectAccessRow[];
+    } else {
+      const placeholders = userIds.map(() => "?").join(", ");
+      rows = this.db
+        .prepare(
+          `SELECT id, user_id, project_id, permissions_override_json, created_at
+           FROM user_project_access
+           WHERE user_id IN (${placeholders})
+           ORDER BY created_at ASC`,
+        )
+        .all(...userIds) as UserProjectAccessRow[];
+    }
 
     for (const row of rows) {
       const list = result.get(row.user_id) ?? [];
@@ -426,9 +452,12 @@ export class AuthService {
 
   /** 按用户 ID 读取完整账号实体 */
   getUserById(userId: string): AuthUser | null {
-    const row = this.db
-      .prepare("SELECT * FROM users WHERE id = ? LIMIT 1")
-      .get(userId) as UserRow | undefined;
+    if (!this.stmtGetUserById) {
+      this.stmtGetUserById = this.db.prepare(
+        "SELECT * FROM users WHERE id = ? LIMIT 1",
+      );
+    }
+    const row = this.stmtGetUserById.get(userId) as UserRow | undefined;
     if (!row) {
       return null;
     }

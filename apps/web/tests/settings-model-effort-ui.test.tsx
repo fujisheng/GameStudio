@@ -1,8 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_MODEL_FALLBACK_POLICY } from "@gamestudio/protocol";
 import { App } from "../src/App";
+import { ModelEffortSelect } from "../src/components/settings/SettingsControls";
 import { getStudioSelectOptionValues, selectStudioOption } from "./helpers/select-helper";
 
 function createProvidersFixture() {
@@ -486,5 +489,93 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
         effort: "max",
       },
     ]);
+  });
+
+  it("renders raw effort labels cleanly without signal bar glyphs or extra translated hints", async () => {
+    installBackend();
+    const user = userEvent.setup();
+    render(<App />);
+
+    const settingsView = await openModelSettings(user);
+    const dispEffort = within(settingsView).getByTestId("settings-dispatcher-effort");
+    const workerEffort = within(settingsView).getByTestId("settings-worker-effort");
+
+    await waitFor(() => {
+      expect(dispEffort).toHaveAttribute("data-value", "high");
+      expect(workerEffort).toHaveAttribute("data-value", "high");
+    });
+
+    // 设置视图中不得出现任何信号条元素
+    expect(settingsView.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
+
+    // 展开总控档位下拉：无信号条、严格展示原始档位名，不附带额外中文译注
+    await user.click(dispEffort);
+    const dispListbox = await screen.findByRole("listbox", { name: "总控模型档位" });
+    expect(dispListbox.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
+    const dispOptions = within(dispListbox).getAllByRole("option");
+    expect(
+      dispOptions
+        .filter((el) => el.getAttribute("data-value") !== "")
+        .map((el) => (el.textContent ?? "").trim()),
+    ).toEqual(["Low", "Medium", "High", "Extra"]);
+
+    // 选中「默认」后保留原始默认档位名（High），且无信号条
+    await user.click(dispOptions.find((el) => el.getAttribute("data-value") === "")!);
+    expect(dispEffort).toHaveAttribute("data-value", "");
+    expect(dispEffort.textContent).toContain("默认");
+    expect(dispEffort.textContent).toContain("High");
+    expect(dispEffort.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
+
+    // 切换到 OpenCode 的 qwen4-max 并验证原始档位名如实展示
+    const workerModel = within(settingsView).getByTestId("settings-worker-model");
+    await selectStudioOption(user, workerModel, "opencode-go/qwen4-max");
+    await user.click(workerEffort);
+    const workerListbox = await screen.findByRole("listbox", { name: "默认 Worker 模型档位" });
+    expect(workerListbox.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
+    expect(
+      within(workerListbox)
+        .getAllByRole("option")
+        .filter((el) => el.getAttribute("data-value") !== "")
+        .map((el) => (el.textContent ?? "").trim()),
+    ).toEqual(["None", "Low", "High", "Xhigh"]);
+    await user.keyboard("{Escape}");
+
+    // 检查 CSS 中不再保留信号条样式定义
+    const cssPath = path.resolve(process.cwd(), "apps/web/src/index.css");
+    const cssFallbackPath = path.resolve(process.cwd(), "src/index.css");
+    const resolvedCssPath = fs.existsSync(cssPath) ? cssPath : cssFallbackPath;
+    const cssSource = fs.readFileSync(resolvedCssPath, "utf8");
+    expect(cssSource).not.toContain(".gs-effort-bars");
+    expect(cssSource).not.toContain(".gs-effort-bar");
+  });
+
+  it("falls back to raw effort value when name is empty and preserves custom name verbatim", async () => {
+    const user = userEvent.setup();
+    render(
+      <ModelEffortSelect
+        testId="raw-effort-select"
+        ariaLabel="原始档位"
+        value="custom_tier"
+        onChange={vi.fn()}
+        supportedEfforts={[
+          { value: "custom_tier", name: "" },
+          { value: "xhigh", name: "XHigh" },
+        ]}
+      />,
+    );
+
+    const trigger = screen.getByTestId("raw-effort-select");
+    expect(trigger.textContent?.trim()).toBe("custom_tier");
+    expect(trigger.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
+
+    await user.click(trigger);
+    const listbox = await screen.findByRole("listbox", { name: "原始档位" });
+    expect(listbox.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
+    expect(
+      within(listbox)
+        .getAllByRole("option")
+        .filter((el) => el.getAttribute("data-value") !== "")
+        .map((el) => (el.textContent ?? "").trim()),
+    ).toEqual(["custom_tier", "XHigh"]);
   });
 });

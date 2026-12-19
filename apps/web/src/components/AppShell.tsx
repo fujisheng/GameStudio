@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -53,32 +55,62 @@ import {
   purgeCachesAndReloadLatestWeb,
 } from "../lib/web-build";
 import { AccountSecurityModal } from "./AccountSecurityModal";
-import { BoardView } from "./BoardView";
-import { CapabilitiesView } from "./CapabilitiesView";
-import { ChatsView } from "./ChatsView";
 import { CreateProjectModal } from "./CreateProjectModal";
 import { DashboardView } from "./DashboardView";
-import { DiscussionsView } from "./DiscussionsView";
 import { ExecutionInspectorDrawer } from "./ExecutionInspectorDrawer";
-import { GameCreatorStudioView } from "./GameCreatorStudioView";
 import { InboxView } from "./InboxView";
 import { LanPairingApprovalToast } from "./LanPairingApprovalToast";
 import { MobileAppHeader } from "./MobileAppHeader";
 import { MobileGlobalHomeView } from "./MobileGlobalHomeView";
 import { MobileNavDrawer } from "./MobileNavDrawer";
 import { NativeUpdateToast } from "./NativeUpdateToast";
-import { NodesAndGovernanceView } from "./NodesAndGovernanceView";
 import { ProjectDispatcherChatView } from "./ProjectDispatcherChatView";
-import { QuickTriageView } from "./QuickTriageView";
 import { StudioGlobalBoardView } from "./StudioGlobalBoardView";
 import { StudioGlobalDispatcherChatView } from "./StudioGlobalDispatcherChatView";
-import { StudioSettingsView } from "./StudioSettingsView";
 import { SubscriptionQuotaEntry } from "./SubscriptionQuotaEntry";
 import { TaskInspectorDrawer } from "./TaskInspectorDrawer";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
-import { UsersRbacView } from "./UsersRbacView";
-import { LaunchWorkflowModal, WorkflowsView } from "./WorkflowsView";
+
+const BoardView = lazy(() =>
+  import("./BoardView").then((m) => ({ default: m.BoardView })),
+);
+const CapabilitiesView = lazy(() =>
+  import("./CapabilitiesView").then((m) => ({ default: m.CapabilitiesView })),
+);
+const ChatsView = lazy(() =>
+  import("./ChatsView").then((m) => ({ default: m.ChatsView })),
+);
+const DiscussionsView = lazy(() =>
+  import("./DiscussionsView").then((m) => ({ default: m.DiscussionsView })),
+);
+const GameCreatorStudioView = lazy(() =>
+  import("./GameCreatorStudioView").then((m) => ({
+    default: m.GameCreatorStudioView,
+  })),
+);
+const NodesAndGovernanceView = lazy(() =>
+  import("./NodesAndGovernanceView").then((m) => ({
+    default: m.NodesAndGovernanceView,
+  })),
+);
+const QuickTriageView = lazy(() =>
+  import("./QuickTriageView").then((m) => ({ default: m.QuickTriageView })),
+);
+const StudioSettingsView = lazy(() =>
+  import("./StudioSettingsView").then((m) => ({
+    default: m.StudioSettingsView,
+  })),
+);
+const UsersRbacView = lazy(() =>
+  import("./UsersRbacView").then((m) => ({ default: m.UsersRbacView })),
+);
+const WorkflowsView = lazy(() =>
+  import("./WorkflowsView").then((m) => ({ default: m.WorkflowsView })),
+);
+const LaunchWorkflowModal = lazy(() =>
+  import("./WorkflowsView").then((m) => ({ default: m.LaunchWorkflowModal })),
+);
 
 const TAB_TITLES: Readonly<Record<StudioTab, string>> = {
   chat: "项目总控对话",
@@ -2770,7 +2802,9 @@ export function AppShell() {
                 : "gs-view-enter min-w-0"
             }
           >
-            {renderMainView()}
+            <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
+              {renderMainView()}
+            </Suspense>
           </div>
         </main>
       </div>
@@ -2780,7 +2814,9 @@ export function AppShell() {
       <TaskInspectorDrawer />
       <CreateProjectModal />
       <AccountSecurityModal />
-      <LaunchWorkflowModal />
+      <Suspense fallback={null}>
+        <LaunchWorkflowModal />
+      </Suspense>
       <LanPairingApprovalToast />
       <NativeUpdateToast serverVersion={healthz?.serverVersion ?? null} />
       {mobileExitHintVisible && (

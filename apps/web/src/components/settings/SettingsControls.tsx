@@ -2,7 +2,6 @@ import { useMemo, type ReactNode, type Ref } from "react";
 import {
   isModelFreeTier,
   parseModelDisplayMeta,
-  resolveEffortDisplayMeta,
   type DiscoveredModelEffortOption,
 } from "@gamestudio/protocol";
 import type { DiscoveredProviderModel } from "../../lib/api";
@@ -309,6 +308,11 @@ export function ModelSelect({
   );
 }
 
+function resolveRawEffortLabel(value: string, name?: string | null): string {
+  const cleanName = typeof name === "string" ? name.trim() : "";
+  return cleanName || value.trim();
+}
+
 /** 独立推理档位（effort / thought_level）选择器：随当前 CLI 与模型实时联动 */
 export function ModelEffortSelect({
   value,
@@ -342,13 +346,13 @@ export function ModelEffortSelect({
   const effectiveDisabled =
     disabled || (isModelExplicitlyUnsupported && !hasEfforts && !trimmedValue);
 
-  const defaultEffortMeta = useMemo(() => {
+  const defaultEffortLabel = useMemo(() => {
     const cleanDefault = defaultEffort?.trim();
     if (!cleanDefault || !hasEfforts) return null;
     const matched = supportedEfforts?.find(
       (opt) => opt.value.toLowerCase() === cleanDefault.toLowerCase(),
     );
-    return resolveEffortDisplayMeta(cleanDefault, matched?.name);
+    return resolveRawEffortLabel(cleanDefault, matched?.name);
   }, [defaultEffort, hasEfforts, supportedEfforts]);
 
   const selectOptions = useMemo<StudioSelectOptionOrGroup[]>(() => {
@@ -359,23 +363,20 @@ export function ModelEffortSelect({
       {
         value: "",
         label: emptyLabel,
-        hint: defaultEffortMeta?.label,
-        effortLevel: defaultEffortMeta?.level,
+        hint: defaultEffortLabel || undefined,
       },
     ];
     for (const opt of supportedEfforts ?? []) {
-      const meta = resolveEffortDisplayMeta(opt.value, opt.name);
+      const label = resolveRawEffortLabel(opt.value, opt.name);
       items.push({
         value: opt.value,
-        label: meta.label,
-        hint: meta.zhHint || undefined,
-        effortLevel: meta.level,
-        keywords: `${opt.value} ${opt.name} ${meta.zhHint}`.trim(),
+        label,
+        keywords: `${opt.value} ${opt.name}`.trim(),
       });
     }
     return items;
   }, [
-    defaultEffortMeta,
+    defaultEffortLabel,
     emptyLabel,
     hasEfforts,
     isModelExplicitlyUnsupported,
@@ -394,14 +395,14 @@ export function ModelEffortSelect({
       options={selectOptions}
       preserveUnknownValue
       triggerMeta={
-        !trimmedValue && defaultEffortMeta ? `· ${defaultEffortMeta.label}` : undefined
+        !trimmedValue && defaultEffortLabel ? `· ${defaultEffortLabel}` : undefined
       }
       title={
         isModelExplicitlyUnsupported && !hasEfforts
           ? "当前模型不支持推理档位调节"
           : undefined
       }
-      preferredMenuWidth={176}
+      preferredMenuWidth={148}
       size={size}
       className={className}
     />

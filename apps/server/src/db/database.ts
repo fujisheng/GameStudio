@@ -80,8 +80,15 @@ export function openDatabase(dataDir: string): Database.Database {
   const dbPath = path.join(dataDir, "gamestudio.db");
   const db = new Database(dbPath);
   db.pragma("journal_mode = WAL");
+  db.pragma("synchronous = NORMAL");
   db.pragma("foreign_keys = ON");
   db.pragma("busy_timeout = 5000");
+  db.pragma("temp_store = MEMORY");
+  try {
+    db.pragma("mmap_size = 134217728");
+  } catch {
+    // Ignore on filesystems/builds without mmap support
+  }
   return db;
 }
 

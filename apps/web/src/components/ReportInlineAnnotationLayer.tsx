@@ -198,9 +198,36 @@ export function ReportInlineAnnotationLayer({
       characterData: true,
     });
 
+    const COSMETIC_TRANSITION_PROPS = new Set([
+      "color",
+      "background-color",
+      "border-color",
+      "outline-color",
+      "opacity",
+      "box-shadow",
+      "fill",
+      "stroke",
+      "text-decoration-color",
+    ]);
+    const handleTransitionEnd = (event: Event) => {
+      const prop = (event as TransitionEvent).propertyName;
+      if (prop && COSMETIC_TRANSITION_PROPS.has(prop)) {
+        return;
+      }
+      const target = event.target as Node | null;
+      if (
+        target &&
+        target !== container &&
+        !container.contains(target) &&
+        !(target instanceof Node && target.contains(container))
+      ) {
+        return;
+      }
+      scheduleRecompute();
+    };
     const handleResize = () => scheduleRecompute();
     window.addEventListener("resize", handleResize);
-    window.addEventListener("transitionend", scheduleRecompute, true);
+    window.addEventListener("transitionend", handleTransitionEnd, true);
     container.addEventListener("animationend", scheduleRecompute);
 
     const fontSet = typeof document !== "undefined" ? document.fonts : undefined;
@@ -214,7 +241,7 @@ export function ReportInlineAnnotationLayer({
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
       window.removeEventListener("resize", handleResize);
-      window.removeEventListener("transitionend", scheduleRecompute, true);
+      window.removeEventListener("transitionend", handleTransitionEnd, true);
       container.removeEventListener("animationend", scheduleRecompute);
     };
   }, [active, containerRef, recomputeLayouts, scheduleRecompute]);

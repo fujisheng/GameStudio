@@ -72,6 +72,28 @@ export default defineConfig({
     },
   },
   plugins: [react(), tailwindcss(), writeBuildMetaPlugin(webBuildId, webAppVersion)],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const norm = id.replace(/\\/g, "/");
+          if (
+            /\/node_modules\/(react|react-dom|scheduler)\//.test(norm)
+          ) {
+            return "vendor-react";
+          }
+          if (
+            /\/node_modules\/(react-markdown|remark-|rehype-|unified|mdast-|micromark|hast-|unist-|vfile|property-information|comma-separated-tokens|space-separated-tokens|decode-named-character-reference|character-entities)/.test(
+              norm,
+            )
+          ) {
+            return "vendor-markdown";
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

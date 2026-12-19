@@ -97,6 +97,78 @@ export class EffectsQueue {
   private deferredTargetAt = Number.POSITIVE_INFINITY;
   private sweepTimer: ReturnType<typeof setInterval> | null = null;
   private activeDrainPromise: Promise<void> | null = null;
+  private stmtEnqueue: Database.Statement | null = null;
+  private stmtSelectDue: Database.Statement | null = null;
+  private stmtSelectReady: Database.Statement | null = null;
+  private stmtSelectNextDue: Database.Statement | null = null;
+  private stmtDeleteDone: Database.Statement | null = null;
+
+  private getStmtEnqueue(): Database.Statement {
+    if (!this.stmtEnqueue) {
+      this.stmtEnqueue = this.db.prepare(
+        `INSERT INTO scheduling_effects (
+           kind, effect_key, seq, generation, payload_json, due_at, attempts, last_error, created_at, updated_at
+         ) VALUES (?, ?, ?, 1, ?, ?, 0, NULL, ?, ?)
+         ON CONFLICT(kind, effect_key) DO UPDATE SET
+           generation = scheduling_effects.generation + 1,
+           payload_json = excluded.payload_json,
+           due_at = excluded.due_at,
+           attempts = 0,
+           last_error = NULL,
+           updated_at = excluded.updated_at`,
+      );
+    }
+    return this.stmtEnqueue;
+  }
+
+  private getStmtSelectDue(): Database.Statement {
+    if (!this.stmtSelectDue) {
+      this.stmtSelectDue = this.db.prepare(
+        `SELECT kind, effect_key, seq, generation, payload_json, due_at, attempts, last_error, created_at, updated_at
+         FROM scheduling_effects
+         WHERE due_at <= ?
+         ORDER BY seq ASC
+         LIMIT 64`,
+      );
+    }
+    return this.stmtSelectDue;
+  }
+
+  private getStmtSelectReady(): Database.Statement {
+    if (!this.stmtSelectReady) {
+      this.stmtSelectReady = this.db.prepare(
+        "SELECT kind, effect_key FROM scheduling_effects WHERE due_at <= ? ORDER BY seq ASC LIMIT 32",
+      );
+    }
+    return this.stmtSelectReady;
+  }
+
+  private getStmtSelectNextDue(): Database.Statement {
+    if (!this.stmtSelectNextDue) {
+      this.stmtSelectNextDue = this.db.prepare(
+        "SELECT MIN(due_at) AS next_due FROM scheduling_effects WHERE due_at > ?",
+      );
+    }
+    return this.stmtSelectNextDue;
+  }
+
+  private getStmtDeleteDone(): Database.Statement {
+    if (!this.stmtDeleteDone) {
+      this.stmtDeleteDone = this.db.prepare(
+        `DELETE FROM scheduling_effects
+         WHERE kind = ? AND effect_key = ? AND generation = ?`,
+      );
+    }
+    return this.stmtDeleteDone;
+  }
+
+  private resetCachedStatements(): void {
+    this.stmtEnqueue = null;
+    this.stmtSelectDue = null;
+    this.stmtSelectReady = null;
+    this.stmtSelectNextDue = null;
+    this.stmtDeleteDone = null;
+  }
 
   constructor(
     private readonly db: Database.Database,
@@ -160,20 +232,15 @@ export class EffectsQueue {
     const seq = ++this.nextSeq;
     const payloadJson = JSON.stringify(payload);
 
-    this.db
-      .prepare(
-        `INSERT INTO scheduling_effects (
-           kind, effect_key, seq, generation, payload_json, due_at, attempts, last_error, created_at, updated_at
-         ) VALUES (?, ?, ?, 1, ?, ?, 0, NULL, ?, ?)
-         ON CONFLICT(kind, effect_key) DO UPDATE SET
-           generation = scheduling_effects.generation + 1,
-           payload_json = excluded.payload_json,
-           due_at = excluded.due_at,
-           attempts = 0,
-           last_error = NULL,
-           updated_at = excluded.updated_at`,
-      )
-      .run(kind, effectKey, seq, payloadJson, dueAt, now, now);
+    this.getStmtEnqueue().run(
+      kind,
+      effectKey,
+      seq,
+      payloadJson,
+      dueAt,
+      now,
+      now,
+    );
 
     if (!this.stopped && !this.paused) {
       if (delay > 0) {
@@ -272,6 +339,7 @@ export class EffectsQueue {
     if (this.inFlightPromises.size > 0) {
       await Promise.allSettled([...this.inFlightPromises]);
     }
+    this.resetCachedStatements();
   }
 
   /** Trigger an immediate check when capacity/slots open up. */
@@ -390,15 +458,7 @@ export class EffectsQueue {
 
     const work = (async () => {
       const now = Date.now();
-      const rows = this.db
-        .prepare(
-          `SELECT kind, effect_key, seq, generation, payload_json, due_at, attempts, last_error, created_at, updated_at
-           FROM scheduling_effects
-           WHERE due_at <= ?
-           ORDER BY seq ASC
-           LIMIT 64`,
-        )
-        .all(now) as EffectRow[];
+      const rows = this.getStmtSelectDue().all(now) as EffectRow[];
 
       const parsedItems: EffectRecord[] = rows.map((row) => {
         let payload: Record<string, unknown> = {};
@@ -476,11 +536,10 @@ export class EffectsQueue {
       return;
     }
     const checkNow = Date.now();
-    const ready = this.db
-      .prepare(
-        "SELECT kind, effect_key FROM scheduling_effects WHERE due_at <= ? ORDER BY seq ASC LIMIT 32",
-      )
-      .all(checkNow) as Array<{ kind: EffectKind; effect_key: string }>;
+    const ready = this.getStmtSelectReady().all(checkNow) as Array<{
+      kind: EffectKind;
+      effect_key: string;
+    }>;
 
     const canRunAnother = ready.some((r) => {
       const reg = this.handlers.get(r.kind);
@@ -494,11 +553,9 @@ export class EffectsQueue {
       return;
     }
 
-    const futureRow = this.db
-      .prepare(
-        "SELECT MIN(due_at) AS next_due FROM scheduling_effects WHERE due_at > ?",
-      )
-      .get(checkNow) as { next_due: number | null } | undefined;
+    const futureRow = this.getStmtSelectNextDue().get(checkNow) as
+      | { next_due: number | null }
+      | undefined;
     if (futureRow?.next_due != null) {
       this.scheduleDeferredWake(futureRow.next_due);
     }
@@ -512,12 +569,7 @@ export class EffectsQueue {
     try {
       await run(item);
       if (!this.db.open || this.shuttingDown) return;
-      this.db
-        .prepare(
-          `DELETE FROM scheduling_effects
-           WHERE kind = ? AND effect_key = ? AND generation = ?`,
-        )
-        .run(item.kind, item.effectKey, item.generation);
+      this.getStmtDeleteDone().run(item.kind, item.effectKey, item.generation);
     } catch (err) {
       if (!this.db.open || this.shuttingDown || err instanceof EffectShutdownAbortError) {
         return;

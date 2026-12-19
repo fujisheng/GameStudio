@@ -86,7 +86,6 @@ import {
 import type { ProjectService } from "./project-service.js";
 import type { SkillService } from "./skill-service.js";
 import {
-  linkJobsToKnowledge,
   readKnowledgeTextFile,
   resolveKnowledgeRawFile,
   resolveProjectWorkspaceRoot,
@@ -2292,8 +2291,15 @@ export class DispatcherService {
     const project = this.projectService.getProjectById(projectId);
     const settings = this.getSettings();
     const workspaceRoot = resolveProjectWorkspaceRoot(project, thread);
-    const listing = scanProjectKnowledge(projectId, workspaceRoot, jobs);
-    const linked = linkJobsToKnowledge(jobs, listing.items);
+    const linked = new Map<
+      string,
+      { deliverables: KnowledgeItemRef[]; referencedDocs: KnowledgeItemRef[] }
+    >();
+    const listing = scanProjectKnowledge(projectId, workspaceRoot, jobs, {
+      outLinked: linked,
+    });
+    const preloadedTickets = this.schedulingOrchestrator.engine.listTickets(projectId);
+    const ticketById = new Map(preloadedTickets.map((t) => [t.id, t]));
     const enrichedJobs: OrcaWorkerJob[] = jobs.map((job) => {
       const refs = linked.get(job.id);
       const workerSessions = this.schedulingOrchestrator.getWorkerSessionSummaries(
@@ -2303,23 +2309,38 @@ export class DispatcherService {
       const liveActivity = this.schedulingOrchestrator.getWorkerLiveActivity(
         job.id,
       );
-      return this.enrichJobWithTicketFidelity({
-        ...job,
-        ...(refs
-          ? { deliverables: refs.deliverables, referencedDocs: refs.referencedDocs }
-          : {}),
-        liveActivity,
-        activeWorkersCount,
-        workerSessions,
-      });
+      return this.enrichJobWithTicketFidelity(
+        {
+          ...job,
+          ...(refs
+            ? { deliverables: refs.deliverables, referencedDocs: refs.referencedDocs }
+            : {}),
+          liveActivity,
+          activeWorkersCount,
+          workerSessions,
+        },
+        ticketById.get(job.id) ?? null,
+      );
     });
 
     const latestCompaction = getLatestCompaction(this.db, projectId);
-    const compactionsCount = listCompactions(this.db, projectId).length;
-    const pendingEvolutionsCount = this.evolutionService.listProposals({
-      projectId,
-      status: "draft",
-    }).length;
+    const compactionsCount = Math.min(
+      20,
+      (
+        this.db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM dispatch_compactions WHERE project_id = ?",
+          )
+          .get(projectId) as { count: number }
+      ).count,
+    );
+    const pendingEvolutionsCount = (
+      this.db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM evolution_proposals WHERE project_id = ? AND status = 'draft'",
+        )
+        .get(projectId) as { count: number }
+    ).count;
     const metrics = getProjectMetrics(this.db, projectId, settings.dailyBudgetUsd);
 
     let screenshots: Array<{ name: string; url: string }> | undefined;

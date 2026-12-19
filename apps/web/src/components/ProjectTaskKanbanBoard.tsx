@@ -267,6 +267,32 @@ function mapDagTaskToColumn(status: Task["status"]): KanbanColumnKey {
   }
 }
 
+function LiveJobElapsedLabel({
+  job,
+  fallbackNowMs,
+}: {
+  job: WorkerJob;
+  fallbackNowMs: number;
+}) {
+  const isRunning = job.status === "running" || job.status === "starting";
+  const [tickNowMs, setTickNowMs] = useState(() => fallbackNowMs);
+
+  useEffect(() => {
+    setTickNowMs(fallbackNowMs);
+  }, [fallbackNowMs]);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    setTickNowMs(Date.now());
+    const timer = setInterval(() => {
+      setTickNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isRunning]);
+
+  return <span className="shrink-0">{formatJobElapsed(job, isRunning ? tickNowMs : fallbackNowMs)}</span>;
+}
+
 function formatJobElapsed(job: WorkerJob, nowMs: number): string {
   if (job.status === "queued") {
     return "排队等待";
@@ -384,7 +410,7 @@ export function ProjectTaskKanbanBoard({
     setNowMs(Date.now());
     const timer = setInterval(() => {
       setNowMs(Date.now());
-    }, 1000);
+    }, 30_000);
     return () => clearInterval(timer);
   }, [hasActiveJob]);
 
@@ -2286,9 +2312,7 @@ export function ProjectTaskKanbanBoard({
                                   job.agentId}
                               </span>
                               <span>·</span>
-                              <span className="shrink-0">
-                                {formatJobElapsed(job, nowMs)}
-                              </span>
+                              <LiveJobElapsedLabel job={job} fallbackNowMs={nowMs} />
                               {job.gateStatus === "passed" && (
                                 <span
                                   title={UI_HELP_COPY.deterministicGate.body}

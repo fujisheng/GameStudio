@@ -10,7 +10,6 @@ import {
 import { createPortal } from "react-dom";
 import {
   parseModelDisplayMeta,
-  resolveEffortDisplayMeta,
   type DiscoveredModelEffortOption,
   type ModelSwitchMode,
 } from "@gamestudio/protocol";
@@ -20,6 +19,11 @@ import type {
 } from "../../lib/api";
 import { StudioIcon } from "../icons";
 import { sanitizeCleanBaseModels } from "../settings/SettingsControls";
+
+function resolveRawEffortLabel(value: string, name?: string | null): string {
+  const cleanName = typeof name === "string" ? name.trim() : "";
+  return cleanName || value.trim();
+}
 
 export interface ComposerModelSwitchResult {
   switchMode?: ModelSwitchMode | null;
@@ -371,27 +375,27 @@ export function ComposerModelSelector({
   const providerPrefix = providerId || "acp";
 
   const currentEffortTrimmed = (modelEffort ?? "").trim();
-  const effortMeta = useMemo(() => {
+  const effortDisplayLabel = useMemo(() => {
     if (currentEffortTrimmed) {
       const matched = supportedEfforts.find(
         (o) => o.value.toLowerCase() === currentEffortTrimmed.toLowerCase(),
       );
-      return resolveEffortDisplayMeta(currentEffortTrimmed, matched?.name);
+      return resolveRawEffortLabel(currentEffortTrimmed, matched?.name);
     }
     const def = currentModelMeta?.defaultEffort?.trim();
     if (def) {
       const matched = supportedEfforts.find(
         (o) => o.value.toLowerCase() === def.toLowerCase(),
       );
-      return resolveEffortDisplayMeta(def, matched?.name);
+      return resolveRawEffortLabel(def, matched?.name);
     }
     return null;
   }, [currentEffortTrimmed, currentModelMeta?.defaultEffort, supportedEfforts]);
 
   const effortTriggerLabel = currentEffortTrimmed
-    ? effortMeta?.label ?? currentEffortTrimmed
-    : effortMeta
-      ? `默认 · ${effortMeta.label}`
+    ? effortDisplayLabel || currentEffortTrimmed
+    : effortDisplayLabel
+      ? `默认 · ${effortDisplayLabel}`
       : "默认档位";
 
   const isSameTabAsCurrent =
@@ -701,7 +705,7 @@ export function ComposerModelSelector({
               )}
             </button>
             {supportedEfforts.map((opt) => {
-              const meta = resolveEffortDisplayMeta(opt.value, opt.name);
+              const label = resolveRawEffortLabel(opt.value, opt.name);
               const selected =
                 currentEffortTrimmed.toLowerCase() === opt.value.toLowerCase();
               return (
@@ -723,17 +727,10 @@ export function ComposerModelSelector({
                       : ""
                   }`}
                 >
-                  <span className="min-w-0 truncate">{meta.label}</span>
-                  <span className="flex shrink-0 items-center gap-1">
-                    {meta.zhHint && !selected && (
-                      <span className="text-[10px] gs-text-muted">
-                        {meta.zhHint}
-                      </span>
-                    )}
-                    {selected && (
-                      <StudioIcon name="check" size="xs" className="shrink-0" />
-                    )}
-                  </span>
+                  <span className="min-w-0 truncate">{label}</span>
+                  {selected && (
+                    <StudioIcon name="check" size="xs" className="shrink-0" />
+                  )}
                 </button>
               );
             })}

@@ -310,11 +310,16 @@ function findBestMatchInRoot(
   quote: string,
   prefix?: string | null,
   suffix?: string | null,
+  indexCache?: WeakMap<HTMLElement, AnnotatableTextIndex>,
 ): Range | null {
   const cleanQuote = normalizeWhitespace(quote);
   if (!cleanQuote) return null;
 
-  const index = buildAnnotatableTextIndex(root);
+  let index = indexCache?.get(root);
+  if (!index) {
+    index = buildAnnotatableTextIndex(root);
+    indexCache?.set(root, index);
+  }
   if (!index.text) return null;
 
   const candidates: string[] = [cleanQuote];
@@ -408,6 +413,7 @@ export function findSectionElement(
 export function findQuoteRangeInContainer(
   container: HTMLElement,
   anchor: ReportAnnotationAnchor,
+  indexCache?: WeakMap<HTMLElement, AnnotatableTextIndex>,
 ): Range | null {
   const quote = anchor.quoteText?.trim();
   if (!quote) return null;
@@ -419,6 +425,7 @@ export function findQuoteRangeInContainer(
       quote,
       anchor.prefixText,
       anchor.suffixText,
+      indexCache,
     );
     if (inSection) return inSection;
   }
@@ -428,6 +435,7 @@ export function findQuoteRangeInContainer(
     quote,
     anchor.prefixText,
     anchor.suffixText,
+    indexCache,
   );
 }
 
@@ -550,12 +558,13 @@ export function resolveAnnotationLayouts(
   annotations: ReadonlyArray<ReportAnnotation>,
 ): ResolvedAnnotationLayout[] {
   const containerRect = container.getBoundingClientRect();
+  const textIndexCache = new WeakMap<HTMLElement, AnnotatableTextIndex>();
 
   const preliminary = annotations.map((ann, idx) => {
     const indexNumber = idx + 1;
     const sectionEl = findSectionElement(container, ann.anchor.sectionKey);
     const range = ann.anchor.quoteText
-      ? findQuoteRangeInContainer(container, ann.anchor)
+      ? findQuoteRangeInContainer(container, ann.anchor, textIndexCache)
       : null;
 
     let rects: RelativeRect[] = [];

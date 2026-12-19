@@ -4071,26 +4071,6 @@ html[data-palette="amber"] {
   background-color: var(--gs-surface-subtle);
 }
 
-.gs-effort-bars {
-  height: 11px;
-  padding-bottom: 0.5px;
-}
-
-.gs-effort-bar {
-  width: 2.5px;
-  border-radius: 1px;
-  background-color: var(--gs-border-strong);
-  opacity: 0.42;
-  transition:
-    background-color var(--gs-dur-instant) var(--gs-ease-standard),
-    opacity var(--gs-dur-instant) var(--gs-ease-standard);
-}
-
-.gs-effort-bar[data-active="true"] {
-  background-color: currentColor;
-  opacity: 0.9;
-}
-
 /* 设置中心「CLI / 模型 / 档位」三列分排矩阵与容器查询自适应 */
 .gs-settings-content-container {
   container-type: inline-size;

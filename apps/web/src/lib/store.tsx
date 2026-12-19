@@ -2019,6 +2019,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const dispatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevDecisionCountRef = useRef<number | null>(null);
   const dagTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const liveWorkerActivityByTicketRef = useRef<
+    Record<string, LiveWorkerActivitySnapshot>
+  >({});
+  const workerActivityTrailingTimersRef = useRef<
+    Record<string, ReturnType<typeof setTimeout>>
+  >({});
+  const pendingWorkerActivityByTicketRef = useRef<
+    Record<string, LiveWorkerActivitySnapshot>
+  >({});
   const refreshAllInFlightRef = useRef<Promise<void> | null>(null);
   const refreshAllDirtyRef = useRef(false);
   const refreshAllOverrideUserRef = useRef<User | null | undefined>(undefined);
@@ -2076,6 +2085,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       clearTimeout(timer);
     }
     dagTimersRef.current = {};
+    for (const timer of Object.values(workerActivityTrailingTimersRef.current)) {
+      clearTimeout(timer);
+    }
+    workerActivityTrailingTimersRef.current = {};
+    pendingWorkerActivityByTicketRef.current = {};
   }, []);
 
   const bumpTaskVersion = useCallback((taskId: string) => {
@@ -2180,6 +2194,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         ? raw.pendingDecisions
         : [],
     };
+    const prevOverview = dispatchOverviewRef.current;
+    try {
+      if (JSON.stringify(prevOverview) === JSON.stringify(normalizedOverview)) {
+        return;
+      }
+    } catch {
+      // Fallback to applying update
+    }
     dispatchOverviewRef.current = normalizedOverview;
     setDispatchOverview(normalizedOverview);
     if (userRef.current) {
@@ -2255,14 +2277,30 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           api.getSubscriptionUsage(false),
         ]);
     if (runtimeRes.status === "fulfilled" && runtimeRes.value?.status) {
-      setRuntimeStatus(runtimeRes.value.status);
+      const nextRuntime = runtimeRes.value.status;
+      setRuntimeStatus((prev) => {
+        try {
+          if (prev && JSON.stringify(prev) === JSON.stringify(nextRuntime)) {
+            return prev;
+          }
+        } catch {}
+        return nextRuntime;
+      });
     }
     if (settingsRes.status === "fulfilled" && settingsRes.value?.settings) {
       applyStudioSettingsIfChanged(settingsRes.value.settings);
     }
     if (usageRes.status === "fulfilled" && usageRes.value?.usage) {
-      setSubscriptionUsage(usageRes.value.usage);
-      setSubscriptionUsageError(null);
+      const nextUsage = usageRes.value.usage;
+      setSubscriptionUsage((prev) => {
+        try {
+          if (prev && JSON.stringify(prev) === JSON.stringify(nextUsage)) {
+            return prev;
+          }
+        } catch {}
+        return nextUsage;
+      });
+      setSubscriptionUsageError((prev) => (prev === null ? prev : null));
     } else if (usageRes.status === "rejected") {
       setSubscriptionUsageError(
         usageRes.reason instanceof Error
@@ -3260,47 +3298,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           break;
         }
         case "worker.stream": {
-          setLiveWorkerActivityByTicketId((prev) => {
-            const existing = prev[ev.ticketId];
-            const nowTs = ev.ts || Date.now();
-            const derivedPhase: WorkerLiveActivityProtocol["phase"] =
-              ev.entry.kind === "tool_call" && ev.entry.toolStatus === "running"
-                ? "tool_running"
-                : ev.entry.kind === "thinking"
-                  ? "thinking"
-                  : ev.entry.kind === "assistant_message"
-                    ? "responding"
-                    : existing?.activity.phase ?? "thinking";
-            const activity: WorkerLiveActivityProtocol = ev.liveActivity
-              ? ev.liveActivity
-              : {
-                  phase: derivedPhase,
-                  currentToolTitle:
-                    derivedPhase === "tool_running"
-                      ? `${ev.entry.toolTitle ?? "tool"}${ev.entry.toolInputSummary ? ` ${ev.entry.toolInputSummary}` : ""}`.trim()
-                      : null,
-                  lastEventAt: nowTs,
-                  phaseStartedAt:
-                    existing?.activity.phase === derivedPhase
-                      ? existing.activity.phaseStartedAt
-                      : nowTs,
-                  toolCallCount:
-                    (existing?.activity.toolCallCount ?? 0) +
-                    (ev.entry.kind === "tool_call" && ev.entry.subject === "tool_call" ? 1 : 0),
-                  consecutiveFailureStreak: existing?.activity.consecutiveFailureStreak ?? 0,
-                };
-            const nextSnippet = summarizeStreamEntrySnippet(ev.entry) ?? existing?.latestSnippet ?? null;
-            return {
-              ...prev,
-              [ev.ticketId]: {
-                projectId: ev.projectId,
-                ticketId: ev.ticketId,
-                activity,
-                latestSnippet: nextSnippet,
-                updatedAt: nowTs,
-              },
-            };
-          });
           const listeners = workerStreamListenersRef.current.get(ev.ticketId);
           if (listeners && listeners.size > 0) {
             const payload = {
@@ -3317,6 +3314,100 @@ export function StudioProvider({ children }: { children: ReactNode }) {
               } catch {}
             }
           }
+          const committed = liveWorkerActivityByTicketRef.current[ev.ticketId];
+          const latestBase =
+            pendingWorkerActivityByTicketRef.current[ev.ticketId] ?? committed;
+          const nowTs = ev.ts || Date.now();
+          const derivedPhase: WorkerLiveActivityProtocol["phase"] =
+            ev.entry.kind === "tool_call" && ev.entry.toolStatus === "running"
+              ? "tool_running"
+              : ev.entry.kind === "thinking"
+                ? "thinking"
+                : ev.entry.kind === "assistant_message"
+                  ? "responding"
+                  : latestBase?.activity.phase ?? "thinking";
+          const activity: WorkerLiveActivityProtocol = ev.liveActivity
+            ? ev.liveActivity
+            : {
+                phase: derivedPhase,
+                currentToolTitle:
+                  derivedPhase === "tool_running"
+                    ? `${ev.entry.toolTitle ?? "tool"}${ev.entry.toolInputSummary ? ` ${ev.entry.toolInputSummary}` : ""}`.trim()
+                    : null,
+                lastEventAt: nowTs,
+                phaseStartedAt:
+                  latestBase?.activity.phase === derivedPhase
+                    ? latestBase.activity.phaseStartedAt
+                    : nowTs,
+                toolCallCount:
+                  (latestBase?.activity.toolCallCount ?? 0) +
+                  (ev.entry.kind === "tool_call" && ev.entry.subject === "tool_call" ? 1 : 0),
+                consecutiveFailureStreak: latestBase?.activity.consecutiveFailureStreak ?? 0,
+              };
+          const nextSnippet =
+            summarizeStreamEntrySnippet(ev.entry) ?? latestBase?.latestSnippet ?? null;
+          const nextSnapshot: LiveWorkerActivitySnapshot = {
+            projectId: ev.projectId,
+            ticketId: ev.ticketId,
+            activity,
+            latestSnippet: nextSnippet,
+            updatedAt: nowTs,
+          };
+
+          if (committed) {
+            const phaseUnchanged = committed.activity.phase === activity.phase;
+            const toolUnchanged =
+              (committed.activity.currentToolTitle ?? null) ===
+              (activity.currentToolTitle ?? null);
+            const countUnchanged =
+              committed.activity.toolCallCount === activity.toolCallCount &&
+              committed.activity.consecutiveFailureStreak ===
+                activity.consecutiveFailureStreak;
+            if (phaseUnchanged && toolUnchanged && countUnchanged) {
+              if (committed.latestSnippet === nextSnippet) {
+                break;
+              }
+              const elapsed = nowTs - committed.updatedAt;
+              if (elapsed < 500) {
+                pendingWorkerActivityByTicketRef.current[ev.ticketId] = nextSnapshot;
+                if (!workerActivityTrailingTimersRef.current[ev.ticketId]) {
+                  const ticketId = ev.ticketId;
+                  const delayMs = Math.max(16, 500 - Math.max(0, elapsed));
+                  workerActivityTrailingTimersRef.current[ticketId] = setTimeout(() => {
+                    delete workerActivityTrailingTimersRef.current[ticketId];
+                    const pending = pendingWorkerActivityByTicketRef.current[ticketId];
+                    delete pendingWorkerActivityByTicketRef.current[ticketId];
+                    if (!pending) return;
+                    liveWorkerActivityByTicketRef.current = {
+                      ...liveWorkerActivityByTicketRef.current,
+                      [ticketId]: pending,
+                    };
+                    setLiveWorkerActivityByTicketId((prev) => ({
+                      ...prev,
+                      [ticketId]: pending,
+                    }));
+                  }, delayMs);
+                }
+                break;
+              }
+            }
+          }
+
+          const existingTrailingTimer =
+            workerActivityTrailingTimersRef.current[ev.ticketId];
+          if (existingTrailingTimer) {
+            clearTimeout(existingTrailingTimer);
+            delete workerActivityTrailingTimersRef.current[ev.ticketId];
+          }
+          delete pendingWorkerActivityByTicketRef.current[ev.ticketId];
+          liveWorkerActivityByTicketRef.current = {
+            ...liveWorkerActivityByTicketRef.current,
+            [ev.ticketId]: nextSnapshot,
+          };
+          setLiveWorkerActivityByTicketId((prev) => ({
+            ...prev,
+            [ev.ticketId]: nextSnapshot,
+          }));
           break;
         }
         case "lan.pairing_updated":
@@ -3518,14 +3609,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (authStatus !== "authenticated") {
       return;
     }
+    const intervalMs = wsStatus === "connected" ? 45_000 : 10_000;
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) {
         return;
       }
       void refreshRuntimeAndDispatch().catch(() => undefined);
-    }, 10000);
+    }, intervalMs);
     return () => clearInterval(timer);
-  }, [authStatus, refreshRuntimeAndDispatch]);
+  }, [authStatus, wsStatus, refreshRuntimeAndDispatch]);
 
   useEffect(() => {
     let active = true;
@@ -3903,6 +3995,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setSubscriptionUsage(null);
     setSubscriptionUsageError(null);
     setLanDiscoveryStatus(null);
+    liveWorkerActivityByTicketRef.current = {};
     setLiveWorkerActivityByTicketId({});
     clearWorkerSessionFocus();
     prevLanPendingCountRef.current = null;

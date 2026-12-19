@@ -24,40 +24,6 @@ import {
 } from "../../lib/select-controls";
 import { getFlatControlSizeClass } from "../../lib/theme-tokens";
 
-/** 4 格单色推理档位强度指示条（仅使用 currentColor 与 --gs-border-strong，自适应双主题与 6 套调色板） */
-export function EffortSignalBars({
-  level,
-  muted = false,
-  className = "",
-}: {
-  level: 0 | 1 | 2 | 3 | 4;
-  muted?: boolean;
-  className?: string;
-}) {
-  const heights = [4, 6, 8, 10] as const;
-  return (
-    <span
-      aria-hidden="true"
-      data-level={level}
-      className={`gs-effort-bars inline-flex items-end gap-[1.5px] shrink-0 ${
-        muted ? "opacity-55" : ""
-      } ${className}`.trim()}
-    >
-      {heights.map((height, idx) => {
-        const active = level > 0 && idx < level;
-        return (
-          <span
-            key={height}
-            data-active={active ? "true" : "false"}
-            style={{ height: `${height}px` }}
-            className="gs-effort-bar"
-          />
-        );
-      })}
-    </span>
-  );
-}
-
 export interface StudioSelectProps {
   value: string;
   onChange: (nextValue: string) => void;
@@ -478,12 +444,6 @@ export function StudioSelect({
         }}
         className={`gs-select-option gs-no-press ${tabularNums ? "tabular-nums" : ""}`}
       >
-        {opt.effortLevel !== undefined && (
-          <EffortSignalBars
-            level={opt.effortLevel}
-            muted={opt.value === ""}
-          />
-        )}
         <span
           title={opt.hint ? `${opt.label} ${opt.hint}` : opt.label}
           className="min-w-0 flex-1 truncate text-left"
@@ -625,12 +585,6 @@ export function StudioSelect({
             size="xs"
             tone="muted"
             className="shrink-0"
-          />
-        )}
-        {selectedOption?.effortLevel !== undefined && (
-          <EffortSignalBars
-            level={selectedOption.effortLevel}
-            muted={selectedOption.value === ""}
           />
         )}
         <span

@@ -720,38 +720,3 @@ export function normalizeLegacyModelSelection(
 
   return { modelId, effort, matchedModel: null };
 }
-
-/** 将 ACP 推理档位枚举映射为友好名称、简洁中文释义与 0..4 强度等级 */
-export function resolveEffortDisplayMeta(
-  value: string,
-  rawName?: string | null,
-): { label: string; zhHint: string; level: 0 | 1 | 2 | 3 | 4 } {
-  const cleanValue = (value ?? "").trim();
-  const lower = cleanValue.toLowerCase();
-  const customName = typeof rawName === "string" ? rawName.trim() : "";
-
-  switch (lower) {
-    case "none":
-    case "off":
-      return { label: customName || "None", zhHint: "关闭", level: 0 };
-    case "minimal":
-      return { label: customName || "Minimal", zhHint: "极简", level: 1 };
-    case "low":
-      return { label: customName || "Low", zhHint: "低", level: 1 };
-    case "medium":
-    case "med":
-    case "balanced":
-      return { label: customName || "Medium", zhHint: "中", level: 2 };
-    case "high":
-      return { label: customName || "High", zhHint: "高", level: 3 };
-    case "xhigh":
-    case "extra":
-    case "extra_high":
-      return { label: customName || "Extra", zhHint: "超高", level: 4 };
-    case "max":
-    case "maximum":
-      return { label: customName || "Max", zhHint: "最高", level: 4 };
-    default:
-      return { label: customName || cleanValue, zhHint: "", level: 2 };
-  }
-}
