@@ -29,7 +29,6 @@ using Microsoft::WRL::ComPtr;
 constexpr wchar_t kSurfaceWindowClassName[] = L"GameStudioUnitySurfaceHostWnd";
 constexpr wchar_t kAllowedSharedPrefix[] = L"Local\\GameStudioUnitySurface_";
 constexpr UINT kMsgEnsureSwapChain = WM_APP + 1;
-constexpr ULONGLONG kDetachPumpTimeoutMs = 2000ULL;
 
 void WriteErr(char* err_buf, int32_t err_buf_len, const char* msg) {
     if (!err_buf || err_buf_len <= 0 || !msg) return;
@@ -195,6 +194,7 @@ struct GsWindowsSurfaceHost {
     std::atomic<bool> stop_requested{false};
     std::atomic<bool> visible{false};
     std::atomic<bool> force_reopen{false};
+    std::atomic<bool> device_reset_pending{false};
     std::atomic<bool> needs_swapchain_sync{false};
     std::atomic<bool> swapchain_post_inflight{false};
     std::atomic<bool> retry_post_swapchain{false};
@@ -238,9 +238,14 @@ void ServicePendingSwapChainOnUi(GsWindowsSurfaceHost* host) {
         return;
     }
 
-    const UINT target_w = host->pending_swap_w.load(std::memory_order_acquire);
-    const UINT target_h = host->pending_swap_h.load(std::memory_order_acquire);
-    if (host->needs_swapchain_sync.exchange(false, std::memory_order_acq_rel)) {
+    const bool do_sync = host->needs_swapchain_sync.exchange(false, std::memory_order_acq_rel);
+    const bool do_reset = host->device_reset_pending.exchange(false, std::memory_order_acq_rel);
+    if (do_sync || do_reset) {
+        const UINT target_w = host->pending_swap_w.load(std::memory_order_acquire);
+        const UINT target_h = host->pending_swap_h.load(std::memory_order_acquire);
+        if (do_reset) {
+            host->res.ResetAll();
+        }
         if (host->res.EnsureDevice() && target_w > 0 && target_h > 0) {
             host->res.EnsureSwapChainOnUi(host->child_hwnd, target_w, target_h);
         }
@@ -328,7 +333,8 @@ void RenderThreadMain(GsWindowsSurfaceHost* host) {
             std::lock_guard<std::mutex> lock(host->res_mutex);
             RenderResources& res = host->res;
 
-            if (!res.device || !res.device1 || !res.context || !res.swap_chain) {
+            if (host->device_reset_pending.load(std::memory_order_acquire) ||
+                !res.device || !res.device1 || !res.context || !res.swap_chain) {
                 need_swap_sync = true;
                 sync_w = host->pending_swap_w.load(std::memory_order_acquire);
                 sync_h = host->pending_swap_h.load(std::memory_order_acquire);
@@ -344,7 +350,8 @@ void RenderThreadMain(GsWindowsSurfaceHost* host) {
                     );
                     if (FAILED(open_hr) || !res.shared_tex) {
                         if (open_hr == DXGI_ERROR_DEVICE_REMOVED || open_hr == DXGI_ERROR_DEVICE_RESET) {
-                            res.ResetAll();
+                            res.ResetShared();
+                            host->device_reset_pending.store(true, std::memory_order_release);
                             need_swap_sync = true;
                             sync_w = host->pending_swap_w.load(std::memory_order_acquire);
                             sync_h = host->pending_swap_h.load(std::memory_order_acquire);
@@ -373,7 +380,8 @@ void RenderThreadMain(GsWindowsSurfaceHost* host) {
                         const HRESULT buf_hr = res.swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer));
                         if (FAILED(buf_hr) || !back_buffer) {
                             if (buf_hr == DXGI_ERROR_DEVICE_REMOVED || buf_hr == DXGI_ERROR_DEVICE_RESET) {
-                                res.ResetAll();
+                                res.ResetShared();
+                                host->device_reset_pending.store(true, std::memory_order_release);
                                 need_swap_sync = true;
                                 sync_w = host->pending_swap_w.load(std::memory_order_acquire);
                                 sync_h = host->pending_swap_h.load(std::memory_order_acquire);
@@ -410,7 +418,8 @@ void RenderThreadMain(GsWindowsSurfaceHost* host) {
                                     sleep_ms = 16;
                                 } else if (present_hr == DXGI_ERROR_DEVICE_REMOVED ||
                                            present_hr == DXGI_ERROR_DEVICE_RESET) {
-                                    res.ResetAll();
+                                    res.ResetShared();
+                                    host->device_reset_pending.store(true, std::memory_order_release);
                                     need_swap_sync = true;
                                     sync_w = host->pending_swap_w.load(std::memory_order_acquire);
                                     sync_h = host->pending_swap_h.load(std::memory_order_acquire);
@@ -589,21 +598,16 @@ void gs_windows_surface_detach(GsWindowsSurfaceHost* host) {
 
     if (host->render_thread.joinable()) {
         HANDLE thread_handle = static_cast<HANDLE>(host->render_thread.native_handle());
-        const ULONGLONG deadline = GetTickCount64() + kDetachPumpTimeoutMs;
         while (thread_handle != nullptr) {
-            const ULONGLONG now = GetTickCount64();
-            if (now >= deadline) {
-                break;
-            }
-            const DWORD remaining = static_cast<DWORD>(deadline - now);
-            // Service ONLY incoming cross-thread SendMessage calls (never dispatch queued WM_CLOSE).
-            const DWORD wait_rc =
-                MsgWaitForMultipleObjects(1, &thread_handle, FALSE, remaining, QS_SENDMESSAGE);
-            if (wait_rc == WAIT_OBJECT_0 || wait_rc == WAIT_FAILED || wait_rc == WAIT_TIMEOUT) {
+            // Drain incoming cross-thread SendMessage calls before waiting (never dispatch queued WM_CLOSE).
+            MSG msg = {};
+            PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+            const DWORD wait_rc = MsgWaitForMultipleObjectsEx(
+                1, &thread_handle, 50, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE);
+            if (wait_rc == WAIT_OBJECT_0 || wait_rc == WAIT_FAILED) {
                 break;
             }
             if (wait_rc == WAIT_OBJECT_0 + 1) {
-                MSG msg = {};
                 PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
             }
         }
