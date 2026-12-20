@@ -7,9 +7,13 @@ import {
   UNITY_GAME_PREVIEW_PLUGIN_ID,
   UNITY_LIVE_CODEC_ID_H264,
   UNITY_LIVE_CODEC_ID_JPEG,
+  UNITY_LIVE_FRAME_FLAG_KEYFRAME,
   UNITY_LIVE_FRAME_HEADER_BYTES,
   UNITY_LIVE_FRAME_MAGIC,
+  UnityNativeSurfaceInfoSchema,
+  type UnityLiveCaptureMode,
   type UnityLiveCarrier,
+  type UnityLiveClientKind,
   type UnityLiveCodec,
   type UnityLiveConsoleEntry,
   type UnityLiveControlBody,
@@ -18,6 +22,8 @@ import {
   type UnityLiveSessionState,
   type UnityLiveStartBody,
   type UnityLiveStatus,
+  type UnityLiveTransport,
+  type UnityNativeSurfaceInfo,
 } from "@gamestudio/protocol";
 import type { ServerConfig } from "../../config.js";
 import { killPosixProcessTree } from "../../scheduling/acp-client.js";
@@ -32,6 +38,55 @@ const BRIDGE_CHANNEL_VIDEO = 2;
 const MAX_BRIDGE_PACKET_BYTES = 16 * 1024 * 1024;
 const MAX_CONSOLE_ENTRIES = 200;
 const DEFAULT_IDLE_TIMEOUT_MS = 300_000;
+const MAX_VIDEO_BUFFERED_BYTES = 2 * 1024 * 1024;
+const MJPEG_MAX_WIDTH = 1280;
+const MJPEG_MAX_HEIGHT = 720;
+const MJPEG_MAX_FPS = 24;
+const DEFAULT_SNAPSHOT_TIMEOUT_MS = 3_000;
+
+export interface UnityLiveSubscriberOptions {
+  clientKind?: UnityLiveClientKind;
+  preferredTransport?: UnityLiveTransport;
+  supportsWebCodecs?: boolean;
+  supportsMseH264?: boolean;
+  binaryFrames?: boolean;
+  onBinaryFrame?: (gsufPacket: Buffer) => void;
+  getBufferedAmount?: () => number;
+}
+
+export interface UnityLiveSubscriberPreferencesPatch {
+  clientKind?: UnityLiveClientKind;
+  preferredTransport?: UnityLiveTransport;
+  supportsWebCodecs?: boolean;
+  supportsMseH264?: boolean;
+  binaryFrames?: boolean;
+}
+
+export type UnityLiveSubscriberHandle = (() => void) & {
+  unsubscribe: () => void;
+  updatePreferences: (patch: UnityLiveSubscriberPreferencesPatch) => void;
+  requestKeyframe: () => void;
+};
+
+interface LiveSubscriber {
+  id: number;
+  listener: (ev: UnityLiveServerWsEvent) => void;
+  clientKind: UnityLiveClientKind;
+  preferredTransport: UnityLiveTransport;
+  supportsWebCodecs: boolean;
+  supportsMseH264: boolean;
+  binaryFrames: boolean;
+  onBinaryFrame?: (gsufPacket: Buffer) => void;
+  getBufferedAmount?: () => number;
+  effectiveTransport: UnityLiveTransport;
+  awaitingKeyframe: boolean;
+}
+
+interface PendingSnapshot {
+  resolve: (snap: { width: number; height: number; buffer: Buffer; ts: number }) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
 
 export function buildUnityBridgeJsonPacket(payload: Record<string, unknown>): Buffer {
   const body = Buffer.from(JSON.stringify(payload), "utf8");
@@ -91,6 +146,18 @@ interface ProjectLiveSession {
   quality: number;
   width: number;
   height: number;
+  streamWidth: number;
+  streamHeight: number;
+  streamFps: number;
+  bitrateKbps: number;
+  requestedTransport: UnityLiveTransport;
+  captureMode: UnityLiveCaptureMode;
+  nativePluginLoaded: boolean;
+  nativeSurfaceCapable: boolean;
+  hwEncoderAvailable: boolean;
+  hwEncoderName: string | null;
+  graphicsApi: string | null;
+  nativeSurface: UnityNativeSurfaceInfo | null;
   sceneName: string | null;
   isPlaying: boolean;
   isPaused: boolean;
@@ -111,9 +178,20 @@ interface ProjectLiveSession {
     buffer: Buffer;
     ts: number;
   } | null;
+  lastJpegFrame: {
+    width: number;
+    height: number;
+    buffer: Buffer;
+    ts: number;
+  } | null;
+  lastKeyframePacket: Buffer | null;
+  lastSentStreamModeKey: string | null;
+  lastSentStreamingActive: boolean | null;
+  pendingSnapshots: Map<string, PendingSnapshot>;
   consoleEntries: UnityLiveConsoleEntry[];
   nextConsoleId: number;
-  subscribers: Set<(ev: UnityLiveServerWsEvent) => void>;
+  subscribers: Set<LiveSubscriber>;
+  nextSubscriberId: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
   error: string | null;
 }
@@ -211,6 +289,18 @@ export class UnityLiveStreamService {
         quality: 75,
         width: 1280,
         height: 720,
+        streamWidth: 1920,
+        streamHeight: 1080,
+        streamFps: 60,
+        bitrateKbps: 4500,
+        requestedTransport: "auto",
+        captureMode: "off",
+        nativePluginLoaded: false,
+        nativeSurfaceCapable: false,
+        hwEncoderAvailable: false,
+        hwEncoderName: null,
+        graphicsApi: null,
+        nativeSurface: null,
         sceneName: null,
         isPlaying: false,
         isPaused: false,
@@ -224,9 +314,15 @@ export class UnityLiveStreamService {
         buildProcess: null,
         buildLogTail: [],
         lastFrame: null,
+        lastJpegFrame: null,
+        lastKeyframePacket: null,
+        lastSentStreamModeKey: null,
+        lastSentStreamingActive: null,
+        pendingSnapshots: new Map(),
         consoleEntries: [],
         nextConsoleId: 1,
         subscribers: new Set(),
+        nextSubscriberId: 1,
         idleTimer: null,
         error: null,
       };
@@ -248,6 +344,17 @@ export class UnityLiveStreamService {
     const standalonePlayerReady = fs.existsSync(actualExec);
 
     const sess = this.sessions.get(projectId);
+    const captureMode: UnityLiveCaptureMode = sess?.captureMode ?? "off";
+    const transport: UnityLiveTransport =
+      captureMode === "native_surface" ||
+      captureMode === "native_and_h264" ||
+      captureMode === "native_and_mjpeg"
+        ? "native_surface"
+        : captureMode === "hw_h264"
+          ? "hw_h264"
+          : captureMode === "mjpeg_binary"
+            ? "mjpeg_binary"
+            : (sess?.requestedTransport ?? "auto");
     return {
       projectId,
       state: sess?.state ?? "idle",
@@ -271,13 +378,21 @@ export class UnityLiveStreamService {
       lastFrameAt: sess?.lastFrame?.ts ?? null,
       error: sess?.error ?? null,
       buildLogTail: sess?.buildLogTail ? [...sess.buildLogTail] : [],
+      transport,
+      requestedTransport: sess?.requestedTransport ?? "auto",
+      captureMode,
+      nativePluginLoaded: sess?.nativePluginLoaded ?? false,
+      hwEncoderAvailable: sess?.hwEncoderAvailable ?? false,
+      hwEncoderName: sess?.hwEncoderName ?? null,
+      graphicsApi: sess?.graphicsApi ?? null,
+      nativeSurface: sess?.nativeSurface ?? null,
     };
   }
 
   private broadcast(sess: ProjectLiveSession, event: UnityLiveServerWsEvent): void {
-    for (const listener of sess.subscribers) {
+    for (const sub of sess.subscribers) {
       try {
-        listener(event);
+        sub.listener(event);
       } catch {
         // isolate failing subscriber
       }
@@ -328,45 +443,358 @@ export class UnityLiveStreamService {
     sess.idleTimer.unref?.();
   }
 
+  private rejectPendingSnapshots(sess: ProjectLiveSession, err: Error): void {
+    for (const [requestId, pending] of sess.pendingSnapshots) {
+      sess.pendingSnapshots.delete(requestId);
+      clearTimeout(pending.timer);
+      pending.reject(err);
+    }
+  }
+
+  private buildSetStreamModePayload(
+    sess: ProjectLiveSession,
+    mode: UnityLiveCaptureMode,
+  ): Record<string, unknown> {
+    const usesMjpeg = mode === "mjpeg_binary" || mode === "native_and_mjpeg";
+    const streamWidth = usesMjpeg
+      ? Math.min(sess.streamWidth, MJPEG_MAX_WIDTH)
+      : sess.streamWidth;
+    const streamHeight = usesMjpeg
+      ? Math.min(sess.streamHeight, MJPEG_MAX_HEIGHT)
+      : sess.streamHeight;
+    const streamFps = usesMjpeg
+      ? Math.min(sess.streamFps, MJPEG_MAX_FPS)
+      : sess.streamFps;
+    return {
+      type: "set_stream_mode",
+      mode,
+      surfaceWidth: sess.width,
+      surfaceHeight: sess.height,
+      streamWidth,
+      streamHeight,
+      streamFps,
+      bitrateKbps: sess.bitrateKbps,
+      quality: sess.quality,
+    };
+  }
+
+  private computeCaptureAndSubscriberModes(sess: ProjectLiveSession): {
+    captureMode: UnityLiveCaptureMode;
+    effectiveBySubscriber: Map<LiveSubscriber, UnityLiveTransport>;
+  } {
+    const effectiveBySubscriber = new Map<LiveSubscriber, UnityLiveTransport>();
+    if (sess.subscribers.size === 0) {
+      return { captureMode: "off", effectiveBySubscriber };
+    }
+
+    let needsNative = false;
+    let needsH264 = false;
+    let needsMjpeg = false;
+
+    for (const sub of sess.subscribers) {
+      const pref: UnityLiveTransport =
+        sub.preferredTransport !== "auto"
+          ? sub.preferredTransport
+          : sess.requestedTransport;
+      const canDecodeH264 =
+        sub.binaryFrames && (sub.supportsWebCodecs || sub.supportsMseH264);
+
+      let eff: UnityLiveTransport;
+      if (pref === "mjpeg_binary") {
+        eff = "mjpeg_binary";
+      } else if (pref === "hw_h264") {
+        eff = sess.hwEncoderAvailable ? "hw_h264" : "mjpeg_binary";
+      } else if (pref === "native_surface") {
+        if (sub.clientKind === "desktop_local" && sess.nativeSurfaceCapable) {
+          eff = "native_surface";
+        } else if (sess.hwEncoderAvailable && canDecodeH264) {
+          eff = "hw_h264";
+        } else {
+          eff = "mjpeg_binary";
+        }
+      } else {
+        if (sub.clientKind === "desktop_local" && sess.nativeSurfaceCapable) {
+          eff = "native_surface";
+        } else if (sess.hwEncoderAvailable && canDecodeH264) {
+          eff = "hw_h264";
+        } else {
+          eff = "mjpeg_binary";
+        }
+      }
+
+      effectiveBySubscriber.set(sub, eff);
+      if (eff === "native_surface") needsNative = true;
+      else if (eff === "hw_h264") needsH264 = true;
+      else needsMjpeg = true;
+    }
+
+    // Single remote encoder rule: if any remote subscriber requires mjpeg_binary
+    // (or hw encoder is unavailable), downgrade other remote hw_h264 subscribers to mjpeg_binary.
+    let captureMode: UnityLiveCaptureMode;
+    if (needsMjpeg) {
+      for (const [sub, eff] of effectiveBySubscriber) {
+        if (eff === "hw_h264") {
+          effectiveBySubscriber.set(sub, "mjpeg_binary");
+        }
+      }
+      captureMode = needsNative ? "native_and_mjpeg" : "mjpeg_binary";
+    } else if (needsH264) {
+      captureMode = needsNative ? "native_and_h264" : "hw_h264";
+    } else if (needsNative) {
+      captureMode = "native_surface";
+    } else {
+      captureMode = "off";
+    }
+
+    return { captureMode, effectiveBySubscriber };
+  }
+
+  private recomputeStreamMode(
+    sess: ProjectLiveSession,
+    options?: {
+      forceBridgeSend?: boolean;
+      forceNotifySubscriber?: LiveSubscriber;
+    },
+  ): void {
+    const prevCaptureMode = sess.captureMode;
+    const { captureMode, effectiveBySubscriber } =
+      this.computeCaptureAndSubscriberModes(sess);
+    sess.captureMode = captureMode;
+
+    // Drop cached keyframe if no remote encoder is active or codec family changed
+    const wantsH264 = captureMode === "hw_h264" || captureMode === "native_and_h264";
+    const wantsJpeg = captureMode === "mjpeg_binary" || captureMode === "native_and_mjpeg";
+    if (!wantsH264 && !wantsJpeg) {
+      sess.lastKeyframePacket = null;
+    } else if (
+      sess.lastKeyframePacket &&
+      sess.lastKeyframePacket.length >= UNITY_LIVE_FRAME_HEADER_BYTES
+    ) {
+      const cachedCodecId = sess.lastKeyframePacket.readUInt8(5);
+      if (
+        (wantsH264 && cachedCodecId !== UNITY_LIVE_CODEC_ID_H264) ||
+        (wantsJpeg && cachedCodecId !== UNITY_LIVE_CODEC_ID_JPEG)
+      ) {
+        sess.lastKeyframePacket = null;
+      }
+    }
+
+    const modePayload = this.buildSetStreamModePayload(sess, captureMode);
+    const modeKey = JSON.stringify(modePayload);
+    if (
+      sess.bridgeAuthenticated &&
+      (options?.forceBridgeSend || modeKey !== sess.lastSentStreamModeKey)
+    ) {
+      this.sendBridgeJson(sess, modePayload);
+      sess.lastSentStreamModeKey = modeKey;
+      const active = captureMode !== "off";
+      if (options?.forceBridgeSend || active !== sess.lastSentStreamingActive) {
+        this.sendBridgeJson(sess, { type: "set_streaming", active });
+        sess.lastSentStreamingActive = active;
+      }
+    }
+
+    for (const sub of sess.subscribers) {
+      const prevEff = sub.effectiveTransport;
+      const nextEff = effectiveBySubscriber.get(sub) ?? "mjpeg_binary";
+      sub.effectiveTransport = nextEff;
+      if (
+        sub === options?.forceNotifySubscriber ||
+        nextEff !== prevEff ||
+        captureMode !== prevCaptureMode
+      ) {
+        try {
+          sub.listener({
+            type: "subscriber_state",
+            effectiveTransport: nextEff,
+            captureMode,
+          });
+        } catch {
+          // isolate failing subscriber
+        }
+      }
+      if (
+        sub !== options?.forceNotifySubscriber &&
+        prevEff !== "hw_h264" &&
+        nextEff === "hw_h264"
+      ) {
+        this.replayKeyframeForSubscriber(sess, sub);
+      }
+    }
+  }
+
+  private replayKeyframeForSubscriber(
+    sess: ProjectLiveSession,
+    sub: LiveSubscriber,
+  ): void {
+    if (sub.effectiveTransport === "native_surface") {
+      return;
+    }
+    if (sub.effectiveTransport === "hw_h264") {
+      const hasCachedH264Idr =
+        sess.lastKeyframePacket !== null &&
+        sess.lastKeyframePacket.length >= UNITY_LIVE_FRAME_HEADER_BYTES &&
+        sess.lastKeyframePacket.readUInt8(5) === UNITY_LIVE_CODEC_ID_H264;
+      if (sub.binaryFrames && sub.onBinaryFrame && hasCachedH264Idr) {
+        try {
+          sub.onBinaryFrame(sess.lastKeyframePacket!);
+        } catch {
+          // isolate failing subscriber
+        }
+        sub.awaitingKeyframe = false;
+      } else {
+        sub.awaitingKeyframe = true;
+      }
+      if (sess.bridgeAuthenticated) {
+        this.sendBridgeJson(sess, { type: "request_keyframe" });
+      }
+      return;
+    }
+    // mjpeg_binary
+    if (sub.binaryFrames && sub.onBinaryFrame) {
+      const hasCachedJpeg =
+        sess.lastKeyframePacket !== null &&
+        sess.lastKeyframePacket.length >= UNITY_LIVE_FRAME_HEADER_BYTES &&
+        sess.lastKeyframePacket.readUInt8(5) === UNITY_LIVE_CODEC_ID_JPEG;
+      if (hasCachedJpeg) {
+        try {
+          sub.onBinaryFrame(sess.lastKeyframePacket!);
+        } catch {
+          // isolate failing subscriber
+        }
+      }
+      return;
+    }
+    // Legacy JSON subscriber: replay latest cached JPEG frame immediately
+    if (sess.lastFrame && sess.lastFrame.codec === "jpeg") {
+      try {
+        sub.listener({
+          type: "frame",
+          codec: sess.lastFrame.codec,
+          width: sess.lastFrame.width,
+          height: sess.lastFrame.height,
+          keyframe: sess.lastFrame.keyframe,
+          dataBase64: sess.lastFrame.buffer.toString("base64"),
+          ts: sess.lastFrame.ts,
+        });
+      } catch {
+        // isolate failing subscriber
+      }
+    }
+  }
+
+  private applyBridgeCapabilities(
+    sess: ProjectLiveSession,
+    msg: Record<string, unknown>,
+  ): void {
+    if (typeof msg.sceneName === "string" && msg.sceneName.trim()) {
+      sess.sceneName = msg.sceneName.trim();
+    }
+    if (typeof msg.width === "number" && msg.width > 0) sess.width = msg.width;
+    if (typeof msg.height === "number" && msg.height > 0) sess.height = msg.height;
+    if (typeof msg.isPlaying === "boolean") sess.isPlaying = msg.isPlaying;
+    if (typeof msg.isPaused === "boolean") {
+      sess.isPaused = msg.isPaused;
+      sess.state = msg.isPaused ? "paused" : "streaming";
+    }
+    if (typeof msg.nativePluginLoaded === "boolean") {
+      sess.nativePluginLoaded = msg.nativePluginLoaded;
+    }
+    if (typeof msg.nativeSurfaceCapable === "boolean") {
+      sess.nativeSurfaceCapable = msg.nativeSurfaceCapable;
+    }
+    if (typeof msg.hwEncoderAvailable === "boolean") {
+      sess.hwEncoderAvailable = msg.hwEncoderAvailable;
+    }
+    if (msg.hwEncoderName === null || typeof msg.hwEncoderName === "string") {
+      sess.hwEncoderName = msg.hwEncoderName;
+    }
+    if (msg.graphicsApi === null || typeof msg.graphicsApi === "string") {
+      sess.graphicsApi = msg.graphicsApi;
+    }
+  }
+
   subscribeClient(
     projectId: string,
     listener: (ev: UnityLiveServerWsEvent) => void,
-  ): () => void {
+    options?: UnityLiveSubscriberOptions,
+  ): UnityLiveSubscriberHandle {
     this.opts.projectService.requireProjectById(projectId);
     const sess = this.getOrCreateSession(projectId);
-    const wasZero = sess.subscribers.size === 0;
-    sess.subscribers.add(listener);
+    const sub: LiveSubscriber = {
+      id: sess.nextSubscriberId++,
+      listener,
+      clientKind: options?.clientKind ?? "remote_web",
+      preferredTransport: options?.preferredTransport ?? "auto",
+      supportsWebCodecs: Boolean(options?.supportsWebCodecs),
+      supportsMseH264: Boolean(options?.supportsMseH264),
+      binaryFrames: Boolean(options?.binaryFrames),
+      onBinaryFrame: options?.onBinaryFrame,
+      getBufferedAmount: options?.getBufferedAmount,
+      effectiveTransport: "mjpeg_binary",
+      awaitingKeyframe: false,
+    };
+
+    sess.subscribers.add(sub);
     this.clearIdleTimer(sess);
 
-    // Send initial state + cached latest frame immediately
-    listener({ type: "state", status: this.getLiveStatus(projectId) });
-    if (sess.lastFrame) {
-      listener({
-        type: "frame",
-        codec: sess.lastFrame.codec,
-        width: sess.lastFrame.width,
-        height: sess.lastFrame.height,
-        keyframe: sess.lastFrame.keyframe,
-        dataBase64: sess.lastFrame.buffer.toString("base64"),
-        ts: sess.lastFrame.ts,
-      });
+    // Send initial state + arbitrate mode and notify subscriber immediately
+    try {
+      listener({ type: "state", status: this.getLiveStatus(projectId) });
+    } catch {
+      // isolate failing subscriber
     }
-
-    if (wasZero && sess.bridgeAuthenticated) {
-      this.sendBridgeJson(sess, { type: "set_streaming", active: true });
-    }
+    this.recomputeStreamMode(sess, { forceNotifySubscriber: sub });
+    this.replayKeyframeForSubscriber(sess, sub);
     this.broadcastState(sess);
 
-    return () => {
-      sess.subscribers.delete(listener);
+    let unsubscribed = false;
+    const unsubscribe = () => {
+      if (unsubscribed) return;
+      unsubscribed = true;
+      sess.subscribers.delete(sub);
+      this.recomputeStreamMode(sess);
       if (sess.subscribers.size === 0) {
-        if (sess.bridgeAuthenticated) {
-          this.sendBridgeJson(sess, { type: "set_streaming", active: false });
-        }
         this.scheduleIdleReclaimIfNeeded(sess);
       }
       this.broadcastState(sess);
     };
+
+    const handle = Object.assign(() => unsubscribe(), {
+      unsubscribe,
+      updatePreferences: (patch: UnityLiveSubscriberPreferencesPatch) => {
+        if (unsubscribed) return;
+        const prevBinary = sub.binaryFrames;
+        const prevEff = sub.effectiveTransport;
+        if (patch.clientKind !== undefined) sub.clientKind = patch.clientKind;
+        if (patch.preferredTransport !== undefined) {
+          sub.preferredTransport = patch.preferredTransport;
+        }
+        if (patch.supportsWebCodecs !== undefined) {
+          sub.supportsWebCodecs = patch.supportsWebCodecs;
+        }
+        if (patch.supportsMseH264 !== undefined) {
+          sub.supportsMseH264 = patch.supportsMseH264;
+        }
+        if (patch.binaryFrames !== undefined) {
+          sub.binaryFrames = patch.binaryFrames;
+        }
+        this.recomputeStreamMode(sess, { forceNotifySubscriber: sub });
+        if (
+          sub.effectiveTransport === "hw_h264" &&
+          (prevEff !== "hw_h264" || (!prevBinary && sub.binaryFrames))
+        ) {
+          this.replayKeyframeForSubscriber(sess, sub);
+        }
+        this.broadcastState(sess);
+      },
+      requestKeyframe: () => {
+        if (unsubscribed) return;
+        this.sendBridgeJson(sess, { type: "request_keyframe" });
+      },
+    });
+
+    return handle;
   }
 
   private async ensureBridgeTcpServer(sess: ProjectLiveSession): Promise<number> {
@@ -431,21 +859,8 @@ export class UnityLiveStreamService {
             sess.bridgeAuthenticated = true;
             sess.state = "streaming";
             sess.error = null;
-            if (typeof msg.sceneName === "string" && msg.sceneName.trim()) {
-              sess.sceneName = msg.sceneName.trim();
-            }
-            if (typeof msg.width === "number" && msg.width > 0) sess.width = msg.width;
-            if (typeof msg.height === "number" && msg.height > 0) sess.height = msg.height;
-            if (typeof msg.isPlaying === "boolean") sess.isPlaying = msg.isPlaying;
-            if (typeof msg.isPaused === "boolean") {
-              sess.isPaused = msg.isPaused;
-              if (msg.isPaused) sess.state = "paused";
-            }
-            // Inform bridge whether viewers are currently subscribed
-            this.sendBridgeJson(sess, {
-              type: "set_streaming",
-              active: sess.subscribers.size > 0,
-            });
+            this.applyBridgeCapabilities(sess, msg);
+            this.recomputeStreamMode(sess, { forceBridgeSend: true });
             this.broadcastState(sess);
             continue;
           }
@@ -464,6 +879,12 @@ export class UnityLiveStreamService {
       if (sess.bridgeSocket === socket) {
         sess.bridgeSocket = null;
         sess.bridgeAuthenticated = false;
+        sess.lastSentStreamModeKey = null;
+        sess.lastSentStreamingActive = null;
+        this.rejectPendingSnapshots(
+          sess,
+          new ServiceError("Unity 桥接连接已断开，截图失败。", 502, "BRIDGE_DISCONNECTED"),
+        );
         if (sess.state === "streaming" || sess.state === "paused") {
           sess.state = sess.carrier === "editor_attach" ? "starting" : "idle";
         }
@@ -479,15 +900,51 @@ export class UnityLiveStreamService {
     msg: Record<string, unknown>,
   ): void {
     if (msg.type === "hello" || msg.type === "state") {
-      if (typeof msg.sceneName === "string" && msg.sceneName.trim()) {
-        sess.sceneName = msg.sceneName.trim();
-      }
-      if (typeof msg.isPlaying === "boolean") sess.isPlaying = msg.isPlaying;
-      if (typeof msg.isPaused === "boolean") {
-        sess.isPaused = msg.isPaused;
-        sess.state = msg.isPaused ? "paused" : "streaming";
-      }
+      this.applyBridgeCapabilities(sess, msg);
+      this.recomputeStreamMode(sess);
       this.broadcastState(sess);
+      return;
+    }
+
+    if (msg.type === "surface_ready") {
+      const raw = (msg.surface ?? msg) as Record<string, unknown>;
+      const parsed = UnityNativeSurfaceInfoSchema.safeParse(raw);
+      if (parsed.success) {
+        sess.nativeSurface = parsed.data;
+        this.broadcastState(sess);
+      }
+      return;
+    }
+
+    if (msg.type === "snapshot_result") {
+      const requestId = typeof msg.requestId === "string" ? msg.requestId : "";
+      const pending = sess.pendingSnapshots.get(requestId);
+      if (!pending) return;
+      sess.pendingSnapshots.delete(requestId);
+      clearTimeout(pending.timer);
+      if (typeof msg.error === "string" && msg.error.trim()) {
+        pending.reject(
+          new ServiceError(`Unity 截图失败：${msg.error.trim()}`, 502, "SNAPSHOT_FAILED"),
+        );
+        return;
+      }
+      const dataBase64 = typeof msg.dataBase64 === "string" ? msg.dataBase64.trim() : "";
+      if (!dataBase64) {
+        pending.reject(
+          new ServiceError("Unity 截图响应缺少图像数据", 502, "SNAPSHOT_FAILED"),
+        );
+        return;
+      }
+      const buffer = Buffer.from(dataBase64, "base64");
+      const width =
+        typeof msg.width === "number" && Number.isFinite(msg.width) && msg.width > 0
+          ? Math.round(msg.width)
+          : sess.width;
+      const height =
+        typeof msg.height === "number" && Number.isFinite(msg.height) && msg.height > 0
+          ? Math.round(msg.height)
+          : sess.height;
+      pending.resolve({ width, height, buffer, ts: Date.now() });
       return;
     }
 
@@ -520,6 +977,9 @@ export class UnityLiveStreamService {
     const magic = body.readUInt32BE(0);
     if (magic !== UNITY_LIVE_FRAME_MAGIC) return;
     const codecId = body.readUInt8(5);
+    if (codecId !== UNITY_LIVE_CODEC_ID_JPEG && codecId !== UNITY_LIVE_CODEC_ID_H264) {
+      return;
+    }
     const width = body.readUInt16BE(6);
     const height = body.readUInt16BE(8);
     const flags = body.readUInt16BE(10);
@@ -530,16 +990,13 @@ export class UnityLiveStreamService {
     ) {
       return;
     }
+    const isKeyframe = (flags & UNITY_LIVE_FRAME_FLAG_KEYFRAME) !== 0;
     const codec: UnityLiveCodec =
       codecId === UNITY_LIVE_CODEC_ID_H264 ? "h264" : "jpeg";
-    if (codecId !== UNITY_LIVE_CODEC_ID_JPEG && codecId !== UNITY_LIVE_CODEC_ID_H264) {
-      return;
-    }
-    const payload = Buffer.from(
-      body.subarray(
-        UNITY_LIVE_FRAME_HEADER_BYTES,
-        UNITY_LIVE_FRAME_HEADER_BYTES + payloadLen,
-      ),
+    const packetLen = UNITY_LIVE_FRAME_HEADER_BYTES + payloadLen;
+    const exactPacket = body.length === packetLen ? body : body.subarray(0, packetLen);
+    const payloadCopy = Buffer.from(
+      body.subarray(UNITY_LIVE_FRAME_HEADER_BYTES, packetLen),
     );
     const now = Date.now();
     sess.codec = codec;
@@ -549,10 +1006,21 @@ export class UnityLiveStreamService {
       codec,
       width,
       height,
-      keyframe: (flags & 1) === 1,
-      buffer: payload,
+      keyframe: isKeyframe,
+      buffer: payloadCopy,
       ts: now,
     };
+    if (codec === "jpeg") {
+      sess.lastJpegFrame = {
+        width,
+        height,
+        buffer: payloadCopy,
+        ts: now,
+      };
+    }
+    if (isKeyframe) {
+      sess.lastKeyframePacket = Buffer.from(exactPacket);
+    }
 
     // Rolling 2-second FPS window
     sess.frameTimestamps.push(now);
@@ -562,16 +1030,57 @@ export class UnityLiveStreamService {
     }
     sess.measuredFps = Math.round((sess.frameTimestamps.length / 2) * 10) / 10;
 
-    if (sess.subscribers.size > 0) {
-      this.broadcast(sess, {
-        type: "frame",
-        codec,
-        width,
-        height,
-        keyframe: (flags & 1) === 1,
-        dataBase64: payload.toString("base64"),
-        ts: now,
-      });
+    if (sess.subscribers.size === 0) return;
+
+    let cachedJsonFrameEvent: UnityLiveServerWsEvent | null = null;
+    for (const sub of sess.subscribers) {
+      if (sub.effectiveTransport === "native_surface") {
+        continue;
+      }
+      const wantsCodec: UnityLiveCodec =
+        sub.effectiveTransport === "hw_h264" ? "h264" : "jpeg";
+      if (wantsCodec !== codec) {
+        continue;
+      }
+      if (sub.binaryFrames && sub.onBinaryFrame) {
+        const buffered = sub.getBufferedAmount ? sub.getBufferedAmount() : 0;
+        if (!isKeyframe) {
+          if (buffered > MAX_VIDEO_BUFFERED_BYTES) {
+            if (codec === "h264") {
+              sub.awaitingKeyframe = true;
+            }
+            continue;
+          }
+          if (codec === "h264" && sub.awaitingKeyframe) {
+            continue;
+          }
+        } else if (codec === "h264") {
+          sub.awaitingKeyframe = false;
+        }
+        try {
+          sub.onBinaryFrame(exactPacket);
+        } catch {
+          // isolate failing subscriber
+        }
+      } else if (!sub.binaryFrames) {
+        // Legacy JSON subscriber path: encode base64 lazily only when needed
+        if (!cachedJsonFrameEvent) {
+          cachedJsonFrameEvent = {
+            type: "frame",
+            codec,
+            width,
+            height,
+            keyframe: isKeyframe,
+            dataBase64: payloadCopy.toString("base64"),
+            ts: now,
+          };
+        }
+        try {
+          sub.listener(cachedJsonFrameEvent);
+        } catch {
+          // isolate failing subscriber
+        }
+      }
     }
   }
 
@@ -743,6 +1252,22 @@ export class UnityLiveStreamService {
     sess.quality = input.quality ?? 75;
     sess.width = input.width ?? 1280;
     sess.height = input.height ?? 720;
+    sess.requestedTransport = input.transport ?? "auto";
+    sess.streamWidth = input.streamWidth ?? 1920;
+    sess.streamHeight = input.streamHeight ?? 1080;
+    sess.streamFps = input.streamFps ?? 60;
+    sess.bitrateKbps = input.bitrateKbps ?? 4500;
+    sess.nativePluginLoaded = false;
+    sess.nativeSurfaceCapable = false;
+    sess.hwEncoderAvailable = false;
+    sess.hwEncoderName = null;
+    sess.graphicsApi = null;
+    sess.nativeSurface = null;
+    sess.lastJpegFrame = null;
+    sess.lastKeyframePacket = null;
+    sess.lastSentStreamModeKey = null;
+    sess.lastSentStreamingActive = null;
+    sess.captureMode = "off";
     sess.token = crypto.randomBytes(24).toString("hex");
     sess.error = null;
     sess.buildLogTail = [];
@@ -931,7 +1456,17 @@ export class UnityLiveStreamService {
       sess.attachFilePath = null;
     }
 
+    this.rejectPendingSnapshots(
+      sess,
+      new ServiceError("Unity 实时预览会话已停止，截图已取消。", 409, "LIVE_SESSION_STOPPED"),
+    );
+
     sess.state = "idle";
+    sess.captureMode = "off";
+    sess.nativeSurface = null;
+    sess.lastKeyframePacket = null;
+    sess.lastSentStreamModeKey = null;
+    sess.lastSentStreamingActive = null;
     sess.isPlaying = false;
     sess.isPaused = false;
     sess.measuredFps = 0;
@@ -946,7 +1481,10 @@ export class UnityLiveStreamService {
     const sess = this.sessions.get(projectId);
     if (!sess) return { sent: false };
     if (command.action === "set_quality") {
-      if (command.fps) sess.targetFps = command.fps;
+      if (command.fps) {
+        sess.targetFps = command.fps;
+        sess.streamFps = command.fps;
+      }
       if (command.quality) sess.quality = command.quality;
     } else if (command.action === "set_resolution") {
       if (command.width) sess.width = command.width;
@@ -956,6 +1494,9 @@ export class UnityLiveStreamService {
       type: "control",
       ...command,
     });
+    if (command.action === "set_quality" || command.action === "set_resolution") {
+      this.recomputeStreamMode(sess);
+    }
     this.broadcastState(sess);
     return { sent };
   }
@@ -981,26 +1522,27 @@ export class UnityLiveStreamService {
     return sess.consoleEntries.slice(-safeLimit);
   }
 
-  captureScreenshot(
+  async captureScreenshot(
     projectId: string,
-    options?: { fileName?: string },
-  ): {
+    options?: { fileName?: string; timeoutMs?: number },
+  ): Promise<{
     filePath: string;
     width: number;
     height: number;
     codec: UnityLiveCodec;
     ts: number;
     dataBase64: string;
-  } {
+  }> {
     this.assertActive();
     const sess = this.sessions.get(projectId);
-    if (!sess?.lastFrame) {
+    if (!sess) {
       throw new ServiceError(
         "当前项目尚未收到 Unity 实时画面帧，请先启动 Live 推流后再截图。",
         409,
         "NO_LIVE_FRAME_AVAILABLE",
       );
     }
+
     const storageRoot =
       this.opts.unityPreviewService.resolvePreviewStorageRootForProject(projectId);
     const shotsDir = path.join(storageRoot, "live-screenshots");
@@ -1008,17 +1550,93 @@ export class UnityLiveStreamService {
     const safeBase = (options?.fileName || `unity-live-${Date.now()}`)
       .replace(/[^a-zA-Z0-9._-]/g, "_")
       .replace(/\.+$/, "");
-    const ext = sess.lastFrame.codec === "jpeg" ? ".jpg" : ".bin";
+
+    const inNonJpegMode =
+      sess.captureMode === "native_surface" ||
+      sess.captureMode === "hw_h264" ||
+      sess.captureMode === "native_and_h264";
+
+    let snap: {
+      width: number;
+      height: number;
+      buffer: Buffer;
+      codec: UnityLiveCodec;
+      ts: number;
+    };
+
+    if (!inNonJpegMode && sess.lastJpegFrame) {
+      snap = {
+        width: sess.lastJpegFrame.width,
+        height: sess.lastJpegFrame.height,
+        buffer: sess.lastJpegFrame.buffer,
+        codec: "jpeg",
+        ts: sess.lastJpegFrame.ts,
+      };
+    } else if (sess.bridgeAuthenticated && sess.bridgeSocket && !sess.bridgeSocket.destroyed) {
+      const requestId = `snap_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
+      const timeoutMs = options?.timeoutMs ?? DEFAULT_SNAPSHOT_TIMEOUT_MS;
+      const onDemand = await new Promise<{
+        width: number;
+        height: number;
+        buffer: Buffer;
+        ts: number;
+      }>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          sess.pendingSnapshots.delete(requestId);
+          reject(
+            new ServiceError(
+              `Unity 截图响应超时（${timeoutMs}ms）`,
+              504,
+              "SNAPSHOT_TIMEOUT",
+            ),
+          );
+        }, timeoutMs);
+        timer.unref?.();
+        sess.pendingSnapshots.set(requestId, { resolve, reject, timer });
+        const sent = this.sendBridgeJson(sess, {
+          type: "request_snapshot",
+          requestId,
+        });
+        if (!sent) {
+          clearTimeout(timer);
+          sess.pendingSnapshots.delete(requestId);
+          reject(
+            new ServiceError(
+              "无法向 Unity 桥接发送截图请求。",
+              502,
+              "BRIDGE_DISCONNECTED",
+            ),
+          );
+        }
+      });
+      snap = { ...onDemand, codec: "jpeg" };
+    } else if (sess.lastFrame) {
+      snap = {
+        width: sess.lastFrame.width,
+        height: sess.lastFrame.height,
+        buffer: sess.lastFrame.buffer,
+        codec: sess.lastFrame.codec,
+        ts: sess.lastFrame.ts,
+      };
+    } else {
+      throw new ServiceError(
+        "当前项目尚未收到 Unity 实时画面帧，请先启动 Live 推流后再截图。",
+        409,
+        "NO_LIVE_FRAME_AVAILABLE",
+      );
+    }
+
+    const ext = snap.codec === "jpeg" ? ".jpg" : ".bin";
     const finalName = safeBase.endsWith(ext) ? safeBase : `${safeBase}${ext}`;
     const filePath = path.join(shotsDir, finalName);
-    fs.writeFileSync(filePath, sess.lastFrame.buffer);
+    fs.writeFileSync(filePath, snap.buffer);
     return {
       filePath,
-      width: sess.lastFrame.width,
-      height: sess.lastFrame.height,
-      codec: sess.lastFrame.codec,
-      ts: sess.lastFrame.ts,
-      dataBase64: sess.lastFrame.buffer.toString("base64"),
+      width: snap.width,
+      height: snap.height,
+      codec: snap.codec,
+      ts: snap.ts,
+      dataBase64: snap.buffer.toString("base64"),
     };
   }
 
@@ -1191,7 +1809,7 @@ export class UnityLiveStreamService {
           const { projectId: _pid, ...ev } = args;
           resultData = this.sendInput(projectId, ev as unknown as UnityLiveInputEvent);
         } else if (name === "unity_preview_screenshot") {
-          const shot = this.captureScreenshot(projectId, {
+          const shot = await this.captureScreenshot(projectId, {
             fileName: typeof args.fileName === "string" ? args.fileName : undefined,
           });
           resultData = {

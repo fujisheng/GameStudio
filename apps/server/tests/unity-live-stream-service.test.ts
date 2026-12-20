@@ -252,7 +252,7 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     );
 
     // Capture screenshot via service & MCP
-    const shot = liveService.captureScreenshot(project.id);
+    const shot = await liveService.captureScreenshot(project.id);
     expect(fs.existsSync(shot.filePath)).toBe(true);
     expect(shot.width).toBe(1280);
     expect(shot.height).toBe(720);

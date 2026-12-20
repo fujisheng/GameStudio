@@ -9,6 +9,9 @@ import {
   UnityLiveControlBodySchema,
   UnityLiveInputEventSchema,
   UnityLiveStartBodySchema,
+  UnityLiveTransportSchema,
+  type UnityLiveClientKind,
+  type UnityLiveTransport,
 } from "@gamestudio/protocol";
 import type { AuthService } from "../../auth/auth-service.js";
 import type { ServerConfig } from "../../config.js";
@@ -26,6 +29,8 @@ import type { StudioServerPlugin } from "../types.js";
 import {
   UnityLiveStreamService,
   type UnityLiveHooks,
+  type UnityLiveSubscriberHandle,
+  type UnityLiveSubscriberPreferencesPatch,
 } from "./live-stream-service.js";
 
 const UNITY_MCP_ALLOWED_ROLES = new Set<SessionRole>([
@@ -36,7 +41,21 @@ const UNITY_MCP_ALLOWED_ROLES = new Set<SessionRole>([
 
 const UnityLiveScreenshotBodySchema = z.object({
   fileName: z.string().trim().min(1).max(120).optional(),
+  timeoutMs: z.number().int().min(100).max(15_000).optional(),
 });
+
+function parseBoolParam(raw: string | null): boolean {
+  return raw === "1" || raw === "true";
+}
+
+function parseClientKindParam(raw: string | null): UnityLiveClientKind {
+  return raw === "desktop_local" ? "desktop_local" : "remote_web";
+}
+
+function parseTransportParam(raw: string | null): UnityLiveTransport {
+  const parsed = UnityLiveTransportSchema.safeParse(raw ?? "auto");
+  return parsed.success ? parsed.data : "auto";
+}
 
 export interface UnityPreviewServerPlugin extends StudioServerPlugin {
   liveService: UnityLiveStreamService;
@@ -159,7 +178,7 @@ export function createUnityPreviewServerPlugin(deps: {
           req.body ?? {},
           "INVALID_UNITY_LIVE_SCREENSHOT_INPUT",
         );
-        return liveService.captureScreenshot(projectId, body);
+        return await liveService.captureScreenshot(projectId, body);
       });
 
       app.get(`${base}/console`, { preHandler: userGuard }, async (req) => {
@@ -182,7 +201,15 @@ export function createUnityPreviewServerPlugin(deps: {
         onConnect({ ws, user, searchParams }) {
           activeSockets.add(ws);
           let subscribedProjectId: string | null = null;
-          let unsubscribe: (() => void) | null = null;
+          let subscriberHandle: UnityLiveSubscriberHandle | null = null;
+
+          const initialPrefs = {
+            clientKind: parseClientKindParam(searchParams.get("clientKind")),
+            preferredTransport: parseTransportParam(searchParams.get("preferredTransport")),
+            supportsWebCodecs: parseBoolParam(searchParams.get("supportsWebCodecs")),
+            supportsMseH264: parseBoolParam(searchParams.get("supportsMseH264")),
+            binaryFrames: parseBoolParam(searchParams.get("binaryFrames")),
+          };
 
           const safeSend = (payload: Record<string, unknown>) => {
             if (ws.readyState === WebSocket.OPEN) {
@@ -194,7 +221,20 @@ export function createUnityPreviewServerPlugin(deps: {
             }
           };
 
-          const subscribeToProject = (projectId: string) => {
+          const safeSendBinary = (buf: Buffer) => {
+            if (ws.readyState === WebSocket.OPEN) {
+              try {
+                ws.send(buf, { binary: true });
+              } catch {
+                // ignore broken pipe
+              }
+            }
+          };
+
+          const subscribeToProject = (
+            projectId: string,
+            patch?: UnityLiveSubscriberPreferencesPatch,
+          ) => {
             if (!deps.authService.canUserAccessProject(user, projectId)) {
               safeSend({ type: "error", message: `无权访问项目 '${projectId}'` });
               try {
@@ -213,14 +253,35 @@ export function createUnityPreviewServerPlugin(deps: {
               }
               return;
             }
-            if (unsubscribe) {
-              unsubscribe();
-              unsubscribe = null;
+            if (subscriberHandle && subscribedProjectId === projectId) {
+              if (patch) {
+                subscriberHandle.updatePreferences(patch);
+              }
+              return;
+            }
+            if (subscriberHandle) {
+              subscriberHandle.unsubscribe();
+              subscriberHandle = null;
             }
             subscribedProjectId = projectId;
-            unsubscribe = liveService.subscribeClient(projectId, (evt) => {
-              safeSend(evt as unknown as Record<string, unknown>);
-            });
+            subscriberHandle = liveService.subscribeClient(
+              projectId,
+              (evt) => {
+                safeSend(evt as unknown as Record<string, unknown>);
+              },
+              {
+                clientKind: patch?.clientKind ?? initialPrefs.clientKind,
+                preferredTransport:
+                  patch?.preferredTransport ?? initialPrefs.preferredTransport,
+                supportsWebCodecs:
+                  patch?.supportsWebCodecs ?? initialPrefs.supportsWebCodecs,
+                supportsMseH264:
+                  patch?.supportsMseH264 ?? initialPrefs.supportsMseH264,
+                binaryFrames: patch?.binaryFrames ?? initialPrefs.binaryFrames,
+                onBinaryFrame: safeSendBinary,
+                getBufferedAmount: () => ws.bufferedAmount,
+              },
+            );
           };
 
           const initialProjectId = searchParams.get("projectId")?.trim();
@@ -228,7 +289,8 @@ export function createUnityPreviewServerPlugin(deps: {
             subscribeToProject(initialProjectId);
           }
 
-          ws.on("message", (raw) => {
+          ws.on("message", (raw, isBinary) => {
+            if (isBinary) return;
             let parsed: unknown;
             try {
               parsed = JSON.parse(raw.toString("utf8"));
@@ -244,10 +306,16 @@ export function createUnityPreviewServerPlugin(deps: {
               return;
             }
             if (msg.type === "subscribe") {
-              subscribeToProject(msg.projectId);
+              subscribeToProject(msg.projectId, {
+                clientKind: msg.clientKind,
+                preferredTransport: msg.preferredTransport,
+                supportsWebCodecs: msg.supportsWebCodecs,
+                supportsMseH264: msg.supportsMseH264,
+                binaryFrames: msg.binaryFrames,
+              });
               return;
             }
-            if (!subscribedProjectId) {
+            if (!subscribedProjectId || !subscriberHandle) {
               safeSend({
                 type: "error",
                 message: "请先通过 ?projectId= 或 subscribe 消息绑定目标 Unity 项目。",
@@ -255,7 +323,13 @@ export function createUnityPreviewServerPlugin(deps: {
               return;
             }
             try {
-              if (msg.type === "input") {
+              if (msg.type === "set_transport") {
+                subscriberHandle.updatePreferences({
+                  preferredTransport: msg.transport,
+                });
+              } else if (msg.type === "request_keyframe") {
+                subscriberHandle.requestKeyframe();
+              } else if (msg.type === "input") {
                 liveService.sendInput(subscribedProjectId, msg.event);
               } else if (msg.type === "control") {
                 liveService.sendControl(subscribedProjectId, msg.command);
@@ -270,9 +344,9 @@ export function createUnityPreviewServerPlugin(deps: {
 
           const cleanup = () => {
             activeSockets.delete(ws);
-            if (unsubscribe) {
-              unsubscribe();
-              unsubscribe = null;
+            if (subscriberHandle) {
+              subscriberHandle.unsubscribe();
+              subscriberHandle = null;
             }
             subscribedProjectId = null;
           };
