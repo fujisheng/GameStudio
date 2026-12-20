@@ -185,6 +185,7 @@ interface ProjectLiveSession {
     ts: number;
   } | null;
   lastKeyframePacket: Buffer | null;
+  lastKeyframeReqAt: number;
   lastSentStreamModeKey: string | null;
   lastSentStreamingActive: boolean | null;
   pendingSnapshots: Map<string, PendingSnapshot>;
@@ -316,6 +317,7 @@ export class UnityLiveStreamService {
         lastFrame: null,
         lastJpegFrame: null,
         lastKeyframePacket: null,
+        lastKeyframeReqAt: 0,
         lastSentStreamModeKey: null,
         lastSentStreamingActive: null,
         pendingSnapshots: new Map(),
@@ -1046,6 +1048,10 @@ export class UnityLiveStreamService {
           if (buffered > MAX_VIDEO_BUFFERED_BYTES) {
             if (codec === "h264") {
               sub.awaitingKeyframe = true;
+              if (sess.bridgeAuthenticated && now - sess.lastKeyframeReqAt >= 500) {
+                sess.lastKeyframeReqAt = now;
+                this.sendBridgeJson(sess, { type: "request_keyframe" });
+              }
             }
             continue;
           }
@@ -1261,8 +1267,10 @@ export class UnityLiveStreamService {
     sess.hwEncoderName = null;
     sess.graphicsApi = null;
     sess.nativeSurface = null;
+    sess.lastFrame = null;
     sess.lastJpegFrame = null;
     sess.lastKeyframePacket = null;
+    sess.lastKeyframeReqAt = 0;
     sess.lastSentStreamModeKey = null;
     sess.lastSentStreamingActive = null;
     sess.captureMode = "off";
@@ -1461,8 +1469,16 @@ export class UnityLiveStreamService {
 
     sess.state = "idle";
     sess.captureMode = "off";
+    sess.nativePluginLoaded = false;
+    sess.nativeSurfaceCapable = false;
+    sess.hwEncoderAvailable = false;
+    sess.hwEncoderName = null;
+    sess.graphicsApi = null;
     sess.nativeSurface = null;
+    sess.lastFrame = null;
+    sess.lastJpegFrame = null;
     sess.lastKeyframePacket = null;
+    sess.lastKeyframeReqAt = 0;
     sess.lastSentStreamModeKey = null;
     sess.lastSentStreamingActive = null;
     sess.isPlaying = false;
@@ -1562,7 +1578,9 @@ export class UnityLiveStreamService {
       ts: number;
     };
 
-    if (!inNonJpegMode && sess.lastJpegFrame) {
+    const sessionLive = sess.bridgeAuthenticated && sess.captureMode !== "off";
+
+    if (sessionLive && !inNonJpegMode && sess.lastJpegFrame) {
       snap = {
         width: sess.lastJpegFrame.width,
         height: sess.lastJpegFrame.height,
@@ -1608,7 +1626,7 @@ export class UnityLiveStreamService {
         }
       });
       snap = { ...onDemand, codec: "jpeg" };
-    } else if (sess.lastFrame) {
+    } else if (sessionLive && sess.lastFrame) {
       snap = {
         width: sess.lastFrame.width,
         height: sess.lastFrame.height,

@@ -3,6 +3,8 @@ import { WebSocket, type RawData } from "ws";
 import {
   RELAY_BINARY_KIND_WS_FORWARD,
   RELAY_PROTOCOL_VERSION,
+  UNITY_LIVE_FRAME_HEADER_BYTES,
+  UNITY_LIVE_FRAME_MAGIC,
   RelayTunnelMessageSchema,
   buildRelayTunnelWsUrl,
   decodeRelayBinaryFrame,
@@ -12,6 +14,17 @@ import {
   type RelayRuntimeStatus,
   type RelayTunnelMessage,
 } from "@gamestudio/protocol";
+
+function isGsufKeyframePacket(payload: Uint8Array): boolean {
+  if (payload.byteLength < UNITY_LIVE_FRAME_HEADER_BYTES) {
+    return false;
+  }
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  if (view.getUint32(0, false) !== UNITY_LIVE_FRAME_MAGIC) {
+    return false;
+  }
+  return !isGsufNonKeyframePacket(payload);
+}
 
 const HTTP_CHUNK_BYTES = 64 * 1024;
 const DEFAULT_MAX_VIDEO_BUFFERED_BYTES = 2 * 1024 * 1024;
@@ -74,6 +87,7 @@ export class RelayTunnelClient {
 
   private readonly activeHttp = new Map<string, ActiveLocalHttpRequest>();
   private readonly activeWs = new Map<string, WebSocket>();
+  private readonly wsAwaitingKeyframe = new Set<string>();
   private readonly localHttpAgent = new http.Agent({
     keepAlive: true,
     maxSockets: 64,
@@ -430,6 +444,7 @@ export class RelayTunnelClient {
       }
       case "ws.close": {
         const localWs = this.activeWs.get(msg.connId);
+        this.wsAwaitingKeyframe.delete(msg.connId);
         if (localWs) {
           this.activeWs.delete(msg.connId);
           if (
@@ -606,11 +621,16 @@ export class RelayTunnelClient {
           return;
         }
         const buf = rawDataToBuffer(raw);
-        if (
-          this.ws.bufferedAmount > this.maxVideoBufferedBytes &&
-          isGsufNonKeyframePacket(buf)
-        ) {
-          return;
+        if (isGsufNonKeyframePacket(buf)) {
+          if (
+            this.wsAwaitingKeyframe.has(msg.connId) ||
+            this.ws.bufferedAmount > this.maxVideoBufferedBytes
+          ) {
+            this.wsAwaitingKeyframe.add(msg.connId);
+            return;
+          }
+        } else if (isGsufKeyframePacket(buf)) {
+          this.wsAwaitingKeyframe.delete(msg.connId);
         }
         this.sendBinaryFrame(encodeRelayBinaryFrame(msg.connId, buf));
         return;
@@ -631,6 +651,7 @@ export class RelayTunnelClient {
         return;
       }
       this.activeWs.delete(msg.connId);
+      this.wsAwaitingKeyframe.delete(msg.connId);
       const safeCode =
         code >= 1000 && code <= 4999 && code !== 1005 && code !== 1006
           ? code
@@ -648,6 +669,7 @@ export class RelayTunnelClient {
         return;
       }
       this.activeWs.delete(msg.connId);
+      this.wsAwaitingKeyframe.delete(msg.connId);
       this.sendMessage({
         type: "ws.close",
         connId: msg.connId,
@@ -676,6 +698,7 @@ export class RelayTunnelClient {
       }
     }
     this.activeWs.clear();
+    this.wsAwaitingKeyframe.clear();
   }
 
   private sendMessage(msg: RelayTunnelMessage): boolean {

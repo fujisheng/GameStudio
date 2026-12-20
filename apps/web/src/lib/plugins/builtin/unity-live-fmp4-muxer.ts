@@ -219,8 +219,23 @@ export class Fmp4H264Muxer {
       ascii4("avc1"),
     );
 
-    const avcC = box(
-      "avcC",
+    const profileIdc = sps[1];
+    const needsHighProfileExt =
+      profileIdc === 100 ||
+      profileIdc === 110 ||
+      profileIdc === 122 ||
+      profileIdc === 244 ||
+      profileIdc === 44 ||
+      profileIdc === 83 ||
+      profileIdc === 86 ||
+      profileIdc === 118 ||
+      profileIdc === 128 ||
+      profileIdc === 138 ||
+      profileIdc === 139 ||
+      profileIdc === 134 ||
+      profileIdc === 135;
+
+    const avcCChunks: Uint8Array[] = [
       new Uint8Array([
         0x01, // configurationVersion
         sps[1], // AVCProfileIndication
@@ -234,7 +249,19 @@ export class Fmp4H264Muxer {
       new Uint8Array([0x01]), // numOfPictureParameterSets = 1
       u16be(pps.byteLength),
       pps,
-    );
+    ];
+    if (needsHighProfileExt) {
+      // ISO/IEC 14496-15 §5.3.3.1.2 mandatory extension for High/Extended profiles
+      avcCChunks.push(
+        new Uint8Array([
+          0xfc | 1, // reserved(6) + chroma_format=1 (4:2:0)
+          0xf8, // reserved(5) + bit_depth_luma_minus8=0 (8-bit)
+          0xf8, // reserved(5) + bit_depth_chroma_minus8=0 (8-bit)
+          0x00, // numOfSequenceParameterSetExt=0
+        ]),
+      );
+    }
+    const avcC = box("avcC", ...avcCChunks);
 
     const avc1 = box(
       "avc1",

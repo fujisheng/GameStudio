@@ -625,6 +625,15 @@ export class UnityMseH264Decoder {
     this.options.video.src = url;
   }
 
+  private resetInitStateAndRequestKeyframe(): void {
+    this.initialized = false;
+    this.activeCodec = null;
+    this.activeSpsKey = null;
+    this.waitingForKeyframe = true;
+    this.appendQueue = [];
+    this.options.onNeedKeyframe?.();
+  }
+
   private ensureSourceBuffer(): SourceBuffer | null {
     if (this.sourceBuffer) {
       return this.sourceBuffer;
@@ -648,6 +657,7 @@ export class UnityMseH264Decoder {
       this.sourceBuffer = sb;
       return sb;
     } catch (err) {
+      this.resetInitStateAndRequestKeyframe();
       this.options.onError?.(toError(err));
       return null;
     }
@@ -668,6 +678,9 @@ export class UnityMseH264Decoder {
     try {
       sb.appendBuffer(next.data);
     } catch (err) {
+      if (next.isInit) {
+        this.resetInitStateAndRequestKeyframe();
+      }
       this.options.onError?.(toError(err));
     }
   }

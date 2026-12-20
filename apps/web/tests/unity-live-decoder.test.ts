@@ -323,6 +323,38 @@ describe("Annex-B parsing & Fmp4H264Muxer", () => {
     expect(deltaView.getBigUint64(deltaTfdt.payloadStart + 4, false)).toBe(1500n);
     expect(deltaView.getUint32(deltaTrun.payloadStart + 20, false)).toBe(0x01010000); // delta non-sync flag
   });
+
+  it("appends mandatory 4-byte avcC extension for High Profile (profile_idc=100) and omits it for Baseline (0x42)", () => {
+    const muxer = new Fmp4H264Muxer(90000);
+    const extractAvcC = (sps: Uint8Array, pps: Uint8Array) => {
+      const init = muxer.buildInitSegment(sps, pps, 1280, 720);
+      const topInit = readBoxes(init);
+      const moov = findBox(topInit, "moov");
+      const trak = findBox(readBoxes(init, moov.payloadStart, moov.payloadEnd), "trak");
+      const mdia = findBox(readBoxes(init, trak.payloadStart, trak.payloadEnd), "mdia");
+      const minf = findBox(readBoxes(init, mdia.payloadStart, mdia.payloadEnd), "minf");
+      const stbl = findBox(readBoxes(init, minf.payloadStart, minf.payloadEnd), "stbl");
+      const stsd = findBox(readBoxes(init, stbl.payloadStart, stbl.payloadEnd), "stsd");
+      const avc1 = findBox(readBoxes(init, stsd.payloadStart + 8, stsd.payloadEnd), "avc1");
+      const avcC = findBox(readBoxes(init, avc1.payloadStart + 78, avc1.payloadEnd), "avcC");
+      return init.subarray(avcC.payloadStart, avcC.payloadEnd);
+    };
+
+    const baselineBytes = extractAvcC(SAMPLE_SPS, SAMPLE_PPS);
+    const expectedBaseLen = 6 + 2 + SAMPLE_SPS.byteLength + 1 + 2 + SAMPLE_PPS.byteLength;
+    expect(baselineBytes.byteLength).toBe(expectedBaseLen);
+
+    const highSps = new Uint8Array([0x67, 0x64, 0x00, 0x28, 0xac, 0xd9, 0x40, 0x50]);
+    const highBytes = extractAvcC(highSps, SAMPLE_PPS);
+    const expectedHighBaseLen = 6 + 2 + highSps.byteLength + 1 + 2 + SAMPLE_PPS.byteLength;
+    expect(highBytes.byteLength).toBe(expectedHighBaseLen + 4);
+    expect(Array.from(highBytes.subarray(expectedHighBaseLen))).toEqual([
+      0xfd,
+      0xf8,
+      0xf8,
+      0x00,
+    ]);
+  });
 });
 
 describe("UnityWebCodecsDecoder", () => {
@@ -937,6 +969,144 @@ describe("UnityMseH264Decoder", () => {
     ).toBe(true);
     expect(h3.appended).toHaveLength(3);
     h3.decoder.dispose();
+  });
+
+  it("resets decoder state and invokes onNeedKeyframe when addSourceBuffer or init appendBuffer throws", () => {
+    const createFailingHarness = (opts: { failAdd?: boolean; failInitAppend?: boolean }) => {
+      let addThrows = Boolean(opts.failAdd);
+      let initAppendThrows = Boolean(opts.failInitAppend);
+      const appended: Uint8Array[] = [];
+      const sbListeners = new Map<string, Array<() => void>>();
+
+      const sb = {
+        updating: false,
+        mode: "segments",
+        buffered: { length: 0, start: () => 0, end: () => 0 },
+        addEventListener(type: string, cb: () => void) {
+          const list = sbListeners.get(type) ?? [];
+          list.push(cb);
+          sbListeners.set(type, list);
+        },
+        removeEventListener(type: string, cb: () => void) {
+          const list = sbListeners.get(type) ?? [];
+          sbListeners.set(type, list.filter((fn) => fn !== cb));
+        },
+        appendBuffer(data: BufferSource) {
+          if (initAppendThrows) {
+            initAppendThrows = false;
+            throw new Error("init append failed");
+          }
+          this.updating = true;
+          const view =
+            data instanceof ArrayBuffer
+              ? new Uint8Array(data)
+              : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          appended.push(view.slice());
+        },
+        remove() {},
+      };
+
+      const msListeners = new Map<string, Array<() => void>>();
+      class LocalMediaSource {
+        readyState = "closed";
+        addEventListener(type: string, cb: () => void) {
+          const list = msListeners.get(type) ?? [];
+          list.push(cb);
+          msListeners.set(type, list);
+        }
+        removeEventListener(type: string, cb: () => void) {
+          const list = msListeners.get(type) ?? [];
+          msListeners.set(type, list.filter((fn) => fn !== cb));
+        }
+        addSourceBuffer() {
+          if (addThrows) {
+            addThrows = false;
+            throw new Error("addSourceBuffer failed");
+          }
+          return sb;
+        }
+        removeSourceBuffer() {}
+        endOfStream() {
+          this.readyState = "ended";
+        }
+        open() {
+          this.readyState = "open";
+          for (const cb of [...(msListeners.get("sourceopen") ?? [])]) {
+            cb();
+          }
+        }
+      }
+
+      let createdMs: LocalMediaSource | null = null;
+      vi.stubGlobal("MediaSource", LocalMediaSource);
+      vi.stubGlobal("URL", {
+        createObjectURL: vi.fn((ms: MediaSource) => {
+          createdMs = ms as unknown as LocalMediaSource;
+          return "blob:mock-mse-fail";
+        }),
+        revokeObjectURL: vi.fn(),
+      });
+
+      const video = {
+        src: "",
+        currentTime: 0,
+        removeAttribute(this: { src: string }, name: string) {
+          if (name === "src") this.src = "";
+        },
+      } as unknown as HTMLVideoElement;
+      const onError = vi.fn();
+      const onNeedKeyframe = vi.fn();
+      const decoder = new UnityMseH264Decoder({ video, onError, onNeedKeyframe });
+      return {
+        decoder,
+        appended,
+        onError,
+        onNeedKeyframe,
+        open: () => createdMs!.open(),
+        emitUpdateEnd: () => {
+          sb.updating = false;
+          for (const cb of [...(sbListeners.get("updateend") ?? [])]) cb();
+        },
+      };
+    };
+
+    // Case 1: addSourceBuffer throws -> resets state, invokes onNeedKeyframe, ignores delta, recovers on next IDR
+    const hAdd = createFailingHarness({ failAdd: true });
+    hAdd.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_IDR, width: 1280, height: 720, keyframe: true });
+    hAdd.open();
+    expect(hAdd.onError).toHaveBeenCalledTimes(1);
+    expect(hAdd.onNeedKeyframe).toHaveBeenCalledTimes(1);
+    expect(
+      hAdd.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_DELTA, width: 1280, height: 720, keyframe: false }),
+    ).toBe(false);
+    expect(hAdd.appended).toHaveLength(0);
+    expect(
+      hAdd.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_IDR, width: 1280, height: 720, keyframe: true }),
+    ).toBe(true);
+    expect(hAdd.appended).toHaveLength(1);
+    expect(readBoxes(hAdd.appended[0]).map((b) => b.type)).toEqual(["ftyp", "moov"]);
+    hAdd.emitUpdateEnd();
+    expect(hAdd.appended).toHaveLength(2);
+    hAdd.decoder.dispose();
+
+    // Case 2: init appendBuffer throws -> resets state, invokes onNeedKeyframe, ignores delta, recovers on next IDR
+    const hInit = createFailingHarness({ failInitAppend: true });
+    hInit.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_IDR, width: 1280, height: 720, keyframe: true });
+    hInit.open();
+    expect(hInit.onError).toHaveBeenCalledTimes(1);
+    expect(hInit.onNeedKeyframe).toHaveBeenCalledTimes(1);
+    expect(
+      hInit.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_DELTA, width: 1280, height: 720, keyframe: false }),
+    ).toBe(false);
+    expect(hInit.appended).toHaveLength(0);
+    expect(
+      hInit.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_IDR, width: 1280, height: 720, keyframe: true }),
+    ).toBe(true);
+    expect(hInit.appended).toHaveLength(1);
+    expect(readBoxes(hInit.appended[0]).map((b) => b.type)).toEqual(["ftyp", "moov"]);
+    hInit.emitUpdateEnd();
+    expect(hInit.appended).toHaveLength(2);
+    hInit.decoder.dispose();
   });
 });
 

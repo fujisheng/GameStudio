@@ -794,6 +794,94 @@ describe("Relay Binary Tunnel v2 (GSRB) & GOP-Aware Backpressure", () => {
     expect(relayDeltasDelivered).toBeLessThan(directBurst);
   });
 
+  it("suppresses orphaned P-frames on RelayServer after a congestion drop until the next IDR arrives", async () => {
+    const { baseUrl, tunnelWsUrl } = await startRelay({
+      maxVideoBufferedBytes: 128,
+    });
+
+    const nodeWs = new WebSocket(tunnelWsUrl);
+    cleanups.push(async () => nodeWs.terminate());
+    await waitForOpen(nodeWs);
+    nodeWs.send(
+      JSON.stringify({
+        type: "tunnel.register",
+        protocolVersion: RELAY_PROTOCOL_VERSION,
+        nodeId: "gop-gate-node",
+        nodeName: "GOP Gate",
+        authSecret: "relay-v2-test-secret-0123",
+        clientAccessToken: "tok_gop_gate_1234567890",
+        capabilities: { binaryWsFrames: true },
+      }),
+    );
+    await nextWsMessage(nodeWs);
+
+    let openedConnId = "";
+    nodeWs.on("message", (raw, isBinary) => {
+      if (isBinary) return;
+      const msg = JSON.parse(raw.toString("utf8")) as RelayTunnelMessage;
+      if (msg.type === "ws.open") {
+        openedConnId = msg.connId;
+        nodeWs.send(JSON.stringify({ type: "ws.opened", connId: msg.connId }));
+      }
+    });
+
+    const clientWs = new WebSocket(
+      `${baseUrl.replace("http", "ws")}/r/gop-gate-node/ws/live?relayToken=tok_gop_gate_1234567890`,
+    );
+    cleanups.push(async () => clientWs.terminate());
+    await waitForOpen(clientWs);
+    await waitUntil(() => openedConnId !== "");
+
+    const receivedMarkers: number[] = [];
+    clientWs.on("message", (raw, isBinary) => {
+      if (!isBinary) return;
+      const buf = rawDataToBuffer(raw);
+      if (buf.byteLength >= UNITY_LIVE_FRAME_HEADER_BYTES + 1) {
+        receivedMarkers.push(buf.readUInt8(UNITY_LIVE_FRAME_HEADER_BYTES));
+      }
+    });
+
+    const makeMarkedDelta = (marker: number, size: number) => {
+      const payload = Buffer.alloc(size, 0x22);
+      payload[0] = marker;
+      return encodeRelayBinaryFrame(
+        openedConnId,
+        buildGsufPacket({ keyframe: false, payload }),
+      );
+    };
+    const makeMarkedIdr = (marker: number) => {
+      const payload = Buffer.from([marker, 0x00, 0x00, 0x01, 0x65, 0x88]);
+      return encodeRelayBinaryFrame(
+        openedConnId,
+        buildGsufPacket({ keyframe: true, spsPps: true, payload }),
+      );
+    };
+
+    // Burst large P-frames to guarantee downstream bufferedAmount > 128 and trigger awaitingKeyframe = true
+    for (let i = 0; i < 60; i += 1) {
+      nodeWs.send(makeMarkedDelta(0x10, 32 * 1024), { binary: true });
+    }
+    nodeWs.send(makeMarkedDelta(0x20, 64), { binary: true });
+
+    // Wait for TCP loopback socket to drain completely so bufferedAmount is back to 0
+    await new Promise((r) => setTimeout(r, 150));
+
+    // Orphaned P-frame after drain MUST still be suppressed while awaitingKeyframe === true
+    nodeWs.send(makeMarkedDelta(0x30, 64), { binary: true });
+    // IDR keyframe clears awaitingKeyframe and MUST be delivered
+    nodeWs.send(makeMarkedIdr(0x40), { binary: true });
+    // Subsequent P-frame after IDR MUST now pass through
+    nodeWs.send(makeMarkedDelta(0x50, 64), { binary: true });
+
+    await waitUntil(
+      () => receivedMarkers.includes(0x40) && receivedMarkers.includes(0x50),
+      5000,
+    );
+    expect(receivedMarkers).not.toContain(0x20);
+    expect(receivedMarkers).not.toContain(0x30);
+    expect(receivedMarkers.indexOf(0x40)).toBeLessThan(receivedMarkers.indexOf(0x50));
+  });
+
   it("rejects unregistered binary frames and safely ignores malformed binary frames on registered tunnels", async () => {
     const { tunnelWsUrl } = await startRelay();
 

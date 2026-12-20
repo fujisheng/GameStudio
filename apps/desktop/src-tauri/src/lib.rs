@@ -3410,28 +3410,35 @@ pub fn run() {
             tray_builder.build(app)?;
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            WindowEvent::CloseRequested { api, .. } => {
-                unity_native_surface::detach_native_surface_if_active(window.app_handle());
-                let is_exiting = window
-                    .app_handle()
-                    .state::<DesktopState>()
-                    .is_exiting
-                    .load(Ordering::SeqCst);
-                if should_hide_instead_of_close(is_exiting) {
-                    let _ = window.hide();
-                    api.prevent_close();
+        .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    unity_native_surface::detach_native_surface_if_active(window.app_handle());
+                    let is_exiting = window
+                        .app_handle()
+                        .state::<DesktopState>()
+                        .is_exiting
+                        .load(Ordering::SeqCst);
+                    if should_hide_instead_of_close(is_exiting) {
+                        let _ = window.hide();
+                        api.prevent_close();
+                    }
                 }
-            }
-            WindowEvent::Destroyed => {
-                unity_native_surface::detach_native_surface_if_active(window.app_handle());
-            }
-            WindowEvent::Resized(size) => {
-                if size.width == 0 || size.height == 0 || window.is_minimized().unwrap_or(false) {
+                WindowEvent::Destroyed => {
                     unity_native_surface::detach_native_surface_if_active(window.app_handle());
                 }
+                #[cfg(not(target_os = "macos"))]
+                WindowEvent::Resized(size) => {
+                    if size.width == 0 || size.height == 0 || window.is_minimized().unwrap_or(false)
+                    {
+                        unity_native_surface::detach_native_surface_if_active(window.app_handle());
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             get_desktop_runtime_info,

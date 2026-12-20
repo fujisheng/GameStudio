@@ -121,10 +121,87 @@ export function useUnityNativeSurface({
   const lastSentRectRef = useRef<UnityNativeSurfaceRect | null>(null);
   const lastBlockedRef = useRef<boolean>(overlayBlocked);
   const onAttachErrorRef = useRef(onAttachError);
+  const attemptAttachRef = useRef<() => void>(() => {});
+  const sendRectUpdateRef = useRef<(nextRect: UnityNativeSurfaceRect) => void>(() => {});
 
   surfaceRef.current = surface;
   shouldAttachRef.current = shouldAttach;
   onAttachErrorRef.current = onAttachError;
+
+  sendRectUpdateRef.current = (nextRect: UnityNativeSurfaceRect) => {
+    const sentSurfaceKey = lastAttemptedSurfaceKeyRef.current;
+    lastSentRectRef.current = nextRect;
+    void updateUnityNativeSurfaceRect(nextRect).then((ok) => {
+      if (
+        nextRect.visible &&
+        !ok &&
+        shouldAttachRef.current &&
+        !attachInFlightRef.current &&
+        rectsEqual(lastSentRectRef.current, nextRect) &&
+        lastAttemptedSurfaceKeyRef.current === sentSurfaceKey
+      ) {
+        attachedRef.current = false;
+        lastAttemptedSurfaceKeyRef.current = null;
+        lastSentRectRef.current = null;
+        setAttached(false);
+        attemptAttachRef.current();
+      }
+    });
+  };
+
+  attemptAttachRef.current = () => {
+    const currentSurface = surfaceRef.current;
+    if (!shouldAttachRef.current || !currentSurface) {
+      return;
+    }
+    const nextSurfaceKey = buildSurfaceKey(currentSurface);
+    if (lastAttemptedSurfaceKeyRef.current === nextSurfaceKey) {
+      return;
+    }
+
+    const blocked = hasBlockingOverlay();
+    lastBlockedRef.current = blocked;
+    setOverlayBlocked(blocked);
+
+    const rect = computeSlotRect(slotRef.current, blocked);
+    lastAttemptedSurfaceKeyRef.current = nextSurfaceKey;
+    lastSentRectRef.current = rect;
+
+    const seq = ++attachSeqRef.current;
+    attachInFlightRef.current = true;
+
+    void attachUnityNativeSurface(currentSurface, rect).then((res) => {
+      if (seq === attachSeqRef.current) {
+        attachInFlightRef.current = false;
+      }
+      if (!shouldAttachRef.current) {
+        if (res?.ok) {
+          void detachUnityNativeSurface();
+        }
+        return;
+      }
+      if (seq !== attachSeqRef.current) {
+        return;
+      }
+      if (res?.ok) {
+        attachedRef.current = true;
+        setAttached(true);
+        const latestBlocked = hasBlockingOverlay();
+        if (latestBlocked !== lastBlockedRef.current) {
+          lastBlockedRef.current = latestBlocked;
+          setOverlayBlocked(latestBlocked);
+        }
+        const latestRect = computeSlotRect(slotRef.current, latestBlocked);
+        if (!rectsEqual(lastSentRectRef.current, latestRect)) {
+          sendRectUpdateRef.current(latestRect);
+        }
+        return;
+      }
+      if (res && !res.ok) {
+        onAttachErrorRef.current?.(res.message ?? "本地原生画面挂载失败");
+      }
+    });
+  };
 
   // Effect 1: Observe slot geometry and blocking overlays while eligible, and guarantee detach on exit/unmount.
   useEffect(() => {
@@ -157,8 +234,7 @@ export function useUnityNativeSurface({
       if (rectsEqual(lastSentRectRef.current, nextRect)) {
         return;
       }
-      lastSentRectRef.current = nextRect;
-      void updateUnityNativeSurfaceRect(nextRect);
+      sendRectUpdateRef.current(nextRect);
     };
 
     const scheduleRectSync = () => {
@@ -252,57 +328,10 @@ export function useUnityNativeSurface({
   // Effect 2: Attach or hot-update the surface descriptor without detaching on double-buffer slot flips.
   // Key strictly on surfaceKey (not object identity) so repeated WS state frames never retry in-flight/failed attaches.
   useEffect(() => {
-    const currentSurface = surfaceRef.current;
-    if (!shouldAttach || !currentSurface || !surfaceKey) {
+    if (!shouldAttach || !surfaceKey) {
       return;
     }
-    if (lastAttemptedSurfaceKeyRef.current === surfaceKey) {
-      return;
-    }
-
-    const blocked = hasBlockingOverlay();
-    lastBlockedRef.current = blocked;
-    setOverlayBlocked(blocked);
-
-    const rect = computeSlotRect(slotRef.current, blocked);
-    lastAttemptedSurfaceKeyRef.current = surfaceKey;
-    lastSentRectRef.current = rect;
-
-    const seq = ++attachSeqRef.current;
-    attachInFlightRef.current = true;
-
-    void attachUnityNativeSurface(currentSurface, rect).then((res) => {
-      if (seq === attachSeqRef.current) {
-        attachInFlightRef.current = false;
-      }
-      if (!shouldAttachRef.current) {
-        if (res?.ok) {
-          void detachUnityNativeSurface();
-        }
-        return;
-      }
-      if (seq !== attachSeqRef.current) {
-        return;
-      }
-      if (res?.ok) {
-        attachedRef.current = true;
-        setAttached(true);
-        const latestBlocked = hasBlockingOverlay();
-        if (latestBlocked !== lastBlockedRef.current) {
-          lastBlockedRef.current = latestBlocked;
-          setOverlayBlocked(latestBlocked);
-        }
-        const latestRect = computeSlotRect(slotRef.current, latestBlocked);
-        if (!rectsEqual(lastSentRectRef.current, latestRect)) {
-          lastSentRectRef.current = latestRect;
-          void updateUnityNativeSurfaceRect(latestRect);
-        }
-        return;
-      }
-      if (res && !res.ok) {
-        onAttachErrorRef.current?.(res.message ?? "本地原生画面挂载失败");
-      }
-    });
+    attemptAttachRef.current();
   }, [shouldAttach, surfaceKey, slotRef]);
 
   return { attached, overlayBlocked };

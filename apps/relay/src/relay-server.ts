@@ -10,6 +10,8 @@ import {
   RELAY_PROTOCOL_VERSION,
   RELAY_TOKEN_HEADER,
   RELAY_TOKEN_QUERY_PARAM,
+  UNITY_LIVE_FRAME_HEADER_BYTES,
+  UNITY_LIVE_FRAME_MAGIC,
   RedeemRelayPairingCodeSchema,
   RelayNodeIdSchema,
   RelayTunnelMessageSchema,
@@ -18,6 +20,17 @@ import {
   isGsufNonKeyframePacket,
   type RelayTunnelMessage,
 } from "@gamestudio/protocol";
+
+function isGsufKeyframePacket(payload: Uint8Array): boolean {
+  if (payload.byteLength < UNITY_LIVE_FRAME_HEADER_BYTES) {
+    return false;
+  }
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  if (view.getUint32(0, false) !== UNITY_LIVE_FRAME_MAGIC) {
+    return false;
+  }
+  return !isGsufNonKeyframePacket(payload);
+}
 
 const HTTP_CHUNK_BYTES = 64 * 1024;
 const DEFAULT_MAX_VIDEO_BUFFERED_BYTES = 2 * 1024 * 1024;
@@ -95,6 +108,7 @@ interface PendingClientWsBridge {
   nodeId: string;
   clientWs: WebSocket;
   opened: boolean;
+  awaitingKeyframe: boolean;
   queuedMessages: Array<
     | { isBinary: true; data: Buffer }
     | { isBinary: false; data: string }
@@ -1023,11 +1037,16 @@ export class RelayServer {
         if (!bridge || bridge.clientWs.readyState !== WebSocket.OPEN) {
           return;
         }
-        if (
-          bridge.clientWs.bufferedAmount > this.maxVideoBufferedBytes &&
-          isGsufNonKeyframePacket(frame.payload)
-        ) {
-          return;
+        if (isGsufNonKeyframePacket(frame.payload)) {
+          if (
+            bridge.awaitingKeyframe ||
+            bridge.clientWs.bufferedAmount > this.maxVideoBufferedBytes
+          ) {
+            bridge.awaitingKeyframe = true;
+            return;
+          }
+        } else if (isGsufKeyframePacket(frame.payload)) {
+          bridge.awaitingKeyframe = false;
         }
         try {
           bridge.clientWs.send(frame.payload, { binary: true });
@@ -1320,6 +1339,7 @@ export class RelayServer {
       nodeId: node.nodeId,
       clientWs,
       opened: false,
+      awaitingKeyframe: false,
       queuedMessages: [],
     };
     node.activeWs.set(connId, bridge);

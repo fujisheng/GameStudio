@@ -356,7 +356,10 @@ export function UnityLiveStreamStage({
           !decodeCaps.supportsWebCodecs && decodeCaps.supportsMseH264;
         if (shouldUseMse) {
           const video = videoRef.current;
-          if (!video) return;
+          if (!video) {
+            requestKeyframeThrottled();
+            return;
+          }
           if (!mseDecoderRef.current || mseVideoElRef.current !== video) {
             mseDecoderRef.current?.dispose();
             mseVideoElRef.current = video;
@@ -377,7 +380,10 @@ export function UnityLiveStreamStage({
         }
         if (decodeCaps.supportsWebCodecs) {
           const canvas = canvasRef.current;
-          if (!canvas) return;
+          if (!canvas) {
+            requestKeyframeThrottled();
+            return;
+          }
           if (
             !webCodecsDecoderRef.current ||
             webCodecsCanvasRef.current !== canvas

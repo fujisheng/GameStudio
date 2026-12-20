@@ -815,8 +815,7 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_get_capabilities(GsBridgeCap
     std::lock_guard<std::mutex> lock(g_state.mutex);
 
     out_caps->native_plugin_loaded = 1;
-    const bool is_metal = (g_state.renderer == kUnityGfxRendererMetal) ||
-                          (g_state.renderer == kUnityGfxRendererNull && MTLCreateSystemDefaultDevice() != nil);
+    const bool is_metal = (g_state.renderer == kUnityGfxRendererMetal);
     out_caps->native_surface_capable = is_metal ? 1 : 0;
 
     // Probe VideoToolbox availability once and cache result for O(1) capability polling
@@ -828,39 +827,41 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_get_capabilities(GsBridgeCap
         vt_ok = g_state.vt_probe_ok;
         is_hw = g_state.vt_probe_hw;
     } else {
-        g_state.vt_probed = true;
-        NSDictionary* spec = @{
-            (__bridge NSString*)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
-        };
-        VTCompressionSessionRef probe = nullptr;
-        if (VTCompressionSessionCreate(
-                kCFAllocatorDefault,
-                640,
-                360,
-                kCMVideoCodecType_H264,
-                (__bridge CFDictionaryRef)spec,
-                nullptr,
-                kCFAllocatorDefault,
-                nullptr,
-                nullptr,
-                &probe) == noErr &&
-            probe) {
-            vt_ok = true;
-            CFBooleanRef using_hw = nullptr;
-            if (VTSessionCopyProperty(
-                    probe,
-                    kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+        @autoreleasepool {
+            g_state.vt_probed = true;
+            NSDictionary* spec = @{
+                (__bridge NSString*)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
+            };
+            VTCompressionSessionRef probe = nullptr;
+            if (VTCompressionSessionCreate(
                     kCFAllocatorDefault,
-                    &using_hw) == noErr &&
-                using_hw) {
-                is_hw = CFBooleanGetValue(using_hw);
-                CFRelease(using_hw);
+                    640,
+                    360,
+                    kCMVideoCodecType_H264,
+                    (__bridge CFDictionaryRef)spec,
+                    nullptr,
+                    kCFAllocatorDefault,
+                    nullptr,
+                    nullptr,
+                    &probe) == noErr &&
+                probe) {
+                vt_ok = true;
+                CFBooleanRef using_hw = nullptr;
+                if (VTSessionCopyProperty(
+                        probe,
+                        kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+                        kCFAllocatorDefault,
+                        &using_hw) == noErr &&
+                    using_hw) {
+                    is_hw = CFBooleanGetValue(using_hw);
+                    CFRelease(using_hw);
+                }
+                VTCompressionSessionInvalidate(probe);
+                CFRelease(probe);
             }
-            VTCompressionSessionInvalidate(probe);
-            CFRelease(probe);
+            g_state.vt_probe_ok = vt_ok;
+            g_state.vt_probe_hw = is_hw;
         }
-        g_state.vt_probe_ok = vt_ok;
-        g_state.vt_probe_hw = is_hw;
     }
 
     out_caps->hw_encoder_available = vt_ok ? 1 : 0;

@@ -218,6 +218,33 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
       /if\s*\(desc\.SampleDesc\.Count\s*>\s*1\)\s*\{\s*return\s+desc\.Format\s*==\s*DXGI_FORMAT_B8G8R8A8_UNORM;/,
     );
     expect(winCppSrc).toContain("CopySubresourceRegion");
+
+    // Final fix wave assertions: upright GPU Y-flip once in C#, stall-fallback reset, Windows PID/SPS/stream-change, macOS Metal-only capability
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("_uprightRt");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain(
+      "Graphics.Blit(_captureRt, _uprightRt, new Vector2(1f, -1f), new Vector2(0f, 1f))",
+    );
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain(
+      "!_useOffscreenCameraCapture && SystemInfo.graphicsUVStartsAtTop",
+    );
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain(
+      "gs_bridge_submit_texture(uprightRt.GetNativeTexturePtr(), (uint)w, (uint)h, 0)",
+    );
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("CaptureFrameIntoTarget(_captureRt, false)");
+    expect(winCppSrc).toContain("std::to_string(GetCurrentProcessId())");
+    expect(winCppSrc).toContain("out_info->flipped_y = 0;");
+    expect(winCppSrc).toContain("subtype == MFVideoFormat_H264");
+    expect(winCppSrc).toContain("GetOutputStreamInfo(0, &info)");
+    expect(winCppSrc).toContain(
+      "GS_FLAG_KEYFRAME | (has_sps_pps ? GS_FLAG_SPS_PPS : 0)",
+    );
+    const macMmSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "native/unity-bridge/macos/gs_unity_bridge_macos.mm"),
+      "utf8",
+    );
+    expect(macMmSrc).toContain(
+      "const bool is_metal = (g_state.renderer == kUnityGfxRendererMetal);",
+    );
   });
 
   it.skipIf(process.platform !== "darwin")(

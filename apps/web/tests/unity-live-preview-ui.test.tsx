@@ -1122,4 +1122,135 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       await Promise.resolve();
     });
   });
+
+  it("re-attaches native_surface when updateUnityNativeSurfaceRect returns false on restore (visible: true)", async () => {
+    const project = makeUnityProject();
+    vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
+
+    let attachCount = 0;
+    let failNextVisibleUpdate = false;
+    const updateCalls: Array<{ visible: boolean }> = [];
+    const mockInvoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "unity_native_surface_capabilities") {
+        return { supported: true, platform: "macos", backend: "iosurface" };
+      }
+      if (cmd === "unity_native_surface_attach") {
+        attachCount += 1;
+        return {
+          ok: true,
+          backend: "iosurface",
+          generation: 1,
+          hotUpdated: false,
+          message: null,
+        };
+      }
+      if (cmd === "unity_native_surface_update_rect") {
+        const rect = (args as { rect: { visible: boolean } }).rect;
+        updateCalls.push({ visible: rect.visible });
+        if (rect.visible && failNextVisibleUpdate) {
+          failNextVisibleUpdate = false;
+          return false;
+        }
+        return true;
+      }
+      if (cmd === "unity_native_surface_detach") {
+        return true;
+      }
+      return null;
+    });
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: mockInvoke,
+    };
+
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 280,
+      y: 64,
+      left: 280,
+      top: 64,
+      right: 920,
+      bottom: 424,
+      width: 640,
+      height: 360,
+      toJSON: () => ({}),
+    });
+
+    const nativeSurfaceInfo = {
+      kind: "macos_iosurface" as const,
+      surfaceId: 77,
+      secondarySurfaceId: 78,
+      activeSlot: 0 as const,
+      sharedName: null,
+      width: 1280,
+      height: 720,
+      pixelFormat: "bgra8" as const,
+      flippedY: false,
+      generation: 1,
+      pid: 7777,
+    };
+
+    const nativeStatus = makeBaseLiveStatus(project.id, {
+      state: "streaming",
+      carrier: "standalone_player",
+      fps: 60,
+      bridgeConnected: true,
+      isPlaying: true,
+      transport: "native_surface",
+      captureMode: "native_surface",
+      nativePluginLoaded: true,
+      nativeSurface: nativeSurfaceInfo,
+    });
+    const previewStatus = makePreviewStatus(project);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/plugins/unity-preview/live/status") && method === "GET") {
+        return createJsonRes(nativeStatus);
+      }
+      if (url.includes("/plugins/unity-preview/status") && method === "GET") {
+        return createJsonRes(previewStatus);
+      }
+      return createJsonRes({});
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={makeBuiltinRecords()}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByTestId("unity-mode-live"));
+    await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
+    const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+
+    act(() => {
+      ws.emitServerMessage({ type: "state", status: nativeStatus });
+      ws.emitServerMessage({
+        type: "subscriber_state",
+        effectiveTransport: "native_surface",
+        captureMode: "native_surface",
+      });
+    });
+
+    await waitFor(() => expect(attachCount).toBe(1));
+
+    // Simulate hide (modal overlay) followed by Rust host returning false on restore (tray-hide / minimize detach)
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    document.body.appendChild(dialog);
+    await waitFor(() => expect(updateCalls.some((u) => !u.visible)).toBe(true));
+
+    failNextVisibleUpdate = true;
+    dialog.remove();
+
+    await waitFor(() => expect(updateCalls.some((u) => u.visible)).toBe(true));
+    await waitFor(() => expect(attachCount).toBe(2));
+  });
 });

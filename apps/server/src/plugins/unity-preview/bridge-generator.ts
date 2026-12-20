@@ -176,6 +176,7 @@ namespace GameStudio.Preview.Live
         private float _capturePendingSince;
         private float _nextCaptureTime;
         private RenderTexture _captureRt;
+        private RenderTexture _uprightRt;
         private RenderTexture _mjpegRt;
         private bool _isPaused;
         private bool _useOffscreenCameraCapture;
@@ -568,6 +569,7 @@ namespace GameStudio.Preview.Live
 
             if (cmd.type == "set_streaming")
             {
+                bool wasActive = _streamingActive && _captureMode != "off";
                 _streamingActive = cmd.active;
                 if (!cmd.active)
                 {
@@ -578,6 +580,11 @@ namespace GameStudio.Preview.Live
                 {
                     _captureMode = "mjpeg_binary";
                     ApplyNativeConfig();
+                }
+                if (!wasActive && _streamingActive && _captureMode != "off")
+                {
+                    _lastCaptureAttemptTime = 0f;
+                    _lastCaptureProgressTime = Time.unscaledTime;
                 }
                 return;
             }
@@ -626,8 +633,14 @@ namespace GameStudio.Preview.Live
                 requested = "mjpeg_binary";
             }
 
+            bool wasActive = _streamingActive && _captureMode != "off";
             _captureMode = requested;
             _streamingActive = requested != "off";
+            if (!wasActive && _streamingActive)
+            {
+                _lastCaptureAttemptTime = 0f;
+                _lastCaptureProgressTime = Time.unscaledTime;
+            }
 
             if (cmd.surfaceWidth > 0) _captureWidth = Mathf.Clamp(cmd.surfaceWidth, 160, 3840);
             if (cmd.surfaceHeight > 0) _captureHeight = Mathf.Clamp(cmd.surfaceHeight, 120, 2160);
@@ -766,14 +779,17 @@ namespace GameStudio.Preview.Live
             }
         }
 
-        private void CaptureFrameIntoTarget(RenderTexture target)
+        private void CaptureFrameIntoTarget(RenderTexture target, bool trackProgress = true)
         {
             if (!_useOffscreenCameraCapture)
             {
                 try
                 {
                     ScreenCapture.CaptureScreenshotIntoRenderTexture(target);
-                    _lastCaptureAttemptTime = Time.unscaledTime;
+                    if (trackProgress)
+                    {
+                        _lastCaptureAttemptTime = Time.unscaledTime;
+                    }
                     return;
                 }
                 catch
@@ -799,8 +815,11 @@ namespace GameStudio.Preview.Live
                 cam.Render();
                 cam.targetTexture = prevTarget;
             }
-            _lastCaptureAttemptTime = Time.unscaledTime;
-            _lastCaptureProgressTime = Time.unscaledTime;
+            if (trackProgress)
+            {
+                _lastCaptureAttemptTime = Time.unscaledTime;
+                _lastCaptureProgressTime = Time.unscaledTime;
+            }
         }
 
         private bool PollNativeCapabilitiesIfChanged()
@@ -943,10 +962,21 @@ namespace GameStudio.Preview.Live
 
         private void ProcessPendingSnapshot(string requestId)
         {
+            int cw = Mathf.Clamp(_captureWidth, 160, 3840);
+            int ch = Mathf.Clamp(_captureHeight, 120, 2160);
             int w = Mathf.Clamp(_streamWidth > 0 ? _streamWidth : _captureWidth, 160, MJPEG_MAX_WIDTH);
             int h = Mathf.Clamp(_streamHeight > 0 ? _streamHeight : _captureHeight, 120, MJPEG_MAX_HEIGHT);
+            EnsureRenderTarget(ref _captureRt, cw, ch);
+            CaptureFrameIntoTarget(_captureRt, false);
             EnsureRenderTarget(ref _mjpegRt, w, h);
-            CaptureFrameIntoTarget(_mjpegRt);
+            if (!_useOffscreenCameraCapture && SystemInfo.graphicsUVStartsAtTop)
+            {
+                Graphics.Blit(_captureRt, _mjpegRt, new Vector2(1f, -1f), new Vector2(0f, 1f));
+            }
+            else
+            {
+                Graphics.Blit(_captureRt, _mjpegRt);
+            }
             AsyncGPUReadback.Request(_mjpegRt, 0, TextureFormat.RGBA32, req =>
             {
                 if (!_running) return;
@@ -1022,13 +1052,20 @@ namespace GameStudio.Preview.Live
                 int w = Mathf.Clamp(_captureWidth, 160, 3840);
                 int h = Mathf.Clamp(_captureHeight, 120, 2160);
                 EnsureRenderTarget(ref _captureRt, w, h);
-                CaptureFrameIntoTarget(_captureRt);
+                CaptureFrameIntoTarget(_captureRt, true);
+                RenderTexture uprightRt = _captureRt;
+                if (!_useOffscreenCameraCapture && SystemInfo.graphicsUVStartsAtTop)
+                {
+                    EnsureRenderTarget(ref _uprightRt, w, h);
+                    Graphics.Blit(_captureRt, _uprightRt, new Vector2(1f, -1f), new Vector2(0f, 1f));
+                    uprightRt = _uprightRt;
+                }
 
                 if (wantsNative || wantsH264)
                 {
                     try
                     {
-                        gs_bridge_submit_texture(_captureRt.GetNativeTexturePtr(), (uint)w, (uint)h, SystemInfo.graphicsUVStartsAtTop ? 1 : 0);
+                        gs_bridge_submit_texture(uprightRt.GetNativeTexturePtr(), (uint)w, (uint)h, 0);
                         if (_renderEventFunc != IntPtr.Zero)
                         {
                             GL.IssuePluginEvent(_renderEventFunc, 1);
@@ -1051,11 +1088,11 @@ namespace GameStudio.Preview.Live
                 {
                     int mw = Mathf.Clamp(_streamWidth, 160, MJPEG_MAX_WIDTH);
                     int mh = Mathf.Clamp(_streamHeight, 120, MJPEG_MAX_HEIGHT);
-                    RenderTexture readTarget = _captureRt;
+                    RenderTexture readTarget = uprightRt;
                     if (w != mw || h != mh)
                     {
                         EnsureRenderTarget(ref _mjpegRt, mw, mh);
-                        Graphics.Blit(_captureRt, _mjpegRt);
+                        Graphics.Blit(uprightRt, _mjpegRt);
                         readTarget = _mjpegRt;
                     }
                     _capturePending = true;
@@ -1170,6 +1207,11 @@ namespace GameStudio.Preview.Live
             {
                 _captureRt.Release();
                 Destroy(_captureRt);
+            }
+            if (_uprightRt != null)
+            {
+                _uprightRt.Release();
+                Destroy(_uprightRt);
             }
             if (_mjpegRt != null)
             {

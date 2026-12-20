@@ -335,7 +335,7 @@ bool DrainEncoderOutputLocked(bool single_sample) {
     if (!g_state.h264_encoder) return false;
     MFT_OUTPUT_STREAM_INFO info = {};
     if (FAILED(g_state.h264_encoder->GetOutputStreamInfo(0, &info))) return false;
-    const bool provides_samples = (info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) != 0;
+    bool provides_samples = (info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) != 0;
 
     for (;;) {
         MFT_OUTPUT_DATA_BUFFER out_buf = {};
@@ -352,11 +352,27 @@ bool DrainEncoderOutputLocked(bool single_sample) {
         if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
             if (provides_samples && out_buf.pSample) out_buf.pSample->Release();
             if (out_buf.pEvents) out_buf.pEvents->Release();
-            ComPtr<IMFMediaType> new_out;
-            if (SUCCEEDED(g_state.h264_encoder->GetOutputAvailableType(0, 0, &new_out)) && new_out) {
-                g_state.h264_encoder->SetOutputType(0, new_out.Get(), 0);
-                CacheSequenceHeaderLocked();
+            bool output_type_updated = false;
+            for (DWORD idx = 0; ; ++idx) {
+                ComPtr<IMFMediaType> new_out;
+                HRESULT enum_hr = g_state.h264_encoder->GetOutputAvailableType(0, idx, &new_out);
+                if (FAILED(enum_hr) || !new_out) {
+                    break;
+                }
+                GUID subtype = GUID_NULL;
+                if (SUCCEEDED(new_out->GetGUID(MF_MT_SUBTYPE, &subtype)) &&
+                    subtype == MFVideoFormat_H264) {
+                    if (SUCCEEDED(g_state.h264_encoder->SetOutputType(0, new_out.Get(), 0))) {
+                        CacheSequenceHeaderLocked();
+                        output_type_updated = true;
+                    }
+                    break;
+                }
             }
+            if (!output_type_updated || FAILED(g_state.h264_encoder->GetOutputStreamInfo(0, &info))) {
+                return false;
+            }
+            provides_samples = (info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) != 0;
             if (single_sample) return true;
             continue;
         }
@@ -381,13 +397,15 @@ bool DrainEncoderOutputLocked(bool single_sample) {
                     std::vector<uint8_t> packet;
                     uint16_t flags = 0;
                     if (is_key) {
-                        if (!HasAnnexBSps(ptr, cur_len) && !g_state.cached_sps.empty() && !g_state.cached_pps.empty()) {
+                        bool has_sps_pps = HasAnnexBSps(ptr, cur_len);
+                        if (!has_sps_pps && !g_state.cached_sps.empty() && !g_state.cached_pps.empty()) {
                             packet.insert(packet.end(), kAnnexBStartCode, kAnnexBStartCode + 4);
                             packet.insert(packet.end(), g_state.cached_sps.begin(), g_state.cached_sps.end());
                             packet.insert(packet.end(), kAnnexBStartCode, kAnnexBStartCode + 4);
                             packet.insert(packet.end(), g_state.cached_pps.begin(), g_state.cached_pps.end());
+                            has_sps_pps = true;
                         }
-                        flags = static_cast<uint16_t>(GS_FLAG_KEYFRAME | GS_FLAG_SPS_PPS);
+                        flags = static_cast<uint16_t>(GS_FLAG_KEYFRAME | (has_sps_pps ? GS_FLAG_SPS_PPS : 0));
                     }
                     packet.insert(packet.end(), ptr, ptr + cur_len);
                     g_state.packet_ring.push(
@@ -463,6 +481,7 @@ bool EnsureSharedSurfaceLocked(uint32_t width, uint32_t height) {
     const uint32_t next_gen = g_state.generation + 1;
     const std::string name_utf8 =
         "Local\\GameStudioUnitySurface_" + SanitizeProjectId(g_state.project_id) + "_" +
+        std::to_string(GetCurrentProcessId()) + "_" +
         std::to_string(next_gen);
     const std::wstring name_wide = Utf8ToWide(name_utf8);
 
@@ -1025,7 +1044,7 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_get_surface_info(GsBridgeSur
     out_info->width = g_state.shared_w;
     out_info->height = g_state.shared_h;
     out_info->pixel_format = GS_PIXEL_FORMAT_BGRA8;
-    out_info->flipped_y = g_state.last_flipped_y;
+    out_info->flipped_y = 0;
     out_info->generation = g_state.generation;
     out_info->pid = static_cast<uint32_t>(GetCurrentProcessId());
     std::strncpy(out_info->shared_name, g_state.shared_name_utf8.c_str(), sizeof(out_info->shared_name) - 1);

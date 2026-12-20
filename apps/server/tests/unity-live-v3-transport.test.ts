@@ -580,7 +580,30 @@ describe("Unity Live Preview v3 Transport Arbitration, Binary WS & On-Demand Sna
       payload: Buffer.from([0x00, 0x00, 0x00, 0x01, 0x41, 0x05]),
     });
 
+    // Wait for slowHandle's own mid-stream join request_keyframe to arrive on TCP before testing drop throttling
+    await waitFor(
+      () =>
+        bridge.received.filter((c) => c.type === "request_keyframe").length >=
+        keyframeReqsBeforeJoin + 2,
+      "slowHandle join request_keyframe received",
+    );
+    const keyframeReqsBeforeDrop = bridge.received.filter(
+      (c) => c.type === "request_keyframe",
+    ).length;
     bridge.sendPacket(delta2.bridgePacket); // MUST be dropped while buffered > 2 MiB
+    bridge.sendPacket(delta2.bridgePacket); // second delta within 500ms must NOT double-request keyframe
+    await waitFor(
+      () =>
+        bridge.received.filter((c) => c.type === "request_keyframe").length >
+        keyframeReqsBeforeDrop,
+      "throttled request_keyframe sent on H.264 backpressure drop",
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    const keyframeReqsDuringDrop = bridge.received.filter(
+      (c) => c.type === "request_keyframe",
+    ).length;
+    expect(keyframeReqsDuringDrop).toBe(keyframeReqsBeforeDrop + 1);
+
     bridge.sendPacket(idr2.bridgePacket);   // MUST pass even while buffered > 2 MiB
     await waitFor(() => slowPackets.length === 1, "IDR passes under backpressure");
     expect(slowPackets[0]!.equals(idr2.gsufBody)).toBe(true);
@@ -589,6 +612,65 @@ describe("Unity Live Preview v3 Transport Arbitration, Binary WS & On-Demand Sna
     bridge.sendPacket(delta3.bridgePacket); // MUST pass after IDR cleared awaitingKeyframe & buffer drained
     await waitFor(() => slowPackets.length === 2, "delta passes after IDR recovery");
     expect(slowPackets[1]!.equals(delta3.gsufBody)).toBe(true);
+  });
+
+  it("4b. rejects captureScreenshot with NO_LIVE_FRAME_AVAILABLE after stopLiveSession (no stale JPEG returned)", async () => {
+    const { httpBase, cookie, workspace, project } = await startTestServer();
+    await fetch(`${httpBase}/api/projects/${project.id}/plugins/unity-preview/live/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ carrier: "editor_attach" }),
+    });
+
+    const attachPath = path.join(workspace, ".gamestudio", "unity-previews", "live-attach.json");
+    const bridge = await connectMockBridge(attachPath, {
+      nativePluginLoaded: false,
+      nativeSurfaceCapable: false,
+      hwEncoderAvailable: false,
+      hwEncoderName: null,
+      graphicsApi: "Metal",
+    });
+    cleanups.push(async () => bridge.close());
+
+    const remote = await openWsClient(httpBase, cookie, {
+      projectId: project.id,
+      clientKind: "remote_web",
+      binaryFrames: "1",
+    });
+    await waitFor(
+      () => remote.lastSubscriberState()?.effectiveTransport === "mjpeg_binary",
+      "mjpeg_binary active before JPEG push",
+    );
+
+    const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x12, 0x34, 0xff, 0xd9]);
+    bridge.sendPacket(
+      buildUnityBridgeVideoPacket({
+        codecId: UNITY_LIVE_CODEC_ID_JPEG,
+        width: 640,
+        height: 360,
+        keyframe: true,
+        payload: fakeJpeg,
+      }),
+    );
+    await waitFor(() => remote.binaryFrames.length >= 1, "JPEG cached");
+
+    const stopRes = await fetch(
+      `${httpBase}/api/projects/${project.id}/plugins/unity-preview/live/stop`,
+      { method: "POST", headers: { Cookie: cookie } },
+    );
+    expect(stopRes.status).toBe(200);
+
+    const shotRes = await fetch(
+      `${httpBase}/api/projects/${project.id}/plugins/unity-preview/live/screenshot`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ fileName: "stale-after-stop" }),
+      },
+    );
+    expect(shotRes.status).toBe(409);
+    const errBody = (await shotRes.json()) as { code?: string; error?: string };
+    expect(errBody.code ?? errBody.error).toBe("NO_LIVE_FRAME_AVAILABLE");
   });
 
   it("5. captures on-demand JPEG snapshots via request_snapshot in native_surface / hw_h264 for HTTP and MCP", async () => {
