@@ -1,6 +1,103 @@
 import { z } from "zod";
+import {
+  UNITY_LIVE_FRAME_FLAG_KEYFRAME,
+  UNITY_LIVE_FRAME_HEADER_BYTES,
+  UNITY_LIVE_FRAME_MAGIC,
+} from "./unity-live-preview.js";
 
 export const RELAY_PROTOCOL_VERSION = 1 as const;
+export const RELAY_BINARY_FRAME_MAGIC = 0x47535242; // "GSRB"
+export const RELAY_BINARY_FRAME_VERSION = 1;
+export const RELAY_BINARY_FRAME_HEADER_MIN_BYTES = 8;
+export const RELAY_BINARY_KIND_WS_FORWARD = 1;
+
+const relayTextEncoder = new TextEncoder();
+const relayTextDecoder = new TextDecoder();
+
+export interface DecodedRelayBinaryFrame {
+  version: number;
+  kind: number;
+  connId: string;
+  payload: Uint8Array;
+}
+
+/**
+ * 编码 Relay Binary Tunnel v2 (`GSRB`) 帧：
+ * - `[0..3]` Magic: `0x47535242` (`"GSRB"`)
+ * - `[4]`    Version: `1`
+ * - `[5]`    Kind (`1 = ws_binary_forward`)
+ * - `[6..7]` connIdLen (uint16 BE)
+ * - `[8..8+connIdLen)` UTF-8 connId
+ * - `[8+connIdLen..)` 原始二进制负载
+ */
+export function encodeRelayBinaryFrame(
+  connId: string,
+  payload: Uint8Array,
+  kind: number = RELAY_BINARY_KIND_WS_FORWARD,
+): Uint8Array {
+  const connIdBytes = relayTextEncoder.encode(connId);
+  if (connIdBytes.byteLength === 0 || connIdBytes.byteLength > 0xffff) {
+    throw new RangeError(`Invalid relay binary frame connId byte length: ${connIdBytes.byteLength}`);
+  }
+  if (!Number.isInteger(kind) || kind < 0 || kind > 0xff) {
+    throw new RangeError(`Invalid relay binary frame kind: ${kind}`);
+  }
+  const out = new Uint8Array(
+    RELAY_BINARY_FRAME_HEADER_MIN_BYTES + connIdBytes.byteLength + payload.byteLength,
+  );
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  view.setUint32(0, RELAY_BINARY_FRAME_MAGIC, false);
+  view.setUint8(4, RELAY_BINARY_FRAME_VERSION);
+  view.setUint8(5, kind);
+  view.setUint16(6, connIdBytes.byteLength, false);
+  out.set(connIdBytes, RELAY_BINARY_FRAME_HEADER_MIN_BYTES);
+  out.set(payload, RELAY_BINARY_FRAME_HEADER_MIN_BYTES + connIdBytes.byteLength);
+  return out;
+}
+
+/**
+ * 解码 Relay Binary Tunnel v2 (`GSRB`) 帧；魔数不匹配、版本非法或截断返回 `null`。
+ */
+export function decodeRelayBinaryFrame(raw: Uint8Array): DecodedRelayBinaryFrame | null {
+  if (raw.byteLength < RELAY_BINARY_FRAME_HEADER_MIN_BYTES) {
+    return null;
+  }
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (view.getUint32(0, false) !== RELAY_BINARY_FRAME_MAGIC) {
+    return null;
+  }
+  const version = view.getUint8(4);
+  if (version !== RELAY_BINARY_FRAME_VERSION) {
+    return null;
+  }
+  const kind = view.getUint8(5);
+  const connIdLen = view.getUint16(6, false);
+  const payloadOffset = RELAY_BINARY_FRAME_HEADER_MIN_BYTES + connIdLen;
+  if (connIdLen === 0 || payloadOffset > raw.byteLength) {
+    return null;
+  }
+  const connId = relayTextDecoder.decode(
+    raw.subarray(RELAY_BINARY_FRAME_HEADER_MIN_BYTES, payloadOffset),
+  );
+  const payload = raw.subarray(payloadOffset);
+  return { version, kind, connId, payload };
+}
+
+/**
+ * 判定二进制负载是否为 `GSUF` 非关键帧（`flags & UNITY_LIVE_FRAME_FLAG_KEYFRAME === 0`），
+ * 用于 Relay / WS 链路拥塞时执行 GOP 感知丢帧，绝不误丢关键帧或非 GSUF 控制/未知消息。
+ */
+export function isGsufNonKeyframePacket(payload: Uint8Array): boolean {
+  if (payload.byteLength < UNITY_LIVE_FRAME_HEADER_BYTES) {
+    return false;
+  }
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  if (view.getUint32(0, false) !== UNITY_LIVE_FRAME_MAGIC) {
+    return false;
+  }
+  const flags = view.getUint16(10, false);
+  return (flags & UNITY_LIVE_FRAME_FLAG_KEYFRAME) === 0;
+}
 
 export const RELAY_TOKEN_HEADER = "x-relay-token" as const;
 export const RELAY_TOKEN_QUERY_PARAM = "relayToken" as const;
@@ -192,6 +289,11 @@ export const HttpHeadersRecordSchema = z.record(
   z.union([z.string(), z.array(z.string())]),
 );
 
+export const RelayTunnelCapabilitiesSchema = z.object({
+  binaryWsFrames: z.boolean().optional(),
+});
+export type RelayTunnelCapabilities = z.infer<typeof RelayTunnelCapabilitiesSchema>;
+
 export const RelayTunnelRegisterMessageSchema = z.object({
   type: z.literal("tunnel.register"),
   protocolVersion: z.literal(RELAY_PROTOCOL_VERSION),
@@ -200,6 +302,7 @@ export const RelayTunnelRegisterMessageSchema = z.object({
   authSecret: z.string().min(1).max(512),
   clientAccessToken: z.string().min(12).max(256),
   serverVersion: z.string().max(40).optional(),
+  capabilities: RelayTunnelCapabilitiesSchema.optional(),
 });
 
 export const RelayTunnelRegisteredMessageSchema = z.object({
@@ -208,6 +311,7 @@ export const RelayTunnelRegisteredMessageSchema = z.object({
   sessionId: z.string().min(1),
   heartbeatIntervalMs: z.number().int().positive(),
   serverTime: z.number().int().nonnegative(),
+  negotiatedCapabilities: RelayTunnelCapabilitiesSchema.optional(),
 });
 
 export const RelayTunnelErrorMessageSchema = z.object({

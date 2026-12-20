@@ -16,7 +16,7 @@ export const UNITY_LIVE_MCP_SERVER_NAME = "gs-unity-preview";
  * - [5]    Codec: 1 = JPEG, 2 = H264_ANNEX_B (Phase 2 WebCodecs)
  * - [6..7] Width (uint16 BE)
  * - [8..9] Height (uint16 BE)
- * - [10..11] Flags (bit0 = keyframe)
+ * - [10..11] Flags (bit0 = keyframe, bit1 = sps_pps_prepended)
  * - [12..15] Payload Length (uint32 BE)
  * 后接 Payload 字节流（JPEG 图像或 H.264 Annex-B NAL 单元）。
  */
@@ -24,6 +24,8 @@ export const UNITY_LIVE_FRAME_MAGIC = 0x47535546; // "GSUF"
 export const UNITY_LIVE_FRAME_HEADER_BYTES = 16;
 export const UNITY_LIVE_CODEC_ID_JPEG = 1;
 export const UNITY_LIVE_CODEC_ID_H264 = 2;
+export const UNITY_LIVE_FRAME_FLAG_KEYFRAME = 1;
+export const UNITY_LIVE_FRAME_FLAG_SPS_PPS = 2;
 
 export const UnityLiveCarrierSchema = z.enum([
   "editor_attach",
@@ -33,6 +35,45 @@ export type UnityLiveCarrier = z.infer<typeof UnityLiveCarrierSchema>;
 
 export const UnityLiveCodecSchema = z.enum(["jpeg", "h264"]);
 export type UnityLiveCodec = z.infer<typeof UnityLiveCodecSchema>;
+
+export const UnityLiveTransportSchema = z.enum([
+  "auto",
+  "native_surface",
+  "hw_h264",
+  "mjpeg_binary",
+]);
+export type UnityLiveTransport = z.infer<typeof UnityLiveTransportSchema>;
+
+export const UnityLiveCaptureModeSchema = z.enum([
+  "off",
+  "native_surface",
+  "hw_h264",
+  "mjpeg_binary",
+  "native_and_h264",
+  "native_and_mjpeg",
+]);
+export type UnityLiveCaptureMode = z.infer<typeof UnityLiveCaptureModeSchema>;
+
+export const UnityLiveClientKindSchema = z.enum([
+  "desktop_local",
+  "remote_web",
+]);
+export type UnityLiveClientKind = z.infer<typeof UnityLiveClientKindSchema>;
+
+export const UnityNativeSurfaceInfoSchema = z.object({
+  kind: z.enum(["macos_iosurface", "windows_dxgi_named"]),
+  surfaceId: z.number().int().nonnegative().nullable(),
+  secondarySurfaceId: z.number().int().nonnegative().nullable().optional(),
+  activeSlot: z.union([z.literal(0), z.literal(1)]).optional(),
+  sharedName: z.string().nullable(),
+  width: z.number().int().positive(),
+  height: z.number().int().positive(),
+  pixelFormat: z.enum(["bgra8", "rgba8"]),
+  flippedY: z.boolean(),
+  generation: z.number().int().nonnegative(),
+  pid: z.number().int().nonnegative(),
+});
+export type UnityNativeSurfaceInfo = z.infer<typeof UnityNativeSurfaceInfoSchema>;
 
 export const UnityLiveSessionStateSchema = z.enum([
   "idle",
@@ -61,7 +102,7 @@ export const UnityLiveStatusSchema = z.object({
   codec: UnityLiveCodecSchema,
   supportedCodecs: z.array(UnityLiveCodecSchema),
   fps: z.number().nonnegative(),
-  targetFps: z.number().int().min(1).max(60),
+  targetFps: z.number().int().min(1).max(120),
   quality: z.number().int().min(20).max(95),
   width: z.number().int().min(160).max(3840),
   height: z.number().int().min(120).max(2160),
@@ -77,29 +118,42 @@ export const UnityLiveStatusSchema = z.object({
   lastFrameAt: z.number().nullable(),
   error: z.string().nullable(),
   buildLogTail: z.array(z.string()).optional(),
+  transport: UnityLiveTransportSchema.optional(),
+  requestedTransport: UnityLiveTransportSchema.optional(),
+  captureMode: UnityLiveCaptureModeSchema.optional(),
+  nativePluginLoaded: z.boolean().optional(),
+  hwEncoderAvailable: z.boolean().optional(),
+  hwEncoderName: z.string().nullable().optional(),
+  graphicsApi: z.string().nullable().optional(),
+  nativeSurface: UnityNativeSurfaceInfoSchema.nullable().optional(),
 });
 export type UnityLiveStatus = z.infer<typeof UnityLiveStatusSchema>;
 
 export const UnityLiveStartBodySchema = z.object({
   carrier: UnityLiveCarrierSchema.optional(),
   codec: UnityLiveCodecSchema.optional().default("jpeg"),
-  fps: z.number().int().min(5).max(60).optional().default(24),
+  fps: z.number().int().min(5).max(120).optional().default(24),
   quality: z.number().int().min(30).max(95).optional().default(75),
-  width: z.number().int().min(320).max(1920).optional().default(1280),
-  height: z.number().int().min(240).max(1080).optional().default(720),
+  width: z.number().int().min(160).max(3840).optional().default(1280),
+  height: z.number().int().min(120).max(2160).optional().default(720),
   rebuildPlayer: z.boolean().optional().default(false),
   editorPath: z.string().trim().max(500).optional(),
   sceneName: z.string().trim().max(260).optional(),
+  transport: UnityLiveTransportSchema.optional().default("auto"),
+  streamWidth: z.number().int().min(160).max(3840).optional().default(1920),
+  streamHeight: z.number().int().min(120).max(2160).optional().default(1080),
+  streamFps: z.number().int().min(5).max(120).optional().default(60),
+  bitrateKbps: z.number().int().min(500).max(25000).optional().default(4500),
 });
 export type UnityLiveStartBody = z.infer<typeof UnityLiveStartBodySchema>;
 
 export const UnityLiveControlBodySchema = z.object({
   action: z.enum(["play", "pause", "step", "load_scene", "set_quality", "set_resolution", "reload_scene"]),
   sceneName: z.string().trim().max(260).optional(),
-  fps: z.number().int().min(5).max(60).optional(),
+  fps: z.number().int().min(5).max(120).optional(),
   quality: z.number().int().min(30).max(95).optional(),
-  width: z.number().int().min(320).max(1920).optional(),
-  height: z.number().int().min(240).max(1080).optional(),
+  width: z.number().int().min(160).max(3840).optional(),
+  height: z.number().int().min(120).max(2160).optional(),
 });
 export type UnityLiveControlBody = z.infer<typeof UnityLiveControlBodySchema>;
 
@@ -152,6 +206,18 @@ export const UnityLiveClientWsMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("subscribe"),
     projectId: z.string().min(1),
     preferredCodec: UnityLiveCodecSchema.optional(),
+    clientKind: UnityLiveClientKindSchema.optional(),
+    preferredTransport: UnityLiveTransportSchema.optional(),
+    supportsWebCodecs: z.boolean().optional(),
+    supportsMseH264: z.boolean().optional(),
+    binaryFrames: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal("set_transport"),
+    transport: UnityLiveTransportSchema,
+  }),
+  z.object({
+    type: z.literal("request_keyframe"),
   }),
   z.object({
     type: z.literal("input"),
@@ -171,6 +237,11 @@ export const UnityLiveServerWsEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("state"),
     status: UnityLiveStatusSchema,
+  }),
+  z.object({
+    type: z.literal("subscriber_state"),
+    effectiveTransport: UnityLiveTransportSchema,
+    captureMode: UnityLiveCaptureModeSchema,
   }),
   z.object({
     type: z.literal("frame"),
