@@ -71,12 +71,13 @@ export class StudioPluginHost {
           pluginId: plugin.id,
           channel: ch.channel,
           isActive: () => this.studioPluginService.isPluginActive(plugin.id),
-          onConnect: (ws, user) =>
+          onConnect: (ws, user, searchParams) =>
             ch.onConnect({
               user,
               ws,
               pluginId: plugin.id,
               channel: ch.channel,
+              searchParams,
             }),
         });
       }

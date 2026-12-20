@@ -60,7 +60,11 @@ export interface RegisteredPluginWsChannel {
   pluginId: string;
   channel: string;
   isActive: () => boolean;
-  onConnect: (ws: WebSocket, user: AuthUser) => void;
+  onConnect: (
+    ws: WebSocket,
+    user: AuthUser,
+    searchParams: URLSearchParams,
+  ) => void;
 }
 
 const SWEEP_INTERVAL_MS = 15_000;
@@ -1204,7 +1208,7 @@ export class WsHub {
         return;
       }
       this.pluginWss.handleUpgrade(req, socket, head, (ws) => {
-        channel.onConnect(ws, user);
+        channel.onConnect(ws, user, urlObj.searchParams);
       });
       return;
     }

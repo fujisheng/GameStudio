@@ -564,7 +564,11 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(wsBlockedCode).toBe(403);
 
     const mcpGateway = server.ctx.schedulingOrchestrator.mcpGateway as SchedulingMcpGateway;
-    expect(mcpGateway.listAvailablePluginMcpServersForRole("worker")).toHaveLength(0);
+    expect(
+      mcpGateway
+        .listAvailablePluginMcpServersForRole("worker")
+        .some((s) => s.pluginId === EGO_BROWSER_PLUGIN_ID),
+    ).toBe(false);
 
     // 3. 在插件商店中安装并启用
     const installRes = await fetch(`${httpBase}/api/plugins/${EGO_BROWSER_PLUGIN_ID}`, {
@@ -575,7 +579,11 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(installRes.status).toBe(200);
     await installRes.text();
 
-    expect(mcpGateway.listAvailablePluginMcpServersForRole("worker")).toHaveLength(1);
+    expect(
+      mcpGateway
+        .listAvailablePluginMcpServersForRole("worker")
+        .some((s) => s.pluginId === EGO_BROWSER_PLUGIN_ID),
+    ).toBe(true);
     expect(mcpGateway.listAvailablePluginMcpServersForRole("coordinator")).toHaveLength(0);
     expect(
       mcpGateway.listAvailablePluginMcpServersForRole("global_coordinator"),

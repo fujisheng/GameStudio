@@ -16,6 +16,7 @@ export interface StudioPluginWsConnectionContext {
   ws: WebSocket;
   pluginId: string;
   channel: string;
+  searchParams: URLSearchParams;
 }
 
 /** 插件声明的 WebSocket 通道定义（挂载于 /ws/plugins/:pluginId/:channel） */

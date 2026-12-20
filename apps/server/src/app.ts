@@ -895,7 +895,10 @@ export async function buildServer(
     const pluginHost = new StudioPluginHost(config, studioPluginService);
     registerLocalServerPlugins(pluginHost, {
       config,
+      authService,
+      projectService,
       studioPluginService,
+      unityPreviewService,
       pluginOptions: options?.pluginOptions,
     });
     pluginHost.syncManifestsToStore();

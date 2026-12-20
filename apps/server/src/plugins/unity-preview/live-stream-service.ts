@@ -393,7 +393,7 @@ export class UnityLiveStreamService {
   ): void {
     socket.setNoDelay(true);
     let authenticated = false;
-    let buf = Buffer.alloc(0);
+    let buf: Buffer = Buffer.alloc(0);
 
     socket.on("data", (chunk: Buffer) => {
       buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
