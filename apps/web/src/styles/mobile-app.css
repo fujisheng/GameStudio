@@ -20,9 +20,7 @@
 
 /* Left Slide-Out Navigation Drawer Motion */
 .gs-mobile-drawer-panel {
-  background-color: var(--gs-glass-popover);
-  -webkit-backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
-  backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
+  background-color: var(--gs-sidebar);
   transform: translateX(-104%);
   transition: transform var(--gs-dur-panel) var(--gs-ease-standard);
 }

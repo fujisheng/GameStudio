@@ -607,7 +607,7 @@ export function MobileNavDrawer({
               data-motion-state={accountMenuPresence.phase}
               role="menu"
               aria-label="账户与设置菜单"
-              className="gs-surface-elevated gs-popover absolute bottom-[calc(100%+6px)] left-2 right-2 z-50 rounded-[13px] border border-[var(--gs-border-strong)] p-1.5 text-xs space-y-0.5"
+              className="gs-surface-elevated gs-popover absolute bottom-[calc(100%+6px)] left-2 right-2 z-50 rounded-[12px] border border-[var(--gs-border-strong)] p-1.5 text-xs space-y-0.5"
             >
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 border-b border-[var(--gs-hairline)] mb-1">
                 <div className="min-w-0">

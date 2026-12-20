@@ -60,7 +60,7 @@ export function PluginDockDrawerHost() {
           "--gs-right-panel-w": `${panelWidth}px`,
         } as CSSProperties
       }
-      className="gs-right-dock-panel fixed inset-0 z-40 flex flex-col bg-[var(--gs-surface)] lg:static lg:inset-auto lg:z-auto lg:h-full lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:border-l lg:border-[var(--gs-border)]"
+      className="gs-right-dock-panel fixed inset-0 z-40 flex flex-col bg-[var(--gs-surface)] lg:relative lg:inset-auto lg:z-auto lg:my-[var(--gs-shell-inset)] lg:mr-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)] lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-[var(--gs-shell-radius)] lg:border lg:border-[var(--gs-border)]"
     >
       <div className="hidden lg:block">
         <PanelResizeHandle
@@ -78,7 +78,7 @@ export function PluginDockDrawerHost() {
         />
       </div>
       <div
-        className={`flex flex-1 min-h-0 flex-col overflow-hidden ${
+        className={`flex flex-1 min-h-0 flex-col overflow-hidden rounded-[inherit] ${
           isResizing ? "pointer-events-none select-none" : ""
         }`}
       >

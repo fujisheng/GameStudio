@@ -222,7 +222,7 @@ describe("1. Reference Graphite Palette, Default Dark Theme & One-Time Storage M
     });
 
     const desktopDockBlock = extractCssBlock(indexCss, ".gs-desktop-dock");
-    expect(desktopDockBlock).toContain("background-color: var(--gs-sidebar)");
+    expect(desktopDockBlock).toContain("background-color: var(--gs-surface)");
     expect(indexCss).toContain(".gs-worker-disclosure");
   });
 });

@@ -933,8 +933,8 @@ html[data-theme="dark"] .gs-segmented-thumb {
 
 @media (min-width: 1024px) {
   .gs-desktop-dock {
-    background-color: var(--gs-sidebar);
-    box-shadow: var(--gs-dock-shadow);
+    background-color: var(--gs-surface);
+    box-shadow: none;
   }
 }
 
@@ -949,7 +949,7 @@ html[data-theme="dark"] .gs-segmented-thumb {
 }
 
 .gs-input {
-  background-color: var(--gs-surface-subtle);
+  background-color: var(--gs-surface);
   border-color: var(--gs-border);
   color: var(--gs-text);
   box-shadow: none;
@@ -1140,8 +1140,6 @@ html[data-theme="dark"] .gs-segmented-thumb {
 
 .gs-floating {
   background-color: var(--gs-glass-popover);
-  -webkit-backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
-  backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
   box-shadow: var(--gs-shadow-floating);
 }
 
@@ -1184,16 +1182,12 @@ html[data-theme="dark"] .gs-segmented-thumb {
 .gs-glass-popover {
   background-color: var(--gs-glass-popover);
   border-color: var(--gs-glass-border);
-  -webkit-backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
-  backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
   box-shadow: var(--gs-shadow-popover, var(--gs-shadow-floating));
 }
 
 .gs-glass-surface {
   background-color: var(--gs-glass-surface);
   border-color: var(--gs-hairline);
-  -webkit-backdrop-filter: blur(var(--gs-glass-blur)) saturate(130%);
-  backdrop-filter: blur(var(--gs-glass-blur)) saturate(130%);
 }
 
 .gs-btn-primary {
@@ -1504,21 +1498,19 @@ button:disabled:not([class*="disabled:opacity-"]) .gs-icon {
   position: relative;
   display: inline-flex;
   align-items: center;
-  width: 34px;
+  width: 36px;
   height: 20px;
   border-radius: 9999px;
-  padding: 2px;
-  background-color: var(--gs-surface-hover);
-  border: 1px solid var(--gs-border-strong);
+  padding: 3px;
+  background-color: color-mix(in srgb, var(--gs-text-muted) 30%, transparent);
+  border: none;
   flex-shrink: 0;
   transition:
-    background-color var(--gs-dur-fast) var(--gs-ease-standard),
-    border-color var(--gs-dur-fast) var(--gs-ease-standard);
+    background-color var(--gs-dur-fast) var(--gs-ease-standard);
 }
 
 .gs-switch-track[data-checked="true"] {
   background-color: var(--gs-accent);
-  border-color: var(--gs-accent);
 }
 
 .gs-switch-control:has(input:focus-visible) .gs-switch-track {
@@ -1541,11 +1533,11 @@ button:disabled:not([class*="disabled:opacity-"]) .gs-icon {
 
 .gs-switch-track[data-checked="true"] .gs-switch-thumb {
   background-color: var(--gs-accent-fg);
-  transform: translateX(14px);
+  transform: translateX(16px);
 }
 
 html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb {
-  background-color: var(--gs-text-muted);
+  background-color: var(--gs-text-strong);
 }
 
 .gs-login-stage {
@@ -1677,8 +1669,6 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
 
 .gs-popover {
   background-color: var(--gs-glass-popover);
-  -webkit-backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
-  backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
   transform-origin: bottom left;
   opacity: 0;
   transform: translateY(6px) scale(0.97);
@@ -1741,8 +1731,6 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
   .gs-sheet-panel,
   .gs-execution-drawer {
     background-color: var(--gs-glass-popover);
-    -webkit-backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
-    backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
   }
 
   .gs-execution-drawer {
@@ -1771,6 +1759,7 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
   .gs-execution-drawer {
     transition:
       width var(--gs-dur-panel) var(--gs-ease-standard),
+      margin-right var(--gs-dur-panel) var(--gs-ease-standard),
       opacity var(--gs-dur-base) var(--gs-ease-standard),
       border-color var(--gs-dur-base) var(--gs-ease-standard),
       box-shadow var(--gs-dur-base) var(--gs-ease-standard);
@@ -1779,9 +1768,10 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
   .gs-execution-drawer[data-motion-state="entering"],
   .gs-execution-drawer[data-motion-state="exiting"] {
     width: 0px !important;
+    margin-right: 0 !important;
     opacity: 0;
     overflow: hidden;
-    border-left-color: transparent;
+    border-width: 0;
     box-shadow: none;
   }
 
@@ -1817,8 +1807,6 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
 
 .gs-modal-panel {
   background-color: var(--gs-glass-modal);
-  -webkit-backdrop-filter: blur(14px) saturate(130%);
-  backdrop-filter: blur(14px) saturate(130%);
   opacity: 0;
   transform: translateY(8px) scale(0.97);
   transition:
@@ -2133,8 +2121,8 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
 
 /* Subtle sleek scrollbar (Orca-aligned padding-box thumb) */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 12px;
+  height: 12px;
 }
 
 ::-webkit-scrollbar-track {
@@ -2142,12 +2130,14 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, 0.22);
+  background-color: color-mix(in srgb, var(--gs-text-muted) 28%, transparent);
+  background-clip: padding-box;
+  border: 3px solid transparent;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 128, 0.42);
+  background-color: color-mix(in srgb, var(--gs-text-muted) 48%, transparent);
 }
 
 /* Accessibility: Reduced Motion Clamping */
@@ -2842,18 +2832,16 @@ html[data-theme="dark"] {
 }
 
 .gs-board-undo-toast {
-  background-color: color-mix(in srgb, var(--gs-board-toast-bg) 88%, transparent);
+  background-color: var(--gs-board-toast-bg);
   color: var(--gs-board-toast-fg);
   border: 1px solid var(--gs-glass-border);
-  -webkit-backdrop-filter: blur(10px) saturate(135%);
-  backdrop-filter: blur(10px) saturate(135%);
   box-shadow: var(--gs-shadow-floating);
 }
 
 /* Subscription Quota Calm CD-Dial Trigger & Hover/Click Overview Popover */
 :root,
 html[data-theme="light"] {
-  --gs-quota-popover-bg: var(--gs-glass-popover);
+  --gs-quota-popover-bg: var(--gs-surface-elevated);
   --gs-quota-header-bg: color-mix(in srgb, var(--gs-surface-subtle) 42%, transparent);
   --gs-quota-footer-bg: color-mix(in srgb, var(--gs-surface-subtle) 50%, transparent);
   --gs-quota-metric-bg: color-mix(in srgb, var(--gs-surface-subtle) 65%, transparent);
@@ -2863,7 +2851,7 @@ html[data-theme="light"] {
 }
 
 html[data-theme="dark"] {
-  --gs-quota-popover-bg: var(--gs-glass-popover);
+  --gs-quota-popover-bg: var(--gs-surface-elevated);
   --gs-quota-header-bg: color-mix(in srgb, var(--gs-surface) 48%, transparent);
   --gs-quota-footer-bg: color-mix(in srgb, var(--gs-surface) 54%, transparent);
   --gs-quota-metric-bg: color-mix(in srgb, var(--gs-surface-subtle) 64%, transparent);
@@ -2899,8 +2887,6 @@ html[data-theme="dark"] {
 .gs-quota-popover {
   background-color: var(--gs-quota-popover-bg);
   border-color: var(--gs-glass-border);
-  -webkit-backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
-  backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
   box-shadow: var(--gs-shadow-floating);
   opacity: 0;
   transform: translateY(7px) scale(0.975);
@@ -3049,7 +3035,7 @@ html[data-theme="dark"] {
 .gs-inspector-meta-cell {
   background-color: var(--gs-inspector-band-bg);
   border: 1px solid var(--gs-hairline);
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 7px 10px;
   min-width: 0;
 }
@@ -3119,7 +3105,7 @@ html[data-theme="dark"] {
   overflow-wrap: anywhere;
   background-color: var(--gs-inspector-band-bg);
   border: 1px solid var(--gs-hairline);
-  border-radius: 12px;
+  border-radius: 8px;
   padding: 10px 12px;
 }
 
@@ -3147,8 +3133,8 @@ html[data-theme="dark"] {
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  border-radius: 10px;
-  border: 1px solid var(--gs-border);
+  border-radius: 8px;
+  border: 1px solid var(--gs-hairline);
   background-color: var(--gs-inspector-band-bg);
   padding: 7px 10px;
   text-align: left;
@@ -3183,8 +3169,8 @@ html[data-theme="dark"] {
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
-  border-radius: 10px;
-  border: 1px solid var(--gs-border);
+  border-radius: 8px;
+  border: 1px solid var(--gs-hairline);
   background-color: var(--gs-surface);
   padding: 7px 10px;
   text-align: left;
@@ -3650,8 +3636,8 @@ html[data-palette="amber"] {
 
 .gs-settings-list {
   background-color: var(--gs-surface);
-  border: 1px solid var(--gs-hairline);
-  border-radius: 14px;
+  border: 1px solid var(--gs-border);
+  border-radius: 10px;
   overflow: hidden;
 }
 
@@ -3702,7 +3688,7 @@ html[data-palette="amber"] {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  background-color: var(--gs-surface-subtle);
+  background-color: var(--gs-surface);
   border: 1px solid var(--gs-border);
   color: var(--gs-text);
   font-weight: 500;
@@ -3742,10 +3728,8 @@ html[data-palette="amber"] {
 .gs-select-popover {
   background-color: var(--gs-glass-popover);
   border: 1px solid var(--gs-glass-border);
-  -webkit-backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
-  backdrop-filter: blur(var(--gs-glass-blur)) saturate(135%);
-  border-radius: 10px;
-  padding: 4px;
+  border-radius: 12px;
+  padding: 6px;
   box-shadow: var(--gs-shadow-popover, var(--gs-shadow-floating));
   color: var(--gs-text);
 }
@@ -3771,7 +3755,7 @@ html[data-palette="amber"] {
   gap: 8px;
   border-radius: 7px;
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.35;
   color: var(--gs-text-secondary);
   background-color: transparent;
@@ -4299,7 +4283,7 @@ html[data-palette="amber"] {
 }
 
 :where(.gs-settings-sidebar) {
-  width: 12.5rem;
+  width: 13.5rem;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -4902,7 +4886,7 @@ html[data-reduced-motion="true"] .gs-media-thumb {
 }
 
 .gs-composer-textarea::-webkit-scrollbar {
-  width: 5px;
+  width: 10px;
 }
 
 .gs-composer-textarea::-webkit-scrollbar-track {
@@ -4910,12 +4894,14 @@ html[data-reduced-motion="true"] .gs-media-thumb {
 }
 
 .gs-composer-textarea::-webkit-scrollbar-thumb {
-  background-color: var(--gs-border);
+  background-color: color-mix(in srgb, var(--gs-text-muted) 28%, transparent);
+  background-clip: padding-box;
+  border: 3px solid transparent;
   border-radius: 9999px;
 }
 
 .gs-composer-textarea::-webkit-scrollbar-thumb:hover {
-  background-color: var(--gs-border-strong);
+  background-color: color-mix(in srgb, var(--gs-text-muted) 48%, transparent);
 }
 
 .gs-composer-plus-glyph {

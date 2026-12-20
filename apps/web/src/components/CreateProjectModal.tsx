@@ -457,7 +457,7 @@ export function CreateProjectModal() {
       >
         <div
           data-motion-state={presence.phase}
-          className="gs-surface-elevated gs-modal-panel w-full max-w-2xl max-h-[92vh] overflow-y-auto overscroll-contain gs-scroll-pane rounded-2xl border"
+          className="gs-surface-elevated gs-modal-panel w-full max-w-2xl max-h-[92vh] overflow-y-auto overscroll-contain gs-scroll-pane rounded-xl border"
         >
           <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-6 py-4">
             <div className="flex items-center gap-3">

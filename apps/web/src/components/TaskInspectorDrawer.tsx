@@ -174,7 +174,7 @@ export function TaskInspectorDrawer() {
         data-motion-state={presence.phase}
         data-resizing={isResizing ? "true" : "false"}
         style={{ "--gs-right-panel-w": `${effectiveRightPanelWidth}px` } as CSSProperties}
-        className="gs-execution-drawer gs-surface gs-desktop-dock fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] flex-col rounded-t-[24px] border-t border-[var(--gs-border-strong)] gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:h-full lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-l lg:border-[var(--gs-border)] lg:pb-0"
+        className="gs-execution-drawer gs-surface gs-desktop-dock fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] flex-col rounded-t-[24px] border-t border-[var(--gs-border-strong)] gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:my-[var(--gs-shell-inset)] lg:mr-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)] lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-[var(--gs-shell-radius)] lg:border lg:border-[var(--gs-border)] lg:pb-0"
       >
         {Boolean(activeInspectorTaskId) && (
           <PanelResizeHandle
@@ -193,6 +193,7 @@ export function TaskInspectorDrawer() {
             onResizeEnd={() => setIsResizing(false)}
           />
         )}
+        <div className="flex h-full w-full min-w-0 flex-1 flex-col overflow-hidden rounded-[inherit]">
         <div className="flex shrink-0 justify-center pt-2.5 pb-1 lg:hidden">
           <div className="h-1 w-10 rounded-full bg-[var(--gs-border-strong)]" />
         </div>
@@ -489,6 +490,7 @@ export function TaskInspectorDrawer() {
             </div>
           </div>
         )}
+        </div>
       </div>
     </aside>
     </>

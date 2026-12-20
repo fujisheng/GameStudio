@@ -1973,7 +1973,7 @@ function ExecutionInspectorDrawerBody({
               : {}),
           } as CSSProperties
         }
-        className="gs-execution-drawer fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] w-full flex-col rounded-t-[24px] border-t border-[var(--gs-border-strong)] gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:h-full lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-l lg:border-[var(--gs-border)] lg:pb-0 gs-desktop-dock"
+        className="gs-execution-drawer fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] w-full flex-col rounded-t-[24px] border-t border-[var(--gs-border-strong)] gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:my-[var(--gs-shell-inset)] lg:mr-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)] lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-[var(--gs-shell-radius)] lg:border lg:border-[var(--gs-border)] lg:pb-0 gs-desktop-dock"
       >
         {executionDrawerOpen && (
           <PanelResizeHandle
@@ -1993,7 +1993,7 @@ function ExecutionInspectorDrawerBody({
           />
         )}
 
-        <div className="flex h-full w-full lg:w-[var(--gs-right-panel-w)] lg:min-w-[var(--gs-right-panel-w)] min-w-0 overflow-hidden flex-col min-h-0">
+        <div className="flex h-full w-full lg:w-[var(--gs-right-panel-w)] lg:min-w-[var(--gs-right-panel-w)] min-w-0 overflow-hidden rounded-[inherit] flex-col min-h-0">
           {/* 移动端下拉关闭手柄 */}
           <div
             data-testid="execution-drawer-sheet-handle"
@@ -2026,10 +2026,10 @@ function ExecutionInspectorDrawerBody({
             <div className="h-1 w-10 rounded-full bg-[var(--gs-border-strong)]" />
           </div>
 
-          {/* 44px 右侧栏头部（保持无冗余关闭按钮规范） */}
+          {/* 右侧栏头部（保持无冗余关闭按钮规范，桌面端与 Shell Topbar 齐平） */}
           <div
             data-tauri-drag-region
-            className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-hairline)] px-4 overflow-hidden"
+            className="flex h-10 lg:h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--gs-hairline)] px-3.5 overflow-hidden"
           >
             <div
               data-tauri-drag-region

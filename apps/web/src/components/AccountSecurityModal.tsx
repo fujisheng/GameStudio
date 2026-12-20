@@ -114,7 +114,7 @@ export function AccountSecurityModal() {
     >
       <div
         data-motion-state={presence.phase}
-        className="gs-modal-panel gs-surface-elevated w-full max-w-2xl max-h-[90vh] overflow-y-auto overscroll-contain gs-scroll-pane rounded-2xl border"
+        className="gs-modal-panel gs-surface-elevated w-full max-w-2xl max-h-[90vh] overflow-y-auto overscroll-contain gs-scroll-pane rounded-xl border"
       >
         <div className="flex items-center justify-between border-b border-[var(--gs-border)] px-5 py-4">
           <div className="flex items-center gap-3">
