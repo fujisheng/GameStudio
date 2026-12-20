@@ -43,13 +43,26 @@ function makeEgoPluginRecord(overrides: Partial<StudioPluginRecord> = {}): Studi
     ],
     tags: ["内嵌浏览器", "独立内核", "CDP", "MCP"],
     priority: 220,
-    defaultInstalled: false,
+    defaultInstalled: true,
     defaultEnabled: true,
     removable: true,
     previewSubdirs: [],
     contributes: {
-      sidebarNav: true,
+      sidebarNav: false,
       rightDockPanel: true,
+      rightDockUtility: {
+        id: "browser",
+        label: "内置浏览器",
+        icon: "globe",
+        priority: 220,
+        paneKind: "browser",
+        keepAlive: true,
+      },
+      linkHandler: {
+        schemes: ["http", "https"],
+        priority: 220,
+        surfaces: ["chat", "report", "wiki", "composer"],
+      },
       previewToolbarAction: true,
       wsChannels: ["stream"],
       mcpServerName: "gs-ego-browser",
@@ -134,9 +147,12 @@ function makeStatus(
     instanceId: null,
     cdpWsUrl: null,
     profileDir: "/Volumes/FData/MacStorage/GameStudioData/plugins/gs.ego-browser/profiles/default",
+    profileSizeBytes: 4096,
+    mode: "headless",
     runtime: {
       status: "not_installed",
       ready: false,
+      engine: "chrome",
       managedDir: "/Volumes/FData/MacStorage/GameStudioData/plugins/gs.ego-browser/runtime",
       executablePath: null,
       version: null,
@@ -187,42 +203,159 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
     globalThis.fetch = originalFetch;
   });
 
-  it("shows gs.ego-browser as uninstalled local plugin without host browser fields in PluginStoreSection", async () => {
+  it("shows gs.ego-browser as default-enabled local plugin with custom settings panel in PluginStoreSection", async () => {
     const user = userEvent.setup();
-    const record = makeEgoPluginRecord();
+    const record = makeEgoPluginRecord({
+      installed: true,
+      enabled: true,
+      status: "active",
+    });
 
-    render(
-      <PluginStoreSection
-        plugins={[record]}
-        canManage={true}
-        onPluginsChange={() => {}}
-      />,
-    );
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes(`${EGO_BROWSER_API_PREFIX}/status`)) {
+        return makeJsonResponse(
+          makeStatus({
+            running: true,
+            status: "running",
+            mode: "headless",
+            runtime: {
+              ...makeStatus().runtime,
+              status: "ready",
+              ready: true,
+              version: "159.0.8154.112",
+            },
+          }),
+        );
+      }
+      if (url.includes(`${EGO_BROWSER_API_PREFIX}/login-window/open`) && method === "POST") {
+        return makeJsonResponse(
+          makeStatus({
+            running: true,
+            status: "running",
+            mode: "headed",
+            runtime: { ...makeStatus().runtime, status: "ready", ready: true, version: "159.0.8154.112" },
+          }),
+        );
+      }
+      if (url.includes(`${EGO_BROWSER_API_PREFIX}/login-window/close`) && method === "POST") {
+        return makeJsonResponse(
+          makeStatus({
+            running: true,
+            status: "running",
+            mode: "headless",
+            runtime: { ...makeStatus().runtime, status: "ready", ready: true, version: "159.0.8154.112" },
+          }),
+        );
+      }
+      if (url.includes(`${EGO_BROWSER_API_PREFIX}/storage/export`) && method === "POST") {
+        return makeJsonResponse({
+          ok: true,
+          exportedAt: Date.now(),
+          cookieCount: 1,
+          originCount: 0,
+          warning: "含敏感登录态",
+          storageState: { cookies: [{ name: "a", value: "b", domain: "example.com", path: "/" }], origins: [] },
+        });
+      }
+      if (url.includes(`${EGO_BROWSER_API_PREFIX}/storage/import`) && method === "POST") {
+        return makeJsonResponse({
+          ok: true,
+          importedCookies: 1,
+          importedOrigins: 0,
+          skippedCookies: 0,
+          warnings: [],
+        });
+      }
+      if (url.includes(`${EGO_BROWSER_API_PREFIX}/profile/reset`) && method === "POST") {
+        return makeJsonResponse({
+          ok: true,
+          profileDir: "/tmp/ego/profiles/default",
+          status: makeStatus({ runtime: { ...makeStatus().runtime, status: "ready", ready: true } }),
+        });
+      }
+      return makeJsonResponse({});
+    }) as typeof fetch;
 
-    const card = screen.getByTestId(`plugin-store-item-${EGO_BROWSER_PLUGIN_ID}`);
-    expect(card).toHaveTextContent("Ego Light 内嵌浏览器");
-    expect(card).toHaveTextContent("本地");
-    expect(card).toHaveTextContent("未安装");
-    expect(screen.getByTestId(`plugin-store-install-${EGO_BROWSER_PLUGIN_ID}`)).toBeInTheDocument();
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => "blob:mock-export");
+    URL.revokeObjectURL = vi.fn();
 
-    await user.click(
-      screen.getByTestId(`plugin-store-config-toggle-${EGO_BROWSER_PLUGIN_ID}`),
-    );
-    expect(
-      screen.getByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-runtimeMirror`),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-autoProvisionOnLaunch`),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-executablePath`),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-cliPath`),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-mode`),
-    ).not.toBeInTheDocument();
+    try {
+      render(
+        <PluginStoreSection
+          plugins={[record]}
+          canManage={true}
+          onPluginsChange={() => {}}
+        />,
+      );
+
+      const card = screen.getByTestId(`plugin-store-item-${EGO_BROWSER_PLUGIN_ID}`);
+      expect(card).toHaveTextContent("Ego Light 内嵌浏览器");
+      expect(card).toHaveTextContent("本地");
+      expect(card).toHaveTextContent("已启用");
+
+      await user.click(
+        screen.getByTestId(`plugin-store-config-toggle-${EGO_BROWSER_PLUGIN_ID}`),
+      );
+      expect(
+        screen.getByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-runtimeMirror`),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-autoProvisionOnLaunch`),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-executablePath`),
+      ).not.toBeInTheDocument();
+
+      // 自定义设置面板异步加载
+      expect(await screen.findByTestId("ego-settings-panel")).toBeInTheDocument();
+      expect(await screen.findByText(/Chrome for Testing 159\.0\.8154\.112/)).toBeInTheDocument();
+
+      await user.click(screen.getByTestId("ego-settings-open-login-window"));
+      await waitFor(() => {
+        expect(screen.getByTestId("ego-settings-notice")).toHaveTextContent("可见登录窗口");
+      });
+
+      await user.click(screen.getByTestId("ego-settings-return-headless"));
+      await waitFor(() => {
+        expect(screen.getByTestId("ego-settings-notice")).toHaveTextContent("后台无头运行");
+      });
+
+      await user.click(screen.getByTestId("ego-settings-export-storage"));
+      await waitFor(() => {
+        expect(screen.getByTestId("ego-settings-notice")).toHaveTextContent("已导出 1 条 Cookie");
+      });
+
+      const fileInput = screen.getByTestId("ego-settings-import-file-input") as HTMLInputElement;
+      const validFile = new File(
+        [JSON.stringify({ cookies: [{ name: "c", value: "v", domain: "example.com" }], origins: [] })],
+        "storageState.json",
+        { type: "application/json" },
+      );
+      await user.upload(fileInput, validFile);
+      await waitFor(() => {
+        expect(screen.getByTestId("ego-settings-notice")).toHaveTextContent("已导入 1 条 Cookie");
+      });
+
+      const badFile = new File(["{not json"], "bad.json", { type: "application/json" });
+      await user.upload(fileInput, badFile);
+      await waitFor(() => {
+        expect(screen.getByTestId("ego-settings-error")).toHaveTextContent("导入失败");
+      });
+
+      // 两步确认清空 Profile
+      await user.click(screen.getByTestId("ego-settings-reset-profile"));
+      await user.click(screen.getByTestId("ego-settings-reset-profile-confirm"));
+      await waitFor(() => {
+        expect(screen.getByTestId("ego-settings-notice")).toHaveTextContent("已清空插件独立 Profile");
+      });
+    } finally {
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+    }
   });
 
   it("exposes tool plugin UI slots only when installed and enabled via StudioToolPluginRegistry", () => {
@@ -238,10 +371,13 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
     expect(resolved[0]?.plugin.id).toBe(EGO_BROWSER_PLUGIN_ID);
     expect(resolved[0]?.plugin.sidebarNav).toBeUndefined();
     expect(resolved[0]?.plugin.rightDockPanel).toBeDefined();
+    expect(resolved[0]?.plugin.rightDockUtility?.paneKind).toBe("browser");
+    expect(resolved[0]?.plugin.linkHandler?.schemes).toEqual(["http", "https"]);
+    expect(resolved[0]?.plugin.settingsPanel).toBeDefined();
     expect(resolved[0]?.plugin.previewToolbarAction).toBeDefined();
   });
 
-  it("provisions isolated runtime, launches browser, navigates, captures snapshot and resets profile without host browser controls", async () => {
+  it("auto-provisions and auto-launches on open with zero manual launch card, supports headed banner, snapshot and explicit stop", async () => {
     const user = userEvent.setup();
     let currentStatus = makeStatus();
     const calledUrls: string[] = [];
@@ -254,30 +390,18 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
       if (url.includes(`${EGO_BROWSER_API_PREFIX}/status`)) {
         return makeJsonResponse(currentStatus);
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/runtime/provision`) && method === "POST") {
-        currentStatus = makeStatus({
-          runtime: {
-            ...currentStatus.runtime,
-            status: "ready",
-            ready: true,
-            version: "130.0.0.2",
-            source: "npmmirror",
-            progressPercent: 100,
-            executablePath: "/Volumes/FData/MacStorage/GameStudioData/plugins/gs.ego-browser/runtime/mac-arm64-130.0.0.2/chrome-headless-shell",
-          },
-        });
-        return makeJsonResponse(currentStatus);
-      }
       if (url.includes(`${EGO_BROWSER_API_PREFIX}/launch`) && method === "POST") {
         currentStatus = makeStatus({
           runtime: {
             ...currentStatus.runtime,
             status: "ready",
             ready: true,
-            version: "130.0.0.2",
+            engine: "chrome",
+            version: "159.0.8154.112",
           },
           running: true,
           status: "running",
+          mode: "headless",
           instanceId: "iso-1",
           activeTabId: "tab-1",
           tabs: [
@@ -294,6 +418,14 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
         });
         return makeJsonResponse(currentStatus);
       }
+      if (url.includes(`${EGO_BROWSER_API_PREFIX}/login-window/open`) && method === "POST") {
+        currentStatus = { ...currentStatus, mode: "headed", running: true, status: "running" };
+        return makeJsonResponse(currentStatus);
+      }
+      if (url.includes(`${EGO_BROWSER_API_PREFIX}/login-window/close`) && method === "POST") {
+        currentStatus = { ...currentStatus, mode: "headless", running: true, status: "running" };
+        return makeJsonResponse(currentStatus);
+      }
       if (url.includes(`${EGO_BROWSER_API_PREFIX}/snapshot`) && method === "POST") {
         return makeJsonResponse({
           tabId: "tab-1",
@@ -303,6 +435,14 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
           text: "@e1 button 开始游戏",
           nodes: [{ ref: "@e1", role: "button", name: "开始游戏", interactive: true }],
         });
+      }
+      if (url.includes(`${EGO_BROWSER_API_PREFIX}/stop`) && method === "POST") {
+        currentStatus = makeStatus({
+          runtime: { ...currentStatus.runtime, status: "ready", ready: true },
+          running: false,
+          status: "stopped",
+        });
+        return makeJsonResponse(currentStatus);
       }
       if (url.includes(`${EGO_BROWSER_API_PREFIX}/profile/reset`) && method === "POST") {
         currentStatus = makeStatus({
@@ -321,23 +461,22 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
 
     render(<EgoBrowserWorkspace variant="docked" />);
 
-    // 未准备时展示独立内核准备卡，且不含任何「本机 Ego」按钮
-    await waitFor(() => {
-      expect(screen.getByTestId("ego-runtime-provision-btn")).toBeInTheDocument();
-    });
-    expect(screen.queryByTestId("ego-mode-attach-local")).not.toBeInTheDocument();
-    expect(screen.queryByText(/本机 Ego/)).not.toBeInTheDocument();
-
-    // 准备独立内核
-    await user.click(screen.getByTestId("ego-runtime-provision-btn"));
-    await waitFor(() => {
-      expect(screen.getByTestId("ego-browser-launch-btn")).toBeInTheDocument();
-    });
-
-    // 启动独立浏览器
-    await user.click(screen.getByTestId("ego-browser-launch-btn"));
+    // 零点击自动发起 launch({ autoProvision: true })，不再显示手动准备/启动门禁卡
     await waitFor(() => {
       expect(screen.getByTestId("ego-browser-canvas")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("ego-runtime-setup-card")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("ego-browser-launch-card")).not.toBeInTheDocument();
+    expect(calledUrls.some((u) => u.includes("POST") && u.includes("/launch"))).toBe(true);
+
+    // 切换可见登录窗口并显示返回后台横幅
+    await user.click(screen.getByTestId("ego-browser-login-window-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("ego-browser-headed-banner")).toBeInTheDocument();
+    });
+    await user.click(screen.getByTestId("ego-browser-return-headless-btn"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("ego-browser-headed-banner")).not.toBeInTheDocument();
     });
 
     // 抓取语义快照

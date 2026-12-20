@@ -13,8 +13,18 @@ import {
 } from "@gamestudio/protocol";
 import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
-import { ManagedChromiumRuntimeManager } from "../src/plugins/ego-browser/runtime-manager.js";
+import {
+  ManagedChromiumRuntimeManager,
+  buildChromeLaunchArgs,
+  findChromeExecutable,
+} from "../src/plugins/ego-browser/runtime-manager.js";
 import { loadEgoBrowserManifest } from "../src/plugins/ego-browser/manifest.js";
+import {
+  assertMcpCdpMethodAllowed,
+  normalizeCdpCookiesToStorageState,
+  normalizeStorageStateCookiesForCdp,
+  parseEgoLocator,
+} from "../src/plugins/ego-browser/sdk-helpers.js";
 import { SchedulingMcpGateway } from "../src/scheduling/scheduling-mcp-gateway.js";
 
 const tempDirs: string[] = [];
@@ -119,6 +129,9 @@ async function startMockCdpServer() {
     title: "New Tab",
     sessionId: "sess-1",
   });
+  let cookies: Array<Record<string, unknown>> = [];
+  const localStorageByOrigin = new Map<string, Array<{ name: string; value: string }>>();
+  const cdpCalls: Array<{ method: string; params?: Record<string, unknown> }> = [];
 
   wss.on("connection", (ws) => {
     ws.on("message", (raw) => {
@@ -128,6 +141,7 @@ async function startMockCdpServer() {
         params?: Record<string, unknown>;
         sessionId?: string;
       };
+      cdpCalls.push({ method: msg.method, params: msg.params });
       const sendRes = (result: Record<string, unknown> = {}) => {
         ws.send(JSON.stringify({ id: msg.id, result }));
       };
@@ -265,14 +279,70 @@ async function startMockCdpServer() {
             },
           });
           return;
-        case "Runtime.evaluate":
+        case "Network.getAllCookies":
+          sendRes({ cookies });
+          return;
+        case "Network.setCookies": {
+          const incoming = Array.isArray(msg.params?.cookies)
+            ? (msg.params.cookies as Array<Record<string, unknown>>)
+            : [];
+          cookies = [...cookies, ...incoming];
+          sendRes({});
+          return;
+        }
+        case "Network.clearBrowserCookies":
+          cookies = [];
+          sendRes({});
+          return;
+        case "Storage.clearDataForOrigin":
+          sendRes({});
+          return;
+        case "Storage.clearCookies":
+          if (msg.params?.browserContextId) {
+            cookies = [];
+          }
+          sendRes({});
+          return;
+        case "Runtime.evaluate": {
+          const expr = String(msg.params?.expression ?? "");
+          const t = findTargetBySession(msg.sessionId);
+          if (expr.includes("window.localStorage.length")) {
+            let origin = "";
+            try {
+              origin = new URL(t?.url ?? "").origin;
+            } catch {
+              origin = "";
+            }
+            sendRes({
+              result: {
+                type: "object",
+                value: localStorageByOrigin.get(origin) ?? [],
+              },
+            });
+            return;
+          }
+          if (expr.includes("window.localStorage.setItem")) {
+            const match = /const pairs = (\[[\s\S]*?\]);/.exec(expr);
+            if (match && t?.url) {
+              try {
+                const origin = new URL(t.url).origin;
+                const pairs = JSON.parse(match[1]!) as Array<{ name: string; value: string }>;
+                localStorageByOrigin.set(origin, pairs);
+              } catch {
+                // ignore
+              }
+            }
+            sendRes({ result: { type: "number", value: 1 } });
+            return;
+          }
           sendRes({
             result: {
               type: "string",
-              value: `eval:${String(msg.params?.expression ?? "")}`,
+              value: `eval:${expr}`,
             },
           });
           return;
+        }
         default:
           sendRes({});
       }
@@ -280,10 +350,13 @@ async function startMockCdpServer() {
   });
 
   cleanups.push(async () => {
+    for (const client of wss.clients) {
+      client.terminate();
+    }
     await new Promise<void>((resolve) => wss.close(() => resolve()));
   });
 
-  return { wsUrl };
+  return { wsUrl, cdpCalls, setMockCookies: (next: Array<Record<string, unknown>>) => { cookies = next; }, getMockCookies: () => cookies };
 }
 
 async function startTestServer(options?: {
@@ -351,9 +424,14 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(parsed).toEqual(loaded);
     expect(loaded.id).toBe(EGO_BROWSER_PLUGIN_ID);
     expect(loaded.source).toBe("local");
-    expect(loaded.defaultInstalled).toBe(false);
-    expect(loaded.contributes?.sidebarNav).toBe(true);
+    expect(loaded.defaultInstalled).toBe(true);
+    expect(loaded.defaultEnabled).toBe(true);
+    expect(loaded.removable).toBe(true);
+    expect(loaded.contributes?.sidebarNav).toBe(false);
     expect(loaded.contributes?.rightDockPanel).toBe(true);
+    expect(loaded.contributes?.rightDockUtility?.id).toBe("browser");
+    expect(loaded.contributes?.rightDockUtility?.paneKind).toBe("browser");
+    expect(loaded.contributes?.linkHandler?.schemes).toEqual(["http", "https"]);
     expect(loaded.contributes?.previewToolbarAction).toBe(true);
     expect(loaded.contributes?.managedRuntime).toBe(true);
     const keys = loaded.settingsSchema.map((f) => f.key);
@@ -362,7 +440,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(keys).not.toContain("cliPath");
   });
 
-  it("never probes host browsers and manages an isolated runtime with Zip-Slip protection", async () => {
+  it("never probes host browsers, provisions full Chrome for Testing with Zip-Slip & fallback protection, and rejects legacy headless-shell manifests", async () => {
     const pluginDataDir = createTempDir("gs-isolated-runtime-");
     const manager = new ManagedChromiumRuntimeManager({
       pluginDataDir,
@@ -373,8 +451,28 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     const initial = manager.inspect();
     expect(initial.ready).toBe(false);
     expect(initial.status).toBe("not_installed");
+    expect(initial.engine).toBe("chrome");
     expect(initial.executablePath).toBeNull();
     expect(initial.managedDir.startsWith(pluginDataDir)).toBe(true);
+
+    // 旧版 chrome-headless-shell 清单必须被视作未就绪，触发自动升级到完整版 Chrome
+    fs.mkdirSync(manager.runtimeDir, { recursive: true });
+    const legacyExe = path.join(manager.runtimeDir, "mac-arm64-159.0.0.1", "chrome-headless-shell");
+    fs.mkdirSync(path.dirname(legacyExe), { recursive: true });
+    fs.writeFileSync(legacyExe, "legacy", "utf8");
+    fs.writeFileSync(
+      manager.manifestPath,
+      JSON.stringify({
+        version: "159.0.0.1",
+        platform: "mac-arm64",
+        channel: "Stable",
+        source: "official",
+        executableRelPath: path.relative(manager.runtimeDir, legacyExe),
+        installedAt: Date.now(),
+      }),
+      "utf8",
+    );
+    expect(manager.inspect().ready).toBe(false);
 
     // 恶意 Zip-Slip 包必须被拒绝
     const maliciousZip = buildStoredZipBuffer([
@@ -390,12 +488,12 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
             JSON.stringify({
               channels: {
                 Stable: {
-                  version: "130.0.0.1",
+                  version: "159.0.8154.112",
                   downloads: {
-                    "chrome-headless-shell": [
+                    chrome: [
                       {
                         platform: "mac-arm64",
-                        url: "https://mock.local/shell.zip",
+                        url: "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-arm64/chrome-mac-arm64.zip",
                       },
                     ],
                   },
@@ -415,29 +513,35 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
       maliciousManager.provision({ mirror: "official" }),
     ).rejects.toThrow(/traversal|unsafe|zip/i);
 
-    // 正常独立运行时下载解压与校验（完全不碰本机浏览器）
+    // npmmirror metadata 404 时应回退官方 metadata JSON，并仍优先从 npmmirror CDN 下载完整 Chrome zip
     const goodZip = buildStoredZipBuffer([
       {
-        name: "chrome-headless-shell-mac-arm64/chrome-headless-shell",
-        content: "#!/bin/sh\necho mock-shell\n",
+        name: "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+        content: "#!/bin/sh\necho mock-chrome\n",
       },
     ]);
+    const requestedUrls: string[] = [];
     const goodManager = new ManagedChromiumRuntimeManager({
       pluginDataDir,
       platform: "darwin",
       arch: "arm64",
       fetchFn: async (url) => {
-        if (String(url).endsWith(".json")) {
+        const u = String(url);
+        requestedUrls.push(u);
+        if (u.includes("registry.npmmirror.com") && u.endsWith(".json")) {
+          return new Response("not found", { status: 404 });
+        }
+        if (u.includes("googlechromelabs.github.io") && u.endsWith(".json")) {
           return new Response(
             JSON.stringify({
               channels: {
                 Stable: {
-                  version: "130.0.0.2",
+                  version: "159.0.8154.112",
                   downloads: {
-                    "chrome-headless-shell": [
+                    chrome: [
                       {
                         platform: "mac-arm64",
-                        url: "https://storage.googleapis.com/chrome-for-testing-public/130.0.0.2/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+                        url: "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-arm64/chrome-mac-arm64.zip",
                       },
                     ],
                   },
@@ -453,11 +557,17 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
         });
       },
       extractZipFn: async (_zipPath, destDir) => {
-        const binDir = path.join(destDir, "chrome-headless-shell-mac-arm64");
+        const binDir = path.join(
+          destDir,
+          "chrome-mac-arm64",
+          "Google Chrome for Testing.app",
+          "Contents",
+          "MacOS",
+        );
         fs.mkdirSync(binDir, { recursive: true });
         fs.writeFileSync(
-          path.join(binDir, "chrome-headless-shell"),
-          "#!/bin/sh\necho isolated\n",
+          path.join(binDir, "Google Chrome for Testing"),
+          "#!/bin/sh\necho isolated-full-chrome\n",
           { mode: 0o755 },
         );
       },
@@ -466,25 +576,90 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     const provisioned = await goodManager.provision({ mirror: "npmmirror" });
     expect(provisioned.ready).toBe(true);
     expect(provisioned.status).toBe("ready");
-    expect(provisioned.version).toBe("130.0.0.2");
+    expect(provisioned.engine).toBe("chrome");
+    expect(provisioned.version).toBe("159.0.8154.112");
     expect(provisioned.executablePath).toBeTruthy();
+    expect(provisioned.executablePath!.includes("Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")).toBe(true);
     expect(provisioned.executablePath!.startsWith(provisioned.managedDir)).toBe(true);
     expect(provisioned.executablePath!.includes("/Applications/")).toBe(false);
+    expect(requestedUrls.some((u) => u.startsWith("https://cdn.npmmirror.com/binaries/chrome-for-testing/"))).toBe(true);
+    expect(findChromeExecutable(goodManager.runtimeDir, "darwin")).toBe(provisioned.executablePath);
+
+    // 验证 headless 与 headed 启动参数与隔离 profile
+    const headlessArgs = buildChromeLaunchArgs({
+      mode: "headless",
+      profileDir: "/data/profiles/default",
+      cacheDir: "/data/cache",
+      viewport: { width: 1280, height: 800, deviceScaleFactor: 1, preset: "desktop" },
+      initialUrl: "about:blank",
+    });
+    expect(headlessArgs).toContain("--headless=new");
+    expect(headlessArgs).toContain("--remote-debugging-port=0");
+    expect(headlessArgs).toContain("--remote-debugging-address=127.0.0.1");
+    expect(headlessArgs).toContain("--user-data-dir=/data/profiles/default");
+    expect(headlessArgs).toContain("--use-mock-keychain");
+    expect(headlessArgs).toContain("--password-store=basic");
+    expect(headlessArgs).not.toContain("--disable-extensions");
+    expect(headlessArgs[headlessArgs.length - 1]).toBe("about:blank");
+
+    const headedArgs = buildChromeLaunchArgs({
+      mode: "headed",
+      profileDir: "/data/profiles/default",
+      cacheDir: "/data/cache",
+      viewport: { width: 1280, height: 800, deviceScaleFactor: 1, preset: "desktop" },
+      initialUrl: "https://example.com",
+    });
+    expect(headedArgs).not.toContain("--headless=new");
+    expect(headedArgs).toContain("--user-data-dir=/data/profiles/default");
+    expect(headedArgs[headedArgs.length - 1]).toBe("https://example.com");
+
+    // 验证 MIT SDK 定位符与 cookie 归一化辅助函数
+    expect(parseEgoLocator("@e3")).toEqual({ kind: "ref", ref: "@e3" });
+    expect(parseEgoLocator("role=button[name='登录']")).toEqual({
+      kind: "role",
+      role: "button",
+      name: "登录",
+    });
+    expect(parseEgoLocator("loc=text=开始游戏")).toEqual({
+      kind: "text",
+      text: "开始游戏",
+    });
+    expect(parseEgoLocator("href=/login")).toEqual({ kind: "href", href: "/login" });
+    expect(parseEgoLocator("css=#submit")).toEqual({ kind: "css", selector: "#submit" });
+
+    const normalizedCookies = normalizeCdpCookiesToStorageState([
+      { name: "sid", value: "abc", domain: "example.com", path: "/", expires: -1, httpOnly: true, sameSite: "Lax" },
+    ]);
+    expect(normalizedCookies[0]?.expires).toBeUndefined();
+    expect(normalizeStorageStateCookiesForCdp(normalizedCookies)[0]?.name).toBe("sid");
+    expect(() => assertMcpCdpMethodAllowed("Network.clearBrowserCookies")).toThrow(/禁止/);
+    expect(() => assertMcpCdpMethodAllowed("Storage.clearCookies", {})).toThrow(/browserContextId/);
+    expect(() => assertMcpCdpMethodAllowed("Storage.clearCookies", { browserContextId: "ctx-1" })).not.toThrow();
+    expect(() => assertMcpCdpMethodAllowed("Storage.clearDataForOrigin", { origin: "https://example.com" })).not.toThrow();
   });
 
-  it("defaults to uninstalled local plugin, gates HTTP/WS/MCP, supports full isolated lifecycle & coordinator isolation", async () => {
+  it("defaults to installed+enabled local plugin, auto-launches, switches login window mode, supports storageState roundtrip, blocks destructive MCP CDP & gates on toggle off", async () => {
     const mockCdp = await startMockCdpServer();
     let launchCalls = 0;
     let stopCalls = 0;
+    const launchedModes: string[] = [];
+    const exitCallbacks: Array<() => void> = [];
 
     const { server, dataDir, httpBase, cookie } = await startTestServer({
       pluginOptions: {
         [EGO_BROWSER_PLUGIN_ID]: {
-          launchRuntime: async () => {
+          launchRuntime: async (opts: {
+            mode?: "headless" | "headed";
+            onExit?: () => void;
+          }) => {
             launchCalls += 1;
+            const mode = opts.mode ?? "headless";
+            launchedModes.push(mode);
+            if (opts.onExit) exitCallbacks.push(opts.onExit);
             return {
               wsUrl: mockCdp.wsUrl,
               instanceId: `iso-${launchCalls}`,
+              mode,
               stop: async () => {
                 stopCalls += 1;
               },
@@ -493,16 +668,20 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
           inspectRuntimeOverride: () => ({
             status: "ready",
             ready: true,
+            engine: "chrome",
             managedDir: path.join(dataDir, "plugins", EGO_BROWSER_PLUGIN_ID, "runtime"),
             executablePath: path.join(
               dataDir,
               "plugins",
               EGO_BROWSER_PLUGIN_ID,
               "runtime",
-              "mac-arm64-130.0.0.2",
-              "chrome-headless-shell",
+              "chrome-mac-arm64-159.0.8154.112",
+              "Google Chrome for Testing.app",
+              "Contents",
+              "MacOS",
+              "Google Chrome for Testing",
             ),
-            version: "130.0.0.2",
+            version: "159.0.8154.112",
             platform: "mac-arm64",
             channel: "Stable",
             source: "npmmirror",
@@ -516,7 +695,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
       },
     });
 
-    // 1. 默认未安装（绝不作为内置自动激活）
+    // 1. 全新数据库默认已安装且已启用（开箱即用，且仍为 source: "local", removable: true）
     const listRes = await fetch(`${httpBase}/api/plugins`, {
       headers: { Cookie: cookie },
     });
@@ -525,60 +704,12 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     const rec = listJson.plugins.find((p) => p.manifest.id === EGO_BROWSER_PLUGIN_ID);
     expect(rec).toBeDefined();
     expect(rec?.manifest.source).toBe("local");
-    expect(rec?.installed).toBe(false);
-    expect(rec?.enabled).toBe(false);
-    expect(rec?.status).toBe("not_installed");
-
-    // 2. 未安装状态下状态接口标明未安装，动作/WS/MCP 一律 403 PLUGIN_DISABLED
-    const statusBefore = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/status`, {
-      headers: { Cookie: cookie },
-    });
-    expect(statusBefore.status).toBe(200);
-    const statusBeforeJson = (await statusBefore.json()) as EgoBrowserStatusResponse;
-    expect(statusBeforeJson.pluginInstalled).toBe(false);
-    expect(statusBeforeJson.pluginEnabled).toBe(false);
-
-    const launchBlocked = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/launch`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({}),
-    });
-    expect(launchBlocked.status).toBe(403);
-    await launchBlocked.text();
-
-    const wsUrl = `${httpBase.replace("http://", "ws://")}${EGO_BROWSER_WS_PATH}`;
-    const wsBlockedCode = await new Promise<number>((resolve) => {
-      const ws = new WebSocket(wsUrl, { headers: { Cookie: cookie } });
-      ws.on("error", () => {
-        // 403 unexpected-response 时 terminate 会异步触发 error 事件
-      });
-      ws.once("unexpected-response", (_req, res) => {
-        resolve(res.statusCode ?? 0);
-        ws.terminate();
-      });
-      ws.once("open", () => {
-        ws.close();
-        resolve(200);
-      });
-    });
-    expect(wsBlockedCode).toBe(403);
+    expect(rec?.manifest.removable).toBe(true);
+    expect(rec?.installed).toBe(true);
+    expect(rec?.enabled).toBe(true);
+    expect(rec?.status).toBe("active");
 
     const mcpGateway = server.ctx.schedulingOrchestrator.mcpGateway as SchedulingMcpGateway;
-    expect(
-      mcpGateway
-        .listAvailablePluginMcpServersForRole("worker")
-        .some((s) => s.pluginId === EGO_BROWSER_PLUGIN_ID),
-    ).toBe(false);
-
-    // 3. 在插件商店中安装并启用
-    const installRes = await fetch(`${httpBase}/api/plugins/${EGO_BROWSER_PLUGIN_ID}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({ installed: true, enabled: true }),
-    });
-    expect(installRes.status).toBe(200);
-    await installRes.text();
-
     expect(
       mcpGateway
         .listAvailablePluginMcpServersForRole("worker")
@@ -589,19 +720,21 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
       mcpGateway.listAvailablePluginMcpServersForRole("global_coordinator"),
     ).toHaveLength(0);
 
-    // 4. 启动独立浏览器并验证核心交互 + Screencast WS + MCP
-    const launchRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/launch`, {
+    // 2. 无需先调用 /launch，直接 /navigate 自动拉起独立完整版 Chrome
+    const autoNavRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/navigate`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ url: "https://example.com" }),
     });
-    expect(launchRes.status).toBe(200);
-    const launched = (await launchRes.json()) as EgoBrowserStatusResponse;
+    expect(autoNavRes.status).toBe(200);
+    const launched = (await autoNavRes.json()) as EgoBrowserStatusResponse;
     expect(launched.running).toBe(true);
+    expect(launched.mode).toBe("headless");
     expect(launched.instanceId).toBe("iso-1");
     expect(launched.profileDir.startsWith(path.join(dataDir, "plugins", EGO_BROWSER_PLUGIN_ID))).toBe(true);
 
-    // 连接 WS 接收 frame
+    // 3. 连接 WS 接收 Screencast frame（确认 everyNthFrame: 2 节流）
+    const wsUrl = `${httpBase.replace("http://", "ws://")}${EGO_BROWSER_WS_PATH}`;
     const receivedTypes = new Set<string>();
     const ws = new WebSocket(wsUrl, { headers: { Cookie: cookie } });
     await new Promise<void>((resolve, reject) => {
@@ -616,9 +749,87 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
       });
       ws.once("error", reject);
     });
-    ws.close();
+    const screencastCall = mockCdp.cdpCalls.find((c) => c.method === "Page.startScreencast");
+    expect(screencastCall?.params?.everyNthFrame).toBe(2);
 
-    // 语义快照与截图
+    // 4. 切换可见登录窗口 -> 手动关闭后自动切回后台 headless -> 显式切回后台
+    const openLoginRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/login-window/open`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ url: "https://login.example.com" }),
+    });
+    expect(openLoginRes.status).toBe(200);
+    const headedStatus = (await openLoginRes.json()) as EgoBrowserStatusResponse;
+    expect(headedStatus.mode).toBe("headed");
+    expect(launchedModes).toContain("headed");
+
+    // 模拟用户关闭可见登录窗口触发 onExit -> 自动恢复后台 headless
+    const countBeforeExit = launchCalls;
+    exitCallbacks[exitCallbacks.length - 1]?.();
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(launchCalls).toBeGreaterThan(countBeforeExit);
+    expect(launchedModes[launchedModes.length - 1]).toBe("headless");
+
+    const closeLoginRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/login-window/close`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({}),
+    });
+    expect(closeLoginRes.status).toBe(200);
+    expect(((await closeLoginRes.json()) as EgoBrowserStatusResponse).mode).toBe("headless");
+
+    // 5. storageState.json 导入/导出往返（含无效载荷 400）
+    const badImportRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/storage/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ storageState: { cookies: "not-an-array" } }),
+    });
+    expect(badImportRes.status).toBe(400);
+    await badImportRes.text();
+
+    const importRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/storage/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        storageState: {
+          cookies: [{ name: "gs_tok", value: "xyz123", domain: "example.com", path: "/" }],
+          origins: [
+            {
+              origin: "https://example.com",
+              localStorage: [{ name: "theme", value: "dark" }],
+            },
+          ],
+        },
+      }),
+    });
+    expect(importRes.status).toBe(200);
+    const importJson = (await importRes.json()) as {
+      ok: boolean;
+      importedCookies: number;
+      importedOrigins: number;
+    };
+    expect(importJson.ok).toBe(true);
+    expect(importJson.importedCookies).toBe(1);
+    expect(importJson.importedOrigins).toBe(1);
+
+    const exportRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/storage/export`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({}),
+    });
+    expect(exportRes.status).toBe(200);
+    const exportJson = (await exportRes.json()) as {
+      ok: boolean;
+      cookieCount: number;
+      warning: string;
+      storageState: { cookies: Array<{ name: string; value: string }> };
+    };
+    expect(exportJson.ok).toBe(true);
+    expect(exportJson.cookieCount).toBe(1);
+    expect(exportJson.storageState.cookies[0]?.name).toBe("gs_tok");
+    expect(exportJson.warning.length).toBeGreaterThan(5);
+
+    // 6. 语义快照与截图
     const snapRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/snapshot`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
@@ -638,18 +849,12 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(shot.savedPath).toBeTruthy();
     expect(shot.savedPath!.startsWith(path.join(dataDir, "plugins", EGO_BROWSER_PLUGIN_ID))).toBe(true);
 
-    // MCP 工具验证（无 local_spaces 工具；总控 403 拦截）
+    // 7. MCP 安全守卫验证（拦截危险 CDP 命令；总控 403 拦截；无 storageState 导出工具）
     if (mcpGateway.getPort() === null) {
       await mcpGateway.start();
     }
-    const workerToken = mcpGateway.issueToken({
-      role: "worker",
-      projectId: "p1",
-    });
-    const coordToken = mcpGateway.issueToken({
-      role: "coordinator",
-      projectId: "p1",
-    });
+    const workerToken = mcpGateway.issueToken({ role: "worker", projectId: "p1" });
+    const coordToken = mcpGateway.issueToken({ role: "coordinator", projectId: "p1" });
     const workerMcpUrl = mcpGateway.getPluginMcpUrl(EGO_BROWSER_PLUGIN_ID, workerToken);
     const coordMcpUrl = mcpGateway.getPluginMcpUrl(EGO_BROWSER_PLUGIN_ID, coordToken);
 
@@ -674,8 +879,83 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(toolNames).toContain("ego_browser_navigate");
     expect(toolNames).toContain("ego_browser_snapshot");
     expect(toolNames).not.toContain("ego_browser_local_spaces");
+    expect(toolNames).not.toContain("ego_browser_export_storage");
 
-    // 5. 重置独立 Profile：先停机并清空标记文件
+    for (const blockedMethod of [
+      "Network.clearBrowserCookies",
+      "Network.clearBrowserCache",
+      "Network.getAllCookies",
+      "Storage.clearCookies",
+      "Browser.close",
+    ]) {
+      const blockedRes = await fetch(workerMcpUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "ego_browser_cdp",
+            arguments: { method: blockedMethod },
+          },
+        }),
+      });
+      const blockedJson = (await blockedRes.json()) as {
+        result: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      expect(blockedJson.result.isError).toBe(true);
+    }
+
+    // 8. 禁用插件：仅停止插件自有实例、关闭活跃 WS、HTTP/WS/MCP 一律 403；重新启用后立即恢复
+    const prevStops = stopCalls;
+    const disableRes = await fetch(`${httpBase}/api/plugins/${EGO_BROWSER_PLUGIN_ID}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ enabled: false }),
+    });
+    expect(disableRes.status).toBe(200);
+    await disableRes.text();
+    expect(stopCalls).toBe(prevStops + 1);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(ws.readyState).toBe(WebSocket.CLOSED);
+
+    const afterDisable = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/navigate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ url: "https://example.com" }),
+    });
+    expect(afterDisable.status).toBe(403);
+    await afterDisable.text();
+
+    const wsBlockedCode = await new Promise<number>((resolve) => {
+      const probeWs = new WebSocket(wsUrl, { headers: { Cookie: cookie } });
+      probeWs.on("error", () => {});
+      probeWs.once("unexpected-response", (_req, res) => {
+        resolve(res.statusCode ?? 0);
+        probeWs.terminate();
+      });
+      probeWs.once("open", () => {
+        probeWs.close();
+        resolve(200);
+      });
+    });
+    expect(wsBlockedCode).toBe(403);
+
+    const reEnableRes = await fetch(`${httpBase}/api/plugins/${EGO_BROWSER_PLUGIN_ID}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ enabled: true }),
+    });
+    expect(reEnableRes.status).toBe(200);
+    await reEnableRes.text();
+
+    const afterReEnable = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/status`, {
+      headers: { Cookie: cookie },
+    });
+    expect(((await afterReEnable.json()) as EgoBrowserStatusResponse).pluginEnabled).toBe(true);
+
+    // 9. 重置独立 Profile：清空标记文件
     const markerFile = path.join(launched.profileDir, "cookie-marker.txt");
     fs.mkdirSync(launched.profileDir, { recursive: true });
     fs.writeFileSync(markerFile, "session-data", "utf8");
@@ -686,37 +966,70 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     });
     expect(resetRes.status).toBe(200);
     expect(fs.existsSync(markerFile)).toBe(false);
-    expect(stopCalls).toBeGreaterThanOrEqual(1);
+  });
 
-    // 6. 再次启动后卸载插件：自动停机且接口恢复 403
-    const relaunch = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/launch`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({}),
+  it("upgrades untouched v2.0 defaultInstalled:false rows to installed+enabled while preserving user-disabled choices", async () => {
+    const sharedDataDir = createTempDir("gamestudio-ego-v21-upgrade-");
+    const first = await startTestServer({ dataDir: sharedDataDir });
+    const ts = Date.now() - 5000;
+    const v20Manifest = JSON.stringify({
+      id: EGO_BROWSER_PLUGIN_ID,
+      name: "Ego Light 内嵌浏览器",
+      description: "v2.0",
+      version: "2.0.0",
+      author: "GameStudio",
+      icon: "globe",
+      kind: "tool",
+      source: "local",
+      engineTypes: [],
+      capabilities: ["embedded_browser"],
+      tags: [],
+      priority: 220,
+      defaultInstalled: false,
+      defaultEnabled: true,
+      removable: true,
+      previewSubdirs: [],
+      settingsSchema: [],
     });
-    expect(relaunch.status).toBe(200);
-    await relaunch.text();
-    const prevStops = stopCalls;
+    // 场景 A：从未被用户修改过的 v2.0 默认记录 -> 升级为已安装且启用
+    first.server.db
+      .prepare(
+        `UPDATE studio_plugins
+         SET manifest_json = ?, source = 'local', installed = 0, enabled = 0, installed_at = NULL, created_at = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(v20Manifest, ts, ts, EGO_BROWSER_PLUGIN_ID);
+    await first.server.close();
+    cleanups.pop();
 
-    const uninstallRes = await fetch(
-      `${httpBase}/api/plugins/${EGO_BROWSER_PLUGIN_ID}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", Cookie: cookie },
-        body: JSON.stringify({ installed: false }),
-      },
-    );
-    expect(uninstallRes.status).toBe(200);
-    await uninstallRes.text();
-    expect(stopCalls).toBe(prevStops + 1);
+    const second = await startTestServer({ dataDir: sharedDataDir });
+    const upgradedList = (await (
+      await fetch(`${second.httpBase}/api/plugins`, {
+        headers: { Cookie: second.cookie },
+      })
+    ).json()) as { plugins: StudioPluginRecord[] };
+    const upgraded = upgradedList.plugins.find((p) => p.manifest.id === EGO_BROWSER_PLUGIN_ID);
+    expect(upgraded?.installed).toBe(true);
+    expect(upgraded?.enabled).toBe(true);
 
-    const afterUninstall = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/launch`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: cookie },
-      body: JSON.stringify({}),
+    // 场景 B：用户明确禁用过 -> 重启后必须尊重用户选择保持禁用
+    await fetch(`${second.httpBase}/api/plugins/${EGO_BROWSER_PLUGIN_ID}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: second.cookie },
+      body: JSON.stringify({ enabled: false }),
     });
-    expect(afterUninstall.status).toBe(403);
-    await afterUninstall.text();
+    await second.server.close();
+    cleanups.pop();
+
+    const third = await startTestServer({ dataDir: sharedDataDir });
+    const preservedList = (await (
+      await fetch(`${third.httpBase}/api/plugins`, {
+        headers: { Cookie: third.cookie },
+      })
+    ).json()) as { plugins: StudioPluginRecord[] };
+    const preserved = preservedList.plugins.find((p) => p.manifest.id === EGO_BROWSER_PLUGIN_ID);
+    expect(preserved?.installed).toBe(true);
+    expect(preserved?.enabled).toBe(false);
   });
 
   it("migrates legacy builtin ego-browser record to local source and sanitizes deprecated host browser config keys", async () => {
