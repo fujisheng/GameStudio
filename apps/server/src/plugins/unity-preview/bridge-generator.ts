@@ -203,6 +203,9 @@ namespace GameStudio.Preview.Live
         private float _lastCaptureProgressTime;
         private float _lastCaptureAttemptTime;
         private int _consecutiveCaptureErrors;
+        private int _pendingResolutionVerifyFrames;
+        private int _lastAppliedWindowWidth;
+        private int _lastAppliedWindowHeight;
 
         private readonly object _sendLock = new object();
         private readonly ConcurrentQueue<string> _incomingJson = new ConcurrentQueue<string>();
@@ -311,6 +314,151 @@ namespace GameStudio.Preview.Live
             return false;
         }
 
+        private static void FitWithinBoxPreservingAspect(int w, int h, int maxW, int maxH, out int outW, out int outH)
+        {
+            int safeMaxW = Mathf.Max(160, (maxW / 2) * 2);
+            int safeMaxH = Mathf.Max(120, (maxH / 2) * 2);
+            if (w <= 0 || h <= 0)
+            {
+                outW = Mathf.Min(1280, safeMaxW);
+                outH = Mathf.Min(720, safeMaxH);
+                return;
+            }
+            float scale = Mathf.Min(1f, Mathf.Min((float)safeMaxW / w, (float)safeMaxH / h));
+            int sw = Mathf.RoundToInt((w * scale) / 2f) * 2;
+            int sh = Mathf.RoundToInt((h * scale) / 2f) * 2;
+            outW = Mathf.Clamp(sw, 160, safeMaxW);
+            outH = Mathf.Clamp(sh, 120, safeMaxH);
+        }
+
+        private void GetDisplaySafeWindowBounds(out int maxW, out int maxH)
+        {
+            int dispW = 0;
+            int dispH = 0;
+            try
+            {
+                if (Display.main != null && Display.main.systemWidth > 0 && Display.main.systemHeight > 0)
+                {
+                    dispW = Display.main.systemWidth;
+                    dispH = Display.main.systemHeight;
+                }
+            }
+            catch { }
+            if (dispW <= 0 || dispH <= 0)
+            {
+                try
+                {
+                    dispW = Screen.currentResolution.width;
+                    dispH = Screen.currentResolution.height;
+                }
+                catch { }
+            }
+            if (dispW < 640 || dispH < 480)
+            {
+                dispW = 1920;
+                dispH = 1080;
+            }
+            maxW = Mathf.Clamp(dispW - 64, 320, 3840);
+            maxH = Mathf.Clamp(dispH - 120, 240, 2160);
+        }
+
+        private void RecloakBackgroundWindowIfNeeded()
+        {
+            if (_nativePluginLoaded && _carrier == "standalone_player")
+            {
+                try { gs_bridge_configure_background_window(1); }
+                catch (DllNotFoundException) { DisableNativePluginFallback(); }
+                catch (EntryPointNotFoundException) { DisableNativePluginFallback(); }
+                catch { }
+            }
+        }
+
+        private void ApplyPlayerResolution(int requestedW, int requestedH)
+        {
+            int reqW = requestedW > 0 ? Mathf.Clamp(requestedW, 160, 3840) : _captureWidth;
+            int reqH = requestedH > 0 ? Mathf.Clamp(requestedH, 120, 2160) : _captureHeight;
+            int targetW = (reqW / 2) * 2;
+            int targetH = (reqH / 2) * 2;
+            if (_carrier == "standalone_player")
+            {
+                GetDisplaySafeWindowBounds(out int maxWinW, out int maxWinH);
+                FitWithinBoxPreservingAspect(targetW, targetH, maxWinW, maxWinH, out targetW, out targetH);
+            }
+            _captureWidth = Mathf.Clamp(targetW, 160, 3840);
+            _captureHeight = Mathf.Clamp(targetH, 120, 2160);
+            bool usesMjpeg = _captureMode == "mjpeg_binary" || _captureMode == "native_and_mjpeg";
+            if (usesMjpeg)
+            {
+                FitWithinBoxPreservingAspect(_captureWidth, _captureHeight, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out _streamWidth, out _streamHeight);
+            }
+            else
+            {
+                _streamWidth = _captureWidth;
+                _streamHeight = _captureHeight;
+            }
+            if (_carrier == "standalone_player")
+            {
+                try
+                {
+                    Screen.SetResolution(_captureWidth, _captureHeight, FullScreenMode.Windowed);
+                }
+                catch { }
+                _lastAppliedWindowWidth = _captureWidth;
+                _lastAppliedWindowHeight = _captureHeight;
+                _pendingResolutionVerifyFrames = 8;
+                RecloakBackgroundWindowIfNeeded();
+            }
+            ApplyNativeConfig();
+        }
+
+        private void SyncActualScreenResolutionIfDiverged(bool forceStateOnSync)
+        {
+            if (_carrier != "standalone_player" || _useOffscreenCameraCapture) return;
+            int actualW = Screen.width;
+            int actualH = Screen.height;
+            if (actualW < 160 || actualH < 120) return;
+            if (_pendingResolutionVerifyFrames > 0)
+            {
+                _pendingResolutionVerifyFrames--;
+                if (actualW == _lastAppliedWindowWidth && actualH == _lastAppliedWindowHeight)
+                {
+                    _pendingResolutionVerifyFrames = 0;
+                    return;
+                }
+                if (_pendingResolutionVerifyFrames > 0) return;
+            }
+            if (actualW == _captureWidth && actualH == _captureHeight) return;
+            _captureWidth = actualW;
+            _captureHeight = actualH;
+            _lastAppliedWindowWidth = actualW;
+            _lastAppliedWindowHeight = actualH;
+            bool usesMjpeg = _captureMode == "mjpeg_binary" || _captureMode == "native_and_mjpeg";
+            if (usesMjpeg)
+            {
+                FitWithinBoxPreservingAspect(_captureWidth, _captureHeight, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out _streamWidth, out _streamHeight);
+            }
+            else
+            {
+                _streamWidth = _captureWidth;
+                _streamHeight = _captureHeight;
+            }
+            RecloakBackgroundWindowIfNeeded();
+            ApplyNativeConfig();
+            if (forceStateOnSync && _running)
+            {
+                SendJson(BuildStateJson(true));
+            }
+        }
+
+        private System.Collections.IEnumerator StepOneFrameCoroutine()
+        {
+            Time.timeScale = 1f;
+            yield return null;
+            Time.timeScale = 0f;
+            _isPaused = true;
+            SendJson(BuildStateJson(false));
+        }
+
         private void Initialize(BridgeLaunchConfig cfg)
         {
             _host = cfg.host;
@@ -323,8 +471,7 @@ namespace GameStudio.Preview.Live
             _jpegQuality = cfg.quality;
             _captureWidth = cfg.width;
             _captureHeight = cfg.height;
-            _streamWidth = Mathf.Min(cfg.width, MJPEG_MAX_WIDTH);
-            _streamHeight = Mathf.Min(cfg.height, MJPEG_MAX_HEIGHT);
+            FitWithinBoxPreservingAspect(cfg.width, cfg.height, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out _streamWidth, out _streamHeight);
             _lastCaptureProgressTime = Time.unscaledTime;
             _graphicsApi = SystemInfo.graphicsDeviceType.ToString();
 
@@ -351,12 +498,10 @@ namespace GameStudio.Preview.Live
 #endif
 
             ProbeNativePlugin();
-            if (_nativePluginLoaded && _carrier == "standalone_player")
+            RecloakBackgroundWindowIfNeeded();
+            if (_carrier == "standalone_player" && (Screen.width != cfg.width || Screen.height != cfg.height))
             {
-                try { gs_bridge_configure_background_window(1); }
-                catch (DllNotFoundException) { DisableNativePluginFallback(); }
-                catch (EntryPointNotFoundException) { DisableNativePluginFallback(); }
-                catch { }
+                ApplyPlayerResolution(cfg.width, cfg.height);
             }
 
             ConnectBridge();
@@ -465,8 +610,7 @@ namespace GameStudio.Preview.Live
             _hwEncoderName = "";
             _renderEventFunc = IntPtr.Zero;
             _captureMode = "mjpeg_binary";
-            _streamWidth = Mathf.Min(_streamWidth, MJPEG_MAX_WIDTH);
-            _streamHeight = Mathf.Min(_streamHeight, MJPEG_MAX_HEIGHT);
+            FitWithinBoxPreservingAspect(_streamWidth, _streamHeight, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out _streamWidth, out _streamHeight);
             _streamFps = Mathf.Min(_streamFps, MJPEG_MAX_FPS);
         }
 
@@ -527,6 +671,33 @@ namespace GameStudio.Preview.Live
             {
                 Debug.LogWarning("[GameStudioLiveBridge] Bridge connect failed: " + ex.Message);
             }
+        }
+
+        private string BuildStateJson(bool syncStreamSize)
+        {
+            var sceneName = SceneManager.GetActiveScene().path;
+            if (string.IsNullOrEmpty(sceneName)) sceneName = SceneManager.GetActiveScene().name;
+            string encField = string.IsNullOrEmpty(_hwEncoderName)
+                ? "null"
+                : "\\"" + EscapeJson(_hwEncoderName) + "\\"";
+            string apiField = string.IsNullOrEmpty(_graphicsApi)
+                ? "null"
+                : "\\"" + EscapeJson(_graphicsApi) + "\\"";
+            return "{"
+                + "\\"type\\":\\"state\\","
+                + "\\"carrier\\":\\"" + EscapeJson(_carrier) + "\\","
+                + "\\"sceneName\\":\\"" + EscapeJson(sceneName) + "\\","
+                + "\\"width\\":" + _captureWidth + ","
+                + "\\"height\\":" + _captureHeight + ","
+                + (syncStreamSize ? "\\"syncStreamSize\\":true," : "")
+                + "\\"isPlaying\\":true,"
+                + "\\"isPaused\\":" + (_isPaused ? "true" : "false") + ","
+                + "\\"nativePluginLoaded\\":" + (_nativePluginLoaded ? "true" : "false") + ","
+                + "\\"nativeSurfaceCapable\\":" + (_nativeSurfaceCapable ? "true" : "false") + ","
+                + "\\"hwEncoderAvailable\\":" + (_hwEncoderAvailable ? "true" : "false") + ","
+                + "\\"hwEncoderName\\":" + encField + ","
+                + "\\"graphicsApi\\":" + apiField
+                + "}";
         }
 
         private string BuildHelloJson()
@@ -643,6 +814,10 @@ namespace GameStudio.Preview.Live
                     _nextCapabilityPollTime = Time.unscaledTime + 0.5f;
                     PollNativeCapabilitiesIfChanged();
                 }
+            }
+            if (_running)
+            {
+                SyncActualScreenResolutionIfDiverged(true);
             }
         }
 
@@ -776,8 +951,7 @@ namespace GameStudio.Preview.Live
             bool usesMjpeg = _captureMode == "mjpeg_binary" || _captureMode == "native_and_mjpeg";
             if (usesMjpeg)
             {
-                _streamWidth = Mathf.Min(_streamWidth, MJPEG_MAX_WIDTH);
-                _streamHeight = Mathf.Min(_streamHeight, MJPEG_MAX_HEIGHT);
+                FitWithinBoxPreservingAspect(_streamWidth, _streamHeight, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out _streamWidth, out _streamHeight);
                 _streamFps = Mathf.Min(_streamFps, MJPEG_MAX_FPS);
             }
 
@@ -815,7 +989,8 @@ namespace GameStudio.Preview.Live
 #if UNITY_EDITOR
                     EditorApplication.Step();
 #else
-                    Time.timeScale = 0f;
+                    StartCoroutine(StepOneFrameCoroutine());
+                    return;
 #endif
                     break;
                 case "reload_scene":
@@ -840,10 +1015,9 @@ namespace GameStudio.Preview.Live
                     ApplyNativeConfig();
                     break;
                 case "set_resolution":
-                    if (cmd.width > 0) _captureWidth = Mathf.Clamp(cmd.width, 160, 3840);
-                    if (cmd.height > 0) _captureHeight = Mathf.Clamp(cmd.height, 120, 2160);
-                    ApplyNativeConfig();
-                    break;
+                    ApplyPlayerResolution(cmd.width, cmd.height);
+                    SendJson(BuildStateJson(true));
+                    return;
             }
             SendJson(BuildHelloJson());
         }
@@ -1384,10 +1558,10 @@ namespace GameStudio.Preview.Live
 
         private void ProcessPendingSnapshot(string requestId)
         {
+            SyncActualScreenResolutionIfDiverged(false);
             int cw = Mathf.Clamp(_captureWidth, 160, 3840);
             int ch = Mathf.Clamp(_captureHeight, 120, 2160);
-            int w = Mathf.Clamp(_streamWidth > 0 ? _streamWidth : _captureWidth, 160, MJPEG_MAX_WIDTH);
-            int h = Mathf.Clamp(_streamHeight > 0 ? _streamHeight : _captureHeight, 120, MJPEG_MAX_HEIGHT);
+            FitWithinBoxPreservingAspect(cw, ch, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out int w, out int h);
             EnsureRenderTarget(ref _captureRt, cw, ch);
             bool usedOffscreenCamera = CaptureFrameIntoTarget(_captureRt, false);
             EnsureReadbackTarget(ref _mjpegRt, w, h);
@@ -1467,6 +1641,7 @@ namespace GameStudio.Preview.Live
                 if (now < _nextCaptureTime) continue;
                 _nextCaptureTime = now + (1f / Mathf.Max(5, intervalFps));
 
+                SyncActualScreenResolutionIfDiverged(true);
                 int w = Mathf.Clamp(_captureWidth, 160, 3840);
                 int h = Mathf.Clamp(_captureHeight, 120, 2160);
                 EnsureRenderTarget(ref _captureRt, w, h);
@@ -1502,8 +1677,7 @@ namespace GameStudio.Preview.Live
 
                 if (wantsMjpeg && !_capturePending)
                 {
-                    int mw = Mathf.Clamp(_streamWidth, 160, MJPEG_MAX_WIDTH);
-                    int mh = Mathf.Clamp(_streamHeight, 120, MJPEG_MAX_HEIGHT);
+                    FitWithinBoxPreservingAspect(_streamWidth, _streamHeight, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out int mw, out int mh);
                     EnsureReadbackTarget(ref _mjpegRt, mw, mh);
                     Graphics.Blit(_captureRt, _mjpegRt);
                     _capturePending = true;
@@ -1687,7 +1861,6 @@ namespace GameStudio.Preview.Live
                 scenes = AssetDatabase.FindAssets("t:Scene")
                     .Select(AssetDatabase.GUIDToAssetPath)
                     .Where(p => p.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
-                    .Take(1)
                     .ToArray();
             }
             if (scenes.Length == 0)
@@ -1712,6 +1885,7 @@ namespace GameStudio.Preview.Live
             };
 
             Action restoreMacArch = null;
+            bool prevResizableWindow = PlayerSettings.resizableWindow;
             if (target == BuildTarget.StandaloneOSX)
             {
                 restoreMacArch = ConfigureHostMacOsArchitecture();
@@ -1720,10 +1894,12 @@ namespace GameStudio.Preview.Live
             BuildReport report;
             try
             {
+                PlayerSettings.resizableWindow = true;
                 report = BuildPipeline.BuildPlayer(options);
             }
             finally
             {
+                try { PlayerSettings.resizableWindow = prevResizableWindow; } catch { }
                 try { restoreMacArch?.Invoke(); } catch { }
             }
             if (report.summary.result != BuildResult.Succeeded)
@@ -2404,6 +2580,24 @@ namespace GameStudio.Preview.Live
                     {
                         EditorSceneManager.OpenScene(active.path, OpenSceneMode.Single);
                     }
+                    SendJson(BuildHelloJson());
+                }
+                else if (cmd.action == "set_resolution")
+                {
+                    if (cmd.width > 0) _captureWidth = Mathf.Clamp((cmd.width / 2) * 2, 160, 3840);
+                    if (cmd.height > 0) _captureHeight = Mathf.Clamp((cmd.height / 2) * 2, 120, 2160);
+                    if (_captureMode == "mjpeg_binary" || _captureMode == "native_and_mjpeg")
+                    {
+                        float scale = Mathf.Min(1f, Mathf.Min((float)MJPEG_MAX_WIDTH / _captureWidth, (float)MJPEG_MAX_HEIGHT / _captureHeight));
+                        _streamWidth = Mathf.Clamp(Mathf.RoundToInt((_captureWidth * scale) / 2f) * 2, 160, MJPEG_MAX_WIDTH);
+                        _streamHeight = Mathf.Clamp(Mathf.RoundToInt((_captureHeight * scale) / 2f) * 2, 120, MJPEG_MAX_HEIGHT);
+                    }
+                    else
+                    {
+                        _streamWidth = _captureWidth;
+                        _streamHeight = _captureHeight;
+                    }
+                    ApplyNativeConfig();
                     SendJson(BuildHelloJson());
                 }
                 else if (cmd.action == "load_scene" && !string.IsNullOrEmpty(cmd.sceneName))

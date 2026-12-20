@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -64,6 +64,128 @@ function isUnityProjectDir(dirPath: string): boolean {
   } catch {
     return false;
   }
+}
+
+function parseUnityProjectScreenSettings(unityProjectPath: string): {
+  defaultScreenWidth: number | null;
+  defaultScreenHeight: number | null;
+  defaultOrientation: "landscape" | "portrait" | null;
+} {
+  const settingsPath = path.join(
+    unityProjectPath,
+    "ProjectSettings",
+    "ProjectSettings.asset",
+  );
+  if (!fs.existsSync(settingsPath)) {
+    return {
+      defaultScreenWidth: null,
+      defaultScreenHeight: null,
+      defaultOrientation: null,
+    };
+  }
+  try {
+    const content = fs.readFileSync(settingsPath, "utf8");
+    const widthMatch = /^\s*defaultScreenWidth:\s*(\d+)/m.exec(content);
+    const heightMatch = /^\s*defaultScreenHeight:\s*(\d+)/m.exec(content);
+    const orientMatch = /^\s*defaultScreenOrientation:\s*(\d+)/m.exec(content);
+    const rawW = widthMatch?.[1] ? Number.parseInt(widthMatch[1], 10) : NaN;
+    const rawH = heightMatch?.[1] ? Number.parseInt(heightMatch[1], 10) : NaN;
+    const rawOrient = orientMatch?.[1]
+      ? Number.parseInt(orientMatch[1], 10)
+      : NaN;
+    const defaultScreenWidth =
+      Number.isInteger(rawW) && rawW > 0 ? rawW : null;
+    const defaultScreenHeight =
+      Number.isInteger(rawH) && rawH > 0 ? rawH : null;
+
+    let defaultOrientation: "landscape" | "portrait" | null = null;
+    if (defaultScreenWidth && defaultScreenHeight) {
+      if (defaultScreenHeight > defaultScreenWidth) {
+        defaultOrientation = "portrait";
+      } else if (defaultScreenWidth > defaultScreenHeight) {
+        defaultOrientation = "landscape";
+      }
+    }
+    if (!defaultOrientation && Number.isInteger(rawOrient)) {
+      if (rawOrient === 0 || rawOrient === 1) {
+        defaultOrientation = "portrait";
+      } else if (rawOrient === 2 || rawOrient === 3) {
+        defaultOrientation = "landscape";
+      }
+    }
+    return { defaultScreenWidth, defaultScreenHeight, defaultOrientation };
+  } catch {
+    return {
+      defaultScreenWidth: null,
+      defaultScreenHeight: null,
+      defaultOrientation: null,
+    };
+  }
+}
+
+/**
+ * Checks whether a live Unity Editor process actually holds the project lockfile.
+ * Never treats an orphaned/stale Temp/UnityLockfile left behind by a crash as active.
+ */
+export function isUnityEditorProcessLockActive(unityProjectPath: string): boolean {
+  const lockfilePath = path.join(unityProjectPath, "Temp", "UnityLockfile");
+  if (!fs.existsSync(lockfilePath)) {
+    return false;
+  }
+  if (process.platform === "win32") {
+    try {
+      const fd = fs.openSync(lockfilePath, "r+");
+      fs.closeSync(fd);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    const res = spawnSync("lsof", ["-t", lockfilePath], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2000,
+      windowsHide: true,
+    });
+    if (!res.error && (res.status === 0 || res.status === 1)) {
+      const pids = (res.stdout ?? "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => /^\d+$/.test(line));
+      return pids.length > 0;
+    }
+  } catch {
+    // fall through to ps check
+  }
+  try {
+    const realUnityDir = fs.realpathSync(unityProjectPath);
+    const ps = spawnSync("ps", ["-eo", "command="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2000,
+      windowsHide: true,
+    });
+    if (!ps.error && ps.status === 0 && ps.stdout) {
+      const lines = ps.stdout.split(/\r?\n/);
+      for (const line of lines) {
+        const isUnityBin =
+          line.includes("Unity.app/Contents/MacOS/Unity") ||
+          line.includes("/Editor/Unity");
+        if (
+          isUnityBin &&
+          line.includes("-projectPath") &&
+          line.includes(realUnityDir)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    }
+  } catch {
+    // ignore fallback error
+  }
+  return false;
 }
 
 /**
@@ -750,6 +872,9 @@ export class UnityPreviewService {
     let unityProjectSubdir: string | null = null;
     let editorRunning = false;
     let bridgeInstalled = false;
+    let defaultScreenWidth: number | null = null;
+    let defaultScreenHeight: number | null = null;
+    let defaultOrientation: "landscape" | "portrait" | null = null;
 
     const resolvedUnity =
       workspacePath && fs.existsSync(workspacePath)
@@ -771,6 +896,11 @@ export class UnityPreviewService {
           "GameStudioLiveBridge.cs",
         ),
       );
+
+      const screenSettings = parseUnityProjectScreenSettings(unityProjectPath);
+      defaultScreenWidth = screenSettings.defaultScreenWidth;
+      defaultScreenHeight = screenSettings.defaultScreenHeight;
+      defaultOrientation = screenSettings.defaultOrientation;
 
       const versionFile = path.join(
         unityProjectPath,
@@ -860,6 +990,9 @@ export class UnityPreviewService {
       standaloneBuildReady,
       editorRunning,
       bridgeInstalled,
+      defaultScreenWidth,
+      defaultScreenHeight,
+      defaultOrientation,
       buildSupportNote,
     };
   }

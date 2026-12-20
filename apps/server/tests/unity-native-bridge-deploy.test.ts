@@ -178,6 +178,8 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_STANDALONE_BUILDER_CS).toContain("<true/>");
     expect(UNITY_STANDALONE_BUILDER_CS).toContain("BuildTarget.StandaloneOSX");
     expect(UNITY_STANDALONE_BUILDER_CS).toContain("ConfigureHostMacOsArchitecture");
+    expect(UNITY_STANDALONE_BUILDER_CS).toContain("PlayerSettings.resizableWindow = true;");
+    expect(UNITY_STANDALONE_BUILDER_CS).not.toContain(".Take(1)");
   });
 
   it("3. wires P/Invoke, DllNotFoundException fallback, v3 stream commands, snapshots & stall fallback in GameStudioLiveBridge.cs", () => {
@@ -209,11 +211,19 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("endDragHandler");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("delta = delta,");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("_incomingInputs");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("Screen.SetResolution");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("FitWithinBoxPreservingAspect");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("GetDisplaySafeWindowBounds");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("RecloakBackgroundWindowIfNeeded");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("SyncActualScreenResolutionIfDiverged");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("syncStreamSize");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("StepOneFrameCoroutine");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("[InitializeOnLoad]");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("EditorApplication.update");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("EditorApplication.isPlaying");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("HideFlags.HideAndDontSave");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("live-attach.json");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain('cmd.action == "set_resolution"');
 
     // Verify Windows build script & C++ source hygiene (oleaut32.lib, async MFT events, AcquireSync == S_OK, COM init, window class filter)
     const buildScriptSrc = fs.readFileSync(BUILD_SCRIPT_PATH, "utf8");

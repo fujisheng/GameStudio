@@ -8,6 +8,7 @@ import { StudioIcon } from "../../../components/icons";
 import { api, unityPreviewSandboxUrl } from "../../api";
 import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
 import { UnityLiveStreamStage } from "./UnityLiveStreamStage";
+import { resolveDefaultViewportFromInspection } from "./unity-live-viewport";
 
 type UnityPreviewMode = "webgl" | "live";
 
@@ -52,11 +53,13 @@ function resolveBuildSourceLabel(
 function UnityGamePreviewStage({
   project,
   pluginRecord,
+  viewport,
   bezelSizeClass,
   reloadNonce,
   onBackToChat,
   onOpenPluginStore,
   onCanPreviewChange,
+  onSuggestDefaultViewport,
 }: GamePreviewStageProps) {
   const [status, setStatus] = useState<UnityPreviewStatusResponse | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
@@ -103,12 +106,19 @@ function UnityGamePreviewStage({
       if (res && typeof res === "object" && "build" in res) {
         setStatus(res);
         setBindPathInput(res.inspection?.configuredBuildPath ?? "");
+        const suggestedViewport = resolveDefaultViewportFromInspection(
+          res.inspection,
+        );
+        if (suggestedViewport !== "responsive") {
+          onSuggestDefaultViewport?.(suggestedViewport);
+        }
         const canPreview = Boolean(
-          res.pluginEnabled && res.build?.available,
+          res.pluginEnabled &&
+            (res.inspection?.isUnityProject || res.build?.available),
         );
         onCanPreviewChange?.(
           canPreview,
-          canPreview ? unityPreviewSandboxUrl(project.id) : null,
+          res.build?.available ? unityPreviewSandboxUrl(project.id) : null,
         );
       }
     } catch (err) {
@@ -119,7 +129,23 @@ function UnityGamePreviewStage({
     } finally {
       setLoadingStatus(false);
     }
-  }, [project.id, onCanPreviewChange]);
+  }, [project.id, onCanPreviewChange, onSuggestDefaultViewport]);
+
+  useEffect(() => {
+    if (!status) return;
+    if (previewMode === "live") {
+      const canLive = Boolean(
+        status.pluginEnabled && status.inspection?.isUnityProject,
+      );
+      onCanPreviewChange?.(canLive, null);
+    } else {
+      const canWebgl = Boolean(status.pluginEnabled && status.build?.available);
+      onCanPreviewChange?.(
+        canWebgl,
+        canWebgl ? unityPreviewSandboxUrl(project.id) : null,
+      );
+    }
+  }, [previewMode, status, project.id, onCanPreviewChange]);
 
   useEffect(() => {
     setIframeLoaded(false);
@@ -312,6 +338,8 @@ function UnityGamePreviewStage({
       <UnityLiveStreamStage
         project={project}
         inspection={inspection}
+        inspectionLoaded={!loadingStatus}
+        viewport={viewport}
         bezelSizeClass={bezelSizeClass}
         modeSwitcher={modeSwitcher}
         onBackToChat={onBackToChat}

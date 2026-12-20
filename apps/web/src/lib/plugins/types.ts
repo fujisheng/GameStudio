@@ -4,9 +4,10 @@ import type { ProjectDispatchState } from "../api";
 
 export type GamePreviewViewport =
   | "responsive"
-  | "desktop"
-  | "tablet"
-  | "mobile";
+  | "16:9"
+  | "9:16"
+  | "4:3"
+  | "3:4";
 
 export interface GamePreviewStageProps {
   project: Project;
@@ -21,6 +22,7 @@ export interface GamePreviewStageProps {
   onOpenReport: (jobId?: string | null) => void;
   onOpenPluginStore: () => void;
   onCanPreviewChange?: (canPreview: boolean, externalUrl?: string | null) => void;
+  onSuggestDefaultViewport?: (viewport: GamePreviewViewport) => void;
 }
 
 export interface GamePreviewPlugin {

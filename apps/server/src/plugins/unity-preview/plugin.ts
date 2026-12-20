@@ -129,12 +129,33 @@ export function createUnityPreviewServerPlugin(deps: {
         const { projectId } = req.params as { projectId: string };
         assertProjectVisible(host.appCtx, req.authUser!, projectId);
         assertUserPermission(host.appCtx, req.authUser!, "view", projectId);
+        const rawBody =
+          req.body && typeof req.body === "object"
+            ? (req.body as Record<string, unknown>)
+            : {};
         const body = validateInput(
           UnityLiveStartBodySchema,
           req.body ?? {},
           "INVALID_UNITY_LIVE_START_INPUT",
         );
-        return liveService.startLiveSession(projectId, body);
+        const startInput: Partial<typeof body> = { ...body };
+        if (rawBody.width === undefined) delete startInput.width;
+        if (rawBody.height === undefined) delete startInput.height;
+        if (rawBody.streamWidth === undefined) {
+          if (rawBody.width !== undefined && rawBody.height !== undefined) {
+            startInput.streamWidth = body.width;
+          } else {
+            delete startInput.streamWidth;
+          }
+        }
+        if (rawBody.streamHeight === undefined) {
+          if (rawBody.width !== undefined && rawBody.height !== undefined) {
+            startInput.streamHeight = body.height;
+          } else {
+            delete startInput.streamHeight;
+          }
+        }
+        return liveService.startLiveSession(projectId, startInput);
       });
 
       app.post(`${base}/stop`, { preHandler: userGuard }, async (req) => {

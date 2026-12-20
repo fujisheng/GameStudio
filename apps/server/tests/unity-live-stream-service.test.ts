@@ -15,6 +15,7 @@ import {
   UnityLiveStreamService,
   buildUnityBridgeJsonPacket,
   buildUnityBridgeVideoPacket,
+  fitWithinBoxPreservingAspect,
 } from "../src/plugins/unity-preview/live-stream-service.js";
 import { FakeAcpDriver } from "./helpers/fake-acp-driver.js";
 
@@ -399,5 +400,226 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     } finally {
       server.ctx.unityPreviewService.discoverUnityEditors = origDiscover;
     }
+  });
+
+  it("4. defaults to standalone_player even with stale lockfile, launches cached player immediately while flagging stale project edits, clears staleness on rebuild, and syncs set_resolution dimensions", async () => {
+    const tmp = makeTmp("gs-unity-opt1-");
+    const repoRoot = path.join(tmp, "BubbleRepo");
+    const { unityDir } = createUnityGitRepo(repoRoot);
+    fs.writeFileSync(
+      path.join(unityDir, "ProjectSettings", "ProjectSettings.asset"),
+      "PlayerSettings:\n  defaultScreenWidth: 1080\n  defaultScreenHeight: 1920\n  defaultScreenOrientation: 0\n",
+      "utf8",
+    );
+    // Orphaned lockfile with no real Unity Editor holding it
+    fs.mkdirSync(path.join(unityDir, "Temp"), { recursive: true });
+    fs.writeFileSync(path.join(unityDir, "Temp", "UnityLockfile"), "stale", "utf8");
+
+    const fakeEditorPath = path.join(tmp, "FakeUnity");
+    fs.writeFileSync(fakeEditorPath, "#!/bin/sh\n", { mode: 0o755 });
+
+    const server = await buildServer(
+      loadServerConfig({
+        ...process.env,
+        STUDIO_DATA_DIR: path.join(tmp, "data"),
+        STUDIO_HOST: "127.0.0.1",
+        STUDIO_PORT: "0",
+        STUDIO_ADMIN_USERNAME: "admin",
+        STUDIO_ADMIN_PASSWORD: "test-password-123",
+        STUDIO_TOKEN_SECRET: "unity-opt1-secret-0123456789abcd",
+      }),
+      { runtimeDriver: new FakeAcpDriver() },
+    );
+    cleanups.push(() => server.close());
+
+    const project = server.ctx.projectService.createProject({
+      name: "Opt1Bubble",
+      slug: "opt1-bubble",
+      engineType: "unity",
+      settings: { unityProjectPath: repoRoot },
+    });
+
+    const storageRoot =
+      server.ctx.unityPreviewService.resolvePreviewStorageRootForProject(project.id);
+    const playerDir = path.join(storageRoot, "standalone-player");
+    const playerExec =
+      process.platform === "darwin"
+        ? path.join(
+            playerDir,
+            "GameStudioPreviewPlayer.app",
+            "Contents",
+            "MacOS",
+            "GameStudioPreviewPlayer",
+          )
+        : process.platform === "win32"
+          ? path.join(playerDir, "GameStudioPreviewPlayer.exe")
+          : path.join(playerDir, "GameStudioPreviewPlayer.x86_64");
+    fs.mkdirSync(path.dirname(playerExec), { recursive: true });
+    fs.writeFileSync(playerExec, "#!/bin/sh\n", { mode: 0o755 });
+
+    const spawnedArgs: string[][] = [];
+    let buildCount = 0;
+
+    const origDiscover = server.ctx.unityPreviewService.discoverUnityEditors.bind(
+      server.ctx.unityPreviewService,
+    );
+    server.ctx.unityPreviewService.discoverUnityEditors = () => [
+      { version: "6000.3.22f1", editorPath: fakeEditorPath, hasWebGLSupport: false },
+    ];
+    cleanups.push(() => {
+      server.ctx.unityPreviewService.discoverUnityEditors = origDiscover;
+    });
+
+    const liveService = new UnityLiveStreamService({
+      config: server.ctx.config,
+      projectService: server.ctx.projectService,
+      pluginService: server.ctx.studioPluginService,
+      unityPreviewService: server.ctx.unityPreviewService,
+      hooks: {
+        buildStandalonePlayer: async () => {
+          buildCount += 1;
+        },
+        spawnStandalonePlayer: async (params) => {
+          spawnedArgs.push(params.args);
+          return { stop: async () => {} };
+        },
+      },
+    });
+    cleanups.push(() => liveService.close());
+
+    const waitFor = async (cond: () => boolean, label: string, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (cond()) return;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      throw new Error(`Timed out waiting for: ${label}`);
+    };
+
+    // First build establishes upgraded fingerprint including projectFingerprint
+    const built = await liveService.startLiveSession(project.id, {
+      rebuildPlayer: true,
+    });
+    expect(built.carrier).toBe("standalone_player");
+    expect(built.width).toBe(540);
+    expect(built.height).toBe(960);
+    await waitFor(() => buildCount === 1 && spawnedArgs.length === 1, "initial build and spawn");
+    expect(buildCount).toBe(1);
+    expect(spawnedArgs).toHaveLength(1);
+    expect(spawnedArgs[0]).toContain("-gsWidth");
+    expect(spawnedArgs[0]).toContain("540");
+    expect(spawnedArgs[0]).toContain("-gsHeight");
+    expect(spawnedArgs[0]).toContain("960");
+    expect(liveService.getLiveStatus(project.id).standaloneBuildStale).toBe(false);
+    expect(liveService.getLiveStatus(project.id).editorLockActive).toBe(false);
+
+    // Modify Assets/ file -> live status reports stale, yet startLiveSession launches cached player IMMEDIATELY without rebuilding!
+    fs.writeFileSync(
+      path.join(unityDir, "Assets", "Scenes", "Main.unity"),
+      "%YAML 1.1\n# changed\n",
+      "utf8",
+    );
+    const staleStatus = liveService.getLiveStatus(project.id);
+    expect(staleStatus.standaloneBuildStale).toBe(true);
+    expect(staleStatus.standaloneBuildStaleReason).toContain("工程");
+
+    const instant = await liveService.startLiveSession(project.id, {});
+    expect(instant.carrier).toBe("standalone_player");
+    expect(instant.state).toBe("starting");
+    expect(buildCount).toBe(1);
+    expect(spawnedArgs).toHaveLength(2);
+
+    // Connect mock bridge & test set_resolution + proportional MJPEG clamp
+    const portIdx = spawnedArgs[1]!.indexOf("-gsBridgePort");
+    const tokenIdx = spawnedArgs[1]!.indexOf("-gsBridgeToken");
+    const port = Number(spawnedArgs[1]![portIdx + 1]);
+    const token = spawnedArgs[1]![tokenIdx + 1]!;
+    const received: Array<Record<string, unknown>> = [];
+    const sock = await new Promise<net.Socket>((resolve, reject) => {
+      const s = net.createConnection({ host: "127.0.0.1", port }, () => resolve(s));
+      s.once("error", reject);
+    });
+    cleanups.push(() => sock.destroy());
+    let buf = Buffer.alloc(0);
+    sock.on("data", (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 5) {
+        const len = buf.readUInt32BE(1);
+        if (buf.length < 5 + len) break;
+        received.push(JSON.parse(buf.subarray(5, 5 + len).toString("utf8")) as Record<string, unknown>);
+        buf = buf.subarray(5 + len);
+      }
+    });
+
+    const unsub = liveService.subscribeClient(project.id, () => {}, {
+      clientKind: "remote_web",
+      preferredTransport: "mjpeg_binary",
+      binaryFrames: true,
+    });
+    cleanups.push(() => unsub());
+
+    sock.write(
+      buildUnityBridgeJsonPacket({
+        type: "hello",
+        token,
+        projectId: project.id,
+        carrier: "standalone_player",
+        width: 540,
+        height: 960,
+        isPlaying: true,
+        isPaused: false,
+      }),
+    );
+    await waitFor(
+      () => received.some((c) => c.type === "set_stream_mode" && c.surfaceWidth === 540),
+      "initial set_stream_mode 540x960",
+    );
+
+    // Portrait 540x960 clamped proportionally to MJPEG max height 720 -> 406x720 (not distorted 540x720!)
+    expect(fitWithinBoxPreservingAspect(540, 960, 1280, 720)).toEqual({
+      width: 406,
+      height: 720,
+    });
+    const initialMode = [...received].reverse().find((c) => c.type === "set_stream_mode");
+    expect(initialMode?.surfaceWidth).toBe(540);
+    expect(initialMode?.surfaceHeight).toBe(960);
+    expect(initialMode?.streamWidth).toBe(406);
+    expect(initialMode?.streamHeight).toBe(720);
+
+    // sendControl(set_resolution) updates BOTH surfaceWidth/Height AND streamWidth/Height
+    liveService.sendControl(project.id, { action: "set_resolution", width: 960, height: 720 });
+    await waitFor(
+      () => received.some((c) => c.type === "set_stream_mode" && c.surfaceWidth === 960),
+      "resized set_stream_mode 960x720",
+    );
+    const resizedMode = [...received].reverse().find((c) => c.type === "set_stream_mode");
+    expect(resizedMode?.surfaceWidth).toBe(960);
+    expect(resizedMode?.surfaceHeight).toBe(720);
+    expect(resizedMode?.streamWidth).toBe(960);
+    expect(resizedMode?.streamHeight).toBe(720);
+
+    // Unity readback state with syncStreamSize=true syncs server streamWidth/Height too
+    sock.write(
+      buildUnityBridgeJsonPacket({
+        type: "state",
+        width: 438,
+        height: 780,
+        syncStreamSize: true,
+        isPlaying: true,
+        isPaused: false,
+      }),
+    );
+    await waitFor(
+      () => received.some((c) => c.type === "set_stream_mode" && c.surfaceWidth === 438),
+      "synced set_stream_mode 438x780",
+    );
+    const syncedStatus = liveService.getLiveStatus(project.id);
+    expect(syncedStatus.width).toBe(438);
+    expect(syncedStatus.height).toBe(780);
+    const syncedMode = [...received].reverse().find((c) => c.type === "set_stream_mode");
+    expect(syncedMode?.surfaceWidth).toBe(438);
+    expect(syncedMode?.surfaceHeight).toBe(780);
+    expect(syncedMode?.streamWidth).toBe(404);
+    expect(syncedMode?.streamHeight).toBe(720);
   });
 });

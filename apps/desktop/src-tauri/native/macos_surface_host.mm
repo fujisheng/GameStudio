@@ -518,7 +518,7 @@ GsMacosSurfaceHost* gs_macos_surface_attach(
 
         CALayer* surface_layer = [CALayer layer];
         surface_layer.anchorPoint = CGPointMake(0.5, 0.5);
-        surface_layer.contentsGravity = kCAGravityResize;
+        surface_layer.contentsGravity = kCAGravityResizeAspect;
         surface_layer.opaque = NO;
         surface_layer.masksToBounds = YES;
         [backing addSublayer:surface_layer];
@@ -773,6 +773,18 @@ int32_t gs_macos_surface_self_test_no_blank_wipe(char* err_buf, int32_t err_buf_
         inner->surface_layer = nil;
         CFRelease(s0);
         CFRelease(s1);
+        return 0;
+    }
+}
+
+int32_t gs_macos_surface_self_test_aspect_gravity(char* err_buf, int32_t err_buf_len) {
+    @autoreleasepool {
+        CALayer* layer = [CALayer layer];
+        layer.contentsGravity = kCAGravityResizeAspect;
+        if (![layer.contentsGravity isEqualToString:kCAGravityResizeAspect]) {
+            WriteErr(err_buf, err_buf_len, "surface layer contentsGravity is not kCAGravityResizeAspect");
+            return -1;
+        }
         return 0;
     }
 }

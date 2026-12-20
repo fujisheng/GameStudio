@@ -227,6 +227,9 @@ export const UnityProjectInspectionSchema = z.object({
   standaloneBuildReady: z.boolean().optional(),
   editorRunning: z.boolean().optional(),
   bridgeInstalled: z.boolean().optional(),
+  defaultScreenWidth: z.number().int().positive().nullable().optional(),
+  defaultScreenHeight: z.number().int().positive().nullable().optional(),
+  defaultOrientation: z.enum(["landscape", "portrait"]).nullable().optional(),
   buildSupportNote: z.string(),
 });
 export type UnityProjectInspection = z.infer<

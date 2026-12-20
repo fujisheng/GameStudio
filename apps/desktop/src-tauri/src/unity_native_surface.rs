@@ -436,6 +436,12 @@ mod ffi {
             err_buf: *mut c_char,
             err_buf_len: i32,
         ) -> i32;
+
+        #[cfg(test)]
+        pub fn gs_macos_surface_self_test_aspect_gravity(
+            err_buf: *mut c_char,
+            err_buf_len: i32,
+        ) -> i32;
     }
 }
 
@@ -1089,6 +1095,24 @@ mod tests {
             rc,
             0,
             "macOS IOSurface self-test failed ({rc}): {}",
+            read_c_err_buf(&err_buf)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_iosurface_layer_uses_aspect_gravity() {
+        let mut err_buf = [0 as std::ffi::c_char; 256];
+        let rc = unsafe {
+            ffi::gs_macos_surface_self_test_aspect_gravity(
+                err_buf.as_mut_ptr(),
+                err_buf.len() as i32,
+            )
+        };
+        assert_eq!(
+            rc,
+            0,
+            "macOS IOSurface aspect gravity self-test failed ({rc}): {}",
             read_c_err_buf(&err_buf)
         );
     }

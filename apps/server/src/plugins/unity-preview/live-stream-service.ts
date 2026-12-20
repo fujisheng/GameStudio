@@ -30,7 +30,10 @@ import { killPosixProcessTree } from "../../scheduling/acp-client.js";
 import { ServiceError } from "../../services/json-helpers.js";
 import type { ProjectService } from "../../services/project-service.js";
 import type { StudioPluginService } from "../../services/studio-plugin-service.js";
-import type { UnityPreviewService } from "../../services/unity-preview-service.js";
+import {
+  isUnityEditorProcessLockActive,
+  type UnityPreviewService,
+} from "../../services/unity-preview-service.js";
 import {
   computeNativePluginSha256,
   computeUnityBridgeRuntimeSha256,
@@ -240,11 +243,51 @@ interface ProjectLiveSession {
   error: string | null;
   cachedInspection: {
     editorRunning: boolean;
+    editorLockActive: boolean;
     bridgeInstalled: boolean;
     standalonePlayerReady: boolean;
     standalonePlayerPath: string | null;
+    standaloneBuildStale: boolean;
+    standaloneBuildStaleReason: string | null;
+    standaloneBuiltAt: number | null;
     updatedAt: number;
   } | null;
+}
+
+export function fitWithinBoxPreservingAspect(
+  w: number,
+  h: number,
+  maxW: number,
+  maxH: number,
+): { width: number; height: number } {
+  const safeMaxW = Math.max(160, Math.floor(maxW / 2) * 2);
+  const safeMaxH = Math.max(120, Math.floor(maxH / 2) * 2);
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+    return {
+      width: Math.min(1280, safeMaxW),
+      height: Math.min(720, safeMaxH),
+    };
+  }
+  const scale = Math.min(1, safeMaxW / w, safeMaxH / h);
+  const scaledW = Math.round((w * scale) / 2) * 2;
+  const scaledH = Math.round((h * scale) / 2) * 2;
+  return {
+    width: Math.min(safeMaxW, Math.max(160, scaledW)),
+    height: Math.min(safeMaxH, Math.max(120, scaledH)),
+  };
+}
+
+function resolveDisplaySafeInitialSize(
+  defaultW?: number | null,
+  defaultH?: number | null,
+): { width: number; height: number } {
+  if (!defaultW || !defaultH || defaultW <= 0 || defaultH <= 0) {
+    return { width: 1280, height: 720 };
+  }
+  if (defaultH > defaultW) {
+    return fitWithinBoxPreservingAspect(defaultW, defaultH, 960, 960);
+  }
+  return fitWithinBoxPreservingAspect(defaultW, defaultH, 1280, 720);
 }
 
 function resolveStandaloneBuildOutputTarget(
@@ -287,54 +330,192 @@ function resolveActualMacExecutable(appBundlePath: string, defaultExec: string):
 }
 
 const BRIDGE_FINGERPRINT_FILENAME = ".bridge-fingerprint.json";
+const PROJECT_FP_MAX_DEPTH = 8;
+const PROJECT_FP_MAX_FILES = 4000;
+
+interface StandaloneFingerprintPayload {
+  runtimeCsSha256?: string;
+  projectFingerprint?: string;
+  projectLatestMtimeMs?: number;
+  builtAt?: number;
+}
 
 function resolveBridgeFingerprintPath(storageRoot: string): string {
   return path.join(storageRoot, "standalone-player", BRIDGE_FINGERPRINT_FILENAME);
 }
 
-function writeStandaloneBridgeFingerprint(storageRoot: string): void {
+export function computeUnityProjectContentFingerprint(unityProjectPath: string): {
+  fingerprint: string;
+  latestMtimeMs: number;
+  fileCount: number;
+} {
+  const entries: Array<{ rel: string; size: number; mtimeMs: number }> = [];
+  let latestMtimeMs = 0;
+
+  const recordFile = (rel: string, fullPath: string) => {
+    try {
+      const st = fs.statSync(fullPath);
+      if (!st.isFile()) return;
+      const mtimeMs = Math.trunc(st.mtimeMs);
+      if (mtimeMs > latestMtimeMs) latestMtimeMs = mtimeMs;
+      entries.push({ rel, size: st.size, mtimeMs });
+    } catch {
+      // ignore vanished files
+    }
+  };
+
+  const walkDir = (baseDir: string, relPrefix: string) => {
+    if (!fs.existsSync(baseDir)) return;
+    const queue: Array<{ dir: string; depth: number }> = [{ dir: baseDir, depth: 0 }];
+    while (queue.length > 0 && entries.length < PROJECT_FP_MAX_FILES) {
+      const cur = queue.shift()!;
+      let dirents: fs.Dirent[];
+      try {
+        dirents = fs.readdirSync(cur.dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const d of dirents) {
+        if (entries.length >= PROJECT_FP_MAX_FILES) break;
+        if (d.name.startsWith(".")) continue;
+        if (
+          relPrefix === "Assets" &&
+          (d.name === "GameStudioPreviewBridge" ||
+            d.name === "GameStudioPreviewBridge.meta")
+        ) {
+          continue;
+        }
+        const full = path.join(cur.dir, d.name);
+        if (d.isDirectory()) {
+          if (cur.depth < PROJECT_FP_MAX_DEPTH) {
+            queue.push({ dir: full, depth: cur.depth + 1 });
+          }
+        } else if (d.isFile()) {
+          const rel = path
+            .relative(unityProjectPath, full)
+            .split(path.sep)
+            .join("/");
+          recordFile(rel, full);
+        }
+      }
+    }
+  };
+
+  walkDir(path.join(unityProjectPath, "Assets"), "Assets");
+  walkDir(path.join(unityProjectPath, "ProjectSettings"), "ProjectSettings");
+  recordFile(
+    "Packages/manifest.json",
+    path.join(unityProjectPath, "Packages", "manifest.json"),
+  );
+  recordFile(
+    "Packages/packages-lock.json",
+    path.join(unityProjectPath, "Packages", "packages-lock.json"),
+  );
+
+  entries.sort((a, b) => a.rel.localeCompare(b.rel));
+  const hash = crypto.createHash("sha256");
+  for (const item of entries) {
+    hash.update(`${item.rel}|${item.size}|${item.mtimeMs}\n`);
+  }
+  return {
+    fingerprint: hash.digest("hex"),
+    latestMtimeMs,
+    fileCount: entries.length,
+  };
+}
+
+function writeStandaloneBridgeFingerprint(
+  storageRoot: string,
+  unityProjectPath?: string | null,
+): void {
   try {
     const fpPath = resolveBridgeFingerprintPath(storageRoot);
     fs.mkdirSync(path.dirname(fpPath), { recursive: true });
-    fs.writeFileSync(
-      fpPath,
-      JSON.stringify(
-        {
-          runtimeCsSha256: computeUnityBridgeRuntimeSha256(),
-          builtAt: Date.now(),
-        },
-        null,
-        2,
-      ),
-      "utf8",
-    );
+    const projFp = unityProjectPath
+      ? computeUnityProjectContentFingerprint(unityProjectPath)
+      : null;
+    const payload: StandaloneFingerprintPayload = {
+      runtimeCsSha256: computeUnityBridgeRuntimeSha256(),
+      ...(projFp
+        ? {
+            projectFingerprint: projFp.fingerprint,
+            projectLatestMtimeMs: projFp.latestMtimeMs,
+          }
+        : {}),
+      builtAt: Date.now(),
+    };
+    fs.writeFileSync(fpPath, JSON.stringify(payload, null, 2), "utf8");
   } catch {
     // non-fatal
   }
 }
 
-function isStandaloneBridgeFingerprintStale(
+function evaluateStandaloneBuildStaleness(
   storageRoot: string,
   outputPath: string,
-): { stale: boolean; hasFingerprint: boolean } {
+  executablePath: string,
+  unityProjectPath?: string | null,
+): { stale: boolean; reason: string | null; builtAt: number | null } {
+  if (!fs.existsSync(executablePath)) {
+    return { stale: false, reason: null, builtAt: null };
+  }
+  const fallbackBuiltAt = (() => {
+    try {
+      return Math.trunc(fs.statSync(executablePath).mtimeMs);
+    } catch {
+      return null;
+    }
+  })();
+
   const fpPath = resolveBridgeFingerprintPath(storageRoot);
-  const expected = computeUnityBridgeRuntimeSha256();
+  const expectedRuntimeSha = computeUnityBridgeRuntimeSha256();
+  let parsed: StandaloneFingerprintPayload | null = null;
+  let bridgeStale = false;
+
   if (fs.existsSync(fpPath)) {
     try {
-      const parsed = JSON.parse(fs.readFileSync(fpPath, "utf8")) as {
-        runtimeCsSha256?: string;
-      };
-      return { stale: parsed.runtimeCsSha256 !== expected, hasFingerprint: true };
+      parsed = JSON.parse(
+        fs.readFileSync(fpPath, "utf8"),
+      ) as StandaloneFingerprintPayload;
+      bridgeStale = parsed.runtimeCsSha256 !== expectedRuntimeSha;
     } catch {
-      return { stale: true, hasFingerprint: true };
+      bridgeStale = true;
+    }
+  } else {
+    // Treat real macOS Player bundles missing a fingerprint file as stale so upgraded GameStudio
+    // builds flag outdated C# bridge code without blocking instant launch.
+    bridgeStale =
+      process.platform === "darwin" &&
+      fs.existsSync(
+        path.join(outputPath, "Contents", "Resources", "Data", "Managed"),
+      );
+  }
+
+  const builtAt =
+    typeof parsed?.builtAt === "number" && Number.isFinite(parsed.builtAt)
+      ? Math.trunc(parsed.builtAt)
+      : fallbackBuiltAt;
+
+  let projectStale = false;
+  if (unityProjectPath && fs.existsSync(unityProjectPath)) {
+    const projFp = computeUnityProjectContentFingerprint(unityProjectPath);
+    if (parsed?.projectFingerprint) {
+      projectStale = parsed.projectFingerprint !== projFp.fingerprint;
+    } else if (builtAt !== null && projFp.latestMtimeMs > builtAt + 2_000) {
+      projectStale = true;
     }
   }
-  // Treat real macOS Player bundles missing a fingerprint file as stale so upgraded GameStudio
-  // builds automatically refresh outdated C# bridge code; leave minimal test fixtures untouched.
-  const isRealMacBundle =
-    process.platform === "darwin" &&
-    fs.existsSync(path.join(outputPath, "Contents", "Resources", "Data", "Managed"));
-  return { stale: isRealMacBundle, hasFingerprint: false };
+
+  const stale = bridgeStale || projectStale;
+  const reason =
+    bridgeStale && projectStale
+      ? "工程资源与桥接脚本已更新"
+      : projectStale
+        ? "工程资源或脚本已更新"
+        : bridgeStale
+          ? "预览桥接脚本已更新"
+          : null;
+  return { stale, reason, builtAt };
 }
 
 function syncCachedStandaloneNativePlugin(
@@ -480,18 +661,26 @@ export class UnityLiveStreamService {
     const sess = this.sessions.get(projectId);
     const now = Date.now();
     let editorRunning: boolean;
+    let editorLockActive: boolean;
     let bridgeInstalled: boolean;
     let standalonePlayerReady: boolean;
     let standalonePlayerPath: string | null;
+    let standaloneBuildStale: boolean;
+    let standaloneBuildStaleReason: string | null;
+    let standaloneBuiltAt: number | null;
     if (
       options?.allowCachedInspection &&
       sess?.cachedInspection &&
       now - sess.cachedInspection.updatedAt < INSPECTION_CACHE_TTL_MS
     ) {
       editorRunning = sess.cachedInspection.editorRunning;
+      editorLockActive = sess.cachedInspection.editorLockActive;
       bridgeInstalled = sess.cachedInspection.bridgeInstalled;
       standalonePlayerReady = sess.cachedInspection.standalonePlayerReady;
       standalonePlayerPath = sess.cachedInspection.standalonePlayerPath;
+      standaloneBuildStale = sess.cachedInspection.standaloneBuildStale;
+      standaloneBuildStaleReason = sess.cachedInspection.standaloneBuildStaleReason;
+      standaloneBuiltAt = sess.cachedInspection.standaloneBuiltAt;
     } else {
       const inspection = this.opts.unityPreviewService.inspectUnityProject(projectId);
       const storageRoot =
@@ -502,15 +691,33 @@ export class UnityLiveStreamService {
           ? resolveActualMacExecutable(target.outputPath, target.executablePath)
           : target.executablePath;
       editorRunning = Boolean(inspection.editorRunning);
+      editorLockActive = inspection.unityProjectPath
+        ? isUnityEditorProcessLockActive(inspection.unityProjectPath)
+        : false;
       bridgeInstalled = Boolean(inspection.bridgeInstalled);
       standalonePlayerReady = fs.existsSync(actualExec);
       standalonePlayerPath = standalonePlayerReady ? actualExec : null;
+      const staleness = standalonePlayerReady
+        ? evaluateStandaloneBuildStaleness(
+            storageRoot,
+            target.outputPath,
+            actualExec,
+            inspection.unityProjectPath ?? inspection.workspacePath,
+          )
+        : { stale: false, reason: null, builtAt: null };
+      standaloneBuildStale = staleness.stale;
+      standaloneBuildStaleReason = staleness.reason;
+      standaloneBuiltAt = staleness.builtAt;
       if (sess) {
         sess.cachedInspection = {
           editorRunning,
+          editorLockActive,
           bridgeInstalled,
           standalonePlayerReady,
           standalonePlayerPath,
+          standaloneBuildStale,
+          standaloneBuildStaleReason,
+          standaloneBuiltAt,
           updatedAt: now,
         };
       }
@@ -544,8 +751,12 @@ export class UnityLiveStreamService {
       subscribers: sess?.subscribers.size ?? 0,
       bridgeConnected: Boolean(sess?.bridgeSocket && sess.bridgeAuthenticated),
       editorRunning,
+      editorLockActive,
       standalonePlayerReady,
       standalonePlayerPath,
+      standaloneBuildStale,
+      standaloneBuildStaleReason,
+      standaloneBuiltAt,
       bridgeInstalled,
       lastFrameAt: sess?.lastFrame?.ts ?? null,
       error: sess?.error ?? null,
@@ -628,12 +839,14 @@ export class UnityLiveStreamService {
     mode: UnityLiveCaptureMode,
   ): Record<string, unknown> {
     const usesMjpeg = mode === "mjpeg_binary" || mode === "native_and_mjpeg";
-    const streamWidth = usesMjpeg
-      ? Math.min(sess.streamWidth, MJPEG_MAX_WIDTH)
-      : sess.streamWidth;
-    const streamHeight = usesMjpeg
-      ? Math.min(sess.streamHeight, MJPEG_MAX_HEIGHT)
-      : sess.streamHeight;
+    const mjpegFitted = usesMjpeg
+      ? fitWithinBoxPreservingAspect(
+          sess.streamWidth,
+          sess.streamHeight,
+          MJPEG_MAX_WIDTH,
+          MJPEG_MAX_HEIGHT,
+        )
+      : { width: sess.streamWidth, height: sess.streamHeight };
     const streamFps = usesMjpeg
       ? Math.min(sess.streamFps, MJPEG_MAX_FPS)
       : sess.streamFps;
@@ -642,8 +855,8 @@ export class UnityLiveStreamService {
       mode,
       surfaceWidth: sess.width,
       surfaceHeight: sess.height,
-      streamWidth,
-      streamHeight,
+      streamWidth: mjpegFitted.width,
+      streamHeight: mjpegFitted.height,
       streamFps,
       bitrateKbps: sess.bitrateKbps,
       quality: sess.quality,
@@ -864,6 +1077,16 @@ export class UnityLiveStreamService {
     }
     if (typeof msg.width === "number" && msg.width > 0) sess.width = msg.width;
     if (typeof msg.height === "number" && msg.height > 0) sess.height = msg.height;
+    if (
+      msg.syncStreamSize === true &&
+      typeof msg.width === "number" &&
+      msg.width > 0 &&
+      typeof msg.height === "number" &&
+      msg.height > 0
+    ) {
+      sess.streamWidth = msg.width;
+      sess.streamHeight = msg.height;
+    }
     if (typeof msg.isPlaying === "boolean") sess.isPlaying = msg.isPlaying;
     if (typeof msg.isPaused === "boolean") {
       sess.isPaused = msg.isPaused;
@@ -1419,22 +1642,36 @@ export class UnityLiveStreamService {
     }
 
     const sess = this.getOrCreateSession(projectId);
-    await this.stopLiveSession(projectId);
+    await this.stopLiveSession(projectId, { suppressBroadcast: true });
     sess.cachedInspection = null;
 
-    const carrier: UnityLiveCarrier =
-      input.carrier ??
-      (inspection.editorRunning ? "editor_attach" : "standalone_player");
+    // Always default to runtime-first hidden standalone player; Editor attach is opt-in only.
+    const carrier: UnityLiveCarrier = input.carrier ?? "standalone_player";
+
+    const defaultSize = resolveDisplaySafeInitialSize(
+      inspection.defaultScreenWidth,
+      inspection.defaultScreenHeight,
+    );
+    const hasExplicitSize =
+      typeof input.width === "number" && typeof input.height === "number";
+    const resolvedWidth = hasExplicitSize ? input.width! : defaultSize.width;
+    const resolvedHeight = hasExplicitSize ? input.height! : defaultSize.height;
+    const resolvedStreamWidth =
+      typeof input.streamWidth === "number" ? input.streamWidth : resolvedWidth;
+    const resolvedStreamHeight =
+      typeof input.streamHeight === "number"
+        ? input.streamHeight
+        : resolvedHeight;
 
     sess.carrier = carrier;
     sess.codec = input.codec ?? "jpeg";
     sess.targetFps = input.fps ?? 24;
     sess.quality = input.quality ?? 75;
-    sess.width = input.width ?? 1280;
-    sess.height = input.height ?? 720;
+    sess.width = resolvedWidth;
+    sess.height = resolvedHeight;
     sess.requestedTransport = input.transport ?? "auto";
-    sess.streamWidth = input.streamWidth ?? 1920;
-    sess.streamHeight = input.streamHeight ?? 1080;
+    sess.streamWidth = resolvedStreamWidth;
+    sess.streamHeight = resolvedStreamHeight;
     sess.streamFps = input.streamFps ?? 60;
     sess.bitrateKbps = input.bitrateKbps ?? 4500;
     sess.nativePluginLoaded = false;
@@ -1564,22 +1801,16 @@ export class UnityLiveStreamService {
     const discoveredEditor =
       this.opts.unityPreviewService.discoverUnityEditors(configuredEditor)[0] ?? null;
 
-    const fpStatus = playerExists
-      ? isStandaloneBridgeFingerprintStale(storageRoot, target.outputPath)
-      : { stale: false, hasFingerprint: false };
-    const shouldAutoRebuildForStaleBridge =
-      playerExists &&
-      !input.rebuildPlayer &&
-      fpStatus.stale &&
-      !inspection.editorRunning &&
-      (Boolean(this.opts.hooks?.buildStandalonePlayer && fpStatus.hasFingerprint) ||
-        (!this.opts.hooks?.spawnStandalonePlayer && Boolean(discoveredEditor)));
+    const editorLockActive = isUnityEditorProcessLockActive(unityDir);
 
-    if (!playerExists || input.rebuildPlayer || shouldAutoRebuildForStaleBridge) {
-      if (inspection.editorRunning) {
+    // Owner policy: ALWAYS launch the cached hidden standalone player immediately for instant preview,
+    // even when project files or bridge code changed (UI shows a non-blocking rebuild pill).
+    // Only invoke silent -batchmode build when no cached player exists or user explicitly requested rebuild.
+    if (!playerExists || input.rebuildPlayer) {
+      if (editorLockActive) {
         sess.state = "error";
         sess.error =
-          "检测到 Unity Editor 正在打开当前工程（Temp/UnityLockfile 存在），无法同时触发无头构建；请先切到「附着运行中 Editor」模式，或关闭 Unity Editor 后再构建 Standalone Player。";
+          "检测到 Unity Editor 进程正在占用当前工程，无法同时触发无头构建；请关闭 Unity Editor 后重试构建。";
         this.broadcastState(sess);
         throw new ServiceError(sess.error, 409, "UNITY_EDITOR_LOCKED");
       }
@@ -1602,7 +1833,7 @@ export class UnityLiveStreamService {
       })
         .then(async () => {
           if (sess.state !== "building_player") return;
-          writeStandaloneBridgeFingerprint(storageRoot);
+          writeStandaloneBridgeFingerprint(storageRoot, unityDir);
           sess.cachedInspection = null;
           const builtExec =
             process.platform === "darwin"
@@ -1638,6 +1869,10 @@ export class UnityLiveStreamService {
       String(sess.width),
       "-screen-height",
       String(sess.height),
+      "-gsWidth",
+      String(sess.width),
+      "-gsHeight",
+      String(sess.height),
       "-gsBridgeHost",
       "127.0.0.1",
       "-gsBridgePort",
@@ -1662,7 +1897,10 @@ export class UnityLiveStreamService {
     this.broadcastState(sess);
   }
 
-  async stopLiveSession(projectId: string): Promise<UnityLiveStatus> {
+  async stopLiveSession(
+    projectId: string,
+    options?: { suppressBroadcast?: boolean },
+  ): Promise<UnityLiveStatus> {
     const sess = this.sessions.get(projectId);
     if (!sess) {
       return this.getLiveStatus(projectId);
@@ -1733,7 +1971,9 @@ export class UnityLiveStreamService {
     sess.frameTimestamps = [];
     sess.error = null;
     sess.cachedInspection = null;
-    this.broadcastState(sess);
+    if (!options?.suppressBroadcast) {
+      this.broadcastState(sess);
+    }
     return this.getLiveStatus(projectId);
   }
 
@@ -1748,8 +1988,16 @@ export class UnityLiveStreamService {
       }
       if (command.quality) sess.quality = command.quality;
     } else if (command.action === "set_resolution") {
-      if (command.width) sess.width = command.width;
-      if (command.height) sess.height = command.height;
+      if (command.width) {
+        const safeW = Math.min(3840, Math.max(160, Math.round(command.width / 2) * 2));
+        sess.width = safeW;
+        sess.streamWidth = safeW;
+      }
+      if (command.height) {
+        const safeH = Math.min(2160, Math.max(120, Math.round(command.height / 2) * 2));
+        sess.height = safeH;
+        sess.streamHeight = safeH;
+      }
     }
     const sent = this.sendBridgeJson(sess, {
       type: "control",

@@ -23,6 +23,7 @@ import {
   useStudioToolPlugins,
   type GamePreviewViewport,
 } from "../lib/plugins";
+import { flipPreviewViewportOrientation } from "../lib/plugins/builtin/unity-live-viewport";
 import { useOptionalStudio } from "../lib/store";
 
 export interface ProjectPreviewViewProps {
@@ -37,14 +38,15 @@ export interface ProjectPreviewViewProps {
 }
 
 const VIEWPORT_OPTIONS: ReadonlyArray<{
-  id: GamePreviewViewport;
+  id: Exclude<GamePreviewViewport, "3:4">;
+  testId: string;
   label: string;
   hint: string;
 }> = [
-  { id: "responsive", label: "自适应", hint: "铺满舞台" },
-  { id: "desktop", label: "桌面", hint: "16:9 宽屏" },
-  { id: "tablet", label: "平板", hint: "768px" },
-  { id: "mobile", label: "手机", hint: "390px" },
+  { id: "responsive", testId: "preview-viewport-responsive", label: "自适应", hint: "随预览区域自动适配分辨率" },
+  { id: "16:9", testId: "preview-viewport-16-9", label: "16:9", hint: "横屏 16:9 (1280×720)" },
+  { id: "9:16", testId: "preview-viewport-9-16", label: "9:16", hint: "竖屏 9:16 (540×960)" },
+  { id: "4:3", testId: "preview-viewport-4-3", label: "4:3", hint: "4:3 / 3:4 比例" },
 ];
 
 export function ProjectPreviewView({
@@ -63,6 +65,7 @@ export function ProjectPreviewView({
   useStudioToolPlugins(defaultStudioToolPluginRegistry);
 
   const [viewport, setViewport] = useState<GamePreviewViewport>("responsive");
+  const [viewportTouched, setViewportTouched] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [canPreview, setCanPreview] = useState<boolean>(
     project.engineType === "web",
@@ -110,9 +113,20 @@ export function ProjectPreviewView({
   useEffect(() => {
     setReloadNonce(0);
     setLightboxIdx(null);
+    setViewport("responsive");
+    setViewportTouched(false);
     setCanPreview(project.engineType === "web");
     setExternalPreviewUrl(null);
   }, [project.id, project.engineType]);
+
+  const handleSuggestDefaultViewport = useCallback(
+    (suggested: GamePreviewViewport) => {
+      if (!viewportTouched && suggested !== "responsive") {
+        setViewport(suggested);
+      }
+    },
+    [viewportTouched],
+  );
 
   const handleCanPreviewChange = useCallback(
     (nextCanPreview: boolean, nextExternalUrl?: string | null) => {
@@ -186,13 +200,15 @@ export function ProjectPreviewView({
   };
 
   const bezelSizeClass =
-    viewport === "desktop"
+    viewport === "16:9"
       ? "w-full max-w-[960px] aspect-video max-h-full"
-      : viewport === "tablet"
-        ? "w-full max-w-[768px] h-full min-h-[460px]"
-        : viewport === "mobile"
-          ? "w-full max-w-[390px] h-full min-h-[520px]"
-          : "w-full h-full min-h-[440px]";
+      : viewport === "9:16"
+        ? "h-full max-h-[820px] aspect-[9/16] max-w-full"
+        : viewport === "4:3"
+          ? "w-full max-w-[880px] aspect-[4/3] max-h-full"
+          : viewport === "3:4"
+            ? "h-full max-h-[820px] aspect-[3/4] max-w-full"
+            : "w-full h-full min-h-[440px]";
 
   const headerSubtitle = activePluginMatch
     ? `${activePluginMatch.plugin.name} · 安全沙箱实时试玩画布`
@@ -238,19 +254,48 @@ export function ProjectPreviewView({
             aria-label="预览视口比例"
             className="gs-wiki-category-tray hidden md:inline-flex items-center gap-0.5 rounded-xl text-[11px]"
           >
-            {VIEWPORT_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                data-testid={`preview-viewport-${opt.id}`}
-                data-active={viewport === opt.id ? "true" : "false"}
-                title={opt.hint}
-                onClick={() => setViewport(opt.id)}
-                className="gs-wiki-category-tab rounded-lg px-2.5 py-1 font-medium"
-              >
-                {opt.label}
-              </button>
-            ))}
+            {VIEWPORT_OPTIONS.map((opt) => {
+              const isActive =
+                opt.id === "4:3"
+                  ? viewport === "4:3" || viewport === "3:4"
+                  : viewport === opt.id;
+              const displayLabel =
+                opt.id === "4:3" && viewport === "3:4" ? "3:4" : opt.label;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={opt.testId}
+                  data-active={isActive ? "true" : "false"}
+                  title={opt.hint}
+                  onClick={() => {
+                    setViewportTouched(true);
+                    setViewport(opt.id);
+                  }}
+                  className="gs-wiki-category-tab rounded-lg px-2.5 py-1 font-medium"
+                >
+                  {displayLabel}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              data-testid="preview-viewport-flip"
+              disabled={viewport === "responsive"}
+              title={
+                viewport === "responsive"
+                  ? "选择固定比例后可切换横竖屏"
+                  : "切换横竖屏"
+              }
+              aria-label="切换横竖屏"
+              onClick={() => {
+                setViewportTouched(true);
+                setViewport((prev) => flipPreviewViewportOrientation(prev));
+              }}
+              className="gs-wiki-category-tab rounded-lg px-2 py-1 font-medium disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              横竖
+            </button>
           </div>
         )}
 
@@ -342,6 +387,7 @@ export function ProjectPreviewView({
                 onOpenReport,
                 onOpenPluginStore: handleOpenPluginStore,
                 onCanPreviewChange: handleCanPreviewChange,
+                onSuggestDefaultViewport: handleSuggestDefaultViewport,
               })}
             </PluginErrorBoundary>
           ) : disabledMatchingPlugin ? (

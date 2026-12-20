@@ -19,6 +19,7 @@ import {
 import { ProjectPreviewView } from "../src/components/ProjectPreviewView";
 import { resolveUnityLiveWsUrl } from "../src/lib/api";
 import { resolveCustomWsUrl } from "../src/lib/runtime";
+import { computeNormalizedFrameCoords } from "../src/lib/plugins/builtin/unity-live-viewport";
 import { selectStudioOption } from "./helpers/select-helper";
 
 function createJsonRes(body: unknown, status = 200) {
@@ -239,7 +240,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     vi.unstubAllGlobals();
   });
 
-  it("switches between WebGL Sandbox and Live Native Stream, starts editor_attach, renders WS frame/console, forwards pointer input, controls, and captures screenshot", async () => {
+  it("auto-starts hidden standalone_player on open with zero Editor prompts, renders WS frame/console, forwards pointer input, controls, captures screenshot, and switches to WebGL", async () => {
     const project = makeUnityProject();
     vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
 
@@ -267,6 +268,9 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
         standaloneBuildReady: true,
         editorRunning: true,
         bridgeInstalled: false,
+        defaultScreenWidth: 1080,
+        defaultScreenHeight: 1920,
+        defaultOrientation: "portrait",
         buildSupportNote: "就绪",
       },
       build: {
@@ -305,17 +309,19 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       fps: 0,
       targetFps: 24,
       quality: 75,
-      width: 1280,
-      height: 720,
+      width: 540,
+      height: 960,
       sceneName: null,
       isPlaying: false,
       isPaused: false,
       subscribers: 1,
       bridgeConnected: false,
       editorRunning: true,
-      standalonePlayerReady: false,
-      standalonePlayerPath: null,
-      bridgeInstalled: false,
+      standalonePlayerReady: true,
+      standalonePlayerPath: "/tmp/GameStudioPreviewPlayer.app",
+      standaloneBuildStale: false,
+      standaloneBuildStaleReason: null,
+      bridgeInstalled: true,
       lastFrameAt: null,
       error: null,
       buildLogTail: [],
@@ -338,7 +344,9 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
         liveStatus = {
           ...liveStatus,
           state: "starting",
-          carrier: (body.carrier as UnityLiveStatus["carrier"]) ?? "editor_attach",
+          carrier: (body.carrier as UnityLiveStatus["carrier"]) ?? "standalone_player",
+          width: (body.width as number) ?? 540,
+          height: (body.height as number) ?? 960,
           bridgeInstalled: true,
         };
         return createJsonRes(liveStatus);
@@ -351,8 +359,8 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
         screenshotCalls += 1;
         return createJsonRes({
           filePath: "/Volumes/FData/3DBubbleShoter/.gamestudio/unity-previews/live-screenshots/shot-1.jpg",
-          width: 640,
-          height: 360,
+          width: 540,
+          height: 960,
           codec: "jpeg",
           ts: Date.now(),
           dataBase64: "AAAA",
@@ -388,10 +396,23 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    // 1. Default mode opens Live Native Stream stage + mode switcher pill
-    expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
+    // 1. Default mode opens Live stage, auto-applies ProjectSettings portrait 9:16, auto-starts standalone_player with NO Editor prompts
+    const stage = await screen.findByTestId("unity-live-stage");
     expect(screen.getByTestId("unity-mode-live")).toHaveAttribute("data-active", "true");
     expect(container.querySelectorAll("select")).toHaveLength(0);
+    await waitFor(() => expect(startBodies).toHaveLength(1));
+    expect(startBodies[0]?.carrier).toBe("standalone_player");
+    expect(startBodies[0]?.width).toBe(540);
+    expect(startBodies[0]?.height).toBe(960);
+    expect(startBodies[0]?.streamWidth).toBe(540);
+    expect(startBodies[0]?.streamHeight).toBe(960);
+    expect(screen.queryByTestId("unity-live-carrier-editor")).toBeNull();
+    expect(stage).not.toHaveTextContent("启动 Unity Editor");
+    expect(stage).not.toHaveTextContent("附着运行中 Editor");
+    expect(await screen.findByTestId("preview-viewport-9-16")).toHaveAttribute(
+      "data-active",
+      "true",
+    );
 
     await waitFor(() => {
       expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1);
@@ -400,52 +421,46 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     expect(ws.url).toContain(UNITY_LIVE_WS_PATH);
     expect(ws.url).toContain(`projectId=${project.id}`);
 
-    // 3. Switch carrier toggle and start editor_attach live stream
-    await user.click(screen.getByTestId("unity-live-carrier-standalone"));
-    await user.click(screen.getByTestId("unity-live-carrier-editor"));
-    await user.click(screen.getByTestId("unity-live-start-btn"));
-
-    await waitFor(() => expect(startBodies).toHaveLength(1));
-    expect(startBodies[0]?.carrier).toBe("editor_attach");
-
-    // 4. Simulate live bridge streaming state + video frame + console log via WS
+    // 2. Simulate live bridge streaming state + video frame + console log via WS
     const streamingStatus: UnityLiveStatus = {
       ...liveStatus,
       state: "streaming",
-      carrier: "editor_attach",
+      carrier: "standalone_player",
       bridgeConnected: true,
       isPlaying: true,
       isPaused: false,
       sceneName: "Main",
       fps: 24,
-      width: 640,
-      height: 360,
+      width: 540,
+      height: 960,
     };
-    ws.emitServerMessage({ type: "state", status: streamingStatus });
-    ws.emitServerMessage({
-      type: "frame",
-      codec: "jpeg",
-      width: 640,
-      height: 360,
-      keyframe: true,
-      dataBase64: "AAAA",
-      ts: Date.now(),
-    });
-    ws.emitServerMessage({
-      type: "console",
-      entry: {
-        id: 1,
-        level: "warning",
-        message: "Low battery shader",
+    act(() => {
+      ws.emitServerMessage({ type: "state", status: streamingStatus });
+      ws.emitServerMessage({
+        type: "frame",
+        codec: "jpeg",
+        width: 540,
+        height: 960,
+        keyframe: true,
+        dataBase64: "AAAA",
         ts: Date.now(),
-      },
+      });
+      ws.emitServerMessage({
+        type: "console",
+        entry: {
+          id: 1,
+          level: "warning",
+          message: "Low battery shader",
+          ts: Date.now(),
+        },
+      });
     });
 
     const canvas = await screen.findByTestId("unity-live-canvas");
     expect(screen.getByTestId("unity-live-stage")).toHaveTextContent("24 FPS");
     expect(container.querySelectorAll("select")).toHaveLength(0);
 
-    // 5. Clicking on canvas forwards pointer_down and pointer_up via WS
+    // 3. Clicking on canvas forwards pointer_down and pointer_up via WS
     fireEvent.mouseDown(canvas, { clientX: 100, clientY: 50, button: 0 });
     fireEvent.mouseUp(canvas, { clientX: 100, clientY: 50, button: 0 });
     expect(
@@ -463,7 +478,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       ),
     ).toBe(true);
 
-    // 6. Pause, Screenshot, Console Drawer, and Stop controls
+    // 4. Pause, Screenshot, Console Drawer, and Stop controls
     await user.click(screen.getByTestId("unity-live-pause-btn"));
     await waitFor(() =>
       expect(controlBodies.some((c) => c.action === "pause")).toBe(true),
@@ -479,8 +494,9 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
 
     await user.click(screen.getByTestId("unity-live-stop-btn"));
     await waitFor(() => expect(stopCalls).toBe(1));
+    expect(await screen.findByTestId("unity-live-stopped-card")).toBeInTheDocument();
 
-    // 7. Switch back to WebGL Sandbox mode cleanly
+    // 5. Switch back to WebGL Sandbox mode cleanly
     await user.click(screen.getByTestId("unity-mode-webgl"));
     expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
   });
@@ -1422,6 +1438,8 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       carrier: "standalone_player",
       codec: "jpeg",
       fps: 30,
+      width: 200,
+      height: 100,
       bridgeConnected: true,
       isPlaying: true,
       transport: "mjpeg_binary",
@@ -1516,19 +1534,22 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     expect(canvas).toHaveClass("select-none", "touch-none");
   });
 
-  it("shows one-click launch Editor action when not running, explicit missing notice when uninstalled, and Edit Mode Play control when attached", async () => {
+  it("shows non-blocking stale rebuild pill while streaming, hides Editor attach in overflow menu, switches aspect presets via set_resolution, and maps letterboxed coordinates accurately", async () => {
     const project = makeUnityProject();
     vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
 
-    const basePreview = makePreviewStatus(project);
-    let previewStatus: UnityPreviewStatusResponse = {
-      ...basePreview,
-      inspection: { ...basePreview.inspection, editorRunning: false },
-    };
-    let liveStatus = makeBaseLiveStatus(project.id, {
-      state: "idle",
+    const previewStatus = makePreviewStatus(project);
+    const streamingStatus = makeBaseLiveStatus(project.id, {
+      state: "streaming",
+      carrier: "standalone_player",
+      bridgeConnected: true,
+      isPlaying: true,
       editorRunning: false,
-      isPlaying: false,
+      standalonePlayerReady: true,
+      standaloneBuildStale: true,
+      standaloneBuildStaleReason: "工程资源或脚本已更新",
+      width: 1280,
+      height: 720,
     });
     const startBodies: Array<Record<string, unknown>> = [];
     const controlBodies: Array<Record<string, unknown>> = [];
@@ -1537,12 +1558,17 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       const url = typeof input === "string" ? input : input.toString();
       const method = (init?.method ?? "GET").toUpperCase();
       if (url.includes("/plugins/unity-preview/live/status") && method === "GET") {
-        return createJsonRes(liveStatus);
+        return createJsonRes(streamingStatus);
       }
       if (url.includes("/plugins/unity-preview/live/start") && method === "POST") {
         const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
         startBodies.push(body);
-        return createJsonRes({ ...liveStatus, state: "starting", carrier: "editor_attach" });
+        return createJsonRes({
+          ...streamingStatus,
+          state: body.rebuildPlayer ? "building_player" : "starting",
+          carrier: (body.carrier as UnityLiveStatus["carrier"]) ?? "standalone_player",
+          bridgeConnected: false,
+        });
       }
       if (url.includes("/plugins/unity-preview/live/control") && method === "POST") {
         controlBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
@@ -1555,7 +1581,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     });
 
     const user = userEvent.setup();
-    const view1 = render(
+    render(
       <ProjectPreviewView
         project={project}
         dispatchState={null}
@@ -1568,19 +1594,55 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    await user.click(await screen.findByTestId("unity-live-carrier-editor"));
-    expect(screen.getByTestId("unity-live-carrier-editor")).toHaveTextContent(
-      "Editor 未运行（可一键拉起）",
-    );
-    const launchBtn = screen.getByTestId("unity-live-start-btn");
-    expect(launchBtn).toHaveTextContent("启动 Unity Editor 并接入");
-    expect(screen.getByTestId("unity-live-wait-editor-btn")).toBeInTheDocument();
-    await user.click(launchBtn);
-    await waitFor(() => expect(startBodies).toHaveLength(1));
-    expect(startBodies[0]?.carrier).toBe("editor_attach");
-    expect(startBodies[0]?.launchEditor).toBe(true);
+    // 1. Stale rebuild badge appears non-blockingly while streaming, NO Editor prompt visible
+    const stalePill = await screen.findByTestId("unity-live-stale-rebuild-btn");
+    expect(stalePill).toHaveTextContent("工程已更新 · 重新构建");
+    expect(screen.queryByTestId("unity-live-carrier-editor")).toBeNull();
+    expect(screen.getByTestId("unity-live-stage")).not.toHaveTextContent("启动 Unity Editor");
 
-    // Simulate attached Edit Mode stream -> shows Edit 模式 badge & 进入 Play button
+    // 2. Switching viewport aspect presets sends real set_resolution commands & orientation flip works
+    await user.click(await screen.findByTestId("preview-viewport-9-16"));
+    await waitFor(() =>
+      expect(
+        controlBodies.some(
+          (c) => c.action === "set_resolution" && c.width === 540 && c.height === 960,
+        ),
+      ).toBe(true),
+    );
+    await user.click(screen.getByTestId("preview-viewport-4-3"));
+    await waitFor(() =>
+      expect(
+        controlBodies.some(
+          (c) => c.action === "set_resolution" && c.width === 960 && c.height === 720,
+        ),
+      ).toBe(true),
+    );
+    await user.click(screen.getByTestId("preview-viewport-flip"));
+    expect(screen.getByTestId("preview-viewport-4-3")).toHaveTextContent("3:4");
+    await waitFor(() =>
+      expect(
+        controlBodies.some(
+          (c) => c.action === "set_resolution" && c.width === 600 && c.height === 800,
+        ),
+      ).toBe(true),
+    );
+
+    // 3. Clicking stale pill triggers silent rebuildPlayer=true
+    await user.click(stalePill);
+    await waitFor(() => expect(startBodies).toHaveLength(1));
+    expect(startBodies[0]?.carrier).toBe("standalone_player");
+    expect(startBodies[0]?.rebuildPlayer).toBe(true);
+    expect(await screen.findByTestId("unity-live-building-card")).toBeInTheDocument();
+
+    // 4. Secondary overflow menu provides advanced Editor attach escape hatch without auto-launching Editor
+    await user.click(screen.getByTestId("unity-live-more-menu-btn"));
+    const advEditorBtn = await screen.findByTestId("unity-live-advanced-editor-attach");
+    await user.click(advEditorBtn);
+    await waitFor(() => expect(startBodies).toHaveLength(2));
+    expect(startBodies[1]?.carrier).toBe("editor_attach");
+    expect(startBodies[1]?.launchEditor).toBeUndefined();
+
+    // Simulate attached Edit Mode stream -> shows Edit 模式 badge & 进入 Play control
     const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
     act(() => {
       ws.emitServerMessage({
@@ -1596,40 +1658,24 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       });
     });
     expect(await screen.findByTestId("unity-live-edit-mode-badge")).toHaveTextContent("Edit 模式");
-    const enterPlayBtn = screen.getByTestId("unity-live-play-btn");
-    expect(enterPlayBtn).toHaveTextContent("进入 Play");
-    await user.click(enterPlayBtn);
+    await user.click(screen.getByTestId("unity-live-play-btn"));
     await waitFor(() => expect(controlBodies.some((c) => c.action === "play")).toBe(true));
-    view1.unmount();
 
-    // Case: No Unity Editor discovered at all -> explicit error notice & disabled start button
-    previewStatus = {
-      ...basePreview,
-      inspection: {
-        ...basePreview.inspection,
-        editorRunning: false,
-        discoveredEditors: [],
-      },
-    };
-    liveStatus = makeBaseLiveStatus(project.id, {
-      state: "idle",
-      editorRunning: false,
-      isPlaying: false,
+    // 5. Letterboxed coordinate mapping unit check: 540x960 frame inside 400x400 box -> rendered width=225 centered at left=87.5
+    const fakeEl = {
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 400 }),
+    } as HTMLElement;
+    expect(computeNormalizedFrameCoords(fakeEl, 87.5, 0, { width: 540, height: 960 })).toEqual({
+      x: 0,
+      y: 0,
     });
-    render(
-      <ProjectPreviewView
-        project={project}
-        dispatchState={null}
-        loading={false}
-        onRefresh={vi.fn()}
-        onOpenReport={vi.fn()}
-        onBackToChat={vi.fn()}
-        studioPlugins={makeBuiltinRecords()}
-        onOpenPluginStore={vi.fn()}
-      />,
-    );
-    await user.click(await screen.findByTestId("unity-live-carrier-editor"));
-    expect(await screen.findByTestId("unity-live-editor-missing-notice")).toBeInTheDocument();
-    expect(screen.getByTestId("unity-live-start-btn")).toBeDisabled();
+    expect(computeNormalizedFrameCoords(fakeEl, 200, 200, { width: 540, height: 960 })).toEqual({
+      x: 0.5,
+      y: 0.5,
+    });
+    expect(computeNormalizedFrameCoords(fakeEl, 312.5, 400, { width: 540, height: 960 })).toEqual({
+      x: 1,
+      y: 1,
+    });
   });
 });

@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type WheelEvent as ReactWheelEvent,
+  type CSSProperties,
 } from "react";
 import type {
   Project,
@@ -37,11 +38,21 @@ import {
   UnityMseH264Decoder,
   UnityWebCodecsDecoder,
 } from "./unity-live-decoder";
+import type { GamePreviewViewport } from "../types";
+import {
+  computeFittedStageBox,
+  computeNormalizedFrameCoords,
+  getViewportAspectRatio,
+  resolveDefaultViewportFromInspection,
+  resolveTargetUnityResolution,
+} from "./unity-live-viewport";
 import { useUnityNativeSurface } from "./useUnityNativeSurface";
 
 export interface UnityLiveStreamStageProps {
   project: Project;
   inspection: UnityProjectInspection | undefined;
+  inspectionLoaded?: boolean;
+  viewport: GamePreviewViewport;
   bezelSizeClass: string;
   modeSwitcher: ReactNode;
   onBackToChat: () => void;
@@ -51,19 +62,19 @@ export interface UnityLiveStreamStageProps {
 function resolveStateLabel(state: UnityLiveStatus["state"] | undefined): string {
   switch (state) {
     case "preparing":
-      return "正在准备桥接";
+      return "正在准备";
     case "building_player":
-      return "增量构建 Player 中";
+      return "后台构建中";
     case "starting":
-      return "等待 Unity 接入";
+      return "连接运行时";
     case "streaming":
-      return "原生推流中";
+      return "实时运行中";
     case "paused":
       return "已暂停";
     case "error":
-      return "推流异常";
+      return "预览异常";
     default:
-      return "待机";
+      return "已停止";
   }
 }
 
@@ -108,40 +119,23 @@ function mapDomButtonsMaskToUnity(domMask: number): number {
   return domMask & 7;
 }
 
-function computeNormalizedCoords(
-  el: HTMLElement,
-  clientX: number,
-  clientY: number,
-): { x: number; y: number } {
-  const rect = el.getBoundingClientRect();
-  if (!rect || rect.width <= 0 || rect.height <= 0) {
-    return { x: 0.5, y: 0.5 };
-  }
-  const x = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-  const y = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
-  return { x: Number(x.toFixed(4)), y: Number(y.toFixed(4)) };
-}
-
 /**
  * Unity 原生实时画面推流（Live）舞台组件：
- * - 双载体：附着运行中 Unity Editor（零编译） / 后台无头 Standalone Player（免开 Editor）；
- * - 双通道：本地桌面零拷贝原生层（IOSurface / DXGI） + 硬件 H.264（WebCodecs / LAN MSE） + 二进制 JPEG 兜底；
- * - 复用单端口 WsHub 通道（/ws/plugins/gs.unity-game-preview/live?projectId=...），实时渲染画面帧并回传键鼠事件；
- * - 支持 Play/Pause/Step/Reload/Scene 切换、截帧落盘与实时 Console 抽屉。
+ * - 运行时优先：进入预览即自动拉起/复用后台隐藏 Standalone Player，零弹窗、零 Editor 提示；
+ * - 工程变更时立即启动缓存 Player，并在工具栏显示非阻塞「工程已更新 · 重新构建」徽章；
+ * - 真实视口比例联动（16:9 / 9:16 / 4:3 / 3:4 / 自适应），通过 set_resolution 实时同步 Unity 分辨率；
+ * - 双通道：本地桌面零拷贝原生层（IOSurface / DXGI） + 硬件 H.264（WebCodecs / LAN MSE） + 二进制 JPEG 兜底。
  */
 export function UnityLiveStreamStage({
   project,
   inspection,
-  bezelSizeClass,
+  inspectionLoaded = true,
+  viewport,
   modeSwitcher,
   onBackToChat,
   onLiveActiveChange,
 }: UnityLiveStreamStageProps) {
   const [liveStatus, setLiveStatus] = useState<UnityLiveStatus | null>(null);
-  const [carrier, setCarrier] = useState<UnityLiveCarrier>(() =>
-    inspection?.editorRunning ? "editor_attach" : "standalone_player",
-  );
-  const [carrierTouched, setCarrierTouched] = useState(false);
   const [preferredTransport, setPreferredTransport] =
     useState<UnityLiveTransport>("auto");
   const [effectiveTransport, setEffectiveTransport] =
@@ -154,6 +148,7 @@ export function UnityLiveStreamStage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [consoleOpen, setConsoleOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [consoleEntries, setConsoleEntries] = useState<UnityLiveConsoleEntry[]>(
     [],
   );
@@ -161,10 +156,17 @@ export function UnityLiveStreamStage({
     width: number;
     height: number;
   } | null>(null);
+  const [stageSize, setStageSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const [userStopped, setUserStopped] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const nativeSlotRef = useRef<HTMLDivElement | null>(null);
+  const stageBodyRef = useRef<HTMLDivElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const webCodecsDecoderRef = useRef<UnityWebCodecsDecoder | null>(null);
   const webCodecsCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -179,6 +181,16 @@ export function UnityLiveStreamStage({
   const pressedButtonsRef = useRef(0);
   const lastSentPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastSentButtonsRef = useRef(0);
+  const autoStartAttemptedRef = useRef<string | null>(null);
+  const userStoppedRef = useRef(false);
+  const lastRequestedResRef = useRef<{ width: number; height: number } | null>(
+    null,
+  );
+  const prevViewportRef = useRef<GamePreviewViewport>(viewport);
+  const resizeTimerRef = useRef<number | null>(null);
+  const activeFrameSizeRef = useRef<{ width: number; height: number } | null>(
+    null,
+  );
 
   const decodeCaps = useMemo(() => detectBrowserH264DecodeCapabilities(), []);
   const isLocalDesktop = useMemo(() => isConnectedToLocalDesktopServer(), []);
@@ -263,14 +275,30 @@ export function UnityLiveStreamStage({
     };
   }, [decodeCaps.supportsMseH264, decodeCaps.supportsWebCodecs, isLocalDesktop, project.id, sendWsMessage]);
 
-  const editorRunning = Boolean(
-    liveStatus?.editorRunning ?? inspection?.editorRunning,
-  );
-  const hasDiscoveredEditor = (inspection?.discoveredEditors?.length ?? 0) > 0;
   const standaloneReady = Boolean(liveStatus?.standalonePlayerReady);
   const state = liveStatus?.state ?? "idle";
   const isStreamActive =
     state === "streaming" || state === "paused" || Boolean(liveStatus?.bridgeConnected);
+  const activeFrameSize = useMemo<{ width: number; height: number } | null>(() => {
+    if (lastFrameSize && lastFrameSize.width > 0 && lastFrameSize.height > 0) {
+      return lastFrameSize;
+    }
+    if (
+      liveStatus?.nativeSurface &&
+      liveStatus.nativeSurface.width > 0 &&
+      liveStatus.nativeSurface.height > 0
+    ) {
+      return {
+        width: liveStatus.nativeSurface.width,
+        height: liveStatus.nativeSurface.height,
+      };
+    }
+    if (liveStatus && liveStatus.width > 0 && liveStatus.height > 0) {
+      return { width: liveStatus.width, height: liveStatus.height };
+    }
+    return null;
+  }, [lastFrameSize, liveStatus]);
+  activeFrameSizeRef.current = activeFrameSize;
 
   const displayedTransport: UnityLiveTransport =
     effectiveTransport ?? liveStatus?.transport ?? preferredTransport;
@@ -335,17 +363,70 @@ export function UnityLiveStreamStage({
     onLiveActiveChange?.(isStreamActive);
   }, [isStreamActive, onLiveActiveChange]);
 
-  // Auto-select editor_attach when Editor is detected running or session is already starting as editor_attach
+  // Reset project-scoped auto-start & UI state when switching projects
   useEffect(() => {
-    if (carrierTouched) return;
-    if (liveStatus?.state === "starting" && liveStatus.carrier) {
-      setCarrier(liveStatus.carrier);
-      return;
-    }
-    if (editorRunning) {
-      setCarrier("editor_attach");
-    }
-  }, [carrierTouched, editorRunning, liveStatus?.carrier, liveStatus?.state]);
+    autoStartAttemptedRef.current = null;
+    userStoppedRef.current = false;
+    setUserStopped(false);
+    lastRequestedResRef.current = null;
+    setLiveStatus(null);
+    setLastFrameSize(null);
+    setConsoleEntries([]);
+    setMoreMenuOpen(false);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+  }, [project.id]);
+
+  // Dismiss secondary overflow menu on outside click or Escape
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onDocMouseDown = (ev: MouseEvent) => {
+      if (
+        moreMenuRef.current &&
+        ev.target instanceof Node &&
+        !moreMenuRef.current.contains(ev.target)
+      ) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreMenuOpen]);
+
+  // Track available preview stage body dimensions for real-time aspect fitting & adaptive resize
+  useEffect(() => {
+    const el = stageBodyRef.current;
+    if (!el) return;
+    const updateSize = (w: number, h: number) => {
+      if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+      const rw = Math.floor(w);
+      const rh = Math.floor(h);
+      setStageSize((prev) =>
+        prev && Math.abs(prev.width - rw) < 2 && Math.abs(prev.height - rh) < 2
+          ? prev
+          : { width: rw, height: rh },
+      );
+    };
+    const rect = el.getBoundingClientRect();
+    updateSize(rect.width, rect.height);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      updateSize(entry.contentRect.width, entry.contentRect.height);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Release held virtual pointer buttons if window loses focus mid-drag
   useEffect(() => {
@@ -620,39 +701,172 @@ export function UnityLiveStreamStage({
     sendWsMessage({ type: "set_transport", transport: next });
   };
 
-  const handleStartLive = async (rebuildPlayer = false, launchEditor = false) => {
-    setBusyAction(rebuildPlayer ? "rebuild" : "start");
-    setErrorMsg(null);
-    setNoticeMsg(null);
-    try {
-      const next = await api.startUnityLive(project.id, {
-        carrier,
-        fps: 24,
-        quality: 75,
-        rebuildPlayer,
-        ...(carrier === "editor_attach" && launchEditor ? { launchEditor: true } : {}),
-        transport: preferredTransport,
-      });
-      setLiveStatus(next);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "启动 Unity 原生实时推流失败",
-      );
-    } finally {
-      setBusyAction(null);
+  const startLiveWithOptions = useCallback(
+    async (opts: {
+      carrier?: UnityLiveCarrier;
+      rebuildPlayer?: boolean;
+      launchEditor?: boolean;
+      targetSize?: { width: number; height: number };
+    }) => {
+      const nextCarrier = opts.carrier ?? "standalone_player";
+      const rebuildPlayer = Boolean(opts.rebuildPlayer);
+      setBusyAction(rebuildPlayer ? "rebuild" : "start");
+      setErrorMsg(null);
+      setNoticeMsg(null);
+      setMoreMenuOpen(false);
+      userStoppedRef.current = false;
+      setUserStopped(false);
+
+      const dpr =
+        typeof window !== "undefined" &&
+        Number.isFinite(window.devicePixelRatio) &&
+        window.devicePixelRatio > 0
+          ? window.devicePixelRatio
+          : 1;
+      const effectiveViewport =
+        viewport !== "responsive"
+          ? viewport
+          : resolveDefaultViewportFromInspection(inspection);
+      const targetSize =
+        opts.targetSize ??
+        resolveTargetUnityResolution(effectiveViewport, stageSize, dpr);
+      lastRequestedResRef.current = targetSize;
+
+      try {
+        const next = await api.startUnityLive(project.id, {
+          carrier: nextCarrier,
+          fps: 24,
+          quality: 75,
+          width: targetSize.width,
+          height: targetSize.height,
+          streamWidth: targetSize.width,
+          streamHeight: targetSize.height,
+          rebuildPlayer,
+          ...(nextCarrier === "editor_attach" && opts.launchEditor
+            ? { launchEditor: true }
+            : {}),
+          transport: preferredTransportRef.current,
+        });
+        setLiveStatus(next);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "启动 Unity 实时预览失败",
+        );
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [inspection, project.id, stageSize, viewport],
+  );
+
+  // Zero-dialog runtime-first auto-start: immediately launch/reuse hidden Standalone Player on preview open
+  useEffect(() => {
+    if (!inspectionLoaded || !liveStatus || !inspection?.isUnityProject) return;
+    if (liveStatus.state !== "idle") return;
+    if (userStoppedRef.current) return;
+    if (autoStartAttemptedRef.current === project.id) return;
+    if (!liveStatus.standalonePlayerReady && !inspection.standaloneBuildReady) {
+      return;
     }
+    autoStartAttemptedRef.current = project.id;
+    void startLiveWithOptions({
+      carrier: "standalone_player",
+      rebuildPlayer: false,
+      launchEditor: false,
+    });
+  }, [inspection, inspectionLoaded, liveStatus, project.id, startLiveWithOptions]);
+
+  // Synchronize target aspect ratio / responsive container resize to Unity via set_resolution
+  useEffect(() => {
+    if (resizeTimerRef.current !== null) {
+      window.clearTimeout(resizeTimerRef.current);
+      resizeTimerRef.current = null;
+    }
+    if (!isStreamActive) {
+      prevViewportRef.current = viewport;
+      return;
+    }
+    if (
+      viewport === "responsive" &&
+      (!stageSize || stageSize.width < 120 || stageSize.height < 120)
+    ) {
+      prevViewportRef.current = viewport;
+      return;
+    }
+    const dpr =
+      typeof window !== "undefined" &&
+      Number.isFinite(window.devicePixelRatio) &&
+      window.devicePixelRatio > 0
+        ? window.devicePixelRatio
+        : 1;
+    const desired = resolveTargetUnityResolution(viewport, stageSize, dpr);
+    const baseline =
+      lastRequestedResRef.current ??
+      (liveStatus && liveStatus.width > 0 && liveStatus.height > 0
+        ? { width: liveStatus.width, height: liveStatus.height }
+        : null);
+    const viewportChanged = prevViewportRef.current !== viewport;
+    prevViewportRef.current = viewport;
+
+    if (
+      baseline &&
+      Math.abs(baseline.width - desired.width) < 4 &&
+      Math.abs(baseline.height - desired.height) < 4
+    ) {
+      return;
+    }
+
+    const sendResize = () => {
+      lastRequestedResRef.current = desired;
+      void api
+        .controlUnityLive(project.id, {
+          action: "set_resolution",
+          width: desired.width,
+          height: desired.height,
+        })
+        .catch(() => {
+          // ignore transient resize errors during reconnect/rebuild
+        });
+    };
+
+    if (viewportChanged || viewport !== "responsive") {
+      sendResize();
+      return;
+    }
+
+    resizeTimerRef.current = window.setTimeout(() => {
+      resizeTimerRef.current = null;
+      sendResize();
+    }, 200);
+
+    return () => {
+      if (resizeTimerRef.current !== null) {
+        window.clearTimeout(resizeTimerRef.current);
+        resizeTimerRef.current = null;
+      }
+    };
+  }, [isStreamActive, liveStatus, project.id, stageSize, viewport]);
+
+  const handleStartLive = async (rebuildPlayer = false) => {
+    await startLiveWithOptions({
+      carrier: "standalone_player",
+      rebuildPlayer,
+      launchEditor: false,
+    });
   };
 
   const handleStopLive = async () => {
     setBusyAction("stop");
     setErrorMsg(null);
+    userStoppedRef.current = true;
+    setUserStopped(true);
     try {
       const next = await api.stopUnityLive(project.id);
       setLiveStatus(next);
-      setNoticeMsg("已停止推流并回收后台进程");
+      setNoticeMsg("已停止预览并回收后台进程");
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : "停止 Unity 实时推流失败",
+        err instanceof Error ? err.message : "停止 Unity 实时预览失败",
       );
     } finally {
       setBusyAction(null);
@@ -708,7 +922,12 @@ export function UnityLiveStreamStage({
     if (!force && !buttonsChanged && now - lastMoveSentAtRef.current < minIntervalMs) {
       return;
     }
-    const { x, y } = computeNormalizedCoords(el, clientX, clientY);
+    const { x, y } = computeNormalizedFrameCoords(
+      el,
+      clientX,
+      clientY,
+      activeFrameSizeRef.current,
+    );
     if (
       force &&
       !buttonsChanged &&
@@ -743,7 +962,12 @@ export function UnityLiveStreamStage({
     if (pointerId !== null) {
       activePointerIdRef.current = pointerId;
     }
-    const { x, y } = computeNormalizedCoords(el, clientX, clientY);
+    const { x, y } = computeNormalizedFrameCoords(
+      el,
+      clientX,
+      clientY,
+      activeFrameSizeRef.current,
+    );
     lastSentPosRef.current = { x, y };
     sendWsMessage({
       type: "input",
@@ -761,7 +985,12 @@ export function UnityLiveStreamStage({
     const unityBtn = mapDomButtonToUnity(domButton);
     const bit = 1 << unityBtn;
     const wasHeld = (pressedButtonsRef.current & bit) !== 0;
-    const { x, y } = computeNormalizedCoords(el, clientX, clientY);
+    const { x, y } = computeNormalizedFrameCoords(
+      el,
+      clientX,
+      clientY,
+      activeFrameSizeRef.current,
+    );
     // Flush the final drag coordinate before releasing the button so drags never end short.
     if (
       wasHeld &&
@@ -847,10 +1076,11 @@ export function UnityLiveStreamStage({
   };
 
   const handleSurfaceWheel = (e: ReactWheelEvent<HTMLElement>) => {
-    const { x, y } = computeNormalizedCoords(
+    const { x, y } = computeNormalizedFrameCoords(
       e.currentTarget,
       e.clientX,
       e.clientY,
+      activeFrameSizeRef.current,
     );
     sendWsMessage({
       type: "input",
@@ -907,10 +1137,59 @@ export function UnityLiveStreamStage({
     [consoleEntries],
   );
 
+  const targetAspect = getViewportAspectRatio(viewport);
+  const frameAspect =
+    targetAspect ??
+    (nativeSurfaceActive &&
+    activeFrameSize &&
+    activeFrameSize.width > 0 &&
+    activeFrameSize.height > 0
+      ? activeFrameSize.width / activeFrameSize.height
+      : null);
+
+  const frameBoxStyle = useMemo<CSSProperties>(() => {
+    if (frameAspect !== null) {
+      if (stageSize && stageSize.width > 0 && stageSize.height > 0) {
+        const fitted = computeFittedStageBox(
+          stageSize.width,
+          stageSize.height,
+          frameAspect,
+        );
+        return {
+          width: `${fitted.width}px`,
+          height: `${fitted.height}px`,
+        };
+      }
+      return {
+        aspectRatio: String(frameAspect),
+        maxWidth: "100%",
+        maxHeight: "100%",
+        width: frameAspect >= 1 ? "100%" : "auto",
+        height: frameAspect < 1 ? "100%" : "auto",
+      };
+    }
+    return { width: "100%", height: "100%" };
+  }, [frameAspect, stageSize]);
+
+  const isAutoStarting =
+    !isStreamActive &&
+    state !== "building_player" &&
+    state !== "error" &&
+    !errorMsg &&
+    !userStopped &&
+    Boolean(inspection?.isUnityProject) &&
+    (liveStatus === null ||
+      !inspectionLoaded ||
+      state === "preparing" ||
+      state === "starting" ||
+      (state === "idle" &&
+        (Boolean(liveStatus.standalonePlayerReady) ||
+          Boolean(inspection?.standaloneBuildReady))));
+
   return (
     <div
       data-testid="unity-live-stage"
-      className={`gs-preview-bezel flex flex-col overflow-hidden rounded-2xl ${bezelSizeClass}`}
+      className="gs-preview-bezel flex flex-col overflow-hidden rounded-2xl w-full h-full min-h-[440px]"
     >
       {/* 顶部控制条（遵循极简终端头规范，不新增全局栏） */}
       <div className="gs-terminal-header flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 text-[10.5px]">
@@ -962,6 +1241,28 @@ export function UnityLiveStreamStage({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {isStreamActive &&
+            liveStatus?.standaloneBuildStale &&
+            liveStatus?.carrier !== "editor_attach" && (
+              <button
+                type="button"
+                data-testid="unity-live-stale-rebuild-btn"
+                disabled={busyAction !== null}
+                title={
+                  liveStatus.standaloneBuildStaleReason ??
+                  "检测到工程文件变化，点击后台增量重建并热切换"
+                }
+                onClick={() => void handleStartLive(true)}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-warning)]/50 bg-[var(--gs-warning)]/15 px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-warning)] hover:bg-[var(--gs-warning)]/25 transition disabled:opacity-50"
+              >
+                <StudioIcon
+                  name={busyAction === "rebuild" ? "loader" : "wrench"}
+                  size="xs"
+                  spin={busyAction === "rebuild"}
+                />
+                <span>工程已更新 · 重新构建</span>
+              </button>
+            )}
           <div className="w-36">
             <StudioSelect
               testId="unity-live-transport-select"
@@ -1087,9 +1388,65 @@ export function UnityLiveStreamStage({
               className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-terminal-border)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition disabled:opacity-50"
             >
               <StudioIcon name="stop" size="xs" />
-              <span>停止回收</span>
+              <span>停止</span>
             </button>
           )}
+
+          {/* 二级高级操作溢出菜单（重新构建 / 附着运行中 Unity Editor 逃生口） */}
+          <div ref={moreMenuRef} className="relative">
+            <button
+              type="button"
+              data-testid="unity-live-more-menu-btn"
+              aria-label="更多预览选项"
+              aria-haspopup="menu"
+              aria-expanded={moreMenuOpen}
+              onClick={() => setMoreMenuOpen((prev) => !prev)}
+              className="inline-flex items-center justify-center rounded-md border border-[var(--gs-terminal-border)] px-1.5 py-0.5 text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
+            >
+              <StudioIcon name="more-horizontal" size="xs" />
+            </button>
+            {moreMenuOpen && (
+              <div
+                role="menu"
+                aria-label="预览高级选项"
+                className="absolute right-0 top-full z-40 mt-1 w-52 rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] p-1 shadow-lg text-xs text-[var(--gs-text)]"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="unity-live-rebuild-btn"
+                  disabled={
+                    busyAction !== null ||
+                    state === "building_player" ||
+                    !inspection?.isUnityProject ||
+                    !inspection?.standaloneBuildReady
+                  }
+                  onClick={() => void handleStartLive(true)}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--gs-surface-hover)] disabled:opacity-45"
+                >
+                  <StudioIcon name="wrench" size="xs" />
+                  <span>重新构建运行时</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="unity-live-advanced-editor-attach"
+                  disabled={busyAction !== null || !inspection?.isUnityProject}
+                  onClick={() =>
+                    void startLiveWithOptions({
+                      carrier: "editor_attach",
+                      rebuildPlayer: false,
+                      launchEditor: false,
+                    })
+                  }
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] disabled:opacity-45"
+                >
+                  <StudioIcon name="radio" size="xs" />
+                  <span>附着运行中 Unity Editor（高级）</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1119,14 +1476,23 @@ export function UnityLiveStreamStage({
         </div>
       )}
 
-      {/* 主舞台：推流中按传输协议渲染透明原生槽位 / MSE Video / Canvas，否则展示双载体启动卡片 */}
+      {/* 主舞台：运行时优先自动拉起并按真实视口比例自适应渲染 */}
       <div
-        className={`relative flex-1 min-h-0 w-full flex items-center justify-center overflow-auto p-4 ${
+        className={`relative flex-1 min-h-0 w-full p-3 flex flex-col ${
           nativeSurfaceActive ? "bg-transparent" : "bg-[var(--gs-canvas)]"
         }`}
       >
+        <div
+          ref={stageBodyRef}
+          className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden"
+        >
         {isStreamActive ? (
-          nativeSurfaceActive ? (
+          <div
+            data-testid="unity-live-frame-box"
+            style={frameBoxStyle}
+            className="relative flex items-center justify-center overflow-hidden rounded-lg"
+          >
+          {nativeSurfaceActive ? (
             <div
               ref={nativeSlotRef}
               data-testid="unity-native-surface-slot"
@@ -1146,17 +1512,17 @@ export function UnityLiveStreamStage({
               onKeyDown={handleSurfaceKeyDown}
               onKeyUp={handleSurfaceKeyUp}
               onContextMenu={(e) => e.preventDefault()}
-              className="h-full w-full min-h-[240px] rounded-lg border border-transparent bg-transparent outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair select-none touch-none"
+              className="h-full w-full min-h-[160px] rounded-lg border border-transparent bg-transparent outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair select-none touch-none"
             />
           ) : useMseVideo ? (
-            <div className="relative flex max-h-full max-w-full items-center justify-center">
+            <div className="relative flex h-full w-full items-center justify-center">
               <video
                 ref={videoRef}
                 data-testid="unity-live-mse-video"
                 autoPlay
                 muted
                 playsInline
-                className="max-h-full max-w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain"
+                className="h-full w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain"
               />
               <div
                 data-testid="unity-live-input-overlay"
@@ -1183,8 +1549,8 @@ export function UnityLiveStreamStage({
               ref={canvasRef}
               data-testid="unity-live-canvas"
               tabIndex={0}
-              width={liveStatus?.width ?? 1280}
-              height={liveStatus?.height ?? 720}
+              width={activeFrameSize?.width ?? liveStatus?.width ?? 1280}
+              height={activeFrameSize?.height ?? liveStatus?.height ?? 720}
               draggable={false}
               onDragStart={(e) => e.preventDefault()}
               onPointerDown={handleSurfacePointerDown}
@@ -1199,200 +1565,157 @@ export function UnityLiveStreamStage({
               onKeyDown={handleSurfaceKeyDown}
               onKeyUp={handleSurfaceKeyUp}
               onContextMenu={(e) => e.preventDefault()}
-              className="max-h-full max-w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair select-none touch-none"
+              className="max-h-full max-w-full h-full w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair select-none touch-none"
             />
-          )
-        ) : (
-          <div className="gs-wiki-paper max-w-xl w-full rounded-2xl p-5 space-y-4 text-left">
+          )}
+          </div>
+        ) : state === "building_player" ? (
+          <div
+            data-testid="unity-live-building-card"
+            className="gs-wiki-paper max-w-xl w-full rounded-2xl p-5 space-y-4 text-left"
+          >
             <div className="flex items-start gap-3">
               <span className="gs-empty-medallion h-10 w-10 shrink-0">
-                <StudioIcon name="video" size="md" />
+                <StudioIcon name="loader" size="md" spin />
               </span>
               <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-[14px] font-semibold text-[var(--gs-text)]">
-                    Unity 原生实时画面推流（Live）
-                  </h3>
-                  <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px]">
-                    {inspection?.unityProjectSubdir
-                      ? `${inspection.unityProjectSubdir} · `
-                      : ""}
-                    {inspection?.unityVersion ?? "Unity"}
-                  </span>
-                  <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px]">
-                    {wsConnected ? "WS 已就绪" : "WS 连接中"}
-                  </span>
-                </div>
+                <h3 className="text-[14px] font-semibold text-[var(--gs-text)]">
+                  正在后台构建实时预览运行时…
+                </h3>
                 <p className="text-xs gs-text-muted leading-relaxed">
-                  不依赖 WebGL 导出，直连本机原生 Unity GPU 渲染管线，支持键鼠实时试玩、场景切换、Console 采集与 Worker QA 截帧核验。
+                  无需打开编辑器，构建完成后将自动启动隐藏运行时并接入画面。
                 </p>
               </div>
             </div>
-
-            {/* 双载体切换 */}
-            <div className="grid gap-2.5 sm:grid-cols-2">
+            <div className="gs-keep-dark gs-terminal rounded-xl border p-3 space-y-1.5 text-[11px] font-mono">
+              <pre className="max-h-36 overflow-auto whitespace-pre-wrap text-[var(--gs-terminal-text)]">
+                {(liveStatus?.buildLogTail ?? []).join("\n") || "正在执行静默增量构建…"}
+              </pre>
+            </div>
+            <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                data-testid="unity-live-carrier-editor"
-                onClick={() => {
-                  setCarrierTouched(true);
-                  setCarrier("editor_attach");
-                }}
-                className={`rounded-xl border p-3 text-left transition ${
-                  carrier === "editor_attach"
-                    ? "border-[var(--gs-accent)] bg-[var(--gs-surface)]"
-                    : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] hover:border-[var(--gs-border-strong)]"
-                }`}
+                onClick={() => void handleStopLive()}
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[var(--gs-text)]">
-                    附着运行中 Editor
-                  </span>
-                  <span
-                    className={`gs-badge px-1.5 py-0 text-[9.5px] ${
-                      editorRunning ? "gs-badge-success" : "gs-badge-neutral"
-                    }`}
-                  >
-                    {editorRunning
-                      ? "检测到 Editor 运行中"
-                      : hasDiscoveredEditor
-                        ? "Editor 未运行（可一键拉起）"
-                        : "未检测到 Unity Editor"}
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] gs-text-muted leading-relaxed">
-                  自动安装零 Git 污染 Edit/Play 双态 C# 桥接，直连 Unity Editor 实时画面并支持一键切入 Play。
-                </p>
-              </button>
-
-              <button
-                type="button"
-                data-testid="unity-live-carrier-standalone"
-                onClick={() => {
-                  setCarrierTouched(true);
-                  setCarrier("standalone_player");
-                }}
-                className={`rounded-xl border p-3 text-left transition ${
-                  carrier === "standalone_player"
-                    ? "border-[var(--gs-accent)] bg-[var(--gs-surface)]"
-                    : "border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] hover:border-[var(--gs-border-strong)]"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[var(--gs-text)]">
-                    后台 Standalone Player
-                  </span>
-                  <span
-                    className={`gs-badge px-1.5 py-0 text-[9.5px] ${
-                      standaloneReady ? "gs-badge-success" : "gs-badge-neutral"
-                    }`}
-                  >
-                    {standaloneReady ? "已缓存可秒启" : "免开 Editor"}
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] gs-text-muted leading-relaxed">
-                  增量构建原生 Player 并在后台 GPU 拉起，无观看者时自动休眠回收。
-                </p>
+                <StudioIcon name="stop" size="xs" />
+                <span>取消</span>
               </button>
             </div>
-
-            {carrier === "editor_attach" && !editorRunning && !hasDiscoveredEditor && (
-              <div
-                data-testid="unity-live-editor-missing-notice"
-                className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2 text-xs leading-relaxed"
-              >
-                未检测到运行中或已安装的 Unity Editor；当前模式通过工程内 C# 桥接推流 Unity 视口（macOS 不支持直接嵌入跨进程 Editor 窗口）。请在插件设置中指定 Unity Editor 路径，或改用「后台 Standalone Player」。
-              </div>
-            )}
-
-            {state === "starting" && (liveStatus?.carrier === "editor_attach" || carrier === "editor_attach") && (
-              <div className="gs-surface-subtle rounded-xl border p-3 flex items-center gap-2.5 text-xs text-[var(--gs-text)]">
-                <StudioIcon name="loader" size="sm" spin />
-                <span>
-                  {editorRunning
-                    ? "桥接脚本已零污染就绪（已加入 .git/info/exclude）；Unity Editor 完成脚本刷新后将在 Edit 与 Play 模式自动接入实时画面。"
-                    : "已写入 live-attach.json 并等待 Unity Editor 连接；若尚未启动，可点击「启动 Unity Editor 并接入」或手动打开工程。"}
-                </span>
-              </div>
-            )}
-
-            {(state === "building_player" ||
-              (liveStatus?.buildLogTail && liveStatus.buildLogTail.length > 0)) && (
-              <div className="gs-keep-dark gs-terminal rounded-xl border p-3 space-y-1.5 text-[11px] font-mono">
-                <div className="flex items-center gap-2 text-[var(--gs-terminal-muted)]">
-                  {state === "building_player" && (
-                    <StudioIcon name="loader" size="xs" spin />
-                  )}
-                  <span>Standalone Player 增量构建输出</span>
-                </div>
-                <pre className="max-h-32 overflow-auto whitespace-pre-wrap text-[var(--gs-terminal-text)]">
-                  {(liveStatus?.buildLogTail ?? []).join("\n") || "正在启动 Unity 批处理构建…"}
-                </pre>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
+          </div>
+        ) : isAutoStarting ? (
+          <div
+            data-testid="unity-live-auto-starting"
+            className="flex flex-col items-center justify-center gap-3 text-center px-6"
+          >
+            <StudioIcon name="loader" size="lg" spin tone="muted" />
+            <div className="space-y-1">
+              <p className="text-sm font-medium text-[var(--gs-text)]">
+                {state === "starting" ? "正在连接后台运行时…" : "正在启动实时预览…"}
+              </p>
+              <p className="text-xs gs-text-muted">
+                {standaloneReady
+                  ? "已命中本地缓存运行时，即将秒级呈现实机画面。"
+                  : wsConnected
+                    ? "正在准备无窗口实时渲染通道…"
+                    : "正在建立实时预览连接…"}
+              </p>
+            </div>
+          </div>
+        ) : userStopped && state === "idle" && !errorMsg ? (
+          <div
+            data-testid="unity-live-stopped-card"
+            className="gs-wiki-paper max-w-md w-full rounded-2xl p-6 text-center flex flex-col items-center gap-3.5"
+          >
+            <span className="gs-empty-medallion h-11 w-11">
+              <StudioIcon name="video" size="md" tone="muted" />
+            </span>
+            <div className="space-y-1">
+              <h3 className="text-[14px] font-semibold text-[var(--gs-text)]">
+                实时预览已停止
+              </h3>
+              <p className="text-xs gs-text-muted leading-relaxed">
+                后台运行时进程已回收，点击下方按钮可随时恢复。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 data-testid="unity-live-start-btn"
-                disabled={
-                  busyAction !== null ||
-                  state === "building_player" ||
-                  !inspection?.isUnityProject ||
-                  (carrier === "editor_attach" && !editorRunning && !hasDiscoveredEditor)
-                }
-                onClick={() =>
-                  void handleStartLive(
-                    false,
-                    carrier === "editor_attach" && !editorRunning && hasDiscoveredEditor,
-                  )
-                }
+                disabled={busyAction !== null || !inspection?.isUnityProject}
+                onClick={() => void handleStartLive(false)}
                 className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
               >
-                {busyAction === "start" ? (
-                  <StudioIcon name="loader" size="xs" spin />
-                ) : (
-                  <StudioIcon name="play" size="xs" />
-                )}
-                <span>
-                  {carrier === "editor_attach"
-                    ? editorRunning
-                      ? "准备并接入运行中 Editor"
-                      : hasDiscoveredEditor
-                        ? "启动 Unity Editor 并接入"
-                        : "未检测到 Unity Editor"
-                    : standaloneReady
-                      ? "启动原生 Player 推流"
-                      : "构建并启动原生 Player"}
-                </span>
+                <StudioIcon name="play" size="xs" />
+                <span>恢复实时预览</span>
               </button>
-
-              {carrier === "editor_attach" && !editorRunning && hasDiscoveredEditor && (
+              <button
+                type="button"
+                onClick={onBackToChat}
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium"
+              >
+                <StudioIcon name="message" size="xs" />
+                <span>返回总控对话</span>
+              </button>
+            </div>
+          </div>
+        ) : state === "error" || errorMsg ? (
+          <div
+            data-testid="unity-live-error-card"
+            className="gs-wiki-paper max-w-md w-full rounded-2xl p-6 text-center flex flex-col items-center gap-3.5"
+          >
+            <span className="gs-empty-medallion h-11 w-11">
+              <StudioIcon name="alert-triangle" size="md" tone="danger" />
+            </span>
+            <div className="space-y-1">
+              <h3 className="text-[14px] font-semibold text-[var(--gs-text)]">
+                实时预览暂未就绪
+              </h3>
+              <p className="text-xs gs-text-muted leading-relaxed break-words">
+                {errorMsg || liveStatus?.error || "启动后台运行时时遇到异常，请重试。"}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                data-testid="unity-live-start-btn"
+                disabled={busyAction !== null || !inspection?.isUnityProject}
+                onClick={() => void handleStartLive(false)}
+                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
+              >
+                <StudioIcon name="refresh" size="xs" />
+                <span>重试预览</span>
+              </button>
+              {inspection?.standaloneBuildReady && (
                 <button
                   type="button"
-                  data-testid="unity-live-wait-editor-btn"
-                  disabled={busyAction !== null || !inspection?.isUnityProject}
-                  onClick={() => void handleStartLive(false, false)}
-                  className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium disabled:opacity-50"
-                >
-                  <StudioIcon name="clock" size="xs" />
-                  <span>仅等待手动打开</span>
-                </button>
-              )}
-
-              {carrier === "standalone_player" && standaloneReady && (
-                <button
-                  type="button"
-                  data-testid="unity-live-rebuild-btn"
-                  disabled={busyAction !== null || state === "building_player"}
+                  disabled={busyAction !== null}
                   onClick={() => void handleStartLive(true)}
                   className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium disabled:opacity-50"
                 >
                   <StudioIcon name="wrench" size="xs" />
-                  <span>重新增量编译</span>
+                  <span>重新构建</span>
                 </button>
               )}
-
+            </div>
+          </div>
+        ) : (
+          <div
+            data-testid="unity-live-no-runtime-card"
+            className="gs-wiki-paper max-w-md w-full rounded-2xl p-6 text-center flex flex-col items-center gap-3.5"
+          >
+            <span className="gs-empty-medallion h-11 w-11">
+              <StudioIcon name="gamepad" size="md" tone="muted" />
+            </span>
+            <div className="space-y-1">
+              <h3 className="text-[14px] font-semibold text-[var(--gs-text)]">
+                未检测到可运行的 Unity 预览环境
+              </h3>
+              <p className="text-xs gs-text-muted leading-relaxed">
+                当前项目尚未缓存独立运行时，且本机未检测到可用构建环境。请在插件设置中配置 Unity 路径或切换至 WebGL 沙箱。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={onBackToChat}
@@ -1404,6 +1727,7 @@ export function UnityLiveStreamStage({
             </div>
           </div>
         )}
+        </div>
       </div>
 
       {/* Unity Console 底部抽屉 */}

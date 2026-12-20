@@ -102,6 +102,16 @@ describe("Unity Preview P0: nested UnityClient discovery, build subdirs, UnityLo
       "utf8",
     );
     fs.writeFileSync(
+      path.join(unitySub, "ProjectSettings", "ProjectSettings.asset"),
+      [
+        "PlayerSettings:",
+        "  defaultScreenOrientation: 0",
+        "  defaultScreenWidth: 1080",
+        "  defaultScreenHeight: 1920",
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    fs.writeFileSync(
       path.join(unitySub, "Assets", "Scenes", "Level1.unity"),
       "%YAML 1.1\n",
       "utf8",
@@ -154,6 +164,9 @@ describe("Unity Preview P0: nested UnityClient discovery, build subdirs, UnityLo
     expect(statusA.inspection.unityProjectSubdir).toBe("UnityClient");
     expect(statusA.inspection.unityProjectPath).toBe(fs.realpathSync(unitySub));
     expect(statusA.inspection.editorRunning).toBe(true);
+    expect(statusA.inspection.defaultScreenWidth).toBe(1080);
+    expect(statusA.inspection.defaultScreenHeight).toBe(1920);
+    expect(statusA.inspection.defaultOrientation).toBe("portrait");
     expect(statusA.inspection.scenes).toContain("Assets/Scenes/Level1.unity");
     expect(statusA.build.available).toBe(true);
     expect(statusA.build.source).toBe("workspace_build");
