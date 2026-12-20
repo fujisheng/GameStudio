@@ -2,7 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import {
   UNITY_GAME_PREVIEW_PLUGIN_ID,
@@ -919,6 +919,111 @@ describe("Unity Live Preview v3 Transport Arbitration, Binary WS & On-Demand Sna
         legacyJson.lastSubscriberState()?.effectiveTransport === "mjpeg_binary" &&
         legacyJson.lastSubscriberState()?.captureMode === "mjpeg_binary",
       "legacyJson requesting hw_h264 falls back to mjpeg_binary",
+    );
+  });
+
+  it("8. suppresses redundant state broadcasts and inspectUnityProject scans on rapid double-buffered activeSlot flips", async () => {
+    const { server, httpBase, cookie, workspace, project } = await startTestServer();
+    await fetch(`${httpBase}/api/projects/${project.id}/plugins/unity-preview/live/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        carrier: "editor_attach",
+        width: 1280,
+        height: 720,
+      }),
+    });
+
+    const attachPath = path.join(workspace, ".gamestudio", "unity-previews", "live-attach.json");
+    const bridge = await connectMockBridge(attachPath, {
+      nativePluginLoaded: true,
+      nativeSurfaceCapable: true,
+      hwEncoderAvailable: false,
+      graphicsApi: "Metal",
+    });
+    cleanups.push(async () => bridge.close());
+
+    const localClient = await openWsClient(httpBase, cookie, {
+      projectId: project.id,
+      clientKind: "desktop_local",
+      binaryFrames: "1",
+      supportsWebCodecs: "1",
+      supportsMseH264: "1",
+    });
+
+    await waitFor(
+      () => localClient.lastSubscriberState()?.captureMode === "native_surface",
+      "native_surface negotiated before slot flip storm",
+    );
+
+    const inspectSpy = vi.spyOn(server.ctx.unityPreviewService, "inspectUnityProject");
+    const baseSurface = {
+      kind: "macos_iosurface" as const,
+      surfaceId: 101,
+      secondarySurfaceId: 102,
+      activeSlot: 0 as 0 | 1,
+      sharedName: null,
+      width: 1280,
+      height: 720,
+      pixelFormat: "bgra8" as const,
+      flippedY: false,
+      generation: 1,
+      pid: 4321,
+    };
+
+    const stateCountBefore = localClient.jsonEvents.filter((e) => e.type === "state").length;
+    bridge.sendJson({ type: "surface_ready", ...baseSurface });
+    await waitFor(
+      () =>
+        localClient.jsonEvents.filter((e) => e.type === "state").length >=
+        stateCountBefore + 1,
+      "initial surface_ready broadcasts state",
+    );
+
+    const stateCountAfterFirst = localClient.jsonEvents.filter((e) => e.type === "state").length;
+    const inspectCountAfterFirst = inspectSpy.mock.calls.length;
+
+    // 30 rapid double-buffer activeSlot flips must not trigger WS state broadcasts or filesystem rescans
+    for (let i = 1; i <= 30; i++) {
+      bridge.sendJson({
+        type: "surface_ready",
+        ...baseSurface,
+        activeSlot: (i % 2) as 0 | 1,
+      });
+    }
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(localClient.jsonEvents.filter((e) => e.type === "state").length).toBe(
+      stateCountAfterFirst,
+    );
+    expect(inspectSpy.mock.calls.length).toBe(inspectCountAfterFirst);
+
+    // Explicit HTTP status call still reflects the latest activeSlot (30 % 2 === 0 -> 0)
+    bridge.sendJson({ type: "surface_ready", ...baseSurface, activeSlot: 1 });
+    await waitFor(async () => {
+      const res = await fetch(
+        `${httpBase}/api/projects/${project.id}/plugins/unity-preview/live/status`,
+        { headers: { Cookie: cookie } },
+      );
+      const status = (await res.json()) as UnityLiveStatus;
+      return status.nativeSurface?.activeSlot === 1;
+    }, "status reflects latest flipped activeSlot");
+
+    // Bumping generation MUST immediately broadcast a state event (reusing cached inspection)
+    const stateCountBeforeGenBump = localClient.jsonEvents.filter(
+      (e) => e.type === "state",
+    ).length;
+    bridge.sendJson({
+      type: "surface_ready",
+      ...baseSurface,
+      activeSlot: 1,
+      generation: 2,
+    });
+    await waitFor(
+      () =>
+        localClient.jsonEvents.filter((e) => e.type === "state").length ===
+        stateCountBeforeGenBump + 1,
+      "generation bump broadcasts state immediately",
     );
   });
 });

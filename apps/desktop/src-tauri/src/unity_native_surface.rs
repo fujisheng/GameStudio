@@ -244,6 +244,23 @@ pub fn resolve_active_iosurface_id(info: &UnityNativeSurfaceInfo) -> Option<u32>
     }
 }
 
+pub fn resolve_macos_iosurface_slots(info: &UnityNativeSurfaceInfo) -> Option<(u32, u32, i32)> {
+    let primary_id = info
+        .surface_id
+        .filter(|&id| id > 0)
+        .or_else(|| resolve_active_iosurface_id(info))?;
+    let secondary_id = info
+        .secondary_surface_id
+        .filter(|&id| id > 0 && id != primary_id)
+        .unwrap_or(0);
+    let active_slot = if info.active_slot == Some(1) && secondary_id > 0 {
+        1
+    } else {
+        0
+    };
+    Some((primary_id, secondary_id, active_slot))
+}
+
 pub fn is_valid_windows_shared_name(name: &str) -> bool {
     if name.contains('\0') {
         return false;
@@ -374,7 +391,9 @@ mod ffi {
     extern "C" {
         pub fn gs_macos_surface_attach(
             ns_view_ptr: *mut c_void,
-            surface_id: u32,
+            primary_surface_id: u32,
+            secondary_surface_id: u32,
+            active_slot: i32,
             flipped_y: i32,
             x: f64,
             y: f64,
@@ -388,7 +407,9 @@ mod ffi {
 
         pub fn gs_macos_surface_update(
             host: *mut GsMacosSurfaceHost,
-            surface_id: u32,
+            primary_surface_id: u32,
+            secondary_surface_id: u32,
+            active_slot: i32,
             flipped_y: i32,
             x: f64,
             y: f64,
@@ -409,6 +430,12 @@ mod ffi {
         ) -> i32;
 
         pub fn gs_macos_surface_detach(host: *mut GsMacosSurfaceHost);
+
+        #[cfg(test)]
+        pub fn gs_macos_surface_self_test_no_blank_wipe(
+            err_buf: *mut c_char,
+            err_buf_len: i32,
+        ) -> i32;
     }
 }
 
@@ -538,8 +565,9 @@ fn attach_platform(
     let app_for_main = app.clone();
     run_on_main_thread_sync(app, move || {
         let manager = app_for_main.state::<NativeSurfaceManager>();
-        let surface_id = resolve_active_iosurface_id(&params.surface)
-            .ok_or_else(|| "macOS IOSurface ID must be non-zero".to_string())?;
+        let (primary_surface_id, secondary_surface_id, active_slot) =
+            resolve_macos_iosurface_slots(&params.surface)
+                .ok_or_else(|| "macOS IOSurface ID must be non-zero".to_string())?;
         let flipped_y = if params.surface.flipped_y { 1 } else { 0 };
         let rect = params.rect;
         let visible = if rect_should_show(&rect) { 1 } else { 0 };
@@ -554,7 +582,9 @@ fn attach_platform(
             let rc = unsafe {
                 ffi::gs_macos_surface_update(
                     handle.0,
-                    surface_id,
+                    primary_surface_id,
+                    secondary_surface_id,
+                    active_slot,
                     flipped_y,
                     rect.x,
                     rect.y,
@@ -584,7 +614,9 @@ fn attach_platform(
         let host_ptr = unsafe {
             ffi::gs_macos_surface_attach(
                 ns_view_ptr,
-                surface_id,
+                primary_surface_id,
+                secondary_surface_id,
+                active_slot,
                 flipped_y,
                 rect.x,
                 rect.y,
@@ -1014,6 +1046,51 @@ mod tests {
 
         let zero_primary = sample_macos_surface(Some(0), Some(0));
         assert_eq!(resolve_active_iosurface_id(&zero_primary), None);
+    }
+
+    #[test]
+    fn resolves_macos_double_buffer_slots_and_normalizes_fallbacks() {
+        let slot0 = sample_macos_surface(Some(1001), Some(0));
+        assert_eq!(resolve_macos_iosurface_slots(&slot0), Some((1001, 2002, 0)));
+
+        let slot1 = sample_macos_surface(Some(1001), Some(1));
+        assert_eq!(resolve_macos_iosurface_slots(&slot1), Some((1001, 2002, 1)));
+
+        let mut dup = sample_macos_surface(Some(1001), Some(1));
+        dup.secondary_surface_id = Some(1001);
+        assert_eq!(resolve_macos_iosurface_slots(&dup), Some((1001, 0, 0)));
+
+        let mut missing_sec = sample_macos_surface(Some(1001), Some(1));
+        missing_sec.secondary_surface_id = Some(0);
+        assert_eq!(resolve_macos_iosurface_slots(&missing_sec), Some((1001, 0, 0)));
+
+        let zero_primary_with_sec = sample_macos_surface(Some(0), Some(1));
+        assert_eq!(
+            resolve_macos_iosurface_slots(&zero_primary_with_sec),
+            Some((2002, 0, 0))
+        );
+
+        let mut all_zero = sample_macos_surface(Some(0), Some(0));
+        all_zero.secondary_surface_id = None;
+        assert_eq!(resolve_macos_iosurface_slots(&all_zero), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_iosurface_layer_never_wipes_to_backing_store_across_ticks() {
+        let mut err_buf = [0 as std::ffi::c_char; 256];
+        let rc = unsafe {
+            ffi::gs_macos_surface_self_test_no_blank_wipe(
+                err_buf.as_mut_ptr(),
+                err_buf.len() as i32,
+            )
+        };
+        assert_eq!(
+            rc,
+            0,
+            "macOS IOSurface self-test failed ({rc}): {}",
+            read_c_err_buf(&err_buf)
+        );
     }
 
     #[test]

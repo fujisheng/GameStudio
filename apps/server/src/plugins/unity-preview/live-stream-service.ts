@@ -43,6 +43,40 @@ const MJPEG_MAX_WIDTH = 1280;
 const MJPEG_MAX_HEIGHT = 720;
 const MJPEG_MAX_FPS = 24;
 const DEFAULT_SNAPSHOT_TIMEOUT_MS = 3_000;
+const INSPECTION_CACHE_TTL_MS = 2_000;
+
+function isDoubleBufferedActiveSlotOnlyFlip(
+  prev: UnityNativeSurfaceInfo | null,
+  next: UnityNativeSurfaceInfo,
+): boolean {
+  if (
+    !prev ||
+    prev.kind !== "macos_iosurface" ||
+    next.kind !== "macos_iosurface"
+  ) {
+    return false;
+  }
+  if (
+    typeof next.surfaceId !== "number" ||
+    next.surfaceId <= 0 ||
+    typeof next.secondarySurfaceId !== "number" ||
+    next.secondarySurfaceId <= 0 ||
+    next.secondarySurfaceId === next.surfaceId
+  ) {
+    return false;
+  }
+  return (
+    prev.surfaceId === next.surfaceId &&
+    prev.secondarySurfaceId === next.secondarySurfaceId &&
+    (prev.sharedName ?? null) === (next.sharedName ?? null) &&
+    prev.width === next.width &&
+    prev.height === next.height &&
+    prev.pixelFormat === next.pixelFormat &&
+    prev.flippedY === next.flippedY &&
+    prev.generation === next.generation &&
+    prev.pid === next.pid
+  );
+}
 
 export interface UnityLiveSubscriberOptions {
   clientKind?: UnityLiveClientKind;
@@ -195,6 +229,13 @@ interface ProjectLiveSession {
   nextSubscriberId: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
   error: string | null;
+  cachedInspection: {
+    editorRunning: boolean;
+    bridgeInstalled: boolean;
+    standalonePlayerReady: boolean;
+    standalonePlayerPath: string | null;
+    updatedAt: number;
+  } | null;
 }
 
 function resolveStandaloneBuildOutputTarget(
@@ -327,25 +368,57 @@ export class UnityLiveStreamService {
         nextSubscriberId: 1,
         idleTimer: null,
         error: null,
+        cachedInspection: null,
       };
       this.sessions.set(projectId, sess);
     }
     return sess;
   }
 
-  getLiveStatus(projectId: string): UnityLiveStatus {
+  getLiveStatus(
+    projectId: string,
+    options?: { allowCachedInspection?: boolean },
+  ): UnityLiveStatus {
     this.opts.projectService.requireProjectById(projectId);
-    const inspection = this.opts.unityPreviewService.inspectUnityProject(projectId);
-    const storageRoot =
-      this.opts.unityPreviewService.resolvePreviewStorageRootForProject(projectId);
-    const target = resolveStandaloneBuildOutputTarget(storageRoot);
-    const actualExec =
-      process.platform === "darwin"
-        ? resolveActualMacExecutable(target.outputPath, target.executablePath)
-        : target.executablePath;
-    const standalonePlayerReady = fs.existsSync(actualExec);
-
     const sess = this.sessions.get(projectId);
+    const now = Date.now();
+    let editorRunning: boolean;
+    let bridgeInstalled: boolean;
+    let standalonePlayerReady: boolean;
+    let standalonePlayerPath: string | null;
+    if (
+      options?.allowCachedInspection &&
+      sess?.cachedInspection &&
+      now - sess.cachedInspection.updatedAt < INSPECTION_CACHE_TTL_MS
+    ) {
+      editorRunning = sess.cachedInspection.editorRunning;
+      bridgeInstalled = sess.cachedInspection.bridgeInstalled;
+      standalonePlayerReady = sess.cachedInspection.standalonePlayerReady;
+      standalonePlayerPath = sess.cachedInspection.standalonePlayerPath;
+    } else {
+      const inspection = this.opts.unityPreviewService.inspectUnityProject(projectId);
+      const storageRoot =
+        this.opts.unityPreviewService.resolvePreviewStorageRootForProject(projectId);
+      const target = resolveStandaloneBuildOutputTarget(storageRoot);
+      const actualExec =
+        process.platform === "darwin"
+          ? resolveActualMacExecutable(target.outputPath, target.executablePath)
+          : target.executablePath;
+      editorRunning = Boolean(inspection.editorRunning);
+      bridgeInstalled = Boolean(inspection.bridgeInstalled);
+      standalonePlayerReady = fs.existsSync(actualExec);
+      standalonePlayerPath = standalonePlayerReady ? actualExec : null;
+      if (sess) {
+        sess.cachedInspection = {
+          editorRunning,
+          bridgeInstalled,
+          standalonePlayerReady,
+          standalonePlayerPath,
+          updatedAt: now,
+        };
+      }
+    }
+
     const captureMode: UnityLiveCaptureMode = sess?.captureMode ?? "off";
     const transport: UnityLiveTransport =
       captureMode === "native_surface" ||
@@ -373,10 +446,10 @@ export class UnityLiveStreamService {
       isPaused: sess?.isPaused ?? false,
       subscribers: sess?.subscribers.size ?? 0,
       bridgeConnected: Boolean(sess?.bridgeSocket && sess.bridgeAuthenticated),
-      editorRunning: Boolean(inspection.editorRunning),
+      editorRunning,
       standalonePlayerReady,
-      standalonePlayerPath: standalonePlayerReady ? actualExec : null,
-      bridgeInstalled: Boolean(inspection.bridgeInstalled),
+      standalonePlayerPath,
+      bridgeInstalled,
       lastFrameAt: sess?.lastFrame?.ts ?? null,
       error: sess?.error ?? null,
       buildLogTail: sess?.buildLogTail ? [...sess.buildLogTail] : [],
@@ -405,7 +478,7 @@ export class UnityLiveStreamService {
     try {
       this.broadcast(sess, {
         type: "state",
-        status: this.getLiveStatus(sess.projectId),
+        status: this.getLiveStatus(sess.projectId, { allowCachedInspection: true }),
       });
     } catch {
       // ignore if project deleted
@@ -859,6 +932,7 @@ export class UnityLiveStreamService {
             }
             sess.bridgeSocket = socket;
             sess.bridgeAuthenticated = true;
+            sess.cachedInspection = null;
             sess.state = "streaming";
             sess.error = null;
             this.applyBridgeCapabilities(sess, msg);
@@ -881,6 +955,7 @@ export class UnityLiveStreamService {
       if (sess.bridgeSocket === socket) {
         sess.bridgeSocket = null;
         sess.bridgeAuthenticated = false;
+        sess.cachedInspection = null;
         sess.lastSentStreamModeKey = null;
         sess.lastSentStreamingActive = null;
         this.rejectPendingSnapshots(
@@ -912,8 +987,11 @@ export class UnityLiveStreamService {
       const raw = (msg.surface ?? msg) as Record<string, unknown>;
       const parsed = UnityNativeSurfaceInfoSchema.safeParse(raw);
       if (parsed.success) {
+        const prevSurface = sess.nativeSurface;
         sess.nativeSurface = parsed.data;
-        this.broadcastState(sess);
+        if (!isDoubleBufferedActiveSlotOnlyFlip(prevSurface, parsed.data)) {
+          this.broadcastState(sess);
+        }
       }
       return;
     }
@@ -1245,6 +1323,7 @@ export class UnityLiveStreamService {
 
     const sess = this.getOrCreateSession(projectId);
     await this.stopLiveSession(projectId);
+    sess.cachedInspection = null;
 
     const carrier: UnityLiveCarrier =
       input.carrier ??
@@ -1359,6 +1438,7 @@ export class UnityLiveStreamService {
       })
         .then(async () => {
           if (sess.state !== "building_player") return;
+          sess.cachedInspection = null;
           const builtExec =
             process.platform === "darwin"
               ? resolveActualMacExecutable(target.outputPath, target.executablePath)
@@ -1486,6 +1566,7 @@ export class UnityLiveStreamService {
     sess.measuredFps = 0;
     sess.frameTimestamps = [];
     sess.error = null;
+    sess.cachedInspection = null;
     this.broadcastState(sess);
     return this.getLiveStatus(projectId);
   }

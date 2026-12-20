@@ -46,7 +46,10 @@ struct GsMacosSurfaceHostInner {
     id<NSObject> miniaturize_observer = nil;
     id<NSObject> deminiaturize_observer = nil;
 
-    std::atomic<uint32_t> active_surface_id{0};
+    std::atomic<uint32_t> primary_surface_id{0};
+    std::atomic<uint32_t> secondary_surface_id{0};
+    std::atomic<int32_t> preferred_slot{0};
+    std::atomic<bool> preferred_slot_dirty{false};
     std::atomic<int32_t> flipped_y{0};
     std::atomic<bool> visible{false};
     std::atomic<bool> window_miniaturized{false};
@@ -54,9 +57,75 @@ struct GsMacosSurfaceHostInner {
     std::atomic<bool> stopped{false};
     std::atomic<bool> frame_pending{false};
 
+    uint32_t cached_slot_ids[2] = {0, 0};
+    IOSurfaceRef cached_surfaces[2] = {nullptr, nullptr};
+    uint32_t observed_seeds[2] = {0, 0};
+    bool seed_initialized[2] = {false, false};
+    int32_t bound_slot = -1;
     uint32_t bound_surface_id = 0;
+    uint32_t bound_surface_seed = 0;
     int32_t bound_flipped_y = -1;
+    bool has_bound_rect = false;
+    NSRect bound_frame = NSZeroRect;
+    BOOL bound_hidden = YES;
+    CGFloat bound_scale = 0.0;
 };
+
+void ReleaseCachedSurfacesOnMain(const std::shared_ptr<GsMacosSurfaceHostInner>& inner) {
+    if (!inner) return;
+    for (int i = 0; i < 2; ++i) {
+        if (inner->cached_surfaces[i]) {
+            CFRelease(inner->cached_surfaces[i]);
+            inner->cached_surfaces[i] = nullptr;
+        }
+        inner->cached_slot_ids[i] = 0;
+        inner->observed_seeds[i] = 0;
+        inner->seed_initialized[i] = false;
+    }
+    inner->bound_slot = -1;
+    inner->bound_surface_id = 0;
+    inner->bound_surface_seed = 0;
+}
+
+void SyncCachedSurfacesOnMain(const std::shared_ptr<GsMacosSurfaceHostInner>& inner) {
+    const uint32_t p_id = inner->primary_surface_id.load(std::memory_order_acquire);
+    const uint32_t raw_s_id = inner->secondary_surface_id.load(std::memory_order_acquire);
+    const uint32_t s_id = (raw_s_id > 0 && raw_s_id != p_id) ? raw_s_id : 0;
+    const uint32_t desired_ids[2] = {p_id, s_id};
+
+    const bool ids_changed =
+        desired_ids[0] != inner->cached_slot_ids[0] ||
+        desired_ids[1] != inner->cached_slot_ids[1];
+    if (ids_changed) {
+        ReleaseCachedSurfacesOnMain(inner);
+        for (int i = 0; i < 2; ++i) {
+            inner->cached_slot_ids[i] = desired_ids[i];
+            if (desired_ids[i] != 0) {
+                inner->cached_surfaces[i] = IOSurfaceLookup(desired_ids[i]);
+            }
+        }
+        return;
+    }
+
+    for (int i = 0; i < 2; ++i) {
+        if (desired_ids[i] != 0 && inner->cached_surfaces[i] == nullptr) {
+            inner->cached_surfaces[i] = IOSurfaceLookup(desired_ids[i]);
+            inner->seed_initialized[i] = false;
+        }
+    }
+}
+
+uint32_t NormalizeSecondarySurfaceId(uint32_t primary_surface_id, uint32_t secondary_surface_id) {
+    if (secondary_surface_id == 0 || secondary_surface_id == primary_surface_id) {
+        return 0;
+    }
+    IOSurfaceRef sec_probe = IOSurfaceLookup(secondary_surface_id);
+    if (!sec_probe) {
+        return 0;
+    }
+    CFRelease(sec_probe);
+    return secondary_surface_id;
+}
 
 void WriteErr(char* err_buf, int32_t err_buf_len, const char* msg) {
     if (!err_buf || err_buf_len <= 0 || !msg) return;
@@ -110,31 +179,105 @@ void StartDisplayLinkIfNeededOnMain(const std::shared_ptr<GsMacosSurfaceHostInne
 
 void ApplySurfaceFrameOnMain(const std::shared_ptr<GsMacosSurfaceHostInner>& inner) {
     if (!inner || inner->stopped.load(std::memory_order_acquire)) return;
-    if (!inner->view || !inner->surface_layer) return;
+    if (!inner->surface_layer) return;
 
-    const uint32_t sid = inner->active_surface_id.load(std::memory_order_acquire);
-    const int32_t flip = inner->flipped_y.load(std::memory_order_acquire);
-    if (sid == 0 || !inner->visible.load(std::memory_order_acquire) ||
+    if (!inner->visible.load(std::memory_order_acquire) ||
         inner->window_miniaturized.load(std::memory_order_acquire)) {
         return;
     }
 
-    IOSurfaceRef surface = IOSurfaceLookup(sid);
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    if (surface != nullptr) {
-        id surface_obj = CFBridgingRelease(surface);
-        inner->surface_layer.contents = surface_obj;
-        if (inner->bound_surface_id == sid) {
-            [inner->surface_layer setNeedsDisplay];
+    SyncCachedSurfacesOnMain(inner);
+
+    const bool has0 = inner->cached_surfaces[0] != nullptr;
+    const bool has1 = inner->cached_surfaces[1] != nullptr;
+    if (!has0 && !has1) {
+        if (inner->surface_layer.contents != nil || inner->bound_surface_id != 0) {
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            inner->surface_layer.contents = nil;
+            [CATransaction commit];
+            inner->bound_slot = -1;
+            inner->bound_surface_id = 0;
+            inner->bound_surface_seed = 0;
         }
-        inner->bound_surface_id = sid;
-    } else {
-        inner->surface_layer.contents = nil;
-        inner->bound_surface_id = 0;
+        return;
     }
 
-    if (inner->bound_flipped_y != flip) {
+    const uint32_t seed0 = has0 ? IOSurfaceGetSeed(inner->cached_surfaces[0]) : 0;
+    const uint32_t seed1 = has1 ? IOSurfaceGetSeed(inner->cached_surfaces[1]) : 0;
+    const bool changed0 = has0 && (!inner->seed_initialized[0] || seed0 != inner->observed_seeds[0]);
+    const bool changed1 = has1 && (!inner->seed_initialized[1] || seed1 != inner->observed_seeds[1]);
+    const int32_t pref = inner->preferred_slot.load(std::memory_order_acquire) == 1 ? 1 : 0;
+    const bool pref_dirty = inner->preferred_slot_dirty.exchange(false, std::memory_order_acq_rel);
+    const int32_t flip = inner->flipped_y.load(std::memory_order_acquire);
+
+    int32_t target_slot = -1;
+    if (inner->bound_slot < 0 ||
+        (inner->bound_slot == 0 && !has0) ||
+        (inner->bound_slot == 1 && !has1)) {
+        if (pref == 1 && has1) {
+            target_slot = 1;
+        } else if (has0) {
+            target_slot = 0;
+        } else {
+            target_slot = 1;
+        }
+    } else if (has0 && has1) {
+        const int32_t other = inner->bound_slot ^ 1;
+        const bool other_changed = (other == 0) ? changed0 : changed1;
+        const bool cur_changed = (inner->bound_slot == 0) ? changed0 : changed1;
+        if (other_changed) {
+            target_slot = other;
+        } else if (cur_changed) {
+            target_slot = inner->bound_slot;
+        } else if (pref_dirty && pref != inner->bound_slot) {
+            target_slot = pref;
+        } else {
+            target_slot = inner->bound_slot;
+        }
+    } else {
+        target_slot = has0 ? 0 : 1;
+    }
+
+    if (has0) {
+        inner->observed_seeds[0] = seed0;
+        inner->seed_initialized[0] = true;
+    }
+    if (has1) {
+        inner->observed_seeds[1] = seed1;
+        inner->seed_initialized[1] = true;
+    }
+
+    IOSurfaceRef target_surface = inner->cached_surfaces[target_slot];
+    const uint32_t target_id = inner->cached_slot_ids[target_slot];
+    const uint32_t target_seed = (target_slot == 0) ? seed0 : seed1;
+    const bool surface_changed =
+        (target_slot != inner->bound_slot) ||
+        (target_id != inner->bound_surface_id) ||
+        (target_seed != inner->bound_surface_seed) ||
+        (inner->surface_layer.contents == nil);
+    const bool flip_changed = (inner->bound_flipped_y != flip);
+
+    if (!surface_changed && !flip_changed) {
+        return;
+    }
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (surface_changed) {
+        // Never call -[CALayer setNeedsDisplay] on an IOSurface-backed plain CALayer:
+        // Core Animation's default -display replaces contents with a blank CABackingStore.
+        if (target_id == inner->bound_surface_id && inner->surface_layer.contents != nil) {
+            // Single-buffer in-place refresh: bounce contents within one atomic transaction.
+            inner->surface_layer.contents = nil;
+        }
+        inner->surface_layer.contents = (__bridge id)target_surface;
+        inner->bound_slot = target_slot;
+        inner->bound_surface_id = target_id;
+        inner->bound_surface_seed = target_seed;
+    }
+
+    if (flip_changed) {
         inner->surface_layer.transform =
             (flip != 0) ? CATransform3DMakeScale(1.0, -1.0, 1.0) : CATransform3DIdentity;
         inner->bound_flipped_y = flip;
@@ -174,14 +317,31 @@ void ApplyRectOnMain(
         scale = inner->view.window.backingScaleFactor;
     }
 
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    inner->view.frame = NSMakeRect(safe_x, ns_y, safe_w, safe_h);
-    inner->view.hidden = !effective_show;
-    inner->surface_layer.bounds = CGRectMake(0.0, 0.0, safe_w, safe_h);
-    inner->surface_layer.position = CGPointMake(safe_w * 0.5, safe_h * 0.5);
-    inner->surface_layer.contentsScale = scale;
-    [CATransaction commit];
+    const NSRect next_frame = NSMakeRect(safe_x, ns_y, safe_w, safe_h);
+    const BOOL next_hidden = !effective_show;
+    const bool rect_changed =
+        !inner->has_bound_rect ||
+        std::fabs(next_frame.origin.x - inner->bound_frame.origin.x) >= 0.001 ||
+        std::fabs(next_frame.origin.y - inner->bound_frame.origin.y) >= 0.001 ||
+        std::fabs(next_frame.size.width - inner->bound_frame.size.width) >= 0.001 ||
+        std::fabs(next_frame.size.height - inner->bound_frame.size.height) >= 0.001 ||
+        next_hidden != inner->bound_hidden ||
+        std::fabs(scale - inner->bound_scale) >= 0.001;
+
+    if (rect_changed) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        inner->view.frame = next_frame;
+        inner->view.hidden = next_hidden;
+        inner->surface_layer.bounds = CGRectMake(0.0, 0.0, safe_w, safe_h);
+        inner->surface_layer.position = CGPointMake(safe_w * 0.5, safe_h * 0.5);
+        inner->surface_layer.contentsScale = scale;
+        [CATransaction commit];
+        inner->has_bound_rect = true;
+        inner->bound_frame = next_frame;
+        inner->bound_hidden = next_hidden;
+        inner->bound_scale = scale;
+    }
 
     inner->visible.store(should_show == YES, std::memory_order_release);
     if (effective_show) {
@@ -291,7 +451,9 @@ extern "C" {
 
 GsMacosSurfaceHost* gs_macos_surface_attach(
     void* ns_view_ptr,
-    uint32_t surface_id,
+    uint32_t primary_surface_id,
+    uint32_t secondary_surface_id,
+    int32_t active_slot,
     int32_t flipped_y,
     double x,
     double y,
@@ -306,21 +468,27 @@ GsMacosSurfaceHost* gs_macos_surface_attach(
         WriteErr(err_buf, err_buf_len, "missing NSView handle");
         return nullptr;
     }
-    if (surface_id == 0) {
+    if (primary_surface_id == 0) {
         WriteErr(err_buf, err_buf_len, "IOSurface ID must be > 0");
         return nullptr;
     }
 
-    IOSurfaceRef probe = IOSurfaceLookup(surface_id);
+    IOSurfaceRef probe = IOSurfaceLookup(primary_surface_id);
     if (!probe) {
-        WriteErr(err_buf, err_buf_len, "IOSurfaceLookup failed for surface ID");
+        WriteErr(err_buf, err_buf_len, "IOSurfaceLookup failed for primary surface ID");
         return nullptr;
     }
     CFRelease(probe);
+    const uint32_t safe_secondary_id =
+        NormalizeSecondarySurfaceId(primary_surface_id, secondary_surface_id);
+    const int32_t safe_slot = (active_slot == 1 && safe_secondary_id > 0) ? 1 : 0;
 
     auto* host = new GsMacosSurfaceHost{std::make_shared<GsMacosSurfaceHostInner>()};
     auto inner = host->inner;
-    inner->active_surface_id.store(surface_id, std::memory_order_release);
+    inner->primary_surface_id.store(primary_surface_id, std::memory_order_release);
+    inner->secondary_surface_id.store(safe_secondary_id, std::memory_order_release);
+    inner->preferred_slot.store(safe_slot, std::memory_order_release);
+    inner->preferred_slot_dirty.store(true, std::memory_order_release);
     inner->flipped_y.store(flipped_y != 0 ? 1 : 0, std::memory_order_release);
 
     __block bool ok = false;
@@ -337,7 +505,7 @@ GsMacosSurfaceHost* gs_macos_surface_attach(
 
         GSUnitySurfaceView* view = [[GSUnitySurfaceView alloc] initWithFrame:NSZeroRect];
         view.wantsLayer = YES;
-        view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+        view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawNever;
         view.hidden = YES;
 
         CALayer* backing = view.layer;
@@ -404,7 +572,9 @@ GsMacosSurfaceHost* gs_macos_surface_attach(
 
 int32_t gs_macos_surface_update(
     GsMacosSurfaceHost* host,
-    uint32_t surface_id,
+    uint32_t primary_surface_id,
+    uint32_t secondary_surface_id,
+    int32_t active_slot,
     int32_t flipped_y,
     double x,
     double y,
@@ -413,13 +583,19 @@ int32_t gs_macos_surface_update(
     double dpr,
     int32_t visible
 ) {
-    if (!host || !host->inner || surface_id == 0) return -1;
-    IOSurfaceRef probe = IOSurfaceLookup(surface_id);
+    if (!host || !host->inner || primary_surface_id == 0) return -1;
+    IOSurfaceRef probe = IOSurfaceLookup(primary_surface_id);
     if (!probe) return -2;
     CFRelease(probe);
+    const uint32_t safe_secondary_id =
+        NormalizeSecondarySurfaceId(primary_surface_id, secondary_surface_id);
+    const int32_t safe_slot = (active_slot == 1 && safe_secondary_id > 0) ? 1 : 0;
 
     auto inner = host->inner;
-    inner->active_surface_id.store(surface_id, std::memory_order_release);
+    inner->primary_surface_id.store(primary_surface_id, std::memory_order_release);
+    inner->secondary_surface_id.store(safe_secondary_id, std::memory_order_release);
+    inner->preferred_slot.store(safe_slot, std::memory_order_release);
+    inner->preferred_slot_dirty.store(true, std::memory_order_release);
     inner->flipped_y.store(flipped_y != 0 ? 1 : 0, std::memory_order_release);
 
     RunOnMainSync(^{
@@ -455,6 +631,7 @@ void gs_macos_surface_detach(GsMacosSurfaceHost* host) {
         RunOnMainSync(^{
             UnregisterWindowObserversOnMain(inner);
             StopDisplayLinkOnMain(inner, true);
+            ReleaseCachedSurfacesOnMain(inner);
             if (inner->surface_layer) {
                 [CATransaction begin];
                 [CATransaction setDisableActions:YES];
@@ -470,6 +647,134 @@ void gs_macos_surface_detach(GsMacosSurfaceHost* host) {
         });
     }
     delete host;
+}
+
+int32_t gs_macos_surface_self_test_no_blank_wipe(char* err_buf, int32_t err_buf_len) {
+    @autoreleasepool {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        NSDictionary* props = @{
+            (__bridge NSString*)kIOSurfaceWidth: @64,
+            (__bridge NSString*)kIOSurfaceHeight: @64,
+            (__bridge NSString*)kIOSurfaceBytesPerElement: @4,
+            (__bridge NSString*)kIOSurfacePixelFormat: @(kCVPixelFormatType_32BGRA),
+            (__bridge NSString*)kIOSurfaceBytesPerRow: @(64 * 4),
+            (__bridge NSString*)kIOSurfaceAllocSize: @(64 * 64 * 4),
+            (__bridge NSString*)kIOSurfaceIsGlobal: @YES,
+        };
+#pragma clang diagnostic pop
+        IOSurfaceRef s0 = IOSurfaceCreate((__bridge CFDictionaryRef)props);
+        IOSurfaceRef s1 = IOSurfaceCreate((__bridge CFDictionaryRef)props);
+        if (!s0 || !s1) {
+            if (s0) CFRelease(s0);
+            if (s1) CFRelease(s1);
+            WriteErr(err_buf, err_buf_len, "failed to create global IOSurface test buffers");
+            return -1;
+        }
+        const uint32_t id0 = IOSurfaceGetID(s0);
+        const uint32_t id1 = IOSurfaceGetID(s1);
+
+        auto inner = std::make_shared<GsMacosSurfaceHostInner>();
+        CALayer* layer = [CALayer layer];
+        layer.bounds = CGRectMake(0.0, 0.0, 64.0, 64.0);
+        inner->surface_layer = layer;
+        inner->visible.store(true, std::memory_order_release);
+        inner->primary_surface_id.store(id0, std::memory_order_release);
+        inner->secondary_surface_id.store(id1, std::memory_order_release);
+        inner->preferred_slot.store(0, std::memory_order_release);
+        inner->preferred_slot_dirty.store(true, std::memory_order_release);
+
+        auto check_layer = [&](uint32_t expected_id, const char* phase) -> bool {
+            id contents = layer.contents;
+            if (!contents) {
+                WriteErr(err_buf, err_buf_len, phase);
+                return false;
+            }
+            if (CFGetTypeID((__bridge CFTypeRef)contents) != IOSurfaceGetTypeID()) {
+                WriteErr(err_buf, err_buf_len, phase);
+                return false;
+            }
+            if (IOSurfaceGetID((__bridge IOSurfaceRef)contents) != expected_id) {
+                WriteErr(err_buf, err_buf_len, phase);
+                return false;
+            }
+            return true;
+        };
+
+        // 1. 20 idle ticks + displayIfNeeded must keep slot 0 IOSurface intact (no CABackingStore wipe)
+        for (int i = 0; i < 20; ++i) {
+            ApplySurfaceFrameOnMain(inner);
+            [layer displayIfNeeded];
+            if (!check_layer(id0, "idle tick wiped or changed slot 0 IOSurface")) {
+                ReleaseCachedSurfacesOnMain(inner);
+                CFRelease(s0);
+                CFRelease(s1);
+                return -2;
+            }
+        }
+
+        // 2. Writing slot 1 increments seed1 -> automatic double-buffer flip to id1
+        IOSurfaceLock(s1, 0, nullptr);
+        IOSurfaceUnlock(s1, 0, nullptr);
+        ApplySurfaceFrameOnMain(inner);
+        [layer displayIfNeeded];
+        if (!check_layer(id1, "failed to flip to slot 1 on seed change")) {
+            ReleaseCachedSurfacesOnMain(inner);
+            CFRelease(s0);
+            CFRelease(s1);
+            return -3;
+        }
+
+        // 3. 10 idle ticks must keep slot 1 IOSurface intact
+        for (int i = 0; i < 10; ++i) {
+            ApplySurfaceFrameOnMain(inner);
+            [layer displayIfNeeded];
+            if (!check_layer(id1, "idle tick wiped or changed slot 1 IOSurface")) {
+                ReleaseCachedSurfacesOnMain(inner);
+                CFRelease(s0);
+                CFRelease(s1);
+                return -4;
+            }
+        }
+
+        // 4. Writing slot 0 increments seed0 -> automatic flip back to id0
+        IOSurfaceLock(s0, 0, nullptr);
+        IOSurfaceUnlock(s0, 0, nullptr);
+        ApplySurfaceFrameOnMain(inner);
+        [layer displayIfNeeded];
+        if (!check_layer(id0, "failed to flip back to slot 0 on seed change")) {
+            ReleaseCachedSurfacesOnMain(inner);
+            CFRelease(s0);
+            CFRelease(s1);
+            return -5;
+        }
+
+        // 5. Single-buffered mode (secondary = 0): writing s0 advances bound_surface_seed and preserves IOSurface
+        inner->secondary_surface_id.store(0, std::memory_order_release);
+        ApplySurfaceFrameOnMain(inner);
+        const uint32_t seed_before = inner->bound_surface_seed;
+        IOSurfaceLock(s0, 0, nullptr);
+        IOSurfaceUnlock(s0, 0, nullptr);
+        ApplySurfaceFrameOnMain(inner);
+        [layer displayIfNeeded];
+        if (inner->bound_surface_seed == seed_before ||
+            !check_layer(id0, "single-buffer refresh wiped or failed to keep IOSurface")) {
+            if (inner->bound_surface_seed == seed_before) {
+                WriteErr(err_buf, err_buf_len, "single-buffer seed did not advance");
+            }
+            ReleaseCachedSurfacesOnMain(inner);
+            CFRelease(s0);
+            CFRelease(s1);
+            return -6;
+        }
+
+        ReleaseCachedSurfacesOnMain(inner);
+        inner->surface_layer.contents = nil;
+        inner->surface_layer = nil;
+        CFRelease(s0);
+        CFRelease(s1);
+        return 0;
+    }
 }
 
 }  // extern "C"
