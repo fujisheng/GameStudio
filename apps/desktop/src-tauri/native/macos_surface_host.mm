@@ -36,11 +36,32 @@
 
 @end
 
+extern "C" {
+struct GsMacosSurfaceOverlay {
+    double corner_radius;
+    int32_t cutout_kind;
+    double cutout_x;
+    double cutout_y;
+    double cutout_w;
+    double cutout_h;
+    double cutout_radius;
+    int32_t show_safe_area;
+    double safe_top;
+    double safe_bottom;
+    double safe_left;
+    double safe_right;
+};
+}
+
 namespace {
 
 struct GsMacosSurfaceHostInner {
     GSUnitySurfaceView* view = nil;
     CALayer* surface_layer = nil;
+    CALayer* cutout_layer = nil;
+    CAShapeLayer* safe_area_layer = nil;
+    GsMacosSurfaceOverlay overlay{};
+    bool has_overlay = false;
     CVDisplayLinkRef display_link = nullptr;
     std::shared_ptr<GsMacosSurfaceHostInner>* callback_ctx = nullptr;
     id<NSObject> miniaturize_observer = nil;
@@ -285,6 +306,68 @@ void ApplySurfaceFrameOnMain(const std::shared_ptr<GsMacosSurfaceHostInner>& inn
     [CATransaction commit];
 }
 
+void ApplyOverlayOnMain(const std::shared_ptr<GsMacosSurfaceHostInner>& inner) {
+    if (!inner || inner->stopped.load(std::memory_order_acquire)) return;
+    if (!inner->view || !inner->view.layer) return;
+    CALayer* backing = inner->view.layer;
+    const CGFloat w = backing.bounds.size.width;
+    const CGFloat h = backing.bounds.size.height;
+    const GsMacosSurfaceOverlay ov = inner->overlay;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    const CGFloat max_r = std::min(w, h) * 0.5;
+    const CGFloat radius = inner->has_overlay && std::isfinite(ov.corner_radius)
+        ? std::clamp<CGFloat>(static_cast<CGFloat>(ov.corner_radius), 0.0, std::max<CGFloat>(0.0, max_r))
+        : 0.0;
+    backing.cornerRadius = radius;
+    backing.masksToBounds = YES;
+
+    if (inner->cutout_layer) {
+        const bool show_cutout = inner->has_overlay && ov.cutout_kind != 0 &&
+            std::isfinite(ov.cutout_w) && std::isfinite(ov.cutout_h) &&
+            ov.cutout_w > 0.0 && ov.cutout_h > 0.0;
+        if (show_cutout) {
+            const CGFloat cw = static_cast<CGFloat>(ov.cutout_w);
+            const CGFloat ch = static_cast<CGFloat>(ov.cutout_h);
+            const CGFloat cx = std::isfinite(ov.cutout_x) ? static_cast<CGFloat>(ov.cutout_x) : 0.0;
+            const CGFloat cy_top = std::isfinite(ov.cutout_y) ? static_cast<CGFloat>(ov.cutout_y) : 0.0;
+            const CGFloat cy = h - cy_top - ch;
+            const CGFloat cr = std::isfinite(ov.cutout_radius)
+                ? std::clamp<CGFloat>(static_cast<CGFloat>(ov.cutout_radius), 0.0, std::min(cw, ch) * 0.5)
+                : 0.0;
+            inner->cutout_layer.frame = CGRectMake(cx, cy, cw, ch);
+            inner->cutout_layer.cornerRadius = cr;
+            inner->cutout_layer.hidden = NO;
+        } else {
+            inner->cutout_layer.hidden = YES;
+        }
+    }
+
+    if (inner->safe_area_layer) {
+        const bool show_safe = inner->has_overlay && ov.show_safe_area != 0 && w > 2.0 && h > 2.0;
+        if (show_safe) {
+            const CGFloat st = std::isfinite(ov.safe_top) ? std::max<CGFloat>(0.0, static_cast<CGFloat>(ov.safe_top)) : 0.0;
+            const CGFloat sb = std::isfinite(ov.safe_bottom) ? std::max<CGFloat>(0.0, static_cast<CGFloat>(ov.safe_bottom)) : 0.0;
+            const CGFloat sl = std::isfinite(ov.safe_left) ? std::max<CGFloat>(0.0, static_cast<CGFloat>(ov.safe_left)) : 0.0;
+            const CGFloat sr = std::isfinite(ov.safe_right) ? std::max<CGFloat>(0.0, static_cast<CGFloat>(ov.safe_right)) : 0.0;
+            const CGFloat pad = (st == 0.0 && sb == 0.0 && sl == 0.0 && sr == 0.0) ? 1.0 : 0.0;
+            const CGFloat rx = sl + pad;
+            const CGFloat ry = sb + pad;
+            const CGFloat rw = std::max<CGFloat>(0.0, w - sl - sr - pad * 2.0);
+            const CGFloat rh = std::max<CGFloat>(0.0, h - st - sb - pad * 2.0);
+            inner->safe_area_layer.frame = CGRectMake(0.0, 0.0, w, h);
+            CGPathRef path = CGPathCreateWithRect(CGRectMake(rx, ry, rw, rh), nullptr);
+            inner->safe_area_layer.path = path;
+            CGPathRelease(path);
+            inner->safe_area_layer.hidden = NO;
+        } else {
+            inner->safe_area_layer.hidden = YES;
+        }
+    }
+    [CATransaction commit];
+}
+
 void ApplyRectOnMain(
     const std::shared_ptr<GsMacosSurfaceHostInner>& inner,
     double x,
@@ -342,6 +425,7 @@ void ApplyRectOnMain(
         inner->bound_hidden = next_hidden;
         inner->bound_scale = scale;
     }
+    ApplyOverlayOnMain(inner);
 
     inner->visible.store(should_show == YES, std::memory_order_release);
     if (effective_show) {
@@ -523,6 +607,20 @@ GsMacosSurfaceHost* gs_macos_surface_attach(
         surface_layer.masksToBounds = YES;
         [backing addSublayer:surface_layer];
 
+        CALayer* cutout_layer = [CALayer layer];
+        cutout_layer.backgroundColor = [NSColor colorWithSRGBRed:0.03 green:0.03 blue:0.04 alpha:1.0].CGColor;
+        cutout_layer.masksToBounds = YES;
+        cutout_layer.hidden = YES;
+        [backing addSublayer:cutout_layer];
+
+        CAShapeLayer* safe_area_layer = [CAShapeLayer layer];
+        safe_area_layer.fillColor = nil;
+        safe_area_layer.strokeColor = [NSColor colorWithSRGBRed:0.22 green:0.74 blue:0.97 alpha:0.9].CGColor;
+        safe_area_layer.lineWidth = 1.5;
+        safe_area_layer.lineDashPattern = @[@4, @3];
+        safe_area_layer.hidden = YES;
+        [backing addSublayer:safe_area_layer];
+
         [host_view addSubview:view positioned:NSWindowAbove relativeTo:nil];
 
         CVDisplayLinkRef link = nullptr;
@@ -549,6 +647,8 @@ GsMacosSurfaceHost* gs_macos_surface_attach(
 
         inner->view = view;
         inner->surface_layer = surface_layer;
+        inner->cutout_layer = cutout_layer;
+        inner->safe_area_layer = safe_area_layer;
         inner->display_link = link;
         inner->callback_ctx = ctx;
 
@@ -623,6 +723,23 @@ int32_t gs_macos_surface_update_rect(
     return 0;
 }
 
+int32_t gs_macos_surface_set_overlay(
+    GsMacosSurfaceHost* host,
+    const GsMacosSurfaceOverlay* overlay
+) {
+    if (!host || !host->inner) return -1;
+    auto inner = host->inner;
+    const bool has_ov = overlay != nullptr;
+    const GsMacosSurfaceOverlay copy = has_ov ? *overlay : GsMacosSurfaceOverlay{};
+    RunOnMainSync(^{
+        if (inner->stopped.load(std::memory_order_acquire)) return;
+        inner->has_overlay = has_ov;
+        inner->overlay = copy;
+        ApplyOverlayOnMain(inner);
+    });
+    return 0;
+}
+
 void gs_macos_surface_detach(GsMacosSurfaceHost* host) {
     if (!host) return;
     auto inner = host->inner;
@@ -632,6 +749,14 @@ void gs_macos_surface_detach(GsMacosSurfaceHost* host) {
             UnregisterWindowObserversOnMain(inner);
             StopDisplayLinkOnMain(inner, true);
             ReleaseCachedSurfacesOnMain(inner);
+            if (inner->safe_area_layer) {
+                [inner->safe_area_layer removeFromSuperlayer];
+                inner->safe_area_layer = nil;
+            }
+            if (inner->cutout_layer) {
+                [inner->cutout_layer removeFromSuperlayer];
+                inner->cutout_layer = nil;
+            }
             if (inner->surface_layer) {
                 [CATransaction begin];
                 [CATransaction setDisableActions:YES];
@@ -784,6 +909,72 @@ int32_t gs_macos_surface_self_test_aspect_gravity(char* err_buf, int32_t err_buf
         if (![layer.contentsGravity isEqualToString:kCAGravityResizeAspect]) {
             WriteErr(err_buf, err_buf_len, "surface layer contentsGravity is not kCAGravityResizeAspect");
             return -1;
+        }
+        return 0;
+    }
+}
+
+int32_t gs_macos_surface_self_test_device_overlay(char* err_buf, int32_t err_buf_len) {
+    @autoreleasepool {
+        GSUnitySurfaceView* view = [[GSUnitySurfaceView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 402.0, 874.0)];
+        view.wantsLayer = YES;
+        CALayer* backing = view.layer;
+        if (!backing) {
+            WriteErr(err_buf, err_buf_len, "failed to create backing layer");
+            return -1;
+        }
+        backing.bounds = CGRectMake(0.0, 0.0, 402.0, 874.0);
+        CALayer* cutout = [CALayer layer];
+        CAShapeLayer* safe = [CAShapeLayer layer];
+        [backing addSublayer:cutout];
+        [backing addSublayer:safe];
+
+        auto inner = std::make_shared<GsMacosSurfaceHostInner>();
+        inner->view = view;
+        inner->cutout_layer = cutout;
+        inner->safe_area_layer = safe;
+        inner->has_overlay = true;
+        inner->overlay = GsMacosSurfaceOverlay{
+            55.0,
+            1, // dynamic_island
+            138.0,
+            12.0,
+            126.0,
+            37.0,
+            18.5,
+            1,
+            62.0,
+            34.0,
+            0.0,
+            0.0,
+        };
+        ApplyOverlayOnMain(inner);
+
+        if (std::fabs(backing.cornerRadius - 55.0) > 0.01) {
+            WriteErr(err_buf, err_buf_len, "backing cornerRadius mismatch");
+            return -2;
+        }
+        if (cutout.hidden || std::fabs(cutout.frame.size.width - 126.0) > 0.01 ||
+            std::fabs(cutout.frame.origin.y - (874.0 - 12.0 - 37.0)) > 0.01) {
+            WriteErr(err_buf, err_buf_len, "cutout layer geometry mismatch");
+            return -3;
+        }
+        if (safe.hidden || safe.path == nullptr) {
+            WriteErr(err_buf, err_buf_len, "safe area layer not shown");
+            return -4;
+        }
+        const CGRect safe_bounds = CGPathGetBoundingBox(safe.path);
+        if (std::fabs(safe_bounds.origin.y - 34.0) > 0.01 ||
+            std::fabs(safe_bounds.size.height - (874.0 - 62.0 - 34.0)) > 0.01) {
+            WriteErr(err_buf, err_buf_len, "safe area rect bounds mismatch");
+            return -5;
+        }
+        inner->overlay.show_safe_area = 0;
+        inner->overlay.cutout_kind = 0;
+        ApplyOverlayOnMain(inner);
+        if (!safe.hidden || !cutout.hidden) {
+            WriteErr(err_buf, err_buf_len, "overlay layers failed to hide");
+            return -6;
         }
         return 0;
     }

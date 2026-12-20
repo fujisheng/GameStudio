@@ -331,6 +331,13 @@ struct BridgeState {
     std::atomic<double> virtual_pointer_norm_x{0.5};
     std::atomic<double> virtual_pointer_norm_y{0.5};
 
+    // Uncloaked Unity Editor GameView virtual pointer tracking (expires quickly so user cursor is never stuck)
+    std::atomic<bool> editor_pointer_active{false};
+    std::atomic<double> editor_pointer_win_x{0.0};
+    std::atomic<double> editor_pointer_win_y{0.0};
+    std::atomic<int64_t> editor_pointer_window_num{0};
+    std::atomic<double> editor_pointer_expire_uptime{0.0};
+
     BoundedPacketRing packet_ring;
 };
 
@@ -369,6 +376,17 @@ NSPoint GsHookedMouseLocationOutsideOfEventStream(NSWindow* self, SEL _cmd) {
                 (1.0 - norm_y) * bounds.size.height);
             return [self.contentView convertPoint:view_pt toView:nil];
         }
+    }
+    if (!g_state.window_cloaked.load(std::memory_order_acquire) &&
+        g_state.editor_pointer_active.load(std::memory_order_acquire) &&
+        self && static_cast<int64_t>([self windowNumber]) == g_state.editor_pointer_window_num.load(std::memory_order_acquire)) {
+        const double now_uptime = [[NSProcessInfo processInfo] systemUptime];
+        if (now_uptime <= g_state.editor_pointer_expire_uptime.load(std::memory_order_acquire)) {
+            return NSMakePoint(
+                g_state.editor_pointer_win_x.load(std::memory_order_acquire),
+                g_state.editor_pointer_win_y.load(std::memory_order_acquire));
+        }
+        g_state.editor_pointer_active.store(false, std::memory_order_release);
     }
     MouseLocationOutsideFn orig = LookupOrigMouseLocationImp(object_getClass(self));
     if (orig) {
@@ -1045,30 +1063,41 @@ GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_request_keyframe(void) {
 
 GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(int32_t cloak_enabled) {
     @autoreleasepool {
-        const bool enable = cloak_enabled != 0;
-        g_state.window_cloaked.store(enable, std::memory_order_release);
-        if (!enable) {
+        // mode 0 = uncloak + release App Nap
+        // mode 1 = cloak hidden standalone player + prevent App Nap
+        // mode 2 = prevent App Nap ONLY (keep Unity Editor window visible and interactive)
+        const bool prevent_app_nap = cloak_enabled != 0;
+        const bool enable_cloak = cloak_enabled == 1;
+        g_state.window_cloaked.store(enable_cloak, std::memory_order_release);
+        if (!enable_cloak) {
             g_state.virtual_pointer_active.store(false, std::memory_order_release);
+        }
+        if (cloak_enabled == 0) {
+            g_state.editor_pointer_active.store(false, std::memory_order_release);
         }
         {
             std::lock_guard<std::mutex> lock(g_state.mutex);
-            if (cloak_enabled && !g_state.app_nap_activity) {
+            if (prevent_app_nap && !g_state.app_nap_activity) {
                 NSActivityOptions opts = NSActivityUserInitiatedAllowingIdleSystemSleep |
                                          NSActivityLatencyCritical;
                 g_state.app_nap_activity = [[NSProcessInfo processInfo]
                     beginActivityWithOptions:opts
                                       reason:@"GameStudio Unity Live Preview"];
-            } else if (!cloak_enabled && g_state.app_nap_activity) {
+            } else if (!prevent_app_nap && g_state.app_nap_activity) {
                 [[NSProcessInfo processInfo] endActivity:g_state.app_nap_activity];
                 g_state.app_nap_activity = nil;
             }
+        }
+
+        if (cloak_enabled == 2) {
+            return 0;
         }
 
         dispatch_async(dispatch_get_main_queue(), ^{
             @autoreleasepool {
                 if (!NSApp) return;
                 for (NSWindow* win in [NSApp windows]) {
-                    if (enable) {
+                    if (enable_cloak) {
                         InstallMouseLocationHookForWindow(win);
                         [win setAlphaValue:0.0];
                         [win setIgnoresMouseEvents:YES];
@@ -1199,9 +1228,137 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
     }
 }
 
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_editor_pointer(
+    int32_t event_type,
+    float screen_x,
+    float screen_y,
+    int32_t button,
+    int32_t buttons_mask,
+    float delta_x,
+    float delta_y
+) {
+    @autoreleasepool {
+        static std::atomic<NSInteger> s_editor_event_number{100000};
+        const NSInteger ev_num = s_editor_event_number.fetch_add(1, std::memory_order_relaxed);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @autoreleasepool {
+                if (!NSApp) return;
+                NSArray<NSScreen*>* screens = [NSScreen screens];
+                CGFloat main_h = (screens && screens.count > 0) ? screens.firstObject.frame.size.height : 1080.0;
+                const NSPoint screen_pt = NSMakePoint(
+                    static_cast<CGFloat>(screen_x),
+                    main_h - static_cast<CGFloat>(screen_y));
+
+                NSWindow* target_win = nil;
+                NSWindow* fallback_win = nil;
+                CGFloat max_area = 0.0;
+                for (NSWindow* win in [NSApp windows]) {
+                    if (!win || !win.contentView || !win.isVisible) continue;
+                    const NSRect fr = win.frame;
+                    if (fr.size.width <= 1.0 || fr.size.height <= 1.0) continue;
+                    if (NSPointInRect(screen_pt, fr)) {
+                        target_win = win;
+                        break;
+                    }
+                    const CGFloat area = fr.size.width * fr.size.height;
+                    if (area > max_area) {
+                        max_area = area;
+                        fallback_win = win;
+                    }
+                }
+                if (!target_win) {
+                    target_win = fallback_win;
+                }
+                if (!target_win || !target_win.contentView) return;
+
+                InstallMouseLocationHookForWindow(target_win);
+                const NSPoint win_loc = [target_win convertPointFromScreen:screen_pt];
+                const double now_uptime = [[NSProcessInfo processInfo] systemUptime];
+                g_state.editor_pointer_win_x.store(win_loc.x, std::memory_order_release);
+                g_state.editor_pointer_win_y.store(win_loc.y, std::memory_order_release);
+                g_state.editor_pointer_window_num.store(static_cast<int64_t>([target_win windowNumber]), std::memory_order_release);
+                g_state.editor_pointer_expire_uptime.store(now_uptime + 0.35, std::memory_order_release);
+                g_state.editor_pointer_active.store(true, std::memory_order_release);
+
+                NSView* root = target_win.contentView;
+                NSView* superv = root.superview;
+                const NSPoint hit_pt = superv ? [superv convertPoint:win_loc fromView:nil] : win_loc;
+                NSView* target_view = [root hitTest:hit_pt] ?: root;
+
+                if (event_type == 3) {
+                    CGEventRef cg_ev = CGEventCreateScrollWheelEvent(
+                        nullptr,
+                        kCGScrollEventUnitPixel,
+                        2,
+                        static_cast<int32_t>(std::lround(-delta_y)),
+                        static_cast<int32_t>(std::lround(-delta_x)));
+                    if (cg_ev) {
+                        NSEvent* scroll_ev = [NSEvent eventWithCGEvent:cg_ev];
+                        if (scroll_ev) {
+                            [target_view scrollWheel:scroll_ev];
+                        }
+                        CFRelease(cg_ev);
+                    }
+                    return;
+                }
+
+                NSEventType ev_type = NSEventTypeMouseMoved;
+                if (event_type == 1) {
+                    ev_type = button == 1 ? NSEventTypeRightMouseDown
+                        : button == 2 ? NSEventTypeOtherMouseDown
+                        : NSEventTypeLeftMouseDown;
+                } else if (event_type == 2) {
+                    ev_type = button == 1 ? NSEventTypeRightMouseUp
+                        : button == 2 ? NSEventTypeOtherMouseUp
+                        : NSEventTypeLeftMouseUp;
+                } else if (event_type == 0) {
+                    if ((buttons_mask & 1) != 0) ev_type = NSEventTypeLeftMouseDragged;
+                    else if ((buttons_mask & 2) != 0) ev_type = NSEventTypeRightMouseDragged;
+                    else if ((buttons_mask & 4) != 0) ev_type = NSEventTypeOtherMouseDragged;
+                    else ev_type = NSEventTypeMouseMoved;
+                } else {
+                    return;
+                }
+
+                NSEvent* ev = [NSEvent
+                    mouseEventWithType:ev_type
+                              location:win_loc
+                         modifierFlags:0
+                             timestamp:now_uptime
+                          windowNumber:[target_win windowNumber]
+                               context:nil
+                           eventNumber:ev_num
+                            clickCount:1
+                              pressure:(event_type == 1 || (buttons_mask != 0 && event_type == 0)) ? 1.0f : 0.0f];
+                if (!ev) return;
+
+                if (event_type == 1) {
+                    if (button == 1) [target_view rightMouseDown:ev];
+                    else if (button == 2) [target_view otherMouseDown:ev];
+                    else [target_view mouseDown:ev];
+                } else if (event_type == 2) {
+                    if (button == 1) [target_view rightMouseUp:ev];
+                    else if (button == 2) [target_view otherMouseUp:ev];
+                    else [target_view mouseUp:ev];
+                    if (buttons_mask == 0) {
+                        g_state.editor_pointer_expire_uptime.store(now_uptime + 0.05, std::memory_order_release);
+                    }
+                } else if (event_type == 0) {
+                    if ((buttons_mask & 1) != 0) [target_view mouseDragged:ev];
+                    else if ((buttons_mask & 2) != 0) [target_view rightMouseDragged:ev];
+                    else if ((buttons_mask & 4) != 0) [target_view otherMouseDragged:ev];
+                    else [target_view mouseMoved:ev];
+                }
+            }
+        });
+        return 0;
+    }
+}
+
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void) {
     std::lock_guard<std::mutex> lock(g_state.mutex);
     g_state.virtual_pointer_active.store(false, std::memory_order_release);
+    g_state.editor_pointer_active.store(false, std::memory_order_release);
     ReleaseEncoderLocked();
     ReleaseEncodeSurfaceLocked();
     ReleaseSurfacesLocked();

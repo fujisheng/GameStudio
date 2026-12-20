@@ -146,6 +146,23 @@ namespace GameStudio.Preview.Live
         );
 
         [DllImport("GameStudioUnityBridge")]
+        private static extern int gs_bridge_inject_editor_pointer(
+            int eventType,
+            float screenX,
+            float screenY,
+            int button,
+            int buttonsMask,
+            float deltaX,
+            float deltaY
+        );
+
+        public static Rect SimulatedSafeArea { get; private set; }
+        public static Vector4 SimulatedSafeAreaInsets { get; private set; }
+        public static string SimulatedCutoutType { get; private set; } = "none";
+        public static string SimulatedDeviceProfileId { get; private set; } = "responsive";
+        public static event Action<Rect, string> OnSimulatedSafeAreaChanged;
+
+        [DllImport("GameStudioUnityBridge")]
         private static extern void gs_bridge_shutdown();
 
         private static GameStudioLiveBridge _instance;
@@ -182,6 +199,7 @@ namespace GameStudio.Preview.Live
         private NetworkStream _stream;
         private Thread _readerThread;
         private volatile bool _running;
+        private volatile bool _helloSent;
         private volatile bool _streamingActive = true;
         private bool _capturePending;
         private float _capturePendingSince;
@@ -206,6 +224,11 @@ namespace GameStudio.Preview.Live
         private int _pendingResolutionVerifyFrames;
         private int _lastAppliedWindowWidth;
         private int _lastAppliedWindowHeight;
+        private bool _hasSimulatedSafeArea;
+        private float _simSafeTopNorm;
+        private float _simSafeBottomNorm;
+        private float _simSafeLeftNorm;
+        private float _simSafeRightNorm;
 
         private readonly object _sendLock = new object();
         private readonly ConcurrentQueue<string> _incomingJson = new ConcurrentQueue<string>();
@@ -234,6 +257,13 @@ namespace GameStudio.Preview.Live
             public int quality = 75;
             public int width = 1280;
             public int height = 720;
+            public bool hasSafeArea;
+            public float safeTop;
+            public float safeBottom;
+            public float safeLeft;
+            public float safeRight;
+            public string cutoutType = "none";
+            public string profileId = "responsive";
         }
 
         [Serializable]
@@ -247,6 +277,16 @@ namespace GameStudio.Preview.Live
             public int quality;
             public int width;
             public int height;
+            public bool autoEnterPlay;
+            public string sceneName;
+            public int bridgeVersion;
+            public bool hasSafeArea;
+            public float safeTop;
+            public float safeBottom;
+            public float safeLeft;
+            public float safeRight;
+            public string cutoutType;
+            public string profileId;
         }
 
         private static bool TryResolveLaunchConfig(out BridgeLaunchConfig cfg)
@@ -272,7 +312,14 @@ namespace GameStudio.Preview.Live
                 return true;
             }
 
-            // Editor attach mode: inspect .gamestudio/unity-previews/*/live-attach.json
+            // Editor attach mode: check GAMESTUDIO_LIVE_ATTACH_FILE env first, then direct live-attach.json,
+            // then immediate non-.app subdirectories (never recurse into standalone-player/*.app bundles).
+            var attachFiles = new List<string>();
+            var envAttachPath = Environment.GetEnvironmentVariable("GAMESTUDIO_LIVE_ATTACH_FILE");
+            if (!string.IsNullOrEmpty(envAttachPath) && File.Exists(envAttachPath))
+            {
+                attachFiles.Add(envAttachPath);
+            }
             var projectDir = Directory.GetParent(Application.dataPath)?.FullName;
             var candidates = new List<string>();
             if (!string.IsNullOrEmpty(projectDir))
@@ -286,30 +333,56 @@ namespace GameStudio.Preview.Live
             }
             foreach (var root in candidates)
             {
-                if (!Directory.Exists(root)) continue;
-                var files = Directory.GetFiles(root, "live-attach.json", SearchOption.AllDirectories);
-                Array.Sort(files, (a, b) => File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a)));
-                foreach (var file in files)
+                try
                 {
-                    try
+                    if (!Directory.Exists(root)) continue;
+                    var directFile = Path.Combine(root, "live-attach.json");
+                    if (File.Exists(directFile) && !attachFiles.Contains(directFile))
                     {
-                        var parsed = JsonUtility.FromJson<AttachFilePayload>(File.ReadAllText(file, Encoding.UTF8));
-                        if (parsed != null && parsed.port > 0 && !string.IsNullOrEmpty(parsed.token))
+                        attachFiles.Add(directFile);
+                    }
+                    foreach (var subDir in Directory.GetDirectories(root))
+                    {
+                        var dirName = Path.GetFileName(subDir);
+                        if (string.Equals(dirName, "standalone-player", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (dirName.EndsWith(".app", StringComparison.OrdinalIgnoreCase)) continue;
+                        var subFile = Path.Combine(subDir, "live-attach.json");
+                        if (File.Exists(subFile) && !attachFiles.Contains(subFile))
                         {
-                            cfg.host = string.IsNullOrEmpty(parsed.host) ? "127.0.0.1" : parsed.host;
-                            cfg.port = parsed.port;
-                            cfg.token = parsed.token;
-                            cfg.projectId = parsed.projectId ?? "";
-                            cfg.carrier = "editor_attach";
-                            cfg.fps = parsed.targetFps > 0 ? Mathf.Clamp(parsed.targetFps, 5, 120) : 24;
-                            cfg.quality = parsed.quality > 0 ? Mathf.Clamp(parsed.quality, 30, 95) : 75;
-                            cfg.width = parsed.width > 0 ? Mathf.Clamp(parsed.width, 320, 3840) : 1280;
-                            cfg.height = parsed.height > 0 ? Mathf.Clamp(parsed.height, 240, 2160) : 720;
-                            return true;
+                            attachFiles.Add(subFile);
                         }
                     }
-                    catch { }
                 }
+                catch { }
+            }
+            attachFiles.Sort((a, b) => File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a)));
+            foreach (var file in attachFiles)
+            {
+                try
+                {
+                    var parsed = JsonUtility.FromJson<AttachFilePayload>(File.ReadAllText(file, Encoding.UTF8));
+                    if (parsed != null && parsed.port > 0 && !string.IsNullOrEmpty(parsed.token))
+                    {
+                        cfg.host = string.IsNullOrEmpty(parsed.host) ? "127.0.0.1" : parsed.host;
+                        cfg.port = parsed.port;
+                        cfg.token = parsed.token;
+                        cfg.projectId = parsed.projectId ?? "";
+                        cfg.carrier = "editor_attach";
+                        cfg.fps = parsed.targetFps > 0 ? Mathf.Clamp(parsed.targetFps, 5, 120) : 24;
+                        cfg.quality = parsed.quality > 0 ? Mathf.Clamp(parsed.quality, 30, 95) : 75;
+                        cfg.width = parsed.width > 0 ? Mathf.Clamp(parsed.width, 160, 3840) : 1280;
+                        cfg.height = parsed.height > 0 ? Mathf.Clamp(parsed.height, 120, 2160) : 720;
+                        cfg.hasSafeArea = parsed.hasSafeArea;
+                        cfg.safeTop = parsed.safeTop;
+                        cfg.safeBottom = parsed.safeBottom;
+                        cfg.safeLeft = parsed.safeLeft;
+                        cfg.safeRight = parsed.safeRight;
+                        cfg.cutoutType = string.IsNullOrEmpty(parsed.cutoutType) ? "none" : parsed.cutoutType;
+                        cfg.profileId = string.IsNullOrEmpty(parsed.profileId) ? "responsive" : parsed.profileId;
+                        return true;
+                    }
+                }
+                catch { }
             }
             return false;
         }
@@ -373,6 +446,194 @@ namespace GameStudio.Preview.Live
             }
         }
 
+        private void ApplySimulatedSafeArea(float topNorm, float bottomNorm, float leftNorm, float rightNorm, string cutoutType, string profileId)
+        {
+            _hasSimulatedSafeArea = true;
+            _simSafeTopNorm = Mathf.Clamp(topNorm, 0f, 0.5f);
+            _simSafeBottomNorm = Mathf.Clamp(bottomNorm, 0f, 0.5f);
+            _simSafeLeftNorm = Mathf.Clamp(leftNorm, 0f, 0.5f);
+            _simSafeRightNorm = Mathf.Clamp(rightNorm, 0f, 0.5f);
+            SimulatedCutoutType = string.IsNullOrEmpty(cutoutType) ? "none" : cutoutType;
+            SimulatedDeviceProfileId = string.IsNullOrEmpty(profileId) ? "responsive" : profileId;
+            UpdateSimulatedSafeAreaRect();
+        }
+
+        private void UpdateSimulatedSafeAreaRect()
+        {
+            float w = Mathf.Max(1, _captureWidth);
+            float h = Mathf.Max(1, _captureHeight);
+            if (!_hasSimulatedSafeArea)
+            {
+                SimulatedSafeArea = new Rect(0f, 0f, w, h);
+                SimulatedSafeAreaInsets = Vector4.zero;
+                return;
+            }
+            float topPx = _simSafeTopNorm * h;
+            float bottomPx = _simSafeBottomNorm * h;
+            float leftPx = _simSafeLeftNorm * w;
+            float rightPx = _simSafeRightNorm * w;
+            float safeW = Mathf.Max(1f, w - leftPx - rightPx);
+            float safeH = Mathf.Max(1f, h - topPx - bottomPx);
+            // Unity Screen.safeArea uses bottom-left origin
+            SimulatedSafeArea = new Rect(leftPx, bottomPx, safeW, safeH);
+            SimulatedSafeAreaInsets = new Vector4(topPx, rightPx, bottomPx, leftPx);
+            try { OnSimulatedSafeAreaChanged?.Invoke(SimulatedSafeArea, SimulatedCutoutType); } catch { }
+        }
+
+#if UNITY_EDITOR
+        public static bool ApplyEditorGameViewSize(int width, int height)
+        {
+            try
+            {
+                int w = Mathf.Clamp((width / 2) * 2, 160, 3840);
+                int h = Mathf.Clamp((height / 2) * 2, 120, 2160);
+                const string label = "GameStudio Preview";
+                var editorAsm = typeof(Editor).Assembly;
+                var gameViewType = editorAsm.GetType("UnityEditor.GameView");
+                var sizesType = editorAsm.GetType("UnityEditor.GameViewSizes");
+                var sizeType = editorAsm.GetType("UnityEditor.GameViewSize");
+                var sizeEnumType = editorAsm.GetType("UnityEditor.GameViewSizeType");
+                if (gameViewType == null || sizesType == null || sizeType == null || sizeEnumType == null)
+                {
+                    return false;
+                }
+                var instProp = sizesType.GetProperty("instance", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.FlattenHierarchy);
+                var sizesInst = instProp?.GetValue(null);
+                var curGroupProp = sizesType.GetProperty("currentGroup", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+                var group = curGroupProp?.GetValue(sizesInst);
+                if (group == null) return false;
+
+                var gType = group.GetType();
+                var getBuiltin = gType.GetMethod("GetBuiltinCount");
+                var getTotal = gType.GetMethod("GetTotalCount");
+                var getSize = gType.GetMethod("GetGameViewSize");
+                var addCustom = gType.GetMethod("AddCustomSize");
+                var removeCustom = gType.GetMethod("RemoveCustomSize");
+                if (getBuiltin == null || getTotal == null || getSize == null || addCustom == null || removeCustom == null)
+                {
+                    return false;
+                }
+                int builtinCount = (int)getBuiltin.Invoke(group, null);
+                int totalCount = (int)getTotal.Invoke(group, null);
+                var textProp = sizeType.GetProperty("baseText");
+                var widthProp = sizeType.GetProperty("width");
+                var heightProp = sizeType.GetProperty("height");
+
+                int targetIdx = -1;
+                for (int i = builtinCount; i < totalCount; i++)
+                {
+                    var item = getSize.Invoke(group, new object[] { i });
+                    if (item == null) continue;
+                    string itemText = textProp?.GetValue(item) as string;
+                    if (itemText == label)
+                    {
+                        int iw = widthProp != null ? (int)widthProp.GetValue(item) : 0;
+                        int ih = heightProp != null ? (int)heightProp.GetValue(item) : 0;
+                        if (iw == w && ih == h)
+                        {
+                            targetIdx = i;
+                        }
+                        else
+                        {
+                            removeCustom.Invoke(group, new object[] { i });
+                            totalCount--;
+                        }
+                        break;
+                    }
+                }
+                if (targetIdx < 0)
+                {
+                    var fixedEnum = Enum.ToObject(sizeEnumType, 1);
+                    var newSize = Activator.CreateInstance(sizeType, new object[] { fixedEnum, w, h, label });
+                    addCustom.Invoke(group, new object[] { newSize });
+                    targetIdx = (int)getTotal.Invoke(group, null) - 1;
+                }
+
+                EditorWindow gv = null;
+                var existing = Resources.FindObjectsOfTypeAll(gameViewType);
+                if (existing != null && existing.Length > 0)
+                {
+                    gv = existing[0] as EditorWindow;
+                }
+                if (gv == null)
+                {
+                    gv = EditorWindow.GetWindow(gameViewType, false, "Game", false);
+                }
+                if (gv == null) return false;
+                try { gv.Show(); } catch { }
+
+                var lowResProp = gameViewType.GetProperty("lowResolutionForAspectRatios", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                if (lowResProp != null && lowResProp.CanWrite)
+                {
+                    try { lowResProp.SetValue(gv, false); } catch { }
+                }
+
+                var sizeCb = gameViewType.GetMethod("SizeSelectionCallback", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                if (sizeCb != null)
+                {
+                    sizeCb.Invoke(gv, new object[] { targetIdx, null });
+                }
+                else
+                {
+                    var selProp = gameViewType.GetProperty("selectedSizeIndex", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    selProp?.SetValue(gv, targetIdx);
+                }
+                var updateZoom = gameViewType.GetMethod("UpdateZoomAreaAndParent", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                try { updateZoom?.Invoke(gv, null); } catch { }
+                gv.Repaint();
+                EditorApplication.QueuePlayerLoopUpdate();
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool TryGetEditorGameViewScreenRect(out Rect screenRect)
+        {
+            screenRect = default;
+            try
+            {
+                var editorAsm = typeof(Editor).Assembly;
+                var gameViewType = editorAsm.GetType("UnityEditor.GameView");
+                if (gameViewType == null) return false;
+                var existing = Resources.FindObjectsOfTypeAll(gameViewType);
+                if (existing == null || existing.Length == 0) return false;
+                var gv = existing[0] as EditorWindow;
+                if (gv == null) return false;
+                var pos = gv.position;
+                Rect renderRect = new Rect(0f, 21f, pos.width, Mathf.Max(1f, pos.height - 21f));
+                const System.Reflection.BindingFlags flags =
+                    System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.NonPublic;
+                var targetInViewProp = gameViewType.GetProperty("targetInView", flags);
+                if (targetInViewProp != null)
+                {
+                    var val = (Rect)targetInViewProp.GetValue(gv);
+                    if (val.width > 10f && val.height > 10f) renderRect = val;
+                }
+                else
+                {
+                    var renderRectProp = gameViewType.GetProperty("gameViewRenderRect", flags);
+                    if (renderRectProp != null)
+                    {
+                        var val = (Rect)renderRectProp.GetValue(gv);
+                        if (val.width > 10f && val.height > 10f) renderRect = val;
+                    }
+                }
+                if (renderRect.width <= 10f || renderRect.height <= 10f) return false;
+                screenRect = new Rect(pos.x + renderRect.x, pos.y + renderRect.y, renderRect.width, renderRect.height);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+#endif
+
         private void ApplyPlayerResolution(int requestedW, int requestedH)
         {
             int reqW = requestedW > 0 ? Mathf.Clamp(requestedW, 160, 3840) : _captureWidth;
@@ -408,12 +669,27 @@ namespace GameStudio.Preview.Live
                 _pendingResolutionVerifyFrames = 8;
                 RecloakBackgroundWindowIfNeeded();
             }
+#if UNITY_EDITOR
+            else if (_carrier == "editor_attach")
+            {
+                ApplyEditorGameViewSize(_captureWidth, _captureHeight);
+                _lastAppliedWindowWidth = _captureWidth;
+                _lastAppliedWindowHeight = _captureHeight;
+                _pendingResolutionVerifyFrames = 10;
+            }
+#endif
+            UpdateSimulatedSafeAreaRect();
             ApplyNativeConfig();
         }
 
         private void SyncActualScreenResolutionIfDiverged(bool forceStateOnSync)
         {
-            if (_carrier != "standalone_player" || _useOffscreenCameraCapture) return;
+            if (_useOffscreenCameraCapture) return;
+#if UNITY_EDITOR
+            if (_carrier != "standalone_player" && _carrier != "editor_attach") return;
+#else
+            if (_carrier != "standalone_player") return;
+#endif
             int actualW = Screen.width;
             int actualH = Screen.height;
             if (actualW < 160 || actualH < 120) return;
@@ -443,6 +719,7 @@ namespace GameStudio.Preview.Live
                 _streamHeight = _captureHeight;
             }
             RecloakBackgroundWindowIfNeeded();
+            UpdateSimulatedSafeAreaRect();
             ApplyNativeConfig();
             if (forceStateOnSync && _running)
             {
@@ -498,12 +775,37 @@ namespace GameStudio.Preview.Live
 #endif
 
             ProbeNativePlugin();
+            if (cfg.hasSafeArea)
+            {
+                ApplySimulatedSafeArea(cfg.safeTop, cfg.safeBottom, cfg.safeLeft, cfg.safeRight, cfg.cutoutType, cfg.profileId);
+            }
+            else
+            {
+                UpdateSimulatedSafeAreaRect();
+            }
             RecloakBackgroundWindowIfNeeded();
+#if UNITY_EDITOR
+            if (_carrier == "editor_attach")
+            {
+                if (_nativePluginLoaded)
+                {
+                    try { gs_bridge_configure_background_window(2); }
+                    catch (DllNotFoundException) { DisableNativePluginFallback(); }
+                    catch (EntryPointNotFoundException) { DisableNativePluginFallback(); }
+                    catch { }
+                }
+                ApplyEditorGameViewSize(_captureWidth, _captureHeight);
+                _lastAppliedWindowWidth = _captureWidth;
+                _lastAppliedWindowHeight = _captureHeight;
+                _pendingResolutionVerifyFrames = 10;
+            }
+#endif
             if (_carrier == "standalone_player" && (Screen.width != cfg.width || Screen.height != cfg.height))
             {
                 ApplyPlayerResolution(cfg.width, cfg.height);
             }
 
+            Debug.Log("[GameStudioLiveBridge] Initialize carrier=" + _carrier + " target=" + _host + ":" + _port + " size=" + _captureWidth + "x" + _captureHeight + " native=" + _nativePluginLoaded);
             ConnectBridge();
             StartCoroutine(CaptureLoop());
         }
@@ -518,6 +820,27 @@ namespace GameStudio.Preview.Live
             int quality,
             int width,
             int height
+        )
+        {
+            EnsureAttachedInEditorPlayMode(host, port, token, projectId, fps, quality, width, height, false, 0f, 0f, 0f, 0f, "none", "responsive");
+        }
+
+        public static void EnsureAttachedInEditorPlayMode(
+            string host,
+            int port,
+            string token,
+            string projectId,
+            int fps,
+            int quality,
+            int width,
+            int height,
+            bool hasSafeArea,
+            float safeTop,
+            float safeBottom,
+            float safeLeft,
+            float safeRight,
+            string cutoutType,
+            string profileId
         )
         {
             if (port <= 0 || string.IsNullOrEmpty(token)) return;
@@ -535,8 +858,11 @@ namespace GameStudio.Preview.Live
                 _instance._carrier = "editor_attach";
                 _instance._targetFps = Mathf.Clamp(fps > 0 ? fps : 24, 5, 120);
                 _instance._jpegQuality = Mathf.Clamp(quality > 0 ? quality : 75, 30, 95);
-                _instance._captureWidth = Mathf.Clamp(width > 0 ? width : 1280, 320, 3840);
-                _instance._captureHeight = Mathf.Clamp(height > 0 ? height : 720, 240, 2160);
+                if (hasSafeArea)
+                {
+                    _instance.ApplySimulatedSafeArea(safeTop, safeBottom, safeLeft, safeRight, cutoutType, profileId);
+                }
+                _instance.ApplyPlayerResolution(width > 0 ? width : 1280, height > 0 ? height : 720);
                 _instance.ReconnectBridge();
                 return;
             }
@@ -549,8 +875,15 @@ namespace GameStudio.Preview.Live
                 carrier = "editor_attach",
                 fps = Mathf.Clamp(fps > 0 ? fps : 24, 5, 120),
                 quality = Mathf.Clamp(quality > 0 ? quality : 75, 30, 95),
-                width = Mathf.Clamp(width > 0 ? width : 1280, 320, 3840),
-                height = Mathf.Clamp(height > 0 ? height : 720, 240, 2160),
+                width = Mathf.Clamp(width > 0 ? width : 1280, 160, 3840),
+                height = Mathf.Clamp(height > 0 ? height : 720, 120, 2160),
+                hasSafeArea = hasSafeArea,
+                safeTop = safeTop,
+                safeBottom = safeBottom,
+                safeLeft = safeLeft,
+                safeRight = safeRight,
+                cutoutType = string.IsNullOrEmpty(cutoutType) ? "none" : cutoutType,
+                profileId = string.IsNullOrEmpty(profileId) ? "responsive" : profileId,
             };
             var go = new GameObject("[GameStudioLiveBridge]");
             DontDestroyOnLoad(go);
@@ -561,6 +894,7 @@ namespace GameStudio.Preview.Live
         private void ReconnectBridge()
         {
             _running = false;
+            _helloSent = false;
             try { _stream?.Close(); } catch { }
             try { _client?.Close(); } catch { }
             _stream = null;
@@ -660,9 +994,13 @@ namespace GameStudio.Preview.Live
                 _client.NoDelay = true;
                 _client.Connect(_host, _port);
                 _stream = _client.GetStream();
+                _helloSent = false;
                 _running = true;
 
+                // MUST send hello before any Debug.Log so HandleUnityLog never races ahead of auth.
                 SendJson(BuildHelloJson());
+                _helloSent = true;
+                Debug.Log("[GameStudioLiveBridge] Connected to " + _host + ":" + _port + " carrier=" + _carrier);
 
                 _readerThread = new Thread(ReadLoop) { IsBackground = true };
                 _readerThread.Start();
@@ -730,7 +1068,7 @@ namespace GameStudio.Preview.Live
 
         private void HandleUnityLog(string condition, string stackTrace, LogType type)
         {
-            if (!_running) return;
+            if (!_running || !_helloSent) return;
             string level = type == LogType.Exception ? "exception"
                 : type == LogType.Error || type == LogType.Assert ? "error"
                 : type == LogType.Warning ? "warning"
@@ -817,6 +1155,12 @@ namespace GameStudio.Preview.Live
             }
             if (_running)
             {
+#if UNITY_EDITOR
+                if (_carrier == "editor_attach" && ((_streamingActive && _captureMode != "off") || _pendingSnapshots.Count > 0))
+                {
+                    EditorApplication.QueuePlayerLoopUpdate();
+                }
+#endif
                 SyncActualScreenResolutionIfDiverged(true);
             }
         }
@@ -850,6 +1194,13 @@ namespace GameStudio.Preview.Live
             public string code;
             public string key;
             public string text;
+            public bool hasSafeArea;
+            public float safeTop;
+            public float safeBottom;
+            public float safeLeft;
+            public float safeRight;
+            public string cutoutType;
+            public string profileId;
         }
 
         private void ProcessIncomingCommand(string json)
@@ -1014,7 +1365,17 @@ namespace GameStudio.Preview.Live
                     if (cmd.quality > 0) _jpegQuality = Mathf.Clamp(cmd.quality, 30, 95);
                     ApplyNativeConfig();
                     break;
+                case "exit_play":
+#if UNITY_EDITOR
+                    SessionState.SetBool("GameStudio.LivePreview.AutoEnteredPlay", false);
+                    EditorApplication.isPlaying = false;
+#endif
+                    return;
                 case "set_resolution":
+                    if (cmd.hasSafeArea)
+                    {
+                        ApplySimulatedSafeArea(cmd.safeTop, cmd.safeBottom, cmd.safeLeft, cmd.safeRight, cmd.cutoutType, cmd.profileId);
+                    }
                     ApplyPlayerResolution(cmd.width, cmd.height);
                     SendJson(BuildStateJson(true));
                     return;
@@ -1153,9 +1514,9 @@ namespace GameStudio.Preview.Live
                 _mouseButtonsMask = (ushort)(cmd.buttons & 7);
             }
 
-            // 1. Native OS window mouse event injection (feeds Unity Legacy Input.GetMouseButton / Input.mousePosition in hidden windows)
+            // 1. Native OS window mouse event injection (feeds Unity Legacy Input.GetMouseButton / Input.mousePosition in hidden players and Editor GameView)
             bool nativeInjected = false;
-            if (_nativePluginLoaded && _carrier == "standalone_player")
+            if (_nativePluginLoaded)
             {
                 int nativeType = cmd.inputType == "pointer_move" ? 0
                     : cmd.inputType == "pointer_down" ? 1
@@ -1164,13 +1525,30 @@ namespace GameStudio.Preview.Live
                     : -1;
                 if (nativeType >= 0)
                 {
-                    try
+                    if (_carrier == "standalone_player")
                     {
-                        nativeInjected = gs_bridge_inject_pointer(nativeType, normX, normY, btn, _mouseButtonsMask, cmd.deltaX, cmd.deltaY) == 0;
+                        try
+                        {
+                            nativeInjected = gs_bridge_inject_pointer(nativeType, normX, normY, btn, _mouseButtonsMask, cmd.deltaX, cmd.deltaY) == 0;
+                        }
+                        catch (EntryPointNotFoundException) { }
+                        catch (DllNotFoundException) { }
+                        catch { }
                     }
-                    catch (EntryPointNotFoundException) { }
-                    catch (DllNotFoundException) { }
-                    catch { }
+#if UNITY_EDITOR
+                    else if (_carrier == "editor_attach" && TryGetEditorGameViewScreenRect(out var gvRect))
+                    {
+                        try
+                        {
+                            float screenX = gvRect.x + normX * gvRect.width;
+                            float screenY = gvRect.y + normY * gvRect.height;
+                            nativeInjected = gs_bridge_inject_editor_pointer(nativeType, screenX, screenY, btn, _mouseButtonsMask, cmd.deltaX, cmd.deltaY) == 0;
+                        }
+                        catch (EntryPointNotFoundException) { }
+                        catch (DllNotFoundException) { }
+                        catch { }
+                    }
+#endif
                 }
             }
 
@@ -1783,6 +2161,7 @@ namespace GameStudio.Preview.Live
         private void OnDestroy()
         {
             _running = false;
+            _helloSent = false;
             Application.logMessageReceived -= HandleUnityLog;
             if (_nativePluginLoaded)
             {
@@ -1791,6 +2170,7 @@ namespace GameStudio.Preview.Live
                 {
                     _captureMode = "off";
                     ApplyNativeConfig();
+                    gs_bridge_configure_background_window(0);
                 }
                 catch { }
 #else
@@ -2105,6 +2485,9 @@ namespace GameStudio.Preview.Live
         [DllImport("GameStudioUnityBridge")]
         private static extern void gs_bridge_request_keyframe();
 
+        [DllImport("GameStudioUnityBridge")]
+        private static extern int gs_bridge_configure_background_window(int cloakEnabled);
+
         [Serializable]
         private sealed class AttachFilePayload
         {
@@ -2116,6 +2499,16 @@ namespace GameStudio.Preview.Live
             public int quality;
             public int width;
             public int height;
+            public bool autoEnterPlay;
+            public string sceneName;
+            public int bridgeVersion;
+            public bool hasSafeArea;
+            public float safeTop;
+            public float safeBottom;
+            public float safeLeft;
+            public float safeRight;
+            public string cutoutType;
+            public string profileId;
         }
 
         [Serializable]
@@ -2137,14 +2530,32 @@ namespace GameStudio.Preview.Live
             public int streamHeight;
             public int streamFps;
             public int bitrateKbps;
+            public bool hasSafeArea;
+            public float safeTop;
+            public float safeBottom;
+            public float safeLeft;
+            public float safeRight;
+            public string cutoutType;
+            public string profileId;
         }
 
         private static readonly object _sendLock = new object();
         private static readonly ConcurrentQueue<string> _incomingJson = new ConcurrentQueue<string>();
         private static readonly ConcurrentQueue<string> _pendingSnapshots = new ConcurrentQueue<string>();
 
+        private const string AUTO_PLAY_SESSION_KEY = "GameStudio.LivePreview.AutoEnteredPlay";
+        private const string AUTO_PLAY_TOKEN_KEY = "GameStudio.LivePreview.AutoPlayToken";
+        private const int COMPILED_BRIDGE_VERSION = 3;
+
         private static double _nextPollTime;
         private static double _nextCaptureTime;
+        private static double _nextAutoPlayAttemptTime;
+        private static bool _refreshTriggeredForVersion;
+        private static bool _appNapDisabled;
+        private static bool _inputModalSuppressed;
+        private static bool _loggedFirstUpdate;
+        private static string _lastLoggedAttachKey = "";
+        private static string _reportedCompileErrorToken = "";
         private static bool _nativePluginLoaded;
         private static bool _nativeSurfaceCapable;
         private static bool _hwEncoderAvailable;
@@ -2180,14 +2591,104 @@ namespace GameStudio.Preview.Live
 
         static GameStudioEditorLiveBridge()
         {
+            Debug.Log("[GameStudioEditorLiveBridge] Initialized (dataPath=" + Application.dataPath + ", compiledBridgeVersion=" + COMPILED_BRIDGE_VERSION + ")");
+            var initialAttach = FindLatestAttachFile();
+            if (initialAttach != null && initialAttach.autoEnterPlay)
+            {
+                SuppressInputSystemRestartModalIfAutoPlay();
+            }
             EditorApplication.update += OnEditorUpdate;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
             AssemblyReloadEvents.beforeAssemblyReload += DisconnectEditMode;
             EditorApplication.quitting += DisconnectEditMode;
         }
 
+        private static void SuppressInputSystemRestartModalIfAutoPlay()
+        {
+            try
+            {
+                Type stateMgrType = null;
+                Type legacyObjType = null;
+                Type initType = null;
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (stateMgrType == null)
+                    {
+                        stateMgrType = asm.GetType("UnityEngine.InputSystem.Editor.InputSystemStateManager", false);
+                    }
+                    if (legacyObjType == null)
+                    {
+                        legacyObjType = asm.GetType("UnityEngine.InputSystem.Editor.InputSystemObject", false);
+                    }
+                    if (initType == null)
+                    {
+                        initType = asm.GetType("UnityEngine.InputSystem.Editor.InputSystemEditorInitializer", false);
+                    }
+                }
+                const System.Reflection.BindingFlags instFlags =
+                    System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.NonPublic;
+                bool flippedAny = false;
+                bool foundManager = false;
+
+                void MarkObjects(Type t)
+                {
+                    if (t == null) return;
+                    var objs = Resources.FindObjectsOfTypeAll(t);
+                    if (objs == null) return;
+                    var fld = t.GetField("newInputBackendsCheckedAsEnabled", instFlags);
+                    if (fld == null) return;
+                    for (int i = 0; i < objs.Length; i++)
+                    {
+                        var o = objs[i];
+                        if (o == null) continue;
+                        foundManager = true;
+                        if (!(bool)fld.GetValue(o))
+                        {
+                            fld.SetValue(o, true);
+                            flippedAny = true;
+                        }
+                    }
+                }
+
+                MarkObjects(stateMgrType);
+                MarkObjects(legacyObjType);
+
+                if (initType != null)
+                {
+                    var domFld = initType.GetField(
+                        "s_DomainStateManager",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public
+                    );
+                    var domObj = domFld?.GetValue(null);
+                    if (domObj != null)
+                    {
+                        foundManager = true;
+                        var flagFld = domObj.GetType().GetField("newInputBackendsCheckedAsEnabled", instFlags);
+                        if (flagFld != null && !(bool)flagFld.GetValue(domObj))
+                        {
+                            flagFld.SetValue(domObj, true);
+                            flippedAny = true;
+                        }
+                    }
+                }
+
+                if (flippedAny)
+                {
+                    Debug.Log("[GameStudioEditorLiveBridge] Suppressed InputSystem restart modal for auto-Play session (non-destructive, equivalent to Don't Enable)");
+                }
+                if (foundManager || (stateMgrType == null && legacyObjType == null && initType == null))
+                {
+                    _inputModalSuppressed = true;
+                }
+            }
+            catch { }
+        }
+
         private static void OnPlayModeChanged(PlayModeStateChange state)
         {
+            Debug.Log("[GameStudioEditorLiveBridge] PlayModeChanged: " + state);
             if (state == PlayModeStateChange.ExitingEditMode || state == PlayModeStateChange.EnteredPlayMode)
             {
                 DisconnectEditMode();
@@ -2198,57 +2699,118 @@ namespace GameStudio.Preview.Live
         {
             try
             {
-                var projectDir = Directory.GetParent(Application.dataPath)?.FullName;
-                var candidates = new List<string>();
-                if (!string.IsNullOrEmpty(projectDir))
-                {
-                    candidates.Add(Path.Combine(projectDir, ".gamestudio", "unity-previews"));
-                    var parentDir = Directory.GetParent(projectDir)?.FullName;
-                    if (!string.IsNullOrEmpty(parentDir))
-                    {
-                        candidates.Add(Path.Combine(parentDir, ".gamestudio", "unity-previews"));
-                    }
-                }
                 string bestPath = null;
                 DateTime bestTime = DateTime.MinValue;
-                foreach (var root in candidates)
+                void ConsiderFile(string file)
                 {
-                    if (!Directory.Exists(root)) continue;
-                    var files = Directory.GetFiles(root, "live-attach.json", SearchOption.AllDirectories);
-                    foreach (var file in files)
+                    if (string.IsNullOrEmpty(file) || !File.Exists(file)) return;
+                    var wt = File.GetLastWriteTimeUtc(file);
+                    if (bestPath == null || wt > bestTime)
                     {
-                        var wt = File.GetLastWriteTimeUtc(file);
-                        if (wt > bestTime)
+                        bestTime = wt;
+                        bestPath = file;
+                    }
+                }
+
+                var envAttachPath = Environment.GetEnvironmentVariable("GAMESTUDIO_LIVE_ATTACH_FILE");
+                if (!string.IsNullOrEmpty(envAttachPath) && File.Exists(envAttachPath))
+                {
+                    bestPath = envAttachPath;
+                }
+                else
+                {
+                    var projectDir = Directory.GetParent(Application.dataPath)?.FullName;
+                    var candidates = new List<string>();
+                    if (!string.IsNullOrEmpty(projectDir))
+                    {
+                        candidates.Add(Path.Combine(projectDir, ".gamestudio", "unity-previews"));
+                        var parentDir = Directory.GetParent(projectDir)?.FullName;
+                        if (!string.IsNullOrEmpty(parentDir))
                         {
-                            bestTime = wt;
-                            bestPath = file;
+                            candidates.Add(Path.Combine(parentDir, ".gamestudio", "unity-previews"));
+                        }
+                    }
+                    foreach (var root in candidates)
+                    {
+                        if (!Directory.Exists(root)) continue;
+                        ConsiderFile(Path.Combine(root, "live-attach.json"));
+                        foreach (var subDir in Directory.GetDirectories(root))
+                        {
+                            var dirName = Path.GetFileName(subDir);
+                            if (string.Equals(dirName, "standalone-player", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (dirName.EndsWith(".app", StringComparison.OrdinalIgnoreCase)) continue;
+                            ConsiderFile(Path.Combine(subDir, "live-attach.json"));
                         }
                     }
                 }
+
                 if (bestPath == null) return null;
                 var parsed = JsonUtility.FromJson<AttachFilePayload>(File.ReadAllText(bestPath, Encoding.UTF8));
                 if (parsed == null || parsed.port <= 0 || string.IsNullOrEmpty(parsed.token)) return null;
                 if (string.IsNullOrEmpty(parsed.host)) parsed.host = "127.0.0.1";
+                var key = bestPath + "|" + parsed.port + "|" + parsed.token + "|" + parsed.autoEnterPlay + "|" + parsed.width + "x" + parsed.height + "|" + parsed.bridgeVersion;
+                if (key != _lastLoggedAttachKey)
+                {
+                    _lastLoggedAttachKey = key;
+                    Debug.Log("[GameStudioEditorLiveBridge] Found attach file: " + bestPath + " port=" + parsed.port + " autoEnterPlay=" + parsed.autoEnterPlay + " size=" + parsed.width + "x" + parsed.height + " bridgeVersion=" + parsed.bridgeVersion);
+                }
                 return parsed;
             }
-            catch
+            catch (Exception ex)
             {
+                Debug.LogWarning("[GameStudioEditorLiveBridge] FindLatestAttachFile failed: " + ex.Message);
                 return null;
             }
         }
 
         private static void OnEditorUpdate()
         {
+            if (!_loggedFirstUpdate)
+            {
+                _loggedFirstUpdate = true;
+                Debug.Log("[GameStudioEditorLiveBridge] First OnEditorUpdate tick (isPlaying=" + EditorApplication.isPlaying + ", isCompiling=" + EditorApplication.isCompiling + ", isUpdating=" + EditorApplication.isUpdating + ")");
+            }
             double now = EditorApplication.timeSinceStartup;
             if (now >= _nextPollTime)
             {
-                _nextPollTime = now + 0.5;
+                _nextPollTime = now + 0.4;
                 var attach = FindLatestAttachFile();
                 if (attach == null)
                 {
                     if (_running) DisconnectEditMode();
+                    if (SessionState.GetBool(AUTO_PLAY_SESSION_KEY, false))
+                    {
+                        SessionState.SetBool(AUTO_PLAY_SESSION_KEY, false);
+                        if (EditorApplication.isPlaying)
+                        {
+                            EditorApplication.isPlaying = false;
+                        }
+                    }
+                    return;
                 }
-                else if (EditorApplication.isPlaying)
+                if (!_appNapDisabled)
+                {
+                    _appNapDisabled = true;
+                    try { gs_bridge_configure_background_window(2); }
+                    catch (DllNotFoundException) { }
+                    catch (EntryPointNotFoundException) { }
+                    catch { }
+                }
+                if (attach.autoEnterPlay && !_inputModalSuppressed)
+                {
+                    SuppressInputSystemRestartModalIfAutoPlay();
+                }
+                if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+                {
+                    return;
+                }
+                if (attach.bridgeVersion > COMPILED_BRIDGE_VERSION && !_refreshTriggeredForVersion)
+                {
+                    _refreshTriggeredForVersion = true;
+                    AssetDatabase.Refresh();
+                    return;
+                }
+                if (EditorApplication.isPlaying)
                 {
                     if (_running) DisconnectEditMode();
                     GameStudioLiveBridge.EnsureAttachedInEditorPlayMode(
@@ -2259,12 +2821,79 @@ namespace GameStudio.Preview.Live
                         attach.targetFps,
                         attach.quality,
                         attach.width,
-                        attach.height
+                        attach.height,
+                        attach.hasSafeArea,
+                        attach.safeTop,
+                        attach.safeBottom,
+                        attach.safeLeft,
+                        attach.safeRight,
+                        attach.cutoutType,
+                        attach.profileId
                     );
+                    EditorApplication.QueuePlayerLoopUpdate();
                 }
                 else if (!EditorApplication.isPlayingOrWillChangePlaymode)
                 {
-                    if (!_running || _connectedPort != attach.port || _connectedToken != attach.token)
+                    if (attach.autoEnterPlay)
+                    {
+                        if (EditorUtility.scriptCompilationFailed)
+                        {
+                            if (!_running || _connectedPort != attach.port || _connectedToken != attach.token)
+                            {
+                                ConnectEditMode(attach);
+                            }
+                            if (_reportedCompileErrorToken != attach.token)
+                            {
+                                _reportedCompileErrorToken = attach.token;
+                                SendJson("{\\"type\\":\\"bridge_error\\",\\"message\\":\\"Unity 工程存在脚本编译错误，无法自动进入 Play 模式，请修复脚本错误后将自动重连。\\"}");
+                            }
+                        }
+                        else if (now >= _nextAutoPlayAttemptTime)
+                        {
+                            _nextAutoPlayAttemptTime = now + 1.5;
+                            var activeScene = SceneManager.GetActiveScene();
+                            if (!activeScene.isDirty)
+                            {
+                                if (!string.IsNullOrEmpty(attach.sceneName))
+                                {
+                                    var targetName = Path.GetFileNameWithoutExtension(attach.sceneName);
+                                    if (!string.Equals(Path.GetFileNameWithoutExtension(activeScene.path), targetName, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        foreach (var guid in AssetDatabase.FindAssets("t:Scene " + targetName))
+                                        {
+                                            var scenePath = AssetDatabase.GUIDToAssetPath(guid);
+                                            if (string.Equals(Path.GetFileNameWithoutExtension(scenePath), targetName, StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                                else if (string.IsNullOrEmpty(activeScene.path))
+                                {
+                                    foreach (var buildScene in EditorBuildSettings.scenes)
+                                    {
+                                        if (buildScene != null && buildScene.enabled && !string.IsNullOrEmpty(buildScene.path) && File.Exists(buildScene.path))
+                                        {
+                                            EditorSceneManager.OpenScene(buildScene.path, OpenSceneMode.Single);
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            bool gvResized = GameStudioLiveBridge.ApplyEditorGameViewSize(
+                                attach.width > 0 ? attach.width : 1280,
+                                attach.height > 0 ? attach.height : 720
+                            );
+                            Debug.Log("[GameStudioEditorLiveBridge] Entering Play mode (gvResized=" + gvResized + ", target=" + (attach.width > 0 ? attach.width : 1280) + "x" + (attach.height > 0 ? attach.height : 720) + ", scene=" + SceneManager.GetActiveScene().path + ")");
+                            SessionState.SetBool(AUTO_PLAY_SESSION_KEY, true);
+                            SessionState.SetString(AUTO_PLAY_TOKEN_KEY, attach.token ?? "");
+                            if (_running) DisconnectEditMode();
+                            EditorApplication.isPlaying = true;
+                        }
+                    }
+                    else if (!_running || _connectedPort != attach.port || _connectedToken != attach.token)
                     {
                         ConnectEditMode(attach);
                     }
@@ -2573,6 +3202,11 @@ namespace GameStudio.Preview.Live
                 {
                     EditorApplication.isPlaying = true;
                 }
+                else if (cmd.action == "exit_play")
+                {
+                    SessionState.SetBool(AUTO_PLAY_SESSION_KEY, false);
+                    if (EditorApplication.isPlaying) EditorApplication.isPlaying = false;
+                }
                 else if (cmd.action == "reload_scene")
                 {
                     var active = SceneManager.GetActiveScene();
@@ -2586,6 +3220,7 @@ namespace GameStudio.Preview.Live
                 {
                     if (cmd.width > 0) _captureWidth = Mathf.Clamp((cmd.width / 2) * 2, 160, 3840);
                     if (cmd.height > 0) _captureHeight = Mathf.Clamp((cmd.height / 2) * 2, 120, 2160);
+                    GameStudioLiveBridge.ApplyEditorGameViewSize(_captureWidth, _captureHeight);
                     if (_captureMode == "mjpeg_binary" || _captureMode == "native_and_mjpeg")
                     {
                         float scale = Mathf.Min(1f, Mathf.Min((float)MJPEG_MAX_WIDTH / _captureWidth, (float)MJPEG_MAX_HEIGHT / _captureHeight));

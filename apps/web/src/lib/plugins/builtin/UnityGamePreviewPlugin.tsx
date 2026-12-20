@@ -7,7 +7,7 @@ import {
 import { StudioIcon } from "../../../components/icons";
 import { api, unityPreviewSandboxUrl } from "../../api";
 import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
-import { UnityLiveStreamStage } from "./UnityLiveStreamStage";
+import { UnityLiveStreamStage, type UnityLiveMode } from "./UnityLiveStreamStage";
 import { resolveDefaultViewportFromInspection } from "./unity-live-viewport";
 
 type UnityPreviewMode = "webgl" | "live";
@@ -55,6 +55,7 @@ function UnityGamePreviewStage({
   pluginRecord,
   viewport,
   bezelSizeClass,
+  bezelStyle,
   reloadNonce,
   onBackToChat,
   onOpenPluginStore,
@@ -76,6 +77,7 @@ function UnityGamePreviewStage({
   const [previewMode, setPreviewMode] = useState<UnityPreviewMode>(() =>
     resolveInitialUnityPreviewMode(pluginRecord),
   );
+  const [liveMode, setLiveMode] = useState<UnityLiveMode>("editor_play");
   const [modeTouched, setModeTouched] = useState(false);
   const prevProjectIdRef = useRef(project.id);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -84,6 +86,7 @@ function UnityGamePreviewStage({
     if (prevProjectIdRef.current !== project.id) {
       prevProjectIdRef.current = project.id;
       setModeTouched(false);
+      setLiveMode("editor_play");
       setPreviewMode(resolveInitialUnityPreviewMode(pluginRecord));
       return;
     }
@@ -109,7 +112,7 @@ function UnityGamePreviewStage({
         const suggestedViewport = resolveDefaultViewportFromInspection(
           res.inspection,
         );
-        if (suggestedViewport !== "responsive") {
+        if (suggestedViewport.profileId !== "responsive") {
           onSuggestDefaultViewport?.(suggestedViewport);
         }
         const canPreview = Boolean(
@@ -307,6 +310,38 @@ function UnityGamePreviewStage({
     >
       <button
         type="button"
+        data-testid="unity-mode-editor-play"
+        data-active={
+          previewMode === "live" && liveMode === "editor_play" ? "true" : "false"
+        }
+        onClick={() => {
+          setModeTouched(true);
+          setPreviewMode("live");
+          setLiveMode("editor_play");
+        }}
+        className="gs-wiki-category-tab inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium"
+      >
+        <StudioIcon name="play" size="xs" />
+        <span>Unity Play 模式</span>
+      </button>
+      <button
+        type="button"
+        data-testid="unity-mode-packaged"
+        data-active={
+          previewMode === "live" && liveMode === "packaged" ? "true" : "false"
+        }
+        onClick={() => {
+          setModeTouched(true);
+          setPreviewMode("live");
+          setLiveMode("packaged");
+        }}
+        className="gs-wiki-category-tab inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium"
+      >
+        <StudioIcon name="layers" size="xs" />
+        <span>打包构建模式</span>
+      </button>
+      <button
+        type="button"
         data-testid="unity-mode-webgl"
         data-active={previewMode === "webgl" ? "true" : "false"}
         onClick={() => {
@@ -315,20 +350,7 @@ function UnityGamePreviewStage({
         }}
         className="gs-wiki-category-tab rounded-md px-2 py-0.5 font-medium"
       >
-        WebGL 沙箱
-      </button>
-      <button
-        type="button"
-        data-testid="unity-mode-live"
-        data-active={previewMode === "live" ? "true" : "false"}
-        onClick={() => {
-          setModeTouched(true);
-          setPreviewMode("live");
-        }}
-        className="gs-wiki-category-tab inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium"
-      >
-        <StudioIcon name="radio" size="xs" />
-        <span>原生实时推流</span>
+        WebGL
       </button>
     </div>
   );
@@ -341,6 +363,8 @@ function UnityGamePreviewStage({
         inspectionLoaded={!loadingStatus}
         viewport={viewport}
         bezelSizeClass={bezelSizeClass}
+        liveMode={liveMode}
+        onLiveModeChange={setLiveMode}
         modeSwitcher={modeSwitcher}
         onBackToChat={onBackToChat}
         onLiveActiveChange={(active) => {
@@ -355,6 +379,7 @@ function UnityGamePreviewStage({
   if (build?.available) {
     return (
       <div
+        style={bezelStyle}
         className={`gs-preview-bezel flex flex-col overflow-hidden rounded-2xl ${bezelSizeClass}`}
       >
         <div className="gs-terminal-header flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 text-[10.5px]">

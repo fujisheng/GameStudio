@@ -402,7 +402,7 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     }
   });
 
-  it("4. defaults to standalone_player even with stale lockfile, launches cached player immediately while flagging stale project edits, clears staleness on rebuild, and syncs set_resolution dimensions", async () => {
+  it("4. defaults to editor_attach with autoEnterPlay (ignoring stale lockfile), persists set_resolution/safeArea across domain reload, sends exit_play on stop, and preserves packaged standalone_player instant cached launch + stale rebuild + set_resolution sync", async () => {
     const tmp = makeTmp("gs-unity-opt1-");
     const repoRoot = path.join(tmp, "BubbleRepo");
     const { unityDir } = createUnityGitRepo(repoRoot);
@@ -459,6 +459,7 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
 
     const spawnedArgs: string[][] = [];
     let buildCount = 0;
+    let editorLaunchCount = 0;
 
     const origDiscover = server.ctx.unityPreviewService.discoverUnityEditors.bind(
       server.ctx.unityPreviewService,
@@ -476,6 +477,9 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
       pluginService: server.ctx.studioPluginService,
       unityPreviewService: server.ctx.unityPreviewService,
       hooks: {
+        launchUnityEditor: async () => {
+          editorLaunchCount += 1;
+        },
         buildStandalonePlayer: async () => {
           buildCount += 1;
         },
@@ -496,8 +500,141 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
       throw new Error(`Timed out waiting for: ${label}`);
     };
 
-    // First build establishes upgraded fingerprint including projectFingerprint
+    const connectMockBridge = async (port: number) => {
+      const received: Array<Record<string, unknown>> = [];
+      const sock = await new Promise<net.Socket>((resolve, reject) => {
+        const s = net.createConnection({ host: "127.0.0.1", port }, () => resolve(s));
+        s.once("error", reject);
+      });
+      cleanups.push(() => sock.destroy());
+      let buf = Buffer.alloc(0);
+      sock.on("data", (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length >= 5) {
+          const len = buf.readUInt32BE(1);
+          if (buf.length < 5 + len) break;
+          received.push(JSON.parse(buf.subarray(5, 5 + len).toString("utf8")) as Record<string, unknown>);
+          buf = buf.subarray(5 + len);
+        }
+      });
+      return { sock, received };
+    };
+
+    // --- PART A: Default mode = Unity Play 模式 (editor_attach + autoEnterPlay) ---
+    const editorStart = await liveService.startLiveSession(project.id, {
+      launchEditor: true,
+      safeArea: {
+        top: 0.0709,
+        bottom: 0.0389,
+        left: 0,
+        right: 0,
+        cutoutType: "dynamic_island",
+        profileId: "phone-iphone-16-pro",
+      },
+    });
+    expect(editorStart.carrier).toBe("editor_attach");
+    expect(editorStart.autoEnterPlay).toBe(true);
+    expect(editorStart.state).toBe("starting");
+    // Stale lockfile did NOT prevent Editor auto-launch!
+    expect(editorLaunchCount).toBe(1);
+
+    // Generated Editor bridge includes direct attach discovery, App Nap disable (mode 2), and non-destructive InputSystem modal suppression
+    const editorBridgeCs = fs.readFileSync(
+      path.join(unityDir, "Assets", "GameStudioPreviewBridge", "Editor", "GameStudioEditorLiveBridge.cs"),
+      "utf8",
+    );
+    expect(editorBridgeCs).toContain("GAMESTUDIO_LIVE_ATTACH_FILE");
+    expect(editorBridgeCs).toContain("gs_bridge_configure_background_window(2)");
+    expect(editorBridgeCs).toContain("SuppressInputSystemRestartModalIfAutoPlay");
+
+    const attachPath = path.join(storageRoot, "live-attach.json");
+    const attachData = JSON.parse(fs.readFileSync(attachPath, "utf8")) as Record<string, unknown>;
+    expect(attachData.autoEnterPlay).toBe(true);
+    expect(attachData.bridgeVersion).toBe(3);
+    expect(attachData.hasSafeArea).toBe(true);
+    expect(attachData.cutoutType).toBe("dynamic_island");
+    expect(attachData.profileId).toBe("phone-iphone-16-pro");
+
+    // Connect mock Editor Play bridge and verify set_resolution persists to live-attach.json
+    const edBridge = await connectMockBridge(Number(attachData.port));
+    edBridge.sock.write(
+      buildUnityBridgeJsonPacket({
+        type: "hello",
+        token: attachData.token,
+        projectId: project.id,
+        carrier: "editor_attach",
+        width: 540,
+        height: 960,
+        isPlaying: true,
+        isPaused: false,
+      }),
+    );
+    await waitFor(() => liveService.getLiveStatus(project.id).state === "streaming", "editor streaming");
+
+    liveService.sendControl(project.id, {
+      action: "set_resolution",
+      width: 1600,
+      height: 670,
+      safeArea: {
+        top: 0,
+        bottom: 0,
+        left: 0,
+        right: 0,
+        cutoutType: "none",
+        profileId: "desktop-21-9-uwqhd",
+      },
+    });
+    const updatedAttach = JSON.parse(fs.readFileSync(attachPath, "utf8")) as Record<string, unknown>;
+    expect(updatedAttach.width).toBe(1600);
+    expect(updatedAttach.height).toBe(670);
+    expect(updatedAttach.profileId).toBe("desktop-21-9-uwqhd");
+    await waitFor(
+      () =>
+        edBridge.received.some(
+          (m) => m.type === "control" && m.action === "set_resolution" && m.hasSafeArea === true && m.profileId === "desktop-21-9-uwqhd",
+        ),
+      "flattened safeArea sent to editor bridge",
+    );
+
+    // Unexpected disconnect (domain reload) -> state starting + reconnecting=true, live-attach.json preserved
+    edBridge.sock.destroy();
+    await waitFor(() => liveService.getLiveStatus(project.id).reconnecting === true, "domain reload reconnecting");
+    expect(liveService.getLiveStatus(project.id).state).toBe("starting");
+    expect(fs.existsSync(attachPath)).toBe(true);
+
+    // Reconnect and verify bridge_error surfaces compile error cleanly
+    const edBridge2 = await connectMockBridge(Number(attachData.port));
+    edBridge2.sock.write(
+      buildUnityBridgeJsonPacket({
+        type: "hello",
+        token: attachData.token,
+        projectId: project.id,
+        carrier: "editor_attach",
+        width: 1600,
+        height: 670,
+        isPlaying: true,
+        isPaused: false,
+      }),
+    );
+    await waitFor(() => liveService.getLiveStatus(project.id).reconnecting === false, "reconnected");
+    edBridge2.sock.write(
+      buildUnityBridgeJsonPacket({
+        type: "bridge_error",
+        message: "脚本编译错误",
+      }),
+    );
+    await waitFor(() => liveService.getLiveStatus(project.id).state === "error", "compile bridge_error");
+    expect(liveService.getLiveStatus(project.id).error).toContain("脚本编译错误");
+
+    // Stopping sends exit_play to Editor bridge before socket teardown
+    await liveService.stopLiveSession(project.id);
+    expect(
+      edBridge2.received.some((m) => m.type === "control" && m.action === "exit_play"),
+    ).toBe(true);
+
+    // --- PART B: Packaged mode (standalone_player) preserved completely ---
     const built = await liveService.startLiveSession(project.id, {
+      carrier: "standalone_player",
       rebuildPlayer: true,
     });
     expect(built.carrier).toBe("standalone_player");
@@ -513,7 +650,7 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     expect(liveService.getLiveStatus(project.id).standaloneBuildStale).toBe(false);
     expect(liveService.getLiveStatus(project.id).editorLockActive).toBe(false);
 
-    // Modify Assets/ file -> live status reports stale, yet startLiveSession launches cached player IMMEDIATELY without rebuilding!
+    // Modify Assets/ file -> live status reports stale, yet cached player launches IMMEDIATELY without rebuilding!
     fs.writeFileSync(
       path.join(unityDir, "Assets", "Scenes", "Main.unity"),
       "%YAML 1.1\n# changed\n",
@@ -523,33 +660,20 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     expect(staleStatus.standaloneBuildStale).toBe(true);
     expect(staleStatus.standaloneBuildStaleReason).toContain("工程");
 
-    const instant = await liveService.startLiveSession(project.id, {});
+    const instant = await liveService.startLiveSession(project.id, {
+      carrier: "standalone_player",
+    });
     expect(instant.carrier).toBe("standalone_player");
     expect(instant.state).toBe("starting");
     expect(buildCount).toBe(1);
     expect(spawnedArgs).toHaveLength(2);
 
-    // Connect mock bridge & test set_resolution + proportional MJPEG clamp
+    // Connect mock standalone bridge & test set_resolution + proportional MJPEG clamp
     const portIdx = spawnedArgs[1]!.indexOf("-gsBridgePort");
     const tokenIdx = spawnedArgs[1]!.indexOf("-gsBridgeToken");
     const port = Number(spawnedArgs[1]![portIdx + 1]);
     const token = spawnedArgs[1]![tokenIdx + 1]!;
-    const received: Array<Record<string, unknown>> = [];
-    const sock = await new Promise<net.Socket>((resolve, reject) => {
-      const s = net.createConnection({ host: "127.0.0.1", port }, () => resolve(s));
-      s.once("error", reject);
-    });
-    cleanups.push(() => sock.destroy());
-    let buf = Buffer.alloc(0);
-    sock.on("data", (chunk) => {
-      buf = Buffer.concat([buf, chunk]);
-      while (buf.length >= 5) {
-        const len = buf.readUInt32BE(1);
-        if (buf.length < 5 + len) break;
-        received.push(JSON.parse(buf.subarray(5, 5 + len).toString("utf8")) as Record<string, unknown>);
-        buf = buf.subarray(5 + len);
-      }
-    });
+    const pkgBridge = await connectMockBridge(port);
 
     const unsub = liveService.subscribeClient(project.id, () => {}, {
       clientKind: "remote_web",
@@ -558,7 +682,7 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     });
     cleanups.push(() => unsub());
 
-    sock.write(
+    pkgBridge.sock.write(
       buildUnityBridgeJsonPacket({
         type: "hello",
         token,
@@ -571,35 +695,32 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
       }),
     );
     await waitFor(
-      () => received.some((c) => c.type === "set_stream_mode" && c.surfaceWidth === 540),
+      () => pkgBridge.received.some((c) => c.type === "set_stream_mode" && c.surfaceWidth === 540),
       "initial set_stream_mode 540x960",
     );
 
-    // Portrait 540x960 clamped proportionally to MJPEG max height 720 -> 406x720 (not distorted 540x720!)
     expect(fitWithinBoxPreservingAspect(540, 960, 1280, 720)).toEqual({
       width: 406,
       height: 720,
     });
-    const initialMode = [...received].reverse().find((c) => c.type === "set_stream_mode");
+    const initialMode = [...pkgBridge.received].reverse().find((c) => c.type === "set_stream_mode");
     expect(initialMode?.surfaceWidth).toBe(540);
     expect(initialMode?.surfaceHeight).toBe(960);
     expect(initialMode?.streamWidth).toBe(406);
     expect(initialMode?.streamHeight).toBe(720);
 
-    // sendControl(set_resolution) updates BOTH surfaceWidth/Height AND streamWidth/Height
     liveService.sendControl(project.id, { action: "set_resolution", width: 960, height: 720 });
     await waitFor(
-      () => received.some((c) => c.type === "set_stream_mode" && c.surfaceWidth === 960),
+      () => pkgBridge.received.some((c) => c.type === "set_stream_mode" && c.surfaceWidth === 960),
       "resized set_stream_mode 960x720",
     );
-    const resizedMode = [...received].reverse().find((c) => c.type === "set_stream_mode");
+    const resizedMode = [...pkgBridge.received].reverse().find((c) => c.type === "set_stream_mode");
     expect(resizedMode?.surfaceWidth).toBe(960);
     expect(resizedMode?.surfaceHeight).toBe(720);
     expect(resizedMode?.streamWidth).toBe(960);
     expect(resizedMode?.streamHeight).toBe(720);
 
-    // Unity readback state with syncStreamSize=true syncs server streamWidth/Height too
-    sock.write(
+    pkgBridge.sock.write(
       buildUnityBridgeJsonPacket({
         type: "state",
         width: 438,
@@ -610,13 +731,13 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
       }),
     );
     await waitFor(
-      () => received.some((c) => c.type === "set_stream_mode" && c.surfaceWidth === 438),
+      () => pkgBridge.received.some((c) => c.type === "set_stream_mode" && c.surfaceWidth === 438),
       "synced set_stream_mode 438x780",
     );
     const syncedStatus = liveService.getLiveStatus(project.id);
     expect(syncedStatus.width).toBe(438);
     expect(syncedStatus.height).toBe(780);
-    const syncedMode = [...received].reverse().find((c) => c.type === "set_stream_mode");
+    const syncedMode = [...pkgBridge.received].reverse().find((c) => c.type === "set_stream_mode");
     expect(syncedMode?.surfaceWidth).toBe(438);
     expect(syncedMode?.surfaceHeight).toBe(780);
     expect(syncedMode?.streamWidth).toBe(404);

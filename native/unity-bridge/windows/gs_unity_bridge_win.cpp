@@ -1266,13 +1266,19 @@ GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_request_keyframe(void) {
 }
 
 GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(int32_t cloak_enabled) {
+    // mode 0 = uncloak + release execution state
+    // mode 1 = cloak hidden standalone player + prevent sleep
+    // mode 2 = prevent sleep ONLY (keep Unity Editor window visible)
     SetThreadExecutionState(cloak_enabled ? (ES_CONTINUOUS | ES_SYSTEM_REQUIRED) : ES_CONTINUOUS);
+    if (cloak_enabled == 2) {
+        return 0;
+    }
     EnumWindowsCtx ctx;
     ctx.pid = GetCurrentProcessId();
     EnumWindows(CollectProcessWindowsProc, reinterpret_cast<LPARAM>(&ctx));
     const auto& targets = !ctx.unity_hwnds.empty() ? ctx.unity_hwnds : ctx.fallback_hwnds;
     for (HWND hwnd : targets) {
-        ApplyWindowCloak(hwnd, cloak_enabled != 0);
+        ApplyWindowCloak(hwnd, cloak_enabled == 1);
     }
     return 0;
 }
@@ -1304,6 +1310,45 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
     if (buttons_mask & 2) wparam |= MK_RBUTTON;
     if (buttons_mask & 4) wparam |= MK_MBUTTON;
 
+    UINT msg = WM_MOUSEMOVE;
+    if (event_type == 1) {
+        msg = button == 1 ? WM_RBUTTONDOWN : button == 2 ? WM_MBUTTONDOWN : WM_LBUTTONDOWN;
+    } else if (event_type == 2) {
+        msg = button == 1 ? WM_RBUTTONUP : button == 2 ? WM_MBUTTONUP : WM_LBUTTONUP;
+    } else if (event_type == 3) {
+        const short wheel = static_cast<short>(std::clamp(-delta_y * 120.0f, -1200.0f, 1200.0f));
+        PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(wparam, wheel), lparam);
+        return 0;
+    }
+    PostMessageW(hwnd, msg, wparam, lparam);
+    return 0;
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_editor_pointer(
+    int32_t event_type,
+    float screen_x,
+    float screen_y,
+    int32_t button,
+    int32_t buttons_mask,
+    float /*delta_x*/,
+    float delta_y
+) {
+    POINT pt = { static_cast<LONG>(std::lround(screen_x)), static_cast<LONG>(std::lround(screen_y)) };
+    HWND hwnd = WindowFromPoint(pt);
+    if (!hwnd) {
+        EnumWindowsCtx ctx;
+        ctx.pid = GetCurrentProcessId();
+        EnumWindows(CollectProcessWindowsProc, reinterpret_cast<LPARAM>(&ctx));
+        const auto& targets = !ctx.unity_hwnds.empty() ? ctx.unity_hwnds : ctx.fallback_hwnds;
+        if (targets.empty()) return 1;
+        hwnd = targets[0];
+    }
+    if (!ScreenToClient(hwnd, &pt)) return 1;
+    const LPARAM lparam = MAKELPARAM(pt.x, pt.y);
+    WPARAM wparam = 0;
+    if (buttons_mask & 1) wparam |= MK_LBUTTON;
+    if (buttons_mask & 2) wparam |= MK_RBUTTON;
+    if (buttons_mask & 4) wparam |= MK_MBUTTON;
     UINT msg = WM_MOUSEMOVE;
     if (event_type == 1) {
         msg = button == 1 ? WM_RBUTTONDOWN : button == 2 ? WM_MBUTTONDOWN : WM_LBUTTONDOWN;

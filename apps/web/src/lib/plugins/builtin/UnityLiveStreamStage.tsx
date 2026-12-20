@@ -24,12 +24,14 @@ import type {
   UnityProjectInspection,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
+import { PreviewDeviceOverlay } from "../../../components/PreviewDeviceOverlay";
 import { StudioSelect } from "../../../components/ui/StudioSelect";
 import { api, resolveUnityLiveWsUrl } from "../../api";
 import {
   getUnityNativeSurfaceCapabilities,
   isConnectedToLocalDesktopServer,
   type UnityNativeSurfaceCapabilities,
+  type UnityNativeSurfaceOverlay,
 } from "../../runtime";
 import {
   detectBrowserH264DecodeCapabilities,
@@ -40,13 +42,18 @@ import {
 } from "./unity-live-decoder";
 import type { GamePreviewViewport } from "../types";
 import {
+  areViewportsEqual,
   computeFittedStageBox,
   computeNormalizedFrameCoords,
   getViewportAspectRatio,
   resolveDefaultViewportFromInspection,
+  resolveNormalizedSafeAreaPayload,
+  resolveScaledDeviceOverlayGeometry,
   resolveTargetUnityResolution,
 } from "./unity-live-viewport";
 import { useUnityNativeSurface } from "./useUnityNativeSurface";
+
+export type UnityLiveMode = "editor_play" | "packaged";
 
 export interface UnityLiveStreamStageProps {
   project: Project;
@@ -54,6 +61,8 @@ export interface UnityLiveStreamStageProps {
   inspectionLoaded?: boolean;
   viewport: GamePreviewViewport;
   bezelSizeClass: string;
+  liveMode?: UnityLiveMode;
+  onLiveModeChange?: (mode: UnityLiveMode) => void;
   modeSwitcher: ReactNode;
   onBackToChat: () => void;
   onLiveActiveChange?: (active: boolean) => void;
@@ -131,6 +140,7 @@ export function UnityLiveStreamStage({
   inspection,
   inspectionLoaded = true,
   viewport,
+  liveMode = "editor_play",
   modeSwitcher,
   onBackToChat,
   onLiveActiveChange,
@@ -187,6 +197,7 @@ export function UnityLiveStreamStage({
     null,
   );
   const prevViewportRef = useRef<GamePreviewViewport>(viewport);
+  const prevLiveModeRef = useRef<UnityLiveMode>(liveMode);
   const resizeTimerRef = useRef<number | null>(null);
   const activeFrameSizeRef = useRef<{ width: number; height: number } | null>(
     null,
@@ -313,11 +324,61 @@ export function UnityLiveStreamStage({
     !decodeCaps.supportsWebCodecs &&
     decodeCaps.supportsMseH264;
 
+  const targetAspect = getViewportAspectRatio(viewport);
+  const frameAspect =
+    targetAspect ??
+    (nativeSurfaceActive &&
+    activeFrameSize &&
+    activeFrameSize.width > 0 &&
+    activeFrameSize.height > 0
+      ? activeFrameSize.width / activeFrameSize.height
+      : null);
+
+  const framePixelBox = useMemo<{ width: number; height: number } | null>(() => {
+    if (frameAspect !== null && stageSize && stageSize.width > 0 && stageSize.height > 0) {
+      return computeFittedStageBox(stageSize.width, stageSize.height, frameAspect);
+    }
+    if (stageSize && stageSize.width > 0 && stageSize.height > 0) {
+      return stageSize;
+    }
+    return activeFrameSize;
+  }, [activeFrameSize, frameAspect, stageSize]);
+
+  const overlayGeom = useMemo(() => {
+    if (!framePixelBox || framePixelBox.width <= 0 || framePixelBox.height <= 0) {
+      return null;
+    }
+    return resolveScaledDeviceOverlayGeometry(
+      viewport,
+      framePixelBox.width,
+      framePixelBox.height,
+    );
+  }, [framePixelBox, viewport]);
+
+  const nativeOverlay = useMemo<UnityNativeSurfaceOverlay | null>(() => {
+    if (!overlayGeom) return null;
+    return {
+      cornerRadius: overlayGeom.cornerRadius,
+      cutoutKind: overlayGeom.cutoutKind,
+      cutoutX: overlayGeom.cutoutX,
+      cutoutY: overlayGeom.cutoutY,
+      cutoutW: overlayGeom.cutoutW,
+      cutoutH: overlayGeom.cutoutH,
+      cutoutRadius: overlayGeom.cutoutRadius,
+      showSafeArea: overlayGeom.showSafeArea,
+      safeTop: overlayGeom.safeTop,
+      safeBottom: overlayGeom.safeBottom,
+      safeLeft: overlayGeom.safeLeft,
+      safeRight: overlayGeom.safeRight,
+    };
+  }, [overlayGeom]);
+
   const { overlayBlocked: nativeOverlayBlocked } = useUnityNativeSurface({
     slotRef: nativeSlotRef,
     active: nativeSurfaceActive,
     surface: liveStatus?.nativeSurface ?? null,
     capabilities: nativeCaps,
+    overlay: nativeOverlay,
     onAttachError: (msg) => setErrorMsg(msg),
   });
 
@@ -706,9 +767,12 @@ export function UnityLiveStreamStage({
       carrier?: UnityLiveCarrier;
       rebuildPlayer?: boolean;
       launchEditor?: boolean;
+      autoEnterPlay?: boolean;
       targetSize?: { width: number; height: number };
     }) => {
-      const nextCarrier = opts.carrier ?? "standalone_player";
+      const defaultCarrier: UnityLiveCarrier =
+        liveMode === "packaged" ? "standalone_player" : "editor_attach";
+      const nextCarrier = opts.carrier ?? defaultCarrier;
       const rebuildPlayer = Boolean(opts.rebuildPlayer);
       setBusyAction(rebuildPlayer ? "rebuild" : "start");
       setErrorMsg(null);
@@ -724,12 +788,13 @@ export function UnityLiveStreamStage({
           ? window.devicePixelRatio
           : 1;
       const effectiveViewport =
-        viewport !== "responsive"
+        viewport.profileId !== "responsive"
           ? viewport
           : resolveDefaultViewportFromInspection(inspection);
       const targetSize =
         opts.targetSize ??
         resolveTargetUnityResolution(effectiveViewport, stageSize, dpr);
+      const safeArea = resolveNormalizedSafeAreaPayload(effectiveViewport);
       lastRequestedResRef.current = targetSize;
 
       try {
@@ -742,9 +807,13 @@ export function UnityLiveStreamStage({
           streamWidth: targetSize.width,
           streamHeight: targetSize.height,
           rebuildPlayer,
-          ...(nextCarrier === "editor_attach" && opts.launchEditor
-            ? { launchEditor: true }
+          ...(nextCarrier === "editor_attach"
+            ? {
+                launchEditor: opts.launchEditor ?? true,
+                autoEnterPlay: opts.autoEnterPlay ?? true,
+              }
             : {}),
+          ...(safeArea ? { safeArea } : {}),
           transport: preferredTransportRef.current,
         });
         setLiveStatus(next);
@@ -756,27 +825,42 @@ export function UnityLiveStreamStage({
         setBusyAction(null);
       }
     },
-    [inspection, project.id, stageSize, viewport],
+    [inspection, liveMode, project.id, stageSize, viewport],
   );
 
-  // Zero-dialog runtime-first auto-start: immediately launch/reuse hidden Standalone Player on preview open
+  // Zero-dialog auto-start for the active preview mode:
+  // - "editor_play" (DEFAULT): auto-launches Unity Editor if needed & auto-enters Play mode
+  // - "packaged": auto-launches cached hidden Standalone Player immediately (or triggers silent build)
   useEffect(() => {
     if (!inspectionLoaded || !liveStatus || !inspection?.isUnityProject) return;
-    if (liveStatus.state !== "idle") return;
-    if (userStoppedRef.current) return;
-    if (autoStartAttemptedRef.current === project.id) return;
-    if (!liveStatus.standalonePlayerReady && !inspection.standaloneBuildReady) {
+    const modeKey = `${project.id}:${liveMode}`;
+    const modeSwitched = prevLiveModeRef.current !== liveMode;
+    if (modeSwitched) {
+      prevLiveModeRef.current = liveMode;
+      autoStartAttemptedRef.current = modeKey;
+      userStoppedRef.current = false;
+      setUserStopped(false);
+      void startLiveWithOptions({
+        carrier: liveMode === "packaged" ? "standalone_player" : "editor_attach",
+        launchEditor: liveMode === "editor_play",
+        autoEnterPlay: liveMode === "editor_play",
+        rebuildPlayer: false,
+      });
       return;
     }
-    autoStartAttemptedRef.current = project.id;
+    if (liveStatus.state !== "idle") return;
+    if (userStoppedRef.current) return;
+    if (autoStartAttemptedRef.current === modeKey) return;
+    autoStartAttemptedRef.current = modeKey;
     void startLiveWithOptions({
-      carrier: "standalone_player",
+      carrier: liveMode === "packaged" ? "standalone_player" : "editor_attach",
+      launchEditor: liveMode === "editor_play",
+      autoEnterPlay: liveMode === "editor_play",
       rebuildPlayer: false,
-      launchEditor: false,
     });
-  }, [inspection, inspectionLoaded, liveStatus, project.id, startLiveWithOptions]);
+  }, [inspection, inspectionLoaded, liveMode, liveStatus, project.id, startLiveWithOptions]);
 
-  // Synchronize target aspect ratio / responsive container resize to Unity via set_resolution
+  // Synchronize selected device profile / resolution / safe area / responsive container resize to Unity in BOTH modes
   useEffect(() => {
     if (resizeTimerRef.current !== null) {
       window.clearTimeout(resizeTimerRef.current);
@@ -787,7 +871,7 @@ export function UnityLiveStreamStage({
       return;
     }
     if (
-      viewport === "responsive" &&
+      viewport.profileId === "responsive" &&
       (!stageSize || stageSize.width < 120 || stageSize.height < 120)
     ) {
       prevViewportRef.current = viewport;
@@ -800,15 +884,17 @@ export function UnityLiveStreamStage({
         ? window.devicePixelRatio
         : 1;
     const desired = resolveTargetUnityResolution(viewport, stageSize, dpr);
+    const safeArea = resolveNormalizedSafeAreaPayload(viewport);
     const baseline =
       lastRequestedResRef.current ??
       (liveStatus && liveStatus.width > 0 && liveStatus.height > 0
         ? { width: liveStatus.width, height: liveStatus.height }
         : null);
-    const viewportChanged = prevViewportRef.current !== viewport;
+    const viewportChanged = !areViewportsEqual(prevViewportRef.current, viewport);
     prevViewportRef.current = viewport;
 
     if (
+      !viewportChanged &&
       baseline &&
       Math.abs(baseline.width - desired.width) < 4 &&
       Math.abs(baseline.height - desired.height) < 4
@@ -823,13 +909,14 @@ export function UnityLiveStreamStage({
           action: "set_resolution",
           width: desired.width,
           height: desired.height,
+          ...(safeArea ? { safeArea } : {}),
         })
         .catch(() => {
           // ignore transient resize errors during reconnect/rebuild
         });
     };
 
-    if (viewportChanged || viewport !== "responsive") {
+    if (viewportChanged || viewport.profileId !== "responsive") {
       sendResize();
       return;
     }
@@ -849,9 +936,10 @@ export function UnityLiveStreamStage({
 
   const handleStartLive = async (rebuildPlayer = false) => {
     await startLiveWithOptions({
-      carrier: "standalone_player",
+      carrier: liveMode === "packaged" ? "standalone_player" : "editor_attach",
+      launchEditor: liveMode === "editor_play",
+      autoEnterPlay: liveMode === "editor_play",
       rebuildPlayer,
-      launchEditor: false,
     });
   };
 
@@ -1137,17 +1225,11 @@ export function UnityLiveStreamStage({
     [consoleEntries],
   );
 
-  const targetAspect = getViewportAspectRatio(viewport);
-  const frameAspect =
-    targetAspect ??
-    (nativeSurfaceActive &&
-    activeFrameSize &&
-    activeFrameSize.width > 0 &&
-    activeFrameSize.height > 0
-      ? activeFrameSize.width / activeFrameSize.height
-      : null);
-
   const frameBoxStyle = useMemo<CSSProperties>(() => {
+    const radiusStyle =
+      overlayGeom && overlayGeom.cornerRadius > 0
+        ? { borderRadius: `${overlayGeom.cornerRadius}px` }
+        : {};
     if (frameAspect !== null) {
       if (stageSize && stageSize.width > 0 && stageSize.height > 0) {
         const fitted = computeFittedStageBox(
@@ -1158,6 +1240,7 @@ export function UnityLiveStreamStage({
         return {
           width: `${fitted.width}px`,
           height: `${fitted.height}px`,
+          ...radiusStyle,
         };
       }
       return {
@@ -1166,10 +1249,11 @@ export function UnityLiveStreamStage({
         maxHeight: "100%",
         width: frameAspect >= 1 ? "100%" : "auto",
         height: frameAspect < 1 ? "100%" : "auto",
+        ...radiusStyle,
       };
     }
-    return { width: "100%", height: "100%" };
-  }, [frameAspect, stageSize]);
+    return { width: "100%", height: "100%", ...radiusStyle };
+  }, [frameAspect, overlayGeom, stageSize]);
 
   const isAutoStarting =
     !isStreamActive &&
@@ -1182,9 +1266,7 @@ export function UnityLiveStreamStage({
       !inspectionLoaded ||
       state === "preparing" ||
       state === "starting" ||
-      (state === "idle" &&
-        (Boolean(liveStatus.standalonePlayerReady) ||
-          Boolean(inspection?.standaloneBuildReady))));
+      state === "idle");
 
   return (
     <div
@@ -1392,61 +1474,45 @@ export function UnityLiveStreamStage({
             </button>
           )}
 
-          {/* 二级高级操作溢出菜单（重新构建 / 附着运行中 Unity Editor 逃生口） */}
-          <div ref={moreMenuRef} className="relative">
-            <button
-              type="button"
-              data-testid="unity-live-more-menu-btn"
-              aria-label="更多预览选项"
-              aria-haspopup="menu"
-              aria-expanded={moreMenuOpen}
-              onClick={() => setMoreMenuOpen((prev) => !prev)}
-              className="inline-flex items-center justify-center rounded-md border border-[var(--gs-terminal-border)] px-1.5 py-0.5 text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
-            >
-              <StudioIcon name="more-horizontal" size="xs" />
-            </button>
-            {moreMenuOpen && (
-              <div
-                role="menu"
-                aria-label="预览高级选项"
-                className="absolute right-0 top-full z-40 mt-1 w-52 rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] p-1 shadow-lg text-xs text-[var(--gs-text)]"
+          {/* 打包构建模式专用溢出菜单（重新构建打包运行时） */}
+          {liveMode === "packaged" && (
+            <div ref={moreMenuRef} className="relative">
+              <button
+                type="button"
+                data-testid="unity-live-more-menu-btn"
+                aria-label="更多打包预览选项"
+                aria-haspopup="menu"
+                aria-expanded={moreMenuOpen}
+                onClick={() => setMoreMenuOpen((prev) => !prev)}
+                className="inline-flex items-center justify-center rounded-md border border-[var(--gs-terminal-border)] px-1.5 py-0.5 text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
               >
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="unity-live-rebuild-btn"
-                  disabled={
-                    busyAction !== null ||
-                    state === "building_player" ||
-                    !inspection?.isUnityProject ||
-                    !inspection?.standaloneBuildReady
-                  }
-                  onClick={() => void handleStartLive(true)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--gs-surface-hover)] disabled:opacity-45"
+                <StudioIcon name="more-horizontal" size="xs" />
+              </button>
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="打包预览选项"
+                  className="absolute right-0 top-full z-40 mt-1 w-48 rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] p-1 shadow-lg text-xs text-[var(--gs-text)]"
                 >
-                  <StudioIcon name="wrench" size="xs" />
-                  <span>重新构建运行时</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="unity-live-advanced-editor-attach"
-                  disabled={busyAction !== null || !inspection?.isUnityProject}
-                  onClick={() =>
-                    void startLiveWithOptions({
-                      carrier: "editor_attach",
-                      rebuildPlayer: false,
-                      launchEditor: false,
-                    })
-                  }
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--gs-text-secondary)] hover:bg-[var(--gs-surface-hover)] disabled:opacity-45"
-                >
-                  <StudioIcon name="radio" size="xs" />
-                  <span>附着运行中 Unity Editor（高级）</span>
-                </button>
-              </div>
-            )}
-          </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="unity-live-rebuild-btn"
+                    disabled={
+                      busyAction !== null ||
+                      state === "building_player" ||
+                      !inspection?.isUnityProject
+                    }
+                    onClick={() => void handleStartLive(true)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--gs-surface-hover)] disabled:opacity-45"
+                  >
+                    <StudioIcon name="wrench" size="xs" />
+                    <span>重新构建打包运行时</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1568,6 +1634,14 @@ export function UnityLiveStreamStage({
               className="max-h-full max-w-full h-full w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair select-none touch-none"
             />
           )}
+          {framePixelBox && (
+            <PreviewDeviceOverlay
+              viewport={viewport}
+              width={framePixelBox.width}
+              height={framePixelBox.height}
+              nativeLayerHandlesCutout={nativeSurfaceActive}
+            />
+          )}
           </div>
         ) : state === "building_player" ? (
           <div
@@ -1611,14 +1685,24 @@ export function UnityLiveStreamStage({
             <StudioIcon name="loader" size="lg" spin tone="muted" />
             <div className="space-y-1">
               <p className="text-sm font-medium text-[var(--gs-text)]">
-                {state === "starting" ? "正在连接后台运行时…" : "正在启动实时预览…"}
+                {liveStatus?.reconnecting
+                  ? "正在自动重连 Unity Play 模式…"
+                  : liveMode === "editor_play"
+                    ? "正在进入 Unity Play 模式…"
+                    : state === "starting"
+                      ? "正在连接后台运行时…"
+                      : "正在启动实时预览…"}
               </p>
               <p className="text-xs gs-text-muted">
-                {standaloneReady
-                  ? "已命中本地缓存运行时，即将秒级呈现实机画面。"
-                  : wsConnected
-                    ? "正在准备无窗口实时渲染通道…"
-                    : "正在建立实时预览连接…"}
+                {liveStatus?.reconnecting
+                  ? "脚本编译或域重载完成后将自动恢复 Play 画面，无需手动操作。"
+                  : liveMode === "editor_play"
+                    ? "正在自动连接工程并进入 Play 模式，无需在 Unity 内手动点击。"
+                    : standaloneReady
+                      ? "已命中本地缓存运行时，即将秒级呈现实机画面。"
+                      : wsConnected
+                        ? "正在准备无窗口实时渲染通道…"
+                        : "正在建立实时预览连接…"}
               </p>
             </div>
           </div>
@@ -1686,7 +1770,7 @@ export function UnityLiveStreamStage({
                 <StudioIcon name="refresh" size="xs" />
                 <span>重试预览</span>
               </button>
-              {inspection?.standaloneBuildReady && (
+              {liveMode === "packaged" && inspection?.standaloneBuildReady && (
                 <button
                   type="button"
                   disabled={busyAction !== null}

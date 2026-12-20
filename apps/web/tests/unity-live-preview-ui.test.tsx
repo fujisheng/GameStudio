@@ -396,12 +396,15 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    // 1. Default mode opens Live stage, auto-applies ProjectSettings portrait 9:16, auto-starts standalone_player with NO Editor prompts
+    // 1. Default mode opens Unity Play 模式 (editor_attach + autoEnterPlay + launchEditor), auto-applies ProjectSettings portrait 9:16, zero Editor prompts
     const stage = await screen.findByTestId("unity-live-stage");
-    expect(screen.getByTestId("unity-mode-live")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("unity-mode-editor-play")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("unity-mode-packaged")).toHaveAttribute("data-active", "false");
     expect(container.querySelectorAll("select")).toHaveLength(0);
     await waitFor(() => expect(startBodies).toHaveLength(1));
-    expect(startBodies[0]?.carrier).toBe("standalone_player");
+    expect(startBodies[0]?.carrier).toBe("editor_attach");
+    expect(startBodies[0]?.launchEditor).toBe(true);
+    expect(startBodies[0]?.autoEnterPlay).toBe(true);
     expect(startBodies[0]?.width).toBe(540);
     expect(startBodies[0]?.height).toBe(960);
     expect(startBodies[0]?.streamWidth).toBe(540);
@@ -409,9 +412,8 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     expect(screen.queryByTestId("unity-live-carrier-editor")).toBeNull();
     expect(stage).not.toHaveTextContent("启动 Unity Editor");
     expect(stage).not.toHaveTextContent("附着运行中 Editor");
-    expect(await screen.findByTestId("preview-viewport-9-16")).toHaveAttribute(
-      "data-active",
-      "true",
+    expect(await screen.findByTestId("preview-device-dropdown-trigger")).toHaveTextContent(
+      "9:16 · 360×640",
     );
 
     await waitFor(() => {
@@ -1373,7 +1375,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
     expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
-    expect(screen.getByTestId("unity-mode-live")).toHaveAttribute("data-active", "true");
+    expect(screen.getByTestId("unity-mode-editor-play")).toHaveAttribute("data-active", "true");
     await user.click(screen.getByTestId("unity-mode-webgl"));
     expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
     view1.unmount();
@@ -1394,7 +1396,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
     view2.unmount();
 
-    // Case 3: defaultPreviewMode: "webgl" -> opens webgl, can switch to live
+    // Case 3: defaultPreviewMode: "webgl" -> opens webgl, can switch to Unity Play 模式
     const view3 = render(
       <ProjectPreviewView
         project={project}
@@ -1408,7 +1410,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
     expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
-    await user.click(screen.getByTestId("unity-mode-live"));
+    await user.click(screen.getByTestId("unity-mode-editor-play"));
     expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
     view3.unmount();
 
@@ -1594,74 +1596,123 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    // 1. Stale rebuild badge appears non-blockingly while streaming, NO Editor prompt visible
+    // 1. Switch to 打包构建模式 -> stale rebuild pill appears non-blockingly while streaming, NO Editor prompt visible
+    await user.click(await screen.findByTestId("unity-mode-packaged"));
+    await waitFor(() =>
+      expect(startBodies.some((b) => b.carrier === "standalone_player")).toBe(true),
+    );
+    const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+    act(() => {
+      ws.emitServerMessage({ type: "state", status: streamingStatus });
+    });
     const stalePill = await screen.findByTestId("unity-live-stale-rebuild-btn");
     expect(stalePill).toHaveTextContent("工程已更新 · 重新构建");
     expect(screen.queryByTestId("unity-live-carrier-editor")).toBeNull();
     expect(screen.getByTestId("unity-live-stage")).not.toHaveTextContent("启动 Unity Editor");
 
-    // 2. Switching viewport aspect presets sends real set_resolution commands & orientation flip works
-    await user.click(await screen.findByTestId("preview-viewport-9-16"));
+    // 2. Open grouped device dropdown -> verify groups (桌面显示器 / 平板 / 手机（含超宽/异形屏）) & select iPhone 16 Pro (Dynamic Island)
+    await user.click(await screen.findByTestId("preview-device-dropdown-trigger"));
+    const menu = await screen.findByTestId("preview-device-dropdown-menu");
+    expect(menu).toHaveTextContent("桌面显示器");
+    expect(menu).toHaveTextContent("平板");
+    expect(menu).toHaveTextContent("手机（含超宽/异形屏）");
+    await user.click(screen.getByTestId("preview-device-option-phone-iphone-16-pro"));
     await waitFor(() =>
       expect(
         controlBodies.some(
-          (c) => c.action === "set_resolution" && c.width === 540 && c.height === 960,
+          (c) =>
+            c.action === "set_resolution" &&
+            c.width === 442 &&
+            c.height === 960 &&
+            (c.safeArea as Record<string, unknown> | undefined)?.cutoutType === "dynamic_island",
         ),
       ).toBe(true),
     );
-    await user.click(screen.getByTestId("preview-viewport-4-3"));
-    await waitFor(() =>
-      expect(
-        controlBodies.some(
-          (c) => c.action === "set_resolution" && c.width === 960 && c.height === 720,
-        ),
-      ).toBe(true),
-    );
+    const islandCutout = await screen.findByTestId("preview-device-cutout");
+    expect(islandCutout).toHaveAttribute("data-cutout-type", "dynamic_island");
+
+    // 3. Toggle safe-area guide overlay and flip orientation to landscape
+    await user.click(screen.getByTestId("preview-safe-area-toggle"));
+    expect(await screen.findByTestId("preview-safe-area-guide")).toBeInTheDocument();
     await user.click(screen.getByTestId("preview-viewport-flip"));
-    expect(screen.getByTestId("preview-viewport-4-3")).toHaveTextContent("3:4");
     await waitFor(() =>
       expect(
         controlBodies.some(
-          (c) => c.action === "set_resolution" && c.width === 600 && c.height === 800,
+          (c) =>
+            c.action === "set_resolution" &&
+            c.width === 1600 &&
+            c.height === 736 &&
+            ((c.safeArea as Record<string, unknown> | undefined)?.left as number) > 0,
         ),
       ).toBe(true),
     );
 
-    // 3. Clicking stale pill triggers silent rebuildPlayer=true
-    await user.click(stalePill);
-    await waitFor(() => expect(startBodies).toHaveLength(1));
-    expect(startBodies[0]?.carrier).toBe("standalone_player");
-    expect(startBodies[0]?.rebuildPlayer).toBe(true);
+    // 4. Select ultra-wide 21:9 (3440x1440) and 32:9 (3840x1080) & custom resolution
+    await user.click(screen.getByTestId("preview-device-dropdown-trigger"));
+    await user.click(await screen.findByTestId("preview-device-option-desktop-21-9-uwqhd"));
+    await waitFor(() =>
+      expect(
+        controlBodies.some(
+          (c) => c.action === "set_resolution" && c.width === 1600 && c.height === 670,
+        ),
+      ).toBe(true),
+    );
+    await user.click(screen.getByTestId("preview-device-dropdown-trigger"));
+    await user.click(await screen.findByTestId("preview-device-option-desktop-32-9"));
+    await waitFor(() =>
+      expect(
+        controlBodies.some(
+          (c) => c.action === "set_resolution" && c.width === 1600 && c.height === 450,
+        ),
+      ).toBe(true),
+    );
+    await user.click(screen.getByTestId("preview-device-dropdown-trigger"));
+    const wInput = await screen.findByTestId("preview-custom-width-input");
+    const hInput = await screen.findByTestId("preview-custom-height-input");
+    await user.clear(wInput);
+    await user.type(wInput, "1000");
+    await user.clear(hInput);
+    await user.type(hInput, "500");
+    await user.click(screen.getByTestId("preview-custom-apply-btn"));
+    await waitFor(() =>
+      expect(
+        controlBodies.some(
+          (c) => c.action === "set_resolution" && c.width === 1000 && c.height === 500,
+        ),
+      ).toBe(true),
+    );
+
+    // 5. Clicking stale pill triggers silent rebuildPlayer=true and overflow menu contains ONLY packaged rebuild
+    await user.click(screen.getByTestId("unity-live-more-menu-btn"));
+    expect(await screen.findByTestId("unity-live-rebuild-btn")).toBeInTheDocument();
+    expect(screen.queryByTestId("unity-live-advanced-editor-attach")).toBeNull();
+    await user.click(screen.getByTestId("unity-live-stale-rebuild-btn"));
+    await waitFor(() =>
+      expect(startBodies.some((b) => b.carrier === "standalone_player" && b.rebuildPlayer === true)).toBe(true),
+    );
     expect(await screen.findByTestId("unity-live-building-card")).toBeInTheDocument();
 
-    // 4. Secondary overflow menu provides advanced Editor attach escape hatch without auto-launching Editor
-    await user.click(screen.getByTestId("unity-live-more-menu-btn"));
-    const advEditorBtn = await screen.findByTestId("unity-live-advanced-editor-attach");
-    await user.click(advEditorBtn);
-    await waitFor(() => expect(startBodies).toHaveLength(2));
-    expect(startBodies[1]?.carrier).toBe("editor_attach");
-    expect(startBodies[1]?.launchEditor).toBeUndefined();
-
-    // Simulate attached Edit Mode stream -> shows Edit 模式 badge & 进入 Play control
-    const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+    // 6. Switch back to Unity Play 模式 and verify domain-reload reconnecting message + Edit mode badge
+    await user.click(screen.getByTestId("unity-mode-editor-play"));
+    await waitFor(() =>
+      expect(
+        startBodies.filter((b) => b.carrier === "editor_attach" && b.autoEnterPlay === true).length,
+      ).toBeGreaterThanOrEqual(1),
+    );
     act(() => {
       ws.emitServerMessage({
         type: "state",
         status: makeBaseLiveStatus(project.id, {
-          state: "streaming",
+          state: "starting",
           carrier: "editor_attach",
-          bridgeConnected: true,
-          editorRunning: true,
-          isPlaying: false,
-          sceneName: "Assets/Scenes/Main.unity",
+          bridgeConnected: false,
+          reconnecting: true,
         }),
       });
     });
-    expect(await screen.findByTestId("unity-live-edit-mode-badge")).toHaveTextContent("Edit 模式");
-    await user.click(screen.getByTestId("unity-live-play-btn"));
-    await waitFor(() => expect(controlBodies.some((c) => c.action === "play")).toBe(true));
+    expect(await screen.findByTestId("unity-live-auto-starting")).toHaveTextContent("正在自动重连 Unity Play 模式");
 
-    // 5. Letterboxed coordinate mapping unit check: 540x960 frame inside 400x400 box -> rendered width=225 centered at left=87.5
+    // 7. Letterboxed coordinate mapping unit check: 540x960 frame inside 400x400 box & 21:9/32:9 ultra-wide
     const fakeEl = {
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 400 }),
     } as HTMLElement;
@@ -1674,6 +1725,15 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       y: 0.5,
     });
     expect(computeNormalizedFrameCoords(fakeEl, 312.5, 400, { width: 540, height: 960 })).toEqual({
+      x: 1,
+      y: 1,
+    });
+    // 32:9 (1600x450) inside 400x400 -> rendered height 112.5 centered at top=143.75
+    expect(computeNormalizedFrameCoords(fakeEl, 0, 143.75, { width: 1600, height: 450 })).toEqual({
+      x: 0,
+      y: 0,
+    });
+    expect(computeNormalizedFrameCoords(fakeEl, 400, 256.25, { width: 1600, height: 450 })).toEqual({
       x: 1,
       y: 1,
     });

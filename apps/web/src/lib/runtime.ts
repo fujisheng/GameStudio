@@ -530,6 +530,21 @@ export interface UnityNativeSurfaceCapabilities {
   backend: string;
 }
 
+export interface UnityNativeSurfaceOverlay {
+  cornerRadius: number;
+  cutoutKind: number;
+  cutoutX: number;
+  cutoutY: number;
+  cutoutW: number;
+  cutoutH: number;
+  cutoutRadius: number;
+  showSafeArea: boolean;
+  safeTop: number;
+  safeBottom: number;
+  safeLeft: number;
+  safeRight: number;
+}
+
 export interface UnityNativeSurfaceRect {
   x: number;
   y: number;
@@ -537,6 +552,7 @@ export interface UnityNativeSurfaceRect {
   height: number;
   dpr: number;
   visible: boolean;
+  overlay?: UnityNativeSurfaceOverlay;
 }
 
 export interface UnityNativeSurfaceAttachResult {

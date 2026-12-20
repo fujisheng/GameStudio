@@ -23,6 +23,23 @@ pub struct NativeSurfaceCapabilities {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct NativeSurfaceOverlay {
+    pub corner_radius: f64,
+    pub cutout_kind: i32,
+    pub cutout_x: f64,
+    pub cutout_y: f64,
+    pub cutout_w: f64,
+    pub cutout_h: f64,
+    pub cutout_radius: f64,
+    pub show_safe_area: bool,
+    pub safe_top: f64,
+    pub safe_bottom: f64,
+    pub safe_left: f64,
+    pub safe_right: f64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct NativeSurfaceRect {
     pub x: f64,
     pub y: f64,
@@ -30,6 +47,8 @@ pub struct NativeSurfaceRect {
     pub height: f64,
     pub dpr: f64,
     pub visible: bool,
+    #[serde(default)]
+    pub overlay: Option<NativeSurfaceOverlay>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -388,6 +407,22 @@ mod ffi {
         _private: [u8; 0],
     }
 
+    #[repr(C)]
+    pub struct GsMacosSurfaceOverlay {
+        pub corner_radius: f64,
+        pub cutout_kind: i32,
+        pub cutout_x: f64,
+        pub cutout_y: f64,
+        pub cutout_w: f64,
+        pub cutout_h: f64,
+        pub cutout_radius: f64,
+        pub show_safe_area: i32,
+        pub safe_top: f64,
+        pub safe_bottom: f64,
+        pub safe_left: f64,
+        pub safe_right: f64,
+    }
+
     extern "C" {
         pub fn gs_macos_surface_attach(
             ns_view_ptr: *mut c_void,
@@ -429,6 +464,11 @@ mod ffi {
             visible: i32,
         ) -> i32;
 
+        pub fn gs_macos_surface_set_overlay(
+            host: *mut GsMacosSurfaceHost,
+            overlay: *const GsMacosSurfaceOverlay,
+        ) -> i32;
+
         pub fn gs_macos_surface_detach(host: *mut GsMacosSurfaceHost);
 
         #[cfg(test)]
@@ -439,6 +479,12 @@ mod ffi {
 
         #[cfg(test)]
         pub fn gs_macos_surface_self_test_aspect_gravity(
+            err_buf: *mut c_char,
+            err_buf_len: i32,
+        ) -> i32;
+
+        #[cfg(test)]
+        pub fn gs_macos_surface_self_test_device_overlay(
             err_buf: *mut c_char,
             err_buf_len: i32,
         ) -> i32;
@@ -564,6 +610,36 @@ fn windows_hwnd_ptr(app: &AppHandle) -> Result<*mut c_void, String> {
 }
 
 #[cfg(target_os = "macos")]
+fn to_ffi_overlay(overlay: Option<NativeSurfaceOverlay>) -> Option<ffi::GsMacosSurfaceOverlay> {
+    overlay.map(|ov| ffi::GsMacosSurfaceOverlay {
+        corner_radius: ov.corner_radius,
+        cutout_kind: ov.cutout_kind,
+        cutout_x: ov.cutout_x,
+        cutout_y: ov.cutout_y,
+        cutout_w: ov.cutout_w,
+        cutout_h: ov.cutout_h,
+        cutout_radius: ov.cutout_radius,
+        show_safe_area: if ov.show_safe_area { 1 } else { 0 },
+        safe_top: ov.safe_top,
+        safe_bottom: ov.safe_bottom,
+        safe_left: ov.safe_left,
+        safe_right: ov.safe_right,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_overlay(handle: *mut ffi::GsMacosSurfaceHost, overlay: Option<NativeSurfaceOverlay>) {
+    let ffi_ov = to_ffi_overlay(overlay);
+    let ptr = ffi_ov
+        .as_ref()
+        .map(|o| o as *const ffi::GsMacosSurfaceOverlay)
+        .unwrap_or(std::ptr::null());
+    unsafe {
+        let _ = ffi::gs_macos_surface_set_overlay(handle, ptr);
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn attach_platform(
     app: &AppHandle,
     params: AttachNativeSurfaceParams,
@@ -601,6 +677,7 @@ fn attach_platform(
                 )
             };
             if rc == 0 {
+                apply_macos_overlay(handle.0, rect.overlay);
                 let hot_updated = guard
                     .state
                     .apply_attach(params.surface, rect, "macos_iosurface")?;
@@ -649,6 +726,7 @@ fn attach_platform(
             .apply_attach(params.surface, rect, "macos_iosurface")
         {
             Ok(hot_updated) => {
+                apply_macos_overlay(host_ptr, rect.overlay);
                 guard.handle = Some(NativeHostHandle(host_ptr));
                 Ok(NativeSurfaceAttachResult {
                     ok: true,
@@ -804,6 +882,7 @@ fn update_rect_platform(app: &AppHandle, rect: NativeSurfaceRect) -> Result<bool
         if rc != 0 {
             return Err(format!("macOS IOSurface update_rect failed (code {rc})"));
         }
+        apply_macos_overlay(handle.0, rect.overlay);
         guard.state.apply_update_rect(rect)
     })?
 }
@@ -965,7 +1044,22 @@ mod tests {
             height,
             dpr,
             visible,
+            overlay: None,
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_iosurface_layer_applies_device_overlay() {
+        let mut err_buf = [0 as std::ffi::c_char; 256];
+        let rc = unsafe {
+            ffi::gs_macos_surface_self_test_device_overlay(
+                err_buf.as_mut_ptr(),
+                err_buf.len() as i32,
+            )
+        };
+        let detail = read_c_err_buf(&err_buf);
+        assert_eq!(rc, 0, "device overlay self-test failed: {detail}");
     }
 
     #[test]

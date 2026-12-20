@@ -18,6 +18,7 @@ import {
   type UnityLiveConsoleEntry,
   type UnityLiveControlBody,
   type UnityLiveInputEvent,
+  type UnityLiveSafeArea,
   type UnityLiveServerWsEvent,
   type UnityLiveSessionState,
   type UnityLiveStartBody,
@@ -207,6 +208,10 @@ interface ProjectLiveSession {
   sceneName: string | null;
   isPlaying: boolean;
   isPaused: boolean;
+  autoEnterPlay: boolean;
+  reconnecting: boolean;
+  safeArea: UnityLiveSafeArea | null;
+  requestedSceneName: string | null;
   token: string;
   tcpServer: net.Server | null;
   tcpPort: number | null;
@@ -624,6 +629,10 @@ export class UnityLiveStreamService {
         sceneName: null,
         isPlaying: false,
         isPaused: false,
+        autoEnterPlay: false,
+        reconnecting: false,
+        safeArea: null,
+        requestedSceneName: null,
         token: crypto.randomBytes(24).toString("hex"),
         tcpServer: null,
         tcpPort: null,
@@ -748,6 +757,8 @@ export class UnityLiveStreamService {
       sceneName: sess?.sceneName ?? null,
       isPlaying: sess?.isPlaying ?? false,
       isPaused: sess?.isPaused ?? false,
+      autoEnterPlay: sess?.autoEnterPlay ?? false,
+      reconnecting: sess?.reconnecting ?? false,
       subscribers: sess?.subscribers.size ?? 0,
       bridgeConnected: Boolean(sess?.bridgeSocket && sess.bridgeAuthenticated),
       editorRunning,
@@ -1254,6 +1265,7 @@ export class UnityLiveStreamService {
             sess.bridgeAuthenticated = true;
             sess.cachedInspection = null;
             sess.state = "streaming";
+            sess.reconnecting = false;
             sess.error = null;
             this.applyBridgeCapabilities(sess, msg);
             this.recomputeStreamMode(sess, { forceBridgeSend: true });
@@ -1283,7 +1295,13 @@ export class UnityLiveStreamService {
           new ServiceError("Unity 桥接连接已断开，截图失败。", 502, "BRIDGE_DISCONNECTED"),
         );
         if (sess.state === "streaming" || sess.state === "paused") {
-          sess.state = sess.carrier === "editor_attach" ? "starting" : "idle";
+          if (sess.carrier === "editor_attach") {
+            sess.state = "starting";
+            sess.reconnecting = true;
+          } else {
+            sess.state = "idle";
+            sess.reconnecting = false;
+          }
         }
         this.broadcastState(sess);
       }
@@ -1299,6 +1317,17 @@ export class UnityLiveStreamService {
     if (msg.type === "hello" || msg.type === "state") {
       this.applyBridgeCapabilities(sess, msg);
       this.recomputeStreamMode(sess);
+      this.broadcastState(sess);
+      return;
+    }
+
+    if (msg.type === "bridge_error") {
+      sess.state = "error";
+      sess.reconnecting = false;
+      sess.error =
+        typeof msg.message === "string" && msg.message.trim()
+          ? msg.message.trim()
+          : "Unity Editor 预览异常";
       this.broadcastState(sess);
       return;
     }
@@ -1625,6 +1654,43 @@ export class UnityLiveStreamService {
     };
   }
 
+  private writeLiveAttachFile(
+    sess: ProjectLiveSession,
+    projectId: string,
+    attachPath: string,
+  ): void {
+    const safe = sess.safeArea;
+    fs.writeFileSync(
+      attachPath,
+      JSON.stringify(
+        {
+          host: "127.0.0.1",
+          port: sess.tcpPort,
+          token: sess.token,
+          projectId,
+          targetFps: sess.targetFps,
+          quality: sess.quality,
+          width: sess.width,
+          height: sess.height,
+          autoEnterPlay: sess.autoEnterPlay,
+          sceneName: sess.requestedSceneName ?? null,
+          bridgeVersion: 3,
+          hasSafeArea: Boolean(safe),
+          safeTop: safe?.top ?? 0,
+          safeBottom: safe?.bottom ?? 0,
+          safeLeft: safe?.left ?? 0,
+          safeRight: safe?.right ?? 0,
+          cutoutType: safe?.cutoutType ?? "none",
+          profileId: safe?.profileId ?? "responsive",
+          createdAt: Date.now(),
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+  }
+
   async startLiveSession(
     projectId: string,
     input: Partial<UnityLiveStartBody> = {},
@@ -1641,12 +1707,34 @@ export class UnityLiveStreamService {
       );
     }
 
+    const storageRoot =
+      this.opts.unityPreviewService.resolvePreviewStorageRootForProject(projectId);
+    fs.mkdirSync(storageRoot, { recursive: true });
+
+    // Owner policy: default to Unity Editor Play mode ("editor_attach").
+    const carrier: UnityLiveCarrier = input.carrier ?? "editor_attach";
+    const editorLockActivePrecheck = isUnityEditorProcessLockActive(unityDir);
+
+    // Guard packaged rebuild / missing-player build BEFORE tearing down any already-streaming session.
+    if (carrier === "standalone_player") {
+      const targetPrecheck = resolveStandaloneBuildOutputTarget(storageRoot);
+      const execPrecheck =
+        process.platform === "darwin"
+          ? resolveActualMacExecutable(targetPrecheck.outputPath, targetPrecheck.executablePath)
+          : targetPrecheck.executablePath;
+      const existsPrecheck = fs.existsSync(execPrecheck);
+      if ((!existsPrecheck || input.rebuildPlayer) && editorLockActivePrecheck) {
+        throw new ServiceError(
+          "Unity Editor 正在占用当前工程，无法同时执行无头打包构建；请先关闭 Unity Editor 后重试，或切换至「Unity Play 模式」实时预览。",
+          409,
+          "UNITY_EDITOR_LOCKED",
+        );
+      }
+    }
+
     const sess = this.getOrCreateSession(projectId);
     await this.stopLiveSession(projectId, { suppressBroadcast: true });
     sess.cachedInspection = null;
-
-    // Always default to runtime-first hidden standalone player; Editor attach is opt-in only.
-    const carrier: UnityLiveCarrier = input.carrier ?? "standalone_player";
 
     const defaultSize = resolveDisplaySafeInitialSize(
       inspection.defaultScreenWidth,
@@ -1674,6 +1762,11 @@ export class UnityLiveStreamService {
     sess.streamHeight = resolvedStreamHeight;
     sess.streamFps = input.streamFps ?? 60;
     sess.bitrateKbps = input.bitrateKbps ?? 4500;
+    sess.autoEnterPlay =
+      carrier === "editor_attach" ? input.autoEnterPlay !== false : false;
+    sess.reconnecting = false;
+    sess.safeArea = input.safeArea ?? null;
+    sess.requestedSceneName = input.sceneName ?? null;
     sess.nativePluginLoaded = false;
     sess.nativeSurfaceCapable = false;
     sess.hwEncoderAvailable = false;
@@ -1697,34 +1790,13 @@ export class UnityLiveStreamService {
     const installedBridge = ensureUnityLiveBridgeInstalled(unityDir, inspection.workspacePath);
 
     const bridgePort = await this.ensureBridgeTcpServer(sess);
-    const storageRoot =
-      this.opts.unityPreviewService.resolvePreviewStorageRootForProject(projectId);
-    fs.mkdirSync(storageRoot, { recursive: true });
 
     if (carrier === "editor_attach") {
       const attachPath = path.join(storageRoot, "live-attach.json");
-      fs.writeFileSync(
-        attachPath,
-        JSON.stringify(
-          {
-            host: "127.0.0.1",
-            port: bridgePort,
-            token: sess.token,
-            projectId,
-            targetFps: sess.targetFps,
-            quality: sess.quality,
-            width: sess.width,
-            height: sess.height,
-            sceneName: input.sceneName ?? null,
-            createdAt: Date.now(),
-          },
-          null,
-          2,
-        ),
-        "utf8",
-      );
       sess.attachFilePath = attachPath;
-      if (input.launchEditor && !inspection.editorRunning) {
+      this.writeLiveAttachFile(sess, projectId, attachPath);
+      const liveEditorRunning = isUnityEditorProcessLockActive(unityDir);
+      if (input.launchEditor && !liveEditorRunning) {
         const plugin = this.opts.pluginService.getPlugin(UNITY_GAME_PREVIEW_PLUGIN_ID);
         const configuredEditor =
           input.editorPath?.trim() ||
@@ -1770,6 +1842,10 @@ export class UnityLiveStreamService {
             detached: true,
             stdio: "ignore",
             windowsHide: true,
+            env: {
+              ...process.env,
+              GAMESTUDIO_LIVE_ATTACH_FILE: attachPath,
+            },
           });
           child.unref();
         }
@@ -1925,6 +2001,10 @@ export class UnityLiveStreamService {
     }
 
     if (sess.bridgeSocket) {
+      if (sess.carrier === "editor_attach" && sess.bridgeAuthenticated) {
+        this.sendBridgeJson(sess, { type: "control", action: "exit_play" });
+        await new Promise<void>((resolve) => setTimeout(resolve, 40));
+      }
       try {
         sess.bridgeSocket.destroy();
       } catch {}
@@ -1967,6 +2047,7 @@ export class UnityLiveStreamService {
     sess.lastSentStreamingActive = null;
     sess.isPlaying = false;
     sess.isPaused = false;
+    sess.reconnecting = false;
     sess.measuredFps = 0;
     sess.frameTimestamps = [];
     sess.error = null;
@@ -1998,11 +2079,40 @@ export class UnityLiveStreamService {
         sess.height = safeH;
         sess.streamHeight = safeH;
       }
+      if (command.safeArea !== undefined) {
+        sess.safeArea = command.safeArea;
+      }
+      if (sess.carrier === "editor_attach" && sess.attachFilePath) {
+        try {
+          this.writeLiveAttachFile(sess, projectId, sess.attachFilePath);
+        } catch {
+          // ignore transient filesystem write issues
+        }
+      }
+    } else if (command.action === "exit_play") {
+      sess.autoEnterPlay = false;
+      if (sess.carrier === "editor_attach" && sess.attachFilePath) {
+        try {
+          this.writeLiveAttachFile(sess, projectId, sess.attachFilePath);
+        } catch {
+          // ignore
+        }
+      }
     }
-    const sent = this.sendBridgeJson(sess, {
+    const bridgePayload: Record<string, unknown> = {
       type: "control",
       ...command,
-    });
+    };
+    if (command.action === "set_resolution" && command.safeArea) {
+      bridgePayload.hasSafeArea = true;
+      bridgePayload.safeTop = command.safeArea.top;
+      bridgePayload.safeBottom = command.safeArea.bottom;
+      bridgePayload.safeLeft = command.safeArea.left;
+      bridgePayload.safeRight = command.safeArea.right;
+      bridgePayload.cutoutType = command.safeArea.cutoutType ?? "none";
+      bridgePayload.profileId = command.safeArea.profileId ?? "";
+    }
+    const sent = this.sendBridgeJson(sess, bridgePayload);
     if (command.action === "set_quality" || command.action === "set_resolution") {
       this.recomputeStreamMode(sess);
     }

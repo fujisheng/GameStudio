@@ -626,7 +626,7 @@ describe("3. ProjectPreviewView Unity & Custom Plugin Integration", () => {
     expect(iframe.getAttribute("src")).toContain(
       `/sandbox/projects/${project.id}/plugins/unity-preview/`,
     );
-    expect(screen.getByTestId("preview-viewport-16-9")).toBeInTheDocument();
+    expect(screen.getByTestId("preview-device-dropdown-trigger")).toBeInTheDocument();
 
     // Verify postMessage telemetry from Unity WebGL iframe updates HUD badge
     window.dispatchEvent(

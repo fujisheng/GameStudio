@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Project, StudioPluginRecord } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
 import { type ProjectDispatchState } from "../lib/api";
@@ -23,7 +23,17 @@ import {
   useStudioToolPlugins,
   type GamePreviewViewport,
 } from "../lib/plugins";
-import { flipPreviewViewportOrientation } from "../lib/plugins/builtin/unity-live-viewport";
+import {
+  DEFAULT_RESPONSIVE_VIEWPORT,
+  PREVIEW_DEVICE_GROUPS,
+  PREVIEW_DEVICE_PROFILES,
+  createCustomViewport,
+  createViewportForProfile,
+  flipPreviewViewportOrientation,
+  formatViewportSummaryLabel,
+  getCutoutLabel,
+  resolveEffectiveLogicalSize,
+} from "../lib/plugins/builtin/unity-live-viewport";
 import { useOptionalStudio } from "../lib/store";
 
 export interface ProjectPreviewViewProps {
@@ -36,18 +46,6 @@ export interface ProjectPreviewViewProps {
   studioPlugins?: ReadonlyArray<StudioPluginRecord>;
   onOpenPluginStore?: () => void;
 }
-
-const VIEWPORT_OPTIONS: ReadonlyArray<{
-  id: Exclude<GamePreviewViewport, "3:4">;
-  testId: string;
-  label: string;
-  hint: string;
-}> = [
-  { id: "responsive", testId: "preview-viewport-responsive", label: "自适应", hint: "随预览区域自动适配分辨率" },
-  { id: "16:9", testId: "preview-viewport-16-9", label: "16:9", hint: "横屏 16:9 (1280×720)" },
-  { id: "9:16", testId: "preview-viewport-9-16", label: "9:16", hint: "竖屏 9:16 (540×960)" },
-  { id: "4:3", testId: "preview-viewport-4-3", label: "4:3", hint: "4:3 / 3:4 比例" },
-];
 
 export function ProjectPreviewView({
   project,
@@ -64,8 +62,14 @@ export function ProjectPreviewView({
   useGamePreviewPlugins(defaultGamePreviewPluginRegistry);
   useStudioToolPlugins(defaultStudioToolPluginRegistry);
 
-  const [viewport, setViewport] = useState<GamePreviewViewport>("responsive");
+  const [viewport, setViewport] = useState<GamePreviewViewport>(() => ({
+    ...DEFAULT_RESPONSIVE_VIEWPORT,
+  }));
   const [viewportTouched, setViewportTouched] = useState(false);
+  const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
+  const [customWidthInput, setCustomWidthInput] = useState("1280");
+  const [customHeightInput, setCustomHeightInput] = useState("720");
+  const deviceMenuRef = useRef<HTMLDivElement | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [canPreview, setCanPreview] = useState<boolean>(
     project.engineType === "web",
@@ -113,20 +117,62 @@ export function ProjectPreviewView({
   useEffect(() => {
     setReloadNonce(0);
     setLightboxIdx(null);
-    setViewport("responsive");
+    setViewport({ ...DEFAULT_RESPONSIVE_VIEWPORT });
     setViewportTouched(false);
+    setDeviceMenuOpen(false);
     setCanPreview(project.engineType === "web");
     setExternalPreviewUrl(null);
   }, [project.id, project.engineType]);
 
+  useEffect(() => {
+    const logical = resolveEffectiveLogicalSize(viewport);
+    if (logical) {
+      setCustomWidthInput(String(logical.width));
+      setCustomHeightInput(String(logical.height));
+    }
+  }, [viewport]);
+
+  useEffect(() => {
+    if (!deviceMenuOpen) return;
+    const onDocMouseDown = (ev: MouseEvent) => {
+      if (
+        deviceMenuRef.current &&
+        ev.target instanceof Node &&
+        !deviceMenuRef.current.contains(ev.target)
+      ) {
+        setDeviceMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setDeviceMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [deviceMenuOpen]);
+
   const handleSuggestDefaultViewport = useCallback(
     (suggested: GamePreviewViewport) => {
-      if (!viewportTouched && suggested !== "responsive") {
+      if (!viewportTouched && suggested.profileId !== "responsive") {
         setViewport(suggested);
       }
     },
     [viewportTouched],
   );
+
+  const handleApplyCustomResolution = () => {
+    const w = Number.parseInt(customWidthInput, 10);
+    const h = Number.parseInt(customHeightInput, 10);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 160 || h < 120) {
+      return;
+    }
+    setViewportTouched(true);
+    setViewport(createCustomViewport(w, h, Boolean(viewport.showSafeArea)));
+    setDeviceMenuOpen(false);
+  };
 
   const handleCanPreviewChange = useCallback(
     (nextCanPreview: boolean, nextExternalUrl?: string | null) => {
@@ -199,16 +245,21 @@ export function ProjectPreviewView({
     }
   };
 
-  const bezelSizeClass =
-    viewport === "16:9"
-      ? "w-full max-w-[960px] aspect-video max-h-full"
-      : viewport === "9:16"
-        ? "h-full max-h-[820px] aspect-[9/16] max-w-full"
-        : viewport === "4:3"
-          ? "w-full max-w-[880px] aspect-[4/3] max-h-full"
-          : viewport === "3:4"
-            ? "h-full max-h-[820px] aspect-[3/4] max-w-full"
-            : "w-full h-full min-h-[440px]";
+  const effectiveLogicalSize = resolveEffectiveLogicalSize(viewport);
+  const bezelSizeClass = !effectiveLogicalSize
+    ? "w-full h-full min-h-[440px]"
+    : effectiveLogicalSize.width >= effectiveLogicalSize.height
+      ? "w-full max-h-full"
+      : "h-full max-w-full";
+  const bezelStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!effectiveLogicalSize) return undefined;
+    const landscape = effectiveLogicalSize.width >= effectiveLogicalSize.height;
+    return {
+      aspectRatio: `${effectiveLogicalSize.width} / ${effectiveLogicalSize.height}`,
+      maxWidth: landscape ? "1120px" : "100%",
+      maxHeight: "820px",
+    };
+  }, [effectiveLogicalSize]);
 
   const headerSubtitle = activePluginMatch
     ? `${activePluginMatch.plugin.name} · 安全沙箱实时试玩画布`
@@ -247,44 +298,155 @@ export function ProjectPreviewView({
           {project.engineType}
         </span>
 
-        {/* 视口比例切换（仅当前插件已产出可交互预览时显示，移动端不显示桌面/平板切换） */}
+        {/* 分辨率 / 设备预设下拉菜单 + 横竖屏翻转 + 安全区参考线 */}
         {activePluginMatch && canPreview && (
-          <div
-            role="group"
-            aria-label="预览视口比例"
-            className="gs-wiki-category-tray hidden md:inline-flex items-center gap-0.5 rounded-xl text-[11px]"
-          >
-            {VIEWPORT_OPTIONS.map((opt) => {
-              const isActive =
-                opt.id === "4:3"
-                  ? viewport === "4:3" || viewport === "3:4"
-                  : viewport === opt.id;
-              const displayLabel =
-                opt.id === "4:3" && viewport === "3:4" ? "3:4" : opt.label;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  data-testid={opt.testId}
-                  data-active={isActive ? "true" : "false"}
-                  title={opt.hint}
-                  onClick={() => {
-                    setViewportTouched(true);
-                    setViewport(opt.id);
-                  }}
-                  className="gs-wiki-category-tab rounded-lg px-2.5 py-1 font-medium"
+          <div className="hidden md:inline-flex items-center gap-1">
+            <div ref={deviceMenuRef} className="relative">
+              <button
+                type="button"
+                data-testid="preview-device-dropdown-trigger"
+                aria-label="选择预览设备或分辨率"
+                aria-haspopup="listbox"
+                aria-expanded={deviceMenuOpen}
+                onClick={() => setDeviceMenuOpen((prev) => !prev)}
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium max-w-[220px]"
+              >
+                <StudioIcon
+                  name={
+                    viewport.profileId === "responsive"
+                      ? "fit-screen"
+                      : effectiveLogicalSize &&
+                          effectiveLogicalSize.height > effectiveLogicalSize.width
+                        ? "smartphone"
+                        : "layers"
+                  }
+                  size="xs"
+                />
+                <span className="truncate">
+                  {formatViewportSummaryLabel(viewport)}
+                </span>
+                <StudioIcon name="chevron-down" size="xs" />
+              </button>
+
+              {deviceMenuOpen && (
+                <div
+                  data-testid="preview-device-dropdown-menu"
+                  data-gs-overlay="true"
+                  role="listbox"
+                  aria-label="设备与分辨率预设"
+                  className="gs-popover absolute left-0 top-full z-50 mt-1.5 w-80 max-h-[72vh] overflow-y-auto rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] p-2 text-xs text-[var(--gs-text)]"
                 >
-                  {displayLabel}
-                </button>
-              );
-            })}
+                  {PREVIEW_DEVICE_GROUPS.map((group) => {
+                    const items = PREVIEW_DEVICE_PROFILES.filter(
+                      (p) => p.group === group.id,
+                    );
+                    return (
+                      <div key={group.id} className="mb-2 last:mb-0">
+                        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide gs-text-muted">
+                          {group.label}
+                        </div>
+                        <div className="space-y-0.5">
+                          {items.map((profile) => {
+                            const selected = viewport.profileId === profile.id;
+                            const sizeLabel =
+                              profile.width && profile.height
+                                ? `${profile.width}×${profile.height}`
+                                : "自适应";
+                            return (
+                              <button
+                                key={profile.id}
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                data-testid={`preview-device-option-${profile.id}`}
+                                onClick={() => {
+                                  setViewportTouched(true);
+                                  setViewport(
+                                    createViewportForProfile(
+                                      profile.id,
+                                      Boolean(viewport.showSafeArea),
+                                    ),
+                                  );
+                                  setDeviceMenuOpen(false);
+                                }}
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                                  selected
+                                    ? "bg-[var(--gs-accent)]/12 text-[var(--gs-accent)] font-medium"
+                                    : "hover:bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                                }`}
+                              >
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <span className="truncate">{profile.label}</span>
+                                  {profile.cutoutType !== "none" && (
+                                    <span className="shrink-0 rounded bg-[var(--gs-surface)] border border-[var(--gs-border)] px-1 py-0.5 text-[9.5px] leading-none gs-text-muted">
+                                      {getCutoutLabel(profile.cutoutType)}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="shrink-0 font-mono text-[10.5px] gs-text-muted tabular-nums">
+                                  {profile.ratioLabel} · {sizeLabel}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <div className="mt-2 border-t border-[var(--gs-border)] pt-2 px-1 space-y-1.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide gs-text-muted px-1">
+                      自定义分辨率
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        min={160}
+                        max={3840}
+                        data-testid="preview-custom-width-input"
+                        aria-label="自定义宽度"
+                        value={customWidthInput}
+                        onChange={(e) => setCustomWidthInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleApplyCustomResolution();
+                        }}
+                        className="gs-input h-7 w-20 rounded-md border px-2 font-mono text-[11px] tabular-nums"
+                      />
+                      <span className="gs-text-muted text-[11px]">×</span>
+                      <input
+                        type="number"
+                        min={120}
+                        max={2160}
+                        data-testid="preview-custom-height-input"
+                        aria-label="自定义高度"
+                        value={customHeightInput}
+                        onChange={(e) => setCustomHeightInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleApplyCustomResolution();
+                        }}
+                        className="gs-input h-7 w-20 rounded-md border px-2 font-mono text-[11px] tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        data-testid="preview-custom-apply-btn"
+                        onClick={handleApplyCustomResolution}
+                        className="gs-btn-primary h-7 flex-1 rounded-md px-2.5 text-[11px] font-medium"
+                      >
+                        应用
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               data-testid="preview-viewport-flip"
-              disabled={viewport === "responsive"}
+              disabled={viewport.profileId === "responsive"}
               title={
-                viewport === "responsive"
-                  ? "选择固定比例后可切换横竖屏"
+                viewport.profileId === "responsive"
+                  ? "选择固定设备或自定义分辨率后可切换横竖屏"
                   : "切换横竖屏"
               }
               aria-label="切换横竖屏"
@@ -292,9 +454,31 @@ export function ProjectPreviewView({
                 setViewportTouched(true);
                 setViewport((prev) => flipPreviewViewportOrientation(prev));
               }}
-              className="gs-wiki-category-tab rounded-lg px-2 py-1 font-medium disabled:opacity-40 disabled:cursor-not-allowed"
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              横竖
+              <StudioIcon name="arrow-up-down" size="xs" />
+              <span>横竖</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="preview-safe-area-toggle"
+              aria-pressed={Boolean(viewport.showSafeArea)}
+              title="显示 / 隐藏安全区参考线与异形屏边距"
+              onClick={() => {
+                setViewport((prev) => ({
+                  ...prev,
+                  showSafeArea: !prev.showSafeArea,
+                }));
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                viewport.showSafeArea
+                  ? "border-[var(--gs-accent)] bg-[var(--gs-accent)]/15 text-[var(--gs-accent)]"
+                  : "gs-btn-ghost"
+              }`}
+            >
+              <StudioIcon name="sliders" size="xs" />
+              <span>安全区</span>
             </button>
           </div>
         )}
@@ -380,6 +564,7 @@ export function ProjectPreviewView({
                 pluginRecord: activePluginMatch.record,
                 viewport,
                 bezelSizeClass,
+                bezelStyle,
                 reloadNonce,
                 loading,
                 onRefresh: handleReload,

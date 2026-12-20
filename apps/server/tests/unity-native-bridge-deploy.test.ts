@@ -218,12 +218,25 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("SyncActualScreenResolutionIfDiverged");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("syncStreamSize");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("StepOneFrameCoroutine");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("gs_bridge_inject_editor_pointer");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("ApplyEditorGameViewSize");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("TryGetEditorGameViewScreenRect");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("SimulatedSafeArea");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain('case "exit_play":');
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("gs_bridge_configure_background_window(2)");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("EditorApplication.QueuePlayerLoopUpdate()");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("[InitializeOnLoad]");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("EditorApplication.update");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("EditorApplication.isPlaying");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("HideFlags.HideAndDontSave");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("live-attach.json");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain('cmd.action == "set_resolution"');
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("attach.autoEnterPlay");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("EditorUtility.scriptCompilationFailed");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("AUTO_PLAY_SESSION_KEY");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("SessionState.SetBool");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("ApplyEditorGameViewSize");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("bridge_error");
 
     // Verify Windows build script & C++ source hygiene (oleaut32.lib, async MFT events, AcquireSync == S_OK, COM init, window class filter)
     const buildScriptSrc = fs.readFileSync(BUILD_SCRIPT_PATH, "utf8");

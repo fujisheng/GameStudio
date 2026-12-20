@@ -1,13 +1,52 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { Project, StudioPluginRecord } from "@gamestudio/protocol";
 import type { ProjectDispatchState } from "../api";
 
-export type GamePreviewViewport =
-  | "responsive"
-  | "16:9"
-  | "9:16"
-  | "4:3"
-  | "3:4";
+export type PreviewDeviceCutoutType =
+  | "none"
+  | "dynamic_island"
+  | "notch"
+  | "punch_hole";
+
+export type PreviewDeviceGroup = "desktop" | "tablet" | "phone" | "custom";
+
+export type PreviewOrientation = "portrait" | "landscape";
+
+export interface PreviewSafeAreaInsets {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+export interface PreviewDeviceProfile {
+  id: string;
+  group: Exclude<PreviewDeviceGroup, "custom">;
+  label: string;
+  shortLabel: string;
+  ratioLabel: string;
+  /** Portrait-or-default logical width (null only for adaptive responsive window). */
+  width: number | null;
+  /** Portrait-or-default logical height (null only for adaptive responsive window). */
+  height: number | null;
+  defaultOrientation: PreviewOrientation;
+  cornerRadius: number;
+  cutoutType: PreviewDeviceCutoutType;
+  /** Normalized cutout box in portrait/default orientation relative to logical width/height. */
+  cutoutWidth?: number;
+  cutoutHeight?: number;
+  cutoutTopOffset?: number;
+  hasHomeIndicator?: boolean;
+  safeArea: PreviewSafeAreaInsets;
+}
+
+export interface GamePreviewViewport {
+  profileId: string;
+  orientation: PreviewOrientation;
+  customWidth?: number;
+  customHeight?: number;
+  showSafeArea?: boolean;
+}
 
 export interface GamePreviewStageProps {
   project: Project;
@@ -15,6 +54,7 @@ export interface GamePreviewStageProps {
   pluginRecord: StudioPluginRecord | null;
   viewport: GamePreviewViewport;
   bezelSizeClass: string;
+  bezelStyle?: CSSProperties;
   reloadNonce: number;
   loading: boolean;
   onRefresh: () => void;

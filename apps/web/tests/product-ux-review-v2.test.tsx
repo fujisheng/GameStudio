@@ -1097,7 +1097,7 @@ describe("Product UX Review v2 — Wave 3 (P2-1, P2-2, P2-3, P2-4)", () => {
     );
 
     expect(await screen.findByTestId("preview-soft-empty-state")).toBeInTheDocument();
-    expect(screen.queryByTestId("preview-viewport-16-9")).toBeNull();
+    expect(screen.queryByTestId("preview-device-dropdown-trigger")).toBeNull();
     expect(screen.queryByTestId("preview-open-new-tab")).toBeNull();
   });
 

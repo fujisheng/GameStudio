@@ -95,6 +95,18 @@ export const UnityLiveConsoleEntrySchema = z.object({
 });
 export type UnityLiveConsoleEntry = z.infer<typeof UnityLiveConsoleEntrySchema>;
 
+export const UnityLiveSafeAreaSchema = z.object({
+  top: z.number().min(0).max(0.5),
+  bottom: z.number().min(0).max(0.5),
+  left: z.number().min(0).max(0.5),
+  right: z.number().min(0).max(0.5),
+  cutoutType: z
+    .enum(["none", "dynamic_island", "notch", "punch_hole"])
+    .optional(),
+  profileId: z.string().trim().max(64).optional(),
+});
+export type UnityLiveSafeArea = z.infer<typeof UnityLiveSafeAreaSchema>;
+
 export const UnityLiveStatusSchema = z.object({
   projectId: z.string(),
   state: UnityLiveSessionStateSchema,
@@ -109,6 +121,8 @@ export const UnityLiveStatusSchema = z.object({
   sceneName: z.string().nullable(),
   isPlaying: z.boolean(),
   isPaused: z.boolean(),
+  autoEnterPlay: z.boolean().optional(),
+  reconnecting: z.boolean().optional(),
   subscribers: z.number().int().nonnegative(),
   bridgeConnected: z.boolean(),
   editorRunning: z.boolean(),
@@ -142,6 +156,8 @@ export const UnityLiveStartBodySchema = z.object({
   height: z.number().int().min(120).max(2160).optional().default(720),
   rebuildPlayer: z.boolean().optional().default(false),
   launchEditor: z.boolean().optional().default(false),
+  autoEnterPlay: z.boolean().optional(),
+  safeArea: UnityLiveSafeAreaSchema.optional(),
   editorPath: z.string().trim().max(500).optional(),
   sceneName: z.string().trim().max(260).optional(),
   transport: UnityLiveTransportSchema.optional().default("auto"),
@@ -153,12 +169,22 @@ export const UnityLiveStartBodySchema = z.object({
 export type UnityLiveStartBody = z.infer<typeof UnityLiveStartBodySchema>;
 
 export const UnityLiveControlBodySchema = z.object({
-  action: z.enum(["play", "pause", "step", "load_scene", "set_quality", "set_resolution", "reload_scene"]),
+  action: z.enum([
+    "play",
+    "pause",
+    "step",
+    "load_scene",
+    "set_quality",
+    "set_resolution",
+    "reload_scene",
+    "exit_play",
+  ]),
   sceneName: z.string().trim().max(260).optional(),
   fps: z.number().int().min(5).max(120).optional(),
   quality: z.number().int().min(30).max(95).optional(),
   width: z.number().int().min(160).max(3840).optional(),
   height: z.number().int().min(120).max(2160).optional(),
+  safeArea: UnityLiveSafeAreaSchema.optional(),
 });
 export type UnityLiveControlBody = z.infer<typeof UnityLiveControlBodySchema>;
 

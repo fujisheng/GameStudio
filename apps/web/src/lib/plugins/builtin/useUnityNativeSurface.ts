@@ -6,6 +6,7 @@ import {
   isConnectedToLocalDesktopServer,
   updateUnityNativeSurfaceRect,
   type UnityNativeSurfaceCapabilities,
+  type UnityNativeSurfaceOverlay,
   type UnityNativeSurfaceRect,
 } from "../../runtime";
 
@@ -17,6 +18,7 @@ export interface UseUnityNativeSurfaceParams {
   active: boolean;
   surface: UnityNativeSurfaceInfo | null | undefined;
   capabilities: UnityNativeSurfaceCapabilities | null;
+  overlay?: UnityNativeSurfaceOverlay | null;
   onAttachError?: (message: string) => void;
 }
 
@@ -38,6 +40,7 @@ function hasBlockingOverlay(): boolean {
 function computeSlotRect(
   el: HTMLElement | null,
   overlayBlocked: boolean,
+  overlay?: UnityNativeSurfaceOverlay | null,
 ): UnityNativeSurfaceRect {
   const dpr =
     typeof window !== "undefined" &&
@@ -46,7 +49,15 @@ function computeSlotRect(
       ? window.devicePixelRatio
       : 1;
   if (!el) {
-    return { x: 0, y: 0, width: 0, height: 0, dpr, visible: false };
+    return {
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+      dpr,
+      visible: false,
+      ...(overlay ? { overlay } : {}),
+    };
   }
   const r = el.getBoundingClientRect();
   const x = Number.isFinite(r.left) ? r.left : 0;
@@ -54,7 +65,29 @@ function computeSlotRect(
   const width = Number.isFinite(r.width) ? Math.max(0, r.width) : 0;
   const height = Number.isFinite(r.height) ? Math.max(0, r.height) : 0;
   const visible = !overlayBlocked && width > 0 && height > 0;
-  return { x, y, width, height, dpr, visible };
+  return { x, y, width, height, dpr, visible, ...(overlay ? { overlay } : {}) };
+}
+
+function overlaysEqual(
+  a?: UnityNativeSurfaceOverlay | null,
+  b?: UnityNativeSurfaceOverlay | null,
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.cornerRadius === b.cornerRadius &&
+    a.cutoutKind === b.cutoutKind &&
+    a.cutoutX === b.cutoutX &&
+    a.cutoutY === b.cutoutY &&
+    a.cutoutW === b.cutoutW &&
+    a.cutoutH === b.cutoutH &&
+    a.cutoutRadius === b.cutoutRadius &&
+    a.showSafeArea === b.showSafeArea &&
+    a.safeTop === b.safeTop &&
+    a.safeBottom === b.safeBottom &&
+    a.safeLeft === b.safeLeft &&
+    a.safeRight === b.safeRight
+  );
 }
 
 function rectsEqual(
@@ -68,7 +101,8 @@ function rectsEqual(
     a.width === b.width &&
     a.height === b.height &&
     a.dpr === b.dpr &&
-    a.visible === b.visible
+    a.visible === b.visible &&
+    overlaysEqual(a.overlay, b.overlay)
   );
 }
 
@@ -99,6 +133,7 @@ export function useUnityNativeSurface({
   active,
   surface,
   capabilities,
+  overlay,
   onAttachError,
 }: UseUnityNativeSurfaceParams): UseUnityNativeSurfaceResult {
   const [attached, setAttached] = useState(false);
@@ -113,6 +148,7 @@ export function useUnityNativeSurface({
   const surfaceKey = surface ? buildSurfaceKey(surface) : null;
 
   const surfaceRef = useRef(surface);
+  const overlayRef = useRef(overlay);
   const shouldAttachRef = useRef(shouldAttach);
   const attachedRef = useRef(false);
   const attachInFlightRef = useRef(false);
@@ -125,6 +161,7 @@ export function useUnityNativeSurface({
   const sendRectUpdateRef = useRef<(nextRect: UnityNativeSurfaceRect) => void>(() => {});
 
   surfaceRef.current = surface;
+  overlayRef.current = overlay;
   shouldAttachRef.current = shouldAttach;
   onAttachErrorRef.current = onAttachError;
 
@@ -163,7 +200,7 @@ export function useUnityNativeSurface({
     lastBlockedRef.current = blocked;
     setOverlayBlocked(blocked);
 
-    const rect = computeSlotRect(slotRef.current, blocked);
+    const rect = computeSlotRect(slotRef.current, blocked, overlayRef.current);
     lastAttemptedSurfaceKeyRef.current = nextSurfaceKey;
     lastSentRectRef.current = rect;
 
@@ -191,7 +228,7 @@ export function useUnityNativeSurface({
           lastBlockedRef.current = latestBlocked;
           setOverlayBlocked(latestBlocked);
         }
-        const latestRect = computeSlotRect(slotRef.current, latestBlocked);
+        const latestRect = computeSlotRect(slotRef.current, latestBlocked, overlayRef.current);
         if (!rectsEqual(lastSentRectRef.current, latestRect)) {
           sendRectUpdateRef.current(latestRect);
         }
@@ -230,7 +267,7 @@ export function useUnityNativeSurface({
       if (!attachedRef.current) {
         return;
       }
-      const nextRect = computeSlotRect(slotRef.current, blocked);
+      const nextRect = computeSlotRect(slotRef.current, blocked, overlayRef.current);
       if (rectsEqual(lastSentRectRef.current, nextRect)) {
         return;
       }
@@ -333,6 +370,38 @@ export function useUnityNativeSurface({
     }
     attemptAttachRef.current();
   }, [shouldAttach, surfaceKey, slotRef]);
+
+  // Effect 3: Push device overlay updates (corner radius, cutout, safe-area guide) without reattaching IOSurface.
+  const overlayKey = overlay
+    ? [
+        overlay.cornerRadius,
+        overlay.cutoutKind,
+        overlay.cutoutX,
+        overlay.cutoutY,
+        overlay.cutoutW,
+        overlay.cutoutH,
+        overlay.cutoutRadius,
+        overlay.showSafeArea ? 1 : 0,
+        overlay.safeTop,
+        overlay.safeBottom,
+        overlay.safeLeft,
+        overlay.safeRight,
+      ].join("|")
+    : "none";
+
+  useEffect(() => {
+    if (!shouldAttach || !attachedRef.current) {
+      return;
+    }
+    const nextRect = computeSlotRect(
+      slotRef.current,
+      lastBlockedRef.current,
+      overlayRef.current,
+    );
+    if (!rectsEqual(lastSentRectRef.current, nextRect)) {
+      sendRectUpdateRef.current(nextRect);
+    }
+  }, [overlayKey, shouldAttach, slotRef]);
 
   return { attached, overlayBlocked };
 }

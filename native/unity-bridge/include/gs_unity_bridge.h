@@ -106,6 +106,15 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
     float delta_x,
     float delta_y
 );
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_editor_pointer(
+    int32_t event_type,
+    float screen_x,
+    float screen_y,
+    int32_t button,
+    int32_t buttons_mask,
+    float delta_x,
+    float delta_y
+);
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void);
 
 #if defined(__APPLE__)
