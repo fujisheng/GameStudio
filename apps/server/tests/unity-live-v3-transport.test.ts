@@ -452,6 +452,18 @@ describe("Unity Live Preview v3 Transport Arbitration, Binary WS & On-Demand Sna
         remoteMse.lastSubscriberState()?.effectiveTransport === "hw_h264",
       "local restores auto -> native_surface",
     );
+
+    // Verify 1920x1080 encoded video frames did NOT clobber surfaceWidth=2560 / surfaceHeight=1440
+    const hwModeAfterFrame = [...bridge.received]
+      .reverse()
+      .find((c) => c.type === "set_stream_mode" && c.mode === "hw_h264");
+    expect(hwModeAfterFrame?.surfaceWidth).toBe(2560);
+    expect(hwModeAfterFrame?.surfaceHeight).toBe(1440);
+    const restoredModeCmd = [...bridge.received]
+      .reverse()
+      .find((c) => c.type === "set_stream_mode" && c.mode === "native_and_h264");
+    expect(restoredModeCmd?.surfaceWidth).toBe(2560);
+    expect(restoredModeCmd?.surfaceHeight).toBe(1440);
   });
 
   it("4. replays cached IDR keyframe + sends request_keyframe on mid-stream join and applies GOP backpressure > 2 MiB", async () => {
@@ -770,5 +782,61 @@ describe("Unity Live Preview v3 Transport Arbitration, Binary WS & On-Demand Sna
     await waitFor(() => remote.binaryFrames.length === 1, "remote receives binary JPEG");
     expect(remote.binaryFrames[0]!.equals(pkt.subarray(5))).toBe(true);
     expect(remote.jsonEvents.some((e) => e.type === "frame")).toBe(false);
+  });
+
+  it("7. falls back to mjpeg_binary when a client requesting hw_h264 cannot decode H.264 or lacks binaryFrames", async () => {
+    const { httpBase, cookie, workspace, project } = await startTestServer();
+    await fetch(`${httpBase}/api/projects/${project.id}/plugins/unity-preview/live/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        carrier: "editor_attach",
+        transport: "hw_h264",
+        streamWidth: 1920,
+        streamHeight: 1080,
+        streamFps: 60,
+      }),
+    });
+
+    const attachPath = path.join(workspace, ".gamestudio", "unity-previews", "live-attach.json");
+    const bridge = await connectMockBridge(attachPath, {
+      nativePluginLoaded: true,
+      nativeSurfaceCapable: false,
+      hwEncoderAvailable: true,
+      hwEncoderName: "VideoToolbox H.264",
+      graphicsApi: "Metal",
+    });
+    cleanups.push(async () => bridge.close());
+
+    // Binary client with neither WebCodecs nor MSE H.264 explicitly requesting hw_h264
+    const noH264Binary = await openWsClient(httpBase, cookie, {
+      projectId: project.id,
+      clientKind: "remote_web",
+      binaryFrames: "1",
+      supportsWebCodecs: "0",
+      supportsMseH264: "0",
+      preferredTransport: "hw_h264",
+    });
+    await waitFor(
+      () =>
+        noH264Binary.lastSubscriberState()?.effectiveTransport === "mjpeg_binary" &&
+        noH264Binary.lastSubscriberState()?.captureMode === "mjpeg_binary",
+      "noH264Binary falls back to mjpeg_binary",
+    );
+
+    // Legacy JSON client (binaryFrames=0) with supportsWebCodecs=1 sending set_transport: hw_h264
+    const legacyJson = await openWsClient(httpBase, cookie, {
+      projectId: project.id,
+      clientKind: "remote_web",
+      binaryFrames: "0",
+      supportsWebCodecs: "1",
+    });
+    legacyJson.sendJson({ type: "set_transport", transport: "hw_h264" });
+    await waitFor(
+      () =>
+        legacyJson.lastSubscriberState()?.effectiveTransport === "mjpeg_binary" &&
+        legacyJson.lastSubscriberState()?.captureMode === "mjpeg_binary",
+      "legacyJson requesting hw_h264 falls back to mjpeg_binary",
+    );
   });
 });

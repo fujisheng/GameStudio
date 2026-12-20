@@ -503,7 +503,7 @@ export class UnityLiveStreamService {
       if (pref === "mjpeg_binary") {
         eff = "mjpeg_binary";
       } else if (pref === "hw_h264") {
-        eff = sess.hwEncoderAvailable ? "hw_h264" : "mjpeg_binary";
+        eff = sess.hwEncoderAvailable && canDecodeH264 ? "hw_h264" : "mjpeg_binary";
       } else if (pref === "native_surface") {
         if (sub.clientKind === "desktop_local" && sess.nativeSurfaceCapable) {
           eff = "native_surface";
@@ -1000,8 +1000,6 @@ export class UnityLiveStreamService {
     );
     const now = Date.now();
     sess.codec = codec;
-    sess.width = width;
-    sess.height = height;
     sess.lastFrame = {
       codec,
       width,
