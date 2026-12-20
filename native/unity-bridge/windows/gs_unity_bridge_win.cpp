@@ -54,8 +54,14 @@ inline uint32_t AlignUp(uint32_t v, uint32_t a) {
     return (v + a - 1u) & ~(a - 1u);
 }
 
-inline bool IsBgraCompatibleFormat(DXGI_FORMAT fmt) {
-    return fmt == DXGI_FORMAT_B8G8R8A8_UNORM || fmt == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+inline bool IsBgraCompatibleSource(const D3D11_TEXTURE2D_DESC& desc) {
+    // D3D11 ResolveSubresource between typed textures requires exact format equality,
+    // so MSAA sources are only accepted as DXGI_FORMAT_B8G8R8A8_UNORM (reject MSAA _SRGB).
+    if (desc.SampleDesc.Count > 1) {
+        return desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM;
+    }
+    return desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM ||
+           desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 }
 
 void EnsureComInitializedForCurrentThread() {
@@ -699,8 +705,11 @@ void EncodeFrameFromTextureLocked(ID3D11Texture2D* src_tex, const D3D11_TEXTURE2
     if (src_desc.SampleDesc.Count > 1) {
         g_state.context->ResolveSubresource(
             g_state.vp_input_tex.Get(), 0, src_tex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
-    } else {
+    } else if (src_desc.MipLevels == 1 && src_desc.ArraySize == 1) {
         g_state.context->CopyResource(g_state.vp_input_tex.Get(), src_tex);
+    } else {
+        g_state.context->CopySubresourceRegion(
+            g_state.vp_input_tex.Get(), 0, 0, 0, 0, src_tex, 0, nullptr);
     }
 
     ComPtr<IMFMediaBuffer> in_buf;
@@ -805,7 +814,7 @@ void UNITY_INTERFACE_API OnRenderEvent(int /*event_id*/) {
     D3D11_TEXTURE2D_DESC src_desc = {};
     src_tex->GetDesc(&src_desc);
 
-    if (!IsBgraCompatibleFormat(src_desc.Format)) {
+    if (!IsBgraCompatibleSource(src_desc)) {
         g_state.native_surface_compatible = false;
         g_state.hw_available = false;
         g_state.hw_encoder_name.clear();
@@ -823,8 +832,11 @@ void UNITY_INTERFACE_API OnRenderEvent(int /*event_id*/) {
             if (src_desc.SampleDesc.Count > 1) {
                 g_state.context->ResolveSubresource(
                     g_state.shared_tex.Get(), 0, src_tex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
-            } else {
+            } else if (src_desc.MipLevels == 1 && src_desc.ArraySize == 1) {
                 g_state.context->CopyResource(g_state.shared_tex.Get(), src_tex);
+            } else {
+                g_state.context->CopySubresourceRegion(
+                    g_state.shared_tex.Get(), 0, 0, 0, 0, src_tex, 0, nullptr);
             }
             g_state.context->Flush();
             g_state.active_slot = (g_state.active_slot + 1) & 1;

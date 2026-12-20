@@ -213,6 +213,11 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(winCppSrc).toContain("CoInitializeEx");
     expect(winCppSrc).toContain("UnityWndClass");
     expect(winCppSrc).toContain("ResolveSubresource");
+    expect(winCppSrc).toContain("IsBgraCompatibleSource");
+    expect(winCppSrc).toMatch(
+      /if\s*\(desc\.SampleDesc\.Count\s*>\s*1\)\s*\{\s*return\s+desc\.Format\s*==\s*DXGI_FORMAT_B8G8R8A8_UNORM;/,
+    );
+    expect(winCppSrc).toContain("CopySubresourceRegion");
   });
 
   it.skipIf(process.platform !== "darwin")(
