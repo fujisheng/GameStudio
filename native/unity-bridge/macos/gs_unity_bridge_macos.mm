@@ -1,0 +1,1149 @@
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
+#import <Foundation/Foundation.h>
+#import <IOSurface/IOSurface.h>
+#import <Metal/Metal.h>
+#import <VideoToolbox/VideoToolbox.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+#include "../common/packet_ring.hpp"
+#include "../include/IUnityGraphics.h"
+#include "../include/IUnityGraphicsMetal.h"
+#include "../include/gs_unity_bridge.h"
+
+namespace {
+
+using gamestudio::bridge::BoundedPacketRing;
+
+constexpr uint8_t kAnnexBStartCode[4] = {0x00, 0x00, 0x00, 0x01};
+
+inline uint32_t AlignUp(uint32_t value, uint32_t align) {
+    return (value + align - 1u) & ~(align - 1u);
+}
+
+inline uint32_t ReadU32BE(const uint8_t* p) {
+    return (static_cast<uint32_t>(p[0]) << 24) |
+           (static_cast<uint32_t>(p[1]) << 16) |
+           (static_cast<uint32_t>(p[2]) << 8) |
+           static_cast<uint32_t>(p[3]);
+}
+
+void AppendAnnexBNalu(std::vector<uint8_t>& out, const uint8_t* data, size_t len) {
+    if (!data || len == 0) return;
+    out.insert(out.end(), kAnnexBStartCode, kAnnexBStartCode + 4);
+    out.insert(out.end(), data, data + len);
+}
+
+bool ExtractH264ParameterSets(
+    CMFormatDescriptionRef fmt,
+    std::vector<uint8_t>& out_sps,
+    std::vector<uint8_t>& out_pps,
+    int& out_nal_header_len
+) {
+    if (!fmt) return false;
+    size_t param_count = 0;
+    int nal_len = 4;
+    if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+            fmt, 0, nullptr, nullptr, &param_count, &nal_len) != noErr) {
+        return false;
+    }
+    out_nal_header_len = (nal_len > 0 && nal_len <= 4) ? nal_len : 4;
+    out_sps.clear();
+    out_pps.clear();
+    for (size_t i = 0; i < param_count; ++i) {
+        const uint8_t* ptr = nullptr;
+        size_t size = 0;
+        if (CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                fmt, i, &ptr, &size, nullptr, nullptr) == noErr &&
+            ptr && size > 0) {
+            uint8_t nal_type = ptr[0] & 0x1F;
+            if (nal_type == 7 && out_sps.empty()) {
+                out_sps.assign(ptr, ptr + size);
+            } else if (nal_type == 8 && out_pps.empty()) {
+                out_pps.assign(ptr, ptr + size);
+            }
+        }
+    }
+    return !out_sps.empty() && !out_pps.empty();
+}
+
+bool IsSampleBufferKeyframe(CMSampleBufferRef sample_buffer) {
+    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sample_buffer, false);
+    if (!attachments || CFArrayGetCount(attachments) == 0) {
+        return true;
+    }
+    auto dict = static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(attachments, 0));
+    if (!dict) return true;
+    CFBooleanRef not_sync = static_cast<CFBooleanRef>(
+        CFDictionaryGetValue(dict, kCMSampleAttachmentKey_NotSync));
+    if (!not_sync) return true;
+    return !CFBooleanGetValue(not_sync);
+}
+
+bool ConvertAvccSampleBufferToAnnexB(
+    CMSampleBufferRef sample_buffer,
+    std::vector<uint8_t>& cached_sps,
+    std::vector<uint8_t>& cached_pps,
+    std::vector<uint8_t>& out_annexb,
+    uint16_t& out_flags
+) {
+    out_annexb.clear();
+    out_flags = 0;
+
+    if (!sample_buffer || !CMSampleBufferDataIsReady(sample_buffer)) {
+        return false;
+    }
+
+    const bool is_key = IsSampleBufferKeyframe(sample_buffer);
+    int nal_header_len = 4;
+
+    if (is_key) {
+        CMFormatDescriptionRef fmt = CMSampleBufferGetFormatDescription(sample_buffer);
+        std::vector<uint8_t> sps, pps;
+        if (ExtractH264ParameterSets(fmt, sps, pps, nal_header_len)) {
+            cached_sps = sps;
+            cached_pps = pps;
+        }
+        if (!cached_sps.empty() && !cached_pps.empty()) {
+            AppendAnnexBNalu(out_annexb, cached_sps.data(), cached_sps.size());
+            AppendAnnexBNalu(out_annexb, cached_pps.data(), cached_pps.size());
+            out_flags = static_cast<uint16_t>(GS_FLAG_KEYFRAME | GS_FLAG_SPS_PPS);
+        } else {
+            out_flags = static_cast<uint16_t>(GS_FLAG_KEYFRAME);
+        }
+    }
+
+    CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample_buffer);
+    if (!block) return false;
+
+    size_t total_len = CMBlockBufferGetDataLength(block);
+    if (total_len == 0) return false;
+
+    std::vector<uint8_t> temp;
+    const uint8_t* raw_ptr = nullptr;
+    size_t len_at_offset = 0;
+    char* data_ptr = nullptr;
+    if (CMBlockBufferGetDataPointer(block, 0, &len_at_offset, &total_len, &data_ptr) == noErr &&
+        len_at_offset == total_len && data_ptr != nullptr) {
+        raw_ptr = reinterpret_cast<const uint8_t*>(data_ptr);
+    } else {
+        temp.resize(total_len);
+        if (CMBlockBufferCopyDataBytes(block, 0, total_len, temp.data()) != noErr) {
+            return false;
+        }
+        raw_ptr = temp.data();
+    }
+
+    size_t offset = 0;
+    while (offset + static_cast<size_t>(nal_header_len) <= total_len) {
+        uint32_t nal_len = 0;
+        if (nal_header_len == 4) {
+            nal_len = ReadU32BE(raw_ptr + offset);
+        } else if (nal_header_len == 2) {
+            nal_len = (static_cast<uint32_t>(raw_ptr[offset]) << 8) | raw_ptr[offset + 1];
+        } else if (nal_header_len == 1) {
+            nal_len = raw_ptr[offset];
+        } else {
+            return false;
+        }
+        offset += static_cast<size_t>(nal_header_len);
+        if (nal_len == 0 || offset + nal_len > total_len) {
+            break;
+        }
+        uint8_t nal_type = raw_ptr[offset] & 0x1F;
+        // Skip redundant inline SPS/PPS/AUD when already prepended cleanly on IDR
+        if (is_key && (out_flags & GS_FLAG_SPS_PPS) &&
+            (nal_type == 7 || nal_type == 8 || nal_type == 9)) {
+            offset += nal_len;
+            continue;
+        }
+        AppendAnnexBNalu(out_annexb, raw_ptr + offset, nal_len);
+        offset += nal_len;
+    }
+
+    return !out_annexb.empty();
+}
+
+IOSurfaceRef CreateGlobalBgraIOSurface(uint32_t width, uint32_t height) {
+    if (width == 0 || height == 0) return nullptr;
+    const uint32_t bytes_per_row = AlignUp(width * 4u, 64u);
+    const uint32_t alloc_size = bytes_per_row * height;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    NSDictionary* props = @{
+        (__bridge NSString*)kIOSurfaceWidth: @(width),
+        (__bridge NSString*)kIOSurfaceHeight: @(height),
+        (__bridge NSString*)kIOSurfaceBytesPerElement: @(4),
+        (__bridge NSString*)kIOSurfaceBytesPerRow: @(bytes_per_row),
+        (__bridge NSString*)kIOSurfaceAllocSize: @(alloc_size),
+        (__bridge NSString*)kIOSurfacePixelFormat: @(kCVPixelFormatType_32BGRA),
+        (__bridge NSString*)kIOSurfaceIsGlobal: @YES,
+    };
+#pragma clang diagnostic pop
+    return IOSurfaceCreate((__bridge CFDictionaryRef)props);
+}
+
+id<MTLTexture> WrapIOSurfaceAsMetalTexture(
+    id<MTLDevice> device,
+    IOSurfaceRef surface,
+    uint32_t width,
+    uint32_t height
+) {
+    if (!device || !surface || width == 0 || height == 0) return nil;
+    MTLTextureDescriptor* desc = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                     width:width
+                                    height:height
+                                 mipmapped:NO];
+    desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+    desc.storageMode = [device hasUnifiedMemory] ? MTLStorageModeShared : MTLStorageModeManaged;
+    return [device newTextureWithDescriptor:desc iosurface:surface plane:0];
+}
+
+NSString* const kBlitFlipShaderSource = @R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct VertexOut {
+    float4 position [[position]];
+    float2 texcoord;
+};
+
+vertex VertexOut gs_vs_fullscreen(uint vid [[vertex_id]], constant uint& flipY [[buffer(0)]]) {
+    float2 pos[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    float2 uv[3] = {
+        float2(0.0, 1.0),
+        float2(2.0, 1.0),
+        float2(0.0, -1.0)
+    };
+    VertexOut out;
+    out.position = float4(pos[vid], 0.0, 1.0);
+    float2 t = uv[vid];
+    if (flipY != 0) {
+        t.y = 1.0 - t.y;
+    }
+    out.texcoord = t;
+    return out;
+}
+
+fragment float4 gs_fs_sample(VertexOut in [[stage_in]], texture2d<float> src [[texture(0)]]) {
+    constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
+    return src.sample(s, in.texcoord);
+}
+)";
+
+struct BridgeState {
+    std::mutex mutex;
+    IUnityInterfaces* unity_interfaces = nullptr;
+    IUnityGraphics* unity_graphics = nullptr;
+    IUnityGraphicsMetalV2* metal_v2 = nullptr;
+    IUnityGraphicsMetalV1* metal_v1 = nullptr;
+    IUnityGraphicsMetal* metal_legacy = nullptr;
+    UnityGfxRenderer renderer = kUnityGfxRendererNull;
+
+    id<MTLDevice> mtl_device = nil;
+    id<MTLCommandQueue> mtl_queue = nil;
+    id<MTLRenderPipelineState> blit_pipeline = nil;
+
+    // Pending texture submitted from main thread for render-thread blit
+    void* pending_texture_ptr = nullptr;
+    uint32_t pending_tex_w = 0;
+    uint32_t pending_tex_h = 0;
+    int32_t pending_flip_y = 0;
+
+    // Config
+    int32_t mode = GS_MODE_OFF;
+    uint32_t surface_width = 1280;
+    uint32_t surface_height = 720;
+    uint32_t stream_width = 1280;
+    uint32_t stream_height = 720;
+    uint32_t stream_fps = 60;
+    uint32_t bitrate_kbps = 4500;
+    int32_t quality = 75;
+    std::string project_id;
+
+    // Double-buffered IOSurface for local desktop zero-copy sharing
+    IOSurfaceRef surfaces[2] = {nullptr, nullptr};
+    id<MTLTexture> surface_textures[2] = {nil, nil};
+    uint32_t surface_ids[2] = {0, 0};
+    uint32_t alloc_surface_w = 0;
+    uint32_t alloc_surface_h = 0;
+    int32_t active_slot = 0;
+    uint32_t generation = 0;
+    int32_t last_flipped_y = 0;
+
+    // Dedicated downscaled IOSurface for H.264 encode when stream size != surface size
+    IOSurfaceRef encode_surface = nullptr;
+    id<MTLTexture> encode_texture = nil;
+    uint32_t alloc_encode_w = 0;
+    uint32_t alloc_encode_h = 0;
+
+    // VideoToolbox encoder
+    VTCompressionSessionRef vt_session = nullptr;
+    uint32_t vt_width = 0;
+    uint32_t vt_height = 0;
+    uint32_t vt_fps = 0;
+    uint32_t vt_bitrate_kbps = 0;
+    bool vt_is_hardware = false;
+    int64_t frame_pts = 0;
+    std::atomic<bool> force_keyframe{true};
+    std::mutex sps_mutex;
+    std::vector<uint8_t> cached_sps;
+    std::vector<uint8_t> cached_pps;
+
+    // App Nap prevention token
+    id<NSObject> app_nap_activity = nil;
+
+    BoundedPacketRing packet_ring;
+};
+
+BridgeState g_state;
+
+void ReleaseSurfacesLocked() {
+    for (int i = 0; i < 2; ++i) {
+        g_state.surface_textures[i] = nil;
+        if (g_state.surfaces[i]) {
+            CFRelease(g_state.surfaces[i]);
+            g_state.surfaces[i] = nullptr;
+        }
+        g_state.surface_ids[i] = 0;
+    }
+    g_state.alloc_surface_w = 0;
+    g_state.alloc_surface_h = 0;
+}
+
+void ReleaseEncodeSurfaceLocked() {
+    g_state.encode_texture = nil;
+    if (g_state.encode_surface) {
+        CFRelease(g_state.encode_surface);
+        g_state.encode_surface = nullptr;
+    }
+    g_state.alloc_encode_w = 0;
+    g_state.alloc_encode_h = 0;
+}
+
+void ReleaseEncoderLocked() {
+    if (g_state.vt_session) {
+        VTCompressionSessionInvalidate(g_state.vt_session);
+        CFRelease(g_state.vt_session);
+        g_state.vt_session = nullptr;
+    }
+    g_state.vt_width = 0;
+    g_state.vt_height = 0;
+    g_state.vt_fps = 0;
+    g_state.vt_bitrate_kbps = 0;
+    g_state.vt_is_hardware = false;
+    g_state.frame_pts = 0;
+}
+
+void EnsureMetalDeviceLocked() {
+    if (!g_state.mtl_device) {
+        if (g_state.metal_v2 && g_state.metal_v2->MetalDevice) {
+            g_state.mtl_device = g_state.metal_v2->MetalDevice();
+        } else if (g_state.metal_v1 && g_state.metal_v1->MetalDevice) {
+            g_state.mtl_device = g_state.metal_v1->MetalDevice();
+        } else if (g_state.metal_legacy && g_state.metal_legacy->MetalDevice) {
+            g_state.mtl_device = g_state.metal_legacy->MetalDevice();
+        }
+    }
+    if (g_state.mtl_device && !g_state.mtl_queue) {
+        if (g_state.metal_v2 && g_state.metal_v2->CommandQueue) {
+            g_state.mtl_queue = g_state.metal_v2->CommandQueue();
+        }
+        if (!g_state.mtl_queue) {
+            g_state.mtl_queue = [g_state.mtl_device newCommandQueue];
+        }
+    }
+    if (g_state.mtl_device && !g_state.blit_pipeline) {
+        NSError* err = nil;
+        id<MTLLibrary> lib = [g_state.mtl_device newLibraryWithSource:kBlitFlipShaderSource
+                                                              options:nil
+                                                                error:&err];
+        if (lib) {
+            MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
+            desc.vertexFunction = [lib newFunctionWithName:@"gs_vs_fullscreen"];
+            desc.fragmentFunction = [lib newFunctionWithName:@"gs_fs_sample"];
+            desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+            g_state.blit_pipeline = [g_state.mtl_device newRenderPipelineStateWithDescriptor:desc
+                                                                                       error:&err];
+        }
+    }
+}
+
+bool EnsureSurfacesLocked(uint32_t width, uint32_t height) {
+    EnsureMetalDeviceLocked();
+    if (!g_state.mtl_device || width == 0 || height == 0) return false;
+    if (g_state.surfaces[0] && g_state.surfaces[1] &&
+        g_state.alloc_surface_w == width && g_state.alloc_surface_h == height) {
+        return true;
+    }
+    ReleaseSurfacesLocked();
+    for (int i = 0; i < 2; ++i) {
+        IOSurfaceRef s = CreateGlobalBgraIOSurface(width, height);
+        id<MTLTexture> t = s ? WrapIOSurfaceAsMetalTexture(g_state.mtl_device, s, width, height) : nil;
+        if (!s || !t) {
+            if (s) CFRelease(s);
+            ReleaseSurfacesLocked();
+            return false;
+        }
+        g_state.surfaces[i] = s;
+        g_state.surface_textures[i] = t;
+        g_state.surface_ids[i] = IOSurfaceGetID(s);
+    }
+    g_state.alloc_surface_w = width;
+    g_state.alloc_surface_h = height;
+    g_state.active_slot = 0;
+    g_state.generation += 1;
+    return true;
+}
+
+bool EnsureEncodeSurfaceLocked(uint32_t width, uint32_t height) {
+    EnsureMetalDeviceLocked();
+    if (!g_state.mtl_device || width == 0 || height == 0) return false;
+    if (g_state.encode_surface && g_state.encode_texture &&
+        g_state.alloc_encode_w == width && g_state.alloc_encode_h == height) {
+        return true;
+    }
+    ReleaseEncodeSurfaceLocked();
+    IOSurfaceRef s = CreateGlobalBgraIOSurface(width, height);
+    id<MTLTexture> t = s ? WrapIOSurfaceAsMetalTexture(g_state.mtl_device, s, width, height) : nil;
+    if (!s || !t) {
+        if (s) CFRelease(s);
+        return false;
+    }
+    g_state.encode_surface = s;
+    g_state.encode_texture = t;
+    g_state.alloc_encode_w = width;
+    g_state.alloc_encode_h = height;
+    return true;
+}
+
+void VtStreamOutputCallback(
+    void* /*output_refcon*/,
+    void* /*source_frame_refcon*/,
+    OSStatus status,
+    VTEncodeInfoFlags /*info_flags*/,
+    CMSampleBufferRef sample_buffer
+) {
+    if (status != noErr || !sample_buffer) return;
+    std::vector<uint8_t> annexb;
+    uint16_t flags = 0;
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> slock(g_state.sps_mutex);
+        ok = ConvertAvccSampleBufferToAnnexB(
+            sample_buffer, g_state.cached_sps, g_state.cached_pps, annexb, flags);
+    }
+    if (!ok) return;
+
+    uint16_t w = 0;
+    uint16_t h = 0;
+    CMFormatDescriptionRef fmt = CMSampleBufferGetFormatDescription(sample_buffer);
+    if (fmt) {
+        CMVideoDimensions dims = CMVideoFormatDescriptionGetDimensions(fmt);
+        w = static_cast<uint16_t>(std::max<int32_t>(0, dims.width));
+        h = static_cast<uint16_t>(std::max<int32_t>(0, dims.height));
+    }
+    g_state.packet_ring.push(GS_CODEC_H264_ANNEX_B, w, h, flags, std::move(annexb));
+}
+
+bool ConfigureVtSessionProperties(
+    VTCompressionSessionRef session,
+    uint32_t fps,
+    uint32_t bitrate_kbps
+) {
+    const int32_t safe_fps = static_cast<int32_t>(std::clamp<uint32_t>(fps, 5, 120));
+    const int32_t bitrate_bps = static_cast<int32_t>(std::clamp<uint32_t>(bitrate_kbps, 500, 25000) * 1000u);
+    const int32_t gop = safe_fps * 2;
+    const double gop_sec = 2.0;
+
+    VTSessionSetProperty(session, kVTCompressionPropertyKey_RealTime, kCFBooleanTrue);
+    VTSessionSetProperty(session, kVTCompressionPropertyKey_AllowFrameReordering, kCFBooleanFalse);
+    VTSessionSetProperty(session, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Baseline_AutoLevel);
+    VTSessionSetProperty(session, kVTCompressionPropertyKey_ExpectedFrameRate, (__bridge CFNumberRef)@(safe_fps));
+    VTSessionSetProperty(session, kVTCompressionPropertyKey_AverageBitRate, (__bridge CFNumberRef)@(bitrate_bps));
+    VTSessionSetProperty(session, kVTCompressionPropertyKey_MaxKeyFrameInterval, (__bridge CFNumberRef)@(gop));
+    VTSessionSetProperty(session, kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration, (__bridge CFNumberRef)@(gop_sec));
+    return true;
+}
+
+bool EnsureEncoderLocked(uint32_t width, uint32_t height, uint32_t fps, uint32_t bitrate_kbps) {
+    if (width < 16 || height < 16) return false;
+    // H.264 prefers even dimensions
+    width = AlignUp(width, 2);
+    height = AlignUp(height, 2);
+    if (g_state.vt_session &&
+        g_state.vt_width == width &&
+        g_state.vt_height == height &&
+        g_state.vt_fps == fps &&
+        g_state.vt_bitrate_kbps == bitrate_kbps) {
+        return true;
+    }
+    ReleaseEncoderLocked();
+    NSDictionary* spec = @{
+        (__bridge NSString*)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
+    };
+    VTCompressionSessionRef session = nullptr;
+    OSStatus st = VTCompressionSessionCreate(
+        kCFAllocatorDefault,
+        static_cast<int32_t>(width),
+        static_cast<int32_t>(height),
+        kCMVideoCodecType_H264,
+        (__bridge CFDictionaryRef)spec,
+        nullptr,
+        kCFAllocatorDefault,
+        VtStreamOutputCallback,
+        nullptr,
+        &session);
+    if (st != noErr || !session) {
+        return false;
+    }
+    ConfigureVtSessionProperties(session, fps, bitrate_kbps);
+    st = VTCompressionSessionPrepareToEncodeFrames(session);
+    if (st != noErr) {
+        VTCompressionSessionInvalidate(session);
+        CFRelease(session);
+        return false;
+    }
+
+    CFBooleanRef using_hw = nullptr;
+    bool is_hw = false;
+    if (VTSessionCopyProperty(
+            session,
+            kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+            kCFAllocatorDefault,
+            &using_hw) == noErr &&
+        using_hw) {
+        is_hw = CFBooleanGetValue(using_hw);
+        CFRelease(using_hw);
+    }
+
+    g_state.vt_session = session;
+    g_state.vt_width = width;
+    g_state.vt_height = height;
+    g_state.vt_fps = fps;
+    g_state.vt_bitrate_kbps = bitrate_kbps;
+    g_state.vt_is_hardware = is_hw;
+    g_state.force_keyframe.store(true);
+    return true;
+}
+
+bool BlitTextureToTarget(
+    id<MTLCommandBuffer> cmd_buf,
+    id<MTLTexture> src,
+    id<MTLTexture> dst,
+    id<MTLRenderPipelineState> pipeline,
+    bool flip_y
+) {
+    if (!cmd_buf || !src || !dst) return false;
+    if (!flip_y && src.width == dst.width && src.height == dst.height &&
+        src.pixelFormat == dst.pixelFormat) {
+        id<MTLBlitCommandEncoder> blit = [cmd_buf blitCommandEncoder];
+        if (!blit) return false;
+        [blit copyFromTexture:src
+                  sourceSlice:0
+                  sourceLevel:0
+                 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(src.width, src.height, 1)
+                    toTexture:dst
+             destinationSlice:0
+             destinationLevel:0
+            destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit endEncoding];
+        return true;
+    }
+    if (!pipeline) return false;
+    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = dst;
+    rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cmd_buf renderCommandEncoderWithDescriptor:rp];
+    if (!enc) return false;
+    [enc setRenderPipelineState:pipeline];
+    uint32_t flip_flag = flip_y ? 1u : 0u;
+    [enc setVertexBytes:&flip_flag length:sizeof(flip_flag) atIndex:0];
+    [enc setFragmentTexture:src atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    return true;
+}
+
+void UNITY_INTERFACE_API OnGraphicsDeviceEvent(UnityGfxDeviceEventType event_type) {
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    if (event_type == kUnityGfxDeviceEventInitialize) {
+        if (g_state.unity_graphics) {
+            g_state.renderer = g_state.unity_graphics->GetRenderer();
+        }
+        if (g_state.renderer == kUnityGfxRendererMetal) {
+            EnsureMetalDeviceLocked();
+        }
+    } else if (event_type == kUnityGfxDeviceEventShutdown) {
+        ReleaseEncoderLocked();
+        ReleaseEncodeSurfaceLocked();
+        ReleaseSurfacesLocked();
+        g_state.blit_pipeline = nil;
+        g_state.mtl_queue = nil;
+        g_state.mtl_device = nil;
+    }
+}
+
+void UNITY_INTERFACE_API OnRenderEvent(int /*event_id*/) {
+    @autoreleasepool {
+        void* tex_ptr = nullptr;
+        uint32_t tex_w = 0;
+        uint32_t tex_h = 0;
+        int32_t flip_y = 0;
+        int32_t mode = GS_MODE_OFF;
+        uint32_t surf_w = 0, surf_h = 0;
+        uint32_t stream_w = 0, stream_h = 0, stream_fps = 60, bitrate_kbps = 4500;
+        id<MTLCommandQueue> queue = nil;
+        id<MTLRenderPipelineState> pipeline = nil;
+        id<MTLTexture> surface_dst = nil;
+        int next_slot = 0;
+        id<MTLTexture> encode_dst = nil;
+        IOSurfaceRef surface_to_encode = nullptr;
+        VTCompressionSessionRef vt_session = nullptr;
+        int64_t pts = 0;
+
+        {
+            std::lock_guard<std::mutex> lock(g_state.mutex);
+            mode = g_state.mode;
+            tex_ptr = g_state.pending_texture_ptr;
+            tex_w = g_state.pending_tex_w;
+            tex_h = g_state.pending_tex_h;
+            flip_y = g_state.pending_flip_y;
+            if (!tex_ptr || mode == GS_MODE_OFF || g_state.renderer != kUnityGfxRendererMetal) {
+                return;
+            }
+
+            const bool wants_native = (mode == GS_MODE_NATIVE_SURFACE ||
+                                       mode == GS_MODE_NATIVE_AND_H264 ||
+                                       mode == GS_MODE_NATIVE_AND_MJPEG);
+            const bool wants_h264 = (mode == GS_MODE_HW_H264 || mode == GS_MODE_NATIVE_AND_H264);
+
+            EnsureMetalDeviceLocked();
+            queue = g_state.mtl_queue;
+            pipeline = g_state.blit_pipeline;
+            if (!queue) return;
+
+            surf_w = g_state.surface_width > 0 ? g_state.surface_width : tex_w;
+            surf_h = g_state.surface_height > 0 ? g_state.surface_height : tex_h;
+            stream_w = g_state.stream_width > 0 ? g_state.stream_width : surf_w;
+            stream_h = g_state.stream_height > 0 ? g_state.stream_height : surf_h;
+            stream_fps = std::clamp<uint32_t>(g_state.stream_fps, 5, 120);
+            bitrate_kbps = std::clamp<uint32_t>(g_state.bitrate_kbps, 500, 25000);
+
+            if (wants_native) {
+                if (EnsureSurfacesLocked(surf_w, surf_h)) {
+                    next_slot = (g_state.active_slot + 1) & 1;
+                    surface_dst = g_state.surface_textures[next_slot];
+                    g_state.last_flipped_y = flip_y ? 1 : 0;
+                }
+            }
+
+            if (wants_h264) {
+                if (EnsureEncoderLocked(stream_w, stream_h, stream_fps, bitrate_kbps)) {
+                    if (wants_native && stream_w == surf_w && stream_h == surf_h && surface_dst) {
+                        surface_to_encode = g_state.surfaces[next_slot];
+                    } else if (EnsureEncodeSurfaceLocked(AlignUp(stream_w, 2), AlignUp(stream_h, 2))) {
+                        encode_dst = g_state.encode_texture;
+                        surface_to_encode = g_state.encode_surface;
+                    }
+                    if (surface_to_encode) {
+                        CFRetain(surface_to_encode);
+                        vt_session = g_state.vt_session;
+                        CFRetain(vt_session);
+                        pts = g_state.frame_pts++;
+                    }
+                }
+            }
+        }
+
+        id<MTLTexture> src = (__bridge id<MTLTexture>)tex_ptr;
+        if (!src || (!surface_dst && !encode_dst)) {
+            if (surface_to_encode) CFRelease(surface_to_encode);
+            if (vt_session) CFRelease(vt_session);
+            return;
+        }
+
+        id<MTLCommandBuffer> cmd_buf = [queue commandBuffer];
+        bool blit_ok = true;
+        if (surface_dst) {
+            blit_ok = BlitTextureToTarget(cmd_buf, src, surface_dst, pipeline, flip_y != 0) && blit_ok;
+        }
+        if (encode_dst) {
+            blit_ok = BlitTextureToTarget(cmd_buf, src, encode_dst, pipeline, flip_y != 0) && blit_ok;
+        }
+        if (blit_ok) {
+            [cmd_buf commit];
+            [cmd_buf waitUntilCompleted];
+        }
+
+        if (blit_ok && surface_dst) {
+            std::lock_guard<std::mutex> lock(g_state.mutex);
+            g_state.active_slot = next_slot;
+        }
+
+        if (blit_ok && surface_to_encode && vt_session) {
+            CVPixelBufferRef px_buf = nullptr;
+            NSDictionary* attrs = @{
+                (__bridge NSString*)kCVPixelBufferMetalCompatibilityKey: @YES,
+            };
+            if (CVPixelBufferCreateWithIOSurface(
+                    kCFAllocatorDefault,
+                    surface_to_encode,
+                    (__bridge CFDictionaryRef)attrs,
+                    &px_buf) == kCVReturnSuccess &&
+                px_buf) {
+                CMTime pts_time = CMTimeMake(pts, static_cast<int32_t>(stream_fps));
+                CMTime dur_time = CMTimeMake(1, static_cast<int32_t>(stream_fps));
+                NSDictionary* frame_props = nil;
+                if (g_state.force_keyframe.exchange(false)) {
+                    frame_props = @{
+                        (__bridge NSString*)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES,
+                    };
+                }
+                VTEncodeInfoFlags info_flags = 0;
+                VTCompressionSessionEncodeFrame(
+                    vt_session,
+                    px_buf,
+                    pts_time,
+                    dur_time,
+                    (__bridge CFDictionaryRef)frame_props,
+                    nullptr,
+                    &info_flags);
+                CVPixelBufferRelease(px_buf);
+            }
+        }
+
+        if (surface_to_encode) CFRelease(surface_to_encode);
+        if (vt_session) CFRelease(vt_session);
+    }
+}
+
+struct SelfTestCapture {
+    std::mutex mutex;
+    std::vector<uint8_t> annexb;
+    uint16_t flags = 0;
+    bool got_keyframe = false;
+    std::vector<uint8_t> sps;
+    std::vector<uint8_t> pps;
+};
+
+void VtSelfTestOutputCallback(
+    void* output_refcon,
+    void* /*source_frame_refcon*/,
+    OSStatus status,
+    VTEncodeInfoFlags /*info_flags*/,
+    CMSampleBufferRef sample_buffer
+) {
+    if (status != noErr || !output_refcon || !sample_buffer) return;
+    auto* cap = static_cast<SelfTestCapture*>(output_refcon);
+    std::vector<uint8_t> bytes;
+    uint16_t flags = 0;
+    std::lock_guard<std::mutex> lock(cap->mutex);
+    if (cap->got_keyframe) return;
+    if (ConvertAvccSampleBufferToAnnexB(sample_buffer, cap->sps, cap->pps, bytes, flags)) {
+        if ((flags & GS_FLAG_KEYFRAME) != 0) {
+            cap->annexb = std::move(bytes);
+            cap->flags = flags;
+            cap->got_keyframe = true;
+        }
+    }
+}
+
+} // namespace
+
+extern "C" {
+
+void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginLoad(IUnityInterfaces* unity_interfaces) {
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    g_state.unity_interfaces = unity_interfaces;
+    if (!unity_interfaces) return;
+    g_state.unity_graphics = unity_interfaces->Get<IUnityGraphics>();
+    g_state.metal_v2 = unity_interfaces->Get<IUnityGraphicsMetalV2>();
+    g_state.metal_v1 = unity_interfaces->Get<IUnityGraphicsMetalV1>();
+    g_state.metal_legacy = unity_interfaces->Get<IUnityGraphicsMetal>();
+    if (g_state.unity_graphics) {
+        g_state.unity_graphics->RegisterDeviceEventCallback(OnGraphicsDeviceEvent);
+        g_state.renderer = g_state.unity_graphics->GetRenderer();
+        if (g_state.renderer == kUnityGfxRendererMetal) {
+            EnsureMetalDeviceLocked();
+        }
+    }
+}
+
+void UNITY_INTERFACE_EXPORT UNITY_INTERFACE_API UnityPluginUnload(void) {
+    gs_bridge_shutdown();
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    if (g_state.unity_graphics) {
+        g_state.unity_graphics->UnregisterDeviceEventCallback(OnGraphicsDeviceEvent);
+    }
+    g_state.unity_graphics = nullptr;
+    g_state.metal_v2 = nullptr;
+    g_state.metal_v1 = nullptr;
+    g_state.metal_legacy = nullptr;
+    g_state.unity_interfaces = nullptr;
+}
+
+GS_BRIDGE_API UnityRenderingEvent UNITY_INTERFACE_API gs_bridge_get_render_event_func(void) {
+    return OnRenderEvent;
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_get_capabilities(GsBridgeCapabilities* out_caps) {
+    if (!out_caps) return -1;
+    std::memset(out_caps, 0, sizeof(*out_caps));
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+
+    out_caps->native_plugin_loaded = 1;
+    const bool is_metal = (g_state.renderer == kUnityGfxRendererMetal) ||
+                          (g_state.renderer == kUnityGfxRendererNull && MTLCreateSystemDefaultDevice() != nil);
+    out_caps->native_surface_capable = is_metal ? 1 : 0;
+
+    // Probe VideoToolbox availability
+    bool vt_ok = false;
+    bool is_hw = g_state.vt_is_hardware;
+    if (g_state.vt_session) {
+        vt_ok = true;
+    } else {
+        NSDictionary* spec = @{
+            (__bridge NSString*)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
+        };
+        VTCompressionSessionRef probe = nullptr;
+        if (VTCompressionSessionCreate(
+                kCFAllocatorDefault,
+                640,
+                360,
+                kCMVideoCodecType_H264,
+                (__bridge CFDictionaryRef)spec,
+                nullptr,
+                kCFAllocatorDefault,
+                nullptr,
+                nullptr,
+                &probe) == noErr &&
+            probe) {
+            vt_ok = true;
+            CFBooleanRef using_hw = nullptr;
+            if (VTSessionCopyProperty(
+                    probe,
+                    kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+                    kCFAllocatorDefault,
+                    &using_hw) == noErr &&
+                using_hw) {
+                is_hw = CFBooleanGetValue(using_hw);
+                CFRelease(using_hw);
+            }
+            VTCompressionSessionInvalidate(probe);
+            CFRelease(probe);
+        }
+    }
+
+    out_caps->hw_encoder_available = vt_ok ? 1 : 0;
+    const char* enc_name = vt_ok
+        ? (is_hw ? "VideoToolbox H.264 (HW)" : "VideoToolbox H.264")
+        : "";
+    std::strncpy(out_caps->hw_encoder_name, enc_name, sizeof(out_caps->hw_encoder_name) - 1);
+
+    const char* api_name = "unknown";
+    switch (g_state.renderer) {
+        case kUnityGfxRendererMetal: api_name = "Metal"; break;
+        case kUnityGfxRendererOpenGLCore: api_name = "OpenGLCore"; break;
+        case kUnityGfxRendererVulkan: api_name = "Vulkan"; break;
+        case kUnityGfxRendererNull: api_name = "Null"; break;
+        default: break;
+    }
+    std::strncpy(out_caps->graphics_api, api_name, sizeof(out_caps->graphics_api) - 1);
+    return 0;
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure(const GsBridgeConfig* cfg) {
+    if (!cfg) return -1;
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    const int32_t prev_mode = g_state.mode;
+    g_state.mode = cfg->mode;
+    g_state.surface_width = cfg->surface_width;
+    g_state.surface_height = cfg->surface_height;
+    g_state.stream_width = cfg->stream_width;
+    g_state.stream_height = cfg->stream_height;
+    g_state.stream_fps = std::clamp<uint32_t>(cfg->stream_fps > 0 ? cfg->stream_fps : 60, 5, 120);
+    g_state.bitrate_kbps = std::clamp<uint32_t>(cfg->bitrate_kbps > 0 ? cfg->bitrate_kbps : 4500, 500, 25000);
+    g_state.quality = cfg->quality;
+    if (cfg->project_id[0] != '\0') {
+        g_state.project_id.assign(cfg->project_id, strnlen(cfg->project_id, sizeof(cfg->project_id)));
+    }
+    if (cfg->mode == GS_MODE_OFF) {
+        ReleaseEncoderLocked();
+        g_state.packet_ring.clear();
+    } else if (prev_mode != cfg->mode) {
+        g_state.force_keyframe.store(true);
+    }
+    return 0;
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_submit_texture(
+    void* native_texture_ptr,
+    uint32_t width,
+    uint32_t height,
+    int32_t flip_y
+) {
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    g_state.pending_texture_ptr = native_texture_ptr;
+    g_state.pending_tex_w = width;
+    g_state.pending_tex_h = height;
+    g_state.pending_flip_y = flip_y ? 1 : 0;
+    return 0;
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_get_surface_info(GsBridgeSurfaceInfo* out_info) {
+    if (!out_info) return -1;
+    std::memset(out_info, 0, sizeof(*out_info));
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    if (!g_state.surfaces[0] || g_state.surface_ids[0] == 0) {
+        out_info->kind = GS_SURFACE_NONE;
+        return 1;
+    }
+    out_info->kind = GS_SURFACE_MACOS_IOSURFACE;
+    out_info->surface_id = g_state.surface_ids[0];
+    out_info->secondary_surface_id = g_state.surface_ids[1];
+    out_info->active_slot = g_state.active_slot;
+    out_info->width = g_state.alloc_surface_w;
+    out_info->height = g_state.alloc_surface_h;
+    out_info->pixel_format = GS_PIXEL_FORMAT_BGRA8;
+    out_info->flipped_y = g_state.last_flipped_y;
+    out_info->generation = g_state.generation;
+    out_info->pid = static_cast<uint32_t>(getpid());
+    return 0;
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_poll_packet(
+    uint8_t* out_buf,
+    int32_t out_capacity,
+    int32_t* out_codec,
+    uint16_t* out_width,
+    uint16_t* out_height,
+    uint16_t* out_flags
+) {
+    return g_state.packet_ring.pop(out_buf, out_capacity, out_codec, out_width, out_height, out_flags);
+}
+
+GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_request_keyframe(void) {
+    g_state.force_keyframe.store(true);
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(int32_t cloak_enabled) {
+    @autoreleasepool {
+        {
+            std::lock_guard<std::mutex> lock(g_state.mutex);
+            if (cloak_enabled && !g_state.app_nap_activity) {
+                NSActivityOptions opts = NSActivityUserInitiatedAllowingIdleSystemSleep |
+                                         NSActivityLatencyCritical;
+                g_state.app_nap_activity = [[NSProcessInfo processInfo]
+                    beginActivityWithOptions:opts
+                                      reason:@"GameStudio Unity Live Preview"];
+            } else if (!cloak_enabled && g_state.app_nap_activity) {
+                [[NSProcessInfo processInfo] endActivity:g_state.app_nap_activity];
+                g_state.app_nap_activity = nil;
+            }
+        }
+
+        const bool enable = cloak_enabled != 0;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @autoreleasepool {
+                if (!NSApp) return;
+                for (NSWindow* win in [NSApp windows]) {
+                    if (enable) {
+                        [win setAlphaValue:0.0];
+                        [win setIgnoresMouseEvents:YES];
+                        [win setHidesOnDeactivate:NO];
+                        [win setCollectionBehavior:
+                            NSWindowCollectionBehaviorCanJoinAllSpaces |
+                            NSWindowCollectionBehaviorStationary |
+                            NSWindowCollectionBehaviorIgnoresCycle];
+                        [win setFrameOrigin:NSMakePoint(-16000.0, -16000.0)];
+                        [win orderBack:nil];
+                    } else {
+                        [win setAlphaValue:1.0];
+                        [win setIgnoresMouseEvents:NO];
+                    }
+                }
+            }
+        });
+        return 0;
+    }
+}
+
+GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void) {
+    std::lock_guard<std::mutex> lock(g_state.mutex);
+    ReleaseEncoderLocked();
+    ReleaseEncodeSurfaceLocked();
+    ReleaseSurfacesLocked();
+    g_state.packet_ring.clear();
+    g_state.pending_texture_ptr = nullptr;
+    if (g_state.app_nap_activity) {
+        [[NSProcessInfo processInfo] endActivity:g_state.app_nap_activity];
+        g_state.app_nap_activity = nil;
+    }
+    g_state.blit_pipeline = nil;
+    g_state.mtl_queue = nil;
+    g_state.mtl_device = nil;
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_macos_selftest_encode_frame(
+    uint32_t width,
+    uint32_t height,
+    uint8_t* out_annexb,
+    int32_t out_capacity,
+    int32_t* out_size,
+    uint32_t* out_surface_id,
+    int32_t* out_lookup_ok,
+    int32_t* out_flags
+) {
+    @autoreleasepool {
+        if (!out_annexb || out_capacity <= 0 || !out_size || !out_surface_id || !out_lookup_ok || !out_flags) {
+            return -1;
+        }
+        *out_size = 0;
+        *out_surface_id = 0;
+        *out_lookup_ok = 0;
+        *out_flags = 0;
+
+        const uint32_t w = AlignUp(std::max<uint32_t>(width, 64), 2);
+        const uint32_t h = AlignUp(std::max<uint32_t>(height, 64), 2);
+
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        if (!device) return -2;
+
+        IOSurfaceRef surface = CreateGlobalBgraIOSurface(w, h);
+        if (!surface) return -3;
+
+        id<MTLTexture> tex = WrapIOSurfaceAsMetalTexture(device, surface, w, h);
+        if (!tex) {
+            CFRelease(surface);
+            return -4;
+        }
+
+        // Write a real synthetic BGRA gradient frame into the IOSurface-backed Metal texture
+        const size_t bpr = static_cast<size_t>(w) * 4u;
+        std::vector<uint8_t> pixels(bpr * h);
+        for (uint32_t y = 0; y < h; ++y) {
+            for (uint32_t x = 0; x < w; ++x) {
+                const size_t idx = y * bpr + x * 4u;
+                pixels[idx + 0] = static_cast<uint8_t>((x * 255u) / w);       // B
+                pixels[idx + 1] = static_cast<uint8_t>((y * 255u) / h);       // G
+                pixels[idx + 2] = static_cast<uint8_t>(((x + y) * 127u) / (w + h)); // R
+                pixels[idx + 3] = 255u;                                       // A
+            }
+        }
+        [tex replaceRegion:MTLRegionMake2D(0, 0, w, h)
+               mipmapLevel:0
+                 withBytes:pixels.data()
+               bytesPerRow:bpr];
+
+        id<MTLCommandQueue> queue = [device newCommandQueue];
+        id<MTLCommandBuffer> sync_cmd = [queue commandBuffer];
+        [sync_cmd commit];
+        [sync_cmd waitUntilCompleted];
+
+        const IOSurfaceID sid = IOSurfaceGetID(surface);
+        *out_surface_id = sid;
+        IOSurfaceRef looked = IOSurfaceLookup(sid);
+        if (looked) {
+            *out_lookup_ok = 1;
+            CFRelease(looked);
+        } else {
+            CFRelease(surface);
+            return -5;
+        }
+
+        SelfTestCapture cap;
+        NSDictionary* spec = @{
+            (__bridge NSString*)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
+        };
+        VTCompressionSessionRef session = nullptr;
+        OSStatus st = VTCompressionSessionCreate(
+            kCFAllocatorDefault,
+            static_cast<int32_t>(w),
+            static_cast<int32_t>(h),
+            kCMVideoCodecType_H264,
+            (__bridge CFDictionaryRef)spec,
+            nullptr,
+            kCFAllocatorDefault,
+            VtSelfTestOutputCallback,
+            &cap,
+            &session);
+        if (st != noErr || !session) {
+            CFRelease(surface);
+            return -6;
+        }
+        ConfigureVtSessionProperties(session, 30, 3000);
+        st = VTCompressionSessionPrepareToEncodeFrames(session);
+        if (st != noErr) {
+            VTCompressionSessionInvalidate(session);
+            CFRelease(session);
+            CFRelease(surface);
+            return -7;
+        }
+
+        CVPixelBufferRef px_buf = nullptr;
+        NSDictionary* attrs = @{
+            (__bridge NSString*)kCVPixelBufferMetalCompatibilityKey: @YES,
+        };
+        if (CVPixelBufferCreateWithIOSurface(
+                kCFAllocatorDefault, surface, (__bridge CFDictionaryRef)attrs, &px_buf) != kCVReturnSuccess ||
+            !px_buf) {
+            VTCompressionSessionInvalidate(session);
+            CFRelease(session);
+            CFRelease(surface);
+            return -8;
+        }
+
+        NSDictionary* frame_props = @{
+            (__bridge NSString*)kVTEncodeFrameOptionKey_ForceKeyFrame: @YES,
+        };
+        VTEncodeInfoFlags info_flags = 0;
+        st = VTCompressionSessionEncodeFrame(
+            session,
+            px_buf,
+            CMTimeMake(0, 30),
+            CMTimeMake(1, 30),
+            (__bridge CFDictionaryRef)frame_props,
+            nullptr,
+            &info_flags);
+        CVPixelBufferRelease(px_buf);
+        if (st == noErr) {
+            VTCompressionSessionCompleteFrames(session, kCMTimeInvalid);
+        }
+        VTCompressionSessionInvalidate(session);
+        CFRelease(session);
+        CFRelease(surface);
+
+        std::lock_guard<std::mutex> lock(cap.mutex);
+        if (!cap.got_keyframe || cap.annexb.empty()) {
+            return -9;
+        }
+        if (static_cast<int32_t>(cap.annexb.size()) > out_capacity) {
+            return -10;
+        }
+        std::memcpy(out_annexb, cap.annexb.data(), cap.annexb.size());
+        *out_size = static_cast<int32_t>(cap.annexb.size());
+        *out_flags = static_cast<int32_t>(cap.flags);
+        return 0;
+    }
+}
+
+} // extern "C"

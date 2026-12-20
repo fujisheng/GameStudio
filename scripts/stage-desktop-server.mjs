@@ -205,6 +205,15 @@ export function stageDesktopServerRuntime(options = {}) {
     path.join(destServerDir, "dist"),
     { recursive: true, dereference: true },
   );
+  // Explicitly copy built Unity native bridge binaries if present (macOS .bundle / Windows .dll)
+  const srcNativePluginsDir = path.join(repoRoot, "apps/server/dist/native-plugins");
+  const nativePluginsStaged = fs.existsSync(srcNativePluginsDir);
+  if (nativePluginsStaged) {
+    fs.cpSync(srcNativePluginsDir, path.join(destServerDir, "dist/native-plugins"), {
+      recursive: true,
+      dereference: true,
+    });
+  }
 
   // 2. Copy compiled web dist (for standalone server serving / and /build-meta.json)
   fs.cpSync(
@@ -284,6 +293,7 @@ export function stageDesktopServerRuntime(options = {}) {
     arch: targetArch,
     nodeVersion: process.version,
     bundledNode: includeNode,
+    nativePluginsStaged,
     packageCount: runtimePackages.length,
   };
   fs.writeFileSync(
