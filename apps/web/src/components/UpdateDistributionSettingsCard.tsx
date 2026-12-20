@@ -55,10 +55,22 @@ interface UpdateDistributionSettingsCardProps {
   highlighted?: boolean;
   onNotice?: (message: string) => void;
   onError?: (message: string) => void;
-  onRestartServer?: (reason?: string) => Promise<{
+  onRestartServer?: (
+    reason?: string,
+    options?: { mode?: "immediate" | "drain" },
+  ) => Promise<{
     ok: boolean;
     message: string;
     activeTasksCount: number;
+  }>;
+  onSelfRebuildAndRestart?: (options?: {
+    reason?: string;
+    mode?: "immediate" | "drain";
+  }) => Promise<{
+    ok: boolean;
+    message: string;
+    phase: "restarting" | "build_failed" | "restart_unsupported";
+    buildOutput?: string;
   }>;
   onReloadClientUi?: () => Promise<void>;
 }
@@ -74,6 +86,7 @@ export function UpdateDistributionSettingsCard({
   onNotice,
   onError,
   onRestartServer,
+  onSelfRebuildAndRestart,
   onReloadClientUi,
 }: UpdateDistributionSettingsCardProps) {
   const platform = getAppPlatformLabel();
@@ -96,6 +109,7 @@ export function UpdateDistributionSettingsCard({
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
   const [restartingServer, setRestartingServer] = useState(false);
+  const [rebuildingServer, setRebuildingServer] = useState(false);
   const [reloadingClientUi, setReloadingClientUi] = useState(false);
   const [relaunchingClient, setRelaunchingClient] = useState(false);
   const [updateProgressText, setUpdateProgressText] = useState<string | null>(
@@ -335,6 +349,12 @@ export function UpdateDistributionSettingsCard({
       healthz?.serverCodeStale ||
       (healthz?.pendingMigrationsCount ?? 0) > 0,
   );
+  const repoNeedsRebuild = Boolean(
+    frontendFreshness.needsRebuild && !desktopAheadOfServer,
+  );
+  const canSelfRebuild = Boolean(
+    repoNeedsRebuild && healthz?.serverRuntimeMode === "repo_dev" && canManage,
+  );
   const clientNeedsRefresh = Boolean(
     !isDesktop &&
       !isMobile &&
@@ -343,11 +363,45 @@ export function UpdateDistributionSettingsCard({
   const canRestartServer = Boolean(isLocalDesktopServer || canManage);
   const activeContinuityTasks = healthz?.continuity?.activeTasksCount ?? 0;
 
-  const handleRestartServer = async () => {
+  const handleSelfRebuildAndRestart = async () => {
+    setRebuildingServer(true);
+    try {
+      const res = onSelfRebuildAndRestart
+        ? await onSelfRebuildAndRestart({ reason: "update_settings_self_rebuild" })
+        : await api.selfRebuildAndRestart({ reason: "update_settings_self_rebuild" });
+      if (!res.ok) {
+        throw new Error(
+          res.buildOutput
+            ? `${res.message}\n${res.buildOutput.slice(-300)}`
+            : res.message || "本地构建失败",
+        );
+      }
+      onNotice?.(res.message || "本地构建通过，服务端正在平滑重启");
+      if (!onSelfRebuildAndRestart) {
+        const prevBoot = healthz?.serverStartedAt ?? null;
+        void waitForServerRestartRecovery({
+          previousServerStartedAt: prevBoot,
+          fetchHealthz: () => api.getHealthz(),
+          pollIntervalMs: 800,
+          timeoutMs: 30_000,
+        }).then((recovered) => {
+          if (recovered.recovered) {
+            void loadServerUpdateStatus(prefs.channel);
+          }
+        });
+      }
+    } catch (err) {
+      onError?.(err instanceof Error ? err.message : "一键构建并重启失败");
+    } finally {
+      setRebuildingServer(false);
+    }
+  };
+
+  const handleRestartServer = async (mode: "immediate" | "drain" = "immediate") => {
     setRestartingServer(true);
     try {
       if (onRestartServer) {
-        const res = await onRestartServer("update_settings_restart");
+        const res = await onRestartServer("update_settings_restart", { mode });
         if (!res.ok) {
           throw new Error(res.message || "重启服务端失败");
         }
@@ -368,15 +422,17 @@ export function UpdateDistributionSettingsCard({
         await loadServerUpdateStatus(prefs.channel);
       } else {
         const prevBoot = healthz?.serverStartedAt ?? null;
-        const res = await api.restartServer("update_settings_restart");
+        const res = await api.restartServer("update_settings_restart", { mode });
         if (!res.ok) {
           throw new Error(res.message || "当前部署环境不支持远程自动重启");
         }
         const taskCount = res.continuity?.activeTasksCount ?? activeContinuityTasks;
         onNotice?.(
-          taskCount > 0
-            ? `服务端正在平滑重启，${taskCount} 项进行中任务将在重启后自动续跑，客户端保持打开并自动重连`
-            : res.message || "服务端正在平滑重启，请稍候数秒自动重连",
+          mode === "drain"
+            ? res.message || "已完成当前任务排空，服务端正在平滑重启"
+            : taskCount > 0
+              ? `服务端正在平滑重启，${taskCount} 项进行中任务将在重启后自动续跑，客户端保持打开并自动重连`
+              : res.message || "服务端正在平滑重启，请稍候数秒自动重连",
         );
         void waitForServerRestartRecovery({
           previousServerStartedAt: res.serverStartedAt ?? prevBoot,
@@ -459,12 +515,24 @@ export function UpdateDistributionSettingsCard({
               <StudioIcon name="refresh" size="xs" spin={checking} />
               <span>{checking ? "检查中..." : "检查更新"}</span>
             </button>
-            {canRestartServer && serverNeedsRestart && (
+            {canSelfRebuild && (
+              <button
+                type="button"
+                data-testid="self-rebuild-restart-button"
+                disabled={rebuildingServer}
+                onClick={() => void handleSelfRebuildAndRestart()}
+                className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+              >
+                <StudioIcon name="refresh" size="xs" spin={rebuildingServer} />
+                <span>{rebuildingServer ? "构建并重启中..." : "一键构建并重启"}</span>
+              </button>
+            )}
+            {canRestartServer && serverNeedsRestart && !canSelfRebuild && (
               <button
                 type="button"
                 data-testid="update-restart-server-highlight-button"
                 disabled={restartingServer}
-                onClick={() => void handleRestartServer()}
+                onClick={() => void handleRestartServer("immediate")}
                 className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
               >
                 <StudioIcon name="refresh" size="xs" spin={restartingServer} />
@@ -519,11 +587,17 @@ export function UpdateDistributionSettingsCard({
           >
             {desktopAheadOfServer
               ? `检测到本地服务端（v${effectiveServerVersion}）落后于当前桌面端（v${desktopAppVersion}），请点击「重启本地服务端」使更新立即生效（客户端保持打开，进行中任务将自动续跑）。`
-              : `检测到服务端代码或数据库迁移尚未加载最新构建${
-                  healthz?.pendingMigrationsCount
-                    ? `（待执行迁移 ${healthz.pendingMigrationsCount} 项）`
-                    : ""
-                }，重启服务端即可生效，客户端保持在线且进行中任务会自动续跑。`}
+              : repoNeedsRebuild
+                ? `检测到仓库源码有未构建改动${
+                    healthz?.pendingMigrationsCount
+                      ? `（含待执行迁移 ${healthz.pendingMigrationsCount} 项）`
+                      : ""
+                  }，仅重启无法生效，请先执行构建（或在开发模式下点击「一键构建并重启」）。`
+                : `检测到服务端代码或数据库迁移尚未加载最新构建${
+                    healthz?.pendingMigrationsCount
+                      ? `（待执行迁移 ${healthz.pendingMigrationsCount} 项）`
+                      : ""
+                  }，重启服务端即可生效，客户端保持在线且进行中任务会自动续跑。`}
           </div>
         )}
         {clientNeedsRefresh && !serverNeedsRestart && (
@@ -572,12 +646,24 @@ export function UpdateDistributionSettingsCard({
                 <span>{relaunchingClient ? "重启窗口中..." : "仅重启桌面窗口"}</span>
               </button>
             )}
+            {canRestartServer && activeContinuityTasks > 0 && !isLocalDesktopServer && (
+              <button
+                type="button"
+                data-testid="update-drain-restart-server-button"
+                disabled={restartingServer}
+                onClick={() => void handleRestartServer("drain")}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+              >
+                <StudioIcon name="refresh" size="xs" spin={restartingServer} />
+                <span>{restartingServer ? "等待排空重启中..." : "等当前任务完成后重启"}</span>
+              </button>
+            )}
             {canRestartServer && (
               <button
                 type="button"
                 data-testid="update-restart-server-button"
                 disabled={restartingServer}
-                onClick={() => void handleRestartServer()}
+                onClick={() => void handleRestartServer("immediate")}
                 className={`${
                   serverNeedsRestart
                     ? "gs-btn-primary border-transparent font-semibold"

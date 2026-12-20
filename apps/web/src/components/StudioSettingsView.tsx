@@ -176,6 +176,7 @@ export function StudioSettingsView() {
     refreshAll,
     refreshRuntimeAndDispatch,
     triggerServerRestart,
+    triggerSelfRebuildAndRestart,
     triggerClientUiReload,
     setAccountModalOpen,
     logout,
@@ -4425,6 +4426,7 @@ export function StudioSettingsView() {
                   canManage={canManage}
                   highlighted={highlightedAnchor === "settings-updates-section"}
                   onRestartServer={triggerServerRestart}
+                  onSelfRebuildAndRestart={triggerSelfRebuildAndRestart}
                   onReloadClientUi={triggerClientUiReload}
                   onNotice={(msg) => {
                     setError(null);

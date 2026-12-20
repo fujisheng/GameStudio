@@ -201,6 +201,14 @@ export type ServerRestartHook = (input: {
   reason?: string;
 }) => Promise<ServerRestartResponse> | ServerRestartResponse;
 
+export interface SelfRebuildResult {
+  ok: boolean;
+  output: string;
+  durationMs: number;
+}
+
+export type SelfRebuildHook = () => Promise<SelfRebuildResult> | SelfRebuildResult;
+
 export interface AppContext {
   config: ServerConfig;
   db: Database.Database;
@@ -237,7 +245,10 @@ export interface AppContext {
   unityPreviewService: UnityPreviewService;
   pluginHost: StudioPluginHost;
   serverStartedAt: number;
+  serverRuntimeMode?: "repo_dev" | "bundled_desktop" | "standalone";
+  monorepoRoot?: string;
   onRequestServerRestart?: ServerRestartHook;
+  runSelfRebuild?: SelfRebuildHook;
 }
 
 /** 统一校验请求体或查询参数并抛出 400 ServiceError */

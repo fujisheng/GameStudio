@@ -495,6 +495,8 @@ export interface BuildServerOptions {
   subscriptionQuotaProbes?: SubscriptionQuotaProbe[];
   enableStartupWarmup?: boolean;
   onRequestServerRestart?: import("./http/middleware.js").ServerRestartHook;
+  runSelfRebuild?: import("./http/middleware.js").SelfRebuildHook;
+  serverRuntimeMode?: "repo_dev" | "bundled_desktop" | "standalone";
   pluginOptions?: Record<string, unknown>;
   /** 延迟启动调度编排与后台恢复，供 CLI 入口在 `app.listen()` 成功绑端口后再启动（避免 EADDRINUSE 写脏活库） */
   deferBackgroundStart?: boolean;
@@ -901,6 +903,12 @@ export async function buildServer(
     pluginHost.attachMcpProviders(schedulingOrchestrator.mcpGateway);
 
     const serverStartedAt = Date.now();
+    const serverModulePath = fileURLToPath(import.meta.url);
+    const serverDistDir = path.dirname(serverModulePath);
+    const monorepoRoot = path.resolve(serverDistDir, "../../..");
+    const serverRuntimeMode =
+      options?.serverRuntimeMode ??
+      detectServerRuntimeMode(serverDistDir, monorepoRoot);
     const ctx: AppContext = {
       config,
       db,
@@ -937,19 +945,18 @@ export async function buildServer(
       unityPreviewService,
       pluginHost,
       serverStartedAt,
+      serverRuntimeMode,
+      monorepoRoot,
       onRequestServerRestart: options?.onRequestServerRestart,
+      runSelfRebuild: options?.runSelfRebuild,
     };
 
     const loadedWebBuildMeta = readWebBuildMeta(config.webDistDir);
     const loadedWebBuildId = loadedWebBuildMeta.buildId;
-    const serverModulePath = fileURLToPath(import.meta.url);
     const loadedServerMtimeMs = safeStatMtimeMs(serverModulePath);
     const isCompiledDistRuntime =
       path.basename(path.dirname(serverModulePath)) === "dist" &&
       serverModulePath.endsWith(".js");
-    const serverDistDir = path.dirname(serverModulePath);
-    const monorepoRoot = path.resolve(serverDistDir, "../../..");
-    const serverRuntimeMode = detectServerRuntimeMode(serverDistDir, monorepoRoot);
     const serverDistDirs = isCompiledDistRuntime
       ? [
           serverDistDir,

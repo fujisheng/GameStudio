@@ -41,6 +41,7 @@ import {
   type DispatchOverview,
   type GateInboxItem,
   type GlobalChatItem,
+  type HealthzStatus,
   type LanDiscoveryStatusResponse,
   type LanPairingRequestPublic,
   type LockSnapshot,
@@ -75,6 +76,8 @@ import {
   subscribePrefersReducedMotion,
   syncReducedMotionAttribute,
 } from "./motion";
+import { GS_WEB_UPDATE_READY_EVENT } from "./web-build";
+import { triggerGuardedChunkReload } from "./lazy-with-retry";
 import {
   normalizeSettingsSection,
   type SettingsSection,
@@ -86,6 +89,7 @@ import {
   getRelayAccessToken,
   isCapacitorRuntime,
   isLocalLoopbackServerUrl,
+  isNativeAppRuntime,
   isTauriRuntime,
   reloadClientUiOnly,
   restartDesktopLocalServer,
@@ -432,10 +436,24 @@ interface StudioContextValue {
   lastSyncedAt: number | null;
   retrySyncNow: () => Promise<void>;
   serverRestartState: ServerRestartBannerState;
-  triggerServerRestart: (reason?: string) => Promise<{
+  healthz: HealthzStatus | null;
+  refreshHealthz: (force?: boolean) => Promise<HealthzStatus | null>;
+  triggerServerRestart: (
+    reason?: string,
+    options?: { mode?: "immediate" | "drain"; drainTimeoutMs?: number },
+  ) => Promise<{
     ok: boolean;
     message: string;
     activeTasksCount: number;
+  }>;
+  triggerSelfRebuildAndRestart: (options?: {
+    reason?: string;
+    mode?: "immediate" | "drain";
+  }) => Promise<{
+    ok: boolean;
+    message: string;
+    phase: "restarting" | "build_failed" | "restart_unsupported";
+    buildOutput?: string;
   }>;
   triggerClientUiReload: () => Promise<void>;
   login: (password: string, username?: string) => Promise<void>;
@@ -716,6 +734,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
   const [serverRestartState, setServerRestartState] =
     useState<ServerRestartBannerState>(INITIAL_SERVER_RESTART_STATE);
+  const [healthz, setHealthz] = useState<HealthzStatus | null>(null);
+  const healthzRef = useRef<HealthzStatus | null>(null);
+  const lastHealthzFetchAtRef = useRef<number>(0);
   const serverRestartAbortRef = useRef<AbortController | null>(null);
   const serverRestartClearTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [desktopServerError, setDesktopServerError] = useState<string | null>(null);
@@ -3153,9 +3174,53 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     await recoverConnectionAndSync("manual");
   }, [recoverConnectionAndSync]);
 
+  const refreshHealthz = useCallback(async (force = false): Promise<HealthzStatus | null> => {
+    const now = Date.now();
+    if (!force && now - lastHealthzFetchAtRef.current < 5_000) {
+      return healthzRef.current;
+    }
+    lastHealthzFetchAtRef.current = now;
+    try {
+      const res = await api.getHealthz();
+      healthzRef.current = res;
+      setHealthz(res);
+      return res;
+    } catch {
+      return healthzRef.current;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (authStatus !== "authenticated") {
+      return;
+    }
+    void refreshHealthz(true);
+    const timer = window.setInterval(() => {
+      void refreshHealthz(true);
+    }, 60_000);
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        void refreshHealthz(false);
+      }
+    };
+    const onSwUpdateReady = () => {
+      void refreshHealthz(true);
+    };
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    window.addEventListener("focus", onVisibilityOrFocus);
+    window.addEventListener(GS_WEB_UPDATE_READY_EVENT, onSwUpdateReady);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+      window.removeEventListener(GS_WEB_UPDATE_READY_EVENT, onSwUpdateReady);
+    };
+  }, [authStatus, refreshHealthz]);
+
   const beginServerRestartRecovery = useCallback(
     (params: {
       previousServerStartedAt: number | null;
+      previousWebBuildId?: string | null;
       activeTasksCount: number;
       reason?: string | null;
     }) => {
@@ -3166,6 +3231,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       serverRestartAbortRef.current?.abort();
       const controller = new AbortController();
       serverRestartAbortRef.current = controller;
+      const prevWebBuildId =
+        params.previousWebBuildId ?? healthzRef.current?.webBuildId ?? null;
 
       setServerRestartState({
         phase: "restarting",
@@ -3195,6 +3262,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           return;
         }
         if (result.recovered) {
+          if (result.healthz) {
+            healthzRef.current = result.healthz;
+            setHealthz(result.healthz);
+          }
           const resumedTasks =
             result.healthz?.continuity?.activeTasksCount ?? params.activeTasksCount;
           setSyncError(null);
@@ -3214,6 +3285,19 @@ export function StudioProvider({ children }: { children: ReactNode }) {
               activeTasksCount: resumedTasks,
             }),
           });
+          const nextWebBuildId = result.healthz?.webBuildId ?? null;
+          if (
+            !isNativeAppRuntime() &&
+            prevWebBuildId &&
+            nextWebBuildId &&
+            prevWebBuildId !== nextWebBuildId
+          ) {
+            triggerGuardedChunkReload("server_restart_web_build_changed", {
+              reload: () => {
+                void reloadClientUiOnly();
+              },
+            });
+          }
           serverRestartClearTimerRef.current = setTimeout(() => {
             serverRestartClearTimerRef.current = null;
             setServerRestartState(INITIAL_SERVER_RESTART_STATE);
@@ -3227,17 +3311,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   );
 
   const triggerServerRestart = useCallback(
-    async (reason = "manual_server_restart") => {
+    async (
+      reason = "manual_server_restart",
+      options?: { mode?: "immediate" | "drain"; drainTimeoutMs?: number },
+    ) => {
       const preHealth = await api.getHealthz().catch(() => null);
       const previousServerStartedAt = preHealth?.serverStartedAt ?? null;
+      const previousWebBuildId = preHealth?.webBuildId ?? healthzRef.current?.webBuildId ?? null;
       const preActiveTasks = preHealth?.continuity?.activeTasksCount ?? 0;
 
       const isLocalDesktop =
         isTauriRuntime() && !getRelayAccessToken() && isLocalLoopbackServerUrl();
 
       if (isLocalDesktop) {
+        // 先广播给同机/局域网所有客户端进入平滑重连横幅，再触发桌面壳重启本地服务端
+        await api.announceServerRestart(reason).catch(() => undefined);
         beginServerRestartRecovery({
           previousServerStartedAt,
+          previousWebBuildId,
           activeTasksCount: preActiveTasks,
           reason,
         });
@@ -3251,7 +3342,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             activeTasksCount: preActiveTasks,
           };
         }
-        const postHealth = await api.getHealthz().catch(() => null);
+        const postHealth = await refreshHealthz(true);
         const resumedTasks =
           postHealth?.continuity?.activeTasksCount ?? preActiveTasks;
         return {
@@ -3264,7 +3355,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      const res = await api.restartServer(reason);
+      const res = await api.restartServer(reason, options);
       const activeTasksCount =
         res.continuity?.activeTasksCount ?? preActiveTasks;
       if (!res.ok) {
@@ -3276,16 +3367,45 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       beginServerRestartRecovery({
         previousServerStartedAt: res.serverStartedAt ?? previousServerStartedAt,
+        previousWebBuildId,
         activeTasksCount,
         reason,
       });
       return {
         ok: true,
         message:
-          activeTasksCount > 0
-            ? `服务端正在平滑重启，${activeTasksCount} 项进行中任务将在重启后自动续跑，客户端保持打开并自动重连`
-            : res.message || "服务端正在平滑重启，请稍候数秒自动重连",
+          res.restartStrategy === "drain"
+            ? res.message
+            : activeTasksCount > 0
+              ? `服务端正在平滑重启，${activeTasksCount} 项进行中任务将在重启后自动续跑，客户端保持打开并自动重连`
+              : res.message || "服务端正在平滑重启，请稍候数秒自动重连",
         activeTasksCount,
+      };
+    },
+    [beginServerRestartRecovery, refreshHealthz],
+  );
+
+  const triggerSelfRebuildAndRestart = useCallback(
+    async (options?: { reason?: string; mode?: "immediate" | "drain" }) => {
+      const preHealth = await api.getHealthz().catch(() => null);
+      const previousServerStartedAt = preHealth?.serverStartedAt ?? null;
+      const previousWebBuildId = preHealth?.webBuildId ?? healthzRef.current?.webBuildId ?? null;
+      const preActiveTasks = preHealth?.continuity?.activeTasksCount ?? 0;
+
+      const res = await api.selfRebuildAndRestart(options);
+      if (res.ok && res.phase === "restarting") {
+        beginServerRestartRecovery({
+          previousServerStartedAt: res.serverStartedAt ?? previousServerStartedAt,
+          previousWebBuildId,
+          activeTasksCount: res.continuity?.activeTasksCount ?? preActiveTasks,
+          reason: options?.reason ?? "self_rebuild_and_restart",
+        });
+      }
+      return {
+        ok: res.ok,
+        phase: res.phase,
+        message: res.message,
+        buildOutput: res.buildOutput,
       };
     },
     [beginServerRestartRecovery],
@@ -5296,7 +5416,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       lastSyncedAt,
       retrySyncNow,
       serverRestartState,
+      healthz,
+      refreshHealthz,
       triggerServerRestart,
+      triggerSelfRebuildAndRestart,
       triggerClientUiReload,
       login,
       loginWithSessionToken,
@@ -5508,7 +5631,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       lastSyncedAt,
       retrySyncNow,
       serverRestartState,
+      healthz,
+      refreshHealthz,
       triggerServerRestart,
+      triggerSelfRebuildAndRestart,
       triggerClientUiReload,
       login,
       loginWithSessionToken,

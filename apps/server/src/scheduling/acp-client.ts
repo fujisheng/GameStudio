@@ -377,6 +377,34 @@ interface PendingRpc {
 }
 
 /**
+ * POSIX 下向独立进程组（-pid）发送信号，确保 CLI 派生的测试/构建/子服务孙进程一并退出，
+ * 避免服务端重启后留下占端口/占锁的僵尸子进程；若进程组已不存在（ESRCH），则回退至单 PID。
+ */
+export function killPosixProcessTree(
+  pid: number,
+  signal: NodeJS.Signals = "SIGTERM",
+): boolean {
+  if (process.platform === "win32" || !Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(-pid, signal);
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === "ESRCH") {
+      try {
+        process.kill(pid, signal);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+}
+
+/**
  * Lightweight NDJSON JSON-RPC 2.0 ACP (Agent Client Protocol v1) client.
  * Manages subprocess stdio, strict host env sanitization, permission sandboxing, and streaming updates.
  */
@@ -416,6 +444,7 @@ export class AcpClient {
     this.child = spawn(spawnSpec.command, spawnSpec.args, {
       cwd: options.cwd,
       env,
+      detached: process.platform !== "win32",
       windowsHide: spawnSpec.windowsHide,
       windowsVerbatimArguments: spawnSpec.windowsVerbatimArguments,
       stdio: ["pipe", "pipe", "pipe"],
@@ -713,12 +742,21 @@ export class AcpClient {
       return;
     }
 
-    this.child.kill("SIGTERM");
+    const childPid = this.child.pid;
+    if (!childPid || !killPosixProcessTree(childPid, "SIGTERM")) {
+      try {
+        this.child.kill("SIGTERM");
+      } catch {}
+    }
     await new Promise<void>((resolve) => {
       if (this.exited) return resolve();
       const t = setTimeout(() => {
         if (!this.exited) {
-          this.child.kill("SIGKILL");
+          if (!childPid || !killPosixProcessTree(childPid, "SIGKILL")) {
+            try {
+              this.child.kill("SIGKILL");
+            } catch {}
+          }
         }
         resolve();
       }, 1200);

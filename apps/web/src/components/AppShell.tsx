@@ -15,7 +15,7 @@ import {
   resolveConnectionRuntimeSignal,
   resolveProjectDispatchSignal,
 } from "../lib/status-signals";
-import { api, type HealthzStatus } from "../lib/api";
+import { api } from "../lib/api";
 import {
   consumeTopBackOverlay,
   hasActiveBackOverlay,
@@ -272,7 +272,10 @@ export function AppShell() {
     syncError,
     retrySyncNow,
     serverRestartState,
+    healthz,
+    refreshHealthz,
     triggerServerRestart,
+    triggerSelfRebuildAndRestart,
     triggerClientUiReload,
     refreshAll,
     refreshRuntimeAndDispatch,
@@ -303,11 +306,11 @@ export function AppShell() {
   const lastRootBackAtRef = useRef<number>(0);
   const mobileExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mobileEdgeTouchRef = useRef<{ x: number; y: number } | null>(null);
-  const [healthz, setHealthz] = useState<HealthzStatus | null>(null);
   const [dismissedUpdateBuildId, setDismissedUpdateBuildId] = useState<string | null>(null);
   const [dismissedDefaultPwdNotice, setDismissedDefaultPwdNotice] = useState(false);
   const [reloadingLatestWeb, setReloadingLatestWeb] = useState(false);
   const [restartingBackendServer, setRestartingBackendServer] = useState(false);
+  const [rebuildingBackendServer, setRebuildingBackendServer] = useState(false);
   const [desktopAppVersion, setDesktopAppVersion] = useState<string | null>(null);
   const [projectSearchQuery, setProjectSearchQuery] = useState("");
   const [showArchivedProjects, setShowArchivedProjects] = useState(false);
@@ -386,7 +389,19 @@ export function AppShell() {
   );
   const needsServerRestart =
     frontendFreshness.serverRestartRecommended || desktopServerVersionLagging;
-  const hasRuntimeDrift = frontendFreshness.hasAnyDrift || desktopServerVersionLagging;
+  const needsRepoRebuild =
+    frontendFreshness.needsRebuild && !desktopServerVersionLagging;
+  const canSelfRebuild =
+    needsRepoRebuild &&
+    healthz?.serverRuntimeMode === "repo_dev" &&
+    can("governance_manage");
+  const hasRuntimeDrift = Boolean(
+    desktopServerVersionLagging ||
+      frontendFreshness.serverRestartRecommended ||
+      (!isNativeApp &&
+        (frontendFreshness.clientBundleStale ||
+          frontendFreshness.serverWebBuildMismatch)),
+  );
   // 仅浏览器 / PWA 走页面刷新提示；桌面端与手机端由 NativeUpdateToast 走真自更新闭环，杜绝原生壳空转刷新
   const showFrontendUpdateToast = Boolean(
     !isNativeApp &&
@@ -400,19 +415,26 @@ export function AppShell() {
       setReloadingLatestWeb(false);
     });
   };
-  const handleRestartServerFromMenu = async () => {
+  const handleRestartServerFromMenu = async (mode?: "immediate" | "drain") => {
     setRestartingBackendServer(true);
     setAccountMenuOpen(false);
     try {
-      const res = await triggerServerRestart("menu_restart_server");
+      const res = await triggerServerRestart("menu_restart_server", { mode });
       if (res.ok) {
-        const latestHealth = await api.getHealthz().catch(() => null);
-        if (latestHealth) {
-          setHealthz(latestHealth);
-        }
+        await refreshHealthz(true);
       }
     } finally {
       setRestartingBackendServer(false);
+    }
+  };
+  const handleSelfRebuildFromMenu = async () => {
+    setRebuildingBackendServer(true);
+    setAccountMenuOpen(false);
+    try {
+      await triggerSelfRebuildAndRestart({ reason: "menu_self_rebuild_restart" });
+      await refreshHealthz(true);
+    } finally {
+      setRebuildingBackendServer(false);
     }
   };
 
@@ -434,41 +456,6 @@ export function AppShell() {
     accountMenuOpen && !leftSidebarCollapsed,
     MOTION_DURATIONS.fast,
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    let lastCheckedAt = 0;
-    const refreshHealthz = (force = false) => {
-      const now = Date.now();
-      if (!force && now - lastCheckedAt < 5_000) {
-        return;
-      }
-      lastCheckedAt = now;
-      void api
-        .getHealthz()
-        .then((res) => {
-          if (!cancelled) {
-            setHealthz(res);
-          }
-        })
-        .catch(() => undefined);
-    };
-    refreshHealthz(true);
-    const timer = window.setInterval(() => refreshHealthz(true), 60_000);
-    const onVisibilityOrFocus = () => {
-      if (document.visibilityState === "visible") {
-        refreshHealthz(false);
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibilityOrFocus);
-    window.addEventListener("focus", onVisibilityOrFocus);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
-      window.removeEventListener("focus", onVisibilityOrFocus);
-    };
-  }, []);
 
   useEffect(() => {
     if (!accountMenuOpen) {
@@ -2140,16 +2127,38 @@ export function AppShell() {
                   <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[var(--gs-text-secondary)]">
                     <StudioIcon name="shield-alert" size="sm" tone="warning" className="mt-0.5" />
                     <span>
-                      {needsServerRestart
-                        ? `服务版本与前端/迁移存在滞后，建议重启服务端使新版本生效${
+                      {needsRepoRebuild
+                        ? `检测到源码存在未构建改动，需先构建再重启服务端生效${
                             healthz?.pendingMigrationsCount
-                              ? `（待执行迁移 ${healthz.pendingMigrationsCount} 项）`
+                              ? `（含待执行迁移 ${healthz.pendingMigrationsCount} 项）`
                               : ""
                           }`
-                        : "检测到网页端已有新版本构建，刷新页面即可加载最新界面与图标"}
+                        : needsServerRestart
+                          ? `服务版本与前端/迁移存在滞后，建议重启服务端使新版本生效${
+                              healthz?.pendingMigrationsCount
+                                ? `（待执行迁移 ${healthz.pendingMigrationsCount} 项）`
+                                : ""
+                            }`
+                          : "检测到网页端已有新版本构建，刷新页面即可加载最新界面与图标"}
                     </span>
                   </div>
-                  {needsServerRestart && (isLocalDesktopServer || can("governance_manage")) && (
+                  {canSelfRebuild && (
+                    <button
+                      type="button"
+                      data-testid="menu-self-rebuild-restart-button"
+                      disabled={rebuildingBackendServer}
+                      onClick={() => {
+                        void handleSelfRebuildFromMenu();
+                      }}
+                      className="gs-btn-primary inline-flex w-full items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition disabled:opacity-60"
+                    >
+                      <StudioIcon name="refresh" size="xs" spin={rebuildingBackendServer} />
+                      <span>
+                        {rebuildingBackendServer ? "正在构建并重启..." : "一键构建并重启"}
+                      </span>
+                    </button>
+                  )}
+                  {needsServerRestart && !canSelfRebuild && (isLocalDesktopServer || can("governance_manage")) && (
                     <button
                       type="button"
                       data-testid="restart-server-from-menu-button"

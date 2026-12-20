@@ -637,6 +637,7 @@ export class SchedulingOrchestrator {
   >();
   private started = false;
   private closed = false;
+  private drainingForRestart = false;
 
   constructor(private readonly deps: SchedulingOrchestratorDeps) {
     this.connectivityProbe =
@@ -3167,6 +3168,47 @@ export class SchedulingOrchestrator {
           : "same_cli_restart",
       sessionPreserved: false,
     };
+  }
+
+  isDrainingForRestart(): boolean {
+    return this.drainingForRestart;
+  }
+
+  /**
+   * 开关重启排空态（drain mode）：
+   * 开启后拒绝启动新的 launch_assignment（延后到 effect_outbox 等待新进程接手），
+   * 同时让当前正在运行的 worker/merge 自然收口。
+   */
+  setDrainingForRestart(draining: boolean): void {
+    this.drainingForRestart = draining;
+  }
+
+  /** 等待所有 running/merging 任务收口或直至超时，供平滑重启 drain 模式使用 */
+  async waitForDrain(options?: {
+    timeoutMs?: number;
+    pollIntervalMs?: number;
+  }): Promise<{
+    drained: boolean;
+    remainingRunning: number;
+    remainingMerging: number;
+  }> {
+    const timeoutMs = Math.max(50, options?.timeoutMs ?? 30_000);
+    const pollIntervalMs = Math.max(20, options?.pollIntervalMs ?? 120);
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      const snap = this.getContinuitySnapshot();
+      if (snap.runningWorkersCount === 0 && snap.mergingTicketsCount === 0) {
+        return { drained: true, remainingRunning: 0, remainingMerging: 0 };
+      }
+      if (Date.now() >= deadline || this.closed) {
+        return {
+          drained: false,
+          remainingRunning: snap.runningWorkersCount,
+          remainingMerging: snap.mergingTicketsCount,
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    }
   }
 
   getContinuitySnapshot(): {
@@ -7657,6 +7699,12 @@ export class SchedulingOrchestrator {
   }): Promise<void> {
     if (this.closed) {
       throw new EffectShutdownAbortError("Server shutting down");
+    }
+    if (this.drainingForRestart) {
+      throw new EffectLaterError(
+        "Server is draining for graceful restart; deferring new assignment launch",
+        1_000,
+      );
     }
     if (!this.started) {
       await this.mcpGateway.start();

@@ -3012,10 +3012,29 @@ export const api = {
     });
   },
 
-  restartServer(reason = "update_apply") {
+  announceServerRestart(reason = "desktop_local_restart") {
+    return requestJson<{
+      ok: boolean;
+      announcedAt: number;
+      serverStartedAt?: number;
+      continuity?: HealthzContinuitySummary;
+    }>("/api/updates/announce-restart", {
+      method: "POST",
+      body: JSON.stringify({ reason }),
+    });
+  },
+
+  restartServer(
+    reason = "update_apply",
+    options?: { mode?: "immediate" | "drain"; drainTimeoutMs?: number },
+  ) {
     return requestJson<{
       ok: boolean;
       mode: "daemon_restart" | "self_respawn" | "unsupported";
+      restartStrategy?: "immediate" | "drain";
+      drained?: boolean;
+      remainingRunning?: number;
+      remainingMerging?: number;
       scheduledAt: number;
       serverStartedAt?: number;
       serverVersion: string;
@@ -3023,7 +3042,42 @@ export const api = {
       message: string;
     }>("/api/updates/restart-server", {
       method: "POST",
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({
+        reason,
+        ...(options?.mode ? { mode: options.mode } : {}),
+        ...(typeof options?.drainTimeoutMs === "number"
+          ? { drainTimeoutMs: options.drainTimeoutMs }
+          : {}),
+      }),
+    });
+  },
+
+  selfRebuildAndRestart(options?: {
+    reason?: string;
+    mode?: "immediate" | "drain";
+    drainTimeoutMs?: number;
+  }) {
+    return requestJson<{
+      ok: boolean;
+      phase: "restarting" | "build_failed" | "restart_unsupported";
+      mode?: "daemon_restart" | "self_respawn" | "unsupported";
+      restartStrategy?: "immediate" | "drain";
+      drained?: boolean;
+      buildOutput?: string;
+      durationMs?: number;
+      serverStartedAt?: number;
+      serverVersion?: string;
+      continuity?: HealthzContinuitySummary;
+      message: string;
+    }>("/api/updates/self-rebuild-and-restart", {
+      method: "POST",
+      body: JSON.stringify({
+        reason: options?.reason ?? "self_rebuild_and_restart",
+        ...(options?.mode ? { mode: options.mode } : {}),
+        ...(typeof options?.drainTimeoutMs === "number"
+          ? { drainTimeoutMs: options.drainTimeoutMs }
+          : {}),
+      }),
     });
   },
 

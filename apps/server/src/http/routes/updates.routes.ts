@@ -1,4 +1,7 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
+import { promisify } from "node:util";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   GithubReleaseSyncInputSchema,
@@ -8,7 +11,58 @@ import {
   requirePermission,
   validateInput,
   type AppContext,
+  type SelfRebuildResult,
 } from "../middleware.js";
+
+const execFileAsync = promisify(execFile);
+
+async function runDefaultRepoSelfRebuild(
+  monorepoRoot: string,
+): Promise<SelfRebuildResult> {
+  const startedAt = Date.now();
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  if (!env.TMPDIR && fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")) {
+    env.TMPDIR = "/Volumes/FData/MacStorage/Temporary/gamestudio";
+  }
+  const chunks: string[] = [];
+  const checkMigrationsScript = path.join(monorepoRoot, "scripts", "check-migrations.mjs");
+  try {
+    if (fs.existsSync(checkMigrationsScript)) {
+      const migRes = await execFileAsync(process.execPath, [checkMigrationsScript], {
+        cwd: monorepoRoot,
+        env,
+        timeout: 60_000,
+        maxBuffer: 4 * 1024 * 1024,
+      });
+      if (migRes.stdout) chunks.push(migRes.stdout);
+      if (migRes.stderr) chunks.push(migRes.stderr);
+    }
+    const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
+    const buildRes = await execFileAsync(npmBin, ["run", "build"], {
+      cwd: monorepoRoot,
+      env,
+      timeout: 180_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    if (buildRes.stdout) chunks.push(buildRes.stdout);
+    if (buildRes.stderr) chunks.push(buildRes.stderr);
+    return {
+      ok: true,
+      output: chunks.join("\n").slice(-6000),
+      durationMs: Date.now() - startedAt,
+    };
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string; message?: string };
+    if (e.stdout) chunks.push(String(e.stdout));
+    if (e.stderr) chunks.push(String(e.stderr));
+    if (e.message) chunks.push(String(e.message));
+    return {
+      ok: false,
+      output: chunks.join("\n").slice(-6000),
+      durationMs: Date.now() - startedAt,
+    };
+  }
+}
 
 function resolveRequestBaseOrigin(req: FastifyRequest): string | null {
   const forwardedHost = req.headers["x-forwarded-host"];
@@ -161,31 +215,109 @@ export async function registerUpdateRoutes(
     },
   );
 
+  let selfRebuildInProgress = false;
+
+  app.post(
+    "/api/updates/announce-restart",
+    { preHandler: manageGuard },
+    async (req, reply) => {
+      const body = (req.body ?? {}) as { reason?: unknown; mode?: unknown };
+      const reason =
+        typeof body.reason === "string" && body.reason.trim()
+          ? body.reason.trim().slice(0, 120)
+          : "desktop_local_restart";
+      const scheduledAt = Date.now();
+      const continuity = ctx.schedulingOrchestrator.getContinuitySnapshot();
+      reply.header("Cache-Control", "no-store, no-cache, must-revalidate");
+      ctx.wsHub.broadcastToWeb(null, {
+        type: "server.restarting",
+        reason,
+        mode: "daemon_restart",
+        serverVersion: ctx.updateDistributionService.serverVersion,
+        activeTasksCount: continuity.activeTasksCount,
+        runningWorkersCount: continuity.runningWorkersCount,
+        queuedTicketsCount: continuity.queuedTicketsCount,
+        mergingTicketsCount: continuity.mergingTicketsCount,
+        willAutoResume: continuity.willAutoResume,
+        ts: scheduledAt,
+      });
+      return {
+        ok: true,
+        announcedAt: scheduledAt,
+        serverStartedAt: ctx.serverStartedAt,
+        continuity,
+      };
+    },
+  );
+
   app.post(
     "/api/updates/restart-server",
     { preHandler: manageGuard },
     async (req, reply) => {
-      const body = (req.body ?? {}) as { reason?: unknown };
+      const body = (req.body ?? {}) as {
+        reason?: unknown;
+        mode?: unknown;
+        drainTimeoutMs?: unknown;
+      };
       const reason =
         typeof body.reason === "string" && body.reason.trim()
           ? body.reason.trim().slice(0, 120)
           : "manual_update_restart";
+      const restartStrategy: "immediate" | "drain" =
+        body.mode === "drain" ? "drain" : "immediate";
+      const rawDrainTimeout = Number(body.drainTimeoutMs);
+      const drainTimeoutMs = Number.isFinite(rawDrainTimeout)
+        ? Math.min(Math.max(rawDrainTimeout, 100), 120_000)
+        : 30_000;
       reply.header("Cache-Control", "no-store, no-cache, must-revalidate");
       const scheduledAt = Date.now();
-      const continuity = ctx.schedulingOrchestrator.getContinuitySnapshot();
+      const preContinuity = ctx.schedulingOrchestrator.getContinuitySnapshot();
       if (!ctx.onRequestServerRestart) {
         return {
           ok: false,
           mode: "unsupported" as const,
+          restartStrategy,
           scheduledAt,
           serverStartedAt: ctx.serverStartedAt,
           serverVersion: ctx.updateDistributionService.serverVersion,
-          continuity,
+          continuity: preContinuity,
           message: "当前运行模式未挂载自动重启控制器，请在桌面端托盘或部署宿主中手动重启服务端",
         };
       }
+
+      let drained: boolean | undefined;
+      let remainingRunning: number | undefined;
+      let remainingMerging: number | undefined;
+      if (restartStrategy === "drain") {
+        ctx.schedulingOrchestrator.setDrainingForRestart(true);
+        ctx.wsHub.broadcastToWeb(null, {
+          type: "server.restarting",
+          reason: `${reason}:draining`,
+          mode: "drain",
+          serverVersion: ctx.updateDistributionService.serverVersion,
+          activeTasksCount: preContinuity.activeTasksCount,
+          runningWorkersCount: preContinuity.runningWorkersCount,
+          queuedTicketsCount: preContinuity.queuedTicketsCount,
+          mergingTicketsCount: preContinuity.mergingTicketsCount,
+          willAutoResume: preContinuity.willAutoResume,
+          ts: scheduledAt,
+        });
+        const drainRes = await ctx.schedulingOrchestrator.waitForDrain({
+          timeoutMs: drainTimeoutMs,
+          pollIntervalMs: 80,
+        });
+        drained = drainRes.drained;
+        remainingRunning = drainRes.remainingRunning;
+        remainingMerging = drainRes.remainingMerging;
+      }
+
+      const continuity = ctx.schedulingOrchestrator.getContinuitySnapshot();
       const res = await ctx.onRequestServerRestart({ reason });
-      if (res.mode !== "unsupported") {
+      if (res.mode === "unsupported") {
+        if (restartStrategy === "drain") {
+          ctx.schedulingOrchestrator.setDrainingForRestart(false);
+        }
+      } else {
         ctx.wsHub.broadcastToWeb(null, {
           type: "server.restarting",
           reason,
@@ -196,17 +328,155 @@ export async function registerUpdateRoutes(
           queuedTicketsCount: continuity.queuedTicketsCount,
           mergingTicketsCount: continuity.mergingTicketsCount,
           willAutoResume: continuity.willAutoResume,
-          ts: scheduledAt,
+          ts: Date.now(),
         });
       }
       return {
         ok: res.mode !== "unsupported",
         mode: res.mode,
+        restartStrategy,
+        ...(drained !== undefined ? { drained, remainingRunning, remainingMerging } : {}),
         scheduledAt,
         serverStartedAt: ctx.serverStartedAt,
         serverVersion: ctx.updateDistributionService.serverVersion,
         continuity,
-        message: res.message,
+        message:
+          restartStrategy === "drain" && res.mode !== "unsupported"
+            ? drained
+              ? "已完成当前任务排空，服务端正在平滑重启以加载最新版本"
+              : "排空等待超时，服务端正在平滑重启（剩余任务将自动续跑）"
+            : res.message,
+      };
+    },
+  );
+
+  app.post(
+    "/api/updates/self-rebuild-and-restart",
+    { preHandler: manageGuard },
+    async (req, reply) => {
+      reply.header("Cache-Control", "no-store, no-cache, must-revalidate");
+      if (ctx.serverRuntimeMode !== "repo_dev") {
+        return reply.status(403).send({
+          error: "SELF_REBUILD_UNSUPPORTED",
+          message: "仅源码仓库开发模式（repo_dev）支持一键本地构建并重启",
+        });
+      }
+      if (selfRebuildInProgress) {
+        return reply.status(409).send({
+          error: "SELF_REBUILD_IN_PROGRESS",
+          message: "已有本地构建任务正在执行，请稍候完成后再试",
+        });
+      }
+      const body = (req.body ?? {}) as {
+        reason?: unknown;
+        mode?: unknown;
+        drainTimeoutMs?: unknown;
+      };
+      const reason =
+        typeof body.reason === "string" && body.reason.trim()
+          ? body.reason.trim().slice(0, 120)
+          : "self_rebuild_and_restart";
+      const preContinuity = ctx.schedulingOrchestrator.getContinuitySnapshot();
+      const restartStrategy: "immediate" | "drain" =
+        body.mode === "immediate"
+          ? "immediate"
+          : body.mode === "drain"
+            ? "drain"
+            : preContinuity.runningWorkersCount > 0 || preContinuity.mergingTicketsCount > 0
+              ? "drain"
+              : "immediate";
+
+      selfRebuildInProgress = true;
+      let buildRes: SelfRebuildResult;
+      try {
+        buildRes = ctx.runSelfRebuild
+          ? await ctx.runSelfRebuild()
+          : await runDefaultRepoSelfRebuild(ctx.monorepoRoot ?? process.cwd());
+      } finally {
+        selfRebuildInProgress = false;
+      }
+
+      if (!buildRes.ok) {
+        return {
+          ok: false,
+          phase: "build_failed" as const,
+          buildOutput: buildRes.output,
+          durationMs: buildRes.durationMs,
+          serverStartedAt: ctx.serverStartedAt,
+          serverVersion: ctx.updateDistributionService.serverVersion,
+          message: "本地构建失败，已中止重启以避免破坏当前运行中的服务",
+        };
+      }
+
+      if (!ctx.onRequestServerRestart) {
+        return {
+          ok: false,
+          phase: "restart_unsupported" as const,
+          buildOutput: buildRes.output,
+          durationMs: buildRes.durationMs,
+          serverStartedAt: ctx.serverStartedAt,
+          serverVersion: ctx.updateDistributionService.serverVersion,
+          message: "本地构建已成功，但当前运行模式未挂载自动重启控制器，请手动重启服务端",
+        };
+      }
+
+      let drained: boolean | undefined;
+      if (restartStrategy === "drain") {
+        ctx.schedulingOrchestrator.setDrainingForRestart(true);
+        const rawDrainTimeout = Number(body.drainTimeoutMs);
+        const drainTimeoutMs = Number.isFinite(rawDrainTimeout)
+          ? Math.min(Math.max(rawDrainTimeout, 100), 120_000)
+          : 30_000;
+        const drainRes = await ctx.schedulingOrchestrator.waitForDrain({
+          timeoutMs: drainTimeoutMs,
+          pollIntervalMs: 80,
+        });
+        drained = drainRes.drained;
+      }
+
+      const continuity = ctx.schedulingOrchestrator.getContinuitySnapshot();
+      const restartRes = await ctx.onRequestServerRestart({ reason });
+      if (restartRes.mode === "unsupported") {
+        if (restartStrategy === "drain") {
+          ctx.schedulingOrchestrator.setDrainingForRestart(false);
+        }
+        return {
+          ok: false,
+          phase: "restart_unsupported" as const,
+          mode: restartRes.mode,
+          buildOutput: buildRes.output,
+          durationMs: buildRes.durationMs,
+          serverStartedAt: ctx.serverStartedAt,
+          serverVersion: ctx.updateDistributionService.serverVersion,
+          message: restartRes.message,
+        };
+      }
+
+      ctx.wsHub.broadcastToWeb(null, {
+        type: "server.restarting",
+        reason,
+        mode: restartRes.mode,
+        serverVersion: ctx.updateDistributionService.serverVersion,
+        activeTasksCount: continuity.activeTasksCount,
+        runningWorkersCount: continuity.runningWorkersCount,
+        queuedTicketsCount: continuity.queuedTicketsCount,
+        mergingTicketsCount: continuity.mergingTicketsCount,
+        willAutoResume: continuity.willAutoResume,
+        ts: Date.now(),
+      });
+
+      return {
+        ok: true,
+        phase: "restarting" as const,
+        mode: restartRes.mode,
+        restartStrategy,
+        ...(drained !== undefined ? { drained } : {}),
+        buildOutput: buildRes.output,
+        durationMs: buildRes.durationMs,
+        serverStartedAt: ctx.serverStartedAt,
+        serverVersion: ctx.updateDistributionService.serverVersion,
+        continuity,
+        message: "本地构建通过，服务端正在平滑重启以加载最新版本",
       };
     },
   );
