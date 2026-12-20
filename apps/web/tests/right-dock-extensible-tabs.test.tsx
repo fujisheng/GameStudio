@@ -1292,4 +1292,53 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     await user.click(within(connPane).getByTestId("connectors-open-settings-btn"));
     expect(await screen.findByTestId("studio-settings-view")).toBeInTheDocument();
   });
+
+  it("reconciles RightDockHost and RightDockUtilityRail with Orca companion Shell Card geometry, 36px tab bar, seamless rail, and non-duotone active icons", async () => {
+    installMockBackend({ egoEnabled: true });
+    const user = userEvent.setup();
+    render(<App />);
+
+    const sidebar = await screen.findByTestId("desktop-sidebar");
+    expect(within(sidebar).queryByTestId("nav-ego-browser")).toBeNull();
+
+    const rail = screen.getByTestId("right-dock-utility-rail");
+    expect(rail.className).not.toMatch(/\bborder-l\b/);
+    expect(rail.className).toContain("bg-[var(--gs-shell-frame,var(--gs-sidebar))]");
+    const railButtons = within(rail).getAllByRole("button");
+    expect(railButtons).toHaveLength(2);
+    expect(within(rail).getByTestId("right-dock-rail-browser")).toBeInTheDocument();
+    expect(within(rail).getByTestId("right-dock-rail-connectors")).toBeInTheDocument();
+
+    await user.click(within(rail).getByTestId("right-dock-rail-connectors"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+
+    // Companion Shell Card geometry on desktop outer <aside>
+    expect(drawer.className).toContain("lg:my-[var(--gs-shell-inset)]");
+    expect(drawer.className).toContain("lg:mr-[var(--gs-shell-inset)]");
+    expect(drawer.className).toContain("lg:rounded-[var(--gs-shell-radius)]");
+    expect(drawer.className).toContain("lg:border");
+    expect(drawer.className).toContain("gs-desktop-dock");
+    expect(drawer.className).not.toContain("overflow-hidden");
+
+    // Inner wrapper clips rounded corners without clipping PanelResizeHandle
+    const tabBar = within(drawer).getByTestId("right-dock-tab-bar");
+    const innerWrapper = tabBar.parentElement!;
+    expect(innerWrapper.className).toContain("overflow-hidden");
+    expect(innerWrapper.className).toContain("rounded-[inherit]");
+
+    // Tab bar height aligned to 36px center Shell Topbar
+    expect(tabBar.className).toContain("h-10");
+    expect(tabBar.className).toContain("lg:h-9");
+
+    // Active utility rail & active tab icons avoid duotone (bold or regular)
+    const activeRailIcon = within(rail)
+      .getByTestId("right-dock-rail-connectors")
+      .querySelector("svg[data-studio-icon]");
+    expect(["bold", "regular"]).toContain(activeRailIcon?.getAttribute("data-icon-weight"));
+
+    const activeTabIcon = within(tabBar)
+      .getByRole("tab", { selected: true })
+      .querySelector("svg[data-studio-icon]");
+    expect(["bold", "regular"]).toContain(activeTabIcon?.getAttribute("data-icon-weight"));
+  });
 });

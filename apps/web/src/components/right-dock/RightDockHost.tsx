@@ -62,7 +62,7 @@ export function RightDockUtilityRail() {
     <aside
       data-testid="right-dock-utility-rail"
       aria-label="右侧常驻工具栏"
-      className="hidden lg:flex w-10 shrink-0 flex-col items-center gap-1.5 border-l border-[var(--gs-border)] bg-[var(--gs-sidebar)] py-2"
+      className="hidden lg:flex w-10 shrink-0 flex-col items-center gap-1.5 bg-[var(--gs-shell-frame,var(--gs-sidebar))] pt-[var(--gs-shell-inset)] pb-2 pr-0.5"
     >
       <button
         type="button"
@@ -72,16 +72,16 @@ export function RightDockUtilityRail() {
         data-active={browserActive ? "true" : "false"}
         title="内置浏览器"
         onClick={() => handleToggleUtility("browser")}
-        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
           browserActive
-            ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-            : "border-transparent gs-text-muted hover:text-[var(--gs-text)]"
+            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text)]"
+            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
         }`}
       >
         <StudioIcon
           name="globe"
           size="md"
-          weight={browserActive ? "duotone" : "regular"}
+          weight={browserActive ? "bold" : "regular"}
         />
       </button>
 
@@ -93,16 +93,16 @@ export function RightDockUtilityRail() {
         data-active={connectorsActive ? "true" : "false"}
         title="连接器"
         onClick={() => handleToggleUtility("connectors")}
-        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
           connectorsActive
-            ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-            : "border-transparent gs-text-muted hover:text-[var(--gs-text)]"
+            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text)]"
+            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
         }`}
       >
         <StudioIcon
           name="link"
           size="md"
-          weight={connectorsActive ? "duotone" : "regular"}
+          weight={connectorsActive ? "bold" : "regular"}
         />
       </button>
     </aside>
@@ -396,7 +396,7 @@ export function RightDockHost() {
               : {}),
           } as CSSProperties
         }
-        className="gs-execution-drawer fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] w-full flex-col rounded-t-[24px] border-t border-[var(--gs-border-strong)] gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:h-full lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-l lg:border-[var(--gs-border)] lg:pb-0 gs-desktop-dock"
+        className="gs-execution-drawer fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] w-full flex-col rounded-t-[24px] border-t border-[var(--gs-border-strong)] gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:my-[var(--gs-shell-inset)] lg:mr-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)] lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-[var(--gs-shell-radius)] lg:border lg:border-[var(--gs-border)] lg:pb-0 gs-desktop-dock"
       >
         {resolvedOpen && (
           <PanelResizeHandle
@@ -416,7 +416,7 @@ export function RightDockHost() {
           />
         )}
 
-        <div className="flex h-full w-full lg:w-[var(--gs-right-panel-w)] lg:min-w-[var(--gs-right-panel-w)] min-w-0 overflow-hidden flex-col min-h-0">
+        <div className="flex h-full w-full lg:w-[var(--gs-right-panel-w)] lg:min-w-[var(--gs-right-panel-w)] min-w-0 overflow-hidden rounded-[inherit] flex-col min-h-0">
           {/* Mobile sheet drag handle */}
           <div
             data-testid="execution-drawer-sheet-handle"
@@ -453,12 +453,12 @@ export function RightDockHost() {
           <div
             data-testid="right-dock-tab-bar"
             data-tauri-drag-region
-            className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-2 overflow-hidden"
+            className="flex h-10 lg:h-9 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-1.5 overflow-hidden"
           >
             <div
               role="tablist"
               aria-label="右侧栏已打开标签页"
-              className="flex flex-1 min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden gs-scroll-pane py-1"
+              className="flex flex-1 min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden gs-scroll-pane py-0.5"
             >
               {resolvedTabs.map((tab) => {
                 const def = defsByKind.get(tab.kind);
@@ -471,10 +471,10 @@ export function RightDockHost() {
                     data-pane-kind={tab.kind}
                     data-active={isActive ? "true" : "false"}
                     data-tauri-drag-region="false"
-                    className={`group inline-flex h-8 max-w-[190px] shrink-0 items-center gap-1 rounded-lg border pl-2 pr-1 text-[11.5px] transition ${
+                    className={`group inline-flex h-7 max-w-[190px] shrink-0 items-center gap-1 rounded-md border pl-2 pr-1 text-[11.5px] transition ${
                       isActive
-                        ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface)] text-[var(--gs-text)] font-medium"
-                        : "border-transparent bg-transparent gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                        ? "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text)] font-medium"
+                        : "border-transparent bg-transparent gs-text-muted hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
                     }`}
                   >
                     <button
@@ -494,7 +494,7 @@ export function RightDockHost() {
                       <StudioIcon
                         name={def?.icon ?? "layers"}
                         size="xs"
-                        weight={isActive ? "duotone" : "regular"}
+                        weight={isActive ? "bold" : "regular"}
                         tone={isActive ? "primary" : "muted"}
                         className="shrink-0"
                       />
@@ -509,7 +509,7 @@ export function RightDockHost() {
                         e.stopPropagation();
                         handleCloseTab(tab.id);
                       }}
-                      className="gs-icon-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
+                      className="gs-icon-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
                     >
                       <StudioIcon name="close" size="xs" />
                     </button>
@@ -531,10 +531,10 @@ export function RightDockHost() {
                   title={action.label}
                   aria-label={action.label}
                   onClick={action.onClick}
-                  className={`gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border transition disabled:opacity-50 ${
+                  className={`gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent transition disabled:opacity-50 ${
                     action.active
-                      ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                      : "border-transparent gs-text-muted hover:text-[var(--gs-text)]"
+                      ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
+                      : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
                   }`}
                 >
                   {action.icon ? (
@@ -552,7 +552,7 @@ export function RightDockHost() {
                   aria-label={rightDockWide ? "还原右侧栏宽度" : "加宽右侧栏"}
                   title={rightDockWide ? "还原右侧栏宽度" : "加宽右侧栏"}
                   onClick={handleToggleWide}
-                  className="gs-icon-btn hidden lg:inline-flex h-7 w-7 items-center justify-center rounded-md gs-text-muted hover:text-[var(--gs-text)] transition"
+                  className="gs-icon-btn hidden lg:inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
                 >
                   <StudioIcon
                     name={rightDockWide ? "minimize" : "maximize"}
@@ -568,7 +568,7 @@ export function RightDockHost() {
                   aria-label="关闭全部标签页"
                   title="关闭全部标签页"
                   onClick={handleCloseAllTabs}
-                  className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md gs-text-muted hover:text-[var(--gs-text)] transition"
+                  className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
                 >
                   <StudioIcon name="trash" size="xs" />
                 </button>
@@ -586,7 +586,7 @@ export function RightDockHost() {
                     payload: {},
                   })
                 }
-                className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md gs-text-muted transition"
+                className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
               >
                 <StudioIcon name="globe" size="xs" />
               </button>
@@ -601,7 +601,7 @@ export function RightDockHost() {
                     payload: {},
                   })
                 }
-                className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md gs-text-muted transition"
+                className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
               >
                 <StudioIcon name="link" size="xs" />
               </button>
@@ -616,7 +616,7 @@ export function RightDockHost() {
                     void triggerHapticFeedback("light");
                     handleCloseDock();
                   }}
-                  className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md gs-text-muted transition"
+                  className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
                 >
                   <StudioIcon name="close" size="sm" />
                 </button>

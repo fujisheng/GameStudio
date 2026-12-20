@@ -149,6 +149,9 @@ export default defineConfig({
           ) {
             return "vendor-markdown";
           }
+          if (/\/node_modules\/lucide-react\//.test(norm)) {
+            return "vendor-icons";
+          }
           return undefined;
         },
       },
