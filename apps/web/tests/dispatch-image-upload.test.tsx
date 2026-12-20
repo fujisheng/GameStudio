@@ -3,6 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Skill, User } from "@gamestudio/protocol";
 import { ProjectDispatcherChatView } from "../src/components/ProjectDispatcherChatView";
+import {
+  ensureBuiltinRightDockPanesRegistered,
+  RightDockHost,
+} from "../src/components/right-dock";
 import type {
   DispatchMessage,
   ProjectDispatchState,
@@ -288,6 +292,7 @@ function setupEnv(options?: {
 describe("ProjectDispatcherChatView image sending flow", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    ensureBuiltinRightDockPanesRegistered();
   });
 
   afterEach(() => {
@@ -301,7 +306,10 @@ describe("ProjectDispatcherChatView image sending flow", () => {
 
     render(
       <StudioProvider>
-        <ProjectDispatcherChatView />
+        <div className="flex h-full w-full">
+          <ProjectDispatcherChatView />
+          <RightDockHost />
+        </div>
       </StudioProvider>,
     );
 
@@ -336,14 +344,17 @@ describe("ProjectDispatcherChatView image sending flow", () => {
     expect(thumbImg).not.toBeNull();
     expect(thumbImg!.getAttribute("alt")).toBe("hud.png");
 
-    // Click to open lightbox, Escape to close
+    // Click to open right-dock image viewer tab, close tab to dismiss
     await user.click(thumbImg!);
-    expect(
-      await screen.findByTestId("dispatch-image-lightbox"),
-    ).toBeInTheDocument();
-    await user.keyboard("{Escape}");
+    const viewer = await screen.findByTestId("right-dock-image-viewer");
+    expect(viewer).toBeInTheDocument();
+    expect(viewer.querySelector("img")?.getAttribute("src")).toBe(
+      thumbImg!.getAttribute("src"),
+    );
+    const closeTabBtn = screen.getByRole("button", { name: /关闭标签页/ });
+    await user.click(closeTabBtn);
     await waitFor(() => {
-      expect(screen.queryByTestId("dispatch-image-lightbox")).toBeNull();
+      expect(screen.queryByTestId("right-dock-image-viewer")).toBeNull();
     });
   });
 

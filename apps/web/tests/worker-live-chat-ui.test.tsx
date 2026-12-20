@@ -647,8 +647,14 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
       ),
     ).toHaveTextContent("打磨技能图标质感与对比度");
 
-    // 4. Click the Worker status row directly on Task Board -> opens spacious Orca-style Main-Canvas Worker Live Session with topmost breadcrumb path
+    // 4. Click the Worker status row directly on Task Board -> opens worker_session tab in right dock keeping board intact; "宽屏打开" expands Main-Canvas
     await user.click(combatWorkerRow);
+    const workerDock = await screen.findByTestId("execution-inspector-drawer");
+    expect(
+      await within(workerDock).findByTestId("drawer-focused-worker-view"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("project-task-kanban-board")).toBeInTheDocument();
+    await user.click(within(workerDock).getByTestId("worker-pane-open-center"));
 
     const canvasView = await screen.findByTestId("worker-live-session-canvas");
     const breadcrumb = await screen.findByTestId("worker-session-breadcrumb");
@@ -778,12 +784,12 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
     const roster = await within(focusedWorker).findByTestId("task-worker-roster");
     expect(roster).toHaveTextContent("本任务 Worker (1)");
 
-    // Running job Report tab shows live Worker status + direct "进入实时会话" jump button instead of dead placeholder
-    await user.click(within(drawer).getByTestId("drawer-tab-report"));
+    // Running job Report pane shows live Worker status + direct "进入实时会话" jump button instead of dead placeholder
+    await user.click(within(drawer).getByTestId("task-header-open-report-tkt-combat"));
     expect(
       await within(drawer).findByTestId("report-jump-live-worker-chat"),
     ).toBeInTheDocument();
-    await user.click(within(drawer).getByTestId("drawer-tab-workers"));
+    await user.click(within(drawer).getByTestId("report-jump-live-worker-chat"));
 
     // Navigate back to all Workers list via "全部 Worker" and switch into sibling Worker dialogue
     await user.click(
@@ -836,6 +842,9 @@ describe("Worker Live Conversation Stream & On-Demand Worker List UI (TDD)", () 
       "turn-status-worker-chat-tkt-combat",
     );
     await user.click(turnWorkerChatBtn);
+    const turnWorkerDock = await screen.findByTestId("execution-inspector-drawer");
+    await within(turnWorkerDock).findByTestId("drawer-focused-worker-view");
+    await user.click(within(turnWorkerDock).getByTestId("worker-pane-open-center"));
     await screen.findByTestId("worker-live-session-canvas");
     expect(screen.getByTestId("worker-session-breadcrumb")).toHaveTextContent(
       "重构战斗受击顿帧与镜头微震",

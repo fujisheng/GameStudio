@@ -38,13 +38,17 @@ import {
   subscribeMobileKeyboard,
   triggerHapticFeedback,
 } from "../lib/runtime";
-import { compareSemver } from "@gamestudio/protocol";
+import { compareSemver, EGO_BROWSER_PLUGIN_ID } from "@gamestudio/protocol";
 import {
   defaultStudioToolPluginRegistry,
   resolveActiveToolPlugins,
   useStudioToolPlugins,
 } from "../lib/plugins";
-import { PluginDockDrawerHost } from "./PluginDockDrawerHost";
+import {
+  ensureBuiltinRightDockPanesRegistered,
+  RightDockHost,
+  RightDockUtilityRail,
+} from "./right-dock";
 import { SETTINGS_SECTION_LABELS } from "../lib/settings-catalog";
 import {
   DEFAULT_LEFT_SIDEBAR_WIDTH,
@@ -60,7 +64,6 @@ import {
 import { AccountSecurityModal } from "./AccountSecurityModal";
 import { CreateProjectModal } from "./CreateProjectModal";
 import { DashboardView } from "./DashboardView";
-import { ExecutionInspectorDrawer } from "./ExecutionInspectorDrawer";
 import { InboxView } from "./InboxView";
 import { LanPairingApprovalToast } from "./LanPairingApprovalToast";
 import { MobileAppHeader } from "./MobileAppHeader";
@@ -71,8 +74,9 @@ import { ProjectDispatcherChatView } from "./ProjectDispatcherChatView";
 import { StudioGlobalBoardView } from "./StudioGlobalBoardView";
 import { StudioGlobalDispatcherChatView } from "./StudioGlobalDispatcherChatView";
 import { SubscriptionQuotaEntry } from "./SubscriptionQuotaEntry";
-import { TaskInspectorDrawer } from "./TaskInspectorDrawer";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
+
+ensureBuiltinRightDockPanesRegistered();
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
 import { lazyWithRetry } from "../lib/lazy-with-retry";
 
@@ -129,7 +133,11 @@ function ToolPluginSidebarEntries({
   const activeEntries = resolveActiveToolPlugins(
     defaultStudioToolPluginRegistry,
     studioPlugins,
-  ).filter((entry) => Boolean(entry.plugin.sidebarNav));
+  ).filter(
+    (entry) =>
+      entry.plugin.id !== EGO_BROWSER_PLUGIN_ID &&
+      Boolean(entry.plugin.sidebarNav),
+  );
 
   if (activeEntries.length === 0) return null;
 
@@ -250,6 +258,7 @@ export function AppShell() {
     isProjectOutcomeUnread,
     isGlobalOutcomeUnread,
     markProjectOutcomeSeen,
+    rightDockTabs = [],
     executionDrawerOpen,
     selectedExecutionDiffFilePath,
     clearReportFileDiff,
@@ -709,8 +718,9 @@ export function AppShell() {
           cur.activeTab === "global_board" || cur.activeTab === "global_chat";
         if (
           inGlobalNav ||
-          (effectiveProjectId &&
-            (cur.activeTab === "chat" || cur.executionDrawerOpen))
+          cur.executionDrawerOpen ||
+          (rightDockTabs?.length ?? 0) > 0 ||
+          (effectiveProjectId && cur.activeTab === "chat")
         ) {
           event.preventDefault();
           toggleExecutionDrawer(
@@ -798,6 +808,7 @@ export function AppShell() {
     closeExecutionDrawer,
     effectiveProjectId,
     goBackNavigation,
+    rightDockTabs?.length,
     goForwardNavigation,
     setLeftSidebarCollapsed,
     toggleExecutionDrawer,
@@ -2514,6 +2525,7 @@ export function AppShell() {
                     projectId: effectiveProject.id,
                     returnView: workerSessionReturnView ?? "board",
                     replace: true,
+                    target: "center",
                   })
                 }
                 onSelectAssignment={(assignmentId) =>
@@ -2754,6 +2766,7 @@ export function AppShell() {
 
             {(inGlobalView ||
               executionDrawerOpen ||
+              (rightDockTabs?.length ?? 0) > 0 ||
               (effectiveProject && activeTab === "chat")) && (
               <button
                 type="button"
@@ -2769,7 +2782,7 @@ export function AppShell() {
                     ? "收起右侧详情栏 (⌘. / Esc)"
                     : inGlobalView
                       ? "展开全工作室执行队列 (⌘.)"
-                      : "展开右侧检查栏（报告 / 协作 / 执行 · ⌘.）"
+                      : "展开右侧详情栏 (⌘.)"
                 }
                 onClick={() =>
                   toggleExecutionDrawer(
@@ -2946,10 +2959,9 @@ export function AppShell() {
         </div>
       </div>
 
-      {/* 并排推开式右侧栏（按需展开）+ 通用插件停靠宿主 + 专业模式任务检查器 + 弹窗 */}
-      <ExecutionInspectorDrawer />
-      <PluginDockDrawerHost />
-      <TaskInspectorDrawer />
+      {/* 自适应多标签右侧栏（非遮挡 flex 并排）+ 常驻极窄工具栏（仅内置浏览器与连接器） */}
+      <RightDockHost />
+      <RightDockUtilityRail />
       <CreateProjectModal />
       <AccountSecurityModal />
       <Suspense fallback={null}>

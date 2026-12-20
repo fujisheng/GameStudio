@@ -654,6 +654,7 @@ export function ProjectWorkerLiveSessionView({
               projectId,
               returnView: workerSessionReturnView ?? "board",
               replace: true,
+              target: "center",
             })
           }
           onSelectAssignment={setSelectedAssignmentId}

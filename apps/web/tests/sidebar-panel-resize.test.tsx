@@ -700,8 +700,15 @@ describe("2. Rendered Left & Right Sidebar Drag Resize at 1360x860", () => {
     fireEvent.keyDown(rightHandle, { key: "Enter" });
     expect(drawer.style.getPropertyValue("--gs-right-panel-w")).toBe("420px");
 
-    // Locked single-click collapse & no header close button regression guard
-    expect(within(drawer).queryByRole("button", { name: /关闭|收起/ })).toBeNull();
+    // Locked single-click collapse & no independent dock-collapse close button in desktop header
+    // (per-tab close buttons in right-dock-tab-bar remain expected)
+    const nonTabCloseButtons = within(drawer)
+      .queryAllByRole("button", { name: /关闭|收起/ })
+      .filter((el) => {
+        const tid = el.getAttribute("data-testid") ?? "";
+        return !tid.startsWith("right-dock-tab-close-") && tid !== "right-dock-close-all";
+      });
+    expect(nonTabCloseButtons).toHaveLength(0);
     await user.click(toggleRightBtn);
     await waitFor(() => {
       expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();

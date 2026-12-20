@@ -516,10 +516,13 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
     const user = userEvent.setup();
     render(<App />);
 
-    // Open board and enter Worker Live Session
+    // Open board and open Worker Live Session (right dock tab first, then expand to center canvas)
     await user.click(await screen.findByTestId("project-view-tab-board"));
     const workerRow = await screen.findByTestId("kanban-job-workers-row-tkt-ui");
     await user.click(workerRow);
+    const workerDock = await screen.findByTestId("execution-inspector-drawer");
+    await within(workerDock).findByTestId("drawer-focused-worker-view");
+    await user.click(within(workerDock).getByTestId("worker-pane-open-center"));
 
     const canvas = await screen.findByTestId("worker-live-session-canvas");
     // No second full-width desktop <header> inside the Worker canvas!
@@ -563,6 +566,9 @@ describe("Worker Session Detail Page Redesign (Breadcrumb + Orca Collapsible Bor
 
     // Reenter and click project breadcrumb -> returns to project dispatcher chat
     await user.click(await screen.findByTestId("kanban-job-workers-row-tkt-ui"));
+    const reDock = await screen.findByTestId("execution-inspector-drawer");
+    await within(reDock).findByTestId("drawer-focused-worker-view");
+    await user.click(within(reDock).getByTestId("worker-pane-open-center"));
     await screen.findByTestId("worker-live-session-canvas");
     await user.click(screen.getByTestId("worker-breadcrumb-project"));
     expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();

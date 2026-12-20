@@ -6,20 +6,13 @@ const LazyEgoBrowserWorkspace = lazy(() =>
   import("./EgoBrowserWorkspace").then((m) => ({ default: m.EgoBrowserWorkspace })),
 );
 
-/** Ego Light 独立隔离内嵌浏览器前端工具插件（通过通用扩展点注册，核心零硬编码） */
+/** Ego Light 独立隔离内嵌浏览器前端工具插件（右侧固定工具栏入口，不再挂载于左侧边栏） */
 export const egoBrowserToolPlugin: StudioToolPlugin = {
   id: EGO_BROWSER_PLUGIN_ID,
   name: "Ego Light 内嵌浏览器",
   description:
     "插件自带独立隔离 Chromium 内核，与本机浏览器完全互不影响，支持 CDP 画面流、@ref 语义快照与 Worker MCP 工具。",
   priority: 220,
-  sidebarNav: {
-    testId: "nav-ego-browser",
-    label: "内嵌浏览器",
-    badge: "独立",
-    icon: "globe",
-    title: "打开/收起 Ego Light 独立内嵌浏览器停靠面板",
-  },
   previewToolbarAction: {
     testId: "preview-open-ego-browser",
     label: "独立浏览器",
@@ -41,10 +34,13 @@ export const egoBrowserToolPlugin: StudioToolPlugin = {
     render: ({ variant, payload, onClose, onToggleExpand, onOpenPluginStore }) => {
       const targetUrl =
         payload && typeof payload.url === "string" ? payload.url : null;
+      const navigationNonce =
+        payload && typeof payload.navNonce === "number" ? payload.navNonce : undefined;
       return (
         <LazyEgoBrowserWorkspace
           variant={variant}
           initialUrl={targetUrl}
+          navigationNonce={navigationNonce}
           onClose={onClose}
           onToggleExpand={onToggleExpand}
           onOpenPluginStore={onOpenPluginStore}

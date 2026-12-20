@@ -35,6 +35,7 @@ import {
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
+import { ChatAutolinkText } from "./right-dock/ChatAutolinkText";
 import {
   MergeConflictCardBody,
   isMergeConflictPayload,
@@ -160,6 +161,7 @@ export function StudioGlobalDispatcherChatView({
     pendingGlobalMentionProjectIds,
     setPendingGlobalMentionProjectIds,
     executionDrawerOpen,
+    openRightDockPane,
     openExecutionDrawer,
     openWorkerLiveSession,
     openProjectChat,
@@ -1132,18 +1134,31 @@ export function StudioGlobalDispatcherChatView({
                                     item={item}
                                     variant="compact"
                                     className="max-w-[200px]"
-                                    onOpen={() =>
+                                    onOpen={() => {
+                                      if (typeof openRightDockPane === "function") {
+                                        openRightDockPane({
+                                          kind: "image_viewer",
+                                          singletonKey: `img:${item.src}`,
+                                          title: item.title || item.alt,
+                                          payload: { ...item, gallery: galleryItems },
+                                        });
+                                        return;
+                                      }
                                       setLightboxState({
                                         items: galleryItems,
                                         index: idx,
-                                      })
-                                    }
+                                      });
+                                    }}
                                   />
                                 ))}
                               </div>
                             );
                           })()}
-                          {hasText && <div>{msg.contentMd}</div>}
+                          {hasText && (
+                            <div>
+                              <ChatAutolinkText text={msg.contentMd} />
+                            </div>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center justify-end gap-1.5 px-1 text-[10.5px] gs-text-muted tabular-nums">
                           <QuoteSourceBadge

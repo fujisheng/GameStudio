@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  EGO_BROWSER_PLUGIN_ID,
   USER_PERMISSION_PRESETS,
   type CapabilityRunResult,
   type ChatQuote,
@@ -126,11 +127,19 @@ import {
 } from "./lan-discovery";
 import { appendPendingChatQuote } from "./chat-quotes-ui";
 import {
-  executionDrawerReducer,
-  INITIAL_EXECUTION_DRAWER_STATE,
   type ExecutionDrawerScope,
   type ExecutionDrawerTab,
 } from "./execution-drawer-state";
+import {
+  defaultRightDockPaneRegistry,
+  INITIAL_RIGHT_DOCK_STATE,
+  resolveSingletonKeyForOpen,
+  RightDockActionsContext,
+  rightDockReducer,
+  type OpenRightDockPaneInput,
+  type RightDockActionsContextValue,
+  type RightDockTab,
+} from "./right-dock";
 import {
   consumeTopBackOverlay,
 } from "./back-overlay-registry";
@@ -536,6 +545,29 @@ interface StudioContextValue {
     options?: { navigateToChat?: boolean },
   ) => void;
   consumeQueuedGlobalChatQuotes: () => ChatQuote[];
+  rightDockOpen: boolean;
+  rightDockTabs: ReadonlyArray<RightDockTab>;
+  activeRightDockTabId: string | null;
+  activeRightDockTab: RightDockTab | null;
+  rightDockWide: boolean;
+  openRightDockPane: <TPayload = Record<string, unknown>>(
+    input: OpenRightDockPaneInput<TPayload>,
+  ) => string;
+  activateRightDockTab: (tabId: string) => void;
+  closeRightDockTab: (tabId: string) => void;
+  closeAllRightDockTabs: () => void;
+  openRightDock: () => void;
+  closeRightDock: () => void;
+  toggleRightDock: (
+    fallbackPane?: OpenRightDockPaneInput,
+    options?: { forceFallback?: boolean },
+  ) => void;
+  setRightDockWide: (wide: boolean) => void;
+  toggleRightDockWide: () => void;
+  updateRightDockTab: (
+    tabId: string,
+    patch: { title?: string; payloadPatch?: Record<string, unknown> },
+  ) => void;
   executionDrawerOpen: boolean;
   executionDrawerTab: ExecutionDrawerTab;
   selectedExecutionJobId: string | null;
@@ -677,6 +709,7 @@ interface StudioContextValue {
       returnView?: ProjectViewMode;
       replace?: boolean;
       navigationMode?: NavigationTrigger;
+      target?: "right_dock" | "center";
     },
   ) => void;
   closeWorkerLiveSession: () => void;
@@ -1121,6 +1154,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [selectedExecutionPlanId, setSelectedExecutionPlanId] = useState<
     string | null
   >(null);
+  const selectedExecutionPlanIdRef = useRef<string | null>(null);
+  selectedExecutionPlanIdRef.current = selectedExecutionPlanId;
   const [creativeReportsNavNonce, setCreativeReportsNavNonce] = useState(0);
   const selectedTaskReportIdRef = useRef<string | null>(null);
   selectedTaskReportIdRef.current = selectedTaskReportId;
@@ -1242,26 +1277,202 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   >([]);
   const queuedGlobalChatQuotesRef = useRef<ChatQuote[]>([]);
   queuedGlobalChatQuotesRef.current = queuedGlobalChatQuotes;
-  const [executionDrawer, dispatchExecutionDrawer] = useReducer(
-    executionDrawerReducer,
-    INITIAL_EXECUTION_DRAWER_STATE,
+  const [rightDock, dispatchRightDock] = useReducer(
+    rightDockReducer,
+    INITIAL_RIGHT_DOCK_STATE,
   );
-  const executionDrawerOpen = executionDrawer.open;
-  const [activePluginDock, setActivePluginDock] = useState<{
-    pluginId: string;
-    expanded: boolean;
-    payload: Record<string, unknown> | null;
-  } | null>(null);
-  const executionDrawerTab = executionDrawer.tab;
-  const selectedExecutionJobId = executionDrawer.selectedJobId;
-  const selectedExecutionCapsuleId = executionDrawer.selectedCapsuleId;
-  const selectedExecutionProjectId = executionDrawer.selectedProjectId ?? null;
+  const rightDockRef = useRef(rightDock);
+  rightDockRef.current = rightDock;
+  const rightDockSeqRef = useRef(0);
+  const nextRightDockTabId = useCallback(() => {
+    rightDockSeqRef.current += 1;
+    return `rd-tab-${rightDockSeqRef.current}`;
+  }, []);
+
+  const activeRightDockTab = useMemo(
+    () =>
+      rightDock.activeTabId
+        ? (rightDock.tabs.find((t) => t.id === rightDock.activeTabId) ?? null)
+        : null,
+    [rightDock.activeTabId, rightDock.tabs],
+  );
+
+  const openRightDockPane = useCallback(
+    <TPayload = Record<string, unknown>>(
+      input: OpenRightDockPaneInput<TPayload>,
+    ): string => {
+      const genericInput = input as OpenRightDockPaneInput<Record<string, unknown>>;
+      const resolvedKey = resolveSingletonKeyForOpen(
+        genericInput,
+        defaultRightDockPaneRegistry,
+      );
+      if (resolvedKey !== null) {
+        const existing = rightDockRef.current.tabs.find(
+          (t) => t.kind === genericInput.kind && t.singletonKey === resolvedKey,
+        );
+        if (existing) {
+          dispatchRightDock({
+            type: "open_pane",
+            id: existing.id,
+            input: genericInput,
+            resolvedSingletonKey: resolvedKey,
+          });
+          return existing.id;
+        }
+      }
+      const id = nextRightDockTabId();
+      dispatchRightDock({
+        type: "open_pane",
+        id,
+        input: genericInput,
+        resolvedSingletonKey: resolvedKey,
+      });
+      return id;
+    },
+    [nextRightDockTabId],
+  );
+
+  const activateRightDockTab = useCallback((tabId: string) => {
+    dispatchRightDock({ type: "activate_tab", tabId });
+  }, []);
+
+  const closeRightDockTab = useCallback((tabId: string) => {
+    dispatchRightDock({ type: "close_tab", tabId });
+  }, []);
+
+  const closeAllRightDockTabs = useCallback(() => {
+    dispatchRightDock({ type: "close_all_tabs" });
+  }, []);
+
+  const openRightDock = useCallback(() => {
+    dispatchRightDock({ type: "set_open", open: true });
+  }, []);
+
+  const closeRightDock = useCallback(() => {
+    dispatchRightDock({ type: "set_open", open: false });
+  }, []);
+
+  const toggleRightDock = useCallback(
+    (
+      fallbackPane?: OpenRightDockPaneInput,
+      options?: { forceFallback?: boolean },
+    ) => {
+      const genericFallback = fallbackPane as
+        | OpenRightDockPaneInput<Record<string, unknown>>
+        | undefined;
+      dispatchRightDock({
+        type: "toggle_open",
+        fallbackId: genericFallback ? nextRightDockTabId() : undefined,
+        fallbackPane: genericFallback,
+        fallbackSingletonKey: genericFallback
+          ? resolveSingletonKeyForOpen(genericFallback, defaultRightDockPaneRegistry)
+          : null,
+        forceFallback: options?.forceFallback,
+      });
+    },
+    [nextRightDockTabId],
+  );
+
+  const setRightDockWide = useCallback((wide: boolean) => {
+    dispatchRightDock({ type: "set_wide", wide });
+  }, []);
+
+  const toggleRightDockWide = useCallback(() => {
+    dispatchRightDock({ type: "toggle_wide" });
+  }, []);
+
+  const updateRightDockTab = useCallback(
+    (
+      tabId: string,
+      patch: { title?: string; payloadPatch?: Record<string, unknown> },
+    ) => {
+      dispatchRightDock({
+        type: "update_tab",
+        tabId,
+        title: patch.title,
+        payloadPatch: patch.payloadPatch,
+      });
+    },
+    [],
+  );
+
+  // Derived compatibility aliases mapped from the unified multi-tab right dock
+  const executionDrawerOpen = rightDock.open;
+  const executionDrawerTab: ExecutionDrawerTab = useMemo(() => {
+    if (!activeRightDockTab) return "workers";
+    if (activeRightDockTab.kind === "trace") return "trace";
+    if (
+      activeRightDockTab.kind === "worker_session" ||
+      activeRightDockTab.kind === "global_queue" ||
+      activeRightDockTab.kind === "project_overview"
+    ) {
+      return "workers";
+    }
+    return "report";
+  }, [activeRightDockTab]);
+  const selectedExecutionJobId: string | null = useMemo(() => {
+    if (!activeRightDockTab) return null;
+    const p = activeRightDockTab.payload as Record<string, unknown>;
+    if (typeof p.taskId === "string" && p.taskId.trim()) return p.taskId;
+    if (typeof p.jobId === "string" && p.jobId.trim()) return p.jobId;
+    return null;
+  }, [activeRightDockTab]);
+  const selectedExecutionCapsuleId: string | null = useMemo(() => {
+    if (!activeRightDockTab) return null;
+    const p = activeRightDockTab.payload as Record<string, unknown>;
+    return typeof p.capsuleMessageId === "string" ? p.capsuleMessageId : null;
+  }, [activeRightDockTab]);
+  const selectedExecutionProjectId: string | null = useMemo(() => {
+    if (!activeRightDockTab) return null;
+    const p = activeRightDockTab.payload as Record<string, unknown>;
+    return typeof p.projectId === "string" ? p.projectId : null;
+  }, [activeRightDockTab]);
   const executionDrawerScope: ExecutionDrawerScope =
-    executionDrawer.scope ?? "project";
-  const selectedExecutionDiffFilePath =
-    executionDrawer.selectedDiffFilePath ?? null;
-  const [activeCapabilityRun, setActiveCapabilityRun] =
+    activeRightDockTab?.kind === "global_queue" ? "global_queue" : "project";
+  const selectedExecutionDiffFilePath: string | null = useMemo(() => {
+    if (!activeRightDockTab || activeRightDockTab.kind !== "file_diff") {
+      return null;
+    }
+    const p = activeRightDockTab.payload as Record<string, unknown>;
+    return typeof p.filePath === "string" && p.filePath.trim()
+      ? p.filePath
+      : null;
+  }, [activeRightDockTab]);
+  const activePluginDock = useMemo(() => {
+    if (!rightDock.open || !activeRightDockTab) return null;
+    if (activeRightDockTab.kind === "browser") {
+      return {
+        pluginId: EGO_BROWSER_PLUGIN_ID,
+        expanded: rightDock.wide,
+        payload: activeRightDockTab.payload as Record<string, unknown>,
+      };
+    }
+    if (activeRightDockTab.kind === "plugin") {
+      const p = activeRightDockTab.payload as Record<string, unknown>;
+      if (typeof p.pluginId !== "string" || !p.pluginId) return null;
+      return {
+        pluginId: p.pluginId,
+        expanded: rightDock.wide,
+        payload:
+          p.pluginPayload && typeof p.pluginPayload === "object"
+            ? (p.pluginPayload as Record<string, unknown>)
+            : null,
+      };
+    }
+    return null;
+  }, [activeRightDockTab, rightDock.open, rightDock.wide]);
+
+  const [activeCapabilityRun, setActiveCapabilityRunState] =
     useState<CapabilityRunResult | null>(null);
+  const activeCapabilityRunRef = useRef<CapabilityRunResult | null>(null);
+  activeCapabilityRunRef.current = activeCapabilityRun;
+  const setActiveCapabilityRun = useCallback(
+    (run: CapabilityRunResult | null) => {
+      activeCapabilityRunRef.current = run;
+      setActiveCapabilityRunState(run);
+    },
+    [],
+  );
   const [knowledgeCountByProject, setKnowledgeCountByProject] = useState<
     Record<string, number>
   >({});
@@ -1302,8 +1513,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   activeTabRef.current = activeTab;
   const projectViewModeRef = useRef<ProjectViewMode>(projectViewMode);
   projectViewModeRef.current = projectViewMode;
-  const executionDrawerRef = useRef(executionDrawer);
-  executionDrawerRef.current = executionDrawer;
+  const executionDrawerRef = useRef({
+    open: executionDrawerOpen,
+    tab: executionDrawerTab,
+    selectedJobId: selectedExecutionJobId,
+    selectedCapsuleId: selectedExecutionCapsuleId,
+    selectedProjectId: selectedExecutionProjectId,
+    scope: executionDrawerScope,
+    selectedDiffFilePath: selectedExecutionDiffFilePath,
+  });
+  executionDrawerRef.current = {
+    open: executionDrawerOpen,
+    tab: executionDrawerTab,
+    selectedJobId: selectedExecutionJobId,
+    selectedCapsuleId: selectedExecutionCapsuleId,
+    selectedProjectId: selectedExecutionProjectId,
+    scope: executionDrawerScope,
+    selectedDiffFilePath: selectedExecutionDiffFilePath,
+  };
 
   const buildCurrentNavigationSnapshot = useCallback(
     (opts?: {
@@ -1440,31 +1667,107 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
       const drawerSnap = target.drawerSnapshot;
       if (drawerSnap?.open) {
-        dispatchExecutionDrawer({
-          type: "open",
-          tab: drawerSnap.tab,
-          jobId: drawerSnap.selectedJobId ?? null,
-          capsuleMessageId: drawerSnap.selectedCapsuleId ?? null,
-          projectId: drawerSnap.selectedProjectId ?? null,
-          scope: drawerSnap.scope ?? "project",
-          diffFilePath: drawerSnap.selectedDiffFilePath ?? null,
-        });
+        if (drawerSnap.scope === "global_queue" && !drawerSnap.selectedJobId) {
+          openRightDockPane({
+            kind: "global_queue",
+            singletonKey: "global_queue",
+            payload: {},
+          });
+        } else if (drawerSnap.selectedDiffFilePath && drawerSnap.selectedJobId) {
+          openRightDockPane({
+            kind: "file_diff",
+            singletonKey: `diff:${drawerSnap.selectedJobId}`,
+            payload: {
+              projectId: drawerSnap.selectedProjectId ?? null,
+              taskId: drawerSnap.selectedJobId,
+              filePath: drawerSnap.selectedDiffFilePath,
+            },
+          });
+        } else if (drawerSnap.tab === "trace") {
+          openRightDockPane({
+            kind: "trace",
+            payload: {
+              projectId: drawerSnap.selectedProjectId ?? null,
+              jobId: drawerSnap.selectedJobId ?? null,
+              capsuleMessageId: drawerSnap.selectedCapsuleId ?? null,
+            },
+          });
+        } else if (drawerSnap.tab === "report" && drawerSnap.selectedJobId) {
+          openRightDockPane({
+            kind: "task_report",
+            payload: {
+              projectId: drawerSnap.selectedProjectId ?? null,
+              taskId: drawerSnap.selectedJobId,
+              capsuleMessageId: drawerSnap.selectedCapsuleId ?? null,
+            },
+          });
+        } else if (drawerSnap.tab === "workers" && drawerSnap.selectedJobId) {
+          openRightDockPane({
+            kind: "worker_session",
+            payload: {
+              projectId: drawerSnap.selectedProjectId ?? null,
+              jobId: drawerSnap.selectedJobId,
+            },
+          });
+        } else {
+          openRightDockPane({
+            kind: "project_overview",
+            payload: {
+              projectId: drawerSnap.selectedProjectId ?? null,
+              capsuleMessageId: drawerSnap.selectedCapsuleId ?? null,
+            },
+          });
+        }
       } else if (target.executionDrawerOpen) {
-        dispatchExecutionDrawer({
-          type: "open",
-          tab: target.executionDrawerTab ?? "workers",
-          jobId: target.selectedExecutionJobId ?? null,
-          capsuleMessageId: target.selectedExecutionCapsuleId ?? null,
-          projectId: target.selectedExecutionProjectId ?? null,
-          scope: target.executionDrawerScope ?? "project",
-          diffFilePath: target.selectedExecutionDiffFilePath ?? null,
-        });
-      } else {
-        dispatchExecutionDrawer({ type: "close" });
+        if (
+          target.executionDrawerScope === "global_queue" &&
+          !target.selectedExecutionJobId
+        ) {
+          openRightDockPane({
+            kind: "global_queue",
+            singletonKey: "global_queue",
+            payload: {},
+          });
+        } else if (target.executionDrawerTab === "trace") {
+          openRightDockPane({
+            kind: "trace",
+            payload: {
+              projectId: target.selectedExecutionProjectId ?? null,
+              jobId: target.selectedExecutionJobId ?? null,
+              capsuleMessageId: target.selectedExecutionCapsuleId ?? null,
+            },
+          });
+        } else if (target.selectedExecutionJobId) {
+          openRightDockPane({
+            kind:
+              target.executionDrawerTab === "workers"
+                ? "worker_session"
+                : "task_report",
+            payload: {
+              projectId: target.selectedExecutionProjectId ?? null,
+              ...(target.executionDrawerTab === "workers"
+                ? { jobId: target.selectedExecutionJobId }
+                : {
+                    taskId: target.selectedExecutionJobId,
+                    capsuleMessageId: target.selectedExecutionCapsuleId ?? null,
+                  }),
+            },
+          });
+        } else {
+          openRightDockPane({
+            kind: "project_overview",
+            payload: {
+              projectId: target.selectedExecutionProjectId ?? null,
+              capsuleMessageId: target.selectedExecutionCapsuleId ?? null,
+            },
+          });
+        }
       }
+      // Note: Do NOT close or destroy open right-dock tabs on normal history navigation.
     },
     [
       applySelectedProjectIdOnly,
+      openRightDockPane,
       setActiveTabState,
       setCapabilitiesMobilePane,
       setFocusedWorkerSessionJobId,
@@ -1706,7 +2009,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setKnowledgeNavNonce((n) => n + 1);
       setProjectViewMode("knowledge");
       setActiveTabState("chat");
-      dispatchExecutionDrawer({ type: "close" });
+      dispatchRightDock({ type: "set_open", open: false });
     },
     [
       applySelectedProjectIdOnly,
@@ -1752,7 +2055,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setReportsNavNonce((n) => n + 1);
       setProjectViewMode("reports");
       setActiveTabState("chat");
-      dispatchExecutionDrawer({ type: "close" });
+      dispatchRightDock({ type: "set_open", open: false });
     },
     [
       applySelectedProjectIdOnly,
@@ -1779,7 +2082,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const mode = options?.mode ?? "drawer";
       const targetPid = projectId ?? selectedProjectIdRef.current;
       if (mode === "fullpage") {
-        setActivePluginDock(null);
         recordNavigationBeforeJump(
           {
             activeTab: "chat",
@@ -1803,25 +2105,29 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setReportsNavNonce((n) => n + 1);
         setProjectViewMode("reports");
         setActiveTabState("chat");
-        dispatchExecutionDrawer({ type: "close" });
+        dispatchRightDock({ type: "set_open", open: false });
         return;
       }
 
-      setActiveInspectorTaskId(null);
-      setActivePluginDock(null);
+      const resolvedPid =
+        projectId ??
+        (selectedProjectIdRef.current !== "all"
+          ? selectedProjectIdRef.current
+          : (projectsRef.current[0]?.id ?? null));
       setSelectedExecutionPlanId(cleanPlanId);
-      dispatchExecutionDrawer({
-        type: "open",
-        tab: "report",
-        jobId: null,
-        capsuleMessageId: null,
-        ...(projectId ? { projectId, scope: "project" as const } : {}),
-        diffFilePath: null,
+      openRightDockPane({
+        kind: "creative_plan",
+        singletonKey: `plan:${cleanPlanId}`,
+        payload: {
+          projectId: resolvedPid,
+          planId: cleanPlanId,
+        },
       });
     },
     [
       applySelectedProjectIdOnly,
       clearWorkerSessionFocus,
+      openRightDockPane,
       recordNavigationBeforeJump,
       setActiveTabState,
       setProjectViewMode,
@@ -1999,7 +2305,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setProjectViewMode(mode);
       setActiveTabState("chat");
       if (fromDrawer) {
-        dispatchExecutionDrawer({ type: "close" });
+        dispatchRightDock({ type: "set_open", open: false });
       }
     },
     [
@@ -2101,9 +2407,33 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [selectedChatTaskId, setSelectedChatTaskId] = useState<string | null>(
     null,
   );
-  const [activeInspectorTaskId, setActiveInspectorTaskId] = useState<
-    string | null
-  >(null);
+  const activeInspectorTaskId: string | null = useMemo(() => {
+    if (!rightDock.open || activeRightDockTab?.kind !== "dag_task") {
+      return null;
+    }
+    const p = activeRightDockTab.payload as Record<string, unknown>;
+    return typeof p.taskId === "string" && p.taskId.trim() ? p.taskId : null;
+  }, [activeRightDockTab, rightDock.open]);
+
+  const setActiveInspectorTaskId = useCallback(
+    (taskId: string | null) => {
+      if (taskId && taskId.trim()) {
+        const cleanId = taskId.trim();
+        openRightDockPane({
+          kind: "dag_task",
+          singletonKey: `dag:${cleanId}`,
+          payload: { taskId: cleanId },
+        });
+        return;
+      }
+      const cur = rightDockRef.current;
+      const active = cur.tabs.find((t) => t.id === cur.activeTabId);
+      if (active?.kind === "dag_task") {
+        dispatchRightDock({ type: "close_tab", tabId: active.id });
+      }
+    },
+    [openRightDockPane],
+  );
 
   const effectivePanelLayout = useMemo(
     () =>
@@ -2112,28 +2442,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         leftDesiredWidth: leftSidebarWidth,
         leftCollapsed: leftSidebarCollapsed,
         rightDesiredWidth: rightPanelWidth,
-        rightOpen:
-          executionDrawerOpen ||
-          Boolean(activePluginDock) ||
-          Boolean(activeInspectorTaskId),
+        rightOpen: rightDock.open,
       }),
     [
       viewportWidth,
       leftSidebarWidth,
       leftSidebarCollapsed,
       rightPanelWidth,
-      executionDrawerOpen,
-      activePluginDock,
-      activeInspectorTaskId,
+      rightDock.open,
     ],
   );
   const effectiveLeftSidebarWidth = leftSidebarCollapsed
     ? clampLeftSidebarWidth(leftSidebarWidth)
     : effectivePanelLayout.leftWidth;
-  const effectiveRightPanelWidth =
-    executionDrawerOpen || Boolean(activePluginDock) || Boolean(activeInspectorTaskId)
-      ? effectivePanelLayout.rightWidth
-      : clampRightPanelWidth(rightPanelWidth);
+  const effectiveRightPanelWidth = rightDock.open
+    ? effectivePanelLayout.rightWidth
+    : clampRightPanelWidth(rightPanelWidth);
   const [taskDetailsVersion, setTaskDetailsVersion] = useState(0);
   const [taskVersionById, setTaskVersionById] = useState<Record<string, number>>(
     {},
@@ -2326,7 +2650,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       setSettingsAnchorId(anchorId ?? null);
       setActiveTabState("settings");
-      dispatchExecutionDrawer({ type: "close" });
+      dispatchRightDock({ type: "set_open", open: false });
     },
     [
       clearWorkerSessionFocus,
@@ -4401,7 +4725,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setTaskVersionById({});
     setSettledRunIds({});
     setSelectedChatTaskId(null);
-    setActiveInspectorTaskId(null);
+    dispatchRightDock({ type: "close_all_tabs" });
     setSubscriptionUsage(null);
     setSubscriptionUsageError(null);
     setLanDiscoveryStatus(null);
@@ -4433,11 +4757,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setActiveTab("chats");
   }, []);
 
-  const openTaskInspector = useCallback((taskId: string) => {
-    dispatchExecutionDrawer({ type: "close" });
-    setActivePluginDock(null);
-    setActiveInspectorTaskId(taskId);
-  }, []);
+  const openTaskInspector = useCallback(
+    (taskId: string) => {
+      const cleanId = taskId.trim();
+      if (!cleanId) return;
+      openRightDockPane({
+        kind: "dag_task",
+        singletonKey: `dag:${cleanId}`,
+        payload: { taskId: cleanId },
+      });
+    },
+    [openRightDockPane],
+  );
 
   const openDiscussion = useCallback((discussionId: string) => {
     setSelectedDiscussionId(discussionId);
@@ -4464,28 +4795,92 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       projectId?: string | null,
       scope?: ExecutionDrawerScope,
     ) => {
-      setActiveInspectorTaskId(null);
-      setActivePluginDock(null);
+      const resolvedPid =
+        projectId ??
+        (selectedProjectIdRef.current !== "all"
+          ? selectedProjectIdRef.current
+          : (projectsRef.current[0]?.id ?? null));
       if (jobId || capsuleMessageId || tab !== "report") {
         setSelectedExecutionPlanId(null);
       }
-      const inGlobalTab =
-        activeTabRef.current === "global_board" ||
-        activeTabRef.current === "global_chat";
-      const explicitProjectId =
-        projectId !== undefined ? projectId : inGlobalTab ? undefined : null;
-      const explicitScope =
-        scope !== undefined ? scope : inGlobalTab ? undefined : "project";
-      dispatchExecutionDrawer({
-        type: "open",
-        tab,
-        jobId,
-        capsuleMessageId,
-        ...(explicitProjectId !== undefined ? { projectId: explicitProjectId } : {}),
-        ...(explicitScope !== undefined ? { scope: explicitScope } : {}),
+      if (scope === "global_queue" && !jobId) {
+        openRightDockPane({
+          kind: "global_queue",
+          singletonKey: "global_queue",
+          payload: {},
+        });
+        return;
+      }
+      if (tab === "trace") {
+        openRightDockPane({
+          kind: "trace",
+          payload: {
+            projectId: resolvedPid,
+            jobId: jobId ?? null,
+            capsuleMessageId: capsuleMessageId ?? null,
+          },
+        });
+        return;
+      }
+      if (tab === "workers") {
+        if (jobId && jobId.trim()) {
+          openRightDockPane({
+            kind: "worker_session",
+            payload: {
+              projectId: resolvedPid,
+              jobId: jobId.trim(),
+            },
+          });
+          return;
+        }
+        openRightDockPane({
+          kind: "project_overview",
+          payload: {
+            projectId: resolvedPid,
+            capsuleMessageId: capsuleMessageId ?? null,
+          },
+        });
+        return;
+      }
+      // tab === "report"
+      if (jobId && jobId.trim()) {
+        openRightDockPane({
+          kind: "task_report",
+          payload: {
+            projectId: resolvedPid,
+            taskId: jobId.trim(),
+            capsuleMessageId: capsuleMessageId ?? null,
+          },
+        });
+        return;
+      }
+      if (activeCapabilityRunRef.current) {
+        openRightDockPane({
+          kind: "capability_run",
+          payload: { result: activeCapabilityRunRef.current },
+        });
+        return;
+      }
+      if (selectedExecutionPlanIdRef.current) {
+        openRightDockPane({
+          kind: "creative_plan",
+          singletonKey: `plan:${selectedExecutionPlanIdRef.current}`,
+          payload: {
+            projectId: resolvedPid,
+            planId: selectedExecutionPlanIdRef.current,
+          },
+        });
+        return;
+      }
+      openRightDockPane({
+        kind: "project_overview",
+        payload: {
+          projectId: resolvedPid,
+          capsuleMessageId: capsuleMessageId ?? null,
+        },
       });
     },
-    [],
+    [openRightDockPane],
   );
 
   const openReportFileDiff = useCallback(
@@ -4493,106 +4888,134 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const cleanTaskId = taskId.trim();
       const cleanPath = filePath.trim();
       if (!cleanTaskId || !cleanPath) return;
-      setActiveInspectorTaskId(null);
-      dispatchExecutionDrawer({
-        type: "open",
-        tab: "report",
-        jobId: cleanTaskId,
-        projectId: projectId ?? null,
-        scope: "project",
-        diffFilePath: cleanPath,
+      const resolvedPid =
+        projectId ??
+        (selectedProjectIdRef.current !== "all"
+          ? selectedProjectIdRef.current
+          : (projectsRef.current[0]?.id ?? null));
+      openRightDockPane({
+        kind: "file_diff",
+        singletonKey: `diff:${cleanTaskId}`,
+        payload: {
+          projectId: resolvedPid,
+          taskId: cleanTaskId,
+          filePath: cleanPath,
+        },
       });
     },
-    [],
+    [openRightDockPane],
   );
 
   const clearReportFileDiff = useCallback(() => {
-    const cur = executionDrawerRef.current;
-    dispatchExecutionDrawer({
-      type: "open",
-      tab: "report",
-      jobId: cur.selectedJobId,
-      capsuleMessageId: cur.selectedCapsuleId,
-      projectId: cur.selectedProjectId ?? null,
-      scope: cur.scope ?? "project",
-      diffFilePath: null,
-    });
-  }, []);
+    const cur = rightDockRef.current;
+    const active = cur.tabs.find((t) => t.id === cur.activeTabId);
+    if (!active || active.kind !== "file_diff") {
+      return;
+    }
+    const p = active.payload as Record<string, unknown>;
+    const taskId = typeof p.taskId === "string" ? p.taskId : "";
+    const projectId = typeof p.projectId === "string" ? p.projectId : null;
+    if (taskId) {
+      openRightDockPane({
+        kind: "task_report",
+        singletonKey: `report:${taskId}`,
+        payload: { projectId, taskId },
+      });
+      dispatchRightDock({ type: "close_tab", tabId: active.id });
+    } else {
+      dispatchRightDock({ type: "close_tab", tabId: active.id });
+    }
+  }, [openRightDockPane]);
 
   const toggleExecutionDrawer = useCallback(
     (
-      defaultTabWhenOpening?: ExecutionDrawerTab,
+      _defaultTabWhenOpening?: ExecutionDrawerTab,
       defaultScope?: ExecutionDrawerScope,
     ) => {
-      setActiveInspectorTaskId(null);
-      setActivePluginDock(null);
-      dispatchExecutionDrawer({
-        type: "toggle",
-        defaultTabWhenOpening,
-        defaultScope,
+      const resolvedPid =
+        selectedProjectIdRef.current !== "all"
+          ? selectedProjectIdRef.current
+          : (projectsRef.current[0]?.id ?? null);
+      if (defaultScope === "global_queue") {
+        toggleRightDock(
+          {
+            kind: "global_queue",
+            singletonKey: "global_queue",
+            payload: {},
+          },
+          { forceFallback: true },
+        );
+        return;
+      }
+      toggleRightDock({
+        kind: "project_overview",
+        payload: { projectId: resolvedPid },
       });
     },
-    [],
+    [toggleRightDock],
   );
 
   const closeExecutionDrawer = useCallback(() => {
-    dispatchExecutionDrawer({ type: "close" });
-  }, []);
+    closeRightDock();
+  }, [closeRightDock]);
 
   const openPluginDock = useCallback(
     (pluginId: string, payload?: Record<string, unknown> | null) => {
-      setActiveInspectorTaskId(null);
-      dispatchExecutionDrawer({ type: "close" });
-      setActivePluginDock((prev) => ({
-        pluginId,
-        expanded: prev?.pluginId === pluginId ? prev.expanded : false,
-        payload: payload !== undefined ? payload : prev?.pluginId === pluginId ? prev.payload : null,
-      }));
+      if (pluginId === EGO_BROWSER_PLUGIN_ID) {
+        const hasUrl = Boolean(payload && typeof payload.url === "string" && payload.url.trim());
+        openRightDockPane({
+          kind: "browser",
+          singletonKey: "browser",
+          payload: {
+            ...(payload ?? {}),
+            ...(hasUrl ? { navNonce: Date.now() } : {}),
+          },
+        });
+        return;
+      }
+      openRightDockPane({
+        kind: "plugin",
+        singletonKey: `plugin:${pluginId}`,
+        payload: { pluginId, pluginPayload: payload ?? null },
+      });
     },
-    [],
+    [openRightDockPane],
   );
 
   const closePluginDock = useCallback(() => {
-    setActivePluginDock(null);
-  }, []);
+    const cur = rightDockRef.current;
+    const active = cur.tabs.find((t) => t.id === cur.activeTabId);
+    if (active && (active.kind === "browser" || active.kind === "plugin")) {
+      dispatchRightDock({ type: "close_tab", tabId: active.id });
+      return;
+    }
+    closeRightDock();
+  }, [closeRightDock]);
 
   const togglePluginDock = useCallback(
     (pluginId: string, payload?: Record<string, unknown> | null) => {
-      setActivePluginDock((prev) => {
-        if (prev?.pluginId === pluginId) {
-          return null;
-        }
-        setActiveInspectorTaskId(null);
-        dispatchExecutionDrawer({ type: "close" });
-        return {
-          pluginId,
-          expanded: false,
-          payload: payload ?? null,
-        };
-      });
+      const cur = rightDockRef.current;
+      const active = cur.tabs.find((t) => t.id === cur.activeTabId);
+      const isMatchingBrowser =
+        cur.open &&
+        pluginId === EGO_BROWSER_PLUGIN_ID &&
+        active?.kind === "browser";
+      const isMatchingPlugin =
+        cur.open &&
+        active?.kind === "plugin" &&
+        (active.payload as Record<string, unknown>)?.pluginId === pluginId;
+      if (isMatchingBrowser || isMatchingPlugin) {
+        closeRightDock();
+        return;
+      }
+      openPluginDock(pluginId, payload);
     },
-    [],
+    [closeRightDock, openPluginDock],
   );
 
   const togglePluginDockExpanded = useCallback(() => {
-    setActivePluginDock((prev) =>
-      prev ? { ...prev, expanded: !prev.expanded } : null,
-    );
-  }, []);
-
-  // 插件被卸载或禁用时自动收起其停靠面板
-  useEffect(() => {
-    if (!activePluginDock) return;
-    const stillActive = studioPlugins.some(
-      (p) =>
-        p.manifest.id === activePluginDock.pluginId &&
-        p.installed &&
-        p.enabled,
-    );
-    if (!stillActive) {
-      setActivePluginDock(null);
-    }
-  }, [activePluginDock, studioPlugins]);
+    toggleRightDockWide();
+  }, [toggleRightDockWide]);
 
   const openGlobalChatWithProjects = useCallback(
     (projectIds: string[]) => {
@@ -4637,21 +5060,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       applySelectedProjectIdOnly(projectId);
       setProjectViewMode("chat");
       setActiveTabState("chat");
-      if (
-        executionDrawerRef.current.open &&
-        (executionDrawerRef.current.scope === "global_queue" ||
-          (executionDrawerRef.current.selectedProjectId &&
-            executionDrawerRef.current.selectedProjectId !== projectId))
-      ) {
-        dispatchExecutionDrawer({
-          type: "open",
-          tab: executionDrawerRef.current.tab,
-          jobId: null,
-          capsuleMessageId: null,
-          projectId: null,
-          scope: "project",
-        });
-      }
     },
     [
       applySelectedProjectIdOnly,
@@ -4752,15 +5160,31 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         returnView?: ProjectViewMode;
         replace?: boolean;
         navigationMode?: NavigationTrigger;
+        target?: "right_dock" | "center";
       },
     ) => {
-      const targetProj = options?.projectId ?? selectedProjectIdRef.current;
+      const targetProj =
+        options?.projectId ??
+        (selectedProjectIdRef.current !== "all"
+          ? selectedProjectIdRef.current
+          : (projectsRef.current[0]?.id ?? null));
+      if (options?.target !== "center") {
+        openRightDockPane({
+          kind: "worker_session",
+          singletonKey: `worker:${jobId}`,
+          payload: {
+            projectId: targetProj,
+            jobId,
+          },
+        });
+        return;
+      }
       const nextReturn = options?.returnView ?? projectViewModeRef.current;
       if (!options?.replace && !focusedWorkerSessionJobIdRef.current) {
         recordNavigationBeforeJump(
           {
             activeTab: "chat",
-            projectId: targetProj,
+            projectId: targetProj ?? selectedProjectIdRef.current,
             projectViewMode: nextReturn,
             focusedWorkerSessionJobId: jobId,
           },
@@ -4776,10 +5200,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setWorkerSessionReturnView(nextReturn);
       setFocusedWorkerSessionJobId(jobId);
       setActiveTabState("chat");
-      dispatchExecutionDrawer({ type: "close" });
+      dispatchRightDock({ type: "set_open", open: false });
     },
     [
       applySelectedProjectIdOnly,
+      openRightDockPane,
       recordNavigationBeforeJump,
       setActiveTabState,
       setFocusedWorkerSessionJobId,
@@ -5488,6 +5913,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       queuedGlobalChatQuotes,
       stageQuoteToGlobalChat,
       consumeQueuedGlobalChatQuotes,
+      rightDockOpen: rightDock.open,
+      rightDockTabs: rightDock.tabs,
+      activeRightDockTabId: rightDock.activeTabId,
+      activeRightDockTab,
+      rightDockWide: rightDock.wide,
+      openRightDockPane,
+      activateRightDockTab,
+      closeRightDockTab,
+      closeAllRightDockTabs,
+      openRightDock,
+      closeRightDock,
+      toggleRightDock,
+      setRightDockWide,
+      toggleRightDockWide,
+      updateRightDockTab,
       executionDrawerOpen,
       executionDrawerTab,
       selectedExecutionJobId,
@@ -5700,7 +6140,20 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       queuedGlobalChatQuotes,
       stageQuoteToGlobalChat,
       consumeQueuedGlobalChatQuotes,
+      rightDock,
+      activeRightDockTab,
+      openRightDockPane,
+      activateRightDockTab,
+      closeRightDockTab,
+      closeAllRightDockTabs,
+      openRightDock,
+      closeRightDock,
+      toggleRightDock,
+      setRightDockWide,
+      toggleRightDockWide,
+      updateRightDockTab,
       executionDrawerOpen,
+      setActiveInspectorTaskId,
       executionDrawerTab,
       selectedExecutionJobId,
       selectedExecutionCapsuleId,
@@ -5775,8 +6228,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const rightDockActionsValue = useMemo<RightDockActionsContextValue>(
+    () => ({
+      openRightDockPane,
+      activateRightDockTab,
+      closeRightDockTab,
+      closeRightDock,
+    }),
+    [activateRightDockTab, closeRightDock, closeRightDockTab, openRightDockPane],
+  );
+
   return (
-    <StudioContext.Provider value={value}>{children}</StudioContext.Provider>
+    <StudioContext.Provider value={value}>
+      <RightDockActionsContext.Provider value={rightDockActionsValue}>
+        {children}
+      </RightDockActionsContext.Provider>
+    </StudioContext.Provider>
   );
 }
 

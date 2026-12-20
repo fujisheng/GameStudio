@@ -630,15 +630,15 @@ describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Red
       expect(drawer).toHaveAttribute("data-motion-state", "entered");
     });
 
-    // Sliding thumb on drawer segmented tabs (3 tabs: report=0%, trace=100%, workers=200%)
-    const drawerThumb = within(drawer).getByTestId("drawer-segmented-thumb");
-    expect(drawerThumb.style.transform).toBe("translateX(200%)");
-
-    await user.click(within(drawer).getByTestId("drawer-tab-report"));
-    expect(drawerThumb.style.transform).toBe("translateX(0%)");
-
-    await user.click(within(drawer).getByTestId("drawer-tab-trace"));
-    expect(drawerThumb.style.transform).toBe("translateX(100%)");
+    // Browser-like right-dock tab bar replaces fixed segmented thumb; verify tab bar & switching between open panes
+    const tabBar = within(drawer).getByTestId("right-dock-tab-bar");
+    expect(tabBar).toBeInTheDocument();
+    expect(within(tabBar).getAllByRole("tab").length).toBeGreaterThanOrEqual(1);
+    await user.click(within(drawer).getByRole("button", { name: /协作轨迹/ }));
+    expect(within(tabBar).getAllByRole("tab").length).toBeGreaterThanOrEqual(2);
+    const overviewTab = within(tabBar).getAllByRole("tab")[0]!;
+    await user.click(overviewTab);
+    expect(overviewTab).toHaveAttribute("aria-selected", "true");
 
     // Close drawer via external collapse button (single click from any tab) -> exits then unmounts
     await user.click(screen.getByTestId("open-execution-drawer-button"));

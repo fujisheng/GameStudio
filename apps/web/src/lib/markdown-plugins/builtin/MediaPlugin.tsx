@@ -5,6 +5,7 @@ import {
   MediaLightbox,
   useMediaGallery,
 } from "../../../components/media";
+import { useOptionalRightDockActions } from "../../right-dock/context";
 import { extractDisplaySourcePath, type MediaLightboxItem } from "../../media-viewer";
 import {
   classifyMediaUrl,
@@ -224,13 +225,16 @@ export function ImageMediaCard({
   rawSrc,
   alt,
   title,
+  surface,
 }: {
   src: string;
   rawSrc?: string;
   alt: string;
   title?: string;
+  surface?: MarkdownRenderContext["surface"];
 }) {
   const gallery = useMediaGallery();
+  const rightDockActions = useOptionalRightDockActions();
   const regId = useId();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [localLightboxOpen, setLocalLightboxOpen] = useState(false);
@@ -263,6 +267,21 @@ export function ImageMediaCard({
         errorTestId="markdown-image-fallback"
         onDimensionsLoaded={(w, h) => gallery?.updateItemDimensions(regId, w, h)}
         onOpen={() => {
+          if (surface === "chat" && rightDockActions) {
+            rightDockActions.openRightDockPane({
+              kind: "image_viewer",
+              singletonKey: `img:${src}`,
+              title: caption,
+              payload: {
+                src,
+                rawSrc,
+                alt: caption,
+                title: title || caption,
+                sourcePath,
+              },
+            });
+            return;
+          }
           if (gallery) {
             gallery.openItemById(regId);
           } else {
@@ -406,7 +425,7 @@ export const mediaPlayerPlugin: MarkdownRendererPlugin = {
   },
   embed: {
     match: (resolvedSrc) => Boolean(resolvedSrc),
-    render: ({ src, resolvedSrc, alt, title }) => {
+    render: ({ src, resolvedSrc, alt, title, context }) => {
       const kind = classifyMediaUrl(resolvedSrc);
       if (kind === "video") {
         return <VideoMediaCard src={resolvedSrc} title={alt || title} />;
@@ -414,7 +433,15 @@ export const mediaPlayerPlugin: MarkdownRendererPlugin = {
       if (kind === "audio") {
         return <AudioMediaCard src={resolvedSrc} title={alt || title} />;
       }
-      return <ImageMediaCard src={resolvedSrc} rawSrc={src} alt={alt} title={title} />;
+      return (
+        <ImageMediaCard
+          src={resolvedSrc}
+          rawSrc={src}
+          alt={alt}
+          title={title}
+          surface={context.surface}
+        />
+      );
     },
   },
   link: {
@@ -424,7 +451,7 @@ export const mediaPlayerPlugin: MarkdownRendererPlugin = {
       const kind = classifyMediaUrl(resolvedHref);
       return kind === "video" || kind === "audio" || kind === "image";
     },
-    render: ({ href, resolvedHref, text, title }) => {
+    render: ({ href, resolvedHref, text, title, context }) => {
       const kind = classifyMediaUrl(resolvedHref);
       if (kind === "audio") {
         return <AudioMediaCard src={resolvedHref} title={text || title} />;
@@ -438,6 +465,7 @@ export const mediaPlayerPlugin: MarkdownRendererPlugin = {
           rawSrc={href}
           alt={text || title || ""}
           title={title}
+          surface={context.surface}
         />
       );
     },

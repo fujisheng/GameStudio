@@ -4100,7 +4100,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     ).toBeInTheDocument();
     expect(within(reportView).getByText("docs/design/plan-td.md")).toBeInTheDocument();
 
-    await user.click(within(drawer).getByTestId("drawer-tab-workers"));
+    await user.click(within(drawer).getByTestId("task-header-open-worker-job-run"));
     expect(await within(drawer).findByText("Worker 实时输出")).toBeInTheDocument();
     expect(
       await within(drawer).findByText(/正在实现战斗状态机与波次生成/),
@@ -4427,7 +4427,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     // 3. Knowledge base ledgers strip + canonical-only filter
     await user.click(screen.getByTestId("project-view-tab-kb"));
     const kbView = await screen.findByTestId("project-knowledge-base-view");
-    expect(within(kbView).getByText("历史废弃策划 v1")).toBeInTheDocument();
+    expect(await within(kbView).findByText("历史废弃策划 v1")).toBeInTheDocument();
     await user.click(within(kbView).getByTestId("kb-canonical-only-toggle"));
     expect(within(kbView).queryByText("历史废弃策划 v1")).not.toBeInTheDocument();
     await user.click(within(kbView).getByTestId("wiki-governance-menu-trigger"));

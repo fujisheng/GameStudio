@@ -276,10 +276,19 @@ describe("2. CSS Token Definitions & Anti-Regression Static Contracts", () => {
     path.join(WEB_ROOT, "src/components/AppShell.tsx"),
     "utf8",
   );
-  const drawerSrc = fs.readFileSync(
-    path.join(WEB_ROOT, "src/components/ExecutionInspectorDrawer.tsx"),
-    "utf8",
-  );
+  const drawerSrc = [
+    fs.readFileSync(
+      path.join(WEB_ROOT, "src/components/right-dock/RightDockHost.tsx"),
+      "utf8",
+    ),
+    fs.readFileSync(
+      path.join(
+        WEB_ROOT,
+        "src/components/right-dock/ProjectOverviewRightDockPane.tsx",
+      ),
+      "utf8",
+    ),
+  ].join("\n");
 
   it("declares --gs-space-* tokens and unified flex-column stream/stack classes in index.css", () => {
     const vars = extractCssVarValues(indexCss);

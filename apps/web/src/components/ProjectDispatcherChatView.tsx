@@ -128,6 +128,7 @@ import {
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
+import { ChatAutolinkText } from "./right-dock/ChatAutolinkText";
 import {
   MergeConflictCardBody,
   isMergeConflictPayload,
@@ -240,6 +241,7 @@ export function ProjectDispatcherChatView({
     projectViewMode,
     setProjectViewMode,
     executionDrawerOpen,
+    openRightDockPane,
     openExecutionDrawer,
     closeExecutionDrawer,
     focusedWorkerSessionJobId,
@@ -3002,18 +3004,31 @@ export function ProjectDispatcherChatView({
                                         ? "max-w-[280px]"
                                         : "max-w-[168px]"
                                     }
-                                    onOpen={() =>
+                                    onOpen={() => {
+                                      if (typeof openRightDockPane === "function") {
+                                        openRightDockPane({
+                                          kind: "image_viewer",
+                                          singletonKey: `img:${item.src}`,
+                                          title: item.title || item.alt,
+                                          payload: { ...item, gallery: galleryItems },
+                                        });
+                                        return;
+                                      }
                                       setLightboxState({
                                         items: galleryItems,
                                         index: idx,
-                                      })
-                                    }
+                                      });
+                                    }}
                                   />
                                 ))}
                               </div>
                             );
                           })()}
-                          {hasText && <div>{msg.contentMd}</div>}
+                          {hasText && (
+                            <div>
+                              <ChatAutolinkText text={msg.contentMd} />
+                            </div>
+                          )}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center justify-end gap-1.5 max-w-[86%] sm:max-w-[78%]">
                           <QuoteSourceBadge
@@ -4122,12 +4137,31 @@ export function ProjectDispatcherChatView({
                 onDismissError={() => setAttachmentError(null)}
                 onRemove={handleRemovePendingAttachment}
                 onRetry={handleRetryPendingAttachment}
-                onPreview={(items, index) => setLightboxState({ items, index })}
+                onPreview={(items, index) => {
+                  const target = items[index];
+                  if (target && typeof openRightDockPane === "function") {
+                    openRightDockPane({
+                      kind: "image_viewer",
+                      singletonKey: `img:${target.src}`,
+                      title: target.title || target.alt,
+                      payload: { ...target, gallery: items },
+                    });
+                    return;
+                  }
+                  setLightboxState({ items, index });
+                }}
                 testIdPrefix="dispatch"
               />
 
               <ComposerPendingLinksBar
                 links={pendingLinks}
+                onOpenLink={(url) =>
+                  openRightDockPane?.({
+                    kind: "browser",
+                    singletonKey: "browser",
+                    payload: { url, navNonce: Date.now() },
+                  })
+                }
                 onRemove={(linkId) =>
                   setPendingLinks((prev) => prev.filter((item) => item.id !== linkId))
                 }

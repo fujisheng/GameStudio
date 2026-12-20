@@ -945,10 +945,15 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
         expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
       });
 
-      // Clicking chat icon on TurnExecutionStatusCard goes straight to Worker live session canvas
+      // Clicking chat icon on TurnExecutionStatusCard opens worker_session tab in right dock (center stays intact) -> "宽屏打开" enters canvas
       await user.click(
         within(statusCard).getByTestId("turn-status-worker-chat-tkt-switch"),
       );
+      const workerDrawer1 = await screen.findByTestId("execution-inspector-drawer");
+      expect(
+        await within(workerDrawer1).findByTestId("drawer-focused-worker-view"),
+      ).toBeInTheDocument();
+      await user.click(within(workerDrawer1).getByTestId("worker-pane-open-center"));
       expect(
         await screen.findByTestId("worker-live-session-canvas"),
       ).toBeInTheDocument();
@@ -979,6 +984,11 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       await user.click(
         within(globalChat).getByTestId("global-capsule-job-chat-tkt-release"),
       );
+      const workerDrawer3 = await screen.findByTestId("execution-inspector-drawer");
+      expect(
+        await within(workerDrawer3).findByTestId("drawer-focused-worker-view"),
+      ).toBeInTheDocument();
+      await user.click(within(workerDrawer3).getByTestId("worker-pane-open-center"));
       expect(
         await screen.findByTestId("worker-live-session-canvas"),
       ).toBeInTheDocument();
@@ -1006,6 +1016,11 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
           "drawer-global-task-chat-tkt-release",
         ),
       );
+      const queueWorkerDrawer = await screen.findByTestId("execution-inspector-drawer");
+      expect(
+        await within(queueWorkerDrawer).findByTestId("drawer-focused-worker-view"),
+      ).toBeInTheDocument();
+      await user.click(within(queueWorkerDrawer).getByTestId("worker-pane-open-center"));
       expect(
         await screen.findByTestId("worker-live-session-canvas"),
       ).toBeInTheDocument();
@@ -1028,6 +1043,11 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
       await user.click(
         within(globalBoard2).getByTestId("global-board-task-chat-tkt-release"),
       );
+      const boardWorkerDrawer4a = await screen.findByTestId("execution-inspector-drawer");
+      expect(
+        await within(boardWorkerDrawer4a).findByTestId("drawer-focused-worker-view"),
+      ).toBeInTheDocument();
+      await user.click(within(boardWorkerDrawer4a).getByTestId("worker-pane-open-center"));
       expect(
         await screen.findByTestId("worker-live-session-canvas"),
       ).toBeInTheDocument();
@@ -1056,6 +1076,11 @@ describe("Task Card Consistency & Unified Task Status vs Sub-Worker Session Rout
           "global-kanban-card-chat-tkt-release",
         ),
       );
+      const boardWorkerDrawer4b = await screen.findByTestId("execution-inspector-drawer");
+      expect(
+        await within(boardWorkerDrawer4b).findByTestId("drawer-focused-worker-view"),
+      ).toBeInTheDocument();
+      await user.click(within(boardWorkerDrawer4b).getByTestId("worker-pane-open-center"));
       expect(
         await screen.findByTestId("worker-live-session-canvas"),
       ).toBeInTheDocument();

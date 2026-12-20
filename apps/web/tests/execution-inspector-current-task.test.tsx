@@ -894,10 +894,13 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     expect(drawer).toHaveAttribute("data-docked", "true");
     expect(drawer.className).toContain("lg:relative");
 
-    // Tab count reflects ONLY the 1 current-task Worker, not 9
-    expect(within(drawer).getByTestId("drawer-tab-workers")).toHaveTextContent(
-      "执行 (1)",
-    );
+    // Overview header & card list reflect ONLY the 1 current-task Worker, not 9
+    expect(
+      await within(drawer).findByTestId("drawer-current-task-workers-header"),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).queryAllByTestId(/^drawer-worker-card-/),
+    ).toHaveLength(1);
 
     // Current task Worker card is rendered; NO historical cards or "查看全部历史"
     await within(drawer).findByTestId("drawer-worker-card-job-current-active");
@@ -1162,7 +1165,7 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-inspector-scope", "task");
     await within(drawer).findByTestId("drawer-task-report-view");
-    await user.click(within(drawer).getByTestId("drawer-tab-workers"));
+    await user.click(within(drawer).getByTestId("task-header-open-worker-job-multi-sess"));
 
     const focusedView = await within(drawer).findByTestId(
       "drawer-focused-worker-view",
@@ -1224,11 +1227,17 @@ describe("2. ExecutionInspectorDrawer current-task refactor (DOM integration)", 
     await user.click(await screen.findByTestId("open-execution-drawer-button"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
 
-    // Switch to Report tab -> NO historical job pills, shows current task report directly
-    await user.click(within(drawer).getByTestId("drawer-tab-report"));
-    expect(within(drawer).queryByTestId("report-job-pill-job-hist-report")).toBeNull();
-    expect(drawer).not.toHaveTextContent("历史旧报告任务");
-    expect(drawer).toHaveTextContent("当前任务报告与 Diff");
+    // Open current task Report pane -> NO historical job pills, shows current task report directly
+    const currCard = await within(drawer).findByTestId(
+      "drawer-worker-card-job-curr-report",
+    );
+    await user.click(within(currCard).getByRole("button", { name: "报告" }));
+    const reportPane = await within(drawer).findByTestId(
+      "right-dock-task-report-pane",
+    );
+    expect(within(reportPane).queryByTestId("report-job-pill-job-hist-report")).toBeNull();
+    expect(reportPane).not.toHaveTextContent("历史旧报告任务");
+    expect(reportPane).toHaveTextContent("当前任务报告与 Diff");
 
     // Changed file list starts collapsed; expanding it lets click open TaskReportFileDiffPanel cleanly
     const filesSection = await within(drawer).findByTestId(

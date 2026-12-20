@@ -1,0 +1,205 @@
+import { extractResourceFileName } from "../../lib/markdown-plugins/resource-resolver";
+import { splitDiffFilePath } from "../../lib/report-diff-utils";
+import {
+  registerRightDockPane,
+  type BrowserPanePayload,
+  type CapabilityRunPanePayload,
+  type ConnectorsPanePayload,
+  type CreativePlanPanePayload,
+  type DagTaskPanePayload,
+  type FileDiffPanePayload,
+  type GlobalQueuePanePayload,
+  type ImageViewerPanePayload,
+  type PluginDockPanePayload,
+  type ProjectOverviewPanePayload,
+  type TaskReportPanePayload,
+  type TracePanePayload,
+  type WorkerSessionPanePayload,
+} from "../../lib/right-dock";
+import { BrowserRightDockPane } from "./BrowserRightDockPane";
+import { CapabilityRunRightDockPane } from "./CapabilityRunRightDockPane";
+import { ConnectorsRightDockPane } from "./ConnectorsRightDockPane";
+import { CreativePlanRightDockPane } from "./CreativePlanRightDockPane";
+import { DagTaskRightDockPane } from "./DagTaskRightDockPane";
+import { FileDiffRightDockPane } from "./FileDiffRightDockPane";
+import { GlobalQueueRightDockPane } from "./GlobalQueueRightDockPane";
+import { ImageViewerPane } from "./ImageViewerPane";
+import { PluginRightDockPane } from "./PluginRightDockPane";
+import { ProjectOverviewRightDockPane } from "./ProjectOverviewRightDockPane";
+import { TaskReportRightDockPane } from "./TaskReportRightDockPane";
+import { TraceRightDockPane } from "./TraceRightDockPane";
+import { WorkerSessionRightDockPane } from "./WorkerSessionRightDockPane";
+
+let builtinRegistered = false;
+
+/**
+ * Idempotently registers all built-in right-dock panes into
+ * `defaultRightDockPaneRegistry`. Future features and plugins follow this exact
+ * same `registerRightDockPane({ kind, defaultTitle, icon, ... })` pattern.
+ */
+export function ensureBuiltinRightDockPanesRegistered(): void {
+  if (builtinRegistered) return;
+  builtinRegistered = true;
+
+  registerRightDockPane<BrowserPanePayload>({
+    kind: "browser",
+    defaultTitle: "内置浏览器",
+    icon: "globe",
+    ariaLabel: "内置浏览器",
+    keepAlive: true,
+    supportsWide: true,
+    resolveSingletonKey: () => "browser",
+    resolveTitle: (tab) => {
+      const url = tab.payload.url?.trim();
+      if (!url) return "内置浏览器";
+      try {
+        return new URL(url).hostname || "内置浏览器";
+      } catch {
+        return "内置浏览器";
+      }
+    },
+    render: (ctx) => <BrowserRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<ConnectorsPanePayload>({
+    kind: "connectors",
+    defaultTitle: "连接器",
+    icon: "link",
+    ariaLabel: "连接器状态",
+    resolveSingletonKey: () => "connectors",
+    render: () => <ConnectorsRightDockPane />,
+  });
+
+  registerRightDockPane<ImageViewerPanePayload>({
+    kind: "image_viewer",
+    defaultTitle: "图片预览",
+    icon: "image",
+    ariaLabel: "图片查看器",
+    supportsWide: true,
+    resolveSingletonKey: (p) => (p.src?.trim() ? `img:${p.src.trim()}` : null),
+    resolveTitle: (tab) =>
+      tab.payload.title?.trim() ||
+      tab.payload.alt?.trim() ||
+      extractResourceFileName(tab.payload.sourcePath || tab.payload.src || "") ||
+      "图片预览",
+    render: (ctx) => <ImageViewerPane {...ctx} />,
+  });
+
+  registerRightDockPane<TaskReportPanePayload>({
+    kind: "task_report",
+    defaultTitle: "任务报告",
+    icon: "file-text",
+    ariaLabel: "任务报告",
+    supportsWide: true,
+    resolveSingletonKey: (p) => (p.taskId?.trim() ? `report:${p.taskId.trim()}` : null),
+    resolveTitle: (tab) =>
+      tab.payload.taskId ? `报告 · ${tab.payload.taskId}` : "任务报告",
+    render: (ctx) => <TaskReportRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<CreativePlanPanePayload>({
+    kind: "creative_plan",
+    defaultTitle: "创意方案",
+    icon: "lightbulb",
+    ariaLabel: "创意报告与子规划",
+    supportsWide: true,
+    resolveSingletonKey: (p) => (p.planId?.trim() ? `plan:${p.planId.trim()}` : null),
+    resolveTitle: (tab) =>
+      tab.payload.planId ? `方案 · ${tab.payload.planId}` : "创意方案",
+    render: (ctx) => <CreativePlanRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<WorkerSessionPanePayload>({
+    kind: "worker_session",
+    defaultTitle: "Worker 会话",
+    icon: "message",
+    ariaLabel: "子 Worker 实时会话",
+    supportsWide: true,
+    resolveSingletonKey: (p) => (p.jobId?.trim() ? `worker:${p.jobId.trim()}` : null),
+    resolveTitle: (tab) =>
+      tab.payload.jobId ? `会话 · ${tab.payload.jobId}` : "Worker 会话",
+    render: (ctx) => <WorkerSessionRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<TracePanePayload>({
+    kind: "trace",
+    defaultTitle: "协作轨迹",
+    icon: "network",
+    ariaLabel: "多代理协作轨迹",
+    supportsWide: true,
+    resolveSingletonKey: (p) =>
+      p.jobId?.trim()
+        ? `trace:job:${p.jobId.trim()}`
+        : p.capsuleMessageId?.trim()
+          ? `trace:cap:${p.capsuleMessageId.trim()}`
+          : "trace:latest",
+    render: (ctx) => <TraceRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<FileDiffPanePayload>({
+    kind: "file_diff",
+    defaultTitle: "文件 Diff",
+    icon: "file-code",
+    ariaLabel: "文件变更 Diff",
+    supportsWide: true,
+    resolveSingletonKey: (p) => (p.taskId?.trim() ? `diff:${p.taskId.trim()}` : null),
+    resolveTitle: (tab) =>
+      splitDiffFilePath(tab.payload.filePath || "").name || "文件 Diff",
+    render: (ctx) => <FileDiffRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<CapabilityRunPanePayload>({
+    kind: "capability_run",
+    defaultTitle: "能力运行结果",
+    icon: "terminal",
+    ariaLabel: "能力工具运行结果",
+    supportsWide: true,
+    resolveSingletonKey: (p) => {
+      const slug = p.result?.slug;
+      return slug ? `cap:${slug}` : null;
+    },
+    resolveTitle: (tab) => tab.payload.result?.slug || "能力运行结果",
+    render: (ctx) => <CapabilityRunRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<DagTaskPanePayload>({
+    kind: "dag_task",
+    defaultTitle: "任务检查",
+    icon: "kanban",
+    ariaLabel: "DAG 任务检查器",
+    resolveSingletonKey: (p) => (p.taskId?.trim() ? `dag:${p.taskId.trim()}` : null),
+    resolveTitle: (tab) =>
+      tab.payload.taskId ? `任务 · ${tab.payload.taskId}` : "任务检查",
+    render: (ctx) => <DagTaskRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<GlobalQueuePanePayload>({
+    kind: "global_queue",
+    defaultTitle: "全局队列",
+    icon: "layers",
+    ariaLabel: "全工作室执行队列",
+    resolveSingletonKey: () => "global_queue",
+    render: (ctx) => <GlobalQueueRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<ProjectOverviewPanePayload>({
+    kind: "project_overview",
+    defaultTitle: "执行概览",
+    icon: "cpu",
+    ariaLabel: "项目执行概览",
+    resolveSingletonKey: (p) =>
+      p.projectId?.trim() ? `overview:${p.projectId.trim()}` : "overview:current",
+    render: (ctx) => <ProjectOverviewRightDockPane {...ctx} />,
+  });
+
+  registerRightDockPane<PluginDockPanePayload>({
+    kind: "plugin",
+    defaultTitle: "插件面板",
+    icon: "blocks",
+    ariaLabel: "插件停靠面板",
+    supportsWide: true,
+    resolveSingletonKey: (p) =>
+      p.pluginId?.trim() ? `plugin:${p.pluginId.trim()}` : null,
+    render: (ctx) => <PluginRightDockPane {...ctx} />,
+  });
+}

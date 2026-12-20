@@ -856,12 +856,10 @@ describe("Task Report & Live Progress Refresh Stability (TDD)", () => {
     const userEvt = userEvent.setup();
     render(<App />);
 
-    const openDrawerBtn = await screen.findByTestId("open-execution-drawer-button");
-    await userEvt.click(openDrawerBtn);
+    const openPlanBtn = await screen.findByTestId("open-active-explore-plan-btn");
+    await userEvt.click(openPlanBtn);
 
     const drawer = await screen.findByTestId("execution-inspector-drawer");
-    await userEvt.click(within(drawer).getByTestId("drawer-tab-report"));
-
     const planPanel = await within(drawer).findByTestId("explore-plan-panel");
     expect(planPanel).toBeInTheDocument();
 

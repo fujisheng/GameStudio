@@ -1005,10 +1005,16 @@ describe("Conversation Card Streamlining (TDD)", () => {
       ).toBeInTheDocument();
       await user.click(screen.getByTestId("open-execution-drawer-button"));
 
-      // 7. Clicking chat icon enters Worker live session
+      // 7. Clicking chat icon opens Worker session tab in right dock while keeping center chat intact; "宽屏打开" enters full canvas
       await user.click(
         within(statusCard).getByTestId("turn-status-worker-chat-job-active-run"),
       );
+      const workerDrawer = await screen.findByTestId("execution-inspector-drawer");
+      expect(
+        await within(workerDrawer).findByTestId("drawer-focused-worker-view"),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("message-execution-status")).toBeInTheDocument();
+      await user.click(within(workerDrawer).getByTestId("worker-pane-open-center"));
       expect(
         await screen.findByTestId("worker-live-session-canvas"),
       ).toBeInTheDocument();
