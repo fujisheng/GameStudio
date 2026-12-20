@@ -1,7 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { STUDIO_PALETTES, type StudioPaletteId } from "../src/lib/palettes";
+import {
+  buildThemeCssVariables,
+  STUDIO_THEMES,
+} from "../src/lib/themes";
+import { STUDIO_PALETTES } from "../src/lib/palettes";
 import {
   clampRightPanelWidth,
   DEFAULT_RIGHT_PANEL_WIDTH,
@@ -116,17 +120,17 @@ describe("1. Theme, Palette & Right Panel Width Token Helpers", () => {
     for (const p of STUDIO_PALETTES) {
       expect(resolveStudioPalette(p.id)).toBe(p.id);
     }
-    expect(resolveStudioPalette("unknown-palette")).toBe("neutral");
-    expect(resolveStudioPalette(undefined)).toBe("neutral");
+    expect(resolveStudioPalette("unknown-palette")).toBe("vs-code-dark-modern");
+    expect(resolveStudioPalette(undefined)).toBe("vs-code-dark-modern");
 
     applyStudioThemeAttributes(document.documentElement, "dark", "slate");
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(document.documentElement.dataset.palette).toBe("slate");
+    expect(document.documentElement.dataset.palette).toBe("tokyo-night");
     expect(document.documentElement.classList.contains("dark")).toBe(true);
 
     applyStudioThemeAttributes(document.documentElement, "light", "warm");
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(document.documentElement.dataset.palette).toBe("warm");
+    expect(document.documentElement.dataset.palette).toBe("rose-pine-dawn");
     expect(document.documentElement.classList.contains("dark")).toBe(false);
   });
 
@@ -231,7 +235,7 @@ describe("2. CSS Token System, 6 Palettes x 2 Themes Contrast & Design Hygiene",
     }
   });
 
-  it("ensures all 6 palettes x 2 themes define full surface/composer/ring tokens and meet WCAG contrast ratios", () => {
+  it("ensures all 32 themes define full surface/composer/ring tokens and meet WCAG contrast ratios", () => {
     const baseLight = extractCssVars(
       extractCssBlock(indexCss, 'html[data-theme="light"]'),
     );
@@ -257,88 +261,55 @@ describe("2. CSS Token System, 6 Palettes x 2 Themes Contrast & Design Hygiene",
       "--gs-ring",
     ];
 
-    const palettes: StudioPaletteId[] = [
-      "neutral",
-      "warm",
-      "obsidian",
-      "slate",
-      "sage",
-      "amber",
-    ];
+    for (const preset of STUDIO_THEMES) {
+      const base = preset.mode === "light" ? baseLight : baseDark;
+      const merged = { ...base, ...buildThemeCssVariables(preset) };
 
-    for (const palette of palettes) {
-      for (const theme of ["light", "dark"] as const) {
-        const base = theme === "light" ? baseLight : baseDark;
-        const paletteBlock =
-          palette === "neutral"
-            ? {}
-            : extractCssVars(
-                extractCssBlock(
-                  indexCss,
-                  `html[data-palette="${palette}"][data-theme="${theme}"]`,
-                ),
-              );
-        const merged = { ...base, ...paletteBlock };
-
-        for (const v of requiredPaletteVars) {
-          expect(
-            merged[v],
-            `${palette}/${theme} should define ${v}`,
-          ).toBeTruthy();
-        }
-
-        // Every non-neutral palette should explicitly harmonize composer & ring
-        if (palette !== "neutral") {
-          expect(
-            paletteBlock["--gs-composer"],
-            `${palette}/${theme} should override --gs-composer`,
-          ).toBeTruthy();
-          expect(
-            paletteBlock["--gs-ring"],
-            `${palette}/${theme} should override --gs-ring`,
-          ).toBeTruthy();
-        }
-
-        // Contrast verification on hex colors
-        const textVsBg = contrastRatio(merged["--gs-text"]!, merged["--gs-bg"]!);
-        const textVsSurface = contrastRatio(
-          merged["--gs-text"]!,
-          merged["--gs-surface"]!,
-        );
-        const secondaryVsSurface = contrastRatio(
-          merged["--gs-text-secondary"]!,
-          merged["--gs-surface"]!,
-        );
-        const mutedVsSurface = contrastRatio(
-          merged["--gs-text-muted"]!,
-          merged["--gs-surface"]!,
-        );
-        const accentFgVsAccent = contrastRatio(
-          merged["--gs-accent-fg"]!,
-          merged["--gs-accent"]!,
-        );
-
+      for (const v of requiredPaletteVars) {
         expect(
-          textVsBg,
-          `${palette}/${theme} --gs-text vs --gs-bg contrast`,
-        ).toBeGreaterThanOrEqual(7.0);
-        expect(
-          textVsSurface,
-          `${palette}/${theme} --gs-text vs --gs-surface contrast`,
-        ).toBeGreaterThanOrEqual(7.0);
-        expect(
-          secondaryVsSurface,
-          `${palette}/${theme} --gs-text-secondary vs --gs-surface contrast`,
-        ).toBeGreaterThanOrEqual(4.5);
-        expect(
-          mutedVsSurface,
-          `${palette}/${theme} --gs-text-muted vs --gs-surface contrast`,
-        ).toBeGreaterThanOrEqual(3.8);
-        expect(
-          accentFgVsAccent,
-          `${palette}/${theme} --gs-accent-fg vs --gs-accent contrast`,
-        ).toBeGreaterThanOrEqual(4.5);
+          merged[v],
+          `${preset.id}/${preset.mode} should define ${v}`,
+        ).toBeTruthy();
       }
+
+      const textVsBg = contrastRatio(merged["--gs-text"]!, merged["--gs-bg"]!);
+      const textVsSurface = contrastRatio(
+        merged["--gs-text"]!,
+        merged["--gs-surface"]!,
+      );
+      const secondaryVsSurface = contrastRatio(
+        merged["--gs-text-secondary"]!,
+        merged["--gs-surface"]!,
+      );
+      const mutedVsSurface = contrastRatio(
+        merged["--gs-text-muted"]!,
+        merged["--gs-surface"]!,
+      );
+      const accentFgVsAccent = contrastRatio(
+        merged["--gs-accent-fg"]!,
+        merged["--gs-accent"]!,
+      );
+
+      expect(
+        textVsBg,
+        `${preset.id}/${preset.mode} --gs-text vs --gs-bg contrast`,
+      ).toBeGreaterThanOrEqual(7.0);
+      expect(
+        textVsSurface,
+        `${preset.id}/${preset.mode} --gs-text vs --gs-surface contrast`,
+      ).toBeGreaterThanOrEqual(7.0);
+      expect(
+        secondaryVsSurface,
+        `${preset.id}/${preset.mode} --gs-text-secondary vs --gs-surface contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        mutedVsSurface,
+        `${preset.id}/${preset.mode} --gs-text-muted vs --gs-surface contrast`,
+      ).toBeGreaterThanOrEqual(3.8);
+      expect(
+        accentFgVsAccent,
+        `${preset.id}/${preset.mode} --gs-accent-fg vs --gs-accent contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
     }
   });
 

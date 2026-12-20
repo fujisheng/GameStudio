@@ -53,15 +53,21 @@ import {
   type SubscriptionUsageSummary,
 } from "./api";
 import {
-  DEFAULT_STUDIO_PALETTE,
-  getStudioPalette,
-  type StudioPaletteId,
-} from "./palettes";
+  DEFAULT_DARK_THEME_ID,
+  DEFAULT_LIGHT_THEME_ID,
+  DEFAULT_STUDIO_THEME_ID,
+  getStudioTheme,
+  resolveStudioThemeId,
+  type StudioThemeId,
+  type StudioThemePreset,
+} from "./themes";
 import {
   applyStudioThemeAttributes,
-  DEFAULT_STUDIO_THEME,
-  readInitialStudioPalette,
-  readInitialStudioTheme,
+  readInitialLastThemeByMode,
+  readInitialStudioThemeId,
+  STUDIO_LAST_DARK_THEME_KEY,
+  STUDIO_LAST_LIGHT_THEME_KEY,
+  STUDIO_THEME_ID_KEY,
   STUDIO_THEME_VERSION,
   STUDIO_THEME_VERSION_KEY,
 } from "./theme-tokens";
@@ -370,8 +376,12 @@ interface StudioContextValue {
   wsStatus: WsConnectionStatus;
   theme: StudioTheme;
   toggleTheme: () => void;
-  palette: StudioPaletteId;
-  setPalette: (palette: StudioPaletteId) => void;
+  studioThemeId: StudioThemeId;
+  studioTheme: StudioThemePreset;
+  setStudioTheme: (themeId: StudioThemeId) => void;
+  resetStudioTheme: () => void;
+  palette: StudioThemeId;
+  setPalette: (palette: StudioThemeId) => void;
   resetPalette: () => void;
   typography: StudioTypographySettings;
   setTypography: (patch: Partial<StudioTypographySettings>) => void;
@@ -797,20 +807,33 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       >
     >
   >(new Map());
-  const [theme, setTheme] = useState<StudioTheme>(() => {
+  const [studioThemeId, setStudioThemeIdState] = useState<StudioThemeId>(() => {
     try {
-      return readInitialStudioTheme(window.localStorage);
+      return readInitialStudioThemeId(window.localStorage);
     } catch {
-      return DEFAULT_STUDIO_THEME;
+      return DEFAULT_STUDIO_THEME_ID;
     }
   });
-  const [palette, setPaletteState] = useState<StudioPaletteId>(() => {
+  const [lastDarkThemeId, setLastDarkThemeId] = useState<StudioThemeId>(() => {
     try {
-      return readInitialStudioPalette(window.localStorage);
+      return readInitialLastThemeByMode(window.localStorage, "dark");
     } catch {
-      return DEFAULT_STUDIO_PALETTE;
+      return DEFAULT_DARK_THEME_ID;
     }
   });
+  const [lastLightThemeId, setLastLightThemeId] = useState<StudioThemeId>(() => {
+    try {
+      return readInitialLastThemeByMode(window.localStorage, "light");
+    } catch {
+      return DEFAULT_LIGHT_THEME_ID;
+    }
+  });
+  const studioTheme = useMemo(
+    () => getStudioTheme(studioThemeId),
+    [studioThemeId],
+  );
+  const theme: StudioTheme = studioTheme.mode;
+  const palette: StudioThemeId = studioThemeId;
   const [typography, setTypographyState] = useState<StudioTypographySettings>(() => {
     try {
       return readInitialStudioTypography(window.localStorage);
@@ -876,18 +899,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const bgHex = getStudioPalette(palette).swatches[theme].bg;
+    const bgHex = studioTheme.tokens.bg;
     if (typeof document !== "undefined") {
-      applyStudioThemeAttributes(document.documentElement, theme, palette);
+      applyStudioThemeAttributes(document.documentElement, studioThemeId);
       document.documentElement.dataset.desktop = isTauriRuntime()
         ? "true"
         : "false";
-      syncDocumentThemeMeta(theme, bgHex);
+      syncDocumentThemeMeta(studioTheme.mode, bgHex);
     }
-    void syncWindowAppearance(theme, bgHex);
+    void syncWindowAppearance(studioTheme.mode, bgHex);
     try {
-      window.localStorage.setItem("gamestudio_theme", theme);
-      window.localStorage.setItem("gamestudio_palette", palette);
+      window.localStorage.setItem(STUDIO_THEME_ID_KEY, studioThemeId);
+      window.localStorage.setItem(STUDIO_LAST_DARK_THEME_KEY, lastDarkThemeId);
+      window.localStorage.setItem(STUDIO_LAST_LIGHT_THEME_KEY, lastLightThemeId);
+      window.localStorage.setItem("gamestudio_theme", studioTheme.mode);
+      window.localStorage.setItem("gamestudio_palette", studioThemeId);
       window.localStorage.setItem(
         STUDIO_THEME_VERSION_KEY,
         STUDIO_THEME_VERSION,
@@ -895,7 +921,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     } catch {
       // ignore storage errors
     }
-  }, [theme, palette]);
+  }, [studioThemeId, studioTheme, lastDarkThemeId, lastLightThemeId]);
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -908,17 +934,42 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
   }, [typography]);
 
+  const setStudioTheme = useCallback(
+    (next: StudioThemeId) => {
+      const resolvedId = resolveStudioThemeId(next, theme);
+      const nextPreset = getStudioTheme(resolvedId);
+      setStudioThemeIdState(resolvedId);
+      if (nextPreset.mode === "dark") {
+        setLastDarkThemeId(resolvedId);
+      } else {
+        setLastLightThemeId(resolvedId);
+      }
+    },
+    [theme],
+  );
+
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === "light" ? "dark" : "light"));
+    if (theme === "light") {
+      setStudioThemeIdState(lastDarkThemeId);
+    } else {
+      setStudioThemeIdState(lastLightThemeId);
+    }
+  }, [theme, lastDarkThemeId, lastLightThemeId]);
+
+  const setPalette = useCallback(
+    (next: StudioThemeId) => {
+      setStudioTheme(next);
+    },
+    [setStudioTheme],
+  );
+
+  const resetStudioTheme = useCallback(() => {
+    setStudioThemeIdState(DEFAULT_STUDIO_THEME_ID);
+    setLastDarkThemeId(DEFAULT_DARK_THEME_ID);
+    setLastLightThemeId(DEFAULT_LIGHT_THEME_ID);
   }, []);
 
-  const setPalette = useCallback((next: StudioPaletteId) => {
-    setPaletteState(next);
-  }, []);
-
-  const resetPalette = useCallback(() => {
-    setPaletteState(DEFAULT_STUDIO_PALETTE);
-  }, []);
+  const resetPalette = resetStudioTheme;
 
   const setTypography = useCallback((patch: Partial<StudioTypographySettings>) => {
     setTypographyState((prev) => normalizeStudioTypography({ ...prev, ...patch }));
@@ -5769,6 +5820,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       wsStatus,
       theme,
       toggleTheme,
+      studioThemeId,
+      studioTheme,
+      setStudioTheme,
+      resetStudioTheme,
       palette,
       setPalette,
       resetPalette,
@@ -6010,6 +6065,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       wsStatus,
       theme,
       toggleTheme,
+      studioThemeId,
+      studioTheme,
+      setStudioTheme,
+      resetStudioTheme,
       palette,
       setPalette,
       resetPalette,

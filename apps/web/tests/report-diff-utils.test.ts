@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { TaskReportDiffHunk } from "@gamestudio/protocol";
-import { STUDIO_PALETTES, type StudioPaletteId } from "../src/lib/palettes";
+import { buildThemeCssVariables, STUDIO_THEMES } from "../src/lib/themes";
 import {
   executionDrawerReducer,
   INITIAL_EXECUTION_DRAWER_STATE,
@@ -328,70 +328,61 @@ describe("Task report diff utils & drawer state", () => {
       "--gs-diff-del-accent",
     ];
 
-    for (const palette of STUDIO_PALETTES.map((p) => p.id) as StudioPaletteId[]) {
-      for (const theme of ["light", "dark"] as const) {
-        const base = theme === "light" ? baseLight : baseDark;
-        const paletteBlock =
-          palette === "neutral"
-            ? {}
-            : extractCssVars(
-                extractCssBlock(
-                  indexCss,
-                  `html[data-palette="${palette}"][data-theme="${theme}"]`,
-                ),
-              );
-        const merged = { ...base, ...paletteBlock };
+    for (const preset of STUDIO_THEMES) {
+      const base = preset.mode === "light" ? baseLight : baseDark;
+      const merged = { ...base, ...buildThemeCssVariables(preset) };
+      const palette = preset.id;
+      const theme = preset.mode;
 
-        for (const tok of requiredDiffTokens) {
-          expect(
-            merged[tok],
-            `${palette}/${theme} should define ${tok}`,
-          ).toBeTruthy();
-        }
-
-        const textRgb = resolveCssColor(merged["--gs-text"]!, merged);
-        const surfaceRgb = resolveCssColor(merged["--gs-diff-bg"]!, merged);
-        const addBgRgb = resolveCssColor(merged["--gs-diff-add-bg"]!, merged);
-        const delBgRgb = resolveCssColor(merged["--gs-diff-del-bg"]!, merged);
-        const addAccentRgb = resolveCssColor(
-          merged["--gs-diff-add-accent"]!,
-          merged,
-        );
-        const delAccentRgb = resolveCssColor(
-          merged["--gs-diff-del-accent"]!,
-          merged,
-        );
-
+      for (const tok of requiredDiffTokens) {
         expect(
-          contrastRatio(textRgb, addBgRgb),
-          `${palette}/${theme} text vs add-bg contrast`,
-        ).toBeGreaterThanOrEqual(4.5);
-        expect(
-          contrastRatio(textRgb, delBgRgb),
-          `${palette}/${theme} text vs del-bg contrast`,
-        ).toBeGreaterThanOrEqual(4.5);
-        expect(
-          contrastRatio(addAccentRgb, addBgRgb),
-          `${palette}/${theme} add-accent vs add-bg contrast`,
-        ).toBeGreaterThanOrEqual(4.5);
-        expect(
-          contrastRatio(delAccentRgb, delBgRgb),
-          `${palette}/${theme} del-accent vs del-bg contrast`,
-        ).toBeGreaterThanOrEqual(4.5);
-
-        expect(
-          colorDistance(addBgRgb, delBgRgb),
-          `${palette}/${theme} add-bg vs del-bg distinction`,
-        ).toBeGreaterThanOrEqual(16);
-        expect(
-          colorDistance(addBgRgb, surfaceRgb),
-          `${palette}/${theme} add-bg vs surface distinction`,
-        ).toBeGreaterThanOrEqual(10);
-        expect(
-          colorDistance(delBgRgb, surfaceRgb),
-          `${palette}/${theme} del-bg vs surface distinction`,
-        ).toBeGreaterThanOrEqual(10);
+          merged[tok],
+          `${palette}/${theme} should define ${tok}`,
+        ).toBeTruthy();
       }
+
+      const textRgb = resolveCssColor(merged["--gs-text"]!, merged);
+      const surfaceRgb = resolveCssColor(merged["--gs-diff-bg"]!, merged);
+      const addBgRgb = resolveCssColor(merged["--gs-diff-add-bg"]!, merged);
+      const delBgRgb = resolveCssColor(merged["--gs-diff-del-bg"]!, merged);
+      const addAccentRgb = resolveCssColor(
+        merged["--gs-diff-add-accent"]!,
+        merged,
+      );
+      const delAccentRgb = resolveCssColor(
+        merged["--gs-diff-del-accent"]!,
+        merged,
+      );
+
+      expect(
+        contrastRatio(textRgb, addBgRgb),
+        `${palette}/${theme} text vs add-bg contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(textRgb, delBgRgb),
+        `${palette}/${theme} text vs del-bg contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(addAccentRgb, addBgRgb),
+        `${palette}/${theme} add-accent vs add-bg contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(delAccentRgb, delBgRgb),
+        `${palette}/${theme} del-accent vs del-bg contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+
+      expect(
+        colorDistance(addBgRgb, delBgRgb),
+        `${palette}/${theme} add-bg vs del-bg distinction`,
+      ).toBeGreaterThanOrEqual(16);
+      expect(
+        colorDistance(addBgRgb, surfaceRgb),
+        `${palette}/${theme} add-bg vs surface distinction`,
+      ).toBeGreaterThanOrEqual(10);
+      expect(
+        colorDistance(delBgRgb, surfaceRgb),
+        `${palette}/${theme} del-bg vs surface distinction`,
+      ).toBeGreaterThanOrEqual(10);
     }
   });
 });

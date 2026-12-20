@@ -49,7 +49,7 @@ export function BrowserRightDockPane({
             </p>
           </div>
           {targetUrl && (
-            <div className="rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-left text-[11px] font-mono text-[var(--gs-text-secondary)] break-all">
+            <div className="rounded-xl bg-[var(--gs-surface)] px-3 py-2 text-left text-[11px] font-mono text-[var(--gs-text-secondary)] break-all">
               {targetUrl}
             </div>
           )}
@@ -68,7 +68,7 @@ export function BrowserRightDockPane({
                 href={targetUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium"
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium"
               >
                 <StudioIcon name="external-link" size="xs" />
                 <span>外部浏览器打开</span>

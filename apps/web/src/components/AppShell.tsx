@@ -1914,7 +1914,7 @@ export function AppShell() {
 
           {/* 专业模式工程视图 */}
           {(proMode || workshopOpen) && (
-            <div className="space-y-1 pt-2 border-t border-[var(--gs-border)]">
+            <div className="space-y-1 pt-2 mt-2">
               <button
                 type="button"
                 aria-expanded={showAdvancedMenu}
@@ -2081,7 +2081,7 @@ export function AppShell() {
         {/* 侧栏左下角：Codex 风格极简头像行与同排安静订阅额度 CD 圆盘图标 */}
         <div
           ref={accountMenuRef}
-          className="relative border-t border-[var(--gs-hairline)] p-2 text-xs"
+          className="relative p-2 text-xs"
         >
           {accountMenuPresence.mounted && (
             <div
@@ -2298,7 +2298,7 @@ export function AppShell() {
                 </button>
               )}
 
-              <div className="my-1 border-t border-[var(--gs-border)]" />
+              <div className="my-1 border-t border-[var(--gs-border-subtle)]" />
 
               <button
                 type="button"
@@ -2421,11 +2421,11 @@ export function AppShell() {
       >
         <div
           data-shell-card="true"
-          className="gs-shell-card flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden lg:rounded-[var(--gs-shell-radius)] lg:border lg:border-[var(--gs-border)]"
+          className="gs-shell-card flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden lg:rounded-[var(--gs-shell-radius)]"
         >
         <header
           data-tauri-drag-region
-          className={`gs-topbar gs-chrome hidden lg:flex shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-hairline)] overflow-hidden ${
+          className={`gs-topbar gs-chrome hidden lg:flex shrink-0 items-center justify-between gap-3 overflow-hidden ${
             isMacDesktop ? "h-10" : "h-9"
           } ${
             isMacDesktop && leftSidebarCollapsed ? "pl-[78px]" : "pl-2.5"

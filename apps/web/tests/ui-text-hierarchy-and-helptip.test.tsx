@@ -13,7 +13,7 @@ import { computeHelpTipPosition } from "../src/lib/help-tip";
 import { StudioProvider } from "../src/lib/store";
 import { resolveTextHierarchyClass } from "../src/lib/theme-tokens";
 import { UI_HELP_COPY } from "../src/lib/ui-help-copy";
-import type { StudioPaletteId } from "../src/lib/palettes";
+import { buildThemeCssVariables, STUDIO_THEMES } from "../src/lib/themes";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
 
@@ -241,7 +241,7 @@ describe("4. Unified 4-Tier White/Gray Text Hierarchy Across 6 Palettes x Light/
     expect(resolveTextHierarchyClass("subtle")).toBe("gs-text-subtle");
   });
 
-  it("defines monotonic, WCAG-accessible white/gray text tier tokens across all 12 palette x theme pairs", () => {
+  it("defines monotonic, WCAG-accessible white/gray text tier tokens across all 32 themes", () => {
     const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
     const baseLight = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="light"]'));
     const baseDark = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="dark"]'));
@@ -256,59 +256,39 @@ describe("4. Unified 4-Tier White/Gray Text Hierarchy Across 6 Palettes x Light/
       expect(indexCss, `index.css should define ${cls}`).toContain(cls);
     }
 
-    const palettes: StudioPaletteId[] = [
-      "neutral",
-      "warm",
-      "obsidian",
-      "slate",
-      "sage",
-      "amber",
-    ];
+    for (const preset of STUDIO_THEMES) {
+      const base = preset.mode === "light" ? baseLight : baseDark;
+      const merged = { ...base, ...buildThemeCssVariables(preset) };
 
-    for (const palette of palettes) {
-      for (const theme of ["light", "dark"] as const) {
-        const base = theme === "light" ? baseLight : baseDark;
-        const override =
-          palette === "neutral"
-            ? {}
-            : extractCssVars(
-                extractCssBlock(
-                  indexCss,
-                  `html[data-palette="${palette}"][data-theme="${theme}"]`,
-                ),
-              );
-        const merged = { ...base, ...override };
+      expect(merged["--gs-text-strong"], `${preset.id} missing --gs-text-strong`).toBeTruthy();
+      expect(merged["--gs-text-subtle"], `${preset.id} missing --gs-text-subtle`).toBeTruthy();
 
-        expect(merged["--gs-text-strong"], `${palette}/${theme} missing --gs-text-strong`).toBeTruthy();
-        expect(merged["--gs-text-subtle"], `${palette}/${theme} missing --gs-text-subtle`).toBeTruthy();
+      const strongC = contrastRatio(merged["--gs-text-strong"]!, merged["--gs-surface"]!);
+      const primaryC = contrastRatio(merged["--gs-text"]!, merged["--gs-surface"]!);
+      const secondaryC = contrastRatio(merged["--gs-text-secondary"]!, merged["--gs-surface"]!);
+      const mutedC = contrastRatio(merged["--gs-text-muted"]!, merged["--gs-surface"]!);
 
-        const strongC = contrastRatio(merged["--gs-text-strong"]!, merged["--gs-surface"]!);
-        const primaryC = contrastRatio(merged["--gs-text"]!, merged["--gs-surface"]!);
-        const secondaryC = contrastRatio(merged["--gs-text-secondary"]!, merged["--gs-surface"]!);
-        const mutedC = contrastRatio(merged["--gs-text-muted"]!, merged["--gs-surface"]!);
+      expect(strongC, `${preset.id} strong >= primary`).toBeGreaterThanOrEqual(primaryC);
+      expect(strongC, `${preset.id} strong >= 8.0`).toBeGreaterThanOrEqual(8.0);
+      expect(primaryC, `${preset.id} primary > secondary`).toBeGreaterThan(secondaryC);
+      expect(secondaryC, `${preset.id} secondary > muted`).toBeGreaterThan(mutedC);
 
-        expect(strongC, `${palette}/${theme} strong >= primary`).toBeGreaterThanOrEqual(primaryC);
-        expect(strongC, `${palette}/${theme} strong >= 8.0`).toBeGreaterThanOrEqual(8.0);
-        expect(primaryC, `${palette}/${theme} primary > secondary`).toBeGreaterThan(secondaryC);
-        expect(secondaryC, `${palette}/${theme} secondary > muted`).toBeGreaterThan(mutedC);
+      const lumStrong = relativeLuminance(merged["--gs-text-strong"]!);
+      const lumPrimary = relativeLuminance(merged["--gs-text"]!);
+      const lumSecondary = relativeLuminance(merged["--gs-text-secondary"]!);
+      const lumMuted = relativeLuminance(merged["--gs-text-muted"]!);
+      const lumSubtle = relativeLuminance(merged["--gs-text-subtle"]!);
 
-        const lumStrong = relativeLuminance(merged["--gs-text-strong"]!);
-        const lumPrimary = relativeLuminance(merged["--gs-text"]!);
-        const lumSecondary = relativeLuminance(merged["--gs-text-secondary"]!);
-        const lumMuted = relativeLuminance(merged["--gs-text-muted"]!);
-        const lumSubtle = relativeLuminance(merged["--gs-text-subtle"]!);
-
-        if (theme === "dark") {
-          expect(lumStrong).toBeGreaterThanOrEqual(lumPrimary);
-          expect(lumPrimary).toBeGreaterThan(lumSecondary);
-          expect(lumSecondary).toBeGreaterThan(lumMuted);
-          expect(lumMuted).toBeGreaterThanOrEqual(lumSubtle);
-        } else {
-          expect(lumStrong).toBeLessThanOrEqual(lumPrimary);
-          expect(lumPrimary).toBeLessThan(lumSecondary);
-          expect(lumSecondary).toBeLessThan(lumMuted);
-          expect(lumMuted).toBeLessThanOrEqual(lumSubtle);
-        }
+      if (preset.mode === "dark") {
+        expect(lumStrong).toBeGreaterThanOrEqual(lumPrimary);
+        expect(lumPrimary).toBeGreaterThan(lumSecondary);
+        expect(lumSecondary).toBeGreaterThan(lumMuted);
+        expect(lumMuted).toBeGreaterThanOrEqual(lumSubtle);
+      } else {
+        expect(lumStrong).toBeLessThanOrEqual(lumPrimary);
+        expect(lumPrimary).toBeLessThan(lumSecondary);
+        expect(lumSecondary).toBeLessThan(lumMuted);
+        expect(lumMuted).toBeLessThanOrEqual(lumSubtle);
       }
     }
   });

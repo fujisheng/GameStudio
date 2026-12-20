@@ -271,9 +271,9 @@ export function ProjectPreviewView({
       className="flex flex-1 min-h-0 flex-col w-full h-full overflow-hidden"
     >
       {/* 顶部预览工作台工具条 */}
-      <div className="gs-wiki-header shrink-0 flex flex-wrap items-center justify-between gap-2 lg:gap-3 border-b px-3.5 py-2.5 lg:px-5 lg:py-3">
+      <div className="gs-wiki-header shrink-0 flex flex-wrap items-center justify-between gap-2 lg:gap-3 px-3.5 py-2.5 lg:px-5 lg:py-3">
         <div className="hidden lg:flex items-center gap-2.5 min-w-0">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--gs-surface)] border border-[var(--gs-border)] text-[var(--gs-text)]">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]">
             <StudioIcon name="gamepad" size="md" weight="duotone" />
           </div>
           <div className="min-w-0">
@@ -294,8 +294,10 @@ export function ProjectPreviewView({
           </div>
         </div>
 
-        <span className="lg:hidden gs-badge gs-badge-neutral shrink-0 px-2 py-0.5 text-[10.5px] uppercase">
-          {project.engineType}
+        <span className="lg:hidden shrink-0">
+          <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10.5px] uppercase">
+            {project.engineType}
+          </span>
         </span>
 
         {/* 分辨率 / 设备预设下拉菜单 + 横竖屏翻转 + 安全区参考线 */}
@@ -309,7 +311,7 @@ export function ProjectPreviewView({
                 aria-haspopup="listbox"
                 aria-expanded={deviceMenuOpen}
                 onClick={() => setDeviceMenuOpen((prev) => !prev)}
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium max-w-[220px]"
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11.5px] font-medium max-w-[220px]"
               >
                 <StudioIcon
                   name={
@@ -334,7 +336,7 @@ export function ProjectPreviewView({
                   data-gs-overlay="true"
                   role="listbox"
                   aria-label="设备与分辨率预设"
-                  className="gs-select-popover absolute left-0 top-full z-50 mt-1.5 w-80 max-h-[72vh] overflow-y-auto p-2 text-xs"
+                  className="gs-select-popover absolute right-0 xl:left-0 xl:right-auto top-full z-50 mt-1.5 w-[312px] max-w-[calc(100vw-24px)] max-h-[min(500px,calc(100vh-148px))] overflow-y-auto overscroll-contain gs-scroll-pane p-2 text-xs"
                 >
                   {PREVIEW_DEVICE_GROUPS.map((group) => {
                     const items = PREVIEW_DEVICE_PROFILES.filter(
@@ -378,7 +380,7 @@ export function ProjectPreviewView({
                                 <span className="flex min-w-0 items-center gap-1.5">
                                   <span className="truncate">{profile.label}</span>
                                   {profile.cutoutType !== "none" && (
-                                    <span className="shrink-0 rounded bg-[var(--gs-surface)] border border-[var(--gs-border)] px-1 py-0.5 text-[9.5px] leading-none gs-text-muted">
+                                    <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1 py-0.5 text-[9.5px] leading-none gs-text-muted">
                                       {getCutoutLabel(profile.cutoutType)}
                                     </span>
                                   )}
@@ -394,7 +396,7 @@ export function ProjectPreviewView({
                     );
                   })}
 
-                  <div className="mt-2 border-t border-[var(--gs-border)] pt-2 px-1 space-y-1.5">
+                  <div className="mt-2 border-t border-[var(--gs-border-subtle)] pt-2 px-1 space-y-1.5">
                     <div className="text-[10px] font-semibold uppercase tracking-wide gs-text-muted px-1">
                       自定义分辨率
                     </div>

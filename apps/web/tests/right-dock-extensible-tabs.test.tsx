@@ -1316,7 +1316,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     expect(drawer.className).toContain("lg:my-[var(--gs-shell-inset)]");
     expect(drawer.className).toContain("lg:mr-[var(--gs-shell-inset)]");
     expect(drawer.className).toContain("lg:rounded-[var(--gs-shell-radius)]");
-    expect(drawer.className).toContain("lg:border");
+    expect(drawer.className).not.toContain("lg:border");
     expect(drawer.className).toContain("gs-desktop-dock");
     expect(drawer.className).not.toContain("overflow-hidden");
 

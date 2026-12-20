@@ -7,11 +7,19 @@ import { installGlobalChunkPreloadRecovery } from "./lib/lazy-with-retry";
 import { notifyMobileAppReady } from "./lib/update-manager";
 import { registerStudioServiceWorker } from "./lib/web-build";
 import {
+  applyStudioThemeAttributes,
+  readInitialStudioThemeId,
+} from "./lib/theme-tokens";
+import {
   applyStudioTypographyAttributes,
   readInitialStudioTypography,
 } from "./lib/typography";
 
 try {
+  applyStudioThemeAttributes(
+    document.documentElement,
+    readInitialStudioThemeId(window.localStorage),
+  );
   applyStudioTypographyAttributes(
     document.documentElement,
     readInitialStudioTypography(window.localStorage),

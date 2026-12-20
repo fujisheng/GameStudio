@@ -13,7 +13,7 @@ import { StudioGlobalBoardView } from "../src/components/StudioGlobalBoardView";
 import { StudioSettingsView } from "../src/components/StudioSettingsView";
 import { TurnExecutionStatusCard } from "../src/components/TurnExecutionStatusCard";
 import { deriveTurnExecutionStatus } from "../src/lib/dispatch-turn-status";
-import type { StudioPaletteId } from "../src/lib/palettes";
+import { buildThemeCssVariables, STUDIO_THEMES } from "../src/lib/themes";
 import type {
   DispatchOverview,
   ProjectDispatchState,
@@ -1255,33 +1255,21 @@ describe("Status Signal System (Restrained Green Dots, Unread Completion Dismiss
     expect(attrReducedBlock).toContain(".gs-dot-breathe");
     expect(attrReducedBlock).toContain(".animate-pulse");
 
-    // 2. Contrast check across all 6 palettes x Light/Dark for --gs-success / --gs-warning / --gs-danger
+    // 2. Contrast check across all 32 themes for --gs-success / --gs-warning / --gs-danger
     const baseLight = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="light"]'));
     const baseDark = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="dark"]'));
-    const palettes: StudioPaletteId[] = ["neutral", "warm", "obsidian", "slate", "sage", "amber"];
 
-    for (const palette of palettes) {
-      for (const theme of ["light", "dark"] as const) {
-        const base = theme === "light" ? baseLight : baseDark;
-        const paletteVars =
-          palette === "neutral"
-            ? {}
-            : extractCssVars(
-                extractCssBlock(
-                  indexCss,
-                  `html[data-palette="${palette}"][data-theme="${theme}"]`,
-                ),
-              );
-        const merged = { ...base, ...paletteVars };
+    for (const preset of STUDIO_THEMES) {
+      const base = preset.mode === "light" ? baseLight : baseDark;
+      const merged = { ...base, ...buildThemeCssVariables(preset) };
 
-        for (const semanticVar of ["--gs-success", "--gs-warning", "--gs-danger"]) {
-          for (const bgVar of ["--gs-bg", "--gs-sidebar", "--gs-surface"]) {
-            const ratio = contrastRatio(merged[semanticVar]!, merged[bgVar]!);
-            expect(
-              ratio,
-              `${palette}/${theme} ${semanticVar} vs ${bgVar} contrast`,
-            ).toBeGreaterThanOrEqual(4.0);
-          }
+      for (const semanticVar of ["--gs-success", "--gs-warning", "--gs-danger"]) {
+        for (const bgVar of ["--gs-bg", "--gs-sidebar", "--gs-surface"]) {
+          const ratio = contrastRatio(merged[semanticVar]!, merged[bgVar]!);
+          expect(
+            ratio,
+            `${preset.id} ${semanticVar} vs ${bgVar} contrast`,
+          ).toBeGreaterThanOrEqual(4.0);
         }
       }
     }

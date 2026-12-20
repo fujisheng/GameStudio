@@ -113,7 +113,7 @@ export function ConnectorsRightDockPane() {
 
   const wsBadge =
     wsStatus === "connected"
-      ? { label: "在线", cls: "gs-badge gs-badge-success" }
+      ? { label: "在线", cls: "gs-badge gs-badge-neutral" }
       : wsStatus === "connecting"
         ? { label: "重连中", cls: "gs-badge gs-badge-warning" }
         : { label: "离线", cls: "gs-badge gs-badge-danger" };
@@ -123,7 +123,7 @@ export function ConnectorsRightDockPane() {
       data-testid="right-dock-connectors-pane"
       className="flex flex-1 min-h-0 flex-col overflow-hidden bg-[var(--gs-surface)]"
     >
-      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--gs-hairline)] px-3.5 py-2.5">
+      <div className="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2.5">
         <div className="flex items-center gap-2 min-w-0">
           <StudioIcon name="link" size="sm" tone="muted" />
           <span className="text-[13px] font-semibold tracking-[-0.015em] text-[var(--gs-text)] truncate">
@@ -149,7 +149,7 @@ export function ConnectorsRightDockPane() {
             type="button"
             data-testid="connectors-open-settings-btn"
             onClick={() => openSettings("plugins", "plugin-store")}
-            className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium"
+            className="gs-btn-ghost inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium"
           >
             <StudioIcon name="settings" size="xs" />
             <span>管理</span>
@@ -168,7 +168,7 @@ export function ConnectorsRightDockPane() {
             <button
               type="button"
               onClick={() => void loadStatuses(true)}
-              className="gs-btn-ghost shrink-0 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
+              className="gs-btn-ghost shrink-0 rounded-md px-2 py-0.5 text-[10.5px] font-medium"
             >
               重试
             </button>
@@ -188,7 +188,7 @@ export function ConnectorsRightDockPane() {
             {/* 1. Plugins & MCP servers */}
             <section
               data-testid="connectors-section-plugins"
-              className="gs-card rounded-xl border p-3 space-y-2"
+              className="rounded-xl bg-[var(--gs-surface-subtle)] p-3 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <h4 className="gs-section-label">插件与 MCP 服务</h4>
@@ -215,7 +215,7 @@ export function ConnectorsRightDockPane() {
                     return (
                       <div
                         key={plugin.manifest.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5"
+                        className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface)] px-2.5 py-1.5"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="truncate font-medium text-[var(--gs-text)]">
@@ -230,7 +230,7 @@ export function ConnectorsRightDockPane() {
                         <span
                           className={`shrink-0 px-1.5 py-0 text-[10px] ${
                             active
-                              ? "gs-badge gs-badge-success"
+                              ? "gs-badge gs-badge-neutral"
                               : plugin.installed
                                 ? "gs-badge gs-badge-neutral"
                                 : "gs-badge gs-badge-warning"
@@ -252,7 +252,7 @@ export function ConnectorsRightDockPane() {
             {/* 2. ACP CLI Providers & Agents */}
             <section
               data-testid="connectors-section-acp"
-              className="gs-card rounded-xl border p-3 space-y-2"
+              className="rounded-xl bg-[var(--gs-surface-subtle)] p-3 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <h4 className="gs-section-label">ACP CLI 提供商与代理</h4>
@@ -276,7 +276,7 @@ export function ConnectorsRightDockPane() {
                   {providers.map((provider) => (
                     <div
                       key={provider.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5"
+                      className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface)] px-2.5 py-1.5"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="truncate font-medium text-[var(--gs-text)]">
@@ -290,7 +290,7 @@ export function ConnectorsRightDockPane() {
                       <span
                         className={`shrink-0 px-1.5 py-0 text-[10px] ${
                           provider.available
-                            ? "gs-badge gs-badge-success"
+                            ? "gs-badge gs-badge-neutral"
                             : "gs-badge gs-badge-neutral"
                         }`}
                       >
@@ -302,7 +302,7 @@ export function ConnectorsRightDockPane() {
                     agents.map((agent) => (
                       <div
                         key={agent.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5"
+                        className="flex items-center justify-between gap-2 rounded-lg bg-[var(--gs-surface)] px-2.5 py-1.5"
                       >
                         <div className="min-w-0 flex-1 truncate font-medium text-[var(--gs-text)]">
                           {agent.name}
@@ -319,7 +319,7 @@ export function ConnectorsRightDockPane() {
             {/* 3. Unity Bridge */}
             <section
               data-testid="connectors-section-unity"
-              className="gs-card rounded-xl border p-3 space-y-2"
+              className="rounded-xl bg-[var(--gs-surface-subtle)] p-3 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <h4 className="gs-section-label">Unity 桥接</h4>
@@ -327,7 +327,7 @@ export function ConnectorsRightDockPane() {
                   <span
                     className={`px-1.5 py-0 text-[10px] ${
                       unityPlugin.installed && unityPlugin.enabled
-                        ? "gs-badge gs-badge-success"
+                        ? "gs-badge gs-badge-neutral"
                         : "gs-badge gs-badge-neutral"
                     }`}
                   >
@@ -350,7 +350,7 @@ export function ConnectorsRightDockPane() {
                     <span
                       className={
                         unityStatus.inspection.webglBuildReady
-                          ? "gs-badge gs-badge-success px-1.5 py-0 text-[10px]"
+                          ? "gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]"
                           : "gs-badge gs-badge-warning px-1.5 py-0 text-[10px]"
                       }
                     >
@@ -381,7 +381,7 @@ export function ConnectorsRightDockPane() {
             {/* 4. LAN & Relay */}
             <section
               data-testid="connectors-section-network"
-              className="gs-card rounded-xl border p-3 space-y-2"
+              className="rounded-xl bg-[var(--gs-surface-subtle)] p-3 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
                 <h4 className="gs-section-label">局域网与远程中继</h4>
@@ -432,7 +432,7 @@ export function ConnectorsRightDockPane() {
                       <span
                         className={`px-1.5 py-0 text-[10px] ${
                           relayConfig.status.state === "connected"
-                            ? "gs-badge gs-badge-success"
+                            ? "gs-badge gs-badge-neutral"
                             : relayConfig.enabled
                               ? "gs-badge gs-badge-warning"
                               : "gs-badge gs-badge-neutral"

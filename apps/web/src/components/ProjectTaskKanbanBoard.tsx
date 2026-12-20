@@ -1871,7 +1871,7 @@ export function ProjectTaskKanbanBoard({
                     /* 已完成区默认收纳态：时间桶分布 + 一键展开，彻底解决尾部堆积 */
                     <div
                       data-testid="kanban-done-folded-summary"
-                      className="rounded-lg border border-[var(--gs-board-hairline)] bg-[var(--gs-board-card-done-bg)] p-3 space-y-2.5"
+                      className="rounded-lg bg-[var(--gs-board-card-done-bg)] p-3 space-y-2.5"
                     >
                       <div className="flex items-start gap-2">
                         <StudioIcon name="history" size="sm" tone="muted" className="mt-0.5" />
@@ -2082,7 +2082,7 @@ export function ProjectTaskKanbanBoard({
                               onSelectJob(job.id);
                             }
                           }}
-                          className={`gs-board-card min-w-0 overflow-hidden group cursor-pointer rounded-[10px] border p-3 space-y-2 text-left ${
+                          className={`gs-board-card min-w-0 overflow-hidden group cursor-pointer rounded-[10px] p-3 space-y-2 text-left ${
                             staleness?.isStale ? "gs-board-card-stale" : ""
                           }`}
                         >
@@ -2382,7 +2382,7 @@ export function ProjectTaskKanbanBoard({
                               onSelectDagTask?.(task.id);
                             }
                           }}
-                          className={`gs-board-card group cursor-pointer rounded-[10px] border p-3 space-y-2 text-left ${
+                          className={`gs-board-card group cursor-pointer rounded-[10px] p-3 space-y-2 text-left ${
                             staleness?.isStale ? "gs-board-card-stale" : ""
                           }`}
                         >

@@ -2175,7 +2175,7 @@ export function ProjectDispatcherChatView({
         >
           <div
             data-testid="projects-sync-error-state"
-            className="gs-surface w-full max-w-md rounded-2xl border p-6 text-center space-y-4"
+            className="gs-surface-subtle w-full max-w-md rounded-2xl p-6 text-center space-y-4"
           >
             <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--gs-warning-soft)] border border-[var(--gs-warning-border)] gs-status-text-warning">
               <StudioIcon name="alert-triangle" size="lg" />
@@ -2207,7 +2207,7 @@ export function ProjectDispatcherChatView({
         className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-6"
       >
         <div className="mx-auto max-w-2xl py-6">
-          <div className="gs-surface rounded-2xl border p-8 space-y-6">
+          <div className="gs-surface-subtle rounded-2xl p-8 space-y-6">
             <div className="flex items-center gap-3">
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]">
                 <StudioIcon name="gamepad" size="xl" />
@@ -2271,7 +2271,7 @@ export function ProjectDispatcherChatView({
                     type="button"
                     data-testid="empty-browse-parent-dir-btn"
                     onClick={() => setEmptyDirPickerOpen(true)}
-                    className="gs-btn-ghost inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium"
+                    className="gs-btn-ghost inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium"
                   >
                     <StudioIcon name="folder-open" size="sm" />
                     <span>选择目录</span>
@@ -2305,7 +2305,7 @@ export function ProjectDispatcherChatView({
                     type="button"
                     data-testid="empty-import-project-btn"
                     onClick={() => openCreateProjectModal?.("import")}
-                    className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-4 py-2.5 text-xs font-medium transition"
+                    className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-medium transition"
                   >
                     <StudioIcon name="folder-open" size="sm" />
                     <span>添加已有项目</span>
@@ -3055,7 +3055,7 @@ export function ProjectDispatcherChatView({
                         {standingProposal && (
                           <div
                             data-testid="standing-rule-proposal-banner"
-                            className="mt-1.5 flex max-w-[86%] sm:max-w-[78%] flex-wrap items-center gap-2 rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] gs-text-secondary"
+                            className="mt-1.5 flex max-w-[86%] sm:max-w-[78%] flex-wrap items-center gap-2 rounded-xl bg-[var(--gs-surface-subtle)] px-2.5 py-1.5 text-[11px] gs-text-secondary"
                           >
                             <span className="min-w-0 truncate">
                               检测到长期工作流约定：{standingProposal.summary}
@@ -3084,7 +3084,7 @@ export function ProjectDispatcherChatView({
                                     [msg.id]: true,
                                   }));
                                 }}
-                                className="gs-btn-ghost shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+                                className="gs-btn-ghost shrink-0 rounded-lg px-2 py-0.5 text-[10.5px] font-medium"
                               >
                                 一键固化为项目钩子
                               </button>
@@ -3682,7 +3682,7 @@ export function ProjectDispatcherChatView({
                               [msg.id]: true,
                             }))
                           }
-                          className="gs-btn-ghost inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
+                          className="gs-btn-ghost inline-flex max-w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
                         >
                           <StudioIcon name="lightbulb" size="xs" />
                           <span className="truncate">
@@ -4008,7 +4008,7 @@ export function ProjectDispatcherChatView({
                   type="button"
                   data-testid="dispatch-inline-retry-button"
                   onClick={() => void loadDispatch({ resetWindow: false })}
-                  className="gs-btn-ghost shrink-0 rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium transition"
+                  className="gs-btn-ghost shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium transition"
                 >
                   重试
                 </button>
@@ -4106,7 +4106,7 @@ export function ProjectDispatcherChatView({
                             { mode: "drawer" },
                           )
                         }
-                        className="gs-btn-ghost shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
+                        className="gs-btn-ghost shrink-0 rounded-lg px-2 py-0.5 text-[10.5px] font-medium"
                       >
                         打开审阅与批注
                       </button>

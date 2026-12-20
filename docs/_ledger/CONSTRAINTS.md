@@ -8,7 +8,7 @@
 - **极简三栏桌面流**：左侧按项目折叠导航树固定 `lg:w-[252px]`（`apps/web/src/components/AppShell.tsx`）；中间画布区保持纯净，会话视图上方不得堆叠冗余 Tab；右侧停靠检查栏（`ExecutionInspectorDrawer.tsx`，默认 `420px`、`clampRightPanelWidth` 范围 `340..680px`）必须与中间主区并排停靠压缩宽度，**严禁使用浮层遮挡主会话内容**。
 - **Codex 风格极简页脚与设置中心**：左下角只保留头像触发器（`account-menu-trigger`）与弹出菜单（`account-menu-popover`），禁止将主题、连接状态、设置或退出按钮平铺在左下角；设置统一收口至 3 组 9 分类设置中心（`StudioSettingsView.tsx`：工作台［常规、外观与排版］、AI 与调度［CLI 与模型、调度与自动化、额度与容灾］、扩展与系统［插件与扩展、多端与连接、版本与更新、账户与安全］）。
 - **左下角订阅额度指示器例外（2026-12-10 制作人拍板锁定 · 2026-12-12 极简修订）**：作为对「左下角极简页脚」规则的唯一明确例外，在左下角头像旁（桌面侧栏同行右侧 `subscription-quota-trigger`，移动端收口于顶部头像旁 `mobile-subscription-quota-trigger`）常驻一个**安静克制的单色 CD 冷却圆盘图标**（无大块文字与红色/高饱和告警视觉强调），鼠标悬停或点击即可呼出紧凑浮动详情弹框（`subscription-quota-popover`，不遮挡主会话核心内容、移开/点外部/Esc 即关）；严禁借此例外平铺主题切换、连接状态、设置或退出等任何旧禁项。
-- **主题变量规范**：组件样式必须复用 `apps/web/src/index.css` 中的 `--gs-*` 变量与 `apps/web/src/lib/palettes.ts` 的 6 套调色板（`neutral / warm / obsidian / slate / sage / amber`），不得硬编码违和纯色。
+- **主题变量规范**：组件样式必须复用 `apps/web/src/index.css` 中的 `--gs-*` 变量与 `apps/web/src/lib/themes.ts` 的 32 套主题预设（`STUDIO_THEMES`，默认 `vs-code-dark-modern` / `vs-code-light-modern`；`lib/palettes.ts` 仅作兼容重导出桥接），不得硬编码违和纯色。
 
 ### 2. 协议、知识库与文件系统约束
 - **macOS 大小写去重保护**：`apps/server/src/services/project-knowledge-service.ts` 扫描知识库时必须保持 `(stat.dev, stat.ino)` 与大小写无关路径双重去重，防止 APFS 下 `docs/` 与 `Docs/` 重复入库。

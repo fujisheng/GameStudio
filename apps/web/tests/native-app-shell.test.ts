@@ -44,8 +44,8 @@ describe("Native App Shell contracts & Capacitor bridge", () => {
     expect(manifest.display).toBe("standalone");
     expect(manifest.display_override).toContain("standalone");
     expect(manifest.start_url).toBe("/");
-    expect(manifest.background_color).toBe("#0a0a0a");
-    expect(manifest.theme_color).toBe("#0a0a0a");
+    expect(manifest.background_color).toBe("#1f1f1f");
+    expect(manifest.theme_color).toBe("#1f1f1f");
     expect(manifest.icons?.some((icon) => icon.src === "/icon.svg")).toBe(true);
 
     const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
@@ -62,11 +62,9 @@ describe("Native App Shell contracts & Capacitor bridge", () => {
     expect(indexCss).toContain("env(safe-area-inset-");
     expect(indexCss).toContain(".gs-scroll-pane");
     expect(indexCss).toContain("overscroll-behavior: contain");
-    for (const palette of ["neutral", "warm", "obsidian", "slate", "sage", "amber"]) {
-      if (palette !== "neutral") {
-        expect(indexCss).toContain(`data-palette="${palette}"`);
-      }
-    }
+    expect(indexCss).toContain('html[data-theme="light"]');
+    expect(indexCss).toContain('html[data-theme="dark"]');
+    expect(indexCss).toContain("--gs-shell-frame");
 
     const capConfig = fs.readFileSync(
       path.join(REPO_ROOT, "apps/mobile/capacitor.config.ts"),

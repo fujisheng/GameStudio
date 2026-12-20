@@ -180,7 +180,7 @@ export class ChunkErrorBoundary extends Component<
         data-testid="chunk-error-boundary"
         className="gs-page h-dvh w-full overflow-hidden flex items-center justify-center p-6"
       >
-        <div className="w-full max-w-md rounded-2xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-6 shadow-lg space-y-4">
+        <div className="w-full max-w-md rounded-2xl bg-[var(--gs-surface-subtle)] p-6 space-y-4">
           <div className="space-y-1.5">
             <h2 className="text-base font-semibold text-[var(--gs-text-primary)]">
               {isChunk ? "检测到新版前端资源，需要刷新页面" : "页面渲染遇到异常"}
@@ -196,7 +196,7 @@ export class ChunkErrorBoundary extends Component<
               type="button"
               data-testid="chunk-error-reload-btn"
               onClick={this.handleReload}
-              className="px-3.5 py-2 rounded-lg text-xs font-medium bg-[var(--gs-accent)] text-white hover:opacity-90 transition cursor-pointer"
+              className="gs-btn-primary px-3.5 py-2 rounded-lg text-xs font-medium cursor-pointer"
             >
               清缓存并加载最新版
             </button>
@@ -204,7 +204,7 @@ export class ChunkErrorBoundary extends Component<
               <button
                 type="button"
                 onClick={this.handleRetry}
-                className="px-3 py-2 rounded-lg text-xs font-medium border border-[var(--gs-border)] text-[var(--gs-text-secondary)] hover:text-[var(--gs-text-primary)] transition cursor-pointer"
+                className="gs-btn-ghost px-3 py-2 rounded-lg text-xs font-medium cursor-pointer"
               >
                 尝试重新渲染
               </button>

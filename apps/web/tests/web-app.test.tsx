@@ -3677,10 +3677,11 @@ describe("@gamestudio/web PWA & Workbench", () => {
       });
       expect(dragRegions[0]).toBeTruthy();
       expect(document.documentElement.dataset.desktop).toBe("true");
-      expect(document.documentElement.dataset.palette).toBe("neutral");
+      expect(document.documentElement.dataset.studioTheme).toBe("vs-code-dark-modern");
+      expect(document.documentElement.dataset.palette).toBe("vs-code-dark-modern");
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
-        bgHex: "#0a0a0a",
+        bgHex: "#1f1f1f",
       });
 
       const settingsView = await openSettings(user, "appearance");
@@ -3692,32 +3693,42 @@ describe("@gamestudio/web PWA & Workbench", () => {
       await user.click(within(settingsView).getByTestId("theme-toggle-button"));
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
-        bgHex: "#0a0a0a",
+        bgHex: "#1f1f1f",
       });
 
-      // Settings preset gallery: switch to 暖岩灰 (warm), 苔原绿灰 (sage), then reset to default (neutral)
+      // Settings theme dropdown + live preview: switch to Tokyo Night, then Catppuccin Latte, then reset to default (vs-code-dark-modern)
       const appearanceCard = await within(settingsView).findByTestId(
         "settings-appearance-card",
       );
-      expect(within(appearanceCard).getByTestId("settings-palette-card-neutral")).toBeInTheDocument();
-      expect(within(appearanceCard).getByTestId("settings-palette-card-obsidian")).toBeInTheDocument();
-      expect(within(appearanceCard).getByTestId("settings-palette-card-slate")).toBeInTheDocument();
-      expect(within(appearanceCard).getByTestId("settings-palette-card-amber")).toBeInTheDocument();
-      await user.click(within(appearanceCard).getByTestId("settings-palette-card-warm"));
-      expect(document.documentElement.dataset.palette).toBe("warm");
-      expect(window.localStorage.getItem("gamestudio_palette")).toBe("warm");
+      const themeSelect = within(appearanceCard).getByTestId("settings-theme-select");
+      expect(themeSelect).toHaveAttribute("role", "combobox");
+      expect(within(appearanceCard).getByTestId("settings-theme-preview-stage")).toHaveAttribute(
+        "data-preview-theme-id",
+        "vs-code-dark-modern",
+      );
+
+      await user.click(themeSelect);
+      const listbox1 = await screen.findByTestId("settings-theme-listbox");
+      await user.click(within(listbox1).getByTestId("settings-theme-option-tokyo-night"));
+      expect(document.documentElement.dataset.studioTheme).toBe("tokyo-night");
+      expect(document.documentElement.dataset.palette).toBe("tokyo-night");
+      expect(window.localStorage.getItem("gamestudio_studio_theme_id")).toBe("tokyo-night");
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
-        bgHex: "#110f0d",
+        bgHex: "#1a1b26",
       });
 
-      await user.click(within(appearanceCard).getByTestId("settings-palette-card-sage"));
-      expect(document.documentElement.dataset.palette).toBe("sage");
-      expect(window.localStorage.getItem("gamestudio_palette")).toBe("sage");
+      await user.click(themeSelect);
+      const listbox2 = await screen.findByTestId("settings-theme-listbox");
+      await user.click(within(listbox2).getByTestId("settings-theme-option-catppuccin-latte"));
+      expect(document.documentElement.dataset.theme).toBe("light");
+      expect(document.documentElement.dataset.studioTheme).toBe("catppuccin-latte");
+      expect(window.localStorage.getItem("gamestudio_studio_theme_id")).toBe("catppuccin-latte");
 
-      await user.click(within(appearanceCard).getByTestId("settings-palette-reset-button"));
-      expect(document.documentElement.dataset.palette).toBe("neutral");
-      expect(window.localStorage.getItem("gamestudio_palette")).toBe("neutral");
+      await user.click(within(appearanceCard).getByTestId("settings-theme-reset-button"));
+      expect(document.documentElement.dataset.theme).toBe("dark");
+      expect(document.documentElement.dataset.studioTheme).toBe("vs-code-dark-modern");
+      expect(window.localStorage.getItem("gamestudio_studio_theme_id")).toBe("vs-code-dark-modern");
     } finally {
       delete win.__TAURI_INTERNALS__;
       delete document.documentElement.dataset.desktop;
@@ -5484,7 +5495,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
 
     const themeMeta = document.head.querySelector('meta[name="theme-color"]');
-    expect(themeMeta?.getAttribute("content")).toBe("#0a0a0a");
+    expect(themeMeta?.getAttribute("content")).toBe("#1f1f1f");
 
     const settingsView = await openSettings(user, "appearance");
     expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
@@ -5500,19 +5511,22 @@ describe("@gamestudio/web PWA & Workbench", () => {
     await user.click(within(settingsView).getByTestId("theme-toggle-button"));
     expect(themeMeta?.getAttribute("content")).toBe("#ffffff");
     await user.click(within(settingsView).getByTestId("theme-toggle-button"));
-    expect(themeMeta?.getAttribute("content")).toBe("#0a0a0a");
+    expect(themeMeta?.getAttribute("content")).toBe("#1f1f1f");
 
     const appearanceCard = await within(settingsView).findByTestId(
       "settings-appearance-card",
     );
-    await user.click(within(appearanceCard).getByTestId("settings-palette-card-warm"));
-    expect(themeMeta?.getAttribute("content")).toBe("#110f0d");
+    const themeSelect = within(appearanceCard).getByTestId("settings-theme-select");
+    await user.click(themeSelect);
+    await user.click(within(await screen.findByTestId("settings-theme-listbox")).getByTestId("settings-theme-option-gruvbox-dark"));
+    expect(themeMeta?.getAttribute("content")).toBe("#282828");
 
-    await user.click(within(appearanceCard).getByTestId("settings-palette-card-slate"));
-    expect(themeMeta?.getAttribute("content")).toBe("#0c1018");
+    await user.click(themeSelect);
+    await user.click(within(await screen.findByTestId("settings-theme-listbox")).getByTestId("settings-theme-option-tokyo-night"));
+    expect(themeMeta?.getAttribute("content")).toBe("#1a1b26");
 
-    await user.click(within(appearanceCard).getByTestId("settings-palette-reset-button"));
-    expect(themeMeta?.getAttribute("content")).toBe("#0a0a0a");
+    await user.click(within(appearanceCard).getByTestId("settings-theme-reset-button"));
+    expect(themeMeta?.getAttribute("content")).toBe("#1f1f1f");
 
     await user.click(screen.getByTestId("project-view-tab-chat"));
     await user.click(await screen.findByTestId("open-execution-drawer-button"));
@@ -5635,7 +5649,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       const mobileHeader = await screen.findByTestId("mobile-app-header");
       await waitFor(() => {
         expect(statusSetStyle).toHaveBeenCalledWith({ style: "DARK" });
-        expect(statusSetBg).toHaveBeenCalledWith({ color: "#0a0a0a" });
+        expect(statusSetBg).toHaveBeenCalledWith({ color: "#1f1f1f" });
       });
 
       await user.click(

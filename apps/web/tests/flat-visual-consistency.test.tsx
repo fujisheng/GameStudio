@@ -8,7 +8,6 @@ import {
   applyStudioThemeAttributes,
   getFlatButtonClass,
   getFlatControlSizeClass,
-  type StudioThemeMode,
 } from "../src/lib/theme-tokens";
 import {
   computeSelectPopoverPosition,
@@ -259,14 +258,12 @@ describe("2. <StudioSelect /> Rendering, Portal Listbox, Keyboard & A11y", () =>
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("maintains theme and palette DOM attributes and flat control helper tokens across all 12 combinations", () => {
-    const themes: StudioThemeMode[] = ["light", "dark"];
-    for (const theme of themes) {
-      for (const preset of STUDIO_PALETTES) {
-        applyStudioThemeAttributes(document.documentElement, theme, preset.id);
-        expect(document.documentElement.dataset.theme).toBe(theme);
-        expect(document.documentElement.dataset.palette).toBe(preset.id);
-      }
+  it("maintains theme and palette DOM attributes and flat control helper tokens across all 32 themes", () => {
+    for (const preset of STUDIO_PALETTES) {
+      applyStudioThemeAttributes(document.documentElement, preset.id);
+      expect(document.documentElement.dataset.theme).toBe(preset.mode);
+      expect(document.documentElement.dataset.studioTheme).toBe(preset.id);
+      expect(document.documentElement.dataset.palette).toBe(preset.id);
     }
     expect(getFlatButtonClass("primary")).toBe("gs-btn-primary");
     expect(getFlatButtonClass("danger")).toBe("gs-btn-danger");

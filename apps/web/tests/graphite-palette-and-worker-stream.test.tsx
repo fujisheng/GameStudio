@@ -5,7 +5,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkerStreamEntry } from "@gamestudio/protocol";
 import { WorkerLiveChatPanel } from "../src/components/WorkerLiveChatPanel";
-import { STUDIO_PALETTES } from "../src/lib/palettes";
+import {
+  DEFAULT_STUDIO_THEME_ID,
+  STUDIO_THEMES,
+} from "../src/lib/themes";
 import {
   DEFAULT_STUDIO_THEME,
   readInitialStudioPalette,
@@ -146,7 +149,7 @@ describe("1. Reference Graphite Palette, Default Dark Theme & One-Time Storage M
   it("defaults studio theme to dark and migrates legacy unversioned preferences cleanly", () => {
     expect(DEFAULT_STUDIO_THEME).toBe("dark");
     expect(STUDIO_THEME_VERSION_KEY).toBe("gamestudio_theme_version");
-    expect(STUDIO_THEME_VERSION).toBe("2");
+    expect(STUDIO_THEME_VERSION).toBe("3");
 
     expect(resolveStudioTheme(null)).toBe("dark");
     expect(resolveStudioTheme(undefined)).toBe("dark");
@@ -154,71 +157,73 @@ describe("1. Reference Graphite Palette, Default Dark Theme & One-Time Storage M
     expect(resolveStudioTheme("dark")).toBe("dark");
     expect(resolveStudioTheme("light")).toBe("light");
 
-    // Empty storage defaults to dark / neutral
+    // Empty storage defaults to dark / vs-code-dark-modern
     const emptyStorage = makeMemoryStorage();
     expect(readInitialStudioTheme(emptyStorage)).toBe("dark");
-    expect(readInitialStudioPalette(emptyStorage)).toBe("neutral");
+    expect(readInitialStudioPalette(emptyStorage)).toBe(DEFAULT_STUDIO_THEME_ID);
 
-    // Legacy unversioned light + warm migrates once to dark / neutral
+    // Legacy unversioned light + warm migrates once to dark / vs-code-dark-modern
     const legacyStorage = makeMemoryStorage({
       gamestudio_theme: "light",
       gamestudio_palette: "warm",
     });
     expect(readInitialStudioTheme(legacyStorage)).toBe("dark");
-    expect(readInitialStudioPalette(legacyStorage)).toBe("neutral");
+    expect(readInitialStudioPalette(legacyStorage)).toBe("vs-code-dark-modern");
 
-    // Versioned user choice is preserved faithfully
-    const versionedStorage = makeMemoryStorage({
+    // v2 versioned choice migrates cleanly to nearest v3 theme
+    const v2Storage = makeMemoryStorage({
       gamestudio_theme_version: "2",
       gamestudio_theme: "light",
       gamestudio_palette: "warm",
     });
-    expect(readInitialStudioTheme(versionedStorage)).toBe("light");
-    expect(readInitialStudioPalette(versionedStorage)).toBe("warm");
+    expect(readInitialStudioTheme(v2Storage)).toBe("light");
+    expect(readInitialStudioPalette(v2Storage)).toBe("rose-pine-dawn");
+
+    // v3 versioned user choice is preserved faithfully
+    const v3Storage = makeMemoryStorage({
+      gamestudio_theme_version: "3",
+      gamestudio_studio_theme_id: "tokyo-night",
+    });
+    expect(readInitialStudioTheme(v3Storage)).toBe("dark");
+    expect(readInitialStudioPalette(v3Storage)).toBe("tokyo-night");
   });
 
-  it("matches Orca-inspired neutral color tokens in index.css and neutral swatches in palettes.ts", () => {
+  it("matches VS Code Dark Modern default color tokens in index.css and themes.ts", () => {
     const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
     const darkVars = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="dark"]'));
     const lightVars = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="light"]'));
 
-    expect(darkVars["--gs-bg"]).toBe("#0a0a0a");
-    expect(darkVars["--gs-sidebar"]).toBe("#171717");
+    expect(darkVars["--gs-bg"]).toBe("#1f1f1f");
+    expect(darkVars["--gs-sidebar"]).toBe("#181818");
     expect(darkVars["--gs-topbar-bg"]).toBe("var(--gs-bg)");
-    expect(darkVars["--gs-surface"]).toBe("#141414");
-    expect(darkVars["--gs-surface-subtle"]).toBe("#1f1f1f");
-    expect(darkVars["--gs-surface-hover"]).toBe("#2a2a2a");
-    expect(darkVars["--gs-surface-elevated"]).toBe("#1c1c1c");
-    expect(darkVars["--gs-composer"]).toBe("#141414");
-    expect(darkVars["--gs-text"]).toBe("#f0f0f0");
-    expect(darkVars["--gs-text-secondary"]).toBe("#b8b8b8");
-    expect(darkVars["--gs-text-muted"]).toBe("#949494");
-    expect(darkVars["--gs-accent"]).toBe("#e5e5e5");
-    expect(darkVars["--gs-accent-fg"]).toBe("#171717");
-    expect(darkVars["--gs-code-text"]).toBe("#4493f8");
-    expect(darkVars["--gs-terminal-bg"]).toBe("#080808");
-    expect(darkVars["--gs-terminal-header"]).toBe("#141414");
+    expect(darkVars["--gs-surface"]).toBe("#242424");
+    expect(darkVars["--gs-surface-subtle"]).toBe("#2b2b2b");
+    expect(darkVars["--gs-surface-hover"]).toBe("#323232");
+    expect(darkVars["--gs-surface-elevated"]).toBe("#292929");
+    expect(darkVars["--gs-composer"]).toBe("#252526");
+    expect(darkVars["--gs-text"]).toBe("#d4d4d4");
+    expect(darkVars["--gs-text-secondary"]).toBe("#b4b4b4");
+    expect(darkVars["--gs-text-muted"]).toBe("#9c9c9c");
+    expect(darkVars["--gs-accent"]).toBe("#0078d4");
+    expect(darkVars["--gs-accent-fg"]).toBe("#ffffff");
+    expect(darkVars["--gs-code-text"]).toBe("#4fc1ff");
+    expect(darkVars["--gs-terminal-bg"]).toBe("#181818");
+    expect(darkVars["--gs-terminal-header"]).toBe("#202020");
 
     expect(lightVars["--gs-bg"]).toBe("#ffffff");
-    expect(lightVars["--gs-sidebar"]).toBe("#f5f5f5");
+    expect(lightVars["--gs-sidebar"]).toBe("#f8f8f8");
     expect(lightVars["--gs-topbar-bg"]).toBe("var(--gs-bg)");
     expect(lightVars["--gs-surface"]).toBe("#ffffff");
-    expect(lightVars["--gs-accent"]).toBe("#171717");
-    expect(lightVars["--gs-code-text"]).toBe("#0969da");
+    expect(lightVars["--gs-accent"]).toBe("#005fb8");
+    expect(lightVars["--gs-code-text"]).toBe("#005fb8");
 
-    const neutral = STUDIO_PALETTES[0]!;
-    expect(neutral.id).toBe("neutral");
-    expect(neutral.swatches.dark).toEqual({
-      bg: "#0a0a0a",
-      sidebar: "#171717",
-      surface: "#141414",
-      accent: "#e5e5e5",
-    });
-    expect(neutral.swatches.light).toEqual({
-      bg: "#ffffff",
-      sidebar: "#f5f5f5",
-      surface: "#ffffff",
-      accent: "#171717",
+    const defaultTheme = STUDIO_THEMES[0]!;
+    expect(defaultTheme.id).toBe("vs-code-dark-modern");
+    expect(defaultTheme.swatches).toEqual({
+      bg: "#1f1f1f",
+      sidebar: "#181818",
+      surface: "#242424",
+      accent: "#0078d4",
     });
 
     const desktopDockBlock = extractCssBlock(indexCss, ".gs-desktop-dock");

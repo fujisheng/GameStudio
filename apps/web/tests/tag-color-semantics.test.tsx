@@ -10,7 +10,10 @@ import type {
   SkillReadinessReport,
   TaskReportDiffFileSummary,
 } from "@gamestudio/protocol";
-import { STUDIO_PALETTES } from "../src/lib/palettes";
+import {
+  buildThemeCssVariables,
+  STUDIO_THEMES,
+} from "../src/lib/themes";
 import { getDiffFileStatusMeta } from "../src/lib/report-diff-utils";
 import { priorityBadgeClass, taskStatusBadgeClass } from "../src/lib/format";
 import { buildCapabilityToolInventory } from "../src/lib/capability-tools";
@@ -351,33 +354,27 @@ describe("Tag & Badge Color Semantics Governance", () => {
       expect(violations).toEqual([]);
     });
 
-    it("ensures --gs-text-secondary on --gs-surface-subtle satisfies WCAG AA (>= 4.5) across all 12 theme/palette combos", () => {
+    it("ensures --gs-text-secondary on --gs-surface-subtle satisfies WCAG AA (>= 4.5) across all 32 themes", () => {
       const css = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
       const baseVarsByTheme = {
         light: extractCssVars(extractCssBlock(css, 'html[data-theme="light"]')),
         dark: extractCssVars(extractCssBlock(css, 'html[data-theme="dark"]')),
       };
 
-      for (const theme of ["light", "dark"] as const) {
-        for (const palette of STUDIO_PALETTES) {
-          const selector =
-            palette.id === "neutral"
-              ? `html[data-theme="${theme}"]`
-              : `html[data-palette="${palette.id}"][data-theme="${theme}"]`;
-          const vars = {
-            ...baseVarsByTheme[theme],
-            ...extractCssVars(extractCssBlock(css, selector)),
-          };
-          const fg = vars["--gs-text-secondary"]!;
-          const bg = vars["--gs-surface-subtle"]!;
-          expect(fg, `${palette.id}/${theme} --gs-text-secondary`).toMatch(/^#[0-9a-f]{6}$/i);
-          expect(bg, `${palette.id}/${theme} --gs-surface-subtle`).toMatch(/^#[0-9a-f]{6}$/i);
-          const ratio = contrastRatio(fg, bg);
-          expect(
-            ratio,
-            `${palette.id}/${theme} neutral tag contrast (${fg} on ${bg})`,
-          ).toBeGreaterThanOrEqual(4.5);
-        }
+      for (const preset of STUDIO_THEMES) {
+        const vars = {
+          ...baseVarsByTheme[preset.mode],
+          ...buildThemeCssVariables(preset),
+        };
+        const fg = vars["--gs-text-secondary"]!;
+        const bg = vars["--gs-surface-subtle"]!;
+        expect(fg, `${preset.id} --gs-text-secondary`).toMatch(/^#[0-9a-f]{6}$/i);
+        expect(bg, `${preset.id} --gs-surface-subtle`).toMatch(/^#[0-9a-f]{6}$/i);
+        const ratio = contrastRatio(fg, bg);
+        expect(
+          ratio,
+          `${preset.id} neutral tag contrast (${fg} on ${bg})`,
+        ).toBeGreaterThanOrEqual(4.5);
       }
     });
   });

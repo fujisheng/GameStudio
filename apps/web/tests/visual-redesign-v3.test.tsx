@@ -2,7 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { STUDIO_PALETTES, type StudioPaletteId } from "../src/lib/palettes";
+import {
+  DEFAULT_DARK_THEME_ID,
+  DEFAULT_LIGHT_THEME_ID,
+  getStudioTheme,
+  STUDIO_THEMES,
+} from "../src/lib/themes";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
 const COMPONENTS_DIR = path.join(WEB_ROOT, "src/components");
@@ -67,7 +72,7 @@ describe("Visual Redesign v3: Design System Tokens, Material Layer & Full-Site H
     }
   });
 
-  it("keeps STUDIO_PALETTES swatches strictly synchronized with index.css across all 6 palettes x 2 themes", () => {
+  it("keeps STUDIO_THEMES default dark/light tokens strictly synchronized with index.css and validates all 32 theme swatches", () => {
     const baseLight = extractCssVars(
       extractCssBlock(indexCss, 'html[data-theme="light"]'),
     );
@@ -75,41 +80,31 @@ describe("Visual Redesign v3: Design System Tokens, Material Layer & Full-Site H
       extractCssBlock(indexCss, 'html[data-theme="dark"]'),
     );
 
-    const palettes: StudioPaletteId[] = [
-      "neutral",
-      "warm",
-      "obsidian",
-      "slate",
-      "sage",
-      "amber",
-    ];
+    const defaultDark = getStudioTheme(DEFAULT_DARK_THEME_ID);
+    const defaultLight = getStudioTheme(DEFAULT_LIGHT_THEME_ID);
 
-    for (const preset of STUDIO_PALETTES) {
-      expect(palettes).toContain(preset.id);
-      for (const theme of ["light", "dark"] as const) {
-        const base = theme === "light" ? baseLight : baseDark;
-        const override =
-          preset.id === "neutral"
-            ? {}
-            : extractCssVars(
-                extractCssBlock(
-                  indexCss,
-                  `html[data-palette="${preset.id}"][data-theme="${theme}"]`,
-                ),
-              );
-        const merged = { ...base, ...override };
-        const swatch = preset.swatches[theme];
-        expect(swatch.bg.toLowerCase()).toBe(merged["--gs-bg"]?.toLowerCase());
-        expect(swatch.sidebar.toLowerCase()).toBe(
-          merged["--gs-sidebar"]?.toLowerCase(),
-        );
-        expect(swatch.surface.toLowerCase()).toBe(
-          merged["--gs-surface"]?.toLowerCase(),
-        );
-        expect(swatch.accent.toLowerCase()).toBe(
-          merged["--gs-accent"]?.toLowerCase(),
-        );
-      }
+    for (const [preset, cssVars] of [
+      [defaultDark, baseDark],
+      [defaultLight, baseLight],
+    ] as const) {
+      expect(preset.swatches.bg.toLowerCase()).toBe(cssVars["--gs-bg"]?.toLowerCase());
+      expect(preset.swatches.sidebar.toLowerCase()).toBe(
+        cssVars["--gs-sidebar"]?.toLowerCase(),
+      );
+      expect(preset.swatches.surface.toLowerCase()).toBe(
+        cssVars["--gs-surface"]?.toLowerCase(),
+      );
+      expect(preset.swatches.accent.toLowerCase()).toBe(
+        cssVars["--gs-accent"]?.toLowerCase(),
+      );
+    }
+
+    expect(STUDIO_THEMES.length).toBeGreaterThanOrEqual(30);
+    for (const preset of STUDIO_THEMES) {
+      expect(preset.swatches.bg).toBe(preset.tokens.bg);
+      expect(preset.swatches.sidebar).toBe(preset.tokens.sidebar);
+      expect(preset.swatches.surface).toBe(preset.tokens.surface);
+      expect(preset.swatches.accent).toBe(preset.tokens.accent);
     }
   });
 

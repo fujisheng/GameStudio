@@ -1,19 +1,19 @@
 ---
 status: canonical
-version: 3.0
+version: 3.1
 ---
 
-# GameStudio UI 设计规范与基准参考（v3 · Orca Visual Language）
+# GameStudio UI 设计规范与基准参考（v3.1 · Flat Multi-Theme System）
 
-本文档定义 GameStudio 桌面端与 Web 端唯一现行 UI 视觉与布局约束。v3 采用 Orca 极简中性视觉语言（仅借鉴视觉系统、排版、留白与层级，不使用 Orca 品牌/Logo/资产），同时完整保留既有三栏布局、设置架构、极简页脚与所有功能测试契约。所有界面改动均须满足下列几何与色彩规则，历史基准图保留于 `docs/art/ui-reference/`（v3 实机截图归档于 `artifacts/item16-orca-redesign/`）。
+本文档定义 GameStudio 桌面端与 Web 端唯一现行 UI 视觉与布局约束。v3.1 在保留既有三栏布局、设置架构、极简页脚与所有功能测试契约的前提下，升级为 **32 套 Orca 灵感预设主题体系（默认 VS Code Dark Modern）** 与 **无框扁平化设计语言（Flat / No-Box）**——通过微弱色阶对比与留白而非显眼框线/分割线组织层级（仅借鉴配色思路与名称，不使用 Orca 品牌/Logo/资产）。历史基准图保留于 `docs/art/ui-reference/`（v3.1 实机截图归档于 `artifacts/item17-themes-qa/`）。
 
 ## 1. 核心三栏几何、Shell Card 框架与防遮挡硬约束
 
 1. **桌面三栏 flex 布局与 Shell Card 浮岛框架（`AppShell.tsx`）**：
    - **桌面外框（`.gs-page`）**：桌面端（`>=1024px`）使用 `--gs-shell-frame` 作为统一外框底色（与左侧导航栏无缝融合，无竖向 `border-r` 割裂线）。
    - **左侧项目树导航栏**：桌面端默认宽度 `252px`（`DEFAULT_LEFT_SIDEBAR_WIDTH = 252`），支持鼠标拖拽句柄（`data-testid="left-sidebar-resize-handle"`）在 `200px .. 420px` 区间内调整宽度（跨会话持久化于 `localStorage` `gamestudio_left_sidebar_width`，双击句柄或设置中心重置回 `252px`，支持键盘 `ArrowLeft`/`ArrowRight`/`Home`/`End`/`Enter`）；激活态仅使用单一柔和填充（`--gs-sidebar-active`），移除左侧竖条、暗色内嵌描边与双色图标堆叠，图标保持冷静不透明度（空闲 `0.55` → 悬停 `0.85` → 激活 `1`）。
-   - **中间主工作区 Shell Card（`.gs-shell-card`）**：桌面端包裹在 `--gs-shell-inset: 6px` 内边距与 `--gs-shell-radius: 8px` 圆角、`1px solid var(--gs-border)` 边框卡片内（侧栏展开时左内距为 `0`，收起时恢复 `6px`）；保留至少 `340px` 最小可读宽度（`MIN_MAIN_CANVAS_WIDTH = 340`）。顶部栏紧凑收束至 `36px`（`h-9`；macOS Tauri Overlay 为 `40px` / `h-10` 并保留 `pl-[78px]` 红绿灯避让区），工具触发按钮改为无边框幽灵图标按钮（`weight="regular"`）。
-   - **右侧伴生停靠栏与极窄工具栏（`components/right-dock/RightDockHost.tsx`、`RightDockUtilityRail` 与 `lib/right-dock/` 注册表；旧 `ExecutionInspectorDrawer.tsx`、`TaskInspectorDrawer.tsx`、`PluginDockDrawerHost.tsx` 保留为兼容包装）**：桌面端**必须采用文档流内并排停靠（non-overlay flex dock）**，统一通过 `registerRightDockPane` / `useRightDockPanes` / `rightDockReducer` 驱动多标签页（支持横向滚动、单项关闭、中键关闭、全部关闭、加宽切换、`Cmd+.` / `Esc` 折叠与跨视图/项目保留标签，`browser` 面板 `keepAlive` 保活；游戏试玩预览仍固定留在左/中主画布）。使用与主工作区对称的伴生 Shell Card 几何（`6px` 外/上/下间距、`8px` 圆角、`1px solid var(--gs-border)`、`background-color: var(--gs-surface)`、`box-shadow: none`），将 `overflow-hidden rounded-[inherit]` 置于内层容器以避免裁切 `PanelResizeHandle`。默认宽度 `420px`（`DEFAULT_RIGHT_PANEL_WIDTH = 420`），拖拽调节范围 `340px .. 680px`（持久化于 `gamestudio_right_panel_width`），浏览器式标签栏头部与主顶部条齐平（`h-10 lg:h-9 px-1.5`）；最右侧常驻 `w-10` 无边框工具栏（融入 `--gs-shell-frame` 外框）仅暴露「内置浏览器」与「连接器」两个入口（`nav-ego-browser` 不再置于左侧栏）。
+   - **中间主工作区 Shell Card（`.gs-shell-card`）**：桌面端包裹在 `--gs-shell-inset: 6px` 内边距与 `--gs-shell-radius: 8px` 圆角、`border: none` 卡片内（侧栏展开时左内距为 `0`，收起时恢复 `6px`），完全依赖 `--gs-shell-frame` 与 `--gs-bg` 的柔和色阶区分区域，**不再绘制显眼外框线**；保留至少 `340px` 最小可读宽度（`MIN_MAIN_CANVAS_WIDTH = 340`）。顶部栏紧凑收束至 `36px`（`h-9`；macOS Tauri Overlay 为 `40px` / `h-10` 并保留 `pl-[78px]` 红绿灯避让区），移除底部分割线 `border-b`，工具触发按钮改为无边框幽灵图标按钮（`weight="regular"`）。
+   - **右侧伴生停靠栏与极窄工具栏（`components/right-dock/RightDockHost.tsx`、`RightDockUtilityRail` 与 `lib/right-dock/` 注册表；旧 `ExecutionInspectorDrawer.tsx`、`TaskInspectorDrawer.tsx`、`PluginDockDrawerHost.tsx` 保留为兼容包装）**：桌面端**必须采用文档流内并排停靠（non-overlay flex dock）**，统一通过 `registerRightDockPane` / `useRightDockPanes` / `rightDockReducer` 驱动多标签页（支持横向滚动、单项关闭、中键关闭、全部关闭、加宽切换、`Cmd+.` / `Esc` 折叠与跨视图/项目保留标签，`browser` 面板 `keepAlive` 保活；游戏试玩预览仍固定留在左/中主画布）。使用与主工作区对称的伴生无框 Shell Card 几何（`6px` 外/上/下间距、`8px` 圆角、`border: none`、`background-color: var(--gs-surface)`、`box-shadow: none`），将 `overflow-hidden rounded-[inherit]` 置于内层容器以避免裁切 `PanelResizeHandle`。默认宽度 `420px`（`DEFAULT_RIGHT_PANEL_WIDTH = 420`），拖拽调节范围 `340px .. 680px`（持久化于 `gamestudio_right_panel_width`），浏览器式标签栏头部与主顶部条齐平（`h-10 lg:h-9 px-1.5`，无底部分割线，激活标签使用柔和底色填充而非 1px 描边）；最右侧常驻 `w-10` 无边框工具栏（融入 `--gs-shell-frame` 外框）仅暴露「内置浏览器」与「连接器」两个入口（`nav-ego-browser` 不再置于左侧栏）。
 2. **macOS 原生窗口拖拽区预留（`apps/desktop/src-tauri/tauri.conf.json`）**：
    - 桌面窗体启用 `titleBarStyle: "Overlay"` 与 `hiddenTitle: true`（`trafficLightPosition: { x: 16, y: 24 }`），左侧栏顶部与主顶部条须保留 `data-tauri-drag-region` 且避开红绿灯点击区。
 
@@ -26,7 +26,7 @@ version: 3.0
    - 通过头像菜单“设置”（`data-testid="nav-settings"`）进入统一设置中心，支持即时关键词搜索（`settings-search-input`）与按职责聚合的 **3 组 9 分类** 左侧导航（窄屏自动收敛为顶部胶囊横排）：
      - **工作台**：
        1. `常规`（`general`：Agent 输出语言、发送消息快捷键、专业工程视图、待我拍板桌面提醒）
-       2. `外观与排版`（`appearance`：明暗主题、6 套预设调色板、三域字体与实时排版预览、左右两侧栏默认宽度）
+       2. `外观与排版`（`appearance`：32 套深浅主题可搜索下拉框与实时「切换预览」、三域字体与实时排版预览、左右两侧栏默认宽度）
      - **AI 与调度**：
        3. `CLI 与模型`（`models`：本机订阅 CLI 探测、总控与默认 Worker 模型、按研发岗位分配及每岗位备选链）
        4. `调度与自动化`（`dispatch`：信任模式、快路径调度、最大并发/重试/卡死超时、跨 CLI 协作开关、代码合入策略、系统自进化）
@@ -37,15 +37,27 @@ version: 3.0
        8. `版本与更新`（`updates`：当前版本指纹、更新通道与检查、自有镜像/GitHub 同步与版本回滚）
        9. `账户与安全`（`account`：当前登录身份与口令修改、工作区刷新与退出登录）
 
-## 3. 主题色板与 Design Tokens（`apps/web/src/index.css` & `lib/palettes.ts`）
+## 3. 32 套主题体系与扁平无框 Design Tokens（`apps/web/src/lib/themes.ts` & `index.css`）
 
-- **默认主题与中性色基准（`neutral`，默认 Dark）**：
-  - **Dark**：主画布 `--gs-bg: #0a0a0a`、外框/侧栏 `--gs-shell-frame / --gs-sidebar: #171717`、面板/右停靠栏 `--gs-surface / .gs-desktop-dock: #141414`、强调主色 `--gs-accent: #e5e5e5`。
-  - **Light**：主画布 `--gs-bg: #ffffff`、外框/侧栏 `--gs-shell-frame / --gs-sidebar: #f5f5f5`、面板/右停靠栏 `--gs-surface / .gs-desktop-dock: #ffffff`、强调主色 `--gs-accent: #171717`。
-- **Shell Card 与实色浮层令牌**：新增 `--gs-shell-frame`、`--gs-shell-inset: 6px`、`--gs-shell-radius: 8px`、`--gs-sidebar-active`、`--gs-topbar-bg: var(--gs-bg)`；保留 `--gs-glass-*` 变量名向后兼容但将 `--gs-glass-blur: 0px` 归零，所有浮层/菜单/弹框/抽屉均采用实色高对比底面，**全站 CSS 零 `backdrop-filter`**。
-- **语义变量前缀 `--gs-*`**：严禁在 TSX 组件中硬编码 Tailwind 色值、hex、`backdrop-blur*` 或 `shadow-(2xs..2xl)`，必须通过 `--gs-*` 语义令牌适配 6 套调色板 × Light/Dark 全部 12 组组合。
-- **子 Worker 会话详情展示**：`WorkerLiveChatPanel.tsx` 采用无框内联过程折叠行（`.gs-worker-disclosure`，末尾 `›` 箭头）、去重复说话人横幅的纯净正文流、冷灰蓝工具目标与居中圆形回到底部按钮，编辑卡片（`.gs-editorial-card`）采用 `2px` 细左导轨与克制底色混合（`14%–18%`），与全站会话质感同源统一。
-- **6 套内置调色板（全部围绕 Orca 层级重新调校）**：`neutral`（中性灰，默认）、`warm`（暖岩灰）、`obsidian`（极夜黑）、`slate`（静谧蓝灰）、`sage`（苔原绿灰）、`amber`（琥珀砂灰）。
+- **默认主题（`vs-code-dark-modern` / 浅色默认 `vs-code-light-modern`）**：
+  - **Dark（`vs-code-dark-modern`）**：主画布 `--gs-bg: #1f1f1f`、外框/侧栏 `--gs-shell-frame / --gs-sidebar: #181818`、面板/右停靠栏 `--gs-surface / .gs-desktop-dock: #242424`、强调主色 `--gs-accent: #0078d4`。
+  - **Light（`vs-code-light-modern`）**：主画布 `--gs-bg: #ffffff`、外框/侧栏 `--gs-shell-frame / --gs-sidebar: #f8f8f8`、面板/右停靠栏 `--gs-surface / .gs-desktop-dock: #ffffff`、强调主色 `--gs-accent: #005fb8`。
+- **32 套内置主题（`STUDIO_THEMES`，21 深色 + 11 浅色，全部通过 WCAG 对比度门禁）**：
+  - **VS Code 系列**：VS Code Dark Modern（默认）、VS Code Dark+、VS Code Light Modern、VS Code Light+
+  - **GitHub 系列**：GitHub Dark Default / Dimmed / High Contrast、GitHub Light Default / High Contrast
+  - **Ayu 系列**：Ayu Dark / Mirage / Light
+  - **Catppuccin 系列**：Catppuccin Mocha / Macchiato / Frappé / Latte
+  - **Classic 系列**：Tokyo Night、One Dark / One Light、Dracula、Nord、Night Owl、Rosé Pine / Rosé Pine Dawn、Gruvbox Dark / Light、Everforest Dark、Solarized Dark / Light、Synthwave '84
+  - **Studio 系列**：Studio Neutral Dark / Light（保留原极简中性风格）
+- **主题下拉选择器与实时「切换预览」（`ThemePickerSection.tsx`）**：
+  - `外观与排版` 中采用可搜索、按深色/浅色分组的自定义 Portal 下拉框（`role="combobox"`，零原生 `<select>`），每个选项展示 3 点色块预览与家族标签。
+  - 下拉框下方常驻「切换预览」微缩工作台卡片（使用作用域 CSS 变量渲染侧栏、会话气泡、代码芯片、状态胶囊、输入框与右侧伴生栏）；悬停或键盘方向键浏览时实时预览，点击/回车立即全站生效并按 `v3` schema 持久化至 `localStorage`（并分别记忆最近深色/浅色主题以便快速模式切换；旧 `v2` 6 调色板自动平滑迁移至对应新主题）。
+- **扁平无框（Flat / No-Box）与极弱分割令牌**：
+  - 常规深/浅主题大幅压低边框不透明度：`--gs-border-subtle: 2.5%`、`--gs-hairline: 4%–4.5%`、`--gs-border: 5.5%–6.5%`、`--gs-border-strong: 12%–13%`（高对比主题适度提升至无障碍可读区间）。
+  - 主工作区 Shell Card、右停靠栏、侧栏、顶栏、标签栏、常规卡片（`.gs-card` / `.gs-starter-card` / `.gs-editorial-card` / `.gs-board-card`）、徽章（`.gs-badge`）、幽灵按钮（`.gs-btn-ghost`）及设置组容器（`.gs-settings-list`）静息态**零显眼框线与阴影**，仅以背景色阶、间距、排版字重区分层次；将视觉强调严格留给主操作按钮（`.gs-btn-primary`）、激活导航/标签、聚焦环（`--gs-ring`）与语义状态。
+- **Shell Card 与实色浮层令牌**：保留 `--gs-shell-frame`、`--gs-shell-inset: 6px`、`--gs-shell-radius: 8px`、`--gs-sidebar-active`、`--gs-topbar-bg: var(--gs-bg)` 与 `--gs-glass-*` 兼容变量（`--gs-glass-blur: 0px` 归零），全站 CSS **零 `backdrop-filter`**。
+- **语义变量前缀 `--gs-*`**：严禁在 TSX 组件中硬编码 Tailwind 色值、hex、`backdrop-blur*` 或 `shadow-(2xs..2xl)`；色块预览一律经 `getThemeSwatchStyle` 通过 CSS 变量透传。
+- **子 Worker 会话详情展示**：`WorkerLiveChatPanel.tsx` 采用无框内联过程折叠行（`.gs-worker-disclosure`，末尾 `›` 箭头）、去重复说话人横幅的纯净正文流、冷灰蓝工具目标与居中圆形回到底部按钮，编辑卡片（`.gs-editorial-card`）采用 `2px` 细左导轨与克制底色混合（无外框描边），与全站会话质感同源统一。
 
 ## 4. 视觉验收基准图清单（`docs/art/ui-reference/`）
 

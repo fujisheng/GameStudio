@@ -49,12 +49,12 @@ html[data-theme="dark"] .gs-mobile-grouped-list {
 /* Unified mobile pulse strip & header blending */
 .gs-mobile-header {
   background-color: var(--gs-bg);
-  border-color: var(--gs-hairline);
+  border-color: var(--gs-border-subtle);
 }
 
 .gs-mobile-pulse-strip {
-  background-color: var(--gs-surface);
-  border-color: var(--gs-hairline);
+  background-color: var(--gs-surface-subtle);
+  border-color: transparent;
   box-shadow: none;
 }
 
@@ -78,7 +78,7 @@ html[data-theme="dark"] .gs-mobile-grouped-list {
 
 .gs-mobile-filter-pill {
   background-color: var(--gs-surface-subtle);
-  border: 1px solid var(--gs-border);
+  border: 1px solid transparent;
   color: var(--gs-text-secondary);
   transition:
     background-color var(--gs-dur-fast) var(--gs-ease-standard),

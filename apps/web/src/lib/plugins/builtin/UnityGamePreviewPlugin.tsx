@@ -382,23 +382,23 @@ function UnityGamePreviewStage({
         style={bezelStyle}
         className={`gs-preview-bezel flex flex-col overflow-hidden rounded-2xl ${bezelSizeClass}`}
       >
-        <div className="gs-terminal-header flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 text-[10.5px]">
+        <div className="gs-terminal-header flex shrink-0 flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[10.5px]">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             {modeSwitcher}
             <StudioIcon
               name="gamepad"
               size="xs"
-              className="text-[var(--gs-terminal-muted)] shrink-0"
+              className="gs-preview-bezel-meta text-[var(--gs-terminal-muted)] shrink-0"
             />
-            <span className="font-mono text-[var(--gs-terminal-text)] truncate">
+            <span className="gs-preview-bezel-meta font-mono text-[var(--gs-terminal-text)] truncate">
               {resolveBuildSourceLabel(build.source)}
             </span>
             {build.compression !== "none" && (
-              <span className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] uppercase">
+              <span className="gs-preview-bezel-meta gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] uppercase">
                 {build.compression}
               </span>
             )}
-            <span className="text-[var(--gs-terminal-muted)] tabular-nums shrink-0">
+            <span className="gs-preview-bezel-meta text-[var(--gs-terminal-muted)] tabular-nums shrink-0">
               {build.fileCount} files · {formatBytes(build.totalSizeBytes)}
             </span>
           </div>
@@ -420,12 +420,12 @@ function UnityGamePreviewStage({
               type="button"
               data-testid="unity-preview-toggle-bind-path"
               onClick={() => setBindPathOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-terminal-border)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-md bg-[var(--gs-surface-subtle)]/20 px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
             >
               <StudioIcon name="folder-open" size="xs" />
               <span>切换构建目录</span>
             </button>
-            <span className="inline-flex items-center gap-1 text-[var(--gs-terminal-muted)]">
+            <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-[var(--gs-terminal-muted)]">
               <StudioIcon name="shield-check" size="xs" />
               <span>WebGL Sandbox</span>
             </span>

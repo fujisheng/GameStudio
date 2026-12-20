@@ -34,7 +34,7 @@ import {
   type RelayPublicConfig,
   type TrustLevel,
 } from "../lib/api";
-import { STUDIO_PALETTES } from "../lib/palettes";
+import { ThemePickerSection } from "./settings/ThemePickerSection";
 import {
   CHAT_FONT_PRESETS,
   CHAT_FONT_SIZE_OPTIONS,
@@ -139,11 +139,10 @@ const STALL_TIMEOUT_OPTIONS = [
 export function StudioSettingsView() {
   const {
     user,
-    theme,
     toggleTheme,
-    palette,
-    setPalette,
-    resetPalette,
+    studioThemeId,
+    setStudioTheme,
+    resetStudioTheme,
     typography: studioTypography,
     setTypography: studioSetTypography,
     resetTypography: studioResetTypography,
@@ -1143,7 +1142,7 @@ export function StudioSettingsView() {
               data-testid="settings-search-results"
               className="gs-view-enter space-y-4"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-[var(--gs-hairline)] pb-3">
+              <div className="flex items-center justify-between gap-2 pb-2">
                 <div className="space-y-0.5">
                   <h1 className="text-base font-semibold tracking-[-0.015em] text-[var(--gs-text-strong)]">
                     搜索设置
@@ -1215,7 +1214,7 @@ export function StudioSettingsView() {
             <div key={section} className="gs-view-enter space-y-6">
               <header
                 data-testid="settings-section-header"
-                className="border-b border-[var(--gs-hairline)] pb-2.5 lg:pb-3.5 space-y-1"
+                className="pb-2 lg:pb-3 space-y-1"
               >
                 <div className="hidden lg:block text-[11px] font-medium gs-text-muted">
                   {activeGroupMeta.label}
@@ -1392,108 +1391,15 @@ export function StudioSettingsView() {
 
               {section === "appearance" && (
                 <>
-                  <SettingsSection
-                    id="settings-appearance-section"
-                    testId="settings-appearance-card"
-                    title="主题与调色板"
+                  <ThemePickerSection
+                    studioThemeId={studioThemeId}
+                    onSelectTheme={setStudioTheme}
+                    onToggleMode={toggleTheme}
+                    onResetTheme={resetStudioTheme}
                     highlighted={
                       highlightedAnchor === "settings-appearance-section"
                     }
-                    bare
-                    right={
-                      <>
-                        <button
-                          type="button"
-                          data-testid="theme-toggle-button"
-                          onClick={toggleTheme}
-                          className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
-                        >
-                          {theme === "light" ? (
-                            <>
-                              <StudioIcon name="moon" size="xs" />
-                              <span>深色</span>
-                            </>
-                          ) : (
-                            <>
-                              <StudioIcon name="sun" size="xs" />
-                              <span>浅色</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="settings-palette-reset-button"
-                          onClick={resetPalette}
-                          className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition"
-                        >
-                          <StudioIcon name="retry" size="xs" />
-                          <span>重置</span>
-                        </button>
-                      </>
-                    }
-                  >
-                    <div className="grid gap-2.5 grid-cols-2 sm:grid-cols-3">
-                      {STUDIO_PALETTES.map((item) => {
-                        const active = item.id === palette;
-                        const swatch = item.swatches[theme];
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            data-testid={`settings-palette-card-${item.id}`}
-                            onClick={() => setPalette(item.id)}
-                            className={`gs-card-interactive group rounded-xl border p-2 text-left transition space-y-2 ${
-                              active
-                                ? "border-[var(--gs-accent)] bg-[var(--gs-surface)]"
-                                : "gs-surface-subtle hover:border-[var(--gs-border-strong)]"
-                            }`}
-                          >
-                            <div
-                              className="flex h-12 overflow-hidden rounded-lg border border-[var(--gs-border)]"
-                              style={{ backgroundColor: swatch.bg }}
-                            >
-                              <div
-                                className="w-7 shrink-0 p-1.5 flex flex-col justify-between border-r border-[var(--gs-border)]"
-                                style={{ backgroundColor: swatch.sidebar }}
-                              >
-                                <div className="space-y-1">
-                                  <span
-                                    className="block h-1.5 w-full rounded-sm opacity-80"
-                                    style={{ backgroundColor: swatch.surface }}
-                                  />
-                                  <span
-                                    className="block h-1 w-3.5 rounded-sm opacity-45"
-                                    style={{ backgroundColor: swatch.surface }}
-                                  />
-                                </div>
-                              </div>
-                              <div className="flex-1 flex flex-col justify-between p-1.5">
-                                <div
-                                  className="h-2 w-2/3 rounded-sm border border-[var(--gs-border)]"
-                                  style={{ backgroundColor: swatch.surface }}
-                                />
-                                <div
-                                  className="ml-auto h-1.5 w-4 rounded-sm"
-                                  style={{ backgroundColor: swatch.accent }}
-                                />
-                              </div>
-                            </div>
-
-                            <div className="flex items-center justify-between gap-1.5 px-0.5">
-                              <span className="text-xs font-medium truncate text-[var(--gs-text)]">
-                                {item.name}
-                              </span>
-                              {active && (
-                                <span className="gs-pop-in flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--gs-accent)] text-[var(--gs-accent-fg)]">
-                                  <StudioIcon name="check" size="xs" />
-                                </span>
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </SettingsSection>
+                  />
 
                   <SettingsSection
                     id="settings-typography-section"
@@ -1691,7 +1597,7 @@ export function StudioSettingsView() {
 
                       <div
                         data-testid="typography-preview-ui"
-                        className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--gs-hairline)] pt-2.5 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="font-semibold text-[var(--gs-text-strong)] truncate">
@@ -1708,7 +1614,7 @@ export function StudioSettingsView() {
 
                       <div
                         data-testid="typography-preview-chat"
-                        className="gs-chat-prose border-t border-[var(--gs-hairline)] pt-2.5 text-[var(--gs-text)]"
+                        className="gs-chat-prose pt-1.5 text-[var(--gs-text)]"
                       >
                         GameStudio 中英文混排预览：支持{" "}
                         <code className="rounded-[5px] bg-[var(--gs-surface-subtle)] px-1.5 py-[1px] font-mono text-[0.89em] text-[var(--gs-text-strong)]">
@@ -3961,7 +3867,7 @@ export function StudioSettingsView() {
                                   setLanActionBusyId(null);
                                 }
                               }}
-                              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border border-[var(--gs-border)] px-2.5 py-1 text-[11px] font-medium hover:text-[var(--gs-danger)] disabled:opacity-50"
+                              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium hover:text-[var(--gs-danger)] disabled:opacity-50"
                             >
                               <StudioIcon name="trash" size="xs" />
                               <span>撤销</span>
@@ -4493,7 +4399,7 @@ export function StudioSettingsView() {
                         <button
                           type="button"
                           onClick={() => setAccountModalOpen(true)}
-                          className="gs-btn-ghost rounded-lg border border-[var(--gs-border-strong)] px-2.5 py-1 text-[11px] font-medium"
+                          className="gs-btn-ghost rounded-lg px-2.5 py-1 text-[11px] font-medium"
                         >
                           立即修改
                         </button>

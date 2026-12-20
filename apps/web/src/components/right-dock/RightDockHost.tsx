@@ -396,7 +396,7 @@ export function RightDockHost() {
               : {}),
           } as CSSProperties
         }
-        className="gs-execution-drawer fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] w-full flex-col rounded-t-[24px] border-t border-[var(--gs-border-strong)] gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:my-[var(--gs-shell-inset)] lg:mr-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)] lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-[var(--gs-shell-radius)] lg:border lg:border-[var(--gs-border)] lg:pb-0 gs-desktop-dock"
+        className="gs-execution-drawer fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] w-full flex-col rounded-t-[24px] gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:my-[var(--gs-shell-inset)] lg:mr-[var(--gs-shell-inset)] lg:h-[calc(100%-var(--gs-shell-inset)*2)] lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-[var(--gs-shell-radius)] lg:pb-0 gs-desktop-dock"
       >
         {resolvedOpen && (
           <PanelResizeHandle
@@ -416,7 +416,7 @@ export function RightDockHost() {
           />
         )}
 
-        <div className="flex h-full w-full lg:w-[var(--gs-right-panel-w)] lg:min-w-[var(--gs-right-panel-w)] min-w-0 overflow-hidden rounded-[inherit] flex-col min-h-0">
+        <div className="flex h-full w-full min-w-0 overflow-hidden rounded-[inherit] flex-col min-h-0">
           {/* Mobile sheet drag handle */}
           <div
             data-testid="execution-drawer-sheet-handle"
@@ -453,7 +453,7 @@ export function RightDockHost() {
           <div
             data-testid="right-dock-tab-bar"
             data-tauri-drag-region
-            className="flex h-10 lg:h-9 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-1.5 overflow-hidden"
+            className="flex h-10 lg:h-9 shrink-0 items-center justify-between gap-1.5 bg-[var(--gs-surface)] px-1.5 overflow-hidden"
           >
             <div
               role="tablist"
@@ -471,10 +471,10 @@ export function RightDockHost() {
                     data-pane-kind={tab.kind}
                     data-active={isActive ? "true" : "false"}
                     data-tauri-drag-region="false"
-                    className={`group inline-flex h-7 max-w-[190px] shrink-0 items-center gap-1 rounded-md border pl-2 pr-1 text-[11.5px] transition ${
+                    className={`group inline-flex h-7 max-w-[190px] shrink-0 items-center gap-1 rounded-md pl-2 pr-1 text-[11.5px] transition ${
                       isActive
-                        ? "border-[var(--gs-border)] bg-[var(--gs-surface)] text-[var(--gs-text)] font-medium"
-                        : "border-transparent bg-transparent gs-text-muted hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
+                        ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text)] font-medium"
+                        : "bg-transparent gs-text-muted hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
                     }`}
                   >
                     <button
