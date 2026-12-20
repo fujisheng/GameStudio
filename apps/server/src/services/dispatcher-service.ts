@@ -2216,6 +2216,7 @@ export class DispatcherService {
     options?: { messageLimit?: number },
   ): ProjectDispatchState {
     reconcileStaleDecisionCards(this.db, projectId);
+    this.schedulingOrchestrator.scheduleProjectExternalMergeReconcile(projectId);
     const thread = this.ensureThread(projectId);
     const totalCount = (
       this.db

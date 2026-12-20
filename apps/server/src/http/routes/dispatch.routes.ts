@@ -697,6 +697,29 @@ export async function registerDispatchRoutes(
   );
 
   app.post(
+    "/api/projects/:projectId/scheduling/tickets/:ticketId/merge/reconcile-external",
+    { preHandler: userGuard },
+    async (req) => {
+      const { projectId, ticketId } = req.params as {
+        projectId: string;
+        ticketId: string;
+      };
+      assertProjectVisible(ctx, req.authUser!, projectId);
+      assertUserPermission(ctx, req.authUser!, "task_manage", projectId);
+      const body = validateInput(
+        z.object({ forceManualConfirm: z.boolean().optional() }).default({}),
+        req.body ?? {},
+      );
+      const result = await ctx.schedulingOrchestrator.reconcileExternalMergedTicket(
+        projectId,
+        ticketId,
+        { forceManualConfirm: body.forceManualConfirm ?? true },
+      );
+      return result;
+    },
+  );
+
+  app.post(
     "/api/projects/:projectId/scheduling/workspace/checkpoint",
     { preHandler: userGuard },
     async (req) => {

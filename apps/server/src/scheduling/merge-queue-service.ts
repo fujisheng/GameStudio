@@ -295,6 +295,211 @@ export class MergeQueueService {
     return this.getItem(ticketId);
   }
 
+  /**
+   * 探测隔离分支是否已在 GameStudio 之外被人工/终端/其他代理合入目标主干：
+   * 1. 分支仍在且已是 targetBranch 的祖先提交（常规 merge / ff）
+   * 2. 分支仍在且 `git cherry <target> <branch>` 全部补丁均已等价合入（squash / cherry-pick / rebase）
+   * 3. 分支/Worktree 已被外部删除，但 targetBranch 近期提交日志包含该 ticketId
+   */
+  async detectExternalGitMerge(
+    projectRoot: string,
+    ticket: SchedulingTicket,
+  ): Promise<{
+    merged: boolean;
+    commitSha: string | null;
+    method: "ancestor" | "patch_equivalent" | "commit_log_match" | null;
+  }> {
+    if (!projectRoot || !fs.existsSync(projectRoot)) {
+      return { merged: false, commitSha: null, method: null };
+    }
+    const rootReal = fs.realpathSync(projectRoot);
+    const targetBranch = ticket.targetBranch || "main";
+    const targetHeadRes = await runGitExec(rootReal, ["rev-parse", targetBranch], {
+      throwOnError: false,
+    });
+    if (targetHeadRes.exitCode !== 0 || !targetHeadRes.stdout.trim()) {
+      return { merged: false, commitSha: null, method: null };
+    }
+    const targetHeadSha = targetHeadRes.stdout.trim();
+
+    if (ticket.branchName) {
+      const branchRefRes = await runGitExec(
+        rootReal,
+        ["rev-parse", "--verify", `refs/heads/${ticket.branchName}`],
+        { throwOnError: false },
+      );
+      if (branchRefRes.exitCode === 0 && branchRefRes.stdout.trim()) {
+        const branchSha = branchRefRes.stdout.trim();
+        const hasOwnCommit =
+          !ticket.baseGitRef || branchSha !== ticket.baseGitRef.trim();
+
+        // Check uncommitted edits inside worktree if it still exists
+        let wtHasDirty = false;
+        if (ticket.worktreePath && fs.existsSync(ticket.worktreePath)) {
+          const wtReal = fs.realpathSync(ticket.worktreePath);
+          const wtSt = await runGitExec(wtReal, ["status", "--porcelain"], {
+            throwOnError: false,
+          });
+          wtHasDirty = wtSt.stdout
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .filter((line) => !this.isHydratedNodeModulesStatusLine(rootReal, wtReal, line))
+            .length > 0;
+        }
+
+        if (hasOwnCommit && !wtHasDirty) {
+          const ancestorRes = await runGitExec(
+            rootReal,
+            ["merge-base", "--is-ancestor", branchSha, targetHeadSha],
+            { throwOnError: false },
+          );
+          if (ancestorRes.exitCode === 0) {
+            return { merged: true, commitSha: targetHeadSha, method: "ancestor" };
+          }
+
+          const cherryRes = await runGitExec(
+            rootReal,
+            ["cherry", targetHeadSha, branchSha],
+            { throwOnError: false },
+          );
+          if (cherryRes.exitCode === 0 && cherryRes.stdout.trim().length > 0) {
+            const lines = cherryRes.stdout
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter(Boolean);
+            const hasApplied = lines.some((l) => l.startsWith("- "));
+            const hasUnapplied = lines.some((l) => l.startsWith("+ "));
+            if (hasApplied && !hasUnapplied) {
+              return {
+                merged: true,
+                commitSha: targetHeadSha,
+                method: "patch_equivalent",
+              };
+            }
+          }
+        }
+      }
+    }
+
+    // Fallback when branch/worktree was externally removed (or squashed with ticketId in commit log)
+    const logRes = await runGitExec(
+      rootReal,
+      [
+        "log",
+        "-n",
+        "80",
+        "--fixed-strings",
+        `--grep=${ticket.id}`,
+        "--format=%H",
+        targetHeadSha,
+      ],
+      { throwOnError: false },
+    );
+    if (logRes.exitCode === 0 && logRes.stdout.trim().length > 0) {
+      const matchedSha = logRes.stdout.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+      if (matchedSha) {
+        return {
+          merged: true,
+          commitSha: matchedSha,
+          method: "commit_log_match",
+        };
+      }
+    }
+
+    return { merged: false, commitSha: null, method: null };
+  }
+
+  /** 将已在外部合入主干的工单收口为 merged 并清理残留 Worktree/分支 */
+  async reconcileExternalMerge(
+    ticketId: string,
+    options: {
+      projectRoot: string;
+      forceManualConfirm?: boolean;
+      mergedCommitSha?: string;
+    },
+  ): Promise<{
+    reconciled: boolean;
+    method: "ancestor" | "patch_equivalent" | "commit_log_match" | "manual_confirm" | null;
+    commitSha: string | null;
+    item: MergeQueueItem | null;
+  }> {
+    const ticket = this.engine.getTicket(ticketId);
+    if (!ticket) {
+      return { reconciled: false, method: null, commitSha: null, item: null };
+    }
+    if (ticket.status === "merged") {
+      return {
+        reconciled: true,
+        method: null,
+        commitSha: ticket.mergeCommitSha,
+        item: this.getItem(ticketId),
+      };
+    }
+
+    const detected = await this.detectExternalGitMerge(options.projectRoot, ticket);
+    if (!detected.merged && !options.forceManualConfirm) {
+      return {
+        reconciled: false,
+        method: null,
+        commitSha: null,
+        item: this.getItem(ticketId),
+      };
+    }
+
+    let commitSha = options.mergedCommitSha?.trim() || detected.commitSha || null;
+    if (!commitSha && options.projectRoot && fs.existsSync(options.projectRoot)) {
+      const rootReal = fs.realpathSync(options.projectRoot);
+      const targetBranch = ticket.targetBranch || "main";
+      const headRes = await runGitExec(rootReal, ["rev-parse", targetBranch], {
+        throwOnError: false,
+      });
+      if (headRes.exitCode === 0 && headRes.stdout.trim()) {
+        commitSha = headRes.stdout.trim();
+      }
+    }
+    const finalSha = commitSha || "external_merged";
+    const now = Date.now();
+
+    if (!this.getItem(ticketId)) {
+      this.enqueueMerge(ticketId);
+    }
+    this.updateQueueRow(ticketId, {
+      status: "merged",
+      requireApproval: false,
+      mergedCommitSha: finalSha,
+      mergedAt: now,
+      lastError: null,
+      conflictingFiles: [],
+      escalationReason: null,
+    });
+    this.engine.markTicketMerged(ticketId, finalSha);
+
+    if (
+      options.projectRoot &&
+      fs.existsSync(options.projectRoot) &&
+      (ticket.worktreePath || ticket.branchName)
+    ) {
+      try {
+        await this.worktrees.removeWorktree({
+          projectRoot: fs.realpathSync(options.projectRoot),
+          worktreePath: ticket.worktreePath,
+          branchName: ticket.branchName,
+          forceDeleteBranch: true,
+        });
+      } catch {
+        // Non-fatal if already removed externally
+      }
+      this.engine.markWorktreeCleaned(ticketId);
+    }
+
+    return {
+      reconciled: true,
+      method: detected.merged ? detected.method : "manual_confirm",
+      commitSha: finalSha,
+      item: this.getItem(ticketId),
+    };
+  }
+
   /** 手动停止工单时同步收敛未终结的合并队列项，避免残留僵尸 needs_human 记录 */
   discardPendingForStoppedTicket(ticketId: string): boolean {
     const res = this.db
@@ -592,6 +797,14 @@ export class MergeQueueService {
     }
     if (queueItem.status === "merged" || queueItem.status === "discarded") {
       return queueItem;
+    }
+
+    // Before failing on missing worktree or re-running rebase, check if the branch was already merged externally!
+    const externalReconciled = await this.reconcileExternalMerge(ticketId, {
+      projectRoot: context.projectRoot,
+    });
+    if (externalReconciled.reconciled && externalReconciled.item) {
+      return externalReconciled.item;
     }
 
     if (!ticket.worktreePath || !ticket.branchName || !fs.existsSync(ticket.worktreePath)) {

@@ -2114,6 +2114,11 @@ export class SchedulingOrchestrator {
     for (const row of threads) {
       if (row.orca_repo_path && fs.existsSync(row.orca_repo_path)) {
         try {
+          await this.reconcileProjectExternalMerges(row.project_id);
+        } catch {
+          // Non-fatal startup external-merge reconciliation error
+        }
+        try {
           await this.worktrees.reconcileOrphanWorktrees({
             projectRoot: row.orca_repo_path,
             tickets: this.engine.listTickets(row.project_id),
@@ -3926,8 +3931,133 @@ export class SchedulingOrchestrator {
       throw err;
     }
     this.finalizeMergeOutcome(projectId, ticketId, item);
+    if (item.status === "merged") {
+      supersedePendingDecisionCards(this.deps.db, projectId, {
+        ticketId,
+        reason: "工单已合入主干",
+      });
+      reconcileGlobalDecisionCards(this.deps.db);
+      this.syncProjectThreadState(projectId);
+      this.deps.onBroadcastDispatchUpdated?.(projectId);
+      this.syncGlobalThreadState();
+      this.deps.onBroadcastStudioDispatchUpdated?.([projectId]);
+    }
     this.effects.kick();
     return item;
+  }
+
+  private readonly lastExternalMergeCheckAt = new Map<string, number>();
+  private readonly externalMergeCheckInFlight = new Set<string>();
+
+  /** 核销单条已在外部合入主干的工单，自动作废拍板卡并唤醒下游依赖 */
+  async reconcileExternalMergedTicket(
+    projectId: string,
+    ticketId: string,
+    options?: { forceManualConfirm?: boolean },
+  ): Promise<{
+    reconciled: boolean;
+    method: "ancestor" | "patch_equivalent" | "commit_log_match" | "manual_confirm" | null;
+    commitSha: string | null;
+    mergeItem: MergeQueueItem | null;
+  }> {
+    const ticket = this.engine.getTicket(ticketId);
+    if (!ticket || ticket.projectId !== projectId) {
+      throw new Error(`Ticket '${ticketId}' not found in project '${projectId}'`);
+    }
+    const projectRoot = this.resolveProjectRoot(projectId);
+    if (!projectRoot) {
+      throw new Error(`Project '${projectId}' has no bound workspace root`);
+    }
+    const res = await this.mergeQueue.reconcileExternalMerge(ticketId, {
+      projectRoot,
+      forceManualConfirm: options?.forceManualConfirm ?? false,
+    });
+    if (res.reconciled) {
+      supersedePendingDecisionCards(this.deps.db, projectId, {
+        ticketId,
+        reason:
+          res.method === "manual_confirm"
+            ? "制作人已确认该分支在外部合入主干"
+            : "已自动检测到该分支在外部合入主干",
+      });
+      reconcileGlobalDecisionCards(this.deps.db);
+      this.projectTicketState(ticketId);
+      this.wakeDependentTickets(ticketId, projectId);
+      this.syncProjectThreadState(projectId);
+      this.deps.onBroadcastDispatchUpdated?.(projectId);
+      this.syncGlobalThreadState();
+      this.deps.onBroadcastStudioDispatchUpdated?.([projectId]);
+      this.effects.kick();
+    }
+    return {
+      reconciled: res.reconciled,
+      method: res.method,
+      commitSha: res.commitSha,
+      mergeItem: res.item,
+    };
+  }
+
+  /** 扫描项目下处于 merge_blocked / ready_to_merge 的工单，自动收敛已在外部合入主干的分支与决策卡 */
+  async reconcileProjectExternalMerges(projectId: string): Promise<string[]> {
+    const projectRoot = this.resolveProjectRoot(projectId);
+    if (!projectRoot || !fs.existsSync(projectRoot)) {
+      return [];
+    }
+    const candidates = this.engine
+      .listTickets(projectId)
+      .filter(
+        (t) =>
+          t.archivedAt === null &&
+          t.workspaceMode === "isolated_worktree" &&
+          (t.status === "merge_blocked" || t.status === "ready_to_merge"),
+      );
+    if (candidates.length === 0) {
+      return [];
+    }
+    const reconciledIds: string[] = [];
+    for (const ticket of candidates) {
+      try {
+        const res = await this.reconcileExternalMergedTicket(projectId, ticket.id, {
+          forceManualConfirm: false,
+        });
+        if (res.reconciled) {
+          reconciledIds.push(ticket.id);
+        }
+      } catch {
+        // Non-fatal individual git inspection error
+      }
+    }
+    return reconciledIds;
+  }
+
+  /** 节流触发后台外部合入扫描（仅当项目存在 merge_blocked / ready_to_merge 工单时异步执行） */
+  scheduleProjectExternalMergeReconcile(projectId: string, minIntervalMs = 10_000): void {
+    if (this.closed || this.externalMergeCheckInFlight.has(projectId)) {
+      return;
+    }
+    const now = Date.now();
+    const last = this.lastExternalMergeCheckAt.get(projectId) ?? 0;
+    if (now - last < minIntervalMs) {
+      return;
+    }
+    const hasCandidate = this.engine
+      .listTickets(projectId)
+      .some(
+        (t) =>
+          t.archivedAt === null &&
+          t.workspaceMode === "isolated_worktree" &&
+          (t.status === "merge_blocked" || t.status === "ready_to_merge"),
+      );
+    if (!hasCandidate) {
+      return;
+    }
+    this.lastExternalMergeCheckAt.set(projectId, now);
+    this.externalMergeCheckInFlight.add(projectId);
+    void this.reconcileProjectExternalMerges(projectId)
+      .catch(() => undefined)
+      .finally(() => {
+        this.externalMergeCheckInFlight.delete(projectId);
+      });
   }
 
   async discardTicketMerge(
@@ -4875,17 +5005,26 @@ export class SchedulingOrchestrator {
           : rawChoice;
 
       // Explicit Discard button ALWAYS discards even if the user also typed an explanatory note.
+      const isExternalMerged =
+        resolvedActionId === "reconcile_external_merge" ||
+        (rawChoice.length > 0 && /已在外部合入|外部合入主干|标记为已.*合入/i.test(rawChoice));
       const isDiscard =
-        resolvedActionId === "discard_merge" ||
-        (rawChoice.length > 0 && /discard|废弃|取消/i.test(rawChoice));
+        !isExternalMerged &&
+        (resolvedActionId === "discard_merge" ||
+          (rawChoice.length > 0 && /discard|废弃|取消/i.test(rawChoice)));
       const isGuidanceResume =
         !isDiscard &&
+        !isExternalMerged &&
         (resolvedActionId === "resolve_with_guidance" ||
           resolvedActionId === "escalate_retry_merge" ||
           (rawChoice.length > 0 && /指引|唤醒|继续解决/i.test(rawChoice)) ||
           Boolean(normalized.freeText));
 
-      if (isDiscard) {
+      if (isExternalMerged) {
+        await this.reconcileExternalMergedTicket(projectId, ticketId, {
+          forceManualConfirm: true,
+        });
+      } else if (isDiscard) {
         await this.discardTicketMerge(projectId, ticketId);
       } else if (isGuidanceResume) {
         const guidanceText =
@@ -9061,11 +9200,13 @@ export class SchedulingOrchestrator {
         conflictBrief.escalationReason === "producer_approval_required"
           ? [
               { id: "approve_merge", label: "确认合入主干并清理 Worktree" },
+              { id: "reconcile_external_merge", label: "我已在外部合入主干（核销卡片并清理）" },
               { id: "discard_merge", label: "废弃该工单分支并删除 Worktree" },
             ]
           : [
               { id: "resolve_with_guidance", label: "按补充指引唤醒继续解决并自动合入" },
               { id: "approve_merge", label: "升档重试自动合入主干并清理 Worktree" },
+              { id: "reconcile_external_merge", label: "我已在外部合入主干（核销卡片并清理）" },
               { id: "discard_merge", label: "废弃该工单分支并删除 Worktree" },
             ];
       if (!this.hasIdenticalPendingMergeCard(projectId, ticketId, question)) {
