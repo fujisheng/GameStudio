@@ -350,9 +350,9 @@ export const BUILTIN_STUDIO_PLUGIN_MANIFESTS: ReadonlyArray<StudioPluginManifest
           label: "默认预览模式",
           type: "select",
           description: "控制进入 Unity 预览视图时的默认模式（实时原生推流或 WebGL 沙箱）。",
-          defaultValue: "auto",
+          defaultValue: "live",
           options: [
-            { value: "auto", label: "自动（已有 WebGL 优先，支持随时切 Live）" },
+            { value: "auto", label: "自动（原生实时推流优先，支持随时切 WebGL）" },
             { value: "live", label: "原生实时推流 (Live)" },
             { value: "webgl", label: "WebGL / WASM 沙箱" },
           ],

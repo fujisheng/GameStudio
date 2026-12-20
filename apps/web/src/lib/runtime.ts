@@ -384,7 +384,11 @@ export function resolveCustomWsUrl(wsPath: string): string {
   if (relayToken) {
     params.push(`relayToken=${encodeURIComponent(relayToken)}`);
   }
-  return params.length > 0 ? `${wsBase}?${params.join("&")}` : wsBase;
+  if (params.length === 0) {
+    return wsBase;
+  }
+  const sep = wsBase.includes("?") ? "&" : "?";
+  return `${wsBase}${sep}${params.join("&")}`;
 }
 
 export interface DesktopRuntimeInfo {

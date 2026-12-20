@@ -595,6 +595,11 @@ describe("3. ProjectPreviewView Unity & Custom Plugin Integration", () => {
 
     const user = userEvent.setup();
     const onOpenPluginStore = vi.fn();
+    const webglRecords = makeBuiltinRecords().map((r) =>
+      r.manifest.id === UNITY_GAME_PREVIEW_PLUGIN_ID
+        ? { ...r, config: { ...r.config, defaultPreviewMode: "webgl" } }
+        : r,
+    );
     const { rerender } = render(
       <ProjectPreviewView
         project={project}
@@ -603,7 +608,7 @@ describe("3. ProjectPreviewView Unity & Custom Plugin Integration", () => {
         onRefresh={vi.fn()}
         onOpenReport={vi.fn()}
         onBackToChat={vi.fn()}
-        studioPlugins={makeBuiltinRecords()}
+        studioPlugins={webglRecords}
         onOpenPluginStore={onOpenPluginStore}
       />,
     );

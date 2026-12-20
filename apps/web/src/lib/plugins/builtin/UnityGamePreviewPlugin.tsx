@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   UNITY_GAME_PREVIEW_PLUGIN_ID,
+  type StudioPluginRecord,
   type UnityPreviewStatusResponse,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
@@ -9,6 +10,21 @@ import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
 import { UnityLiveStreamStage } from "./UnityLiveStreamStage";
 
 type UnityPreviewMode = "webgl" | "live";
+
+function readExplicitUnityPreviewMode(
+  pluginRecord?: StudioPluginRecord | null,
+): UnityPreviewMode | null {
+  const raw = pluginRecord?.config?.defaultPreviewMode;
+  if (raw === "webgl") return "webgl";
+  if (raw === "live") return "live";
+  return null;
+}
+
+export function resolveInitialUnityPreviewMode(
+  pluginRecord?: StudioPluginRecord | null,
+): UnityPreviewMode {
+  return readExplicitUnityPreviewMode(pluginRecord) ?? "live";
+}
 
 interface UnityTelemetryState {
   wasmVersion: number;
@@ -35,6 +51,7 @@ function resolveBuildSourceLabel(
 
 function UnityGamePreviewStage({
   project,
+  pluginRecord,
   bezelSizeClass,
   reloadNonce,
   onBackToChat,
@@ -52,8 +69,25 @@ function UnityGamePreviewStage({
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [localNonce, setLocalNonce] = useState(0);
   const [telemetry, setTelemetry] = useState<UnityTelemetryState | null>(null);
-  const [previewMode, setPreviewMode] = useState<UnityPreviewMode>("webgl");
+  const explicitDefaultMode = readExplicitUnityPreviewMode(pluginRecord);
+  const [previewMode, setPreviewMode] = useState<UnityPreviewMode>(() =>
+    resolveInitialUnityPreviewMode(pluginRecord),
+  );
+  const [modeTouched, setModeTouched] = useState(false);
+  const prevProjectIdRef = useRef(project.id);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+
+  useEffect(() => {
+    if (prevProjectIdRef.current !== project.id) {
+      prevProjectIdRef.current = project.id;
+      setModeTouched(false);
+      setPreviewMode(resolveInitialUnityPreviewMode(pluginRecord));
+      return;
+    }
+    if (!modeTouched && explicitDefaultMode) {
+      setPreviewMode(explicitDefaultMode);
+    }
+  }, [project.id, pluginRecord, explicitDefaultMode, modeTouched]);
 
   const effectiveNonce = reloadNonce + localNonce;
   const sandboxUrl = unityPreviewSandboxUrl(
@@ -249,7 +283,10 @@ function UnityGamePreviewStage({
         type="button"
         data-testid="unity-mode-webgl"
         data-active={previewMode === "webgl" ? "true" : "false"}
-        onClick={() => setPreviewMode("webgl")}
+        onClick={() => {
+          setModeTouched(true);
+          setPreviewMode("webgl");
+        }}
         className="gs-wiki-category-tab rounded-md px-2 py-0.5 font-medium"
       >
         WebGL 沙箱
@@ -258,7 +295,10 @@ function UnityGamePreviewStage({
         type="button"
         data-testid="unity-mode-live"
         data-active={previewMode === "live" ? "true" : "false"}
-        onClick={() => setPreviewMode("live")}
+        onClick={() => {
+          setModeTouched(true);
+          setPreviewMode("live");
+        }}
         className="gs-wiki-category-tab inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium"
       >
         <StudioIcon name="radio" size="xs" />

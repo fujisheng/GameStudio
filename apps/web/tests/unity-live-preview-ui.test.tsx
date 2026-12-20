@@ -17,6 +17,8 @@ import {
   type UnityPreviewStatusResponse,
 } from "@gamestudio/protocol";
 import { ProjectPreviewView } from "../src/components/ProjectPreviewView";
+import { resolveUnityLiveWsUrl } from "../src/lib/api";
+import { resolveCustomWsUrl } from "../src/lib/runtime";
 import { selectStudioOption } from "./helpers/select-helper";
 
 function createJsonRes(body: unknown, status = 200) {
@@ -386,14 +388,9 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    // 1. Default mode renders WebGL sandbox iframe + mode switcher pill
-    expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
-    const liveTab = screen.getByTestId("unity-mode-live");
-    expect(liveTab).toBeInTheDocument();
-
-    // 2. Switch to Live Native Stream
-    await user.click(liveTab);
+    // 1. Default mode opens Live Native Stream stage + mode switcher pill
     expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
+    expect(screen.getByTestId("unity-mode-live")).toHaveAttribute("data-active", "true");
     expect(container.querySelectorAll("select")).toHaveLength(0);
 
     await waitFor(() => {
@@ -578,7 +575,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    await user.click(await screen.findByTestId("unity-mode-live"));
+    await screen.findByTestId("unity-live-stage");
     await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
     const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
     expect(ws.binaryType).toBe("arraybuffer");
@@ -718,7 +715,6 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
         return createJsonRes({});
       });
 
-      const user = userEvent.setup();
       const { container } = render(
         <ProjectPreviewView
           project={project}
@@ -732,7 +728,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
         />,
       );
 
-      await user.click(await screen.findByTestId("unity-mode-live"));
+      await screen.findByTestId("unity-live-stage");
       await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
       const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
       expect(ws.url).toContain("supportsWebCodecs=0");
@@ -883,7 +879,6 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       return createJsonRes({});
     });
 
-    const user = userEvent.setup();
     const { unmount } = render(
       <ProjectPreviewView
         project={project}
@@ -897,7 +892,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    await user.click(await screen.findByTestId("unity-mode-live"));
+    await screen.findByTestId("unity-live-stage");
     await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
     const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
     expect(ws.url).toContain("clientKind=desktop_local");
@@ -1048,7 +1043,6 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       return createJsonRes({});
     });
 
-    const user = userEvent.setup();
     render(
       <ProjectPreviewView
         project={project}
@@ -1062,7 +1056,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    await user.click(await screen.findByTestId("unity-mode-live"));
+    await screen.findByTestId("unity-live-stage");
     await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
     const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
 
@@ -1212,7 +1206,6 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       return createJsonRes({});
     });
 
-    const user = userEvent.setup();
     render(
       <ProjectPreviewView
         project={project}
@@ -1226,7 +1219,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       />,
     );
 
-    await user.click(await screen.findByTestId("unity-mode-live"));
+    await screen.findByTestId("unity-live-stage");
     await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
     const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
 
@@ -1252,5 +1245,171 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
 
     await waitFor(() => expect(updateCalls.some((u) => u.visible)).toBe(true));
     await waitFor(() => expect(attachCount).toBe(2));
+  });
+
+  it("appends Tauri Bearer token and relayToken with & when WS path already contains query params (no double ?)", async () => {
+    const project = makeUnityProject();
+    vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
+
+    const mockInvoke = vi.fn(async (cmd: string) => {
+      if (cmd === "unity_native_surface_capabilities") {
+        return { supported: true, platform: "macos", backend: "iosurface" };
+      }
+      return null;
+    });
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: mockInvoke,
+    };
+    window.localStorage.setItem("gamestudio_app_token", "test-tok");
+
+    const liveUrl = resolveUnityLiveWsUrl(project.id);
+    expect((liveUrl.match(/\?/g) ?? []).length).toBe(1);
+    const parsedLive = new URL(liveUrl);
+    expect(parsedLive.searchParams.get("projectId")).toBe(project.id);
+    expect(parsedLive.searchParams.get("token")).toBe("test-tok");
+
+    window.localStorage.setItem("gamestudio_relay_token", "relay-tok");
+    const relayUrl = resolveCustomWsUrl(
+      `${UNITY_LIVE_WS_PATH}?projectId=${encodeURIComponent(project.id)}`,
+    );
+    expect((relayUrl.match(/\?/g) ?? []).length).toBe(1);
+    const parsedRelay = new URL(relayUrl);
+    expect(parsedRelay.searchParams.get("projectId")).toBe(project.id);
+    expect(parsedRelay.searchParams.get("token")).toBe("test-tok");
+    expect(parsedRelay.searchParams.get("relayToken")).toBe("relay-tok");
+    window.localStorage.removeItem("gamestudio_relay_token");
+
+    const previewStatus = makePreviewStatus(project);
+    const liveStatus = makeBaseLiveStatus(project.id);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/plugins/unity-preview/live/status") && method === "GET") {
+        return createJsonRes(liveStatus);
+      }
+      if (url.includes("/plugins/unity-preview/status") && method === "GET") {
+        return createJsonRes(previewStatus);
+      }
+      return createJsonRes({});
+    });
+
+    render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={makeBuiltinRecords()}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1),
+    );
+    const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+    expect((ws.url.match(/\?/g) ?? []).length).toBe(1);
+    const parsedWs = new URL(ws.url);
+    expect(parsedWs.searchParams.get("projectId")).toBe(project.id);
+    expect(parsedWs.searchParams.get("token")).toBe("test-tok");
+    expect(parsedWs.searchParams.get("clientKind")).toBe("desktop_local");
+  });
+
+  it("defaults Unity preview to live mode, respects explicit defaultPreviewMode config, and allows switching between live and webgl", async () => {
+    const project = makeUnityProject();
+    vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
+
+    const previewStatus = makePreviewStatus(project);
+    const liveStatus = makeBaseLiveStatus(project.id);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/plugins/unity-preview/live/status") && method === "GET") {
+        return createJsonRes(liveStatus);
+      }
+      if (url.includes("/plugins/unity-preview/status") && method === "GET") {
+        return createJsonRes(previewStatus);
+      }
+      return createJsonRes({});
+    });
+
+    const user = userEvent.setup();
+    const withConfig = (config: Record<string, unknown>): StudioPluginRecord[] =>
+      makeBuiltinRecords().map((rec) =>
+        rec.manifest.id === UNITY_GAME_PREVIEW_PLUGIN_ID
+          ? { ...rec, config }
+          : rec,
+      );
+
+    // Case 1: no defaultPreviewMode -> defaults to live, can switch to webgl
+    const view1 = render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={makeBuiltinRecords()}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+    expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
+    expect(screen.getByTestId("unity-mode-live")).toHaveAttribute("data-active", "true");
+    await user.click(screen.getByTestId("unity-mode-webgl"));
+    expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
+    view1.unmount();
+
+    // Case 2: defaultPreviewMode: "auto" -> defaults to live
+    const view2 = render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={withConfig({ defaultPreviewMode: "auto" })}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+    expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
+    view2.unmount();
+
+    // Case 3: defaultPreviewMode: "webgl" -> opens webgl, can switch to live
+    const view3 = render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={withConfig({ defaultPreviewMode: "webgl" })}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+    expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
+    await user.click(screen.getByTestId("unity-mode-live"));
+    expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
+    view3.unmount();
+
+    // Case 4: defaultPreviewMode: "live" -> opens live
+    const view4 = render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={withConfig({ defaultPreviewMode: "live" })}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+    expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
+    view4.unmount();
   });
 });
