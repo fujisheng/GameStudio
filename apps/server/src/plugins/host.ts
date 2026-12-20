@@ -65,6 +65,18 @@ export class StudioPluginHost {
 
   attachWsChannels(wsHub: WsHub): void {
     for (const plugin of this.listPlugins()) {
+      if (plugin.attachWsBroadcaster) {
+        plugin.attachWsBroadcaster((badge) => {
+          wsHub.broadcastToWeb(null, {
+            type: "plugin.badge_updated",
+            pluginId: plugin.id,
+            count: Math.max(0, Math.floor(badge.count)),
+            ...(badge.tone ? { tone: badge.tone } : {}),
+            ...(badge.label ? { label: badge.label } : {}),
+            ts: Date.now(),
+          });
+        });
+      }
       if (!plugin.wsChannels || plugin.wsChannels.length === 0) continue;
       for (const ch of plugin.wsChannels) {
         wsHub.registerPluginWsChannel({
@@ -95,7 +107,8 @@ export class StudioPluginHost {
         isEnabled: () =>
           this.studioPluginService.isPluginActive(plugin.id) &&
           provider.isEnabled(),
-        handleRpc: (body) => provider.handleRpc(body),
+        handleRpc: (body, caller) => provider.handleRpc(body, caller),
+        ...(provider.getPromptHint ? { getPromptHint: provider.getPromptHint } : {}),
       });
     }
   }

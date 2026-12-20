@@ -299,20 +299,28 @@ const MCP_BLOCKED_CDP_METHODS = new Set([
   "Network.getAllCookies",
   "Network.getCookies",
   "Storage.getCookies",
+  "Target.closeTarget",
+  "Target.activateTarget",
+  "Target.disposeBrowserContext",
+  "Target.attachToTarget",
+  "Page.startScreencast",
+  "Page.stopScreencast",
 ]);
 
 /**
  * Guardrail enforcing that AI Worker MCP calls cannot irreversibly clear the shared
- * plugin profile cookie jar/cache, shut down the browser, or exfiltrate raw cookies.
+ * plugin profile cookie jar/cache, shut down the browser, bypass Space tab isolation,
+ * or exfiltrate raw cookies.
  */
 export function assertMcpCdpMethodAllowed(
   method: string,
   params?: Record<string, unknown>,
+  allowedBrowserContextId?: string | null,
 ): void {
   const trimmed = method.trim();
   if (MCP_BLOCKED_CDP_METHODS.has(trimmed)) {
     throw new ServiceError(
-      `CDP 方法 '${trimmed}' 在 AI Worker MCP 通道被禁止（防止清空整份登录态或导出原始凭证）。如需清理单个站点请使用 Storage.clearDataForOrigin，如需登录/导出请提示用户在设置面板操作。`,
+      `CDP 方法 '${trimmed}' 在 AI Worker MCP 通道被禁止（防止清空整份登录态、绕过空间隔离或导出原始凭证）。如需清理单个站点请使用 Storage.clearDataForOrigin，如需登录/导出请提示用户在设置面板操作。`,
       403,
       "MCP_CDP_METHOD_BLOCKED",
     );
@@ -322,6 +330,16 @@ export function assertMcpCdpMethodAllowed(
     if (typeof contextId !== "string" || !contextId.trim()) {
       throw new ServiceError(
         "MCP 禁止在不指定 browserContextId 的情况下调用 Storage.clearCookies（会清空整份独立 Profile 登录态）。",
+        403,
+        "MCP_CDP_METHOD_BLOCKED",
+      );
+    }
+    if (
+      allowedBrowserContextId !== undefined &&
+      (!allowedBrowserContextId || contextId.trim() !== allowedBrowserContextId)
+    ) {
+      throw new ServiceError(
+        "MCP 仅允许在当前 AI 隔离空间自身的 browserContextId 内调用 Storage.clearCookies。",
         403,
         "MCP_CDP_METHOD_BLOCKED",
       );

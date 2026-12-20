@@ -3,6 +3,7 @@ import { z } from "zod";
 export const EGO_BROWSER_PLUGIN_ID = "gs.ego-browser";
 export const EGO_BROWSER_API_PREFIX = "/api/plugins/gs.ego-browser";
 export const EGO_BROWSER_WS_PATH = "/ws/plugins/gs.ego-browser/stream";
+export const EGO_BROWSER_USER_SPACE_ID = "space-user";
 
 /** 内嵌浏览器视口预设 */
 export const EgoBrowserViewportPresetSchema = z.enum([
@@ -92,6 +93,46 @@ export const EgoBrowserTabSchema = z.object({
 });
 export type EgoBrowserTab = z.infer<typeof EgoBrowserTabSchema>;
 
+/** 浏览空间类型（用户自有空间 vs AI 后台空间） */
+export const EgoBrowserSpaceKindSchema = z.enum(["user", "agent"]);
+export type EgoBrowserSpaceKind = z.infer<typeof EgoBrowserSpaceKindSchema>;
+
+/** 浏览空间所有权状态 */
+export const EgoBrowserSpaceOwnershipSchema = z.enum([
+  "user",
+  "agent",
+  "agentDelegatedToUser",
+]);
+export type EgoBrowserSpaceOwnership = z.infer<
+  typeof EgoBrowserSpaceOwnershipSchema
+>;
+
+/** 浏览空间生命周期状态 */
+export const EgoBrowserSpaceStatusSchema = z.enum([
+  "active",
+  "handoff_pending",
+  "finished",
+]);
+export type EgoBrowserSpaceStatus = z.infer<typeof EgoBrowserSpaceStatusSchema>;
+
+/** 独立浏览空间快照 */
+export const EgoBrowserSpaceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: EgoBrowserSpaceKindSchema,
+  ownership: EgoBrowserSpaceOwnershipSchema,
+  status: EgoBrowserSpaceStatusSchema,
+  isolated: z.boolean().default(false),
+  browserContextId: z.string().nullable().default(null),
+  activeTabId: z.string().nullable(),
+  tabs: z.array(EgoBrowserTabSchema),
+  handoffReason: z.string().nullable().default(null),
+  userTakeoverActive: z.boolean().default(false),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type EgoBrowserSpace = z.infer<typeof EgoBrowserSpaceSchema>;
+
 /** 页面控制台日志条目 */
 export const EgoBrowserConsoleEntrySchema = z.object({
   id: z.string(),
@@ -170,6 +211,9 @@ export const EgoBrowserStatusResponseSchema = z.object({
   runtime: EgoBrowserRuntimeInfoSchema,
   activeTabId: z.string().nullable(),
   tabs: z.array(EgoBrowserTabSchema),
+  spaces: z.array(EgoBrowserSpaceSchema).optional(),
+  watchedSpaceId: z.string().nullable().optional(),
+  pendingHandoffCount: z.number().int().nonnegative().optional(),
   viewport: EgoBrowserViewportSchema,
   screencastActive: z.boolean(),
   connectedClients: z.number().int().nonnegative(),
@@ -286,10 +330,112 @@ export type EgoBrowserStorageImportResponse = z.infer<
   typeof EgoBrowserStorageImportResponseSchema
 >;
 
+/** 创建 AI 后台浏览空间请求体 */
+export const EgoBrowserSpaceCreateBodySchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  url: z.string().trim().max(4096).optional(),
+  isolated: z.boolean().optional().default(false),
+  createNew: z.boolean().optional().default(false),
+});
+export type EgoBrowserSpaceCreateBody = z.infer<
+  typeof EgoBrowserSpaceCreateBodySchema
+>;
+
+/** 请求人工接管浏览空间请求体 */
+export const EgoBrowserSpaceHandoffBodySchema = z.object({
+  reason: z.string().trim().min(1).max(1000),
+});
+export type EgoBrowserSpaceHandoffBody = z.infer<
+  typeof EgoBrowserSpaceHandoffBodySchema
+>;
+
+/** 批处理声明式浏览器步骤（单次往返安全执行，零宿主文件系统/Node 执行） */
+export const EgoBrowserRunStepSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("goto"),
+    url: z.string().trim().min(1).max(4096),
+  }),
+  z.object({
+    action: z.literal("waitForSelector"),
+    selector: z.string().trim().min(1).max(512),
+    timeoutMs: z.number().int().min(100).max(15_000).optional(),
+  }),
+  z.object({
+    action: z.literal("click"),
+    target: z.string().trim().min(1).max(512),
+  }),
+  z.object({
+    action: z.literal("fill"),
+    target: z.string().trim().min(1).max(512),
+    value: z.string().max(16_384),
+  }),
+  z.object({
+    action: z.literal("pressKey"),
+    key: z.string().trim().min(1).max(64),
+  }),
+  z.object({
+    action: z.literal("evaluate"),
+    expression: z.string().min(1).max(32_768),
+    awaitPromise: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal("snapshot"),
+    scope: z.enum(["full_page", "interactive_only"]).optional(),
+    maxNodes: z.number().int().min(1).max(240).optional(),
+  }),
+  z.object({
+    action: z.literal("screenshot"),
+    fullPage: z.boolean().optional(),
+  }),
+]);
+export type EgoBrowserRunStep = z.infer<typeof EgoBrowserRunStepSchema>;
+
+/** 批处理执行请求体 */
+export const EgoBrowserRunStepsBodySchema = z.object({
+  spaceId: z.string().trim().min(1).optional(),
+  spaceName: z.string().trim().min(1).max(120).optional(),
+  tabId: z.string().trim().min(1).optional(),
+  pageId: z.string().trim().min(1).optional(),
+  stopOnError: z.boolean().optional().default(true),
+  steps: z.array(EgoBrowserRunStepSchema).min(1).max(25),
+});
+export type EgoBrowserRunStepsBody = z.infer<
+  typeof EgoBrowserRunStepsBodySchema
+>;
+
+/** 批处理单步执行结果 */
+export const EgoBrowserRunStepResultSchema = z.object({
+  index: z.number().int().nonnegative(),
+  action: z.string(),
+  ok: z.boolean(),
+  durationMs: z.number().nonnegative(),
+  result: z.unknown().optional(),
+  error: z.string().optional(),
+});
+export type EgoBrowserRunStepResult = z.infer<
+  typeof EgoBrowserRunStepResultSchema
+>;
+
+/** 批处理执行响应体 */
+export const EgoBrowserRunStepsResponseSchema = z.object({
+  spaceId: z.string(),
+  spaceName: z.string(),
+  tabId: z.string(),
+  ok: z.boolean(),
+  completedSteps: z.number().int().nonnegative(),
+  totalSteps: z.number().int().nonnegative(),
+  stoppedEarly: z.boolean(),
+  steps: z.array(EgoBrowserRunStepResultSchema),
+});
+export type EgoBrowserRunStepsResponse = z.infer<
+  typeof EgoBrowserRunStepsResponseSchema
+>;
+
 /** 导航请求体 */
 export const EgoBrowserNavigateBodySchema = z.object({
   url: z.string().trim().min(1).max(4096),
   tabId: z.string().trim().min(1).optional(),
+  spaceId: z.string().trim().min(1).optional(),
 });
 export type EgoBrowserNavigateBody = z.infer<
   typeof EgoBrowserNavigateBodySchema
@@ -298,6 +444,7 @@ export type EgoBrowserNavigateBody = z.infer<
 /** 新建标签页请求体 */
 export const EgoBrowserCreateTabBodySchema = z.object({
   url: z.string().trim().max(4096).optional(),
+  spaceId: z.string().trim().min(1).optional(),
 });
 export type EgoBrowserCreateTabBody = z.infer<
   typeof EgoBrowserCreateTabBodySchema
@@ -310,6 +457,7 @@ export const EgoBrowserViewportBodySchema = z.object({
   deviceScaleFactor: z.number().min(1).max(3).optional(),
   preset: EgoBrowserViewportPresetSchema.optional(),
   tabId: z.string().trim().min(1).optional(),
+  spaceId: z.string().trim().min(1).optional(),
 });
 export type EgoBrowserViewportBody = z.infer<
   typeof EgoBrowserViewportBodySchema
@@ -319,6 +467,7 @@ export type EgoBrowserViewportBody = z.infer<
 export const EgoBrowserEvaluateBodySchema = z.object({
   expression: z.string().min(1).max(32_768),
   tabId: z.string().trim().min(1).optional(),
+  spaceId: z.string().trim().min(1).optional(),
   awaitPromise: z.boolean().optional().default(true),
 });
 export type EgoBrowserEvaluateBody = z.infer<
@@ -330,6 +479,7 @@ export const EgoBrowserCdpBodySchema = z.object({
   method: z.string().trim().min(1).max(128),
   params: z.record(z.unknown()).optional(),
   tabId: z.string().trim().min(1).optional(),
+  spaceId: z.string().trim().min(1).optional(),
 });
 export type EgoBrowserCdpBody = z.infer<typeof EgoBrowserCdpBodySchema>;
 
@@ -341,6 +491,7 @@ export const EgoBrowserInteractBodySchema = z.object({
   key: z.string().trim().min(1).max(64).optional(),
   deltaY: z.number().optional(),
   tabId: z.string().trim().min(1).optional(),
+  spaceId: z.string().trim().min(1).optional(),
 });
 export type EgoBrowserInteractBody = z.infer<
   typeof EgoBrowserInteractBodySchema
@@ -386,6 +537,10 @@ export const EgoBrowserClientWsMessageSchema = z.discriminatedUnion("type", [
     preset: EgoBrowserViewportPresetSchema.optional(),
   }),
   z.object({
+    type: z.literal("watch_space"),
+    spaceId: z.string().trim().min(1),
+  }),
+  z.object({
     type: z.literal("ping"),
   }),
 ]);
@@ -407,6 +562,12 @@ export const EgoBrowserServerWsEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("state"),
     status: EgoBrowserStatusResponseSchema,
+  }),
+  z.object({
+    type: z.literal("space_handoff"),
+    space: EgoBrowserSpaceSchema,
+    reason: z.string(),
+    timestamp: z.number(),
   }),
   z.object({
     type: z.literal("console"),

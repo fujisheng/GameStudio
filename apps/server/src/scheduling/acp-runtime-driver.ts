@@ -31,7 +31,10 @@ import {
   type SessionRole,
   type WarmCoordinatorInfo,
 } from "./runtime-driver.js";
-import type { SchedulingMcpGateway } from "./scheduling-mcp-gateway.js";
+import {
+  appendPluginMcpPromptHints,
+  type SchedulingMcpGateway,
+} from "./scheduling-mcp-gateway.js";
 import {
   ensureProjectGitExcludeEntries,
   resolveProjectGamestudioSubdir,
@@ -1204,10 +1207,15 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         sess = await client.newSession({ cwd: spec.cwd, mcpServers });
       }
       activeSessionId = sess.sessionId;
-      const effectivePrompt =
+      const rawEffectivePrompt =
         usedResume && spec.resumePrompt?.trim()
           ? spec.resumePrompt
           : spec.initialPrompt;
+      const effectivePrompt = appendPluginMcpPromptHints(
+        rawEffectivePrompt,
+        spec.role,
+        this.options.mcpGateway.listAvailablePluginMcpServersForRole?.(spec.role) ?? [],
+      );
 
       const extractedModels = extractSessionModels(sess);
       const cachedWorkerModels =

@@ -12,6 +12,9 @@ import {
   EgoBrowserLoginWindowBodySchema,
   EgoBrowserNavigateBodySchema,
   EgoBrowserProvisionBodySchema,
+  EgoBrowserRunStepsBodySchema,
+  EgoBrowserSpaceCreateBodySchema,
+  EgoBrowserSpaceHandoffBodySchema,
   EgoBrowserStorageExportBodySchema,
   EgoBrowserStorageImportBodySchema,
   EgoBrowserViewportBodySchema,
@@ -157,6 +160,97 @@ export function createEgoBrowserServerPlugin(deps: {
         return service.stop();
       });
 
+      app.get(`${base}/spaces`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const status = service.getStatus();
+        return {
+          spaces: status.spaces ?? service.listSpaces(),
+          watchedSpaceId: status.watchedSpaceId ?? "space-user",
+          pendingHandoffCount: status.pendingHandoffCount ?? 0,
+        };
+      });
+
+      app.post(`${base}/spaces`, { preHandler: userGuard }, async (req, reply) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserSpaceCreateBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_SPACE_INPUT",
+        );
+        const created = await service.openAgentSpace({
+          name: body.name,
+          url: body.url,
+          isolated: body.isolated,
+          createNew: body.createNew,
+        });
+        return reply.status(201).send(created);
+      });
+
+      app.post(
+        `${base}/spaces/:spaceId/watch`,
+        { preHandler: userGuard },
+        async (req) => {
+          assertUserPermission(host.appCtx, req.authUser!, "view");
+          const { spaceId } = req.params as { spaceId: string };
+          return service.watchSpace(spaceId);
+        },
+      );
+
+      app.post(
+        `${base}/spaces/:spaceId/handoff`,
+        { preHandler: userGuard },
+        async (req) => {
+          assertUserPermission(host.appCtx, req.authUser!, "view");
+          const { spaceId } = req.params as { spaceId: string };
+          const body = validateInput(
+            EgoBrowserSpaceHandoffBodySchema,
+            req.body ?? {},
+            "INVALID_EGO_HANDOFF_INPUT",
+          );
+          return service.handOffSpace(spaceId, body.reason);
+        },
+      );
+
+      app.post(
+        `${base}/spaces/:spaceId/takeover`,
+        { preHandler: userGuard },
+        async (req) => {
+          assertUserPermission(host.appCtx, req.authUser!, "view");
+          const { spaceId } = req.params as { spaceId: string };
+          return service.takeOverSpace(spaceId);
+        },
+      );
+
+      app.post(
+        `${base}/spaces/:spaceId/handback`,
+        { preHandler: userGuard },
+        async (req) => {
+          assertUserPermission(host.appCtx, req.authUser!, "view");
+          const { spaceId } = req.params as { spaceId: string };
+          return service.handBackSpace(spaceId);
+        },
+      );
+
+      app.post(
+        `${base}/spaces/:spaceId/finish`,
+        { preHandler: userGuard },
+        async (req) => {
+          assertUserPermission(host.appCtx, req.authUser!, "view");
+          const { spaceId } = req.params as { spaceId: string };
+          return service.finishAgentSpace(spaceId);
+        },
+      );
+
+      app.post(`${base}/run-steps`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserRunStepsBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_RUN_STEPS_INPUT",
+        );
+        return service.runSteps(body, undefined, { actor: "user" });
+      });
+
       app.post(`${base}/tabs`, { preHandler: userGuard }, async (req, reply) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
@@ -173,14 +267,18 @@ export function createEgoBrowserServerPlugin(deps: {
         async (req) => {
           assertUserPermission(host.appCtx, req.authUser!, "view");
           const { tabId } = req.params as { tabId: string };
-          return service.activateTab(tabId);
+          const body = (req.body ?? {}) as { spaceId?: string };
+          return service.activateTab(tabId, {
+            actor: "user",
+            spaceId: body.spaceId,
+          });
         },
       );
 
       app.delete(`${base}/tabs/:tabId`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const { tabId } = req.params as { tabId: string };
-        return service.closeTab(tabId);
+        return service.closeTab(tabId, { actor: "user" });
       });
 
       app.post(`${base}/navigate`, { preHandler: userGuard }, async (req) => {
@@ -195,20 +293,20 @@ export function createEgoBrowserServerPlugin(deps: {
 
       app.post(`${base}/reload`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
-        const body = (req.body ?? {}) as { tabId?: string };
-        return service.reload(body.tabId);
+        const body = (req.body ?? {}) as { tabId?: string; spaceId?: string };
+        return service.reload(body.tabId, body.spaceId);
       });
 
       app.post(`${base}/back`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
-        const body = (req.body ?? {}) as { tabId?: string };
-        return service.goBack(body.tabId);
+        const body = (req.body ?? {}) as { tabId?: string; spaceId?: string };
+        return service.goBack(body.tabId, body.spaceId);
       });
 
       app.post(`${base}/forward`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
-        const body = (req.body ?? {}) as { tabId?: string };
-        return service.goForward(body.tabId);
+        const body = (req.body ?? {}) as { tabId?: string; spaceId?: string };
+        return service.goForward(body.tabId, body.spaceId);
       });
 
       app.post(`${base}/viewport`, { preHandler: userGuard }, async (req) => {
@@ -223,15 +321,20 @@ export function createEgoBrowserServerPlugin(deps: {
 
       app.post(`${base}/snapshot`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
-        const body = (req.body ?? {}) as { tabId?: string };
-        return service.captureSnapshot(body.tabId);
+        const body = (req.body ?? {}) as { tabId?: string; spaceId?: string };
+        return service.captureSnapshot(body.tabId, { spaceId: body.spaceId });
       });
 
       app.post(`${base}/screenshot`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
-        const body = (req.body ?? {}) as { tabId?: string; fullPage?: boolean };
+        const body = (req.body ?? {}) as {
+          tabId?: string;
+          spaceId?: string;
+          fullPage?: boolean;
+        };
         return service.captureScreenshot({
           tabId: body.tabId,
+          spaceId: body.spaceId,
           fullPage: Boolean(body.fullPage),
         });
       });
@@ -293,17 +396,23 @@ export function createEgoBrowserServerPlugin(deps: {
     wsChannels: [
       {
         channel: "stream",
-        onConnect({ ws }) {
+        onConnect({ ws, searchParams }) {
           activeSockets.add(ws);
-          const unsubscribe = service.subscribeClient((evt) => {
-            if (ws.readyState === WebSocket.OPEN) {
-              try {
-                ws.send(JSON.stringify(evt));
-              } catch {
-                // ignore
+          const eventsOnly =
+            searchParams.get("eventsOnly") === "1" ||
+            searchParams.get("eventsOnly") === "true";
+          const unsubscribe = service.subscribeClient(
+            (evt) => {
+              if (ws.readyState === WebSocket.OPEN) {
+                try {
+                  ws.send(JSON.stringify(evt));
+                } catch {
+                  // ignore
+                }
               }
-            }
-          });
+            },
+            { eventsOnly },
+          );
 
           ws.on("message", (raw) => {
             let parsed: unknown;
@@ -322,10 +431,14 @@ export function createEgoBrowserServerPlugin(deps: {
             }
             void service.handleClientWsMessage(validated.data).catch((err) => {
               if (ws.readyState === WebSocket.OPEN) {
+                const errCode =
+                  err && typeof err === "object" && "code" in err && typeof (err as { code?: unknown }).code === "string"
+                    ? (err as { code: string }).code
+                    : "EGO_WS_COMMAND_FAILED";
                 ws.send(
                   JSON.stringify({
                     type: "error",
-                    code: "EGO_WS_COMMAND_FAILED",
+                    code: errCode,
                     message: err instanceof Error ? err.message : String(err),
                   }),
                 );
@@ -350,11 +463,16 @@ export function createEgoBrowserServerPlugin(deps: {
       },
     ],
 
+    attachWsBroadcaster(emitUtilityBadge) {
+      service.setUtilityBadgeEmitter(emitUtilityBadge);
+    },
+
     mcpProvider: {
       serverName: "gs-ego-browser",
       allowedRoles: EGO_MCP_ALLOWED_ROLES,
       isEnabled: () => service.shouldAutoMountWorkerMcp(),
-      handleRpc: (body) => service.handleMcpRpcRequest(body),
+      handleRpc: (body, caller) => service.handleMcpRpcRequest(body, caller),
+      getPromptHint: (role) => service.getMcpPromptHint(role),
     },
 
     async onStateChanged(record) {
