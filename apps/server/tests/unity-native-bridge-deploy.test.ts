@@ -176,6 +176,7 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_STANDALONE_BUILDER_CS).toContain("LSUIElement");
     expect(UNITY_STANDALONE_BUILDER_CS).toContain("<true/>");
     expect(UNITY_STANDALONE_BUILDER_CS).toContain("BuildTarget.StandaloneOSX");
+    expect(UNITY_STANDALONE_BUILDER_CS).toContain("ConfigureHostMacOsArchitecture");
   });
 
   it("3. wires P/Invoke, DllNotFoundException fallback, v3 stream commands, snapshots & stall fallback in GameStudioLiveBridge.cs", () => {
@@ -236,9 +237,7 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).not.toContain(
       "ScreenCapture.CaptureScreenshotIntoRenderTexture(",
     );
-    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain(
-      "RenderTexture readTarget = _captureRt;",
-    );
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("EnsureReadbackTarget");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("CaptureFrameIntoTarget(_captureRt, false)");
     expect(winCppSrc).toContain("std::to_string(GetCurrentProcessId())");
     expect(winCppSrc).toContain("out_info->flipped_y = 0;");
