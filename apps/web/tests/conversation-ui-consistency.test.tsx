@@ -795,8 +795,8 @@ describe("3. 多类对话界面视觉风格与共享原语一致性", () => {
       .getByText("跨项目检查")
       .closest(".gs-user-bubble");
     expect(bubble).not.toBeNull();
-    expect(bubble?.className).toContain("rounded-[18px]");
-    expect(bubble?.className).toContain("rounded-br-[5px]");
+    expect(bubble?.className).toContain("rounded-2xl");
+    expect(bubble?.className).toContain("rounded-br-[4px]");
 
     // 普通助手回复去框化（无 gs-card 边框盒子），保留可读排版
     const assistantMsg = screen.getByTestId("global-msg-g-asst-1");
@@ -821,7 +821,7 @@ describe("3. 多类对话界面视觉风格与共享原语一致性", () => {
       "canvas",
     );
     expect(globalShell.className).toContain("max-w-[760px]");
-    expect(globalShell.className).toContain("rounded-[20px]");
+    expect(globalShell.className).toContain("rounded-xl");
 
     const attachBtn = within(globalShell).getByTestId("global-attach-trigger-btn");
     expect(attachBtn.className).toContain("gs-icon-btn");
@@ -864,7 +864,7 @@ describe("3. 多类对话界面视觉风格与共享原语一致性", () => {
       "canvas",
     );
     expect(dispatchShell.className).toContain("max-w-[760px]");
-    expect(dispatchShell.className).toContain("rounded-[20px]");
+    expect(dispatchShell.className).toContain("rounded-xl");
   });
 
   it("defines .gs-chat-scroll-bottom-btn in index.css with reduced-motion guards and zero hardcoded colors", () => {

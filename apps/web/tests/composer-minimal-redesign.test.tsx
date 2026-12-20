@@ -882,7 +882,7 @@ describe("总控对话输入框极简改造（TDD）", () => {
       expect(switchSource).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     });
 
-    it("探索模式特效契约：采用克制 1px 边框半流光与极浅顶缘柔晕，无强外发光、无 overflow 裁切、无硬编码色值且遵循减动效", () => {
+    it("探索模式契约：采用克制实色边框与清晰聚焦环，无流光 sheen、无 backdrop-filter、无 overflow 裁切、无硬编码色值且遵循减动效", () => {
       const webRoot = path.resolve(__dirname, "..");
       const indexCss = fs.readFileSync(path.join(webRoot, "src/index.css"), "utf8");
 
@@ -908,6 +908,8 @@ describe("总控对话输入框极简改造（TDD）", () => {
       const composerBaseBlock = extractRuleBlock(indexCss, ".gs-composer {");
       expect(composerBaseBlock).toBeTruthy();
       expect(composerBaseBlock).not.toMatch(/overflow\s*:\s*hidden/i);
+      expect(composerBaseBlock).not.toContain("backdrop-filter");
+      expect(composerBaseBlock).toContain("background-color: var(--gs-composer);");
 
       const composerEdgeStart = indexCss.indexOf('.gs-composer[data-composer-mode="explore"]');
       const composerEdgeEnd = indexCss.indexOf(".gs-terminal", composerEdgeStart);
@@ -916,73 +918,45 @@ describe("总控对话输入框极简改造（TDD）", () => {
       const composerEdgeCss = indexCss.slice(composerEdgeStart, composerEdgeEnd);
 
       expect(composerEdgeCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+      expect(composerEdgeCss).not.toContain("gsComposerExploreSheen");
+      expect(composerEdgeCss).not.toContain('data-composer-mode="explore"]::before');
+      expect(composerEdgeCss).not.toContain('data-composer-mode="explore"]::after');
+      expect(composerEdgeCss).not.toContain("backdrop-filter");
       expect(composerEdgeCss).not.toContain("0 0 20px");
       expect(composerEdgeCss).not.toContain("0 0 24px");
+      expect(indexCss).not.toContain("@keyframes gsComposerExploreSheen");
 
-      const sheenKeyframesBlock = extractRuleBlock(indexCss, "@keyframes gsComposerExploreSheen");
-      expect(sheenKeyframesBlock).toContain("background-position");
-      expect(sheenKeyframesBlock).not.toContain("rotate(360deg)");
+      const exploreBaseBlock = extractRuleBlock(
+        composerEdgeCss,
+        '.gs-composer[data-composer-mode="explore"] {',
+      );
+      expect(exploreBaseBlock).toContain("var(--gs-info)");
+      expect(exploreBaseBlock).toContain("0 0 0 1px");
 
-      const beforeBlock = extractRuleBlock(
-        indexCss,
-        '.gs-composer[data-composer-mode="explore"]::before',
+      const exploreFocusBlock = extractRuleBlock(
+        composerEdgeCss,
+        '.gs-composer[data-composer-mode="explore"]:focus-within {',
       );
-      expect(beforeBlock).toContain("inset: -1px");
-      expect(beforeBlock).toContain("border-radius: inherit");
-      expect(beforeBlock).toContain("padding: 1px");
-      expect(beforeBlock).toContain("mask-composite: exclude");
-      expect(beforeBlock).toContain("-webkit-mask-composite: xor");
-      expect(beforeBlock).toContain("radial-gradient");
-      expect(beforeBlock).toContain("background-size");
-      const beforeAnimMatch = /animation:\s*gsComposerExploreSheen\s+([0-9]+(?:\.[0-9]+)?)s/.exec(
-        beforeBlock,
-      );
-      expect(beforeAnimMatch).not.toBeNull();
-      expect(Number(beforeAnimMatch![1])).toBeGreaterThanOrEqual(6);
-
-      const afterBlock = extractRuleBlock(
-        indexCss,
-        '.gs-composer[data-composer-mode="explore"]::after',
-      );
-      expect(afterBlock).toContain("pointer-events: none");
-      expect(afterBlock).toMatch(/filter:\s*blur\(/);
-      expect(afterBlock).toContain("gsComposerExploreSheen");
-      const afterOpacityMatches = Array.from(
-        composerEdgeCss.matchAll(
-          /\.gs-composer\[data-composer-mode="explore"\]::after\s*\{[^}]*?opacity:\s*([0-9]+(?:\.[0-9]+)?)/gs,
-        ),
-      );
-      expect(afterOpacityMatches.length).toBeGreaterThan(0);
-      for (const m of afterOpacityMatches) {
-        expect(Number(m[1])).toBeLessThanOrEqual(0.45);
-      }
+      expect(exploreFocusBlock).toContain("var(--gs-info)");
+      expect(exploreFocusBlock).toContain("0 0 0 2px");
 
       const reducedMotionMediaBlock = extractRuleBlock(
         indexCss,
         "@media (prefers-reduced-motion: reduce)",
       );
-      expect(reducedMotionMediaBlock).toContain(
-        '.gs-composer[data-composer-mode="explore"]::before',
-      );
-      expect(reducedMotionMediaBlock).toContain(
-        '.gs-composer[data-composer-mode="explore"]::after',
-      );
-      expect(reducedMotionMediaBlock).toContain("background-position: 50% 0%");
+      expect(reducedMotionMediaBlock).toContain(".gs-composer[data-composer-mode-pulse]");
+      expect(reducedMotionMediaBlock).toContain("animation: none !important");
 
       const reducedAttrStart = indexCss.indexOf('html[data-reduced-motion="true"]');
       const reducedAttrEnd = indexCss.indexOf("@keyframes gsJumpHighlight", reducedAttrStart);
       expect(reducedAttrStart).toBeGreaterThan(-1);
       expect(reducedAttrEnd).toBeGreaterThan(reducedAttrStart);
       const reducedAttrSlice = indexCss.slice(reducedAttrStart, reducedAttrEnd);
-      const reducedExploreBlock = extractRuleBlock(
+      const reducedPulseBlock = extractRuleBlock(
         reducedAttrSlice,
-        'html[data-reduced-motion="true"] .gs-composer[data-composer-mode="explore"]::before',
+        'html[data-reduced-motion="true"] .gs-composer[data-composer-mode-pulse]',
       );
-      expect(reducedExploreBlock).toContain(
-        'html[data-reduced-motion="true"] .gs-composer[data-composer-mode="explore"]::after',
-      );
-      expect(reducedExploreBlock).toContain("animation: none !important");
-      expect(reducedExploreBlock).toContain("background-position: 50% 0%");
+      expect(reducedPulseBlock).toContain("animation: none !important");
     });
   });
 });

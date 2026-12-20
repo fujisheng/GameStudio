@@ -211,12 +211,12 @@ export function TurnExecutionStatusCard({
   const isCompleted = status.stage === "completed";
 
   const avatarClass = isError
-    ? "bg-[var(--gs-danger-soft)] gs-status-text-danger border border-[var(--gs-danger-border)]"
+    ? "bg-[var(--gs-danger-soft)] gs-status-text-danger"
     : isTimeout || isNeedsYou
-      ? "bg-[var(--gs-warning-soft)] gs-status-text-warning border border-[var(--gs-warning-border)]"
+      ? "bg-[var(--gs-warning-soft)] gs-status-text-warning"
       : isCompleted
-        ? "bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)] border border-[var(--gs-border)]"
-        : "bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)] text-[var(--gs-text-secondary)]";
+        ? "text-[var(--gs-text-muted)]"
+        : "text-[var(--gs-text-secondary)]";
 
   const cardSurfaceClass = isError
     ? "gs-editorial-card gs-editorial-card-danger"
@@ -299,7 +299,7 @@ export function TurnExecutionStatusCard({
           if (!onSelectStatusCard || shouldIgnoreCardSelectClick(e)) return;
           onSelectStatusCard();
         }}
-        className={`gs-quote-card-selectable min-w-0 flex-1 overflow-hidden rounded-2xl border ${cardSurfaceClass} ${cardQuoteStateClass} ${
+        className={`gs-quote-card-selectable min-w-0 flex-1 overflow-hidden rounded-xl border ${cardSurfaceClass} ${cardQuoteStateClass} ${
           selected ? "gs-quote-card-selected" : ""
         }`}
       >
