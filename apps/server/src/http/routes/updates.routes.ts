@@ -31,6 +31,7 @@ async function runDefaultRepoSelfRebuild(
       const migRes = await execFileAsync(process.execPath, [checkMigrationsScript], {
         cwd: monorepoRoot,
         env,
+        windowsHide: true,
         timeout: 60_000,
         maxBuffer: 4 * 1024 * 1024,
       });
@@ -41,6 +42,7 @@ async function runDefaultRepoSelfRebuild(
     const buildRes = await execFileAsync(npmBin, ["run", "build"], {
       cwd: monorepoRoot,
       env,
+      windowsHide: true,
       timeout: 180_000,
       maxBuffer: 8 * 1024 * 1024,
     });
