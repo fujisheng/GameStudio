@@ -823,12 +823,10 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
       expect(btn).toBeInTheDocument();
     }
 
-    // Open right inspector: ONLY 3 execution tabs (report, trace, workers), NO skills/preview tabs
+    // Open right inspector: adaptive browser-like tab bar replaces fixed 3-tab chrome, NO skills/preview tabs
     await user.click(screen.getByTestId("open-execution-drawer-button"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
-    expect(within(drawer).getByTestId("drawer-tab-report")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-tab-trace")).toBeInTheDocument();
-    expect(within(drawer).getByTestId("drawer-tab-workers")).toBeInTheDocument();
+    expect(within(drawer).getByTestId("right-dock-tab-bar")).toBeInTheDocument();
     expect(within(drawer).queryByTestId("drawer-tab-skills")).toBeNull();
     expect(within(drawer).queryByTestId("drawer-tab-preview")).toBeNull();
 
@@ -906,9 +904,10 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(reportView).toHaveTextContent("最新执行结论：60fps 实机渲染稳定");
     // Single-task focused mode must NOT show unrelated job pills or global progress strip
     expect(within(drawer).queryAllByTestId(/^report-job-pill-/)).toHaveLength(0);
-    await user.click(within(drawer).getByTestId("drawer-tab-workers"));
-    expect(within(drawer).queryByTestId("project-progress-strip")).toBeNull();
-    expect(within(drawer).queryByTestId("drawer-worker-card-job-oldest")).toBeNull();
+    await user.click(within(drawer).getByTestId("task-header-open-worker-job-newest"));
+    const focusedWorker = await within(drawer).findByTestId("drawer-focused-worker-view");
+    expect(within(focusedWorker).queryByTestId("project-progress-strip")).toBeNull();
+    expect(within(focusedWorker).queryByTestId("drawer-worker-card-job-oldest")).toBeNull();
 
     // 2. Opening Project Overview Mode via topbar progress pill displays ONLY current task (cap-2) and excludes historical cap-1 tasks
     await user.click(screen.getByTestId("topbar-progress-pill"));
@@ -921,13 +920,27 @@ describe("2. Right Inspector IA & Chronological Order (DOM integration)", () => 
     expect(within(overviewDrawer).queryByTestId("drawer-worker-card-job-middle")).toBeNull();
     expect(within(overviewDrawer).queryByTestId("drawer-worker-card-job-oldest")).toBeNull();
 
-    await user.click(within(overviewDrawer).getByTestId("drawer-tab-report"));
-    expect(within(overviewDrawer).queryByTestId("report-job-pill-job-middle")).toBeNull();
-    expect(within(overviewDrawer).queryByTestId("report-job-pill-job-oldest")).toBeNull();
-    expect(overviewDrawer).toHaveTextContent("最新一轮成品视觉验收（最新）");
+    await user.click(
+      within(within(overviewDrawer).getByTestId("drawer-worker-card-job-newest")).getByRole(
+        "button",
+        { name: "报告" },
+      ),
+    );
+    const activeReportPane = await within(overviewDrawer).findByTestId(
+      "right-dock-task-report-pane",
+    );
+    expect(within(activeReportPane).queryByTestId("report-job-pill-job-middle")).toBeNull();
+    expect(within(activeReportPane).queryByTestId("report-job-pill-job-oldest")).toBeNull();
+    expect(activeReportPane).toHaveTextContent("最新一轮成品视觉验收（最新）");
 
-    // 3. Switching to「协作」(trace) tab lists steps strictly newest -> oldest (#3 -> #2 -> #1)
-    await user.click(within(overviewDrawer).getByTestId("drawer-tab-trace"));
+    // 3. Opening「协作轨迹」pane lists steps strictly newest -> oldest (#3 -> #2 -> #1)
+    await user.click(screen.getByTestId("topbar-progress-pill"));
+    await user.click(
+      within(await screen.findByTestId("execution-inspector-drawer")).getByRole(
+        "button",
+        { name: /协作轨迹/ },
+      ),
+    );
     const traceView = await within(overviewDrawer).findByTestId("execution-trace-view");
     const timeline = within(traceView).getByTestId("trace-steps-timeline");
     const stepItems = within(timeline).getAllByTestId(/^trace-step-item-/);

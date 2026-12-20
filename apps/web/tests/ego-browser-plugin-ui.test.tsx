@@ -236,7 +236,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
     const resolved = resolveActiveToolPlugins(defaultStudioToolPluginRegistry, [active]);
     expect(resolved).toHaveLength(1);
     expect(resolved[0]?.plugin.id).toBe(EGO_BROWSER_PLUGIN_ID);
-    expect(resolved[0]?.plugin.sidebarNav).toBeDefined();
+    expect(resolved[0]?.plugin.sidebarNav).toBeUndefined();
     expect(resolved[0]?.plugin.rightDockPanel).toBeDefined();
     expect(resolved[0]?.plugin.previewToolbarAction).toBeDefined();
   });

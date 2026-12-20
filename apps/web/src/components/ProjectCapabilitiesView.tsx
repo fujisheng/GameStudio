@@ -152,6 +152,7 @@ export function ProjectCapabilitiesView({
     refreshCatalog,
     setActiveTab,
     setActiveCapabilityRun,
+    openRightDockPane,
     openExecutionDrawer,
     selectedCapabilityId,
     setSelectedCapabilityId,
@@ -2166,7 +2167,14 @@ export function ProjectCapabilitiesView({
                               }
                               onPinToInspector={() => {
                                 setActiveCapabilityRun(runResult);
-                                openExecutionDrawer("report", null, null);
+                                if (typeof openRightDockPane === "function") {
+                                  openRightDockPane({
+                                    kind: "capability_run",
+                                    payload: { result: runResult },
+                                  });
+                                } else {
+                                  openExecutionDrawer("report", null, null);
+                                }
                               }}
                             />
                           )}

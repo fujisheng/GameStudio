@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, User } from "@gamestudio/protocol";
@@ -940,9 +940,12 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     await screen.findByTestId("studio-global-board-view");
     expect(screen.queryByTestId("topbar-back-button")).toBeNull();
 
-    // 2. Drill from global_board into cross-project Worker Live Session (proj-beta)
+    // 2. Drill from global_board into cross-project Worker Live Session (proj-beta) via right dock -> center canvas
     const workerChatBtn = await screen.findByTestId("global-board-task-chat-tkt-beta-1");
     await user.click(workerChatBtn);
+    const workerDock = await screen.findByTestId("execution-inspector-drawer");
+    await within(workerDock).findByTestId("drawer-focused-worker-view");
+    await user.click(within(workerDock).getByTestId("worker-pane-open-center"));
 
     // Regression check: setSelectedProjectId must NOT wipe focusedWorkerSessionJobId!
     await screen.findByTestId("worker-live-session-canvas");
@@ -971,7 +974,11 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
     expect(backToReportBtn.textContent?.trim()).toBe("");
 
     await user.click(backToReportBtn);
-    expect(await screen.findByText("连击音效系统已上线并通过 0dB 峰值检查。")).toBeInTheDocument();
+    expect(
+      await within(await screen.findByTestId("project-task-reports-view")).findByText(
+        "连击音效系统已上线并通过 0dB 峰值检查。",
+      ),
+    ).toBeInTheDocument();
 
     // 4. Drill into Settings, switch multiple sections, single click back returns to exact report
     await user.click(screen.getByTestId("account-menu-trigger"));
@@ -982,13 +989,21 @@ describe("Cross-Platform Navigation Integration: Desktop Breadcrumb & Mobile Bac
 
     const backFromSettingsBtn = await screen.findByTestId("topbar-back-button");
     await user.click(backFromSettingsBtn);
-    expect(await screen.findByText("连击音效系统已上线并通过 0dB 峰值检查。")).toBeInTheDocument();
+    expect(
+      await within(await screen.findByTestId("project-task-reports-view")).findByText(
+        "连击音效系统已上线并通过 0dB 峰值检查。",
+      ),
+    ).toBeInTheDocument();
 
     // 5. Forward/Back keyboard shortcut (Meta+] forward to Settings, Meta+[ back to Report, popstate back to Wiki)
     fireEvent.keyDown(window, { key: "]", metaKey: true });
     await screen.findByTestId("studio-settings-view");
     fireEvent.keyDown(window, { key: "[", metaKey: true });
-    expect(await screen.findByText("连击音效系统已上线并通过 0dB 峰值检查。")).toBeInTheDocument();
+    expect(
+      await within(await screen.findByTestId("project-task-reports-view")).findByText(
+        "连击音效系统已上线并通过 0dB 峰值检查。",
+      ),
+    ).toBeInTheDocument();
 
     // Simulate browser popstate back -> pops peer entry back to global_board
     fireEvent(window, new PopStateEvent("popstate", { state: null }));

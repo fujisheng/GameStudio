@@ -1,0 +1,698 @@
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
+import { PluginErrorBoundary } from "../../lib/markdown-plugins";
+import { triggerHapticFeedback } from "../../lib/runtime";
+import { MOTION_DURATIONS, useAnimatedPresence } from "../../lib/motion";
+import {
+  defaultRightDockPaneRegistry,
+  resolveRightDockTabTitle,
+  useRightDockPanes,
+  type OpenRightDockPaneInput,
+  type RightDockPaneDefinition,
+  type RightDockPaneRenderContext,
+  type RightDockTab,
+} from "../../lib/right-dock";
+import {
+  clampRightPanelWidth,
+  DEFAULT_RIGHT_PANEL_WIDTH,
+  MIN_RIGHT_PANEL_WIDTH,
+  useStudio,
+} from "../../lib/store";
+import { StudioIcon } from "../icons";
+import { PanelResizeHandle } from "../ui/PanelResizeHandle";
+
+/**
+ * Slim fixed desktop utility rail containing ONLY persistent tools:
+ * 内置浏览器 (browser) and 连接器 (connectors).
+ */
+export function RightDockUtilityRail() {
+  const {
+    rightDockOpen,
+    activeRightDockTab,
+    openRightDockPane,
+    closeRightDock,
+  } = useStudio();
+
+  const browserActive =
+    rightDockOpen && activeRightDockTab?.kind === "browser";
+  const connectorsActive =
+    rightDockOpen && activeRightDockTab?.kind === "connectors";
+
+  const handleToggleUtility = (kind: "browser" | "connectors") => {
+    const isActive = rightDockOpen && activeRightDockTab?.kind === kind;
+    if (isActive) {
+      closeRightDock();
+      return;
+    }
+    openRightDockPane({
+      kind,
+      singletonKey: kind,
+      payload: {},
+    });
+  };
+
+  return (
+    <aside
+      data-testid="right-dock-utility-rail"
+      aria-label="右侧常驻工具栏"
+      className="hidden lg:flex w-10 shrink-0 flex-col items-center gap-1.5 border-l border-[var(--gs-border)] bg-[var(--gs-sidebar)] py-2"
+    >
+      <button
+        type="button"
+        data-testid="right-dock-rail-browser"
+        aria-label="内置浏览器"
+        aria-pressed={browserActive}
+        data-active={browserActive ? "true" : "false"}
+        title="内置浏览器"
+        onClick={() => handleToggleUtility("browser")}
+        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+          browserActive
+            ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+            : "border-transparent gs-text-muted hover:text-[var(--gs-text)]"
+        }`}
+      >
+        <StudioIcon
+          name="globe"
+          size="md"
+          weight={browserActive ? "duotone" : "regular"}
+        />
+      </button>
+
+      <button
+        type="button"
+        data-testid="right-dock-rail-connectors"
+        aria-label="连接器"
+        aria-pressed={connectorsActive}
+        data-active={connectorsActive ? "true" : "false"}
+        title="连接器"
+        onClick={() => handleToggleUtility("connectors")}
+        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+          connectorsActive
+            ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+            : "border-transparent gs-text-muted hover:text-[var(--gs-text)]"
+        }`}
+      >
+        <StudioIcon
+          name="link"
+          size="md"
+          weight={connectorsActive ? "duotone" : "regular"}
+        />
+      </button>
+    </aside>
+  );
+}
+
+function RightDockPaneSlot({
+  tab,
+  def,
+  isActive,
+  wide,
+  isMobileViewport,
+  openRightDockPane,
+  updateRightDockTab,
+  closeRightDockTab,
+  closeRightDock,
+  toggleRightDockWide,
+}: {
+  tab: RightDockTab;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  def: RightDockPaneDefinition<any>;
+  isActive: boolean;
+  wide: boolean;
+  isMobileViewport: boolean;
+  openRightDockPane: <TNext = Record<string, unknown>>(
+    input: OpenRightDockPaneInput<TNext>,
+  ) => string;
+  updateRightDockTab: (
+    tabId: string,
+    patch: { title?: string; payloadPatch?: Record<string, unknown> },
+  ) => void;
+  closeRightDockTab: (tabId: string) => void;
+  closeRightDock: () => void;
+  toggleRightDockWide: () => void;
+}) {
+  const updateTab = useCallback(
+    (patch: { title?: string; payloadPatch?: Record<string, unknown> }) => {
+      updateRightDockTab(tab.id, patch);
+    },
+    [tab.id, updateRightDockTab],
+  );
+  const closeTab = useCallback(() => {
+    closeRightDockTab(tab.id);
+  }, [tab.id, closeRightDockTab]);
+
+  const ctx = useMemo<RightDockPaneRenderContext<Record<string, unknown>>>(
+    () => ({
+      tab,
+      payload: tab.payload,
+      active: isActive,
+      wide,
+      isMobileViewport,
+      openPane: openRightDockPane,
+      updateTab,
+      closeTab,
+      closeDock: closeRightDock,
+      toggleWide: toggleRightDockWide,
+    }),
+    [
+      tab,
+      isActive,
+      wide,
+      isMobileViewport,
+      openRightDockPane,
+      updateTab,
+      closeTab,
+      closeRightDock,
+      toggleRightDockWide,
+    ],
+  );
+
+  return (
+    <PluginErrorBoundary
+      pluginId={`right-dock:${def.kind}`}
+      pluginName={def.defaultTitle}
+    >
+      <Suspense
+        fallback={
+          <div className="flex-1 min-h-0 p-4 text-xs gs-text-muted" aria-busy="true">
+            正在加载 {def.defaultTitle}…
+          </div>
+        }
+      >
+        {def.render(ctx)}
+      </Suspense>
+    </PluginErrorBoundary>
+  );
+}
+
+/**
+ * Browser-like multi-tab adaptive right dock host.
+ *
+ * Non-overlay flex panel on desktop (CONSTRAINTS §1: 340..680px, default 420px,
+ * main canvas >= 340px). Renders any pane kind registered in
+ * `defaultRightDockPaneRegistry`. Panes marked `keepAlive: true` (such as
+ * `browser`) remain mounted (hidden via CSS) when switching tabs so active
+ * sessions and WebSockets stay alive.
+ */
+export function RightDockHost() {
+  const {
+    rightDockOpen,
+    rightDockTabs,
+    activeRightDockTabId,
+    activeRightDockTab,
+    rightDockWide,
+    executionDrawerOpen,
+    closeExecutionDrawer,
+    openRightDockPane,
+    activateRightDockTab,
+    closeRightDockTab,
+    closeAllRightDockTabs,
+    closeRightDock,
+    toggleRightDockWide,
+    updateRightDockTab,
+    effectiveRightPanelWidth,
+    rightPanelMaxAllowed,
+    setRightPanelWidth,
+    resetRightPanelWidth,
+  } = useStudio();
+  const registeredPanes = useRightDockPanes(defaultRightDockPaneRegistry);
+
+  const resolvedOpen = rightDockOpen ?? executionDrawerOpen ?? false;
+  const resolvedTabs: RightDockTab[] = useMemo(
+    () =>
+      Array.isArray(rightDockTabs)
+        ? rightDockTabs
+        : resolvedOpen
+          ? [
+              {
+                id: "rdtab-fallback-overview",
+                kind: "project_overview",
+                singletonKey: "overview:current",
+                payload: {},
+                openedAt: 0,
+              },
+            ]
+          : [],
+    [resolvedOpen, rightDockTabs],
+  );
+  const handleCloseDock = useMemo(
+    () => closeRightDock ?? closeExecutionDrawer ?? (() => {}),
+    [closeExecutionDrawer, closeRightDock],
+  );
+  const handleOpenPane = useMemo(
+    () => openRightDockPane ?? (() => ""),
+    [openRightDockPane],
+  );
+  const handleActivateTab = useMemo(
+    () => activateRightDockTab ?? (() => {}),
+    [activateRightDockTab],
+  );
+  const handleCloseTab = useMemo(
+    () => closeRightDockTab ?? (() => {}),
+    [closeRightDockTab],
+  );
+  const handleCloseAllTabs = useMemo(
+    () => closeAllRightDockTabs ?? (() => {}),
+    [closeAllRightDockTabs],
+  );
+  const handleToggleWide = useMemo(
+    () => toggleRightDockWide ?? (() => {}),
+    [toggleRightDockWide],
+  );
+  const handleUpdateTab = useMemo(
+    () => updateRightDockTab ?? (() => {}),
+    [updateRightDockTab],
+  );
+  const resolvedPanelWidth = effectiveRightPanelWidth ?? DEFAULT_RIGHT_PANEL_WIDTH;
+  const resolvedMaxAllowed = rightPanelMaxAllowed ?? 680;
+
+  const [isResizing, setIsResizing] = useState(false);
+  const [sheetDragY, setSheetDragY] = useState(0);
+  const sheetTouchStartYRef = useRef<number | null>(null);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.innerWidth < 1024 : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncViewport = () => setIsMobileViewport(window.innerWidth < 1024);
+    syncViewport();
+    window.addEventListener("resize", syncViewport);
+    return () => window.removeEventListener("resize", syncViewport);
+  }, []);
+
+  const hasTabs = resolvedTabs.length > 0;
+  const presence = useAnimatedPresence(
+    resolvedOpen && hasTabs,
+    MOTION_DURATIONS.panel,
+  );
+
+  const defsByKind = useMemo(() => {
+    const map = new Map<string, (typeof registeredPanes)[number]>();
+    for (const def of registeredPanes) {
+      map.set(def.kind, def);
+    }
+    return map;
+  }, [registeredPanes]);
+
+  const effectiveTab: RightDockTab | null =
+    activeRightDockTab ?? resolvedTabs[resolvedTabs.length - 1] ?? null;
+  const activeDef = effectiveTab ? defsByKind.get(effectiveTab.kind) : undefined;
+
+  const panelWidth = rightDockWide
+    ? Math.max(MIN_RIGHT_PANEL_WIDTH, resolvedMaxAllowed)
+    : resolvedPanelWidth;
+
+  const buildRenderContext = (
+    tab: RightDockTab,
+    isActive: boolean,
+  ): RightDockPaneRenderContext<Record<string, unknown>> => ({
+    tab,
+    payload: tab.payload,
+    active: isActive,
+    wide: rightDockWide,
+    isMobileViewport,
+    openPane: <TNext = Record<string, unknown>>(
+      input: OpenRightDockPaneInput<TNext>,
+    ) => handleOpenPane(input),
+    updateTab: (patch) => handleUpdateTab(tab.id, patch),
+    closeTab: () => handleCloseTab(tab.id),
+    closeDock: handleCloseDock,
+    toggleWide: () => handleToggleWide(),
+  });
+
+  if (!presence.mounted) {
+    return null;
+  }
+
+  const inspectorScope = (() => {
+    if (!effectiveTab) return "project";
+    if (effectiveTab.kind === "global_queue") return "global_queue";
+    const p = effectiveTab.payload as Record<string, unknown>;
+    if (
+      effectiveTab.kind === "task_report" ||
+      effectiveTab.kind === "worker_session" ||
+      effectiveTab.kind === "file_diff" ||
+      effectiveTab.kind === "dag_task" ||
+      (effectiveTab.kind === "trace" && typeof p.jobId === "string" && p.jobId)
+    ) {
+      return "task";
+    }
+    return "project";
+  })();
+
+  const activeCtx = effectiveTab
+    ? buildRenderContext(effectiveTab, true)
+    : null;
+  const activeHeaderActions =
+    activeDef?.resolveHeaderActions && activeCtx
+      ? activeDef.resolveHeaderActions(activeCtx)
+      : [];
+
+  const keepAliveTabs = resolvedTabs.filter(
+    (tab) => defsByKind.get(tab.kind)?.keepAlive === true,
+  );
+  const activeIsKeepAlive =
+    Boolean(effectiveTab) &&
+    defsByKind.get(effectiveTab!.kind)?.keepAlive === true;
+
+  return (
+    <>
+      <div
+        data-testid="execution-drawer-backdrop"
+        data-motion-state={presence.phase}
+        onClick={() => {
+          void triggerHapticFeedback("light");
+          handleCloseDock();
+        }}
+        className="gs-sheet-backdrop gs-modal-scrim fixed inset-0 z-30 lg:hidden"
+      />
+      <aside
+        id="execution-inspector-drawer"
+        data-testid="execution-inspector-drawer"
+        data-right-dock="true"
+        data-docked="true"
+        data-inspector-scope={inspectorScope}
+        data-active-pane-kind={effectiveTab?.kind ?? ""}
+        data-mobile-sheet="true"
+        data-motion-state={presence.phase}
+        data-resizing={isResizing ? "true" : "false"}
+        aria-label={activeDef?.ariaLabel ?? "右侧自适应详情栏"}
+        style={
+          {
+            "--gs-right-panel-w": `${panelWidth}px`,
+            ...(sheetDragY > 0
+              ? {
+                  transform: `translateY(${sheetDragY}px)`,
+                  transition: "none",
+                }
+              : {}),
+          } as CSSProperties
+        }
+        className="gs-execution-drawer fixed inset-x-0 bottom-0 z-40 flex h-[86dvh] max-h-[86dvh] w-full flex-col rounded-t-[24px] border-t border-[var(--gs-border-strong)] gs-surface gs-sheet pb-safe-flush lg:relative lg:inset-auto lg:z-auto lg:h-full lg:max-h-none lg:w-[var(--gs-right-panel-w)] lg:shrink-0 lg:rounded-none lg:border-t-0 lg:border-l lg:border-[var(--gs-border)] lg:pb-0 gs-desktop-dock"
+      >
+        {resolvedOpen && (
+          <PanelResizeHandle
+            side="right"
+            testId="right-panel-resize-handle"
+            ariaLabel="调整右侧栏宽度"
+            width={panelWidth}
+            minWidth={MIN_RIGHT_PANEL_WIDTH}
+            maxWidth={resolvedMaxAllowed}
+            defaultWidth={DEFAULT_RIGHT_PANEL_WIDTH}
+            onWidthChange={(nextWidth) =>
+              setRightPanelWidth(clampRightPanelWidth(nextWidth))
+            }
+            onReset={resetRightPanelWidth}
+            onResizeStart={() => setIsResizing(true)}
+            onResizeEnd={() => setIsResizing(false)}
+          />
+        )}
+
+        <div className="flex h-full w-full lg:w-[var(--gs-right-panel-w)] lg:min-w-[var(--gs-right-panel-w)] min-w-0 overflow-hidden flex-col min-h-0">
+          {/* Mobile sheet drag handle */}
+          <div
+            data-testid="execution-drawer-sheet-handle"
+            className="flex shrink-0 justify-center pt-2.5 pb-1 lg:hidden touch-none"
+            onTouchStart={(e) => {
+              sheetTouchStartYRef.current = e.touches[0]?.clientY ?? null;
+              setSheetDragY(0);
+            }}
+            onTouchMove={(e) => {
+              const startY = sheetTouchStartYRef.current;
+              const curY = e.touches[0]?.clientY ?? null;
+              if (startY !== null && curY !== null) {
+                const delta = curY - startY;
+                if (delta > 0) {
+                  setSheetDragY(Math.min(delta, 360));
+                }
+              }
+            }}
+            onTouchEnd={(e) => {
+              const startY = sheetTouchStartYRef.current;
+              const endY = e.changedTouches[0]?.clientY ?? null;
+              sheetTouchStartYRef.current = null;
+              setSheetDragY(0);
+              if (startY !== null && endY !== null && endY - startY > 72) {
+                void triggerHapticFeedback("light");
+                handleCloseDock();
+              }
+            }}
+          >
+            <div className="h-1 w-10 rounded-full bg-[var(--gs-border-strong)]" />
+          </div>
+
+          {/* Browser-like top tab bar */}
+          <div
+            data-testid="right-dock-tab-bar"
+            data-tauri-drag-region
+            className="flex h-11 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] px-2 overflow-hidden"
+          >
+            <div
+              role="tablist"
+              aria-label="右侧栏已打开标签页"
+              className="flex flex-1 min-w-0 items-center gap-1 overflow-x-auto overflow-y-hidden gs-scroll-pane py-1"
+            >
+              {resolvedTabs.map((tab) => {
+                const def = defsByKind.get(tab.kind);
+                const isActive = tab.id === (effectiveTab?.id ?? activeRightDockTabId);
+                const fullTitle = resolveRightDockTabTitle(tab, def);
+                return (
+                  <div
+                    key={tab.id}
+                    data-testid={`right-dock-tab-${tab.id}`}
+                    data-pane-kind={tab.kind}
+                    data-active={isActive ? "true" : "false"}
+                    data-tauri-drag-region="false"
+                    className={`group inline-flex h-8 max-w-[190px] shrink-0 items-center gap-1 rounded-lg border pl-2 pr-1 text-[11.5px] transition ${
+                      isActive
+                        ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface)] text-[var(--gs-text)] font-medium"
+                        : "border-transparent bg-transparent gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)]"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      title={fullTitle}
+                      onClick={() => handleActivateTab(tab.id)}
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          handleCloseTab(tab.id);
+                        }
+                      }}
+                      className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                    >
+                      <StudioIcon
+                        name={def?.icon ?? "layers"}
+                        size="xs"
+                        weight={isActive ? "duotone" : "regular"}
+                        tone={isActive ? "primary" : "muted"}
+                        className="shrink-0"
+                      />
+                      <span className="truncate max-w-[128px]">{fullTitle}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`right-dock-tab-close-${tab.id}`}
+                      aria-label={`关闭标签页 ${fullTitle}`}
+                      title="关闭标签页"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleCloseTab(tab.id);
+                      }}
+                      className="gs-icon-btn inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md gs-text-muted hover:bg-[var(--gs-surface-hover)] hover:text-[var(--gs-text)] transition"
+                    >
+                      <StudioIcon name="close" size="xs" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div
+              data-tauri-drag-region="false"
+              className="flex shrink-0 items-center gap-0.5 pl-0.5"
+            >
+              {activeHeaderActions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  data-testid={action.testId}
+                  disabled={action.disabled}
+                  title={action.label}
+                  aria-label={action.label}
+                  onClick={action.onClick}
+                  className={`gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border transition disabled:opacity-50 ${
+                    action.active
+                      ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                      : "border-transparent gs-text-muted hover:text-[var(--gs-text)]"
+                  }`}
+                >
+                  {action.icon ? (
+                    <StudioIcon name={action.icon} size="xs" />
+                  ) : (
+                    <span className="text-[10px] font-medium px-1">{action.label}</span>
+                  )}
+                </button>
+              ))}
+
+              {activeDef?.supportsWide && (
+                <button
+                  type="button"
+                  data-testid="right-dock-wide-toggle"
+                  aria-label={rightDockWide ? "还原右侧栏宽度" : "加宽右侧栏"}
+                  title={rightDockWide ? "还原右侧栏宽度" : "加宽右侧栏"}
+                  onClick={handleToggleWide}
+                  className="gs-icon-btn hidden lg:inline-flex h-7 w-7 items-center justify-center rounded-md gs-text-muted hover:text-[var(--gs-text)] transition"
+                >
+                  <StudioIcon
+                    name={rightDockWide ? "minimize" : "maximize"}
+                    size="xs"
+                  />
+                </button>
+              )}
+
+              {resolvedTabs.length >= 2 && (
+                <button
+                  type="button"
+                  data-testid="right-dock-close-all"
+                  aria-label="关闭全部标签页"
+                  title="关闭全部标签页"
+                  onClick={handleCloseAllTabs}
+                  className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md gs-text-muted hover:text-[var(--gs-text)] transition"
+                >
+                  <StudioIcon name="trash" size="xs" />
+                </button>
+              )}
+
+              {/* Mobile quick access to persistent utility tools */}
+              <button
+                type="button"
+                aria-label="内置浏览器"
+                title="内置浏览器"
+                onClick={() =>
+                  openRightDockPane({
+                    kind: "browser",
+                    singletonKey: "browser",
+                    payload: {},
+                  })
+                }
+                className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md gs-text-muted transition"
+              >
+                <StudioIcon name="globe" size="xs" />
+              </button>
+              <button
+                type="button"
+                aria-label="连接器"
+                title="连接器"
+                onClick={() =>
+                  openRightDockPane({
+                    kind: "connectors",
+                    singletonKey: "connectors",
+                    payload: {},
+                  })
+                }
+                className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md gs-text-muted transition"
+              >
+                <StudioIcon name="link" size="xs" />
+              </button>
+
+              {isMobileViewport && (
+                <button
+                  type="button"
+                  data-testid="execution-drawer-mobile-close"
+                  aria-label="收起详情面板"
+                  title="收起详情面板"
+                  onClick={() => {
+                    void triggerHapticFeedback("light");
+                    handleCloseDock();
+                  }}
+                  className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md gs-text-muted transition"
+                >
+                  <StudioIcon name="close" size="sm" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Pane content stage */}
+          <div
+            className={`relative flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden ${
+              isResizing ? "pointer-events-none select-none" : ""
+            }`}
+          >
+            {/* Keep-alive panes stay mounted across tab switches */}
+            {keepAliveTabs.map((tab) => {
+              const def = defsByKind.get(tab.kind);
+              if (!def) return null;
+              const isActive = tab.id === effectiveTab?.id;
+              return (
+                <div
+                  key={tab.id}
+                  data-right-dock-pane={tab.kind}
+                  data-keep-alive="true"
+                  aria-hidden={!isActive}
+                  className={
+                    isActive
+                      ? "flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden"
+                      : "hidden"
+                  }
+                >
+                  <RightDockPaneSlot
+                    tab={tab}
+                    def={def}
+                    isActive={isActive}
+                    wide={rightDockWide}
+                    isMobileViewport={isMobileViewport}
+                    openRightDockPane={handleOpenPane}
+                    updateRightDockTab={handleUpdateTab}
+                    closeRightDockTab={handleCloseTab}
+                    closeRightDock={handleCloseDock}
+                    toggleRightDockWide={handleToggleWide}
+                  />
+                </div>
+              );
+            })}
+
+            {/* Active non-keep-alive pane */}
+            {effectiveTab && !activeIsKeepAlive && (
+              <div
+                key={effectiveTab.id}
+                data-right-dock-pane={effectiveTab.kind}
+                className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden"
+              >
+                {activeDef ? (
+                  <RightDockPaneSlot
+                    tab={effectiveTab}
+                    def={activeDef}
+                    isActive={true}
+                    wide={rightDockWide}
+                    isMobileViewport={isMobileViewport}
+                    openRightDockPane={handleOpenPane}
+                    updateRightDockTab={handleUpdateTab}
+                    closeRightDockTab={handleCloseTab}
+                    closeRightDock={handleCloseDock}
+                    toggleRightDockWide={handleToggleWide}
+                  />
+                ) : (
+                  <div className="flex flex-1 items-center justify-center p-6 text-center text-xs gs-text-muted">
+                    未找到已注册的右侧栏面板类型：{effectiveTab.kind}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </aside>
+    </>
+  );
+}

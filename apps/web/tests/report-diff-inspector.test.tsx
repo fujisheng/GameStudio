@@ -616,9 +616,14 @@ describe("Task report changed files -> right docked diff inspector", () => {
     const drawer = await screen.findByTestId("execution-inspector-drawer");
     expect(drawer).toHaveAttribute("data-docked", "true");
     expect(drawer.className).toContain("lg:relative");
-    expect(
-      within(drawer).queryByRole("button", { name: /关闭|收起/ }),
-    ).toBeNull();
+    // No independent dock-collapse close button (per-tab close buttons in right-dock-tab-bar are allowed)
+    const nonTabCloseButtons = within(drawer)
+      .queryAllByRole("button", { name: /关闭|收起/ })
+      .filter((el) => {
+        const tid = el.getAttribute("data-testid") ?? "";
+        return !tid.startsWith("right-dock-tab-close-") && tid !== "right-dock-close-all";
+      });
+    expect(nonTabCloseButtons).toHaveLength(0);
 
     const diffPanel = await within(drawer).findByTestId(
       "task-report-file-diff-panel",

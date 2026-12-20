@@ -1,0 +1,111 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, type TaskReportDiffFilesResponse, type TaskReportRecord } from "../../lib/api";
+import { reconcileReportChangedFiles, splitDiffFilePath } from "../../lib/report-diff-utils";
+import type {
+  FileDiffPanePayload,
+  RightDockPaneRenderContext,
+} from "../../lib/right-dock";
+import { preserveIfUnchanged } from "../../lib/stable-refresh";
+import { TaskReportFileDiffPanel } from "../TaskReportFileDiffPanel";
+import { useProjectTaskData, useResolvedDockProject } from "./execution-pane-shared";
+
+export function FileDiffRightDockPane({
+  payload,
+  openPane,
+  updateTab,
+  closeTab,
+}: RightDockPaneRenderContext<FileDiffPanePayload>) {
+  const { projectId } = useResolvedDockProject(payload.projectId);
+  const { version } = useProjectTaskData(projectId);
+  const { taskId, filePath } = payload;
+
+  const [diffManifest, setDiffManifest] =
+    useState<TaskReportDiffFilesResponse | null>(null);
+  const [structuredReport, setStructuredReport] =
+    useState<TaskReportRecord | null>(null);
+  const reqSeqRef = useRef(0);
+
+  const loadManifest = useCallback(async () => {
+    if (!projectId || !taskId) return;
+    const seq = ++reqSeqRef.current;
+    try {
+      const [manifest, reportRes] = await Promise.all([
+        typeof api.getTaskReportDiffFiles === "function"
+          ? api.getTaskReportDiffFiles(projectId, taskId).catch(() => null)
+          : Promise.resolve(null),
+        typeof api.getProjectTaskReport === "function"
+          ? api.getProjectTaskReport(projectId, taskId).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (reqSeqRef.current !== seq) return;
+      if (manifest) {
+        setDiffManifest((prev) => preserveIfUnchanged(prev, manifest));
+      }
+      if (reportRes?.report) {
+        setStructuredReport((prev) =>
+          preserveIfUnchanged(prev, reportRes.report),
+        );
+      }
+    } catch {
+      // ignore
+    }
+  }, [projectId, taskId]);
+
+  useEffect(() => {
+    void loadManifest();
+  }, [loadManifest, version]);
+
+  useEffect(() => {
+    const fileName = splitDiffFilePath(filePath).name || filePath;
+    if (fileName) {
+      updateTab({ title: fileName });
+    }
+  }, [filePath, updateTab]);
+
+  const files = useMemo(
+    () =>
+      reconcileReportChangedFiles(
+        structuredReport?.taskId === taskId
+          ? (structuredReport.implementation?.changedFiles ?? [])
+          : [],
+        diffManifest?.taskId === taskId ? diffManifest : null,
+      ),
+    [diffManifest, structuredReport, taskId],
+  );
+
+  if (!projectId) {
+    return (
+      <div className="p-6 text-center text-xs gs-text-muted">
+        缺少项目上下文，无法加载文件变更 Diff。
+      </div>
+    );
+  }
+
+  return (
+    <div
+      data-testid="right-dock-file-diff-pane"
+      className="flex flex-1 min-h-0 flex-col overflow-hidden p-3 bg-[var(--gs-surface)]"
+    >
+      <TaskReportFileDiffPanel
+        projectId={projectId}
+        taskId={taskId}
+        filePath={filePath}
+        files={files}
+        onSelectFile={(file) =>
+          updateTab({
+            title: splitDiffFilePath(file.path).name || file.path,
+            payloadPatch: { filePath: file.path },
+          })
+        }
+        onBackToReport={() => {
+          openPane({
+            kind: "task_report",
+            singletonKey: `report:${taskId}`,
+            payload: { projectId, taskId },
+          });
+          closeTab();
+        }}
+      />
+    </div>
+  );
+}

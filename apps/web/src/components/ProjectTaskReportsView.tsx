@@ -222,6 +222,7 @@ export function ProjectTaskReportsView({
     enterMobileSubPane,
     exitMobileSubPane,
     openKnowledgeDoc,
+    openRightDockPane,
     openExecutionDrawer,
     openReportFileDiff,
     executionDrawerOpen,
@@ -996,6 +997,17 @@ export function ProjectTaskReportsView({
     } else {
       setMobilePane("reader");
     }
+    if (
+      typeof openRightDockPane === "function" &&
+      (typeof window === "undefined" || window.innerWidth >= 1024)
+    ) {
+      openRightDockPane({
+        kind: "task_report",
+        singletonKey: `report:${taskId}`,
+        title: matched?.title,
+        payload: { projectId, taskId },
+      });
+    }
   };
 
   const handleSelectRollup = () => {
@@ -1755,6 +1767,13 @@ export function ProjectTaskReportsView({
                         setAnnotationsOpen(false);
                         if (typeof window !== "undefined" && window.innerWidth < 1024) {
                           setMobilePane("reader");
+                        } else if (typeof openRightDockPane === "function") {
+                          openRightDockPane({
+                            kind: "creative_plan",
+                            singletonKey: `plan:${plan.id}`,
+                            title: plan.title,
+                            payload: { projectId, planId: plan.id },
+                          });
                         }
                       }}
                       className="gs-wiki-doc-row gs-no-press w-full min-w-0 rounded-xl px-2.5 py-2 text-left flex flex-col items-stretch gap-1 overflow-hidden"

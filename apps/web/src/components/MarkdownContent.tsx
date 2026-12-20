@@ -23,6 +23,7 @@ import {
   type MarkdownPluginSnapshot,
   type MarkdownRenderContext,
 } from "../lib/markdown-plugins";
+import { useOptionalRightDockActions } from "../lib/right-dock/context";
 import { StudioIcon } from "./icons";
 import { MediaGalleryScope } from "./media";
 
@@ -322,6 +323,7 @@ function MarkdownAnchor({
   children,
 }: ComponentPropsWithoutRef<"a">) {
   const { registry, context } = useContext(MarkdownInternalContext);
+  const rightDockActions = useOptionalRightDockActions();
   const rawHref = typeof href === "string" ? href : "";
   if (!isSafeUrl(rawHref)) {
     return (
@@ -369,12 +371,39 @@ function MarkdownAnchor({
       </a>
     );
   }
+  const finalHref = resolvedHref || rawHref;
+  const shouldOpenInRightBrowser =
+    context.surface === "chat" &&
+    Boolean(rightDockActions) &&
+    /^https?:\/\//i.test(finalHref);
   return (
     <a
-      href={resolvedHref || rawHref}
+      href={finalHref}
       title={title}
       target="_blank"
       rel="noopener noreferrer"
+      data-chat-browser-link={shouldOpenInRightBrowser ? "true" : undefined}
+      onClick={
+        shouldOpenInRightBrowser
+          ? (e) => {
+              if (
+                e.metaKey ||
+                e.ctrlKey ||
+                e.shiftKey ||
+                e.altKey ||
+                e.button !== 0
+              ) {
+                return;
+              }
+              e.preventDefault();
+              rightDockActions?.openRightDockPane({
+                kind: "browser",
+                singletonKey: "browser",
+                payload: { url: finalHref, navNonce: Date.now() },
+              });
+            }
+          : undefined
+      }
       className="text-[var(--gs-text-strong)] underline underline-offset-[3px] decoration-[var(--gs-border-strong)] hover:decoration-[var(--gs-text-strong)] transition break-all"
     >
       {children}

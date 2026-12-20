@@ -940,10 +940,9 @@ describe("UI Redundancy Cleanup — single-perspective, zero complementary/dupli
     expect(reportsTab).not.toHaveTextContent("6");
     expect(reportsTab).not.toHaveTextContent("7");
 
-    // (b) Right Execution Inspector (project overview -> workers tab): no complementary "近 4/6 条已完成" and no duplicate "执行中"
+    // (b) Right Execution Inspector (project overview): no complementary "近 4/6 条已完成" and no duplicate "执行中"
     await user.click(screen.getByTestId("open-execution-drawer-button"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
-    await user.click(within(drawer).getByTestId("drawer-tab-workers"));
     const activeWorkerCard = await within(drawer).findByTestId("drawer-worker-card-job-active-1");
     expect(within(drawer).queryByTestId("drawer-toggle-all-history")).toBeNull();
     expect(within(drawer).queryByText(/近 4\/6 条已完成/)).toBeNull();

@@ -68,6 +68,7 @@ function formatBytes(bytes: number | null | undefined): string {
 export interface EgoBrowserWorkspaceProps {
   variant: "docked" | "full";
   initialUrl?: string | null;
+  navigationNonce?: number;
   onClose?: () => void;
   onToggleExpand?: () => void;
   onOpenPluginStore?: () => void;
@@ -77,6 +78,7 @@ export interface EgoBrowserWorkspaceProps {
 export function EgoBrowserWorkspace({
   variant,
   initialUrl,
+  navigationNonce,
   onClose,
   onToggleExpand,
   onOpenPluginStore,
@@ -109,6 +111,7 @@ export function EgoBrowserWorkspace({
   const wsRef = useRef<WebSocket | null>(null);
   const lastMoveSentAtRef = useRef(0);
   const lastInitialUrlAppliedRef = useRef<string | null>(null);
+  const lastSyncedUrlKeyRef = useRef<string | null>(null);
 
   const activeTab = useMemo(
     () =>
@@ -145,9 +148,15 @@ export function EgoBrowserWorkspace({
 
   useEffect(() => {
     const cleanUrl = initialUrl?.trim();
-    if (!cleanUrl || lastInitialUrlAppliedRef.current === cleanUrl) return;
+    if (!cleanUrl) return;
+    const navKey = `${cleanUrl}::${navigationNonce ?? 0}`;
+    if (lastSyncedUrlKeyRef.current !== navKey) {
+      lastSyncedUrlKeyRef.current = navKey;
+      setUrlInput(cleanUrl);
+    }
+    if (lastInitialUrlAppliedRef.current === navKey) return;
     if (!status || !status.pluginEnabled || !status.runtime.ready) return;
-    lastInitialUrlAppliedRef.current = cleanUrl;
+    lastInitialUrlAppliedRef.current = navKey;
     setUrlInput(cleanUrl);
     setBusyAction("navigate");
     void (status.running
@@ -159,7 +168,7 @@ export function EgoBrowserWorkspace({
         setErrorMsg(err instanceof Error ? err.message : "导航失败"),
       )
       .finally(() => setBusyAction(null));
-  }, [initialUrl, status]);
+  }, [initialUrl, navigationNonce, status]);
 
   useEffect(() => {
     if (!status?.pluginEnabled) {

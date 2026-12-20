@@ -1126,8 +1126,8 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     expect(drawer).not.toHaveTextContent("无关历史任务：经济数值初稿");
     expect(drawer).not.toHaveTextContent("同批次另一任务：打击音效合成");
 
-    // 3. Switching to「执行」(workers) tab stays strictly focused on job-target-a
-    await user.click(within(drawer).getByTestId("drawer-tab-workers"));
+    // 3. Opening「执行」(worker_session) pane stays strictly focused on job-target-a
+    await user.click(within(drawer).getByTestId("task-header-open-worker-job-target-a"));
     const focusedWorker = await within(drawer).findByTestId(
       "drawer-focused-worker-view",
     );
@@ -1142,17 +1142,17 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
 
     // STRICTLY NO other worker cards and NO global project-progress-strip/memory/reflect buttons
     expect(
-      within(drawer).queryByTestId("drawer-worker-card-job-unrelated-old"),
+      within(focusedWorker).queryByTestId("drawer-worker-card-job-unrelated-old"),
     ).toBeNull();
     expect(
-      within(drawer).queryByTestId("drawer-worker-card-job-sibling-newer"),
+      within(focusedWorker).queryByTestId("drawer-worker-card-job-sibling-newer"),
     ).toBeNull();
-    expect(within(drawer).queryByTestId("project-progress-strip")).toBeNull();
-    expect(within(drawer).queryByTestId("compact-history-button")).toBeNull();
-    expect(within(drawer).queryByTestId("trigger-reflect-button")).toBeNull();
+    expect(within(focusedWorker).queryByTestId("project-progress-strip")).toBeNull();
+    expect(within(focusedWorker).queryByTestId("compact-history-button")).toBeNull();
+    expect(within(focusedWorker).queryByTestId("trigger-reflect-button")).toBeNull();
 
-    // 4. Switching to「协作」(trace) tab stays strictly focused on job-target-a
-    await user.click(within(drawer).getByTestId("drawer-tab-trace"));
+    // 4. Opening「协作」(trace) pane stays strictly focused on job-target-a
+    await user.click(within(focusedWorker).getByTestId("task-header-open-trace-job-target-a"));
     const traceView = await within(drawer).findByTestId("execution-trace-view");
     expect(within(traceView).queryByTestId("trace-batch-select")).toBeNull();
     expect(
@@ -1207,10 +1207,13 @@ describe("2. Single-task focused ExecutionInspectorDrawer (DOM integration)", ()
     await waitFor(() => {
       expect(fetchedReportTaskIds).toContain("job-sibling-newer");
     });
+    const activeReportPane = await within(drawer).findByTestId(
+      "right-dock-task-report-pane",
+    );
     expect(
-      within(drawer).getByTestId("drawer-focused-task-header"),
+      within(activeReportPane).getByTestId("drawer-focused-task-header"),
     ).toHaveTextContent("同批次另一任务：打击音效合成");
-    expect(drawer).not.toHaveTextContent("核心战斗 HUD 重构与动效打磨");
+    expect(activeReportPane).not.toHaveTextContent("核心战斗 HUD 重构与动效打磨");
 
     // Single click on external toggle closes drawer completely
     await user.click(screen.getByTestId("open-execution-drawer-button"));

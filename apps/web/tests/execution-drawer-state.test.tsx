@@ -511,12 +511,16 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     expect(within(drawer).queryByTestId("close-execution-drawer-button")).toBeNull();
     expect(screen.queryByTestId("close-execution-drawer-button")).toBeNull();
 
-    // Header must not expose any close/collapse button, while keeping refresh button
+    // Header must not expose any independent dock-collapse close button (per-tab close buttons are expected), while keeping refresh button
+    const nonTabCloseButtons = within(drawer)
+      .queryAllByRole("button", { name: /关闭|收起/ })
+      .filter((el) => {
+        const tid = el.getAttribute("data-testid") ?? "";
+        return !tid.startsWith("right-dock-tab-close-") && tid !== "right-dock-close-all";
+      });
+    expect(nonTabCloseButtons).toHaveLength(0);
     expect(
-      within(drawer).queryByRole("button", { name: /关闭|收起/ }),
-    ).toBeNull();
-    expect(
-      within(drawer).getByRole("button", { name: "刷新项目执行状态" }),
+      within(drawer).getByRole("button", { name: "刷新" }),
     ).toBeInTheDocument();
   });
 
@@ -532,10 +536,11 @@ describe("ExecutionInspectorDrawer single-source visibility & header contract", 
     await user.click(screen.getByTestId("open-execution-drawer-button"));
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
-    // Trace tab -> switch to report -> press Cmd+. ONCE closes it
+    // Trace tab -> open report tab -> press Cmd+. ONCE closes dock
     await user.click(screen.getByTestId("outcome-open-trace-m-outcome-0"));
     const drawer = await screen.findByTestId("execution-inspector-drawer");
-    await user.click(within(drawer).getByTestId("drawer-tab-report"));
+    await user.click(screen.getByTestId("outcome-open-report-m-outcome-0"));
+    await within(drawer).findByTestId("drawer-task-report-view");
     await user.keyboard("{Meta>}.{/Meta}");
     expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
