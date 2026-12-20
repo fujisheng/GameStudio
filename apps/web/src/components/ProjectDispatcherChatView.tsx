@@ -1,6 +1,5 @@
 import {
   Suspense,
-  lazy,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -143,28 +142,29 @@ import {
   MessageReceiptBadge,
   TurnExecutionStatusCard,
 } from "./TurnExecutionStatusCard";
+import { lazyWithRetry } from "../lib/lazy-with-retry";
 
-const ProjectKnowledgeBaseView = lazy(() =>
+const ProjectKnowledgeBaseView = lazyWithRetry(() =>
   import("./ProjectKnowledgeBaseView").then((m) => ({
     default: m.ProjectKnowledgeBaseView,
   })),
 );
-const ProjectTaskReportsView = lazy(() =>
+const ProjectTaskReportsView = lazyWithRetry(() =>
   import("./ProjectTaskReportsView").then((m) => ({
     default: m.ProjectTaskReportsView,
   })),
 );
-const ProjectPreviewView = lazy(() =>
+const ProjectPreviewView = lazyWithRetry(() =>
   import("./ProjectPreviewView").then((m) => ({
     default: m.ProjectPreviewView,
   })),
 );
-const ProjectWorkerLiveSessionView = lazy(() =>
+const ProjectWorkerLiveSessionView = lazyWithRetry(() =>
   import("./ProjectWorkerLiveSessionView").then((m) => ({
     default: m.ProjectWorkerLiveSessionView,
   })),
 );
-const ProjectTaskKanbanBoard = lazy(() =>
+const ProjectTaskKanbanBoard = lazyWithRetry(() =>
   import("./ProjectTaskKanbanBoard").then((m) => ({
     default: m.ProjectTaskKanbanBoard,
   })),

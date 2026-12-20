@@ -1,5 +1,6 @@
 import { AppShell } from "./components/AppShell";
 import { LoginView } from "./components/LoginView";
+import { ChunkErrorBoundary } from "./lib/lazy-with-retry";
 import { StudioProvider, useStudio } from "./lib/store";
 
 function StudioRoot() {
@@ -22,9 +23,11 @@ function StudioRoot() {
 
 export function App() {
   return (
-    <StudioProvider>
-      <StudioRoot />
-    </StudioProvider>
+    <ChunkErrorBoundary>
+      <StudioProvider>
+        <StudioRoot />
+      </StudioProvider>
+    </ChunkErrorBoundary>
   );
 }
 

@@ -6,6 +6,7 @@ declare const __GS_APP_VERSION__: string | undefined;
 
 export const SW_CACHE_VERSION_PLACEHOLDER = "__GS_SW_CACHE_VERSION__";
 export const SW_CACHE_PREFIX = "gamestudio-shell-";
+export const GS_WEB_UPDATE_READY_EVENT = "gs:web-update-ready";
 
 export interface FrontendFreshnessState {
   /** Current browser tab is executing an older JS/CSS bundle than server's webBuildId */
@@ -14,6 +15,16 @@ export interface FrontendFreshnessState {
   serverRestartRecommended: boolean;
   /** Server's boot-time webBuildId differs from the latest dist/build-meta.json on disk */
   serverWebBuildMismatch: boolean;
+  /** Unbuilt server source files are newer than compiled dist (needs rebuild before restart) */
+  serverSourceAhead: boolean;
+  /** Compiled server dist changed on disk since current process started (ready to restart) */
+  serverDistStale: boolean;
+  /** Unbuilt web source files are newer than dist/build-meta.json (needs rebuild first) */
+  webSourceAhead: boolean;
+  /** Newly built web dist differs from server boot-time buildId */
+  webDistChanged: boolean;
+  /** True when repo source is ahead of compiled dist and needs a build before restart */
+  needsRebuild: boolean;
   /** True when any frontend or backend drift exists */
   hasAnyDrift: boolean;
   clientBuildId: string | null;
@@ -63,6 +74,16 @@ export function evaluateFrontendFreshness(input: {
   const clientBundleStale = Boolean(
     clientBuildId && latestWebBuildId && clientBuildId !== latestWebBuildId,
   );
+  const serverSourceAhead = Boolean(input.healthz?.serverSourceAhead);
+  const serverDistStale = Boolean(input.healthz?.serverDistStale);
+  const webSourceAhead = Boolean(input.healthz?.webSourceAhead);
+  const webDistChanged = Boolean(
+    input.healthz?.webDistChanged ??
+      (input.healthz?.loadedWebBuildId &&
+        latestWebBuildId &&
+        input.healthz.loadedWebBuildId !== latestWebBuildId),
+  );
+  const needsRebuild = serverSourceAhead || webSourceAhead;
   const serverRestartRecommended = Boolean(
     input.healthz &&
       (input.healthz.serverCodeStale || input.healthz.pendingMigrationsCount > 0),
@@ -73,6 +94,11 @@ export function evaluateFrontendFreshness(input: {
     clientBundleStale,
     serverRestartRecommended,
     serverWebBuildMismatch,
+    serverSourceAhead,
+    serverDistStale,
+    webSourceAhead,
+    webDistChanged,
+    needsRebuild,
     hasAnyDrift: clientBundleStale || serverRestartRecommended || serverWebBuildMismatch,
     clientBuildId,
     latestWebBuildId,
@@ -189,6 +215,23 @@ export function registerStudioServiceWorker(): void {
   if (!import.meta.env.PROD) {
     return;
   }
+
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    const data = event.data as { type?: unknown; buildId?: unknown } | null;
+    if (
+      data &&
+      data.type === "GS_SW_ACTIVATED" &&
+      typeof data.buildId === "string" &&
+      data.buildId.trim() &&
+      (!clientBuildId || data.buildId.trim() !== clientBuildId)
+    ) {
+      window.dispatchEvent(
+        new CustomEvent(GS_WEB_UPDATE_READY_EVENT, {
+          detail: { buildId: data.buildId.trim() },
+        }),
+      );
+    }
+  });
 
   window.addEventListener("load", () => {
     void navigator.serviceWorker

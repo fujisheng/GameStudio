@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "./styles/fonts.css";
 import "./index.css";
 import { App } from "./App";
+import { installGlobalChunkPreloadRecovery } from "./lib/lazy-with-retry";
 import { notifyMobileAppReady } from "./lib/update-manager";
 import { registerStudioServiceWorker } from "./lib/web-build";
 import {
@@ -19,6 +20,7 @@ try {
   // ignore initial storage errors
 }
 
+installGlobalChunkPreloadRecovery();
 registerStudioServiceWorker();
 void notifyMobileAppReady();
 

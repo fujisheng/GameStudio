@@ -5,6 +5,13 @@ import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type Plugin, type ResolvedConfig } from "vite";
 
 const SW_CACHE_VERSION_PLACEHOLDER = "__GS_SW_CACHE_VERSION__";
+const PREV_ASSETS_MANIFEST = ".prev-assets-manifest.json";
+
+function writeFileAtomic(filePath: string, content: string | Buffer): void {
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmpPath, content);
+  fs.renameSync(tmpPath, filePath);
+}
 
 function generateWebBuildId(): string {
   const fromEnv = process.env.GS_WEB_BUILD_ID?.trim();
@@ -29,26 +36,78 @@ function readWebAppVersion(): string {
 
 function writeBuildMetaPlugin(buildId: string, appVersion: string): Plugin {
   let resolvedOutDir = "";
+  let isBuildCommand = false;
+  const stashedPrevAssets = new Map<string, Buffer>();
   return {
     name: "gamestudio-write-build-meta",
     configResolved(cfg: ResolvedConfig) {
       resolvedOutDir = path.resolve(cfg.root, cfg.build.outDir);
+      isBuildCommand = cfg.command === "build";
+      if (!isBuildCommand || !resolvedOutDir) return;
+      // 在 Vite emptyOutDir 清理 dist 之前暂存上一代的哈希分包，
+      // 保留 1 代旧非入口 chunk（排除 index-*）以防止已打开标签页在热重建期间遇到 404 白屏。
+      const assetsDir = path.join(resolvedOutDir, "assets");
+      if (!fs.existsSync(assetsDir)) return;
+      const manifestPath = path.join(resolvedOutDir, PREV_ASSETS_MANIFEST);
+      const alreadyCarriedOver = new Set<string>();
+      if (fs.existsSync(manifestPath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as unknown;
+          if (Array.isArray(parsed)) {
+            for (const item of parsed) {
+              if (typeof item === "string") alreadyCarriedOver.add(item);
+            }
+          }
+        } catch {
+          // ignore malformed manifest
+        }
+      }
+      try {
+        for (const entry of fs.readdirSync(assetsDir, { withFileTypes: true })) {
+          if (!entry.isFile()) continue;
+          if (alreadyCarriedOver.has(entry.name)) continue;
+          if (entry.name.startsWith("index-")) continue;
+          if (!entry.name.endsWith(".js") && !entry.name.endsWith(".css")) continue;
+          stashedPrevAssets.set(
+            entry.name,
+            fs.readFileSync(path.join(assetsDir, entry.name)),
+          );
+        }
+      } catch {
+        stashedPrevAssets.clear();
+      }
     },
     closeBundle() {
       if (!resolvedOutDir) return;
       fs.mkdirSync(resolvedOutDir, { recursive: true });
-      fs.writeFileSync(
+      const assetsDir = path.join(resolvedOutDir, "assets");
+      const retainedNames: string[] = [];
+      if (isBuildCommand && stashedPrevAssets.size > 0 && fs.existsSync(assetsDir)) {
+        for (const [name, buf] of stashedPrevAssets.entries()) {
+          const targetPath = path.join(assetsDir, name);
+          if (!fs.existsSync(targetPath)) {
+            writeFileAtomic(targetPath, buf);
+            retainedNames.push(name);
+          }
+        }
+        stashedPrevAssets.clear();
+      }
+      if (isBuildCommand) {
+        writeFileAtomic(
+          path.join(resolvedOutDir, PREV_ASSETS_MANIFEST),
+          `${JSON.stringify(retainedNames, null, 2)}\n`,
+        );
+      }
+      writeFileAtomic(
         path.join(resolvedOutDir, "build-meta.json"),
         `${JSON.stringify({ buildId, appVersion, builtAt: new Date().toISOString() }, null, 2)}\n`,
-        "utf8",
       );
       const swPath = path.join(resolvedOutDir, "sw.js");
       if (fs.existsSync(swPath)) {
         const swContent = fs.readFileSync(swPath, "utf8");
-        fs.writeFileSync(
+        writeFileAtomic(
           swPath,
           swContent.split(SW_CACHE_VERSION_PLACEHOLDER).join(buildId),
-          "utf8",
         );
       }
     },

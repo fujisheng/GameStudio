@@ -1827,6 +1827,8 @@ export interface HealthzContinuitySummary {
   willAutoResume: boolean;
 }
 
+export type ServerRuntimeMode = "repo_dev" | "bundled_desktop" | "standalone";
+
 export interface HealthzStatus {
   status: string;
   serverVersion?: string;
@@ -1835,8 +1837,15 @@ export interface HealthzStatus {
   serverStartedAt: number;
   loadedWebBuildId: string | null;
   webBuildId: string | null;
+  webBuiltAt?: string | null;
+  webBuiltAtMs?: number | null;
   buildMismatch: boolean;
   serverCodeStale: boolean;
+  serverSourceAhead?: boolean;
+  serverDistStale?: boolean;
+  webSourceAhead?: boolean;
+  webDistChanged?: boolean;
+  serverRuntimeMode?: ServerRuntimeMode;
   pendingMigrationsCount: number;
   continuity?: HealthzContinuitySummary;
 }

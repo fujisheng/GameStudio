@@ -1,6 +1,5 @@
 import {
   Suspense,
-  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -75,44 +74,45 @@ import { SubscriptionQuotaEntry } from "./SubscriptionQuotaEntry";
 import { TaskInspectorDrawer } from "./TaskInspectorDrawer";
 import { WorkerSessionBreadcrumb } from "./WorkerSessionBreadcrumb";
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
+import { lazyWithRetry } from "../lib/lazy-with-retry";
 
-const BoardView = lazy(() =>
+const BoardView = lazyWithRetry(() =>
   import("./BoardView").then((m) => ({ default: m.BoardView })),
 );
-const CapabilitiesView = lazy(() =>
+const CapabilitiesView = lazyWithRetry(() =>
   import("./CapabilitiesView").then((m) => ({ default: m.CapabilitiesView })),
 );
-const ChatsView = lazy(() =>
+const ChatsView = lazyWithRetry(() =>
   import("./ChatsView").then((m) => ({ default: m.ChatsView })),
 );
-const DiscussionsView = lazy(() =>
+const DiscussionsView = lazyWithRetry(() =>
   import("./DiscussionsView").then((m) => ({ default: m.DiscussionsView })),
 );
-const GameCreatorStudioView = lazy(() =>
+const GameCreatorStudioView = lazyWithRetry(() =>
   import("./GameCreatorStudioView").then((m) => ({
     default: m.GameCreatorStudioView,
   })),
 );
-const NodesAndGovernanceView = lazy(() =>
+const NodesAndGovernanceView = lazyWithRetry(() =>
   import("./NodesAndGovernanceView").then((m) => ({
     default: m.NodesAndGovernanceView,
   })),
 );
-const QuickTriageView = lazy(() =>
+const QuickTriageView = lazyWithRetry(() =>
   import("./QuickTriageView").then((m) => ({ default: m.QuickTriageView })),
 );
-const StudioSettingsView = lazy(() =>
+const StudioSettingsView = lazyWithRetry(() =>
   import("./StudioSettingsView").then((m) => ({
     default: m.StudioSettingsView,
   })),
 );
-const UsersRbacView = lazy(() =>
+const UsersRbacView = lazyWithRetry(() =>
   import("./UsersRbacView").then((m) => ({ default: m.UsersRbacView })),
 );
-const WorkflowsView = lazy(() =>
+const WorkflowsView = lazyWithRetry(() =>
   import("./WorkflowsView").then((m) => ({ default: m.WorkflowsView })),
 );
-const LaunchWorkflowModal = lazy(() =>
+const LaunchWorkflowModal = lazyWithRetry(() =>
   import("./WorkflowsView").then((m) => ({ default: m.LaunchWorkflowModal })),
 );
 

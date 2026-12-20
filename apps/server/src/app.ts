@@ -106,20 +106,67 @@ const NO_CACHE_STATIC_FILES = new Set<string>([
   "icon.svg",
 ]);
 
-function readWebBuildId(webDistDir: string | null): string | null {
-  if (!webDistDir) return null;
+interface WebBuildMetaInfo {
+  buildId: string | null;
+  builtAt: string | null;
+  builtAtMs: number | null;
+}
+
+function readWebBuildMeta(webDistDir: string | null): WebBuildMetaInfo {
+  if (!webDistDir) {
+    return { buildId: null, builtAt: null, builtAtMs: null };
+  }
   const metaPath = path.join(webDistDir, "build-meta.json");
-  if (!fs.existsSync(metaPath)) return null;
+  if (!fs.existsSync(metaPath)) {
+    return { buildId: null, builtAt: null, builtAtMs: null };
+  }
   try {
     const raw = JSON.parse(fs.readFileSync(metaPath, "utf8")) as {
       buildId?: unknown;
+      builtAt?: unknown;
     };
-    return typeof raw.buildId === "string" && raw.buildId.trim()
-      ? raw.buildId.trim()
-      : null;
+    const buildId =
+      typeof raw.buildId === "string" && raw.buildId.trim()
+        ? raw.buildId.trim()
+        : null;
+    const builtAt =
+      typeof raw.builtAt === "string" && raw.builtAt.trim()
+        ? raw.builtAt.trim()
+        : null;
+    const parsedMs = builtAt ? Date.parse(builtAt) : NaN;
+    const builtAtMs = Number.isFinite(parsedMs) ? parsedMs : null;
+    return { buildId, builtAt, builtAtMs };
   } catch {
-    return null;
+    return { buildId: null, builtAt: null, builtAtMs: null };
   }
+}
+
+function detectServerRuntimeMode(
+  serverDistDir: string,
+  monorepoRoot: string,
+): "repo_dev" | "bundled_desktop" | "standalone" {
+  const explicit = process.env.GAMESTUDIO_SERVER_RUNTIME_MODE?.trim();
+  if (
+    explicit === "repo_dev" ||
+    explicit === "bundled_desktop" ||
+    explicit === "standalone"
+  ) {
+    return explicit;
+  }
+  if (
+    fs.existsSync(path.join(monorepoRoot, "apps", "server", "src")) &&
+    fs.existsSync(path.join(monorepoRoot, "package.json"))
+  ) {
+    return "repo_dev";
+  }
+  const normalized = serverDistDir.replace(/\\/g, "/");
+  if (
+    normalized.includes("/server-runtime") ||
+    normalized.includes(".app/Contents/Resources")
+  ) {
+    return "bundled_desktop";
+  }
+  return "standalone";
 }
 
 function safeStatMtimeMs(filePath: string): number | null {
@@ -893,27 +940,45 @@ export async function buildServer(
       onRequestServerRestart: options?.onRequestServerRestart,
     };
 
-    const loadedWebBuildId = readWebBuildId(config.webDistDir);
+    const loadedWebBuildMeta = readWebBuildMeta(config.webDistDir);
+    const loadedWebBuildId = loadedWebBuildMeta.buildId;
     const serverModulePath = fileURLToPath(import.meta.url);
     const loadedServerMtimeMs = safeStatMtimeMs(serverModulePath);
     const isCompiledDistRuntime =
       path.basename(path.dirname(serverModulePath)) === "dist" &&
       serverModulePath.endsWith(".js");
     const serverDistDir = path.dirname(serverModulePath);
-    const loadedServerDistMtimeMs = isCompiledDistRuntime
-      ? Math.max(loadedServerMtimeMs ?? 0, scanNewestSourceMtimeMs(serverDistDir))
-      : loadedServerMtimeMs;
     const monorepoRoot = path.resolve(serverDistDir, "../../..");
+    const serverRuntimeMode = detectServerRuntimeMode(serverDistDir, monorepoRoot);
+    const serverDistDirs = isCompiledDistRuntime
+      ? [
+          serverDistDir,
+          path.join(monorepoRoot, "packages", "protocol", "dist"),
+        ]
+      : [];
+    const scanNewestDistMtime = (): number => {
+      let newest = loadedServerMtimeMs ?? 0;
+      for (const dir of serverDistDirs) {
+        const m = scanNewestSourceMtimeMs(dir);
+        if (m > newest) newest = m;
+      }
+      return newest;
+    };
+    const loadedServerDistMtimeMs = isCompiledDistRuntime
+      ? scanNewestDistMtime()
+      : loadedServerMtimeMs;
     const serverSrcDirs = isCompiledDistRuntime
       ? [
           path.resolve(serverDistDir, "../src"),
           path.join(monorepoRoot, "packages", "protocol", "src"),
+          path.join(monorepoRoot, "plugins"),
         ]
       : [];
     const webSrcDir = isCompiledDistRuntime
       ? path.join(monorepoRoot, "apps", "web", "src")
       : null;
     let cachedDriftAt = 0;
+    let cachedCurrentServerDistMtimeMs = loadedServerDistMtimeMs ?? 0;
     let cachedDrift: SourceAheadDriftResult = {
       serverSourceAhead: false,
       webSourceAhead: false,
@@ -926,28 +991,38 @@ export async function buildServer(
           .prepare("SELECT COUNT(*) AS count FROM runners WHERE status = 'online'")
           .get() as { count: number }
       ).count;
-      const webBuildId = readWebBuildId(config.webDistDir);
+      const webBuildMeta = readWebBuildMeta(config.webDistDir);
+      const webBuildId = webBuildMeta.buildId;
       const nowMs = Date.now();
       if (isCompiledDistRuntime && nowMs - cachedDriftAt > 3_000) {
         cachedDriftAt = nowMs;
+        cachedCurrentServerDistMtimeMs = scanNewestDistMtime();
         cachedDrift = detectSourceAheadOfDist({
-          loadedServerMtimeMs: loadedServerDistMtimeMs,
+          loadedServerMtimeMs: Math.max(
+            loadedServerDistMtimeMs ?? 0,
+            cachedCurrentServerDistMtimeMs,
+          ),
           serverSrcDirs,
           webSrcDir,
           webDistDir: config.webDistDir,
         });
       }
-      const buildMismatch = Boolean(
-        (loadedWebBuildId && webBuildId && loadedWebBuildId !== webBuildId) ||
-          cachedDrift.webSourceAhead,
+      const webDistChanged = Boolean(
+        loadedWebBuildId && webBuildId && loadedWebBuildId !== webBuildId,
       );
+      const webSourceAhead = cachedDrift.webSourceAhead;
+      const buildMismatch = Boolean(webDistChanged || webSourceAhead);
       const currentServerMtimeMs = safeStatMtimeMs(serverModulePath);
-      const serverCodeStale = Boolean(
+      const serverDistStale = Boolean(
         (loadedServerMtimeMs &&
           currentServerMtimeMs &&
           currentServerMtimeMs > loadedServerMtimeMs + 500) ||
-          cachedDrift.serverSourceAhead,
+          (isCompiledDistRuntime &&
+            loadedServerDistMtimeMs &&
+            cachedCurrentServerDistMtimeMs > loadedServerDistMtimeMs + 500),
       );
+      const serverSourceAhead = cachedDrift.serverSourceAhead;
+      const serverCodeStale = Boolean(serverDistStale || serverSourceAhead);
       const pendingMigrationsCount = countPendingMigrations(db);
       const continuity = schedulingOrchestrator.getContinuitySnapshot();
 
@@ -959,8 +1034,15 @@ export async function buildServer(
         serverStartedAt,
         loadedWebBuildId,
         webBuildId,
+        webBuiltAt: webBuildMeta.builtAt,
+        webBuiltAtMs: webBuildMeta.builtAtMs,
         buildMismatch,
         serverCodeStale,
+        serverSourceAhead,
+        serverDistStale,
+        webSourceAhead,
+        webDistChanged,
+        serverRuntimeMode,
         pendingMigrationsCount,
         continuity,
       };
