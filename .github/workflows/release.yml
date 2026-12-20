@@ -178,10 +178,20 @@ jobs:
           path: dist-release/*
 
   build-desktop-macos:
-    name: Build Signed macOS Desktop (aarch64 + x64)
+    name: Build Signed macOS Desktop (${{ matrix.arch }})
     needs: plan
     if: ${{ needs.plan.outputs.release_mode == 'full' }}
-    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: aarch64
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            arch: x64
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -190,14 +200,14 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: "apps/desktop/src-tauri -> target"
-          key: macos-universal-targets
+          key: macos-${{ matrix.arch }}
       - run: npm ci
       - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/server && npm run build -w @gamestudio/web
-      - name: Build Tauri macOS apps (aarch64 + x64) with strict HTTPS GitHub profile & Minisign
+      - name: Build Tauri macOS app (${{ matrix.arch }} / ${{ matrix.target }}) with strict HTTPS GitHub profile & Minisign
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -216,29 +226,30 @@ jobs:
           [ -z "$APPLE_TEAM_ID" ] && unset APPLE_TEAM_ID
           cd apps/desktop
           VERSION=$(node -p "require('./package.json').version")
-          mkdir -p "$GITHUB_WORKSPACE/dist-desktop-macos"
+          ARCH="${{ matrix.arch }}"
+          TARGET="${{ matrix.target }}"
+          OUT_DIR="$GITHUB_WORKSPACE/dist-desktop-macos-${ARCH}"
+          mkdir -p "$OUT_DIR"
 
-          for ENTRY in "aarch64:aarch64-apple-darwin" "x64:x86_64-apple-darwin"; do
-            ARCH="${ENTRY%%:*}"
-            TARGET="${ENTRY##*:}"
-            echo "=== Building macOS ${ARCH} (${TARGET}) ==="
-            node ../../scripts/stage-desktop-server.mjs --target "${TARGET}" --skip-if-arch-mismatch
-            npx tauri build --config src-tauri/tauri.github.conf.json --target "${TARGET}" --bundles app
-            BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle/macos"
-            cp "${BUNDLE_DIR}/GameStudio.app.tar.gz" "$GITHUB_WORKSPACE/dist-desktop-macos/GameStudio_${VERSION}_${ARCH}.app.tar.gz"
-            cp "${BUNDLE_DIR}/GameStudio.app.tar.gz.sig" "$GITHUB_WORKSPACE/dist-desktop-macos/GameStudio_${VERSION}_${ARCH}.app.tar.gz.sig"
-            DMG_STAGE="$RUNNER_TEMP/dmg-stage-${ARCH}"
-            rm -rf "$DMG_STAGE"
-            mkdir -p "$DMG_STAGE"
-            cp -R "${BUNDLE_DIR}/GameStudio.app" "$DMG_STAGE/GameStudio.app"
-            ln -s /Applications "$DMG_STAGE/Applications"
-            hdiutil create -volname "GameStudio ${VERSION} (${ARCH})" -srcfolder "$DMG_STAGE" -ov -format UDZO "$GITHUB_WORKSPACE/dist-desktop-macos/GameStudio_${VERSION}_${ARCH}.dmg"
-            rm -rf "$DMG_STAGE"
-          done
+          echo "=== Building macOS ${ARCH} (${TARGET}) natively ==="
+          node ../../scripts/stage-desktop-server.mjs --target "${TARGET}"
+          TMPDIR="$RUNNER_TEMP" node ../../scripts/verify-desktop-server-smoke.mjs --runtime-dir src-tauri/resources/server-runtime
+          cargo test --manifest-path src-tauri/Cargo.toml --lib
+          npx tauri build --config src-tauri/tauri.github.conf.json --target "${TARGET}" --bundles app
+          BUNDLE_DIR="src-tauri/target/${TARGET}/release/bundle/macos"
+          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz" "${OUT_DIR}/GameStudio_${VERSION}_${ARCH}.app.tar.gz"
+          cp "${BUNDLE_DIR}/GameStudio.app.tar.gz.sig" "${OUT_DIR}/GameStudio_${VERSION}_${ARCH}.app.tar.gz.sig"
+          DMG_STAGE="$RUNNER_TEMP/dmg-stage-${ARCH}"
+          rm -rf "$DMG_STAGE"
+          mkdir -p "$DMG_STAGE"
+          cp -R "${BUNDLE_DIR}/GameStudio.app" "$DMG_STAGE/GameStudio.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "GameStudio ${VERSION} (${ARCH})" -srcfolder "$DMG_STAGE" -ov -format UDZO "${OUT_DIR}/GameStudio_${VERSION}_${ARCH}.dmg"
+          rm -rf "$DMG_STAGE"
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-macos-all
-          path: dist-desktop-macos/*
+          name: desktop-macos-${{ matrix.arch }}
+          path: dist-desktop-macos-${{ matrix.arch }}/*
 
   build-desktop-windows:
     name: Build Signed Windows Desktop (${{ matrix.arch }})
@@ -278,7 +289,7 @@ jobs:
             exit 1
           }
           Set-Location apps/desktop
-          node ../../scripts/stage-desktop-server.mjs --target "${{ matrix.target }}" --skip-if-arch-mismatch
+          node ../../scripts/stage-desktop-server.mjs --target "${{ matrix.target }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $env:TMPDIR = $env:RUNNER_TEMP
           node ../../scripts/verify-desktop-server-smoke.mjs --runtime-dir src-tauri/resources/server-runtime

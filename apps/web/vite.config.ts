@@ -98,9 +98,10 @@ function writeBuildMetaPlugin(buildId: string, appVersion: string): Plugin {
           `${JSON.stringify(retainedNames, null, 2)}\n`,
         );
       }
+      const builtAtMs = Date.now();
       writeFileAtomic(
         path.join(resolvedOutDir, "build-meta.json"),
-        `${JSON.stringify({ buildId, appVersion, builtAt: new Date().toISOString() }, null, 2)}\n`,
+        `${JSON.stringify({ buildId, appVersion, builtAt: new Date(builtAtMs).toISOString(), builtAtMs }, null, 2)}\n`,
       );
       const swPath = path.join(resolvedOutDir, "sw.js");
       if (fs.existsSync(swPath)) {

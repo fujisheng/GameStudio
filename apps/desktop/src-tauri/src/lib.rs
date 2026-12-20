@@ -163,7 +163,10 @@ pub struct LocalServerProbeInfo {
     pub probe: LocalServerProbe,
     pub server_version: Option<String>,
     pub web_build_id: Option<String>,
+    pub web_built_at_ms: Option<i64>,
     pub server_code_stale: bool,
+    pub server_dist_stale: Option<bool>,
+    pub server_source_ahead: bool,
     pub pending_migrations_count: u64,
     pub build_mismatch: bool,
 }
@@ -172,6 +175,7 @@ pub struct LocalServerProbeInfo {
 pub struct BundledRuntimeFingerprint {
     pub server_version: Option<String>,
     pub web_build_id: Option<String>,
+    pub web_built_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,8 +315,47 @@ fn write_pending_server_upgrade_marker(data_dir: &Path, target_version: &str) {
     let _ = fs::write(path, payload.to_string());
 }
 
-fn has_pending_server_upgrade_marker(data_dir: &Path) -> bool {
-    pending_server_upgrade_marker_path(data_dir).is_file()
+const PENDING_SERVER_UPGRADE_TTL_SECS: u64 = 600;
+
+fn has_pending_server_upgrade_marker(data_dir: &Path, app_version: &str) -> bool {
+    let path = pending_server_upgrade_marker_path(data_dir);
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        let _ = fs::remove_file(&path);
+        return false;
+    };
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Some(requested_at) = val.get("requestedAt").and_then(|v| v.as_u64()) {
+        if now_secs > requested_at
+            && now_secs.saturating_sub(requested_at) > PENDING_SERVER_UPGRADE_TTL_SECS
+        {
+            let _ = fs::remove_file(&path);
+            return false;
+        }
+    }
+    if let Some(target_ver) = val.get("targetVersion").and_then(|v| v.as_str()) {
+        let target_clean = target_ver.trim();
+        if !target_clean.is_empty() {
+            if let (Some(t), Some(a)) = (parse_node_semver(target_clean), parse_node_semver(app_version)) {
+                if t != a {
+                    let _ = fs::remove_file(&path);
+                    return false;
+                }
+            } else if target_clean != app_version.trim() {
+                let _ = fs::remove_file(&path);
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn clear_pending_server_upgrade_marker(data_dir: &Path) {
@@ -483,6 +526,53 @@ where
     })
 }
 
+/// 纯 std 解析 `YYYY-MM-DDTHH:MM:SS(.sss)?Z` UTC 时间戳为毫秒（无外部 chrono 依赖）
+pub fn parse_iso8601_utc_ms(raw: &str) -> Option<i64> {
+    let s = raw.trim();
+    let stripped = s.strip_suffix('Z').or_else(|| s.strip_suffix('z'))?;
+    let (date_part, time_part) = stripped.split_once('T').or_else(|| stripped.split_once('t'))?;
+    let mut d_iter = date_part.split('-');
+    let year: i64 = d_iter.next()?.parse().ok()?;
+    let month: i64 = d_iter.next()?.parse().ok()?;
+    let day: i64 = d_iter.next()?.parse().ok()?;
+    if d_iter.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (hms, frac_opt) = match time_part.split_once('.') {
+        Some((a, b)) => (a, Some(b)),
+        None => (time_part, None),
+    };
+    let mut t_iter = hms.split(':');
+    let hour: i64 = t_iter.next()?.parse().ok()?;
+    let minute: i64 = t_iter.next()?.parse().ok()?;
+    let second: i64 = t_iter.next()?.parse().ok()?;
+    if t_iter.next().is_some()
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
+        return None;
+    }
+    let millis: i64 = match frac_opt {
+        None => 0,
+        Some(f) => {
+            let digits: String = f.chars().take(3).collect();
+            if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            let padded = format!("{digits:0<3}");
+            padded.parse().ok()?
+        }
+    };
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400_000 + hour * 3_600_000 + minute * 60_000 + second * 1_000 + millis)
+}
+
 pub fn read_bundled_runtime_fingerprint(studio_root: &Path) -> BundledRuntimeFingerprint {
     let clean_root = normalize_windows_verbatim_path(studio_root);
     let server_version =
@@ -495,21 +585,27 @@ pub fn read_bundled_runtime_fingerprint(studio_root: &Path) -> BundledRuntimeFin
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
             });
-    let web_build_id = fs::read_to_string(join_path_segments(
+    let build_meta_json = fs::read_to_string(join_path_segments(
         &clean_root,
         &["apps", "web", "dist", "build-meta.json"],
     ))
     .ok()
-    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-    .and_then(|v| {
+    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    let web_build_id = build_meta_json.as_ref().and_then(|v| {
         v.get("buildId")
             .and_then(|s| s.as_str())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
     });
+    let web_built_at_ms = build_meta_json.as_ref().and_then(|v| {
+        v.get("builtAtMs")
+            .and_then(|n| n.as_i64())
+            .or_else(|| v.get("builtAt").and_then(|s| s.as_str()).and_then(parse_iso8601_utc_ms))
+    });
     BundledRuntimeFingerprint {
         server_version,
         web_build_id,
+        web_built_at_ms,
     }
 }
 
@@ -522,10 +618,26 @@ pub fn should_restart_local_server_for_update(
     if probe.probe != LocalServerProbe::Healthy {
         return false;
     }
+    // 严格防降级守卫：若本机已运行更新版本的服务端（例如源码开发态或已先行升级），绝不触发重启或覆盖降级
+    if is_server_version_newer_than_app(probe.server_version.as_deref(), app_version) {
+        return false;
+    }
+    if let Some(fp) = bundled {
+        if let Some(target_ver) = fp.server_version.as_deref() {
+            if is_server_version_newer_than_app(probe.server_version.as_deref(), target_ver) {
+                return false;
+            }
+        }
+    }
     if has_pending_upgrade_marker {
         return true;
     }
-    if probe.server_code_stale || probe.pending_migrations_count > 0 || probe.build_mismatch {
+    // 仅当编译产物 dist 真正更新或存在待执行迁移时才需重启；源码未构建（server_source_ahead）时不盲目重启或 bootout LaunchAgent
+    let effective_dist_stale = match probe.server_dist_stale {
+        Some(dist_stale) => dist_stale,
+        None => probe.server_code_stale && !probe.server_source_ahead,
+    };
+    if effective_dist_stale || probe.pending_migrations_count > 0 {
         return true;
     }
     if is_server_version_older_than_app(probe.server_version.as_deref(), app_version) {
@@ -545,7 +657,15 @@ pub fn should_restart_local_server_for_update(
                 && !target_build.is_empty()
                 && running_build != target_build
             {
-                return true;
+                // 若双端均提供构建时间戳，仅在桌面自带构建严格更新于运行中服务时才重启（防同版本开发态回滚）
+                match (probe.web_built_at_ms, fp.web_built_at_ms) {
+                    (Some(running_ms), Some(target_ms)) => {
+                        if target_ms > running_ms {
+                            return true;
+                        }
+                    }
+                    _ => return true,
+                }
             }
         }
     }
@@ -581,6 +701,16 @@ pub fn is_server_version_older_than_app(server_version: Option<&str>, app_versio
     srv_ver < app_ver
 }
 
+pub fn is_server_version_newer_than_app(server_version: Option<&str>, app_version: &str) -> bool {
+    let Some(srv_ver) = server_version.and_then(parse_node_semver) else {
+        return false;
+    };
+    let Some(app_ver) = parse_node_semver(app_version) else {
+        return false;
+    };
+    srv_ver > app_ver
+}
+
 pub fn should_continue_after_no_update_response() -> bool {
     true
 }
@@ -590,7 +720,10 @@ pub fn probe_local_server_info(port: u16) -> LocalServerProbeInfo {
         probe: LocalServerProbe::Down,
         server_version: None,
         web_build_id: None,
+        web_built_at_ms: None,
         server_code_stale: false,
+        server_dist_stale: None,
+        server_source_ahead: false,
         pending_migrations_count: 0,
         build_mismatch: false,
     };
@@ -598,7 +731,10 @@ pub fn probe_local_server_info(port: u16) -> LocalServerProbeInfo {
         probe: LocalServerProbe::PortOccupiedByOther,
         server_version: None,
         web_build_id: None,
+        web_built_at_ms: None,
         server_code_stale: false,
+        server_dist_stale: None,
+        server_source_ahead: false,
         pending_migrations_count: 0,
         build_mismatch: false,
     };
@@ -665,8 +801,21 @@ pub fn probe_local_server_info(port: u16) -> LocalServerProbeInfo {
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
+            let web_built_at_ms = json
+                .get("webBuiltAtMs")
+                .and_then(|v| v.as_i64())
+                .or_else(|| {
+                    json.get("webBuiltAt")
+                        .and_then(|v| v.as_str())
+                        .and_then(parse_iso8601_utc_ms)
+                });
             let server_code_stale = json
                 .get("serverCodeStale")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let server_dist_stale = json.get("serverDistStale").and_then(|v| v.as_bool());
+            let server_source_ahead = json
+                .get("serverSourceAhead")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let pending_migrations_count = json
@@ -681,7 +830,10 @@ pub fn probe_local_server_info(port: u16) -> LocalServerProbeInfo {
                 probe: LocalServerProbe::Healthy,
                 server_version,
                 web_build_id,
+                web_built_at_ms,
                 server_code_stale,
+                server_dist_stale,
+                server_source_ahead,
                 pending_migrations_count,
                 build_mismatch,
             };
@@ -692,7 +844,10 @@ pub fn probe_local_server_info(port: u16) -> LocalServerProbeInfo {
             probe: LocalServerProbe::Healthy,
             server_version: None,
             web_build_id: None,
+            web_built_at_ms: None,
             server_code_stale: false,
+            server_dist_stale: None,
+            server_source_ahead: false,
             pending_migrations_count: 0,
             build_mismatch: false,
         };
@@ -2165,8 +2320,18 @@ fn try_restart_via_launch_agent(port: u16) -> bool {
 }
 
 #[cfg(target_os = "macos")]
+fn dev_keep_launch_agent_enabled() -> bool {
+    std::env::var("GAMESTUDIO_DEV_KEEP_LAUNCHD")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
 fn try_bootout_launch_agent() {
-    if resolve_server_port() != DEFAULT_PORT || launch_agent_disabled_by_env() {
+    if resolve_server_port() != DEFAULT_PORT
+        || launch_agent_disabled_by_env()
+        || dev_keep_launch_agent_enabled()
+    {
         return;
     }
     let Some(uid) = current_uid_string() else {
@@ -2178,6 +2343,13 @@ fn try_bootout_launch_agent() {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if !is_launch_agent_loaded(&uid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -2227,7 +2399,7 @@ fn ensure_local_server_inner(
     let bundled_fp = resolved_root
         .as_ref()
         .map(|r| read_bundled_runtime_fingerprint(&r.root));
-    let pending_upgrade = has_pending_server_upgrade_marker(&data_dir);
+    let pending_upgrade = has_pending_server_upgrade_marker(&data_dir, app_version);
     let probe_info = probe_local_server_info(port);
     if probe_info.probe == LocalServerProbe::Healthy {
         let needs_restart = resolved_root.is_some()
@@ -2265,7 +2437,7 @@ fn ensure_local_server_inner(
     let mut skip_launch_agent = false;
     let recheck = probe_local_server_info(port);
     if recheck.probe == LocalServerProbe::Healthy {
-        let pending_upgrade_recheck = has_pending_server_upgrade_marker(&data_dir);
+        let pending_upgrade_recheck = has_pending_server_upgrade_marker(&data_dir, app_version);
         let needs_restart = resolved_root.is_some()
             && should_restart_local_server_for_update(
                 &recheck,
@@ -2300,7 +2472,13 @@ fn ensure_local_server_inner(
                     bundled_fp.as_ref(),
                     false,
                 );
-                if !still_needs_restart {
+                let should_bootout_launch_agent = still_needs_restart
+                    && !dev_keep_launch_agent_enabled()
+                    && is_server_version_older_than_app(
+                        recheck_after_restart.server_version.as_deref(),
+                        app_version,
+                    );
+                if !should_bootout_launch_agent {
                     clear_pending_server_upgrade_marker(&data_dir);
                     let pid = find_listening_gamestudio_pid(port);
                     if let Ok(mut pid_guard) = state.daemon_pid.lock() {
@@ -2317,8 +2495,6 @@ fn ensure_local_server_inner(
                     }
                     return Ok(true);
                 }
-                // LaunchAgent plist points to an outdated server runtime: boot it out so KeepAlive
-                // does not resurrect the old server, then launch this desktop app's bundled runtime.
                 append_desktop_launch_log(
                     &data_dir,
                     "LaunchAgent restarted an outdated server runtime; booting out LaunchAgent and switching to bundled runtime",
@@ -2343,7 +2519,13 @@ fn ensure_local_server_inner(
                     bundled_fp.as_ref(),
                     false,
                 );
-            if !launched_stale {
+            let should_bootout_launch_agent = launched_stale
+                && !dev_keep_launch_agent_enabled()
+                && is_server_version_older_than_app(
+                    launched_probe.server_version.as_deref(),
+                    app_version,
+                );
+            if !should_bootout_launch_agent {
                 clear_pending_server_upgrade_marker(&data_dir);
                 let pid = find_listening_gamestudio_pid(port);
                 if let Ok(mut pid_guard) = state.daemon_pid.lock() {
@@ -2484,11 +2666,17 @@ async fn check_desktop_update(
         let url_str = url.to_string();
         checked_endpoints.push(url_str.clone());
 
-        let builder = app
+        let builder = match app
             .updater_builder()
             .timeout(Duration::from_secs(12))
             .endpoints(vec![url])
-            .map_err(|e| format!("配置更新源失败: {e}"))?;
+        {
+            Ok(b) => b,
+            Err(err) => {
+                errors.push(format!("{url_str}: {err}"));
+                continue;
+            }
+        };
 
         match builder.build() {
             Ok(updater) => match updater.check().await {
@@ -2675,11 +2863,17 @@ async fn install_desktop_update(
         };
         let url_str = url.to_string();
 
-        let builder = app
+        let builder = match app
             .updater_builder()
             .timeout(Duration::from_secs(60))
             .endpoints(vec![url])
-            .map_err(|e| format!("配置更新源失败: {e}"))?;
+        {
+            Ok(b) => b,
+            Err(err) => {
+                errors.push(format!("{url_str}: {err}"));
+                continue;
+            }
+        };
 
         let updater = match builder.build() {
             Ok(u) => u,
@@ -2880,7 +3074,10 @@ fn force_restart_local_server_locked(
                     bundled_fp.as_ref(),
                     false,
                 );
-            if !still_stale {
+            let should_bootout_launch_agent = still_stale
+                && !dev_keep_launch_agent_enabled()
+                && is_server_version_older_than_app(recheck.server_version.as_deref(), app_version);
+            if !should_bootout_launch_agent {
                 clear_pending_server_upgrade_marker(&data_dir);
                 let pid = find_listening_gamestudio_pid(port);
                 if let Ok(mut pid_guard) = state.daemon_pid.lock() {
@@ -3903,13 +4100,17 @@ Active Connections
             probe: LocalServerProbe::Healthy,
             server_version: Some("0.4.15".to_string()),
             web_build_id: Some("build-new".to_string()),
+            web_built_at_ms: Some(1_700_000_000_000),
             server_code_stale: false,
+            server_dist_stale: Some(false),
+            server_source_ahead: false,
             pending_migrations_count: 0,
             build_mismatch: false,
         };
         let bundled_same = BundledRuntimeFingerprint {
             server_version: Some("0.4.15".to_string()),
             web_build_id: Some("build-new".to_string()),
+            web_built_at_ms: Some(1_700_000_000_000),
         };
         assert!(!should_restart_local_server_for_update(
             &healthy_matching,
@@ -3918,15 +4119,57 @@ Active Connections
             false
         ));
 
-        // Same SemVer but newer bundled webBuildId -> MUST restart server
+        // Same SemVer with strictly newer bundled webBuiltAtMs -> MUST restart server
         let bundled_hotfix = BundledRuntimeFingerprint {
             server_version: Some("0.4.15".to_string()),
             web_build_id: Some("build-hotfix-r2".to_string()),
+            web_built_at_ms: Some(1_700_000_060_000),
         };
         assert!(should_restart_local_server_for_update(
             &healthy_matching,
             "0.4.15",
             Some(&bundled_hotfix),
+            false
+        ));
+
+        // Same SemVer but older bundled webBuiltAtMs -> MUST NOT downgrade dev server
+        let bundled_older = BundledRuntimeFingerprint {
+            server_version: Some("0.4.15".to_string()),
+            web_build_id: Some("build-older".to_string()),
+            web_built_at_ms: Some(1_699_999_900_000),
+        };
+        assert!(!should_restart_local_server_for_update(
+            &healthy_matching,
+            "0.4.15",
+            Some(&bundled_older),
+            false
+        ));
+
+        // Running server has a newer SemVer than desktop app -> NEVER downgrade even with marker/mismatch
+        let newer_server = LocalServerProbeInfo {
+            server_version: Some("0.4.19".to_string()),
+            server_code_stale: true,
+            server_dist_stale: Some(true),
+            ..healthy_matching.clone()
+        };
+        assert!(!should_restart_local_server_for_update(
+            &newer_server,
+            "0.4.15",
+            Some(&bundled_same),
+            true
+        ));
+
+        // Source edited without rebuild (server_source_ahead=true, server_dist_stale=false) -> MUST NOT restart fruitlessly
+        let unbuilt_source_only = LocalServerProbeInfo {
+            server_code_stale: true,
+            server_dist_stale: Some(false),
+            server_source_ahead: true,
+            ..healthy_matching.clone()
+        };
+        assert!(!should_restart_local_server_for_update(
+            &unbuilt_source_only,
+            "0.4.15",
+            Some(&bundled_same),
             false
         ));
 
@@ -3938,9 +4181,10 @@ Active Connections
             true
         ));
 
-        // Server reports serverCodeStale or pendingMigrationsCount > 0 -> MUST restart server
+        // Server reports compiled dist stale or pendingMigrationsCount > 0 -> MUST restart server
         let stale_code = LocalServerProbeInfo {
             server_code_stale: true,
+            server_dist_stale: Some(true),
             ..healthy_matching.clone()
         };
         assert!(should_restart_local_server_for_update(
@@ -3960,6 +4204,10 @@ Active Connections
             Some(&bundled_same),
             false
         ));
+
+        // Pure-std ISO-8601 UTC millisecond parser sanity check
+        assert_eq!(parse_iso8601_utc_ms("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(parse_iso8601_utc_ms("2026-12-20T03:30:00.123Z"), Some(1_797_737_400_123));
     }
 
     #[test]

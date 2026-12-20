@@ -63,6 +63,68 @@ function writeCargoVersion(cargoPath, version) {
   fs.writeFileSync(cargoPath, updated, "utf8");
 }
 
+const CARGO_LOCK_DESKTOP_RE =
+  /(\[\[package\]\]\r?\nname\s*=\s*"gamestudio-desktop"\r?\nversion\s*=\s*")([^"]+)(")/;
+
+function readCargoLockVersion(cargoLockPath) {
+  if (!fs.existsSync(cargoLockPath)) return null;
+  const content = fs.readFileSync(cargoLockPath, "utf8");
+  const match = CARGO_LOCK_DESKTOP_RE.exec(content);
+  return match ? match[2] : null;
+}
+
+function writeCargoLockVersion(cargoLockPath, version) {
+  if (!fs.existsSync(cargoLockPath)) return;
+  const content = fs.readFileSync(cargoLockPath, "utf8");
+  if (!CARGO_LOCK_DESKTOP_RE.test(content)) {
+    throw new Error(`未在 ${cargoLockPath} 中找到 gamestudio-desktop package 版本区块`);
+  }
+  const updated = content.replace(CARGO_LOCK_DESKTOP_RE, `$1${version}$3`);
+  fs.writeFileSync(cargoLockPath, updated, "utf8");
+}
+
+const PACKAGE_LOCK_WORKSPACE_KEYS = [
+  "",
+  "apps/server",
+  "apps/web",
+  "apps/desktop",
+  "apps/mobile",
+];
+
+function readPackageLockVersions(pkgLockPath) {
+  if (!fs.existsSync(pkgLockPath)) {
+    return { root: null, consistent: true, present: false };
+  }
+  const data = readJson(pkgLockPath);
+  const rootVer = typeof data.version === "string" ? data.version : null;
+  const pkgs = data.packages && typeof data.packages === "object" ? data.packages : {};
+  const workspaceVers = [];
+  for (const key of PACKAGE_LOCK_WORKSPACE_KEYS) {
+    const entry = pkgs[key];
+    if (entry && typeof entry === "object" && typeof entry.version === "string") {
+      workspaceVers.push(entry.version);
+    }
+  }
+  const consistent =
+    Boolean(rootVer) && workspaceVers.every((v) => v === rootVer);
+  return { root: rootVer, consistent, present: true };
+}
+
+function writePackageLockVersions(pkgLockPath, version) {
+  if (!fs.existsSync(pkgLockPath)) return;
+  const data = readJson(pkgLockPath);
+  data.version = version;
+  if (data.packages && typeof data.packages === "object") {
+    for (const key of PACKAGE_LOCK_WORKSPACE_KEYS) {
+      const entry = data.packages[key];
+      if (entry && typeof entry === "object" && "version" in entry) {
+        entry.version = version;
+      }
+    }
+  }
+  writeJson(pkgLockPath, data);
+}
+
 function readIosVersions(pbxprojPath) {
   const content = fs.readFileSync(pbxprojPath, "utf8");
   const marketingMatches = Array.from(
@@ -105,6 +167,10 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
   const desktopCargo = readCargoVersion(
     path.join(repoRoot, "apps/desktop/src-tauri/Cargo.toml"),
   );
+  const desktopCargoLock = readCargoLockVersion(
+    path.join(repoRoot, "apps/desktop/src-tauri/Cargo.lock"),
+  );
+  const packageLock = readPackageLockVersions(path.join(repoRoot, "package-lock.json"));
   const mobilePkg = readJson(path.join(repoRoot, "apps/mobile/package.json"));
   const ios = readIosVersions(
     path.join(repoRoot, "apps/mobile/ios/App/App.xcodeproj/project.pbxproj"),
@@ -117,6 +183,8 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
     desktopPackage: desktopPkg.version ?? null,
     desktopTauri: desktopTauri.version ?? null,
     desktopCargo,
+    ...(desktopCargoLock !== null ? { desktopCargoLock } : {}),
+    ...(packageLock.present ? { packageLockRoot: packageLock.root } : {}),
     mobilePackage: mobilePkg.version ?? null,
     mobileAndroidVersionCode:
       typeof mobilePkg.androidVersionCode === "number"
@@ -134,13 +202,16 @@ export function inspectRepoVersions(repoRoot = DEFAULT_REPO_ROOT) {
     versions.desktopPackage,
     versions.desktopTauri,
     versions.desktopCargo,
+    ...(desktopCargoLock !== null ? [desktopCargoLock] : []),
+    ...(packageLock.present ? [packageLock.root] : []),
     versions.mobilePackage,
     versions.iosMarketingVersion,
   ];
   const allVersionsMatch =
     Boolean(expectedVersion) &&
     semverValues.every((v) => v === expectedVersion) &&
-    ios.iosMarketingConsistent;
+    ios.iosMarketingConsistent &&
+    packageLock.consistent;
 
   const buildCodesMatch =
     typeof versions.mobileAndroidVersionCode === "number" &&
@@ -204,6 +275,14 @@ export function syncRepoVersions(options) {
 
   writeCargoVersion(
     path.join(repoRoot, "apps/desktop/src-tauri/Cargo.toml"),
+    targetVersion,
+  );
+  writeCargoLockVersion(
+    path.join(repoRoot, "apps/desktop/src-tauri/Cargo.lock"),
+    targetVersion,
+  );
+  writePackageLockVersions(
+    path.join(repoRoot, "package-lock.json"),
     targetVersion,
   );
 
