@@ -6,6 +6,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import {
   EGO_BROWSER_API_PREFIX,
   EGO_BROWSER_PLUGIN_ID,
+  EGO_BROWSER_USER_SPACE_ID,
   EGO_BROWSER_WS_PATH,
   StudioPluginManifestSchema,
   type EgoBrowserStatusResponse,
@@ -25,7 +26,10 @@ import {
   normalizeStorageStateCookiesForCdp,
   parseEgoLocator,
 } from "../src/plugins/ego-browser/sdk-helpers.js";
-import { SchedulingMcpGateway } from "../src/scheduling/scheduling-mcp-gateway.js";
+import {
+  SchedulingMcpGateway,
+  appendPluginMcpPromptHints,
+} from "../src/scheduling/scheduling-mcp-gateway.js";
 
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void>> = [];
@@ -163,6 +167,14 @@ async function startMockCdpServer() {
               attached: true,
             })),
           });
+          return;
+        case "Target.createBrowserContext": {
+          targetSeq += 1;
+          sendRes({ browserContextId: `ctx-${targetSeq}` });
+          return;
+        }
+        case "Target.disposeBrowserContext":
+          sendRes({});
           return;
         case "Target.createTarget": {
           targetSeq += 1;
@@ -333,6 +345,21 @@ async function startMockCdpServer() {
               }
             }
             sendRes({ result: { type: "number", value: 1 } });
+            return;
+          }
+          if (expr.includes("throw new Error")) {
+            sendRes({
+              result: { type: "undefined" },
+              exceptionDetails: { text: "Boom eval error" },
+            });
+            return;
+          }
+          if (expr.includes("document.querySelector") || expr.includes("implicitRole") || expr.includes("getBoundingClientRect")) {
+            if (expr.includes("#missing-el")) {
+              sendRes({ result: { type: "object", value: null } });
+            } else {
+              sendRes({ result: { type: "object", value: { x: 120, y: 210 } } });
+            }
             return;
           }
           sendRes({
@@ -1086,5 +1113,353 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(migrated?.config).not.toHaveProperty("executablePath");
     expect(migrated?.config).not.toHaveProperty("cliPath");
     expect(migrated?.config.defaultUrl).toBe("http://127.0.0.1:3900");
+  });
+
+  it("isolates User Space from AI background Spaces, supports handoff/takeover/handback, eventsOnly WS, run_steps, deny-list, and role prompt hints", async () => {
+    const mockCdp = await startMockCdpServer();
+    const { httpBase, cookie, server } = await startTestServer({
+      pluginOptions: {
+        [EGO_BROWSER_PLUGIN_ID]: {
+          inspectRuntimeOverride: () => ({
+            status: "ready",
+            ready: true,
+            engine: "chrome",
+            managedDir: "/mock/runtime",
+            executablePath: "/mock/runtime/chrome",
+            version: "159.0.8154.112",
+            platform: "mac-arm64",
+            channel: "Stable",
+            source: "mock",
+            progressPercent: 100,
+            downloadedBytes: 1024,
+            totalBytes: 1024,
+            error: null,
+            isolationNote: "mock isolated",
+          }),
+          launchRuntime: async () => ({
+            instanceId: "iso-space-test",
+            pid: 99999,
+            wsUrl: mockCdp.wsUrl,
+            profileDir: "/mock/profile",
+            stop: async () => {},
+          }),
+        },
+      },
+    });
+    const mcpGateway = server.schedulingOrchestrator.mcpGateway as SchedulingMcpGateway;
+    if (mcpGateway.getPort() === null) {
+      await mcpGateway.start();
+    }
+
+    // 1. Prompt hint discoverability: allowed roles get hint idempotently; coordinators never do
+    for (const role of ["worker", "explorer", "integrator"] as const) {
+      const servers = mcpGateway.listAvailablePluginMcpServersForRole(role);
+      const ego = servers.find((s) => s.pluginId === EGO_BROWSER_PLUGIN_ID);
+      expect(ego).toBeDefined();
+      expect(ego?.promptHint).toContain("ego_browser_run_steps");
+      expect(ego?.promptHint).toContain("ego_browser_space_handoff");
+      const once = appendPluginMcpPromptHints("BASE", role, servers);
+      const twice = appendPluginMcpPromptHints(once, role, servers);
+      expect(once).toContain("gs-ego-browser");
+      expect(twice).toBe(once);
+    }
+    for (const coordRole of ["coordinator", "global_coordinator"] as const) {
+      expect(mcpGateway.listAvailablePluginMcpServersForRole(coordRole)).toEqual([]);
+      const untouched = appendPluginMcpPromptHints("COORD_BASE", coordRole, [
+        { serverName: "gs-ego-browser", promptHint: "should never leak" },
+      ]);
+      expect(untouched).toBe("COORD_BASE");
+    }
+
+    // 2. 用户打开我的空间页面 A
+    const userNav = (await (
+      await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/navigate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({ url: "https://user-page-a.example.com" }),
+      })
+    ).json()) as EgoBrowserStatusResponse;
+    expect(userNav.watchedSpaceId).toBe(EGO_BROWSER_USER_SPACE_ID);
+    const userTabA = userNav.activeTabId!;
+    expect(userTabA).toBeTruthy();
+
+    // 3. 连接 eventsOnly=1 WS，验证不会启动 CDP Page.startScreencast
+    const eventsWsUrl = `${httpBase.replace("http://", "ws://")}${EGO_BROWSER_WS_PATH}?eventsOnly=1`;
+    const eventsReceived: Array<Record<string, unknown>> = [];
+    const eventsWs = new WebSocket(eventsWsUrl, { headers: { Cookie: cookie } });
+    await new Promise<void>((resolve, reject) => {
+      eventsWs.once("open", () => resolve());
+      eventsWs.once("error", reject);
+    });
+    eventsWs.on("message", (raw) => {
+      eventsReceived.push(JSON.parse(raw.toString("utf8")) as Record<string, unknown>);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(mockCdp.cdpCalls.some((c) => c.method === "Page.startScreencast")).toBe(false);
+
+    // 4. 连接真实画面 viewer WS，验证 screencast 绑定到用户标签页 A
+    const viewerWsUrl = `${httpBase.replace("http://", "ws://")}${EGO_BROWSER_WS_PATH}`;
+    const viewerErrors: Array<{ code?: string; message?: string }> = [];
+    const viewerWs = new WebSocket(viewerWsUrl, { headers: { Cookie: cookie } });
+    await new Promise<void>((resolve, reject) => {
+      viewerWs.once("open", () => resolve());
+      viewerWs.once("error", reject);
+    });
+    viewerWs.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString("utf8")) as {
+        type: string;
+        code?: string;
+        message?: string;
+      };
+      if (msg.type === "error") viewerErrors.push(msg);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(mockCdp.cdpCalls.some((c) => c.method === "Page.startScreencast")).toBe(true);
+
+    // 5. Worker 1 / Worker 2 MCP 自动创建与隔离各自后台空间，绝不修改用户空间
+    const worker1Token = mcpGateway.issueToken({
+      role: "worker",
+      projectId: "proj-1",
+      ticketId: "ticket-1",
+      assignmentId: "asg-1",
+    });
+    const worker2Token = mcpGateway.issueToken({
+      role: "worker",
+      projectId: "proj-1",
+      ticketId: "ticket-2",
+      assignmentId: "asg-2",
+    });
+    const callMcp = async (token: string, name: string, args: Record<string, unknown> = {}) => {
+      const url = mcpGateway.getPluginMcpUrl(EGO_BROWSER_PLUGIN_ID, token);
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      const json = (await res.json()) as {
+        result: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      const text = json.result.content[0]?.text ?? "";
+      return {
+        isError: Boolean(json.result.isError),
+        text,
+        data: json.result.isError ? null : (JSON.parse(text) as Record<string, unknown>),
+      };
+    };
+
+    const nav1 = await callMcp(worker1Token, "ego_browser_navigate", {
+      url: "https://agent-1.example.com",
+    });
+    expect(nav1.isError).toBe(false);
+    const space1Id = String(nav1.data?.spaceId);
+    expect(space1Id).not.toBe(EGO_BROWSER_USER_SPACE_ID);
+
+    // 同一 worker 再次调用复用同一空间
+    const nav1Again = await callMcp(worker1Token, "ego_browser_navigate", {
+      url: "https://agent-1-b.example.com",
+    });
+    expect(nav1Again.data?.spaceId).toBe(space1Id);
+
+    // Worker 2 自动分配独立空间
+    const nav2 = await callMcp(worker2Token, "ego_browser_navigate", {
+      url: "https://agent-2.example.com",
+    });
+    const space2Id = String(nav2.data?.spaceId);
+    expect(space2Id).not.toBe(space1Id);
+    expect(space2Id).not.toBe(EGO_BROWSER_USER_SPACE_ID);
+
+    // 验证 User Space 完全不受影响
+    const statusAfterAgent = (await (
+      await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/status`, {
+        headers: { Cookie: cookie },
+      })
+    ).json()) as EgoBrowserStatusResponse;
+    expect(statusAfterAgent.watchedSpaceId).toBe(EGO_BROWSER_USER_SPACE_ID);
+    expect(statusAfterAgent.activeTabId).toBe(userTabA);
+    expect(statusAfterAgent.tabs.map((t) => t.id)).toEqual([userTabA]);
+    expect(statusAfterAgent.spaces?.some((s) => s.id === space1Id)).toBe(true);
+    expect(statusAfterAgent.spaces?.some((s) => s.id === space2Id)).toBe(true);
+
+    // 6. 保护用户空间 + 强化 MCP CDP deny-list + 隔离 BrowserContext
+    const forbidNavUser = await callMcp(worker1Token, "ego_browser_navigate", {
+      url: "https://evil.example.com",
+      spaceId: EGO_BROWSER_USER_SPACE_ID,
+    });
+    expect(forbidNavUser.isError).toBe(true);
+
+    const forbidCloseUserTab = await callMcp(worker1Token, "ego_browser_tabs", {
+      action: "close",
+      tabId: userTabA,
+    });
+    expect(forbidCloseUserTab.isError).toBe(true);
+
+    const forbidFinishUser = await callMcp(worker1Token, "ego_browser_space_finish", {
+      spaceId: EGO_BROWSER_USER_SPACE_ID,
+    });
+    expect(forbidFinishUser.isError).toBe(true);
+
+    for (const blocked of [
+      "Target.closeTarget",
+      "Target.activateTarget",
+      "Target.disposeBrowserContext",
+      "Target.attachToTarget",
+      "Page.startScreencast",
+      "Page.stopScreencast",
+      "Network.getCookies",
+      "Storage.getCookies",
+    ]) {
+      const blockedRes = await callMcp(worker1Token, "ego_browser_cdp", {
+        method: blocked,
+      });
+      expect(blockedRes.isError).toBe(true);
+    }
+
+    const isoSpace = await callMcp(worker1Token, "ego_browser_space_open", {
+      name: "IsolatedTemp",
+      url: "https://isolated.example.com",
+      isolated: true,
+      createNew: true,
+    });
+    expect(isoSpace.isError).toBe(false);
+    const isoSpaceId = String(isoSpace.data?.spaceId);
+    expect(mockCdp.cdpCalls.some((c) => c.method === "Target.createBrowserContext")).toBe(true);
+
+    // 7. 批处理 run_steps：成功路径 & 部分失败路径
+    const batchOk = await callMcp(worker1Token, "ego_browser_run_steps", {
+      spaceId: space1Id,
+      steps: [
+        { action: "goto", url: "https://batch.example.com" },
+        { action: "waitForSelector", selector: "#start-btn", timeoutMs: 1000 },
+        { action: "fill", target: "#name-input", value: "Alice" },
+        { action: "click", target: "#start-btn" },
+        { action: "evaluate", expression: "document.title" },
+        { action: "snapshot", scope: "interactive_only" },
+        { action: "screenshot" },
+      ],
+    });
+    expect(batchOk.isError).toBe(false);
+    expect(batchOk.data?.ok).toBe(true);
+    expect(batchOk.data?.completedSteps).toBe(7);
+
+    const batchPartial = await callMcp(worker1Token, "ego_browser_run_steps", {
+      spaceId: space1Id,
+      stopOnError: true,
+      steps: [
+        { action: "evaluate", expression: "throw new Error('boom')" },
+        { action: "click", target: "#start-btn" },
+      ],
+    });
+    expect(batchPartial.data?.ok).toBe(false);
+    expect(batchPartial.data?.stoppedEarly).toBe(true);
+    expect(batchPartial.data?.completedSteps).toBe(1);
+
+    // 8. Handoff -> 只读观摩输入拦截 -> Takeover 解锁输入 -> Handback 恢复 AI
+    const handoffRes = await callMcp(worker1Token, "ego_browser_space_handoff", {
+      spaceId: space1Id,
+      reason: "需要人工完成验证码验证",
+    });
+    expect(handoffRes.isError).toBe(false);
+    expect(handoffRes.data?.ownership).toBe("agentDelegatedToUser");
+    expect(handoffRes.data?.status).toBe("handoff_pending");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(eventsReceived.some((e) => e.type === "space_handoff")).toBe(true);
+    expect(eventsReceived.some((e) => e.type === "frame")).toBe(false);
+
+    // AI 在已移交状态下写入被拦截，但列表仍可用
+    const blockedWriteWhileDelegated = await callMcp(worker1Token, "ego_browser_navigate", {
+      spaceId: space1Id,
+      url: "https://blocked.example.com",
+    });
+    expect(blockedWriteWhileDelegated.isError).toBe(true);
+    expect(blockedWriteWhileDelegated.text).toContain("交回 AI");
+    const listWhileDelegated = await callMcp(worker1Token, "ego_browser_space_list");
+    expect(listWhileDelegated.isError).toBe(false);
+
+    // 用户观摩 space1（未点击接管前输入被拦截）
+    await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/spaces/${space1Id}/watch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({}),
+    });
+    const prevMouseCalls = mockCdp.cdpCalls.filter(
+      (c) => c.method === "Input.dispatchMouseEvent",
+    ).length;
+    viewerWs.send(
+      JSON.stringify({
+        type: "mouse",
+        eventType: "mousePressed",
+        x: 100,
+        y: 120,
+        button: "left",
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(viewerErrors.some((e) => e.code === "SPACE_READ_ONLY")).toBe(true);
+    expect(
+      mockCdp.cdpCalls.filter((c) => c.method === "Input.dispatchMouseEvent").length,
+    ).toBe(prevMouseCalls);
+
+    // 用户接管 -> 输入放行
+    const takeOverJson = (await (
+      await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/spaces/${space1Id}/takeover`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({}),
+      })
+    ).json()) as EgoBrowserStatusResponse;
+    expect(takeOverJson.pendingHandoffCount).toBe(0);
+    viewerWs.send(
+      JSON.stringify({
+        type: "mouse",
+        eventType: "mousePressed",
+        x: 100,
+        y: 120,
+        button: "left",
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(
+      mockCdp.cdpCalls.filter((c) => c.method === "Input.dispatchMouseEvent").length,
+    ).toBeGreaterThan(prevMouseCalls);
+
+    // 用户交回 AI -> AI 恢复写入
+    await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/spaces/${space1Id}/handback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({}),
+    });
+    const resumeNav = await callMcp(worker1Token, "ego_browser_navigate", {
+      spaceId: space1Id,
+      url: "https://resumed.example.com",
+    });
+    expect(resumeNav.isError).toBe(false);
+
+    // 9. Finish 关闭 AI 空间与隔离 BrowserContext，用户标签页 A 完好无损
+    const finishIso = await callMcp(worker1Token, "ego_browser_space_finish", {
+      spaceId: isoSpaceId,
+    });
+    expect(finishIso.isError).toBe(false);
+    expect(mockCdp.cdpCalls.some((c) => c.method === "Target.disposeBrowserContext")).toBe(true);
+
+    const finish1 = await callMcp(worker1Token, "ego_browser_space_finish", {
+      spaceId: space1Id,
+    });
+    expect(finish1.isError).toBe(false);
+    const statusFinal = (await (
+      await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/status`, {
+        headers: { Cookie: cookie },
+      })
+    ).json()) as EgoBrowserStatusResponse;
+    expect(statusFinal.watchedSpaceId).toBe(EGO_BROWSER_USER_SPACE_ID);
+    expect(statusFinal.activeTabId).toBe(userTabA);
+    expect(statusFinal.tabs.some((t) => t.id === userTabA)).toBe(true);
+
+    eventsWs.close();
+    viewerWs.close();
   });
 });

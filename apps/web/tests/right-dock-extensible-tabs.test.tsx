@@ -19,7 +19,11 @@ import {
 } from "@gamestudio/protocol";
 import { App } from "../src/App";
 import { MarkdownContent } from "../src/components/MarkdownContent";
-import { defaultStudioToolPluginRegistry } from "../src/lib/plugins";
+import {
+  clearPluginUtilityBadges,
+  defaultStudioToolPluginRegistry,
+  setPluginUtilityBadge,
+} from "../src/lib/plugins";
 import {
   createRightDockPaneRegistry,
   INITIAL_RIGHT_DOCK_STATE,
@@ -1650,6 +1654,26 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     await user.click(await screen.findByTestId(`plugin-store-toggle-${EGO_BROWSER_PLUGIN_ID}`));
     await waitFor(() => {
       expect(screen.getByTestId("right-dock-rail-browser")).toBeInTheDocument();
+    });
+
+    // 工具栏徽标：插件存在待接管空间时显示，清零或禁用时消失
+    const { act } = await import("@testing-library/react");
+    act(() => {
+      setPluginUtilityBadge(EGO_BROWSER_PLUGIN_ID, {
+        count: 1,
+        tone: "warning",
+        label: "1 个 AI 浏览空间待接管",
+      });
+    });
+    expect(await screen.findByTestId("right-dock-rail-badge-browser")).toHaveAttribute(
+      "data-badge-count",
+      "1",
+    );
+    act(() => {
+      clearPluginUtilityBadges();
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("right-dock-rail-badge-browser")).toBeNull();
     });
   });
 
