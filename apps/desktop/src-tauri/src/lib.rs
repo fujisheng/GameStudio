@@ -19,6 +19,8 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 use url::Url;
 
+mod unity_native_surface;
+
 const DEFAULT_PORT: u16 = 3900;
 #[cfg(target_os = "macos")]
 const LAUNCH_AGENT_LABEL: &str = "com.gamestudio.server";
@@ -2755,6 +2757,7 @@ fn relaunch_desktop_in_place(app: &AppHandle, _data_dir: &Path) {
         }
     }
     if let Some(win) = app.get_webview_window("main") {
+        unity_native_surface::detach_native_surface_if_active(app);
         let _ = win.hide();
     }
 
@@ -3186,6 +3189,7 @@ fn focus_main_window(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    unity_native_surface::record_main_thread();
     let force_replace = std::env::args().any(|a| a == "--replace-existing");
     let app_version = env!("CARGO_PKG_VERSION");
     let data_dir = resolve_data_dir();
@@ -3218,6 +3222,7 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .manage(desktop_state)
+        .manage(unity_native_surface::NativeSurfaceManager::new())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -3233,6 +3238,7 @@ pub fn run() {
                     let st = app_for_quit.state::<DesktopState>();
                     st.is_exiting.store(true, Ordering::SeqCst);
                     if let Some(win) = app_for_quit.get_webview_window("main") {
+                        unity_native_surface::detach_native_surface_if_active(&app_for_quit);
                         let _ = win.hide();
                     }
                     app_for_quit.exit(0);
@@ -3404,8 +3410,9 @@ pub fn run() {
             tray_builder.build(app)?;
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                unity_native_surface::detach_native_surface_if_active(window.app_handle());
                 let is_exiting = window
                     .app_handle()
                     .state::<DesktopState>()
@@ -3416,6 +3423,15 @@ pub fn run() {
                     api.prevent_close();
                 }
             }
+            WindowEvent::Destroyed => {
+                unity_native_surface::detach_native_surface_if_active(window.app_handle());
+            }
+            WindowEvent::Resized(size) => {
+                if size.width == 0 || size.height == 0 || window.is_minimized().unwrap_or(false) {
+                    unity_native_surface::detach_native_surface_if_active(window.app_handle());
+                }
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             get_desktop_runtime_info,
@@ -3428,12 +3444,17 @@ pub fn run() {
             reload_client_ui,
             relaunch_client_only,
             set_window_appearance,
+            unity_native_surface::unity_native_surface_capabilities,
+            unity_native_surface::unity_native_surface_attach,
+            unity_native_surface::unity_native_surface_update_rect,
+            unity_native_surface::unity_native_surface_detach,
         ])
         .build(tauri::generate_context!())
         .expect("error while building GameStudio desktop application");
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            unity_native_surface::detach_native_surface_if_active(app_handle);
             let state = app_handle.state::<DesktopState>();
             if let Ok(mut guard_slot) = state.instance_guard.lock() {
                 if let Some(guard) = guard_slot.take() {

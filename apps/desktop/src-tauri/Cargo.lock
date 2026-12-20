@@ -1130,6 +1130,8 @@ dependencies = [
 name = "gamestudio-desktop"
 version = "0.4.19"
 dependencies = [
+ "cc",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "tauri",
