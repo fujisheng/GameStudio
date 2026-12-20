@@ -97,6 +97,15 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_poll_packet(
 );
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_request_keyframe(void);
 GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(int32_t cloak_enabled);
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
+    int32_t event_type,
+    float norm_x,
+    float norm_y,
+    int32_t button,
+    int32_t buttons_mask,
+    float delta_x,
+    float delta_y
+);
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void);
 
 #if defined(__APPLE__)

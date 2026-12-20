@@ -135,6 +135,17 @@ namespace GameStudio.Preview.Live
         private static extern int gs_bridge_configure_background_window(int cloakEnabled);
 
         [DllImport("GameStudioUnityBridge")]
+        private static extern int gs_bridge_inject_pointer(
+            int eventType,
+            float normX,
+            float normY,
+            int button,
+            int buttonsMask,
+            float deltaX,
+            float deltaY
+        );
+
+        [DllImport("GameStudioUnityBridge")]
         private static extern void gs_bridge_shutdown();
 
         private static GameStudioLiveBridge _instance;
@@ -178,6 +189,10 @@ namespace GameStudio.Preview.Live
         private RenderTexture _captureRt;
         private RenderTexture _mjpegRt;
         private bool _isPaused;
+        private ushort _mouseButtonsMask;
+#if ENABLE_INPUT_SYSTEM
+        private Mouse _virtualMouse;
+#endif
         private bool _useOffscreenCameraCapture;
         private float _lastCaptureProgressTime;
         private float _lastCaptureAttemptTime;
@@ -307,6 +322,25 @@ namespace GameStudio.Preview.Live
 
             Application.runInBackground = true;
             Application.logMessageReceived += HandleUnityLog;
+#if ENABLE_INPUT_SYSTEM
+            try
+            {
+                if (InputSystem.settings != null)
+                {
+                    InputSystem.settings.backgroundBehavior = InputSettings.BackgroundBehavior.IgnoreFocus;
+                }
+                if (_carrier == "standalone_player")
+                {
+                    _virtualMouse = InputSystem.AddDevice<Mouse>("GameStudioVirtualMouse");
+                    if (_virtualMouse != null)
+                    {
+                        InputSystem.EnableDevice(_virtualMouse);
+                        _virtualMouse.MakeCurrent();
+                    }
+                }
+            }
+            catch { }
+#endif
 
             ProbeNativePlugin();
             if (_nativePluginLoaded && _carrier == "standalone_player")
@@ -712,37 +746,184 @@ namespace GameStudio.Preview.Live
             SendJson(BuildHelloJson());
         }
 
-        private void HandleInputEvent(IncomingCmd cmd)
-        {
-            float px = Mathf.Clamp01(cmd.x) * Screen.width;
-            float py = (1f - Mathf.Clamp01(cmd.y)) * Screen.height;
-            var screenPos = new Vector2(px, py);
+        private static bool _uruiReflectionResolved;
+        private static Type _uruiSurfaceType;
+        private static System.Reflection.PropertyInfo _uruiHasLoadedDocsProp;
+        private static System.Reflection.PropertyInfo _uruiWidthProp;
+        private static System.Reflection.PropertyInfo _uruiHeightProp;
+        private static System.Reflection.PropertyInfo _uruiInputProp;
+        private static System.Reflection.MethodInfo _uruiSendPointerMethod;
+        private static Type _uruiPointerPhaseType;
+        private static Type _uruiInputModifiersType;
 
-#if ENABLE_INPUT_SYSTEM
-            var mouse = Mouse.current;
-            if (mouse != null)
+        private static bool ResolveUruiReflection()
+        {
+            if (_uruiReflectionResolved) return _uruiSurfaceType != null && _uruiSendPointerMethod != null;
+            _uruiReflectionResolved = true;
+            try
             {
-                if (cmd.inputType == "pointer_move")
+                foreach (var asm in AppDomain.CurrentDomain.GetAssemblies())
                 {
-                    InputState.Change(mouse.position, screenPos);
-                }
-                else if (cmd.inputType == "pointer_down" || cmd.inputType == "pointer_up")
-                {
-                    InputState.Change(mouse.position, screenPos);
-                    var state = new MouseState { position = screenPos };
-                    if (cmd.inputType == "pointer_down")
+                    if (_uruiSurfaceType == null)
                     {
-                        state = state.WithButton((MouseButton)Mathf.Clamp(cmd.button, 0, 2), true);
+                        _uruiSurfaceType = asm.GetType("URUI.Hosting.Surface", false);
                     }
-                    InputState.Change(mouse, state);
+                    if (_uruiPointerPhaseType == null)
+                    {
+                        _uruiPointerPhaseType = asm.GetType("URUI.Events.PointerPhase", false);
+                    }
+                    if (_uruiInputModifiersType == null)
+                    {
+                        _uruiInputModifiersType = asm.GetType("URUI.Events.InputModifiers", false);
+                    }
                 }
-                else if (cmd.inputType == "wheel")
+                if (_uruiSurfaceType != null && _uruiPointerPhaseType != null && _uruiInputModifiersType != null)
                 {
-                    InputState.Change(mouse.scroll, new Vector2(cmd.deltaX, -cmd.deltaY));
+                    const System.Reflection.BindingFlags anyInst =
+                        System.Reflection.BindingFlags.Instance
+                        | System.Reflection.BindingFlags.Public
+                        | System.Reflection.BindingFlags.NonPublic;
+                    _uruiHasLoadedDocsProp = _uruiSurfaceType.GetProperty("HasLoadedDocuments", anyInst);
+                    _uruiWidthProp = _uruiSurfaceType.GetProperty("Width", anyInst);
+                    _uruiHeightProp = _uruiSurfaceType.GetProperty("Height", anyInst);
+                    _uruiInputProp = _uruiSurfaceType.GetProperty("Input", anyInst);
+                    var inputType = _uruiInputProp?.PropertyType;
+                    _uruiSendPointerMethod = inputType?.GetMethod("SendPointer", new[]
+                    {
+                        _uruiPointerPhaseType,
+                        typeof(Vector2),
+                        typeof(int),
+                        typeof(bool),
+                        typeof(int),
+                        typeof(int),
+                        typeof(Vector2),
+                        _uruiInputModifiersType,
+                    });
                 }
             }
+            catch
+            {
+                _uruiSurfaceType = null;
+                _uruiSendPointerMethod = null;
+            }
+            return _uruiSurfaceType != null && _uruiSendPointerMethod != null;
+        }
+
+        private void DispatchUruiPointerEvent(IncomingCmd cmd, float normX, float normY, int btn)
+        {
+            if (!ResolveUruiReflection()) return;
+            int phaseVal = cmd.inputType == "pointer_down" ? 0
+                : cmd.inputType == "pointer_move" ? 1
+                : cmd.inputType == "pointer_up" ? 2
+                : cmd.inputType == "wheel" ? 4
+                : -1;
+            if (phaseVal < 0) return;
+
+            try
+            {
+                var surfaces = UnityEngine.Object.FindObjectsOfType(_uruiSurfaceType);
+                if (surfaces == null || surfaces.Length == 0) return;
+                object phaseObj = Enum.ToObject(_uruiPointerPhaseType, phaseVal);
+                object modsObj = Enum.ToObject(_uruiInputModifiersType, 0);
+                var wheelDelta = cmd.inputType == "wheel" ? new Vector2(cmd.deltaX, -cmd.deltaY) : Vector2.zero;
+
+                for (int i = 0; i < surfaces.Length; i++)
+                {
+                    var surf = surfaces[i];
+                    if (surf == null) continue;
+                    bool hasDocs = _uruiHasLoadedDocsProp != null && Convert.ToBoolean(_uruiHasLoadedDocsProp.GetValue(surf));
+                    if (!hasDocs) continue;
+                    float sw = _uruiWidthProp != null ? Convert.ToSingle(_uruiWidthProp.GetValue(surf)) : Screen.width;
+                    float sh = _uruiHeightProp != null ? Convert.ToSingle(_uruiHeightProp.GetValue(surf)) : Screen.height;
+                    var surfaceInput = _uruiInputProp?.GetValue(surf);
+                    if (surfaceInput == null || sw <= 0f || sh <= 0f) continue;
+
+                    var docPos = new Vector2(normX * sw, normY * sh);
+                    _uruiSendPointerMethod.Invoke(surfaceInput, new[]
+                    {
+                        phaseObj,
+                        (object)docPos,
+                        (object)0,
+                        (object)false,
+                        (object)btn,
+                        (object)(int)_mouseButtonsMask,
+                        (object)wheelDelta,
+                        modsObj,
+                    });
+                }
+            }
+            catch { }
+        }
+
+        private void HandleInputEvent(IncomingCmd cmd)
+        {
+            float normX = Mathf.Clamp01(cmd.x);
+            float normY = Mathf.Clamp01(cmd.y);
+            float px = normX * Screen.width;
+            float py = (1f - normY) * Screen.height;
+            var screenPos = new Vector2(px, py);
+            int btn = Mathf.Clamp(cmd.button, 0, 2);
+
+            if (cmd.inputType == "pointer_down")
+            {
+                _mouseButtonsMask |= (ushort)(1 << btn);
+            }
+            else if (cmd.inputType == "pointer_up")
+            {
+                _mouseButtonsMask &= (ushort)~(1 << btn);
+            }
+
+            // 1. Optional URUI/FUI direct pointer dispatch (works in unfocused background windows without compile-time refs)
+            DispatchUruiPointerEvent(cmd, normX, normY, btn);
+
+            // 2. Native OS window mouse event injection (feeds Unity Legacy Input.GetMouseButton / Input.mousePosition in hidden windows)
+            if (_nativePluginLoaded && _carrier == "standalone_player")
+            {
+                int nativeType = cmd.inputType == "pointer_move" ? 0
+                    : cmd.inputType == "pointer_down" ? 1
+                    : cmd.inputType == "pointer_up" ? 2
+                    : cmd.inputType == "wheel" ? 3
+                    : -1;
+                if (nativeType >= 0)
+                {
+                    try { gs_bridge_inject_pointer(nativeType, normX, normY, btn, _mouseButtonsMask, cmd.deltaX, cmd.deltaY); }
+                    catch (EntryPointNotFoundException) { }
+                    catch (DllNotFoundException) { }
+                    catch { }
+                }
+            }
+
+#if ENABLE_INPUT_SYSTEM
+            try
+            {
+                if (_virtualMouse == null || !_virtualMouse.added)
+                {
+                    _virtualMouse = InputSystem.AddDevice<Mouse>("GameStudioVirtualMouse");
+                }
+                if (_virtualMouse != null)
+                {
+                    if (!_virtualMouse.enabled)
+                    {
+                        InputSystem.EnableDevice(_virtualMouse);
+                    }
+                    _virtualMouse.MakeCurrent();
+                    if (cmd.inputType == "pointer_move" || cmd.inputType == "pointer_down" || cmd.inputType == "pointer_up" || cmd.inputType == "wheel")
+                    {
+                        var state = new MouseState
+                        {
+                            position = screenPos,
+                            scroll = cmd.inputType == "wheel" ? new Vector2(cmd.deltaX, -cmd.deltaY) : Vector2.zero,
+                        }
+                            .WithButton(MouseButton.Left, (_mouseButtonsMask & 1) != 0)
+                            .WithButton(MouseButton.Right, (_mouseButtonsMask & 2) != 0)
+                            .WithButton(MouseButton.Middle, (_mouseButtonsMask & 4) != 0);
+                        InputSystem.QueueStateEvent(_virtualMouse, state);
+                    }
+                }
+            }
+            catch { }
 #endif
-            // Fallback UGUI EventSystem pointer click/press dispatch for legacy Input Manager projects
+            // 3. Fallback UGUI EventSystem pointer click/press dispatch for legacy Input Manager projects
             if (EventSystem.current != null && (cmd.inputType == "pointer_down" || cmd.inputType == "pointer_up"))
             {
                 var pointerData = new PointerEventData(EventSystem.current) { position = screenPos };
@@ -1259,6 +1440,13 @@ namespace GameStudio.Preview.Live
             {
                 try { gs_bridge_shutdown(); } catch { }
             }
+#if ENABLE_INPUT_SYSTEM
+            if (_virtualMouse != null && _virtualMouse.added)
+            {
+                try { InputSystem.RemoveDevice(_virtualMouse); } catch { }
+                _virtualMouse = null;
+            }
+#endif
             try { _stream?.Close(); } catch { }
             try { _client?.Close(); } catch { }
             if (_captureRt != null)

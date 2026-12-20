@@ -1015,6 +1015,74 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(
     }
 }
 
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
+    int32_t event_type,
+    float norm_x,
+    float norm_y,
+    int32_t button,
+    int32_t buttons_mask,
+    float /*delta_x*/,
+    float /*delta_y*/
+) {
+    @autoreleasepool {
+        static std::atomic<NSInteger> s_event_number{1};
+        const float clamped_x = std::clamp(norm_x, 0.0f, 1.0f);
+        const float clamped_y = std::clamp(norm_y, 0.0f, 1.0f);
+        const NSInteger ev_num = s_event_number.fetch_add(1, std::memory_order_relaxed);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @autoreleasepool {
+                if (!NSApp) return;
+                NSWindow* target_win = nil;
+                for (NSWindow* win in [NSApp windows]) {
+                    if (win && win.contentView && win.contentView.bounds.size.width > 1.0 &&
+                        win.contentView.bounds.size.height > 1.0) {
+                        target_win = win;
+                        break;
+                    }
+                }
+                if (!target_win) return;
+                const NSRect bounds = target_win.contentView.bounds;
+                const NSPoint loc = NSMakePoint(
+                    static_cast<CGFloat>(clamped_x) * bounds.size.width,
+                    (1.0 - static_cast<CGFloat>(clamped_y)) * bounds.size.height);
+
+                NSEventType ev_type = NSEventTypeMouseMoved;
+                if (event_type == 1) {
+                    ev_type = button == 1 ? NSEventTypeRightMouseDown
+                        : button == 2 ? NSEventTypeOtherMouseDown
+                        : NSEventTypeLeftMouseDown;
+                } else if (event_type == 2) {
+                    ev_type = button == 1 ? NSEventTypeRightMouseUp
+                        : button == 2 ? NSEventTypeOtherMouseUp
+                        : NSEventTypeLeftMouseUp;
+                } else if (event_type == 0) {
+                    if ((buttons_mask & 1) != 0) ev_type = NSEventTypeLeftMouseDragged;
+                    else if ((buttons_mask & 2) != 0) ev_type = NSEventTypeRightMouseDragged;
+                    else if ((buttons_mask & 4) != 0) ev_type = NSEventTypeOtherMouseDragged;
+                    else ev_type = NSEventTypeMouseMoved;
+                } else {
+                    return;
+                }
+
+                NSEvent* ev = [NSEvent
+                    mouseEventWithType:ev_type
+                              location:loc
+                         modifierFlags:0
+                             timestamp:[[NSProcessInfo processInfo] systemUptime]
+                          windowNumber:[target_win windowNumber]
+                               context:nil
+                           eventNumber:ev_num
+                            clickCount:1
+                              pressure:(event_type == 1 || (buttons_mask != 0 && event_type == 0)) ? 1.0f : 0.0f];
+                if (ev) {
+                    [target_win sendEvent:ev];
+                }
+            }
+        });
+        return 0;
+    }
+}
+
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void) {
     std::lock_guard<std::mutex> lock(g_state.mutex);
     ReleaseEncoderLocked();

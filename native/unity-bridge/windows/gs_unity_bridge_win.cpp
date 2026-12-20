@@ -1277,6 +1277,47 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(
     return 0;
 }
 
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
+    int32_t event_type,
+    float norm_x,
+    float norm_y,
+    int32_t button,
+    int32_t buttons_mask,
+    float /*delta_x*/,
+    float delta_y
+) {
+    EnumWindowsCtx ctx;
+    ctx.pid = GetCurrentProcessId();
+    EnumWindows(CollectProcessWindowsProc, reinterpret_cast<LPARAM>(&ctx));
+    const auto& targets = !ctx.unity_hwnds.empty() ? ctx.unity_hwnds : ctx.fallback_hwnds;
+    if (targets.empty()) return 1;
+    HWND hwnd = targets[0];
+    RECT rc = {};
+    if (!GetClientRect(hwnd, &rc)) return 1;
+    const int width = std::max<int>(1, rc.right - rc.left);
+    const int height = std::max<int>(1, rc.bottom - rc.top);
+    const int px = static_cast<int>(std::clamp(norm_x, 0.0f, 1.0f) * static_cast<float>(width));
+    const int py = static_cast<int>(std::clamp(norm_y, 0.0f, 1.0f) * static_cast<float>(height));
+    const LPARAM lparam = MAKELPARAM(px, py);
+    WPARAM wparam = 0;
+    if (buttons_mask & 1) wparam |= MK_LBUTTON;
+    if (buttons_mask & 2) wparam |= MK_RBUTTON;
+    if (buttons_mask & 4) wparam |= MK_MBUTTON;
+
+    UINT msg = WM_MOUSEMOVE;
+    if (event_type == 1) {
+        msg = button == 1 ? WM_RBUTTONDOWN : button == 2 ? WM_MBUTTONDOWN : WM_LBUTTONDOWN;
+    } else if (event_type == 2) {
+        msg = button == 1 ? WM_RBUTTONUP : button == 2 ? WM_MBUTTONUP : WM_LBUTTONUP;
+    } else if (event_type == 3) {
+        const short wheel = static_cast<short>(std::clamp(-delta_y * 120.0f, -1200.0f, 1200.0f));
+        PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(wparam, wheel), lparam);
+        return 0;
+    }
+    PostMessageW(hwnd, msg, wparam, lparam);
+    return 0;
+}
+
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void) {
     std::lock_guard<std::mutex> lock(g_state.mutex);
     ReleaseEncoderLocked();

@@ -193,7 +193,11 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("GL.IssuePluginEvent");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("CaptureScreenshotIntoRenderTexture");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("AsyncGPUReadback");
-    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("InputState");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("InputSystem.QueueStateEvent");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("BackgroundBehavior.IgnoreFocus");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("GameStudioVirtualMouse");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("DispatchUruiPointerEvent");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("gs_bridge_inject_pointer");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("_capturePendingSince");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("PollNativeCapabilitiesIfChanged");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("_lastObservedActiveSlot");
