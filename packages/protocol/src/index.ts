@@ -22,6 +22,7 @@ export * from "./worker-stream.js";
 export * from "./studio-global-dispatch.js";
 export * from "./updates.js";
 export * from "./plugins.js";
+export * from "./unity-live-preview.js";
 export * from "./ego-browser.js";
 export * from "./output-language.js";
 export * from "./super-agent-harness.js";

@@ -215,11 +215,18 @@ export type UnityPreviewBuildJob = z.infer<typeof UnityPreviewBuildJobSchema>;
 export const UnityProjectInspectionSchema = z.object({
   isUnityProject: z.boolean(),
   workspacePath: z.string().nullable(),
+  /** 实际包含 Assets/ 与 ProjectSettings/ 的 Unity 工程绝对路径（支持 UnityClient/ 等子目录） */
+  unityProjectPath: z.string().nullable().optional(),
+  /** 若 Unity 工程位于工作区子目录内，记录相对子目录名（如 "UnityClient"） */
+  unityProjectSubdir: z.string().nullable().optional(),
   unityVersion: z.string().nullable(),
   scenes: z.array(z.string()),
   configuredBuildPath: z.string().nullable(),
   discoveredEditors: z.array(UnityEditorInstallationSchema),
   webglBuildReady: z.boolean(),
+  standaloneBuildReady: z.boolean().optional(),
+  editorRunning: z.boolean().optional(),
+  bridgeInstalled: z.boolean().optional(),
   buildSupportNote: z.string(),
 });
 export type UnityProjectInspection = z.infer<
@@ -287,8 +294,8 @@ export const BUILTIN_STUDIO_PLUGIN_MANIFESTS: ReadonlyArray<StudioPluginManifest
       id: UNITY_GAME_PREVIEW_PLUGIN_ID,
       name: "Unity 游戏预览",
       description:
-        "在应用内通过独立 WebGL/WASM 沙箱预览 Unity 游戏，支持自动探测 WebGL 构建、一键无头构建与交互校验示例。",
-      version: "1.0.0",
+        "支持「原生实时画面推流（附着 Editor / 后台无头 Standalone Player）」与「独立 WebGL/WASM 沙箱」双模预览 Unity 游戏，内置子目录工程自动识别与 Worker QA MCP 观测工具。",
+      version: "2.0.0",
       author: "GameStudio",
       icon: "gamepad",
       kind: "game_preview",
@@ -300,8 +307,13 @@ export const BUILTIN_STUDIO_PLUGIN_MANIFESTS: ReadonlyArray<StudioPluginManifest
         "webgl_headless_build",
         "unity_project_inspector",
         "sample_verification",
+        "native_live_stream",
+        "editor_attach",
+        "standalone_player",
+        "input_injection",
+        "mcp_unity_tools",
       ],
-      tags: ["Unity", "WebGL", "WASM", "游戏预览"],
+      tags: ["Unity", "原生实时推流", "WebGL", "WASM", "游戏预览"],
       priority: 200,
       defaultInstalled: true,
       defaultEnabled: true,
@@ -309,20 +321,41 @@ export const BUILTIN_STUDIO_PLUGIN_MANIFESTS: ReadonlyArray<StudioPluginManifest
       previewSubdirs: [
         "Builds/WebGL",
         "Build/WebGL",
+        ".gamestudio/preview",
+        "artifacts/builds/webgl",
+        "artifacts/builds/WebGL",
+        "UnityClient/Builds/WebGL",
+        "UnityClient/Build/WebGL",
         "WebGL",
         "WebGLBuild",
         "build/webgl",
         "dist/webgl",
       ],
+      contributes: {
+        wsChannels: ["live"],
+        mcpServerName: "gs-unity-preview",
+      },
       settingsSchema: [
         {
           key: "unityEditorPath",
           label: "Unity Editor 路径覆盖",
           type: "string",
           description:
-            "可选：手动指定 Unity Editor 可执行文件（用于触发无头 WebGL 打包）。",
+            "可选：手动指定 Unity Editor 可执行文件（用于触发无头 WebGL / Standalone 打包）。",
           placeholder:
             "/Applications/Unity/Hub/Editor/6000.3.22f1/Unity.app/Contents/MacOS/Unity",
+        },
+        {
+          key: "defaultPreviewMode",
+          label: "默认预览模式",
+          type: "select",
+          description: "控制进入 Unity 预览视图时的默认模式（实时原生推流或 WebGL 沙箱）。",
+          defaultValue: "auto",
+          options: [
+            { value: "auto", label: "自动（已有 WebGL 优先，支持随时切 Live）" },
+            { value: "live", label: "原生实时推流 (Live)" },
+            { value: "webgl", label: "WebGL / WASM 沙箱" },
+          ],
         },
         {
           key: "defaultBuildSubdir",
@@ -343,6 +376,13 @@ export const BUILTIN_STUDIO_PLUGIN_MANIFESTS: ReadonlyArray<StudioPluginManifest
             { value: "brotli", label: "Brotli (.br)" },
             { value: "none", label: "不压缩" },
           ],
+        },
+        {
+          key: "autoMountWorkerMcp",
+          label: "自动为 AI Worker 挂载 Unity 预览 MCP",
+          type: "boolean",
+          description: "启用后，启动开发/QA Worker 时自动注入 gs-unity-preview MCP 实时操控与截图工具（严禁注入总控）。",
+          defaultValue: true,
         },
       ],
     }),

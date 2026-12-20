@@ -29,11 +29,94 @@ import type { StudioPluginService } from "./studio-plugin-service.js";
 const DEFAULT_UNITY_BUILD_SUBDIRS = [
   "Builds/WebGL",
   "Build/WebGL",
+  ".gamestudio/preview",
+  "artifacts/builds/webgl",
+  "artifacts/builds/WebGL",
+  "UnityClient/Builds/WebGL",
+  "UnityClient/Build/WebGL",
   "WebGL",
   "WebGLBuild",
   "build/webgl",
   "dist/webgl",
 ] as const;
+
+const PRIORITY_UNITY_PROJECT_SUBDIRS = [
+  "UnityClient",
+  "Client",
+  "unity",
+  "Unity",
+  "game",
+  "Game",
+] as const;
+
+function isUnityProjectDir(dirPath: string): boolean {
+  try {
+    if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
+      return false;
+    }
+    const hasVersion = fs.existsSync(
+      path.join(dirPath, "ProjectSettings", "ProjectVersion.txt"),
+    );
+    const assetsDir = path.join(dirPath, "Assets");
+    const hasAssets =
+      fs.existsSync(assetsDir) && fs.statSync(assetsDir).isDirectory();
+    return hasVersion || hasAssets;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 定位实际的 Unity 工程目录：优先检查工作区根目录，其次探测常见子目录（UnityClient/Client 等）
+ * 及一层子目录中存在 ProjectSettings/ProjectVersion.txt 的目录。
+ */
+export function resolveUnityProjectDirectory(workspacePath: string): {
+  unityProjectPath: string;
+  subdir: string | null;
+} | null {
+  try {
+    if (!fs.existsSync(workspacePath) || !fs.statSync(workspacePath).isDirectory()) {
+      return null;
+    }
+    const wsReal = fs.realpathSync(workspacePath);
+    if (isUnityProjectDir(wsReal)) {
+      return { unityProjectPath: wsReal, subdir: null };
+    }
+    for (const sub of PRIORITY_UNITY_PROJECT_SUBDIRS) {
+      const candidate = path.join(wsReal, sub);
+      if (isUnityProjectDir(candidate)) {
+        return { unityProjectPath: fs.realpathSync(candidate), subdir: sub };
+      }
+    }
+    const entries = fs.readdirSync(wsReal, { withFileTypes: true });
+    for (const entry of entries) {
+      if (
+        !entry.isDirectory() ||
+        entry.name.startsWith(".") ||
+        entry.name === "node_modules" ||
+        entry.name === "artifacts" ||
+        entry.name === "Library" ||
+        entry.name === "docs"
+      ) {
+        continue;
+      }
+      const candidate = path.join(wsReal, entry.name);
+      if (
+        fs.existsSync(
+          path.join(candidate, "ProjectSettings", "ProjectVersion.txt"),
+        )
+      ) {
+        return {
+          unityProjectPath: fs.realpathSync(candidate),
+          subdir: entry.name,
+        };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function encodeUnsignedLeb128(value: number): number[] {
   const bytes: number[] = [];
@@ -505,6 +588,14 @@ export class UnityPreviewService {
     return Array.from(new Set(out.map((d) => path.resolve(d))));
   }
 
+  resolveWorkspaceRootForProject(projectId: string): string | null {
+    return this.resolveWorkspaceRoot(projectId);
+  }
+
+  resolvePreviewStorageRootForProject(projectId: string): string {
+    return this.resolveProjectPreviewStorageRoot(projectId);
+  }
+
   private resolveWorkspaceRoot(projectId: string): string | null {
     const project = this.projectService.requireProjectById(projectId);
     const threadRow = this.db
@@ -655,15 +746,38 @@ export class UnityPreviewService {
     let unityVersion: string | null = null;
     const scenesSet = new Set<string>();
     let isUnityProject = false;
+    let unityProjectPath: string | null = null;
+    let unityProjectSubdir: string | null = null;
+    let editorRunning = false;
+    let bridgeInstalled = false;
 
-    if (workspacePath && fs.existsSync(workspacePath)) {
+    const resolvedUnity =
+      workspacePath && fs.existsSync(workspacePath)
+        ? resolveUnityProjectDirectory(workspacePath)
+        : null;
+
+    if (resolvedUnity) {
+      isUnityProject = true;
+      unityProjectPath = resolvedUnity.unityProjectPath;
+      unityProjectSubdir = resolvedUnity.subdir;
+      editorRunning = fs.existsSync(
+        path.join(unityProjectPath, "Temp", "UnityLockfile"),
+      );
+      bridgeInstalled = fs.existsSync(
+        path.join(
+          unityProjectPath,
+          "Assets",
+          "GameStudioPreviewBridge",
+          "GameStudioLiveBridge.cs",
+        ),
+      );
+
       const versionFile = path.join(
-        workspacePath,
+        unityProjectPath,
         "ProjectSettings",
         "ProjectVersion.txt",
       );
       if (fs.existsSync(versionFile)) {
-        isUnityProject = true;
         try {
           const content = fs.readFileSync(versionFile, "utf8");
           const match = /m_EditorVersion:\s*([^\s\r\n]+)/.exec(content);
@@ -675,9 +789,8 @@ export class UnityPreviewService {
         }
       }
 
-      const assetsDir = path.join(workspacePath, "Assets");
+      const assetsDir = path.join(unityProjectPath, "Assets");
       if (fs.existsSync(assetsDir) && fs.statSync(assetsDir).isDirectory()) {
-        isUnityProject = true;
         const assetFiles = walkFilesBounded(assetsDir, {
           maxDepth: 5,
           maxFiles: 400,
@@ -685,14 +798,14 @@ export class UnityPreviewService {
         for (const file of assetFiles) {
           if (file.endsWith(".unity")) {
             scenesSet.add(
-              path.relative(workspacePath, file).split(path.sep).join("/"),
+              path.relative(unityProjectPath, file).split(path.sep).join("/"),
             );
           }
         }
       }
 
       const buildSettingsAsset = path.join(
-        workspacePath,
+        unityProjectPath,
         "ProjectSettings",
         "EditorBuildSettings.asset",
       );
@@ -713,6 +826,9 @@ export class UnityPreviewService {
 
     const matchingEditor = discoveredEditors.find((e) => e.hasWebGLSupport);
     const webglBuildReady = Boolean(isUnityProject && matchingEditor);
+    const standaloneBuildReady = Boolean(
+      isUnityProject && discoveredEditors.length > 0,
+    );
 
     let buildSupportNote: string;
     if (!isUnityProject) {
@@ -723,19 +839,27 @@ export class UnityPreviewService {
         "未检测到本机 Unity Editor 安装；可通过插件配置指定 Unity 路径，或直接绑定已有 WebGL 构建目录 / 使用交互校验样本。";
     } else if (!matchingEditor) {
       const versions = discoveredEditors.map((e) => e.version).join(", ");
-      buildSupportNote = `已检测到 Unity Editor (${versions})，但未安装 WebGL Build Support 模块；请在 Unity Hub 安装 WebGL 模块，或直接绑定已有 WebGL 构建目录 / 使用交互校验样本。`;
+      buildSupportNote = `已检测到 Unity Editor (${versions})，支持原生实时推流（Live）预览；未安装 WebGL Build Support 模块，若需 WebGL 打包请在 Unity Hub 安装对应模块。`;
     } else {
-      buildSupportNote = `本机 Unity ${matchingEditor.version} WebGL Build Support 已就绪，支持一键无头构建并实时预览。`;
+      const subdirSuffix = unityProjectSubdir
+        ? `（工程子目录：${unityProjectSubdir}）`
+        : "";
+      buildSupportNote = `本机 Unity ${matchingEditor.version} 已就绪${subdirSuffix}，支持「原生实时推流 (Live)」与「一键无头 WebGL 构建」双模预览。`;
     }
 
     return {
       isUnityProject,
       workspacePath,
+      unityProjectPath,
+      unityProjectSubdir,
       unityVersion,
       scenes: Array.from(scenesSet).sort(),
       configuredBuildPath,
       discoveredEditors,
       webglBuildReady,
+      standaloneBuildReady,
+      editorRunning,
+      bridgeInstalled,
       buildSupportNote,
     };
   }
@@ -1333,7 +1457,9 @@ window.createUnityInstance = createUnityInstance;
     }
 
     const inspection = this.inspectUnityProject(projectId);
-    if (!inspection.isUnityProject || !inspection.workspacePath) {
+    const targetUnityDir =
+      inspection.unityProjectPath ?? inspection.workspacePath;
+    if (!inspection.isUnityProject || !targetUnityDir) {
       throw new ServiceError(
         "当前项目尚未绑定有效的本地 Unity 工程目录",
         400,
@@ -1366,11 +1492,7 @@ window.createUnityInstance = createUnityInstance;
       );
     }
 
-    const editorScriptDir = path.join(
-      inspection.workspacePath,
-      "Assets",
-      "Editor",
-    );
+    const editorScriptDir = path.join(targetUnityDir, "Assets", "Editor");
     const editorScriptPath = path.join(
       editorScriptDir,
       "GameStudioWebGLBuilder.cs",
@@ -1401,7 +1523,7 @@ window.createUnityInstance = createUnityInstance;
       "-quit",
       "-nographics",
       "-projectPath",
-      inspection.workspacePath,
+      targetUnityDir,
       "-buildTarget",
       "WebGL",
       "-executeMethod",
@@ -1414,7 +1536,7 @@ window.createUnityInstance = createUnityInstance;
     ];
 
     const child = spawn(selectedEditor.editorPath, args, {
-      cwd: inspection.workspacePath,
+      cwd: targetUnityDir,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
