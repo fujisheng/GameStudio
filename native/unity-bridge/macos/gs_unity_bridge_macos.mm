@@ -6,6 +6,7 @@
 #import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
 #import <VideoToolbox/VideoToolbox.h>
+#import <objc/runtime.h>
 
 #include <algorithm>
 #include <atomic>
@@ -15,6 +16,7 @@
 #include <mutex>
 #include <string>
 #include <unistd.h>
+#include <unordered_map>
 #include <vector>
 
 #include "../common/packet_ring.hpp"
@@ -323,10 +325,78 @@ struct BridgeState {
     // App Nap prevention token
     id<NSObject> app_nap_activity = nil;
 
+    // Cloak & virtual pointer tracking for hidden-window mousePosition & drag injection
+    std::atomic<bool> window_cloaked{false};
+    std::atomic<bool> virtual_pointer_active{false};
+    std::atomic<double> virtual_pointer_norm_x{0.5};
+    std::atomic<double> virtual_pointer_norm_y{0.5};
+
     BoundedPacketRing packet_ring;
 };
 
 BridgeState g_state;
+
+// Per-class NSWindow::mouseLocationOutsideOfEventStream hook so hidden Standalone Players
+// positioned at (-16000, -16000) report the injected virtual pointer location instead of
+// (+16000 + OS cursor), keeping Legacy Unity Input.mousePosition accurate during drags.
+using MouseLocationOutsideFn = NSPoint (*)(id, SEL);
+std::mutex g_mouse_loc_hook_mutex;
+std::unordered_map<Class, MouseLocationOutsideFn> g_orig_mouse_loc_imps;
+
+MouseLocationOutsideFn LookupOrigMouseLocationImp(Class cls) {
+    std::lock_guard<std::mutex> lock(g_mouse_loc_hook_mutex);
+    Class cur = cls;
+    while (cur != Nil) {
+        auto it = g_orig_mouse_loc_imps.find(cur);
+        if (it != g_orig_mouse_loc_imps.end()) {
+            return it->second;
+        }
+        cur = class_getSuperclass(cur);
+    }
+    return nullptr;
+}
+
+NSPoint GsHookedMouseLocationOutsideOfEventStream(NSWindow* self, SEL _cmd) {
+    if (g_state.window_cloaked.load(std::memory_order_acquire) &&
+        g_state.virtual_pointer_active.load(std::memory_order_acquire) &&
+        self && self.contentView != nil) {
+        const NSRect bounds = self.contentView.bounds;
+        if (bounds.size.width > 1.0 && bounds.size.height > 1.0) {
+            const double norm_x = g_state.virtual_pointer_norm_x.load(std::memory_order_acquire);
+            const double norm_y = g_state.virtual_pointer_norm_y.load(std::memory_order_acquire);
+            const NSPoint view_pt = NSMakePoint(
+                norm_x * bounds.size.width,
+                (1.0 - norm_y) * bounds.size.height);
+            return [self.contentView convertPoint:view_pt toView:nil];
+        }
+    }
+    MouseLocationOutsideFn orig = LookupOrigMouseLocationImp(object_getClass(self));
+    if (orig) {
+        return orig(self, _cmd);
+    }
+    return NSZeroPoint;
+}
+
+void InstallMouseLocationHookForWindow(NSWindow* win) {
+    if (!win) return;
+    Class cls = object_getClass(win);
+    if (!cls) return;
+    std::lock_guard<std::mutex> lock(g_mouse_loc_hook_mutex);
+    if (g_orig_mouse_loc_imps.find(cls) != g_orig_mouse_loc_imps.end()) {
+        return;
+    }
+    SEL sel = @selector(mouseLocationOutsideOfEventStream);
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return;
+    IMP orig_imp = class_getMethodImplementation(cls, sel);
+    const char* encoding = method_getTypeEncoding(m);
+    if (!class_addMethod(cls, sel, reinterpret_cast<IMP>(GsHookedMouseLocationOutsideOfEventStream), encoding)) {
+        orig_imp = method_setImplementation(m, reinterpret_cast<IMP>(GsHookedMouseLocationOutsideOfEventStream));
+    }
+    if (orig_imp && orig_imp != reinterpret_cast<IMP>(GsHookedMouseLocationOutsideOfEventStream)) {
+        g_orig_mouse_loc_imps[cls] = reinterpret_cast<MouseLocationOutsideFn>(orig_imp);
+    }
+}
 
 void ReleaseSurfacesLocked() {
     for (int i = 0; i < 2; ++i) {
@@ -975,6 +1045,11 @@ GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_request_keyframe(void) {
 
 GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(int32_t cloak_enabled) {
     @autoreleasepool {
+        const bool enable = cloak_enabled != 0;
+        g_state.window_cloaked.store(enable, std::memory_order_release);
+        if (!enable) {
+            g_state.virtual_pointer_active.store(false, std::memory_order_release);
+        }
         {
             std::lock_guard<std::mutex> lock(g_state.mutex);
             if (cloak_enabled && !g_state.app_nap_activity) {
@@ -989,12 +1064,12 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(
             }
         }
 
-        const bool enable = cloak_enabled != 0;
         dispatch_async(dispatch_get_main_queue(), ^{
             @autoreleasepool {
                 if (!NSApp) return;
                 for (NSWindow* win in [NSApp windows]) {
                     if (enable) {
+                        InstallMouseLocationHookForWindow(win);
                         [win setAlphaValue:0.0];
                         [win setIgnoresMouseEvents:YES];
                         [win setHidesOnDeactivate:NO];
@@ -1021,13 +1096,16 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
     float norm_y,
     int32_t button,
     int32_t buttons_mask,
-    float /*delta_x*/,
-    float /*delta_y*/
+    float delta_x,
+    float delta_y
 ) {
     @autoreleasepool {
         static std::atomic<NSInteger> s_event_number{1};
         const float clamped_x = std::clamp(norm_x, 0.0f, 1.0f);
         const float clamped_y = std::clamp(norm_y, 0.0f, 1.0f);
+        g_state.virtual_pointer_norm_x.store(clamped_x, std::memory_order_release);
+        g_state.virtual_pointer_norm_y.store(clamped_y, std::memory_order_release);
+        g_state.virtual_pointer_active.store(true, std::memory_order_release);
         const NSInteger ev_num = s_event_number.fetch_add(1, std::memory_order_relaxed);
         dispatch_async(dispatch_get_main_queue(), ^{
             @autoreleasepool {
@@ -1041,10 +1119,32 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
                     }
                 }
                 if (!target_win) return;
-                const NSRect bounds = target_win.contentView.bounds;
-                const NSPoint loc = NSMakePoint(
+                if (g_state.window_cloaked.load(std::memory_order_acquire)) {
+                    InstallMouseLocationHookForWindow(target_win);
+                }
+                NSView* view = target_win.contentView;
+                const NSRect bounds = view.bounds;
+                const NSPoint view_pt = NSMakePoint(
                     static_cast<CGFloat>(clamped_x) * bounds.size.width,
                     (1.0 - static_cast<CGFloat>(clamped_y)) * bounds.size.height);
+                const NSPoint win_loc = [view convertPoint:view_pt toView:nil];
+
+                if (event_type == 3) {
+                    CGEventRef cg_ev = CGEventCreateScrollWheelEvent(
+                        nullptr,
+                        kCGScrollEventUnitPixel,
+                        2,
+                        static_cast<int32_t>(std::lround(-delta_y)),
+                        static_cast<int32_t>(std::lround(-delta_x)));
+                    if (cg_ev) {
+                        NSEvent* scroll_ev = [NSEvent eventWithCGEvent:cg_ev];
+                        if (scroll_ev) {
+                            [view scrollWheel:scroll_ev];
+                        }
+                        CFRelease(cg_ev);
+                    }
+                    return;
+                }
 
                 NSEventType ev_type = NSEventTypeMouseMoved;
                 if (event_type == 1) {
@@ -1066,7 +1166,7 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
 
                 NSEvent* ev = [NSEvent
                     mouseEventWithType:ev_type
-                              location:loc
+                              location:win_loc
                          modifierFlags:0
                              timestamp:[[NSProcessInfo processInfo] systemUptime]
                           windowNumber:[target_win windowNumber]
@@ -1074,8 +1174,24 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
                            eventNumber:ev_num
                             clickCount:1
                               pressure:(event_type == 1 || (buttons_mask != 0 && event_type == 0)) ? 1.0f : 0.0f];
-                if (ev) {
-                    [target_win sendEvent:ev];
+                if (!ev) return;
+
+                // Dispatch directly to contentView responder methods because PlayerWindowView
+                // forwards straight to [[NSApp delegate] DidSendEvent:ev], bypassing AppKit's
+                // acceptsFirstMouse: / ignoresMouseEvents drop on unfocused hidden windows.
+                if (event_type == 1) {
+                    if (button == 1) [view rightMouseDown:ev];
+                    else if (button == 2) [view otherMouseDown:ev];
+                    else [view mouseDown:ev];
+                } else if (event_type == 2) {
+                    if (button == 1) [view rightMouseUp:ev];
+                    else if (button == 2) [view otherMouseUp:ev];
+                    else [view mouseUp:ev];
+                } else if (event_type == 0) {
+                    if ((buttons_mask & 1) != 0) [view mouseDragged:ev];
+                    else if ((buttons_mask & 2) != 0) [view rightMouseDragged:ev];
+                    else if ((buttons_mask & 4) != 0) [view otherMouseDragged:ev];
+                    else [view mouseMoved:ev];
                 }
             }
         });
@@ -1085,6 +1201,7 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
 
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void) {
     std::lock_guard<std::mutex> lock(g_state.mutex);
+    g_state.virtual_pointer_active.store(false, std::memory_order_release);
     ReleaseEncoderLocked();
     ReleaseEncodeSurfaceLocked();
     ReleaseSurfacesLocked();
@@ -1239,6 +1356,147 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_macos_selftest_encode_frame(
         *out_size = static_cast<int32_t>(cap.annexb.size());
         *out_flags = static_cast<int32_t>(cap.flags);
         return 0;
+    }
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_macos_selftest_pointer_drag(
+    int32_t* out_down_count,
+    int32_t* out_drag_count,
+    int32_t* out_up_count,
+    float* out_last_x,
+    float* out_last_y
+) {
+    @autoreleasepool {
+        if (!out_down_count || !out_drag_count || !out_up_count || !out_last_x || !out_last_y) {
+            return -1;
+        }
+        *out_down_count = 0;
+        *out_drag_count = 0;
+        *out_up_count = 0;
+        *out_last_x = 0.0f;
+        *out_last_y = 0.0f;
+
+        __block int32_t downs = 0;
+        __block int32_t drags = 0;
+        __block int32_t ups = 0;
+        __block float last_x = 0.0f;
+        __block float last_y = 0.0f;
+        __block int32_t rc = 0;
+
+        auto run = ^{
+            NSString* cls_name = @"GsSelfTestDragView";
+            Class view_cls = NSClassFromString(cls_name);
+            if (!view_cls) {
+                view_cls = objc_allocateClassPair([NSView class], cls_name.UTF8String, 0);
+                if (!view_cls) {
+                    rc = -2;
+                    return;
+                }
+                objc_registerClassPair(view_cls);
+            }
+            NSWindow* win = [[NSWindow alloc]
+                initWithContentRect:NSMakeRect(-16000.0, -16000.0, 200.0, 100.0)
+                          styleMask:NSWindowStyleMaskBorderless
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+            NSView* view = [[view_cls alloc] initWithFrame:NSMakeRect(0.0, 0.0, 200.0, 100.0)];
+            win.contentView = view;
+            win.ignoresMouseEvents = YES;
+            win.alphaValue = 0.0;
+
+            // Attach recording overrides directly onto this test view instance's dynamic subclass
+            static int s_seq = 0;
+            NSString* sub_name = [NSString stringWithFormat:@"GsSelfTestDragViewInst_%d", ++s_seq];
+            Class sub_cls = objc_allocateClassPair(view_cls, sub_name.UTF8String, 0);
+            if (!sub_cls) {
+                rc = -3;
+                return;
+            }
+            auto record = ^(id self_obj, NSEvent* ev, int kind) {
+                NSView* v = static_cast<NSView*>(self_obj);
+                NSPoint pt = [v convertPoint:ev.locationInWindow fromView:nil];
+                last_x = static_cast<float>(pt.x);
+                last_y = static_cast<float>(pt.y);
+                if (kind == 1) downs++;
+                else if (kind == 2) drags++;
+                else if (kind == 3) ups++;
+            };
+            class_addMethod(sub_cls, @selector(mouseDown:), imp_implementationWithBlock(^(id s, NSEvent* e) { record(s, e, 1); }), "v@:@");
+            class_addMethod(sub_cls, @selector(mouseDragged:), imp_implementationWithBlock(^(id s, NSEvent* e) { record(s, e, 2); }), "v@:@");
+            class_addMethod(sub_cls, @selector(mouseUp:), imp_implementationWithBlock(^(id s, NSEvent* e) { record(s, e, 3); }), "v@:@");
+            objc_registerClassPair(sub_cls);
+            object_setClass(view, sub_cls);
+
+            const bool prev_cloaked = g_state.window_cloaked.load(std::memory_order_acquire);
+            const bool prev_active = g_state.virtual_pointer_active.load(std::memory_order_acquire);
+            const double prev_nx = g_state.virtual_pointer_norm_x.load(std::memory_order_acquire);
+            const double prev_ny = g_state.virtual_pointer_norm_y.load(std::memory_order_acquire);
+
+            g_state.window_cloaked.store(true, std::memory_order_release);
+            InstallMouseLocationHookForWindow(win);
+
+            struct Step { int type; float nx; float ny; int mask; };
+            const Step steps[4] = {
+                {1, 0.25f, 0.20f, 1}, // down at (50, 80)
+                {0, 0.50f, 0.40f, 1}, // drag at (100, 60)
+                {0, 0.75f, 0.60f, 1}, // drag at (150, 40)
+                {2, 0.75f, 0.60f, 0}, // up at (150, 40)
+            };
+            for (int i = 0; i < 4; ++i) {
+                const Step& st = steps[i];
+                g_state.virtual_pointer_norm_x.store(st.nx, std::memory_order_release);
+                g_state.virtual_pointer_norm_y.store(st.ny, std::memory_order_release);
+                g_state.virtual_pointer_active.store(true, std::memory_order_release);
+
+                NSPoint hooked = [win mouseLocationOutsideOfEventStream];
+                const CGFloat exp_x = st.nx * 200.0;
+                const CGFloat exp_y = (1.0 - st.ny) * 100.0;
+                if (std::fabs(hooked.x - exp_x) > 0.5 || std::fabs(hooked.y - exp_y) > 0.5) {
+                    rc = -10 - i;
+                    break;
+                }
+                NSEventType ev_type = st.type == 1 ? NSEventTypeLeftMouseDown
+                    : st.type == 2 ? NSEventTypeLeftMouseUp
+                    : NSEventTypeLeftMouseDragged;
+                NSEvent* ev = [NSEvent
+                    mouseEventWithType:ev_type
+                              location:hooked
+                         modifierFlags:0
+                             timestamp:[[NSProcessInfo processInfo] systemUptime]
+                          windowNumber:[win windowNumber]
+                               context:nil
+                           eventNumber:100 + i
+                            clickCount:1
+                              pressure:(st.type == 1 || st.mask != 0) ? 1.0f : 0.0f];
+                if (!ev) {
+                    rc = -20 - i;
+                    break;
+                }
+                if (st.type == 1) [view mouseDown:ev];
+                else if (st.type == 2) [view mouseUp:ev];
+                else [view mouseDragged:ev];
+            }
+
+            g_state.window_cloaked.store(prev_cloaked, std::memory_order_release);
+            g_state.virtual_pointer_active.store(prev_active, std::memory_order_release);
+            g_state.virtual_pointer_norm_x.store(prev_nx, std::memory_order_release);
+            g_state.virtual_pointer_norm_y.store(prev_ny, std::memory_order_release);
+        };
+
+        if ([NSThread isMainThread]) {
+            run();
+        } else {
+            dispatch_sync(dispatch_get_main_queue(), run);
+        }
+
+        if (rc != 0) return rc;
+        *out_down_count = downs;
+        *out_drag_count = drags;
+        *out_up_count = ups;
+        *out_last_x = last_x;
+        *out_last_y = last_y;
+        return (downs == 1 && drags == 2 && ups == 1 &&
+                std::fabs(last_x - 150.0f) < 0.5f && std::fabs(last_y - 40.0f) < 0.5f) ? 0 : -30;
     }
 }
 

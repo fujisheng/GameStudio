@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type WheelEvent as ReactWheelEvent,
 } from "react";
@@ -95,6 +96,18 @@ function resolveTransportLabel(transport: UnityLiveTransport): string {
   }
 }
 
+function mapDomButtonToUnity(domButton: number): number {
+  if (domButton === 2) return 1; // right
+  if (domButton === 1) return 2; // middle
+  return 0; // left
+}
+
+function mapDomButtonsMaskToUnity(domMask: number): number {
+  // DOM: bit0=left(1), bit1=right(2), bit2=middle(4).
+  // Keep bitmask identical to protocol/bridge: 1=left, 2=right, 4=middle.
+  return domMask & 7;
+}
+
 function computeNormalizedCoords(
   el: HTMLElement,
   clientX: number,
@@ -161,6 +174,11 @@ export function UnityLiveStreamStage({
   const jpegCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastMoveSentAtRef = useRef(0);
   const lastKeyframeReqAtRef = useRef(0);
+  const pointerEventsSeenRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
+  const pressedButtonsRef = useRef(0);
+  const lastSentPosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastSentButtonsRef = useRef(0);
 
   const decodeCaps = useMemo(() => detectBrowserH264DecodeCapabilities(), []);
   const isLocalDesktop = useMemo(() => isConnectedToLocalDesktopServer(), []);
@@ -248,6 +266,7 @@ export function UnityLiveStreamStage({
   const editorRunning = Boolean(
     liveStatus?.editorRunning ?? inspection?.editorRunning,
   );
+  const hasDiscoveredEditor = (inspection?.discoveredEditors?.length ?? 0) > 0;
   const standaloneReady = Boolean(liveStatus?.standalonePlayerReady);
   const state = liveStatus?.state ?? "idle";
   const isStreamActive =
@@ -316,12 +335,40 @@ export function UnityLiveStreamStage({
     onLiveActiveChange?.(isStreamActive);
   }, [isStreamActive, onLiveActiveChange]);
 
-  // Auto-select editor_attach when Editor is detected running (unless user explicitly switched)
+  // Auto-select editor_attach when Editor is detected running or session is already starting as editor_attach
   useEffect(() => {
-    if (!carrierTouched && editorRunning) {
+    if (carrierTouched) return;
+    if (liveStatus?.state === "starting" && liveStatus.carrier) {
+      setCarrier(liveStatus.carrier);
+      return;
+    }
+    if (editorRunning) {
       setCarrier("editor_attach");
     }
-  }, [carrierTouched, editorRunning]);
+  }, [carrierTouched, editorRunning, liveStatus?.carrier, liveStatus?.state]);
+
+  // Release held virtual pointer buttons if window loses focus mid-drag
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleWindowBlur = () => {
+      const held = pressedButtonsRef.current;
+      if (held === 0) return;
+      const pos = lastSentPosRef.current ?? { x: 0.5, y: 0.5 };
+      for (const btn of [0, 1, 2]) {
+        if ((held & (1 << btn)) !== 0) {
+          sendWsMessage({
+            type: "input",
+            event: { type: "pointer_up", x: pos.x, y: pos.y, button: btn },
+          });
+        }
+      }
+      pressedButtonsRef.current = 0;
+      lastSentButtonsRef.current = 0;
+      activePointerIdRef.current = null;
+    };
+    window.addEventListener("blur", handleWindowBlur);
+    return () => window.removeEventListener("blur", handleWindowBlur);
+  }, [sendWsMessage]);
 
   const loadLiveStatus = useCallback(async () => {
     try {
@@ -573,7 +620,7 @@ export function UnityLiveStreamStage({
     sendWsMessage({ type: "set_transport", transport: next });
   };
 
-  const handleStartLive = async (rebuildPlayer = false) => {
+  const handleStartLive = async (rebuildPlayer = false, launchEditor = false) => {
     setBusyAction(rebuildPlayer ? "rebuild" : "start");
     setErrorMsg(null);
     setNoticeMsg(null);
@@ -583,6 +630,7 @@ export function UnityLiveStreamStage({
         fps: 24,
         quality: 75,
         rebuildPlayer,
+        ...(carrier === "editor_attach" && launchEditor ? { launchEditor: true } : {}),
         transport: preferredTransport,
       });
       setLiveStatus(next);
@@ -640,44 +688,162 @@ export function UnityLiveStreamStage({
     }
   };
 
-  const handleSurfaceMouseMove = (e: ReactMouseEvent<HTMLElement>) => {
+  const emitPointerMove = (
+    el: HTMLElement,
+    clientX: number,
+    clientY: number,
+    rawButtons: number,
+    pointerId: number | null,
+    force = false,
+  ) => {
+    const inferredButtons =
+      rawButtons !== 0
+        ? mapDomButtonsMaskToUnity(rawButtons)
+        : pointerId !== null && activePointerIdRef.current === pointerId
+          ? pressedButtonsRef.current
+          : 0;
+    const buttonsChanged = inferredButtons !== lastSentButtonsRef.current;
+    const minIntervalMs = inferredButtons !== 0 ? 16 : 33;
     const now = performance.now();
-    if (now - lastMoveSentAtRef.current < 33) return;
+    if (!force && !buttonsChanged && now - lastMoveSentAtRef.current < minIntervalMs) {
+      return;
+    }
+    const { x, y } = computeNormalizedCoords(el, clientX, clientY);
+    if (
+      force &&
+      !buttonsChanged &&
+      lastSentPosRef.current &&
+      lastSentPosRef.current.x === x &&
+      lastSentPosRef.current.y === y
+    ) {
+      return;
+    }
     lastMoveSentAtRef.current = now;
-    const { x, y } = computeNormalizedCoords(
-      e.currentTarget,
-      e.clientX,
-      e.clientY,
-    );
+    lastSentPosRef.current = { x, y };
+    lastSentButtonsRef.current = inferredButtons;
     sendWsMessage({
       type: "input",
-      event: { type: "pointer_move", x, y, buttons: e.buttons },
+      event: { type: "pointer_move", x, y, buttons: inferredButtons },
     });
+  };
+
+  const emitPointerDown = (
+    el: HTMLElement,
+    clientX: number,
+    clientY: number,
+    domButton: number,
+    pointerId: number | null,
+  ) => {
+    el.focus();
+    const unityBtn = mapDomButtonToUnity(domButton);
+    const bit = 1 << unityBtn;
+    pressedButtonsRef.current |= bit;
+    lastSentButtonsRef.current = pressedButtonsRef.current;
+    lastMoveSentAtRef.current = 0;
+    if (pointerId !== null) {
+      activePointerIdRef.current = pointerId;
+    }
+    const { x, y } = computeNormalizedCoords(el, clientX, clientY);
+    lastSentPosRef.current = { x, y };
+    sendWsMessage({
+      type: "input",
+      event: { type: "pointer_down", x, y, button: unityBtn },
+    });
+  };
+
+  const emitPointerUp = (
+    el: HTMLElement,
+    clientX: number,
+    clientY: number,
+    domButton: number,
+    pointerId: number | null,
+  ) => {
+    const unityBtn = mapDomButtonToUnity(domButton);
+    const bit = 1 << unityBtn;
+    const wasHeld = (pressedButtonsRef.current & bit) !== 0;
+    const { x, y } = computeNormalizedCoords(el, clientX, clientY);
+    // Flush the final drag coordinate before releasing the button so drags never end short.
+    if (
+      wasHeld &&
+      (!lastSentPosRef.current ||
+        lastSentPosRef.current.x !== x ||
+        lastSentPosRef.current.y !== y)
+    ) {
+      emitPointerMove(el, clientX, clientY, pressedButtonsRef.current, pointerId, true);
+    }
+    pressedButtonsRef.current &= ~bit;
+    lastSentButtonsRef.current = pressedButtonsRef.current;
+    lastSentPosRef.current = { x, y };
+    if (pressedButtonsRef.current === 0 && activePointerIdRef.current === pointerId) {
+      activePointerIdRef.current = null;
+    }
+    sendWsMessage({
+      type: "input",
+      event: { type: "pointer_up", x, y, button: unityBtn },
+    });
+  };
+
+  const handleSurfacePointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    pointerEventsSeenRef.current = true;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore if capture unavailable
+    }
+    emitPointerDown(e.currentTarget, e.clientX, e.clientY, e.button, e.pointerId);
+  };
+
+  const handleSurfacePointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    pointerEventsSeenRef.current = true;
+    emitPointerMove(e.currentTarget, e.clientX, e.clientY, e.buttons, e.pointerId);
+  };
+
+  const handleSurfacePointerUp = (e: ReactPointerEvent<HTMLElement>) => {
+    pointerEventsSeenRef.current = true;
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    emitPointerUp(e.currentTarget, e.clientX, e.clientY, e.button, e.pointerId);
+  };
+
+  const handleSurfacePointerCancel = (e: ReactPointerEvent<HTMLElement>) => {
+    pointerEventsSeenRef.current = true;
+    if (pressedButtonsRef.current === 0) return;
+    const held = pressedButtonsRef.current;
+    for (const btn of [0, 1, 2]) {
+      if ((held & (1 << btn)) !== 0) {
+        const domBtn = btn === 1 ? 2 : btn === 2 ? 1 : 0;
+        emitPointerUp(e.currentTarget, e.clientX, e.clientY, domBtn, e.pointerId);
+      }
+    }
+  };
+
+  const handleSurfaceLostPointerCapture = (e: ReactPointerEvent<HTMLElement>) => {
+    if (activePointerIdRef.current !== e.pointerId || pressedButtonsRef.current === 0) {
+      return;
+    }
+    handleSurfacePointerCancel(e);
+  };
+
+  const handleSurfaceMouseMove = (e: ReactMouseEvent<HTMLElement>) => {
+    if (pointerEventsSeenRef.current) return;
+    emitPointerMove(e.currentTarget, e.clientX, e.clientY, e.buttons, null);
   };
 
   const handleSurfaceMouseDown = (e: ReactMouseEvent<HTMLElement>) => {
-    e.currentTarget.focus();
-    const { x, y } = computeNormalizedCoords(
-      e.currentTarget,
-      e.clientX,
-      e.clientY,
-    );
-    sendWsMessage({
-      type: "input",
-      event: { type: "pointer_down", x, y, button: Math.min(4, Math.max(0, e.button)) },
-    });
+    if (pointerEventsSeenRef.current) return;
+    e.preventDefault();
+    emitPointerDown(e.currentTarget, e.clientX, e.clientY, e.button, null);
   };
 
   const handleSurfaceMouseUp = (e: ReactMouseEvent<HTMLElement>) => {
-    const { x, y } = computeNormalizedCoords(
-      e.currentTarget,
-      e.clientX,
-      e.clientY,
-    );
-    sendWsMessage({
-      type: "input",
-      event: { type: "pointer_up", x, y, button: Math.min(4, Math.max(0, e.button)) },
-    });
+    if (pointerEventsSeenRef.current) return;
+    emitPointerUp(e.currentTarget, e.clientX, e.clientY, e.button, null);
   };
 
   const handleSurfaceWheel = (e: ReactWheelEvent<HTMLElement>) => {
@@ -785,6 +951,14 @@ export function UnityLiveStreamStage({
               场景: {liveStatus.sceneName}
             </span>
           )}
+          {isStreamActive && liveStatus?.carrier === "editor_attach" && !liveStatus?.isPlaying && (
+            <span
+              data-testid="unity-live-edit-mode-badge"
+              className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px] inline-flex items-center gap-1"
+            >
+              Edit 模式
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -800,7 +974,17 @@ export function UnityLiveStreamStage({
           </div>
           {isStreamActive && (
             <>
-              {liveStatus?.isPaused ? (
+              {liveStatus?.carrier === "editor_attach" && !liveStatus?.isPlaying ? (
+                <button
+                  type="button"
+                  data-testid="unity-live-play-btn"
+                  onClick={() => void handleControl({ action: "play" })}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-terminal-border)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-terminal-text)] hover:bg-[var(--gs-terminal-border)] transition"
+                >
+                  <StudioIcon name="play" size="xs" />
+                  <span>进入 Play</span>
+                </button>
+              ) : liveStatus?.isPaused ? (
                 <button
                   type="button"
                   data-testid="unity-live-play-btn"
@@ -948,6 +1132,13 @@ export function UnityLiveStreamStage({
               data-testid="unity-native-surface-slot"
               data-overlay-blocked={nativeOverlayBlocked ? "true" : "false"}
               tabIndex={0}
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
+              onPointerDown={handleSurfacePointerDown}
+              onPointerMove={handleSurfacePointerMove}
+              onPointerUp={handleSurfacePointerUp}
+              onPointerCancel={handleSurfacePointerCancel}
+              onLostPointerCapture={handleSurfaceLostPointerCapture}
               onMouseMove={handleSurfaceMouseMove}
               onMouseDown={handleSurfaceMouseDown}
               onMouseUp={handleSurfaceMouseUp}
@@ -955,7 +1146,7 @@ export function UnityLiveStreamStage({
               onKeyDown={handleSurfaceKeyDown}
               onKeyUp={handleSurfaceKeyUp}
               onContextMenu={(e) => e.preventDefault()}
-              className="h-full w-full min-h-[240px] rounded-lg border border-transparent bg-transparent outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair"
+              className="h-full w-full min-h-[240px] rounded-lg border border-transparent bg-transparent outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair select-none touch-none"
             />
           ) : useMseVideo ? (
             <div className="relative flex max-h-full max-w-full items-center justify-center">
@@ -970,6 +1161,13 @@ export function UnityLiveStreamStage({
               <div
                 data-testid="unity-live-input-overlay"
                 tabIndex={0}
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
+                onPointerDown={handleSurfacePointerDown}
+                onPointerMove={handleSurfacePointerMove}
+                onPointerUp={handleSurfacePointerUp}
+                onPointerCancel={handleSurfacePointerCancel}
+                onLostPointerCapture={handleSurfaceLostPointerCapture}
                 onMouseMove={handleSurfaceMouseMove}
                 onMouseDown={handleSurfaceMouseDown}
                 onMouseUp={handleSurfaceMouseUp}
@@ -977,7 +1175,7 @@ export function UnityLiveStreamStage({
                 onKeyDown={handleSurfaceKeyDown}
                 onKeyUp={handleSurfaceKeyUp}
                 onContextMenu={(e) => e.preventDefault()}
-                className="absolute inset-0 rounded-lg outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair"
+                className="absolute inset-0 rounded-lg outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair select-none touch-none"
               />
             </div>
           ) : (
@@ -987,6 +1185,13 @@ export function UnityLiveStreamStage({
               tabIndex={0}
               width={liveStatus?.width ?? 1280}
               height={liveStatus?.height ?? 720}
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
+              onPointerDown={handleSurfacePointerDown}
+              onPointerMove={handleSurfacePointerMove}
+              onPointerUp={handleSurfacePointerUp}
+              onPointerCancel={handleSurfacePointerCancel}
+              onLostPointerCapture={handleSurfaceLostPointerCapture}
               onMouseMove={handleSurfaceMouseMove}
               onMouseDown={handleSurfaceMouseDown}
               onMouseUp={handleSurfaceMouseUp}
@@ -994,7 +1199,7 @@ export function UnityLiveStreamStage({
               onKeyDown={handleSurfaceKeyDown}
               onKeyUp={handleSurfaceKeyUp}
               onContextMenu={(e) => e.preventDefault()}
-              className="max-h-full max-w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair"
+              className="max-h-full max-w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair select-none touch-none"
             />
           )
         ) : (
@@ -1048,11 +1253,15 @@ export function UnityLiveStreamStage({
                       editorRunning ? "gs-badge-success" : "gs-badge-neutral"
                     }`}
                   >
-                    {editorRunning ? "检测到 Editor 运行中" : "零编译直连"}
+                    {editorRunning
+                      ? "检测到 Editor 运行中"
+                      : hasDiscoveredEditor
+                        ? "Editor 未运行（可一键拉起）"
+                        : "未检测到 Unity Editor"}
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] gs-text-muted leading-relaxed">
-                  自动安装零 Git 污染 C# 桥接，在 Unity Editor 点击 Play 即可秒级推流。
+                  自动安装零 Git 污染 Edit/Play 双态 C# 桥接，直连 Unity Editor 实时画面并支持一键切入 Play。
                 </p>
               </button>
 
@@ -1087,11 +1296,22 @@ export function UnityLiveStreamStage({
               </button>
             </div>
 
-            {state === "starting" && carrier === "editor_attach" && (
+            {carrier === "editor_attach" && !editorRunning && !hasDiscoveredEditor && (
+              <div
+                data-testid="unity-live-editor-missing-notice"
+                className="gs-callout gs-callout-danger rounded-xl px-3.5 py-2 text-xs leading-relaxed"
+              >
+                未检测到运行中或已安装的 Unity Editor；当前模式通过工程内 C# 桥接推流 Unity 视口（macOS 不支持直接嵌入跨进程 Editor 窗口）。请在插件设置中指定 Unity Editor 路径，或改用「后台 Standalone Player」。
+              </div>
+            )}
+
+            {state === "starting" && (liveStatus?.carrier === "editor_attach" || carrier === "editor_attach") && (
               <div className="gs-surface-subtle rounded-xl border p-3 flex items-center gap-2.5 text-xs text-[var(--gs-text)]">
                 <StudioIcon name="loader" size="sm" spin />
                 <span>
-                  桥接脚本已零污染就绪（已加入 .git/info/exclude），请在 Unity Editor 中点击 Play 即自动接入实时画面。
+                  {editorRunning
+                    ? "桥接脚本已零污染就绪（已加入 .git/info/exclude）；Unity Editor 完成脚本刷新后将在 Edit 与 Play 模式自动接入实时画面。"
+                    : "已写入 live-attach.json 并等待 Unity Editor 连接；若尚未启动，可点击「启动 Unity Editor 并接入」或手动打开工程。"}
                 </span>
               </div>
             )}
@@ -1118,9 +1338,15 @@ export function UnityLiveStreamStage({
                 disabled={
                   busyAction !== null ||
                   state === "building_player" ||
-                  !inspection?.isUnityProject
+                  !inspection?.isUnityProject ||
+                  (carrier === "editor_attach" && !editorRunning && !hasDiscoveredEditor)
                 }
-                onClick={() => void handleStartLive(false)}
+                onClick={() =>
+                  void handleStartLive(
+                    false,
+                    carrier === "editor_attach" && !editorRunning && hasDiscoveredEditor,
+                  )
+                }
                 className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
               >
                 {busyAction === "start" ? (
@@ -1130,12 +1356,29 @@ export function UnityLiveStreamStage({
                 )}
                 <span>
                   {carrier === "editor_attach"
-                    ? "准备并等待 Editor 接入"
+                    ? editorRunning
+                      ? "准备并接入运行中 Editor"
+                      : hasDiscoveredEditor
+                        ? "启动 Unity Editor 并接入"
+                        : "未检测到 Unity Editor"
                     : standaloneReady
                       ? "启动原生 Player 推流"
                       : "构建并启动原生 Player"}
                 </span>
               </button>
+
+              {carrier === "editor_attach" && !editorRunning && hasDiscoveredEditor && (
+                <button
+                  type="button"
+                  data-testid="unity-live-wait-editor-btn"
+                  disabled={busyAction !== null || !inspection?.isUnityProject}
+                  onClick={() => void handleStartLive(false, false)}
+                  className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium disabled:opacity-50"
+                >
+                  <StudioIcon name="clock" size="xs" />
+                  <span>仅等待手动打开</span>
+                </button>
+              )}
 
               {carrier === "standalone_player" && standaloneReady && (
                 <button

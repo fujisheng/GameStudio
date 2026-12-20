@@ -1412,4 +1412,224 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     expect(await screen.findByTestId("unity-live-stage")).toBeInTheDocument();
     view4.unmount();
   });
+
+  it("captures pointer, preserves held buttons across drag moves, flushes final drag position before pointer_up, and suppresses mouse duplicates", async () => {
+    const project = makeUnityProject();
+    vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
+
+    const streamingStatus = makeBaseLiveStatus(project.id, {
+      state: "streaming",
+      carrier: "standalone_player",
+      codec: "jpeg",
+      fps: 30,
+      bridgeConnected: true,
+      isPlaying: true,
+      transport: "mjpeg_binary",
+      captureMode: "mjpeg_binary",
+    });
+    const previewStatus = makePreviewStatus(project);
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/plugins/unity-preview/live/status") && method === "GET") {
+        return createJsonRes(streamingStatus);
+      }
+      if (url.includes("/plugins/unity-preview/status") && method === "GET") {
+        return createJsonRes(previewStatus);
+      }
+      return createJsonRes({});
+    });
+
+    render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={makeBuiltinRecords()}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+
+    const canvas = await screen.findByTestId("unity-live-canvas");
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 200,
+      height: 100,
+      right: 200,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const captureSpy = vi.fn();
+    const releaseSpy = vi.fn();
+    (canvas as HTMLElement & { setPointerCapture: typeof captureSpy }).setPointerCapture = captureSpy;
+    (canvas as HTMLElement & { hasPointerCapture: (id: number) => boolean }).hasPointerCapture = () => true;
+    (canvas as HTMLElement & { releasePointerCapture: typeof releaseSpy }).releasePointerCapture = releaseSpy;
+
+    await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
+    const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+    ws.emitServerMessage({ type: "state", status: streamingStatus });
+    ws.sent = [];
+
+    // Full drag via PointerEvents (including a move with buttons=0 fallback inferred from active pointerId,
+    // and an immediate final drag coordinate flushed right before pointer_up)
+    // In jsdom, PointerEvent constructor is absent so fireEvent.pointerDown builds a generic Event
+    // without pointerId unless explicitly defined. Dispatch real-shaped pointer events.
+    const dispatchPtr = (
+      type: string,
+      opts: { pointerId: number; clientX: number; clientY: number; button?: number; buttons?: number },
+    ) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(ev, opts);
+      fireEvent(canvas, ev);
+    };
+    dispatchPtr("pointerdown", { pointerId: 7, clientX: 40, clientY: 20, button: 0, buttons: 1 });
+    // Simulated duplicate mouseDown after pointerDown must be ignored
+    fireEvent.mouseDown(canvas, { clientX: 40, clientY: 20, button: 0, buttons: 1 });
+    dispatchPtr("pointermove", { pointerId: 7, clientX: 100, clientY: 50, buttons: 0 });
+    dispatchPtr("pointermove", { pointerId: 7, clientX: 140, clientY: 70, buttons: 1 });
+    dispatchPtr("pointerup", { pointerId: 7, clientX: 160, clientY: 80, button: 0, buttons: 0 });
+
+    expect(captureSpy).toHaveBeenCalledWith(7);
+    expect(releaseSpy).toHaveBeenCalledWith(7);
+
+    const inputs = ws.sent
+      .filter((m) => m.type === "input")
+      .map((m) => m.event as Record<string, unknown>);
+    expect(inputs.map((e) => e.type)).toEqual([
+      "pointer_down",
+      "pointer_move",
+      "pointer_move",
+      "pointer_up",
+    ]);
+    expect(inputs[0]).toMatchObject({ type: "pointer_down", x: 0.2, y: 0.2, button: 0 });
+    expect(inputs[1]).toMatchObject({ type: "pointer_move", x: 0.5, y: 0.5, buttons: 1 });
+    expect(inputs[2]).toMatchObject({ type: "pointer_move", x: 0.8, y: 0.8, buttons: 1 });
+    expect(inputs[3]).toMatchObject({ type: "pointer_up", x: 0.8, y: 0.8, button: 0 });
+    expect(canvas).toHaveClass("select-none", "touch-none");
+  });
+
+  it("shows one-click launch Editor action when not running, explicit missing notice when uninstalled, and Edit Mode Play control when attached", async () => {
+    const project = makeUnityProject();
+    vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
+
+    const basePreview = makePreviewStatus(project);
+    let previewStatus: UnityPreviewStatusResponse = {
+      ...basePreview,
+      inspection: { ...basePreview.inspection, editorRunning: false },
+    };
+    let liveStatus = makeBaseLiveStatus(project.id, {
+      state: "idle",
+      editorRunning: false,
+      isPlaying: false,
+    });
+    const startBodies: Array<Record<string, unknown>> = [];
+    const controlBodies: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/plugins/unity-preview/live/status") && method === "GET") {
+        return createJsonRes(liveStatus);
+      }
+      if (url.includes("/plugins/unity-preview/live/start") && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        startBodies.push(body);
+        return createJsonRes({ ...liveStatus, state: "starting", carrier: "editor_attach" });
+      }
+      if (url.includes("/plugins/unity-preview/live/control") && method === "POST") {
+        controlBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+        return createJsonRes({ sent: true });
+      }
+      if (url.includes("/plugins/unity-preview/status") && method === "GET") {
+        return createJsonRes(previewStatus);
+      }
+      return createJsonRes({});
+    });
+
+    const user = userEvent.setup();
+    const view1 = render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={makeBuiltinRecords()}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByTestId("unity-live-carrier-editor"));
+    expect(screen.getByTestId("unity-live-carrier-editor")).toHaveTextContent(
+      "Editor 未运行（可一键拉起）",
+    );
+    const launchBtn = screen.getByTestId("unity-live-start-btn");
+    expect(launchBtn).toHaveTextContent("启动 Unity Editor 并接入");
+    expect(screen.getByTestId("unity-live-wait-editor-btn")).toBeInTheDocument();
+    await user.click(launchBtn);
+    await waitFor(() => expect(startBodies).toHaveLength(1));
+    expect(startBodies[0]?.carrier).toBe("editor_attach");
+    expect(startBodies[0]?.launchEditor).toBe(true);
+
+    // Simulate attached Edit Mode stream -> shows Edit 模式 badge & 进入 Play button
+    const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+    act(() => {
+      ws.emitServerMessage({
+        type: "state",
+        status: makeBaseLiveStatus(project.id, {
+          state: "streaming",
+          carrier: "editor_attach",
+          bridgeConnected: true,
+          editorRunning: true,
+          isPlaying: false,
+          sceneName: "Assets/Scenes/Main.unity",
+        }),
+      });
+    });
+    expect(await screen.findByTestId("unity-live-edit-mode-badge")).toHaveTextContent("Edit 模式");
+    const enterPlayBtn = screen.getByTestId("unity-live-play-btn");
+    expect(enterPlayBtn).toHaveTextContent("进入 Play");
+    await user.click(enterPlayBtn);
+    await waitFor(() => expect(controlBodies.some((c) => c.action === "play")).toBe(true));
+    view1.unmount();
+
+    // Case: No Unity Editor discovered at all -> explicit error notice & disabled start button
+    previewStatus = {
+      ...basePreview,
+      inspection: {
+        ...basePreview.inspection,
+        editorRunning: false,
+        discoveredEditors: [],
+      },
+    };
+    liveStatus = makeBaseLiveStatus(project.id, {
+      state: "idle",
+      editorRunning: false,
+      isPlaying: false,
+    });
+    render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={makeBuiltinRecords()}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+    await user.click(await screen.findByTestId("unity-live-carrier-editor"));
+    expect(await screen.findByTestId("unity-live-editor-missing-notice")).toBeInTheDocument();
+    expect(screen.getByTestId("unity-live-start-btn")).toBeDisabled();
+  });
 });

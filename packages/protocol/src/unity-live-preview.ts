@@ -137,6 +137,7 @@ export const UnityLiveStartBodySchema = z.object({
   width: z.number().int().min(160).max(3840).optional().default(1280),
   height: z.number().int().min(120).max(2160).optional().default(720),
   rebuildPlayer: z.boolean().optional().default(false),
+  launchEditor: z.boolean().optional().default(false),
   editorPath: z.string().trim().max(500).optional(),
   sceneName: z.string().trim().max(260).optional(),
   transport: UnityLiveTransportSchema.optional().default("auto"),

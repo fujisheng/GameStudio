@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  UNITY_EDITOR_LIVE_BRIDGE_CS,
   UNITY_LIVE_BRIDGE_RUNTIME_CS,
   UNITY_STANDALONE_BUILDER_CS,
   ensureUnityLiveBridgeInstalled,
@@ -201,6 +202,18 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("_capturePendingSince");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("PollNativeCapabilitiesIfChanged");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("_lastObservedActiveSlot");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("public int buttons = -1;");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("EnsureAttachedInEditorPlayMode");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("beginDragHandler");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("dragHandler");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("endDragHandler");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("delta = delta,");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("_incomingInputs");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("[InitializeOnLoad]");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("EditorApplication.update");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("EditorApplication.isPlaying");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("HideFlags.HideAndDontSave");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("live-attach.json");
 
     // Verify Windows build script & C++ source hygiene (oleaut32.lib, async MFT events, AcquireSync == S_OK, COM init, window class filter)
     const buildScriptSrc = fs.readFileSync(BUILD_SCRIPT_PATH, "utf8");
@@ -260,6 +273,9 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
       "const bool is_metal = (g_state.renderer == kUnityGfxRendererMetal);",
     );
     expect(macMmSrc).toContain("encodeSrgb");
+    expect(macMmSrc).toContain("GsHookedMouseLocationOutsideOfEventStream");
+    expect(macMmSrc).toContain("[view mouseDragged:ev]");
+    expect(macMmSrc).toContain("gs_bridge_macos_selftest_pointer_drag");
   });
 
   it.skipIf(process.platform !== "darwin")(
@@ -325,6 +341,14 @@ typedef int32_t (*SelfTestFn)(
     int32_t* out_flags
 );
 
+typedef int32_t (*DragSelfTestFn)(
+    int32_t* out_down_count,
+    int32_t* out_drag_count,
+    int32_t* out_up_count,
+    float* out_last_x,
+    float* out_last_y
+);
+
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     void* handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
@@ -355,6 +379,19 @@ int main(int argc, char** argv) {
     ofs.write(reinterpret_cast<const char*>(buf.data()), out_size);
     ofs.close();
     std::printf("OK surface_id=%u lookup_ok=%d bytes=%d flags=%d\\n", surface_id, lookup_ok, out_size, flags);
+    auto drag_fn = reinterpret_cast<DragSelfTestFn>(dlsym(handle, "gs_bridge_macos_selftest_pointer_drag"));
+    if (!drag_fn) {
+        std::fprintf(stderr, "dlsym drag selftest failed: %s\\n", dlerror());
+        return 7;
+    }
+    int32_t downs = 0, drags = 0, ups = 0;
+    float lx = 0.0f, ly = 0.0f;
+    int32_t drc = drag_fn(&downs, &drags, &ups, &lx, &ly);
+    if (drc != 0) {
+        std::fprintf(stderr, "drag selftest rc=%d downs=%d drags=%d ups=%d lx=%.1f ly=%.1f\\n", drc, downs, drags, ups, lx, ly);
+        return 8;
+    }
+    std::printf("DRAG_OK downs=%d drags=%d ups=%d last=(%.1f,%.1f)\\n", downs, drags, ups, lx, ly);
     dlclose(handle);
     return 0;
 }
@@ -375,6 +412,7 @@ int main(int argc, char** argv) {
       expect(probeOut).toContain("OK surface_id=");
       expect(probeOut).toContain("lookup_ok=1");
       expect(probeOut).toContain("flags=3"); // keyframe (1) | sps_pps_prepended (2)
+      expect(probeOut).toContain("DRAG_OK downs=1 drags=2 ups=1 last=(150.0,40.0)");
 
       // Parse Annex-B NAL units and assert SPS (7), PPS (8), and IDR (5) are present, starting with 00 00 00 01!
       const annexb = fs.readFileSync(outAnnexB);

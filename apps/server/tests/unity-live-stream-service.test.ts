@@ -71,13 +71,18 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
 
     const installed = ensureUnityLiveBridgeInstalled(unityDir, repoRoot);
     expect(fs.existsSync(installed.runtimeBridgePath)).toBe(true);
+    expect(fs.existsSync(installed.editorBridgePath)).toBe(true);
     expect(fs.existsSync(installed.standaloneBuilderPath)).toBe(true);
 
     const bridgeCs = fs.readFileSync(installed.runtimeBridgePath, "utf8");
     expect(bridgeCs).toContain("CaptureScreenshotIntoRenderTexture");
     expect(bridgeCs).toContain("AsyncGPUReadback");
-    expect(bridgeCs).toContain("InputState");
+    expect(bridgeCs).toContain("InputSystem.QueueStateEvent");
     expect(bridgeCs).toContain("GSUF");
+
+    const editorBridgeCs = fs.readFileSync(installed.editorBridgePath, "utf8");
+    expect(editorBridgeCs).toContain("[InitializeOnLoad]");
+    expect(editorBridgeCs).toContain("EditorApplication.update");
 
     const builderCs = fs.readFileSync(installed.standaloneBuilderPath, "utf8");
     expect(builderCs).toContain("BuildStandaloneForPreview");
@@ -234,7 +239,7 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
       ),
     ).toBe(true);
 
-    // Send control & input -> verify Unity bridge socket receives them
+    // Send control & full drag input sequence -> verify Unity bridge socket receives them in exact order with buttons held
     liveService.sendControl(project.id, { action: "pause" });
     liveService.sendInput(project.id, {
       type: "pointer_down",
@@ -242,14 +247,39 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
       y: 0.6,
       button: 0,
     });
+    liveService.sendInput(project.id, {
+      type: "pointer_move",
+      x: 0.5,
+      y: 0.45,
+      buttons: 1,
+    });
+    liveService.sendInput(project.id, {
+      type: "pointer_move",
+      x: 0.65,
+      y: 0.3,
+      buttons: 1,
+    });
+    liveService.sendInput(project.id, {
+      type: "pointer_up",
+      x: 0.65,
+      y: 0.3,
+      button: 0,
+    });
     await new Promise((r) => setTimeout(r, 80));
 
     expect(bridgeCommandsReceived.some((c) => c.type === "control" && c.action === "pause")).toBe(
       true,
     );
-    expect(bridgeCommandsReceived.some((c) => c.type === "input" && c.inputType === "pointer_down")).toBe(
-      true,
-    );
+    const inputSeq = bridgeCommandsReceived.filter((c) => c.type === "input");
+    expect(inputSeq.map((c) => c.inputType)).toEqual([
+      "pointer_down",
+      "pointer_move",
+      "pointer_move",
+      "pointer_up",
+    ]);
+    expect(inputSeq[1]?.buttons).toBe(1);
+    expect(inputSeq[2]?.buttons).toBe(1);
+    expect(inputSeq[2]?.x).toBe(0.65);
 
     // Capture screenshot via service & MCP
     const shot = await liveService.captureScreenshot(project.id);
@@ -287,5 +317,87 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     expect(liveService.getLiveStatus(project.id).state).toBe("idle");
     expect(fs.existsSync(attachFile)).toBe(false);
     expect(UNITY_LIVE_FRAME_MAGIC).toBe(0x47535546);
+  });
+
+  it("3. launches Unity Editor via launchUnityEditor hook when editor_attach is started with launchEditor=true and rejects with UNITY_EDITOR_NOT_FOUND when missing", async () => {
+    const tmp = makeTmp("gs-unity-launch-");
+    const repoRoot = path.join(tmp, "GameRepo");
+    const { unityDir } = createUnityGitRepo(repoRoot);
+    const fakeEditorPath = path.join(tmp, "FakeUnity");
+    fs.writeFileSync(fakeEditorPath, "#!/bin/sh\n", { mode: 0o755 });
+
+    const server = await buildServer(
+      loadServerConfig({
+        ...process.env,
+        STUDIO_DATA_DIR: path.join(tmp, "data"),
+        STUDIO_HOST: "127.0.0.1",
+        STUDIO_PORT: "0",
+        STUDIO_ADMIN_USERNAME: "admin",
+        STUDIO_ADMIN_PASSWORD: "test-password-123",
+        STUDIO_TOKEN_SECRET: "unity-launch-secret-0123456789abc",
+      }),
+      { runtimeDriver: new FakeAcpDriver() },
+    );
+    cleanups.push(() => server.close());
+
+    const project = server.ctx.projectService.createProject({
+      name: "LaunchEditorDemo",
+      slug: "launch-editor-demo",
+      engineType: "unity",
+      settings: { unityProjectPath: repoRoot },
+    });
+
+    const launched: Array<{ projectId: string; unityProjectPath: string; editorPath: string }> = [];
+    let attachExistedDuringLaunch = false;
+    const attachFile = path.join(
+      server.ctx.unityPreviewService.resolvePreviewStorageRootForProject(project.id),
+      "live-attach.json",
+    );
+
+    const liveService = new UnityLiveStreamService({
+      config: server.ctx.config,
+      projectService: server.ctx.projectService,
+      pluginService: server.ctx.studioPluginService,
+      unityPreviewService: server.ctx.unityPreviewService,
+      hooks: {
+        launchUnityEditor: async (params) => {
+          attachExistedDuringLaunch = fs.existsSync(attachFile);
+          launched.push(params);
+        },
+      },
+    });
+    cleanups.push(() => liveService.close());
+
+    const started = await liveService.startLiveSession(project.id, {
+      carrier: "editor_attach",
+      launchEditor: true,
+      editorPath: fakeEditorPath,
+    });
+    expect(started.state).toBe("starting");
+    expect(attachExistedDuringLaunch).toBe(true);
+    expect(launched).toHaveLength(1);
+    expect(launched[0]?.unityProjectPath).toBe(fs.realpathSync(unityDir));
+    expect(launched[0]?.editorPath).toBe(fs.realpathSync(fakeEditorPath));
+
+    await liveService.stopLiveSession(project.id);
+
+    // When no editor is discovered at all, reject explicitly with UNITY_EDITOR_NOT_FOUND
+    const origDiscover = server.ctx.unityPreviewService.discoverUnityEditors.bind(
+      server.ctx.unityPreviewService,
+    );
+    server.ctx.unityPreviewService.discoverUnityEditors = () => [];
+    try {
+      await expect(
+        liveService.startLiveSession(project.id, {
+          carrier: "editor_attach",
+          launchEditor: true,
+        }),
+      ).rejects.toMatchObject({
+        code: "UNITY_EDITOR_NOT_FOUND",
+        statusCode: 400,
+      });
+    } finally {
+      server.ctx.unityPreviewService.discoverUnityEditors = origDiscover;
+    }
   });
 });

@@ -121,6 +121,13 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_macos_selftest_encode_frame(
     int32_t* out_lookup_ok,
     int32_t* out_flags
 );
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_macos_selftest_pointer_drag(
+    int32_t* out_down_count,
+    int32_t* out_drag_count,
+    int32_t* out_up_count,
+    float* out_last_x,
+    float* out_last_y
+);
 #endif
 
 #ifdef __cplusplus

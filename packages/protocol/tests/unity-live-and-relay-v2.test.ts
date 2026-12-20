@@ -56,6 +56,7 @@ describe("Unity Live Preview v3.1 dual-transport schemas", () => {
       width: 1280,
       height: 720,
       rebuildPlayer: false,
+      launchEditor: false,
       transport: "auto",
       streamWidth: 1920,
       streamHeight: 1080,

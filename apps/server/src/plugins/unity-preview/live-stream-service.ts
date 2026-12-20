@@ -31,7 +31,11 @@ import { ServiceError } from "../../services/json-helpers.js";
 import type { ProjectService } from "../../services/project-service.js";
 import type { StudioPluginService } from "../../services/studio-plugin-service.js";
 import type { UnityPreviewService } from "../../services/unity-preview-service.js";
-import { ensureUnityLiveBridgeInstalled } from "./bridge-generator.js";
+import {
+  computeNativePluginSha256,
+  computeUnityBridgeRuntimeSha256,
+  ensureUnityLiveBridgeInstalled,
+} from "./bridge-generator.js";
 
 const BRIDGE_CHANNEL_JSON = 1;
 const BRIDGE_CHANNEL_VIDEO = 2;
@@ -167,6 +171,11 @@ export interface UnityLiveHooks {
     cwd: string;
     args: string[];
   }) => Promise<{ stop: () => Promise<void> }>;
+  launchUnityEditor?: (params: {
+    projectId: string;
+    unityProjectPath: string;
+    editorPath: string;
+  }) => Promise<void>;
 }
 
 interface ProjectLiveSession {
@@ -275,6 +284,94 @@ function resolveActualMacExecutable(appBundlePath: string, defaultExec: string):
     }
   }
   return defaultExec;
+}
+
+const BRIDGE_FINGERPRINT_FILENAME = ".bridge-fingerprint.json";
+
+function resolveBridgeFingerprintPath(storageRoot: string): string {
+  return path.join(storageRoot, "standalone-player", BRIDGE_FINGERPRINT_FILENAME);
+}
+
+function writeStandaloneBridgeFingerprint(storageRoot: string): void {
+  try {
+    const fpPath = resolveBridgeFingerprintPath(storageRoot);
+    fs.mkdirSync(path.dirname(fpPath), { recursive: true });
+    fs.writeFileSync(
+      fpPath,
+      JSON.stringify(
+        {
+          runtimeCsSha256: computeUnityBridgeRuntimeSha256(),
+          builtAt: Date.now(),
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+  } catch {
+    // non-fatal
+  }
+}
+
+function isStandaloneBridgeFingerprintStale(
+  storageRoot: string,
+  outputPath: string,
+): { stale: boolean; hasFingerprint: boolean } {
+  const fpPath = resolveBridgeFingerprintPath(storageRoot);
+  const expected = computeUnityBridgeRuntimeSha256();
+  if (fs.existsSync(fpPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(fpPath, "utf8")) as {
+        runtimeCsSha256?: string;
+      };
+      return { stale: parsed.runtimeCsSha256 !== expected, hasFingerprint: true };
+    } catch {
+      return { stale: true, hasFingerprint: true };
+    }
+  }
+  // Treat real macOS Player bundles missing a fingerprint file as stale so upgraded GameStudio
+  // builds automatically refresh outdated C# bridge code; leave minimal test fixtures untouched.
+  const isRealMacBundle =
+    process.platform === "darwin" &&
+    fs.existsSync(path.join(outputPath, "Contents", "Resources", "Data", "Managed"));
+  return { stale: isRealMacBundle, hasFingerprint: false };
+}
+
+function syncCachedStandaloneNativePlugin(
+  outputPath: string,
+  sourceNativePluginPath: string | null,
+): boolean {
+  if (!sourceNativePluginPath || !fs.existsSync(sourceNativePluginPath)) {
+    return false;
+  }
+  try {
+    let destPath: string | null = null;
+    if (process.platform === "darwin") {
+      const macPluginDir = path.join(outputPath, "Contents", "PlugIns");
+      if (fs.existsSync(macPluginDir)) {
+        destPath = path.join(macPluginDir, "GameStudioUnityBridge.bundle");
+      }
+    } else if (process.platform === "win32") {
+      const winPluginDir = path.join(
+        path.dirname(outputPath),
+        "GameStudioPreviewPlayer_Data",
+        "Plugins",
+        "x86_64",
+      );
+      if (fs.existsSync(winPluginDir)) {
+        destPath = path.join(winPluginDir, "GameStudioUnityBridge.dll");
+      }
+    }
+    if (!destPath) return false;
+    const srcHash = computeNativePluginSha256(sourceNativePluginPath);
+    const dstHash = computeNativePluginSha256(destPath);
+    if (!srcHash || srcHash === dstHash) return false;
+    fs.rmSync(destPath, { recursive: true, force: true });
+    fs.cpSync(sourceNativePluginPath, destPath, { recursive: true, dereference: true });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface UnityLiveStreamServiceOptions {
@@ -1360,7 +1457,7 @@ export class UnityLiveStreamService {
     this.broadcastState(sess);
 
     // Install isolated git-excluded C# Bridge
-    ensureUnityLiveBridgeInstalled(unityDir, inspection.workspacePath);
+    const installedBridge = ensureUnityLiveBridgeInstalled(unityDir, inspection.workspacePath);
 
     const bridgePort = await this.ensureBridgeTcpServer(sess);
     const storageRoot =
@@ -1390,6 +1487,56 @@ export class UnityLiveStreamService {
         "utf8",
       );
       sess.attachFilePath = attachPath;
+      if (input.launchEditor && !inspection.editorRunning) {
+        const plugin = this.opts.pluginService.getPlugin(UNITY_GAME_PREVIEW_PLUGIN_ID);
+        const configuredEditor =
+          input.editorPath?.trim() ||
+          (typeof plugin?.config?.unityEditorPath === "string"
+            ? plugin.config.unityEditorPath.trim()
+            : undefined);
+        const editors = this.opts.unityPreviewService.discoverUnityEditors(configuredEditor);
+        const matchedEditor =
+          (configuredEditor
+            ? editors.find((e) => {
+                try {
+                  return e.editorPath === fs.realpathSync(configuredEditor);
+                } catch {
+                  return false;
+                }
+              })
+            : undefined) ??
+          (inspection.unityVersion
+            ? editors.find((e) => e.version === inspection.unityVersion)
+            : undefined) ??
+          editors[0] ??
+          null;
+        if (!matchedEditor) {
+          try {
+            fs.rmSync(attachPath, { force: true });
+          } catch {}
+          sess.attachFilePath = null;
+          sess.state = "error";
+          sess.error =
+            "未检测到本机 Unity Editor，无法自动启动；请在插件设置中指定 Unity Editor 路径。";
+          this.broadcastState(sess);
+          throw new ServiceError(sess.error, 400, "UNITY_EDITOR_NOT_FOUND");
+        }
+        if (this.opts.hooks?.launchUnityEditor) {
+          await this.opts.hooks.launchUnityEditor({
+            projectId,
+            unityProjectPath: unityDir,
+            editorPath: matchedEditor.editorPath,
+          });
+        } else {
+          const child = spawn(matchedEditor.editorPath, ["-projectPath", unityDir], {
+            cwd: unityDir,
+            detached: true,
+            stdio: "ignore",
+            windowsHide: true,
+          });
+          child.unref();
+        }
+      }
       sess.state = "starting";
       this.broadcastState(sess);
       this.scheduleIdleReclaimIfNeeded(sess);
@@ -1403,7 +1550,32 @@ export class UnityLiveStreamService {
         ? resolveActualMacExecutable(target.outputPath, target.executablePath)
         : target.executablePath;
 
-    if (!fs.existsSync(executablePath) || input.rebuildPlayer) {
+    const playerExists = fs.existsSync(executablePath);
+    if (playerExists && !input.rebuildPlayer) {
+      syncCachedStandaloneNativePlugin(target.outputPath, installedBridge.nativePluginPath);
+    }
+
+    const plugin = this.opts.pluginService.getPlugin(UNITY_GAME_PREVIEW_PLUGIN_ID);
+    const configuredEditor =
+      input.editorPath?.trim() ||
+      (typeof plugin?.config?.unityEditorPath === "string"
+        ? plugin.config.unityEditorPath.trim()
+        : undefined);
+    const discoveredEditor =
+      this.opts.unityPreviewService.discoverUnityEditors(configuredEditor)[0] ?? null;
+
+    const fpStatus = playerExists
+      ? isStandaloneBridgeFingerprintStale(storageRoot, target.outputPath)
+      : { stale: false, hasFingerprint: false };
+    const shouldAutoRebuildForStaleBridge =
+      playerExists &&
+      !input.rebuildPlayer &&
+      fpStatus.stale &&
+      !inspection.editorRunning &&
+      (Boolean(this.opts.hooks?.buildStandalonePlayer && fpStatus.hasFingerprint) ||
+        (!this.opts.hooks?.spawnStandalonePlayer && Boolean(discoveredEditor)));
+
+    if (!playerExists || input.rebuildPlayer || shouldAutoRebuildForStaleBridge) {
       if (inspection.editorRunning) {
         sess.state = "error";
         sess.error =
@@ -1411,15 +1583,7 @@ export class UnityLiveStreamService {
         this.broadcastState(sess);
         throw new ServiceError(sess.error, 409, "UNITY_EDITOR_LOCKED");
       }
-      const plugin = this.opts.pluginService.getPlugin(UNITY_GAME_PREVIEW_PLUGIN_ID);
-      const configuredEditor =
-        input.editorPath?.trim() ||
-        (typeof plugin?.config?.unityEditorPath === "string"
-          ? plugin.config.unityEditorPath.trim()
-          : undefined);
-      const editor =
-        this.opts.unityPreviewService.discoverUnityEditors(configuredEditor)[0] ?? null;
-      if (!editor) {
+      if (!discoveredEditor) {
         sess.state = "error";
         sess.error =
           "未检测到本机 Unity Editor，无法构建 Standalone Player；请在插件配置中指定 Unity 路径，或直接使用 WebGL 沙箱预览。";
@@ -1433,16 +1597,18 @@ export class UnityLiveStreamService {
       void this.runDefaultStandaloneBuild({
         sess,
         unityProjectPath: unityDir,
-        editorPath: editor.editorPath,
+        editorPath: discoveredEditor.editorPath,
         outputPath: target.outputPath,
       })
         .then(async () => {
           if (sess.state !== "building_player") return;
+          writeStandaloneBridgeFingerprint(storageRoot);
           sess.cachedInspection = null;
           const builtExec =
             process.platform === "darwin"
               ? resolveActualMacExecutable(target.outputPath, target.executablePath)
               : target.executablePath;
+          syncCachedStandaloneNativePlugin(target.outputPath, installedBridge.nativePluginPath);
           await this.launchStandaloneAfterReady(sess, builtExec, bridgePort);
         })
         .catch((err) => {
