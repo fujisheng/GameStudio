@@ -3037,6 +3037,19 @@ export class SchedulingEngine {
     })();
   }
 
+  markTicketReadyToMerge(ticketId: string): SchedulingTicket {
+    return this.db.transaction(() => {
+      const now = Date.now();
+      this.db
+        .prepare(
+          "UPDATE scheduling_tickets SET status = 'ready_to_merge', updated_at = ? WHERE id = ?",
+        )
+        .run(now, ticketId);
+      this.onTicketChanged?.(ticketId);
+      return this.getTicket(ticketId)!;
+    })();
+  }
+
   markWorktreeCleaned(ticketId: string): void {
     const now = Date.now();
     this.db

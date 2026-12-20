@@ -3896,15 +3896,35 @@ export class SchedulingOrchestrator {
       };
     }
     this.lastIntegratorTargetByTicket.delete(ticketId);
-    const item = await this.mergeQueue.approveMerge(ticketId, {
-      projectRoot,
-      engineType: project.engineType,
-      runIntegrator: (ctx) => this.runIntegratorSession(projectId, ctx),
-      isMainWorkspaceBusy: () => this.serialSharedLeases.has(projectId),
-      producerGuidance: options?.producerGuidance ?? null,
-      forceEscalated: options?.forceEscalated ?? false,
-      onMergeStageChange: this.createMergeStageObserver(projectId, ticketId),
-    });
+    let item: MergeQueueItem;
+    try {
+      item = await this.mergeQueue.approveMerge(ticketId, {
+        projectRoot,
+        engineType: project.engineType,
+        runIntegrator: (ctx) => this.runIntegratorSession(projectId, ctx),
+        isMainWorkspaceBusy: () => this.serialSharedLeases.has(projectId),
+        producerGuidance: options?.producerGuidance ?? null,
+        forceEscalated: options?.forceEscalated ?? false,
+        onMergeStageChange: this.createMergeStageObserver(projectId, ticketId),
+      });
+    } catch (err) {
+      if (err instanceof EffectLaterError) {
+        this.engine.markTicketReadyToMerge(ticketId);
+        this.effects.enqueue(
+          "merge_ticket",
+          ticketId,
+          { projectId, ticketId },
+          { delayMs: err.delayMs },
+        );
+        this.projectTicketState(ticketId);
+        const queuedItem = this.mergeQueue.getItem(ticketId);
+        if (queuedItem) {
+          return queuedItem;
+        }
+        throw err;
+      }
+      throw err;
+    }
     this.finalizeMergeOutcome(projectId, ticketId, item);
     this.effects.kick();
     return item;
@@ -4839,13 +4859,31 @@ export class SchedulingOrchestrator {
 
     if (ticketId && isMergeDecision) {
       const rawChoice = (normalized.choice ?? "").trim();
+      const rawOptions = Array.isArray(payload.options)
+        ? (payload.options as Array<{ id?: unknown; label?: unknown }>)
+        : [];
+      const matchedOpt = rawChoice
+        ? rawOptions.find(
+            (o) =>
+              (typeof o?.id === "string" && o.id.trim() === rawChoice) ||
+              (typeof o?.label === "string" && o.label.trim() === rawChoice),
+          )
+        : undefined;
+      const resolvedActionId =
+        typeof matchedOpt?.id === "string" && matchedOpt.id.trim()
+          ? matchedOpt.id.trim()
+          : rawChoice;
+
+      // Explicit Discard button ALWAYS discards even if the user also typed an explanatory note.
       const isDiscard =
-        rawChoice === "discard_merge" ||
-        (/discard|废弃|取消/i.test(chosenLabel) && !normalized.freeText);
+        resolvedActionId === "discard_merge" ||
+        (rawChoice.length > 0 && /discard|废弃|取消/i.test(rawChoice));
       const isGuidanceResume =
-        rawChoice === "resolve_with_guidance" ||
-        rawChoice === "escalate_retry_merge" ||
-        Boolean(normalized.freeText && !isDiscard);
+        !isDiscard &&
+        (resolvedActionId === "resolve_with_guidance" ||
+          resolvedActionId === "escalate_retry_merge" ||
+          (rawChoice.length > 0 && /指引|唤醒|继续解决/i.test(rawChoice)) ||
+          Boolean(normalized.freeText));
 
       if (isDiscard) {
         await this.discardTicketMerge(projectId, ticketId);

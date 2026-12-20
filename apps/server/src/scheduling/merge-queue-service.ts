@@ -17,7 +17,7 @@ import {
   isSafeResearchDocPath,
   isStrictReadOnlyResearchTicket,
 } from "./concurrency-policy.js";
-import { EffectLaterError } from "./effects-queue.js";
+import { EffectLaterError, EffectShutdownAbortError } from "./effects-queue.js";
 import {
   detectAndResolveMigrationPrefixCollision,
   findFilesWithConflictMarkers,
@@ -556,6 +556,12 @@ export class MergeQueueService {
     try {
       return await context.runIntegrator(params);
     } catch (err) {
+      if (err instanceof EffectShutdownAbortError) {
+        if (abortMergeOnDefer) {
+          await runGitExec(wtReal, ["merge", "--abort"], { throwOnError: false });
+        }
+        throw err;
+      }
       if (err instanceof EffectLaterError) {
         if (abortMergeOnDefer) {
           await runGitExec(wtReal, ["merge", "--abort"], { throwOnError: false });
@@ -747,9 +753,51 @@ export class MergeQueueService {
       }
     }
 
+    // Guard against unfinished merge/rebase/cherry-pick state or raw conflict markers BEFORE any auto-commit!
+    // Never run `git add -A && git commit` on a conflicted worktree (which would bake `<<<<<<< HEAD` markers into git history).
+    const wtConflictBeforeCommit = await this.inspectWorktreeConflictState(wtReal);
+    if (wtConflictBeforeCommit.hasInProgressOp) {
+      await runGitExec(wtReal, ["merge", "--abort"], { throwOnError: false });
+      await runGitExec(wtReal, ["rebase", "--abort"], { throwOnError: false });
+      await runGitExec(wtReal, ["cherry-pick", "--abort"], { throwOnError: false });
+    }
+    const postAbortConflictCheck = await this.inspectWorktreeConflictState(wtReal);
+    if (
+      postAbortConflictCheck.unmergedFiles.length > 0 ||
+      postAbortConflictCheck.filesWithMarkers.length > 0
+    ) {
+      const badFiles = Array.from(
+        new Set([
+          ...postAbortConflictCheck.unmergedFiles,
+          ...postAbortConflictCheck.filesWithMarkers,
+        ]),
+      );
+      return this.escalateToL2(
+        ticketId,
+        `检测到 Worktree 存在未解决的冲突标记 (${badFiles.join(", ")})，已阻止自动提交`,
+        badFiles,
+        undefined,
+        {
+          conflictClassification: "functional_conflict",
+          escalationReason: "functional_conflict",
+        },
+      );
+    }
+
+    // Re-check dirty status after safely aborting any leftover in-progress merge/rebase
+    const wtHasUncommittedAfterGuard = wtConflictBeforeCommit.hasInProgressOp
+      ? (await runGitExec(wtReal, ["status", "--porcelain"], { throwOnError: false })).stdout
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .filter(
+            (line) =>
+              !this.isHydratedNodeModulesStatusLine(rootReal, wtReal, line),
+          ).length > 0
+      : wtHasUncommitted;
+
     // Commit any remaining uncommitted changes in the worktree (excluding hydrated node_modules symlink)
     // before entering dirty-main 3-way merge or clean-main rebase.
-    if (wtHasUncommitted) {
+    if (wtHasUncommittedAfterGuard) {
       const stageRes = await runGitExec(wtReal, ["add", "-A"], { throwOnError: false });
       if (stageRes.exitCode === 0 && this.isHydratedNodeModulesSymlink(rootReal, wtReal, "node_modules")) {
         const inHead = await runGitExec(wtReal, ["ls-tree", "HEAD", "--", "node_modules"], {
@@ -765,11 +813,23 @@ export class MergeQueueService {
         throwOnError: false,
       });
       if (stagedCheck.stdout.trim().length > 0) {
-        await this.commitWorktreeWithFallback(wtReal, [
+        const commitRes = await this.commitWorktreeWithFallback(wtReal, [
           "commit",
           "-m",
           `chore(${ticket.id}): commit pending worktree changes before merge`,
         ]);
+        if (!commitRes.ok) {
+          return this.escalateToL2(
+            ticketId,
+            `提交 Worktree 未提交改动失败 (${commitRes.stderr || "git commit failed"})`,
+            [],
+            undefined,
+            {
+              conflictClassification: "environment_or_policy",
+              escalationReason: "environment_blocked",
+            },
+          );
+        }
       }
     }
 
@@ -937,6 +997,10 @@ export class MergeQueueService {
         conflictClassification: "environment_or_policy",
         escalationReason: "producer_approval_required",
       });
+      this.engine.markTicketMergeBlocked(
+        ticketId,
+        "已通过门禁验证，等待制作人审批合入主干",
+      );
       return this.getItem(ticketId)!;
     }
 
@@ -1039,27 +1103,33 @@ export class MergeQueueService {
         await runGitExec(rootReal, ["checkout", targetBranch]);
       }
 
-      // Step 5: Merge into target branch
-      if (latestQueue.mergeStrategy === "squash") {
-        await runGitExec(rootReal, ["merge", "--squash", ticket.branchName]);
-        const staged = await runGitExec(rootReal, ["diff", "--cached", "--name-only"], {
-          throwOnError: false,
-        });
-        if (staged.stdout.length > 0) {
+      // Step 5: Merge into target branch (abort cleanly on failure so main is never left half-merged!)
+      try {
+        if (latestQueue.mergeStrategy === "squash") {
+          await runGitExec(rootReal, ["merge", "--squash", ticket.branchName]);
+          const staged = await runGitExec(rootReal, ["diff", "--cached", "--name-only"], {
+            throwOnError: false,
+          });
+          if (staged.stdout.length > 0) {
+            await runGitExec(rootReal, [
+              "commit",
+              "-m",
+              `feat(${ticket.id}): ${ticket.title}`,
+            ]);
+          }
+        } else {
           await runGitExec(rootReal, [
-            "commit",
+            "merge",
+            "--no-ff",
             "-m",
-            `feat(${ticket.id}): ${ticket.title}`,
+            `Merge ticket ${ticket.id}: ${ticket.title}`,
+            ticket.branchName,
           ]);
         }
-      } else {
-        await runGitExec(rootReal, [
-          "merge",
-          "--no-ff",
-          "-m",
-          `Merge ticket ${ticket.id}: ${ticket.title}`,
-          ticket.branchName,
-        ]);
+      } catch (mergeErr) {
+        await runGitExec(rootReal, ["merge", "--abort"], { throwOnError: false });
+        await runGitExec(rootReal, ["reset", "--merge"], { throwOnError: false });
+        throw mergeErr;
       }
     } finally {
       restoreParkedRuntimeLedgers();
@@ -1323,17 +1393,77 @@ export class MergeQueueService {
     });
   }
 
+  private async inspectWorktreeConflictState(wtReal: string): Promise<{
+    hasInProgressOp: boolean;
+    unmergedFiles: string[];
+    filesWithMarkers: string[];
+  }> {
+    let hasInProgressOp = false;
+    try {
+      const gitDirRaw = (
+        await runGitExec(wtReal, ["rev-parse", "--git-dir"], { throwOnError: false })
+      ).stdout.trim();
+      if (gitDirRaw) {
+        const absGitDir = path.isAbsolute(gitDirRaw)
+          ? gitDirRaw
+          : path.resolve(wtReal, gitDirRaw);
+        hasInProgressOp =
+          fs.existsSync(path.join(absGitDir, "MERGE_HEAD")) ||
+          fs.existsSync(path.join(absGitDir, "REBASE_HEAD")) ||
+          fs.existsSync(path.join(absGitDir, "CHERRY_PICK_HEAD")) ||
+          fs.existsSync(path.join(absGitDir, "rebase-merge")) ||
+          fs.existsSync(path.join(absGitDir, "rebase-apply"));
+      }
+    } catch {}
+
+    const unmergedRes = await runGitExec(
+      wtReal,
+      ["diff", "--name-only", "--diff-filter=U"],
+      { throwOnError: false },
+    );
+    const unmergedFiles = unmergedRes.stdout
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const [modifiedRes, stagedRes, untrackedRes] = await Promise.all([
+      runGitExec(wtReal, ["diff", "--name-only"], { throwOnError: false }),
+      runGitExec(wtReal, ["diff", "--cached", "--name-only"], { throwOnError: false }),
+      runGitExec(wtReal, ["ls-files", "--others", "--exclude-standard"], {
+        throwOnError: false,
+      }),
+    ]);
+    const candidateFiles = Array.from(
+      new Set(
+        [
+          ...unmergedFiles,
+          ...modifiedRes.stdout.split(/\r?\n/),
+          ...stagedRes.stdout.split(/\r?\n/),
+          ...untrackedRes.stdout.split(/\r?\n/),
+        ]
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    );
+    const filesWithMarkers =
+      candidateFiles.length > 0
+        ? findFilesWithConflictMarkers(wtReal, candidateFiles)
+        : [];
+    return { hasInProgressOp, unmergedFiles, filesWithMarkers };
+  }
+
   private async commitWorktreeWithFallback(
     wtReal: string,
     args: string[],
-  ): Promise<void> {
+  ): Promise<{ ok: boolean; stderr: string }> {
     const res = await runGitExec(wtReal, args, { throwOnError: false });
-    if (res.exitCode === 0) return;
-    await runGitExec(
+    if (res.exitCode === 0) return { ok: true, stderr: "" };
+    const fallback = await runGitExec(
       wtReal,
       ["-c", "user.name=GameStudio Merge", "-c", "user.email=merge@gamestudio.local", ...args],
       { throwOnError: false },
     );
+    return { ok: fallback.exitCode === 0, stderr: fallback.stderr || res.stderr };
   }
 
   private async runConflictResolutionLoop(params: {
@@ -1663,28 +1793,43 @@ export class MergeQueueService {
       const wtDirtyCheck = await runGitExec(params.wtReal, ["status", "--porcelain"], {
         throwOnError: false,
       });
+      let targetMergedIntoHead = false;
+      if (!mergeHeadExists) {
+        const ancestorCheck = await runGitExec(
+          params.wtReal,
+          ["merge-base", "--is-ancestor", params.mergeTarget, "HEAD"],
+          { throwOnError: false },
+        );
+        targetMergedIntoHead = ancestorCheck.exitCode === 0;
+      }
+
       const resolvedSilently =
         !res.resolved &&
         res.exitedWithoutToolCall === true &&
         remainingUnmergedFiles.length === 0 &&
         filesWithMarkers.length === 0 &&
-        (!mergeHeadExists || wtDirtyCheck.stdout.trim().length > 0);
+        (mergeHeadExists || targetMergedIntoHead);
 
       if (
         (res.resolved || resolvedSilently) &&
         remainingUnmergedFiles.length === 0 &&
-        filesWithMarkers.length === 0
+        filesWithMarkers.length === 0 &&
+        (mergeHeadExists || targetMergedIntoHead)
       ) {
         if (mergeHeadExists) {
           if (wtDirtyCheck.stdout.trim().length > 0) {
             await runGitExec(params.wtReal, ["add", "-A"], { throwOnError: false });
           }
-          await this.commitWorktreeWithFallback(params.wtReal, [
+          const commitRes = await this.commitWorktreeWithFallback(params.wtReal, [
             "commit",
             "--no-edit",
             "-m",
             `Merge ${params.mergeTarget} for ${params.ticketId}`,
           ]);
+          if (!commitRes.ok) {
+            lastFailureSummary = `L1 提交合并结果失败: ${commitRes.stderr || "git commit failed"}`;
+            continue;
+          }
         }
         this.appendAuditRecord(params.ticketId, {
           attempt: attempts,
@@ -1903,16 +2048,35 @@ export class MergeQueueService {
           }
 
           if (res.resolved) {
-            const st = await runGitExec(wtReal, ["status", "--porcelain"], {
-              throwOnError: false,
-            });
-            if (st.stdout.trim().length > 0) {
-              await runGitExec(wtReal, ["add", "-A"], { throwOnError: false });
-              await this.commitWorktreeWithFallback(wtReal, [
-                "commit",
-                "-m",
-                `chore(${ticketId}): apply L1 gate fix`,
-              ]);
+            const gateConflictCheck = await this.inspectWorktreeConflictState(wtReal);
+            if (
+              gateConflictCheck.hasInProgressOp ||
+              gateConflictCheck.unmergedFiles.length > 0 ||
+              gateConflictCheck.filesWithMarkers.length > 0
+            ) {
+              lastFailureSummary = "L1 门禁修复后工作区仍残留未解决冲突标记";
+            } else {
+              const st = await runGitExec(wtReal, ["status", "--porcelain"], {
+                throwOnError: false,
+              });
+              if (st.stdout.trim().length > 0) {
+                await runGitExec(wtReal, ["add", "-A"], { throwOnError: false });
+                if (this.isHydratedNodeModulesSymlink(rootReal, wtReal, "node_modules")) {
+                  const inHead = await runGitExec(wtReal, ["ls-tree", "HEAD", "--", "node_modules"], {
+                    throwOnError: false,
+                  });
+                  if (!inHead.stdout.trim()) {
+                    await runGitExec(wtReal, ["reset", "-q", "HEAD", "--", "node_modules"], {
+                      throwOnError: false,
+                    });
+                  }
+                }
+                await this.commitWorktreeWithFallback(wtReal, [
+                  "commit",
+                  "-m",
+                  `chore(${ticketId}): apply L1 gate fix`,
+                ]);
+              }
             }
             gateReport = await this.runWorktreeGate(
               wtReal,
@@ -2398,6 +2562,10 @@ export class MergeQueueService {
           conflictClassification: "environment_or_policy",
           escalationReason: "producer_approval_required",
         });
+        this.engine.markTicketMergeBlocked(
+          ticketId,
+          "已通过门禁验证，等待制作人审批合入主干",
+        );
         return this.getItem(ticketId)!;
       }
 
