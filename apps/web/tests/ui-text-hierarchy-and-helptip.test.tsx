@@ -74,17 +74,17 @@ function extractCssVars(block: string): Record<string, string> {
 }
 
 describe("1. help-circle Studio Craft Icon & Help Copy Dictionary", () => {
-  it("registers bespoke help-circle Studio Craft icon with viewBox 0 0 256 256 and zero hex colors", () => {
+  it("registers help-circle Lucide icon with viewBox 0 0 24 24 and zero hex colors", () => {
     const entry = STUDIO_ICON_REGISTRY["help-circle"];
     expect(entry).toBeDefined();
-    expect(entry.source).toBe("studio-craft");
+    expect(entry.source).toBe("lucide");
 
     const { container } = render(
       <StudioIcon name={"help-circle" as keyof typeof STUDIO_ICON_REGISTRY} size="sm" />,
     );
     const svg = container.querySelector("svg");
     expect(svg).not.toBeNull();
-    expect(svg?.getAttribute("viewBox")).toBe("0 0 256 256");
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 24 24");
     expect(container.innerHTML).not.toMatch(/#[0-9a-fA-F]{3,6}/);
   });
 

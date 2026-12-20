@@ -177,48 +177,48 @@ describe("1. Reference Graphite Palette, Default Dark Theme & One-Time Storage M
     expect(readInitialStudioPalette(versionedStorage)).toBe("warm");
   });
 
-  it("matches exact reference graphite color tokens in index.css and neutral swatches in palettes.ts", () => {
+  it("matches Orca-inspired neutral color tokens in index.css and neutral swatches in palettes.ts", () => {
     const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
     const darkVars = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="dark"]'));
     const lightVars = extractCssVars(extractCssBlock(indexCss, 'html[data-theme="light"]'));
 
-    expect(darkVars["--gs-bg"]).toBe("#181818");
-    expect(darkVars["--gs-sidebar"]).toBe("#212121");
-    expect(darkVars["--gs-topbar-bg"]).toBe("var(--gs-sidebar)");
-    expect(darkVars["--gs-surface"]).toBe("#242424");
-    expect(darkVars["--gs-surface-subtle"]).toBe("#2d2d2d");
-    expect(darkVars["--gs-surface-hover"]).toBe("#363636");
-    expect(darkVars["--gs-surface-elevated"]).toBe("#2a2a2a");
-    expect(darkVars["--gs-composer"]).toBe("#252525");
-    expect(darkVars["--gs-text"]).toBe("#e8e8e8");
-    expect(darkVars["--gs-text-secondary"]).toBe("#b4b4b4");
-    expect(darkVars["--gs-text-muted"]).toBe("#8e8e8e");
-    expect(darkVars["--gs-accent"]).toBe("#ececec");
-    expect(darkVars["--gs-accent-fg"]).toBe("#181818");
-    expect(darkVars["--gs-code-text"]).toBe("#93b4d0");
-    expect(darkVars["--gs-terminal-bg"]).toBe("#141414");
-    expect(darkVars["--gs-terminal-header"]).toBe("#1e1e1e");
+    expect(darkVars["--gs-bg"]).toBe("#0a0a0a");
+    expect(darkVars["--gs-sidebar"]).toBe("#171717");
+    expect(darkVars["--gs-topbar-bg"]).toBe("var(--gs-bg)");
+    expect(darkVars["--gs-surface"]).toBe("#141414");
+    expect(darkVars["--gs-surface-subtle"]).toBe("#1f1f1f");
+    expect(darkVars["--gs-surface-hover"]).toBe("#2a2a2a");
+    expect(darkVars["--gs-surface-elevated"]).toBe("#1c1c1c");
+    expect(darkVars["--gs-composer"]).toBe("#141414");
+    expect(darkVars["--gs-text"]).toBe("#f0f0f0");
+    expect(darkVars["--gs-text-secondary"]).toBe("#b8b8b8");
+    expect(darkVars["--gs-text-muted"]).toBe("#949494");
+    expect(darkVars["--gs-accent"]).toBe("#e5e5e5");
+    expect(darkVars["--gs-accent-fg"]).toBe("#171717");
+    expect(darkVars["--gs-code-text"]).toBe("#4493f8");
+    expect(darkVars["--gs-terminal-bg"]).toBe("#080808");
+    expect(darkVars["--gs-terminal-header"]).toBe("#141414");
 
-    expect(lightVars["--gs-bg"]).toBe("#fafafa");
-    expect(lightVars["--gs-sidebar"]).toBe("#f2f2f2");
-    expect(lightVars["--gs-topbar-bg"]).toBe("var(--gs-sidebar)");
+    expect(lightVars["--gs-bg"]).toBe("#ffffff");
+    expect(lightVars["--gs-sidebar"]).toBe("#f5f5f5");
+    expect(lightVars["--gs-topbar-bg"]).toBe("var(--gs-bg)");
     expect(lightVars["--gs-surface"]).toBe("#ffffff");
-    expect(lightVars["--gs-accent"]).toBe("#181818");
-    expect(lightVars["--gs-code-text"]).toBe("#27547a");
+    expect(lightVars["--gs-accent"]).toBe("#171717");
+    expect(lightVars["--gs-code-text"]).toBe("#0969da");
 
     const neutral = STUDIO_PALETTES[0]!;
     expect(neutral.id).toBe("neutral");
     expect(neutral.swatches.dark).toEqual({
-      bg: "#181818",
-      sidebar: "#212121",
-      surface: "#242424",
-      accent: "#ececec",
+      bg: "#0a0a0a",
+      sidebar: "#171717",
+      surface: "#141414",
+      accent: "#e5e5e5",
     });
     expect(neutral.swatches.light).toEqual({
-      bg: "#fafafa",
-      sidebar: "#f2f2f2",
+      bg: "#ffffff",
+      sidebar: "#f5f5f5",
       surface: "#ffffff",
-      accent: "#181818",
+      accent: "#171717",
     });
 
     const desktopDockBlock = extractCssBlock(indexCss, ".gs-desktop-dock");

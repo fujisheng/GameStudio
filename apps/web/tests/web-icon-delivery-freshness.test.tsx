@@ -262,11 +262,11 @@ describe("Web Icon Upgrade Delivery & Cache Freshness (tkt-f9a87e6d)", () => {
     expect(within(popover).getByTestId("server-stale-warning")).toBeInTheDocument();
     expect(within(popover).getByTestId("reload-latest-web-button")).toBeInTheDocument();
 
-    // Verify rendered icons in the shell use the upgraded 256x256 StudioIcon system
+    // Verify rendered icons in the shell use the unified 24x24 StudioIcon system
     const studioIcons = container.querySelectorAll("svg[data-studio-icon]");
     expect(studioIcons.length).toBeGreaterThan(5);
     for (const svg of Array.from(studioIcons)) {
-      expect(svg.getAttribute("viewBox")).toBe("0 0 256 256");
+      expect(svg.getAttribute("viewBox")).toBe("0 0 24 24");
     }
   });
 

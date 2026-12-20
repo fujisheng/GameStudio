@@ -44,8 +44,8 @@ describe("Native App Shell contracts & Capacitor bridge", () => {
     expect(manifest.display).toBe("standalone");
     expect(manifest.display_override).toContain("standalone");
     expect(manifest.start_url).toBe("/");
-    expect(manifest.background_color).toBe("#181818");
-    expect(manifest.theme_color).toBe("#181818");
+    expect(manifest.background_color).toBe("#0a0a0a");
+    expect(manifest.theme_color).toBe("#0a0a0a");
     expect(manifest.icons?.some((icon) => icon.src === "/icon.svg")).toBe(true);
 
     const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");

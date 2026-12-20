@@ -417,6 +417,7 @@ describe("2. Offline Fonts & CSS Token Contracts", () => {
     expect(fontsCss).toContain("size-adjust:");
 
     for (const family of [
+      '"GS Geist"',
       '"GS Inter"',
       '"GS Plus Jakarta Sans"',
       '"GS IBM Plex Sans"',
@@ -531,7 +532,7 @@ describe("3. Settings UI Integration, Independent Switching, Persistence & Foote
     );
     expect(document.documentElement.style.getPropertyValue("--gs-ui-font-size")).toBe("15px");
     expect(document.documentElement.style.getPropertyValue("--gs-font-chat")).toContain(
-      "GS Inter",
+      "GS Geist",
     );
     expect(document.documentElement.style.getPropertyValue("--gs-font-mono")).toContain(
       "GS JetBrains Mono",

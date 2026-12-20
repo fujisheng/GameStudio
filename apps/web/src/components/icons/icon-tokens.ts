@@ -27,7 +27,7 @@ export type StudioIconCategory =
   | "domain"
   | "brand";
 
-export type StudioIconSource = "studio-craft";
+export type StudioIconSource = "lucide" | "studio-craft";
 
 /**
  * Optical icon sizing aligned to the 4/8px grid (with 14px inline step for
@@ -70,41 +70,42 @@ export function resolveIconWeight(
 }
 
 /**
- * SF-Symbols-inspired optical stroke compensation engine on the 256x256 viewBox.
- * Dynamically scales stroke weight inversely with pixel size so rendered CSS
- * stroke thickness stays crisp (1.03px–1.55px) without sub-pixel blur at 12–16px.
+ * Optical stroke compensation engine on the unified 24x24 Lucide viewBox
+ * (aligned with Orca's crisp outline grammar: ~1.75 at 16px, lighter in menus,
+ * firmer on active/bold actions).
  */
 export function resolveOpticalStrokeWidth(
   weight: IconWeight = "regular",
   pixelSize: number = ICON_SIZE_PX.md,
 ): number {
-  const px = Number.isFinite(pixelSize) && pixelSize > 0 ? pixelSize : ICON_SIZE_PX.md;
+  const px =
+    Number.isFinite(pixelSize) && pixelSize > 0 ? pixelSize : ICON_SIZE_PX.md;
   let base: number;
   if (px <= 12) {
-    base = 22;
+    base = 2.0;
   } else if (px <= 14) {
-    base = 20.5;
+    base = 1.85;
   } else if (px <= 16) {
-    base = 19;
+    base = 1.75;
   } else if (px <= 20) {
-    base = 17.5;
+    base = 1.65;
   } else {
-    base = 16;
+    base = 1.5;
   }
 
   let mult = 1;
   switch (weight) {
     case "thin":
-      mult = 0.7;
+      mult = 0.78;
       break;
     case "light":
-      mult = 0.85;
+      mult = 0.86;
       break;
     case "bold":
-      mult = 1.24;
+      mult = 1.28;
       break;
     case "fill":
-      mult = 1.05;
+      mult = 1.15;
       break;
     case "regular":
     case "duotone":
@@ -112,7 +113,7 @@ export function resolveOpticalStrokeWidth(
       mult = 1;
       break;
   }
-  return Number((base * mult).toFixed(1));
+  return Number((base * mult).toFixed(2));
 }
 
 export function resolveIconToneClass(tone: IconTone = "inherit"): string {
