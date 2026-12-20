@@ -146,13 +146,13 @@ function ToolPluginSidebarEntries({
             data-active={isActive ? "true" : "false"}
             onClick={() => onTogglePluginDock(plugin.id)}
             title={nav.title}
-            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition"
+            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] font-medium tracking-[-0.012em] transition"
           >
             <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
               <StudioIcon
                 name={nav.icon}
                 size="md"
-                weight={isActive ? "duotone" : "regular"}
+                weight={isActive ? "bold" : "regular"}
                 tone={isActive ? "primary" : "muted"}
               />
               <span className="truncate">{nav.label}</span>
@@ -1140,8 +1140,8 @@ export function AppShell() {
         }
         className={`gs-sidebar gs-chrome gs-desktop-sidebar relative lg:z-10 hidden lg:flex lg:shrink-0 lg:flex-col ${
           leftSidebarCollapsed
-            ? "lg:w-0 border-r-0 overflow-hidden"
-            : "lg:w-[var(--gs-left-sidebar-w)] border-r"
+            ? "lg:w-0 overflow-hidden"
+            : "lg:w-[var(--gs-left-sidebar-w)]"
         }`}
       >
         <div className="flex h-full w-full flex-col overflow-hidden">
@@ -1151,21 +1151,21 @@ export function AppShell() {
           >
         <div
           data-tauri-drag-region
-          className={`flex h-11 shrink-0 items-center justify-between gap-2 min-w-0 overflow-hidden ${
-            isMacDesktop ? "pl-[78px]" : "pl-3.5"
-          } pr-3`}
+          className={`flex shrink-0 items-center justify-between gap-2 min-w-0 overflow-hidden ${
+            isMacDesktop ? "h-10 pl-[78px]" : "h-9 pl-3"
+          } pr-2.5`}
         >
           <div data-tauri-drag-region className="flex items-center gap-2 min-w-0 shrink-0">
             <span
               data-tauri-drag-region
-              className="gs-brand-mark h-6 w-6 shrink-0"
+              className="gs-brand-mark h-5 w-5 rounded-[6px] shrink-0"
               aria-hidden="true"
             >
-              <StudioIcon name="brand-mark" size="md" weight="fill" />
+              <StudioIcon name="brand-mark" size="sm" weight="fill" />
             </span>
             <span
               data-tauri-drag-region
-              className="text-[13.5px] font-semibold tracking-[-0.02em] whitespace-nowrap shrink-0 text-[var(--gs-text)]"
+              className="text-[13px] font-semibold tracking-[-0.02em] whitespace-nowrap shrink-0 text-[var(--gs-text)]"
             >
               GameStudio
             </span>
@@ -1173,7 +1173,7 @@ export function AppShell() {
           <div
             data-tauri-drag-region
             title={runtimeStatusSignal.label}
-            className="gs-sidebar-runtime-pill flex items-center gap-1.5 rounded-full bg-[var(--gs-surface-subtle)]/80 px-2 py-0.5 text-[10.5px] gs-text-muted shrink min-w-0 max-w-[104px]"
+            className="gs-sidebar-runtime-pill flex items-center gap-1.5 text-[11px] gs-text-muted shrink min-w-0 max-w-[104px]"
           >
             <StatusSignalIndicator signal={runtimeStatusSignal} />
             <span
@@ -1188,7 +1188,7 @@ export function AppShell() {
 
         <nav
           ref={sidebarNavScrollRef}
-          className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-2.5 pb-3 pt-2.5 space-y-3.5 text-[13px]"
+          className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane gs-scroll-feather px-2 pb-3 pt-2 space-y-3.5 text-[13px]"
         >
           {/* 全局通用区：跨项目共享的决策入口与通用能力库（独立于具体游戏项目） */}
           <div data-testid="sidebar-global-section" className="space-y-1">
@@ -1201,13 +1201,13 @@ export function AppShell() {
                 data-testid="nav-global-board"
                 data-active={activeTab === "global_board" ? "true" : "false"}
                 onClick={() => setActiveTab("global_board")}
-                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition"
+                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] font-medium tracking-[-0.012em] transition"
               >
                 <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                   <StudioIcon
                     name="layers"
                     size="md"
-                    weight={activeTab === "global_board" ? "duotone" : "regular"}
+                    weight={activeTab === "global_board" ? "bold" : "regular"}
                     tone={activeTab === "global_board" ? "primary" : "muted"}
                   />
                   <span className="truncate">项目总览</span>
@@ -1224,13 +1224,13 @@ export function AppShell() {
                 data-testid="nav-global-chat"
                 data-active={activeTab === "global_chat" ? "true" : "false"}
                 onClick={() => setActiveTab("global_chat")}
-                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition"
+                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] font-medium tracking-[-0.012em] transition"
               >
                 <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                   <StudioIcon
                     name="sparkles"
                     size="md"
-                    weight={activeTab === "global_chat" ? "duotone" : "regular"}
+                    weight={activeTab === "global_chat" ? "bold" : "regular"}
                     tone={activeTab === "global_chat" ? "primary" : "muted"}
                   />
                   <span className="truncate">通用调度</span>
@@ -1246,14 +1246,20 @@ export function AppShell() {
                 data-testid="nav-triage"
                 data-active={activeTab === "triage" || activeTab === "inbox" ? "true" : "false"}
                 onClick={() => setActiveTab("triage")}
-                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition"
+                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] font-medium tracking-[-0.012em] transition"
               >
                 <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                   <StudioIcon
                     name="zap"
                     size="md"
-                    weight={activeTab === "triage" || activeTab === "inbox" ? "duotone" : "regular"}
-                    tone="warning"
+                    weight={activeTab === "triage" || activeTab === "inbox" ? "bold" : "regular"}
+                    tone={
+                      triageCount > 0
+                        ? "warning"
+                        : activeTab === "triage" || activeTab === "inbox"
+                          ? "primary"
+                          : "muted"
+                    }
                   />
                   <span className="truncate">待我拍板</span>
                 </span>
@@ -1269,13 +1275,13 @@ export function AppShell() {
                 data-testid="nav-global-capabilities"
                 data-active={activeTab === "capabilities" ? "true" : "false"}
                 onClick={() => setActiveTab("capabilities")}
-                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition"
+                className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[13px] font-medium tracking-[-0.012em] transition"
               >
                 <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                   <StudioIcon
                     name="blocks"
                     size="md"
-                    weight={activeTab === "capabilities" ? "duotone" : "regular"}
+                    weight={activeTab === "capabilities" ? "bold" : "regular"}
                     tone={activeTab === "capabilities" ? "primary" : "muted"}
                   />
                   <span className="truncate">通用能力库</span>
@@ -1605,7 +1611,7 @@ export function AppShell() {
                               : undefined
                           }
                           aria-hidden={!isExpanded}
-                          className="ml-3 border-l border-[var(--gs-hairline)] pl-2.5 py-1 space-y-0.5"
+                          className="ml-3 border-l border-[var(--gs-hairline)] pl-2 py-0.5 space-y-0.5"
                         >
                           {/* 项目研发主链路 */}
                           <button
@@ -1621,13 +1627,13 @@ export function AppShell() {
                             data-active={isChatActive ? "true" : "false"}
                             data-unread={isChatUnread ? "true" : "false"}
                             onClick={() => openSubviewAndMarkSeen("chat")}
-                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                               <StudioIcon
                                 name="message"
                                 size="md"
-                                weight={isChatActive ? "duotone" : "regular"}
+                                weight={isChatActive ? "bold" : "regular"}
                                 tone={isChatActive ? "primary" : "muted"}
                               />
                               <span className="truncate">总控对话</span>
@@ -1659,13 +1665,13 @@ export function AppShell() {
                             data-active={isBoardActive ? "true" : "false"}
                             data-unread={isBoardUnread ? "true" : "false"}
                             onClick={() => openSubviewAndMarkSeen("board")}
-                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                               <StudioIcon
                                 name="kanban"
                                 size="md"
-                                weight={isBoardActive ? "duotone" : "regular"}
+                                weight={isBoardActive ? "bold" : "regular"}
                                 tone={isBoardActive ? "primary" : "muted"}
                               />
                               <span className="truncate">任务看板</span>
@@ -1697,13 +1703,13 @@ export function AppShell() {
                             data-active={isReportsActive ? "true" : "false"}
                             data-unread={isReportsUnread ? "true" : "false"}
                             onClick={() => openSubviewAndMarkSeen("reports")}
-                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                               <StudioIcon
                                 name="file-text"
                                 size="md"
-                                weight={isReportsActive ? "duotone" : "regular"}
+                                weight={isReportsActive ? "bold" : "regular"}
                                 tone={isReportsActive ? "primary" : "muted"}
                               />
                               <span className="truncate">任务报告</span>
@@ -1722,9 +1728,6 @@ export function AppShell() {
                             )}
                           </button>
 
-                          {/* 项目资产与扩展 */}
-                          <div className="my-1 border-t border-[var(--gs-hairline)] opacity-70" aria-hidden="true" />
-
                           <button
                             type="button"
                             tabIndex={isExpanded ? 0 : -1}
@@ -1738,13 +1741,13 @@ export function AppShell() {
                             data-active={isKnowledgeActive ? "true" : "false"}
                             data-unread={isKnowledgeUnread ? "true" : "false"}
                             onClick={() => openSubviewAndMarkSeen("knowledge")}
-                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                               <StudioIcon
                                 name="book-open"
                                 size="md"
-                                weight={isKnowledgeActive ? "duotone" : "regular"}
+                                weight={isKnowledgeActive ? "bold" : "regular"}
                                 tone={isKnowledgeActive ? "primary" : "muted"}
                               />
                               <span className="truncate">Wiki</span>
@@ -1776,13 +1779,13 @@ export function AppShell() {
                             data-active={isSkillsActive ? "true" : "false"}
                             data-unread={isSkillsUnread ? "true" : "false"}
                             onClick={() => openSubviewAndMarkSeen("skills")}
-                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                               <StudioIcon
                                 name="sliders"
                                 size="md"
-                                weight={isSkillsActive ? "duotone" : "regular"}
+                                weight={isSkillsActive ? "bold" : "regular"}
                                 tone={isSkillsActive ? "primary" : "muted"}
                               />
                               <span className="truncate">项目能力</span>
@@ -1814,13 +1817,13 @@ export function AppShell() {
                             data-active={isPreviewActive ? "true" : "false"}
                             data-unread={isPreviewUnread ? "true" : "false"}
                             onClick={() => openSubviewAndMarkSeen("preview")}
-                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-[12px] transition"
+                            className="gs-sidebar-leaf flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[12.5px] transition"
                           >
                             <span className="inline-flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
                               <StudioIcon
                                 name="gamepad"
                                 size="md"
-                                weight={isPreviewActive ? "duotone" : "regular"}
+                                weight={isPreviewActive ? "bold" : "regular"}
                                 tone={isPreviewActive ? "primary" : "muted"}
                               />
                               <span className="truncate">预览</span>
@@ -2075,7 +2078,7 @@ export function AppShell() {
               data-motion-state={accountMenuPresence.phase}
               role="menu"
               aria-label="账户与设置菜单"
-              className="gs-surface-elevated gs-popover absolute bottom-14 left-2 right-2 z-50 rounded-xl border p-1.5 text-xs space-y-0.5"
+              className="gs-surface-elevated gs-popover absolute bottom-14 left-2 right-2 z-50 rounded-[12px] border p-1.5 text-xs space-y-0.5"
             >
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 border-b border-[var(--gs-border)] mb-1">
                 <div className="min-w-0">
@@ -2312,7 +2315,7 @@ export function AppShell() {
                 setQuotaPopoverOpen(false);
                 setAccountMenuOpen((v) => !v);
               }}
-              className={`flex flex-1 min-w-0 overflow-hidden items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left transition ${
+              className={`flex flex-1 min-w-0 overflow-hidden items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
                 accountMenuOpen ? "gs-nav-item-active" : "gs-nav-item"
               }`}
             >
@@ -2398,13 +2401,24 @@ export function AppShell() {
         )}
       </aside>
 
-      {/* 中间主体区：超薄单顶栏 + 纯净会话 / 看板 / 知识库 */}
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+      {/* 中间主体区：Orca 风格圆角 Shell Card + 36px 极简顶栏 + 纯净画布 */}
+      <div
+        data-shell-card-wrapper="true"
+        className={`flex-1 min-w-0 min-h-0 flex flex-col lg:py-[var(--gs-shell-inset)] lg:pr-[var(--gs-shell-inset)] ${
+          leftSidebarCollapsed ? "lg:pl-[var(--gs-shell-inset)]" : "lg:pl-0"
+        }`}
+      >
+        <div
+          data-shell-card="true"
+          className="gs-shell-card flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden lg:rounded-[var(--gs-shell-radius)] lg:border lg:border-[var(--gs-border)]"
+        >
         <header
           data-tauri-drag-region
-          className={`gs-topbar gs-chrome hidden lg:flex h-11 shrink-0 items-center justify-between gap-3 border-b overflow-hidden ${
-            isMacDesktop && leftSidebarCollapsed ? "pl-[78px]" : "pl-3.5"
-          } pr-5 text-xs transition-[padding-left] duration-[var(--gs-dur-panel)]`}
+          className={`gs-topbar gs-chrome hidden lg:flex shrink-0 items-center justify-between gap-3 border-b border-[var(--gs-hairline)] overflow-hidden ${
+            isMacDesktop ? "h-10" : "h-9"
+          } ${
+            isMacDesktop && leftSidebarCollapsed ? "pl-[78px]" : "pl-2.5"
+          } pr-3.5 text-xs transition-[padding-left] duration-[var(--gs-dur-panel)]`}
         >
           <div data-tauri-drag-region className="flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
             <button
@@ -2430,12 +2444,12 @@ export function AppShell() {
                   return next;
                 });
               }}
-              className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
+              className="gs-icon-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
             >
               {leftSidebarCollapsed ? (
-                <StudioIcon name="panel-left-open" size="md" weight="duotone" />
+                <StudioIcon name="panel-left-open" size="md" weight="regular" />
               ) : (
-                <StudioIcon name="panel-left-close" size="md" weight="duotone" />
+                <StudioIcon name="panel-left-close" size="md" weight="regular" />
               )}
             </button>
             {navigationBackTarget && (
@@ -2447,7 +2461,7 @@ export function AppShell() {
                   aria-label={`返回 ${navigationBackTarget.label}`}
                   title={`返回 ${navigationBackTarget.label} (${isMacDesktop ? "⌘[" : "Alt+←"})`}
                   onClick={() => goBackNavigation()}
-                  className="gs-icon-btn gs-btn-ghost inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)] transition"
+                  className="gs-icon-btn inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
                 >
                   <StudioIcon name="arrow-left" size="sm" />
                 </button>
@@ -2763,16 +2777,16 @@ export function AppShell() {
                     inGlobalView ? "global_queue" : "project",
                   )
                 }
-                  className={`gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg border transition ${
+                  className={`gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent transition ${
                     executionDrawerOpen
-                      ? "bg-[var(--gs-surface-hover)] border-[var(--gs-border-strong)] text-[var(--gs-text)]"
-                      : "gs-btn-ghost"
+                      ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
+                      : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
                   }`}
                 >
                   {executionDrawerOpen ? (
-                    <StudioIcon name="panel-right-close" size="md" weight="duotone" />
+                    <StudioIcon name="panel-right-close" size="md" weight="regular" />
                   ) : (
-                    <StudioIcon name="panel-right-open" size="md" weight="duotone" />
+                    <StudioIcon name="panel-right-open" size="md" weight="regular" />
                   )}
               </button>
             )}
@@ -2929,6 +2943,7 @@ export function AppShell() {
             </Suspense>
           </div>
         </main>
+        </div>
       </div>
 
       {/* 并排推开式右侧栏（按需展开）+ 通用插件停靠宿主 + 专业模式任务检查器 + 弹窗 */}
