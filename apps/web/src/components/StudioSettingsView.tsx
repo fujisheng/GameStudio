@@ -1053,7 +1053,7 @@ export function StudioSettingsView() {
               placeholder="搜索设置…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="gs-input h-9 sm:h-8 w-full rounded-xl border pl-7 pr-7 text-base sm:text-xs"
+              className="gs-input h-9 sm:h-8 w-full rounded-lg border pl-7 pr-7 text-base sm:text-xs"
             />
             {searchQuery && (
               <button
@@ -1100,19 +1100,19 @@ export function StudioSettingsView() {
                           block: "nearest",
                         });
                       }}
-                      className={`flex min-h-[36px] md:min-h-0 md:w-full min-w-0 items-center gap-2.5 rounded-full md:rounded-xl border px-3.5 md:px-3 py-2 text-left transition shrink-0 ${
+                      className={`flex min-h-[36px] md:min-h-0 md:w-full min-w-0 items-center gap-2.5 rounded-full md:rounded-md border px-3.5 md:px-2.5 py-2 md:py-1.5 text-left transition shrink-0 ${
                         active
-                          ? "gs-nav-item-active border-[var(--gs-accent)] md:border-[var(--gs-border)]"
+                          ? "gs-nav-item-active border-[var(--gs-accent)] md:border-transparent"
                           : "gs-nav-item border-[var(--gs-border)] md:border-transparent"
                       }`}
                     >
                       <StudioIcon
                         name={item.icon}
                         size="md"
-                        weight={active ? "duotone" : "regular"}
+                        weight={active ? "bold" : "regular"}
                         tone={active ? "primary" : "muted"}
                       />
-                      <span className="text-xs font-medium truncate">
+                      <span className="text-[13px] font-medium truncate">
                         {item.label}
                       </span>
                     </button>

@@ -9,13 +9,13 @@ export const CHAT_CANVAS_SCROLL_CLASS =
   "gs-scroll-feather flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain gs-scroll-pane bg-[var(--gs-bg)] px-3.5 sm:px-8 py-4 sm:py-6";
 
 export const CHAT_USER_BUBBLE_CANVAS_CLASS =
-  "gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[18px] rounded-br-[5px] px-4 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere]";
+  "gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-2xl rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]";
 
 export const CHAT_USER_BUBBLE_COMPACT_CLASS =
-  "gs-user-bubble gs-selectable gs-chat-prose-compact max-w-[88%] min-w-0 rounded-[16px] rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]";
+  "gs-user-bubble gs-selectable gs-chat-prose-compact max-w-[88%] min-w-0 rounded-2xl rounded-br-[4px] px-3 py-1.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere]";
 
 export const CHAT_ASSISTANT_AVATAR_CLASS =
-  "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]";
+  "mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--gs-text-muted)]";
 
 export const CHAT_LOAD_OLDER_PILL_CLASS =
   "gs-surface-subtle inline-flex items-center gap-1.5 rounded-full border border-[var(--gs-border)] px-3.5 py-1.5 text-[11px] font-medium text-[var(--gs-text-secondary)] hover:border-[var(--gs-border-strong)] hover:text-[var(--gs-text)] disabled:opacity-50 transition";

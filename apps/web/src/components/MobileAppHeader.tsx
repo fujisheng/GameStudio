@@ -342,7 +342,7 @@ export function MobileAppHeader({
               data-motion-state={topAccountPresence.phase}
               role="menu"
               aria-label="账户与设置菜单"
-              className="gs-surface-elevated gs-popover origin-top-right absolute right-0 top-[calc(100%+6px)] z-40 w-[248px] rounded-[13px] border border-[var(--gs-border-strong)] p-1.5 text-xs space-y-0.5"
+              className="gs-surface-elevated gs-popover origin-top-right absolute right-0 top-[calc(100%+6px)] z-40 w-[248px] rounded-[12px] border border-[var(--gs-border-strong)] p-1.5 text-xs space-y-0.5"
             >
               <div className="flex items-center justify-between gap-2 px-2.5 py-2 border-b border-[var(--gs-hairline)] mb-1">
                 <div className="min-w-0">

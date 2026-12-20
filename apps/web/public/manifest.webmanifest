@@ -9,8 +9,8 @@
   "display_override": ["window-controls-overlay", "standalone"],
   "orientation": "any",
   "categories": ["developer", "productivity", "games"],
-  "background_color": "#181818",
-  "theme_color": "#181818",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
   "icons": [
     {
       "src": "/icon.svg",

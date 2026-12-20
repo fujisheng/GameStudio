@@ -96,7 +96,7 @@ describe("1. Icon Token Resolution & Optical Stroke Engine", () => {
     for (const px of [12, 14, 16, 20, 24, 32]) {
       for (const w of ["regular", "duotone"] as const) {
         const sw = resolveOpticalStrokeWidth(w, px);
-        const cssStroke = (sw / 256) * px;
+        const cssStroke = (sw / 24) * px;
         expect(cssStroke, `rendered stroke at ${px}px (${w})`).toBeGreaterThanOrEqual(1.0);
         expect(cssStroke, `rendered stroke at ${px}px (${w})`).toBeLessThanOrEqual(2.2);
       }
@@ -133,13 +133,13 @@ describe("1. Icon Token Resolution & Optical Stroke Engine", () => {
 });
 
 describe("2. <StudioIcon /> Component Rendering, A11y & Spin Behavior", () => {
-  it("renders decorative icons with currentColor, optical sizing, studio-craft metadata, and aria-hidden=true by default", () => {
+  it("renders decorative icons with currentColor, optical sizing, lucide metadata, and aria-hidden=true by default", () => {
     const { container } = render(
       <StudioIcon name="refresh" size="md" tone="muted" />,
     );
     const svg = container.querySelector("svg");
     expect(svg).not.toBeNull();
-    expect(svg?.getAttribute("viewBox")).toBe("0 0 256 256");
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 24 24");
     expect(svg?.getAttribute("width")).toBe("16");
     expect(svg?.getAttribute("height")).toBe("16");
     expect(svg?.getAttribute("aria-hidden")).toBe("true");
@@ -147,7 +147,7 @@ describe("2. <StudioIcon /> Component Rendering, A11y & Spin Behavior", () => {
     expect(svg?.getAttribute("data-studio-icon")).toBe("refresh");
     expect(svg?.getAttribute("data-icon-size")).toBe("md");
     expect(svg?.getAttribute("data-icon-weight")).toBe("regular");
-    expect(svg?.getAttribute("data-icon-source")).toBe("studio-craft");
+    expect(svg?.getAttribute("data-icon-source")).toBe("lucide");
     expect(svg?.getAttribute("data-icon-category")).toBe("action");
     expect(svg?.className.baseVal).toContain("gs-icon");
     expect(svg?.className.baseVal).toContain("gs-icon-tone-muted");
@@ -173,11 +173,21 @@ describe("2. <StudioIcon /> Component Rendering, A11y & Spin Behavior", () => {
   });
 });
 
-describe("3. 100% Bespoke Studio Craft v2 Registry & Geometric Quality Guards", () => {
-  it("registers all 115 bespoke studio-craft icons and renders each cleanly in regular and duotone without hardcoded hex colors", () => {
+describe("3. Unified 24x24 Lucide + Custom Studio Craft Registry & Geometric Quality Guards", () => {
+  it("registers all 118 semantic icons (111 lucide + 7 custom studio-craft) and renders each cleanly in regular and duotone without hardcoded hex colors", () => {
     expect(STUDIO_ICON_NAMES.length).toBeGreaterThanOrEqual(115);
 
     const validCategories = new Set(["navigation", "action", "status", "domain", "brand"]);
+    const validSources = new Set(["lucide", "studio-craft"]);
+    const customNames = new Set([
+      "brand-mark",
+      "loader",
+      "provider-antigravity",
+      "provider-budget",
+      "provider-claude",
+      "provider-codex",
+      "provider-opencode",
+    ]);
 
     for (const name of STUDIO_ICON_NAMES) {
       const entry = STUDIO_ICON_REGISTRY[name] as {
@@ -186,7 +196,10 @@ describe("3. 100% Bespoke Studio Craft v2 Registry & Geometric Quality Guards", 
         category?: string;
       };
       expect(entry, `registry entry for ${name}`).toBeDefined();
-      expect(entry.source, `${name} source`).toBe("studio-craft");
+      expect(validSources.has(entry.source), `${name} source`).toBe(true);
+      expect(entry.source, `${name} expected source`).toBe(
+        customNames.has(name) ? "studio-craft" : "lucide",
+      );
       expect(validCategories.has(entry.category ?? ""), `${name} category`).toBe(true);
       expect(entry.sourceName.length).toBeGreaterThan(0);
 
@@ -196,8 +209,8 @@ describe("3. 100% Bespoke Studio Craft v2 Registry & Geometric Quality Guards", 
         );
         const svg = container.querySelector("svg");
         expect(svg, `svg for ${name} (${weight})`).not.toBeNull();
-        expect(svg?.getAttribute("viewBox")).toBe("0 0 256 256");
-        expect(svg?.getAttribute("data-icon-source")).toBe("studio-craft");
+        expect(svg?.getAttribute("viewBox")).toBe("0 0 24 24");
+        expect(svg?.getAttribute("data-icon-source")).toBe(entry.source);
         expect(
           svg?.querySelector("path, circle, rect, line, polyline, polygon"),
           `geometric primitive for ${name}`,
@@ -421,7 +434,7 @@ describe("5. Mobile Navigation & Action Icon Alignment + A11y Guards", () => {
       .getByTestId("mobile-drawer-trigger")
       .querySelector("svg[data-studio-icon]");
     expect(headerTriggerIcon?.getAttribute("data-icon-size")).toBe("lg");
-    expect(headerTriggerIcon?.getAttribute("data-icon-source")).toBe("studio-craft");
+    expect(headerTriggerIcon?.getAttribute("data-icon-source")).toBe("lucide");
 
     const inspectorTriggerIcon = screen
       .getByTestId("mobile-open-inspector-button")
@@ -455,19 +468,18 @@ describe("5. Mobile Navigation & Action Icon Alignment + A11y Guards", () => {
     ]) {
       const svg = within(drawer).getByTestId(tid).querySelector("svg[data-studio-icon]");
       expect(svg?.getAttribute("data-icon-size"), `${tid} icon size`).toBe("md");
-      expect(svg?.getAttribute("data-icon-source"), `${tid} icon source`).toBe("studio-craft");
+      expect(svg?.getAttribute("data-icon-source"), `${tid} icon source`).toBe("lucide");
     }
   });
 });
 
-describe("6. Codebase-Wide Zero-Third-Party-Icon-Pack & On-Grid Size Guard", () => {
-  it("removes lucide-react and @phosphor-icons/react from web dependencies and eliminates off-grid numeric <StudioIcon> sizes", () => {
+describe("6. Encapsulated lucide-react Registry & On-Grid Size Guard", () => {
+  it("restricts direct lucide-react imports strictly to icon-registry.ts, bans @phosphor-icons/react, and eliminates off-grid numeric <StudioIcon> sizes", () => {
     const pkgJson = JSON.parse(
       fs.readFileSync(path.join(WEB_ROOT, "package.json"), "utf8"),
     ) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
 
-    expect(pkgJson.dependencies?.["lucide-react"]).toBeUndefined();
-    expect(pkgJson.devDependencies?.["lucide-react"]).toBeUndefined();
+    expect(pkgJson.dependencies?.["lucide-react"]).toBeTruthy();
     expect(pkgJson.dependencies?.["@phosphor-icons/react"]).toBeUndefined();
     expect(pkgJson.devDependencies?.["@phosphor-icons/react"]).toBeUndefined();
 
@@ -485,10 +497,12 @@ describe("6. Codebase-Wide Zero-Third-Party-Icon-Pack & On-Grid Size Guard", () 
     const srcFiles = walk(path.join(WEB_ROOT, "src"));
     for (const file of srcFiles) {
       const content = fs.readFileSync(file, "utf8");
-      const rel = path.relative(WEB_ROOT, file);
-      expect(content, `${rel} should not import lucide-react`).not.toMatch(
-        /from\s+["']lucide-react["']/,
-      );
+      const rel = path.relative(WEB_ROOT, file).replace(/\\/g, "/");
+      if (rel !== "src/components/icons/icon-registry.ts") {
+        expect(content, `${rel} should import icons through <StudioIcon>, not lucide-react`).not.toMatch(
+          /from\s+["']lucide-react["']/,
+        );
+      }
       expect(content, `${rel} should not import @phosphor-icons/react`).not.toMatch(
         /from\s+["']@phosphor-icons\/react/,
       );
@@ -504,55 +518,15 @@ describe("6. Codebase-Wide Zero-Third-Party-Icon-Pack & On-Grid Size Guard", () 
   });
 });
 
-function computeSvgArcCenter(
-  x1: number,
-  y1: number,
-  rx: number,
-  ry: number,
-  phiDeg: number,
-  fA: number,
-  fS: number,
-  x2: number,
-  y2: number,
-): { cx: number; cy: number } {
-  const phi = (phiDeg * Math.PI) / 180;
-  const dx2 = (x1 - x2) / 2;
-  const dy2 = (y1 - y2) / 2;
-  const x1p = Math.cos(phi) * dx2 + Math.sin(phi) * dy2;
-  const y1p = -Math.sin(phi) * dx2 + Math.cos(phi) * dy2;
-  let rx2 = rx * rx;
-  let ry2 = ry * ry;
-  const x1p2 = x1p * x1p;
-  const y1p2 = y1p * y1p;
-  const lambda = x1p2 / rx2 + y1p2 / ry2;
-  if (lambda > 1) {
-    rx *= Math.sqrt(lambda);
-    ry *= Math.sqrt(lambda);
-    rx2 = rx * rx;
-    ry2 = ry * ry;
-  }
-  const sign = fA === fS ? -1 : 1;
-  const sq = Math.max(
-    0,
-    (rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2) / (rx2 * y1p2 + ry2 * x1p2),
-  );
-  const coef = sign * Math.sqrt(sq);
-  const cxp = coef * ((rx * y1p) / ry);
-  const cyp = coef * (-(ry * x1p) / rx);
-  return {
-    cx: Math.cos(phi) * cxp - Math.sin(phi) * cyp + (x1 + x2) / 2,
-    cy: Math.sin(phi) * cxp + Math.cos(phi) * cyp + (y1 + y2) / 2,
-  };
-}
-
 describe("7. Concentric Spinner Geometry, Rotation Origin & Container Alignment Guards", () => {
-  it("renders LoaderArcGlyph with strictly concentric equal-stroke circles and zero path eccentricity", () => {
+  it("renders LoaderArcGlyph with strictly concentric equal-stroke circles and zero path eccentricity on 24x24", () => {
     for (const size of ["xs", "sm", "md", "xl"] as const) {
       const { container, unmount } = render(
         <StudioIcon name="loader" size={size} spin />,
       );
       const svg = container.querySelector("svg");
       expect(svg?.getAttribute("data-studio-icon")).toBe("loader");
+      expect(svg?.getAttribute("viewBox")).toBe("0 0 24 24");
       expect(svg?.className.baseVal).toContain("gs-icon-spin");
 
       expect(container.querySelectorAll("path").length).toBe(0);
@@ -561,12 +535,12 @@ describe("7. Concentric Spinner Geometry, Rotation Origin & Container Alignment 
       expect(track, `loader(${size}) track`).not.toBeNull();
       expect(arc, `loader(${size}) arc`).not.toBeNull();
 
-      expect(track?.getAttribute("cx")).toBe("128");
-      expect(track?.getAttribute("cy")).toBe("128");
-      expect(track?.getAttribute("r")).toBe("82");
-      expect(arc?.getAttribute("cx")).toBe("128");
-      expect(arc?.getAttribute("cy")).toBe("128");
-      expect(arc?.getAttribute("r")).toBe("82");
+      expect(track?.getAttribute("cx")).toBe("12");
+      expect(track?.getAttribute("cy")).toBe("12");
+      expect(track?.getAttribute("r")).toBe("8");
+      expect(arc?.getAttribute("cx")).toBe("12");
+      expect(arc?.getAttribute("cy")).toBe("12");
+      expect(arc?.getAttribute("r")).toBe("8");
 
       const trackSw = Number(track?.getAttribute("stroke-width"));
       const arcSw = Number(arc?.getAttribute("stroke-width"));
@@ -580,45 +554,19 @@ describe("7. Concentric Spinner Geometry, Rotation Origin & Container Alignment 
       expect(dash.length).toBe(2);
       expect(dash[0]).toBeGreaterThan(0);
       expect(dash[1]).toBeGreaterThan(0);
-      expect(Math.abs(dash[0]! + dash[1]! - 2 * Math.PI * 82)).toBeLessThan(0.1);
+      expect(Math.abs(dash[0]! + dash[1]! - 2 * Math.PI * 8)).toBeLessThan(0.1);
       expect(arc?.getAttribute("transform")).toBeNull();
       unmount();
     }
   });
 
-  it("aligns RefreshGlyph arcs and arrowheads strictly concentrically around (128, 128)", () => {
+  it("renders Lucide RefreshCw on a centered 24x24 viewBox with gs-icon-spin", () => {
     const { container } = render(<StudioIcon name="refresh" size="md" spin />);
-    const paths = Array.from(container.querySelectorAll("path"));
-    expect(paths.length).toBe(2);
-
-    for (const p of paths) {
-      const d = p.getAttribute("d") ?? "";
-      const m = /^M([\d.]+)\s+([\d.]+)A([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([01])\s+([01])\s+([\d.]+)\s+([\d.]+)$/.exec(d);
-      expect(m, `arc path d="${d}"`).not.toBeNull();
-      const center = computeSvgArcCenter(
-        Number(m![1]),
-        Number(m![2]),
-        Number(m![3]),
-        Number(m![4]),
-        Number(m![5]),
-        Number(m![6]),
-        Number(m![7]),
-        Number(m![8]),
-        Number(m![9]),
-      );
-      expect(Math.abs(center.cx - 128)).toBeLessThan(0.05);
-      expect(Math.abs(center.cy - 128)).toBeLessThan(0.05);
-    }
-
-    const polylines = Array.from(container.querySelectorAll("polyline"));
-    expect(polylines.length).toBe(2);
-    const pts1 = (polylines[0]?.getAttribute("points") ?? "").trim().split(/\s+/).map(Number);
-    const pts2 = (polylines[1]?.getAttribute("points") ?? "").trim().split(/\s+/).map(Number);
-    expect(pts1.length).toBe(6);
-    expect(pts2.length).toBe(6);
-    for (let i = 0; i < 6; i += 1) {
-      expect(Math.abs(pts1[i]! + pts2[i]! - 256)).toBeLessThan(0.05);
-    }
+    const svg = container.querySelector("svg");
+    expect(svg?.getAttribute("viewBox")).toBe("0 0 24 24");
+    expect(svg?.getAttribute("data-icon-source")).toBe("lucide");
+    expect(svg?.className.baseVal).toContain("gs-icon-spin");
+    expect(svg?.querySelectorAll("path").length).toBeGreaterThanOrEqual(2);
   });
 
   it("defines explicit transform-origin/transform-box, stationary loader track, and reduced-motion safeguards in index.css", () => {

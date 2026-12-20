@@ -2848,7 +2848,7 @@ export function ProjectDispatcherChatView({
                         key={prompt}
                         type="button"
                         onClick={() => setDraftText(prompt)}
-                        className="gs-starter-card group flex items-start justify-between gap-2.5 rounded-2xl px-4 py-3 text-[12px] leading-relaxed text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
+                        className="gs-starter-card group flex items-start justify-between gap-2.5 rounded-xl px-4 py-3 text-[12px] leading-relaxed text-[var(--gs-text-secondary)] hover:text-[var(--gs-text)]"
                       >
                         <span className="line-clamp-2">{prompt}</span>
                         <StudioIcon
@@ -2963,7 +2963,7 @@ export function ProjectDispatcherChatView({
                             <StudioIcon name="arrow-up-right" size="xs" className="shrink-0" />
                           </button>
                         )}
-                        <div className={`gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[18px] rounded-br-[5px] px-4 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msgQuoteStateClass}`}>
+                        <div className={`gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-2xl rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${msgQuoteStateClass}`}>
                           <MessageQuoteList
                             quotes={msgQuotes}
                             onJumpToSource={handleJumpToQuotedSource}
@@ -3329,10 +3329,10 @@ export function ProjectDispatcherChatView({
                         className={`gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                       >
                         <div
-                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                          className={`mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
                             anyFailed
-                              ? "bg-[var(--gs-warning-soft)] border-[var(--gs-warning-border)] gs-status-text-warning"
-                              : "gs-surface-subtle border-[var(--gs-border)] gs-text-secondary"
+                              ? "bg-[var(--gs-warning-soft)] gs-status-text-warning"
+                              : "gs-text-muted"
                           }`}
                         >
                           <StudioIcon name="check-circle" size="sm" />
@@ -3699,7 +3699,7 @@ export function ProjectDispatcherChatView({
                       }
                       className={`group gs-msg-enter gs-chat-row flex items-start gap-3 transition ${highlightClass}`}
                     >
-                      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--gs-surface-subtle)] text-[var(--gs-text-secondary)]">
+                      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--gs-text-muted)]">
                         <StudioIcon name="bot" size="sm" />
                       </div>
                       <div className={`min-w-0 flex-1 ${msgQuoteStateClass}`}>
@@ -3782,7 +3782,7 @@ export function ProjectDispatcherChatView({
                 >
                   <div
                     data-testid="optimistic-user-message"
-                    className="gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-[18px] rounded-br-[5px] px-4 py-2.5 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+                    className="gs-user-bubble gs-selectable gs-chat-prose max-w-[86%] sm:max-w-[78%] min-w-0 rounded-2xl rounded-br-[4px] px-3.5 py-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
                   >
                     {activePendingTurn.quotes &&
                       activePendingTurn.quotes.length > 0 && (

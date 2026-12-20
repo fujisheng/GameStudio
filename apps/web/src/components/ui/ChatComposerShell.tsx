@@ -19,8 +19,8 @@ export interface ChatComposerShellProps {
 
 /**
  * 全站统一的悬浮圆角对话输入卡片外壳：
- * - canvas：主对话画布统一 max-w-[760px] + rounded-[20px] + 移动端安全区底部留白
- * - drawer：停靠抽屉与次级会话统一全宽紧凑 rounded-[16px]
+ * - canvas：主对话画布统一 max-w-[760px] + rounded-xl + 移动端安全区底部留白
+ * - drawer：停靠抽屉与次级会话统一全宽紧凑 rounded-xl
  */
 export function ChatComposerShell({
   variant,
@@ -44,8 +44,8 @@ export function ChatComposerShell({
     : `shrink-0 bg-[var(--gs-bg)] px-2.5 pb-2.5 pt-1.5 ${wrapperClassName}`;
 
   const resolvedShellClass = isCanvas
-    ? `gs-composer gs-mobile-composer-shell ${CHAT_CANVAS_MAX_WIDTH_CLASS} rounded-[20px] border px-3.5 sm:px-4 pt-2.5 sm:pt-3 pb-2.5 transition ${shellClassName}`
-    : `gs-composer w-full rounded-[16px] border px-3 pt-2 pb-2 transition ${shellClassName}`;
+    ? `gs-composer gs-mobile-composer-shell ${CHAT_CANVAS_MAX_WIDTH_CLASS} rounded-xl border px-3 pt-2 pb-2 transition ${shellClassName}`
+    : `gs-composer w-full rounded-xl border px-2.5 pt-2 pb-1.5 transition ${shellClassName}`;
 
   const shellNode = (
     <div

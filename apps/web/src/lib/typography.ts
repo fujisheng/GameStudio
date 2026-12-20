@@ -66,9 +66,9 @@ export const UI_FONT_PRESETS: ReadonlyArray<FontPresetDefinition<UiFontId>> = [
   {
     id: "studio-sans",
     label: "Studio 默认",
-    hint: "GS Inter + 现代黑体（推荐）",
-    fontFamily: `"GS Inter", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", ${CJK_SANS_FALLBACK}`,
-    fontFeatures: '"cv02", "cv03", "cv04", "cv11"',
+    hint: "GS Geist + 现代黑体（推荐）",
+    fontFamily: `"GS Geist", "GS Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", ${CJK_SANS_FALLBACK}`,
+    fontFeatures: "normal",
   },
   {
     id: "system-native",
@@ -104,9 +104,9 @@ export const CHAT_FONT_PRESETS: ReadonlyArray<FontPresetDefinition<ChatFontId>> 
   {
     id: "studio-reading",
     label: "现代清晰",
-    hint: "GS Inter + 现代黑体（推荐）",
-    fontFamily: `"GS Inter", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", ${CJK_SANS_FALLBACK}`,
-    fontFeatures: '"cv02", "cv03", "cv04", "cv11"',
+    hint: "GS Geist + 现代黑体（推荐）",
+    fontFamily: `"GS Geist", "GS Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", ${CJK_SANS_FALLBACK}`,
+    fontFeatures: "normal",
   },
   {
     id: "system-native",

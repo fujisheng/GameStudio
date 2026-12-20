@@ -1,18 +1,19 @@
 ---
 status: canonical
-version: 2.6
+version: 3.0
 ---
 
-# GameStudio UI 设计规范与基准参考（v2）
+# GameStudio UI 设计规范与基准参考（v3 · Orca Visual Language）
 
-本文档定义 GameStudio 桌面端与 Web 端唯一现行 UI 视觉与布局约束，灵感对齐 Codex 桌面端极简生产力体验。所有界面改动均须满足下列几何与色彩规则，并参照 `docs/art/ui-reference/` 基准截图校验。
+本文档定义 GameStudio 桌面端与 Web 端唯一现行 UI 视觉与布局约束。v3 采用 Orca 极简中性视觉语言（仅借鉴视觉系统、排版、留白与层级，不使用 Orca 品牌/Logo/资产），同时完整保留既有三栏布局、设置架构、极简页脚与所有功能测试契约。所有界面改动均须满足下列几何与色彩规则，历史基准图保留于 `docs/art/ui-reference/`（v3 实机截图归档于 `artifacts/item16-orca-redesign/`）。
 
-## 1. 核心三栏几何与防遮挡硬约束
+## 1. 核心三栏几何、Shell Card 框架与防遮挡硬约束
 
-1. **桌面三栏 flex 布局（`AppShell.tsx`）**：
-   - **左侧项目树导航栏**：桌面端默认宽度 `252px`（`DEFAULT_LEFT_SIDEBAR_WIDTH = 252`），支持鼠标拖拽句柄（`data-testid="left-sidebar-resize-handle"`）在 `200px .. 420px` 区间内调整宽度（跨会话持久化于 `localStorage` `gamestudio_left_sidebar_width`，双击句柄或设置中心重置回 `252px`，支持键盘 `ArrowLeft`/`ArrowRight`/`Home`/`End`/`Enter`）；采用按项目折叠的树状结构（点击项目展开/收起该项目的 **会话**、**任务看板**、**项目知识库** 等专属视图），避免传统全局扁平导航割裂项目上下文。
-   - **中间主工作区**：纯净对话/看板/知识库画布，并在桌面端动态保留至少 `340px` 最小可读宽度（`MIN_MAIN_CANVAS_WIDTH = 340`），防止左右两栏同时拉到最大时挤压主区或出现横向溢出。会话视图保持干净输入框与消息流，严禁在消息流上方堆叠多余多标签栏。
-   - **右侧停靠检查栏（`ExecutionInspectorDrawer.tsx` & `TaskInspectorDrawer.tsx`）**：桌面端**必须采用文档流内并排停靠（non-overlay flex dock）**，开启后压缩中间主工作区宽度，**绝不允许使用 `fixed/absolute` 浮层遮挡中间主会话区**。默认宽度 `420px`（`DEFAULT_RIGHT_PANEL_WIDTH = 420`），拖拽句柄（`data-testid="right-panel-resize-handle"` / `task-inspector-resize-handle`）允许调节范围为 `340px .. 680px`（持久化于 `gamestudio_right_panel_width`）。两侧统一使用 `.gs-resize-handle` 扁平胶囊抓手（复用 `--gs-*` 变量、尊重 `prefers-reduced-motion`）。
+1. **桌面三栏 flex 布局与 Shell Card 浮岛框架（`AppShell.tsx`）**：
+   - **桌面外框（`.gs-page`）**：桌面端（`>=1024px`）使用 `--gs-shell-frame` 作为统一外框底色（与左侧导航栏无缝融合，无竖向 `border-r` 割裂线）。
+   - **左侧项目树导航栏**：桌面端默认宽度 `252px`（`DEFAULT_LEFT_SIDEBAR_WIDTH = 252`），支持鼠标拖拽句柄（`data-testid="left-sidebar-resize-handle"`）在 `200px .. 420px` 区间内调整宽度（跨会话持久化于 `localStorage` `gamestudio_left_sidebar_width`，双击句柄或设置中心重置回 `252px`，支持键盘 `ArrowLeft`/`ArrowRight`/`Home`/`End`/`Enter`）；激活态仅使用单一柔和填充（`--gs-sidebar-active`），移除左侧竖条、暗色内嵌描边与双色图标堆叠，图标保持冷静不透明度（空闲 `0.55` → 悬停 `0.85` → 激活 `1`）。
+   - **中间主工作区 Shell Card（`.gs-shell-card`）**：桌面端包裹在 `--gs-shell-inset: 6px` 内边距与 `--gs-shell-radius: 8px` 圆角、`1px solid var(--gs-border)` 边框卡片内（侧栏展开时左内距为 `0`，收起时恢复 `6px`）；保留至少 `340px` 最小可读宽度（`MIN_MAIN_CANVAS_WIDTH = 340`）。顶部栏紧凑收束至 `36px`（`h-9`；macOS Tauri Overlay 为 `40px` / `h-10` 并保留 `pl-[78px]` 红绿灯避让区），工具触发按钮改为无边框幽灵图标按钮（`weight="regular"`）。
+   - **右侧伴生停靠栏（`ExecutionInspectorDrawer.tsx`、`TaskInspectorDrawer.tsx`、`PluginDockDrawerHost.tsx`）**：桌面端**必须采用文档流内并排停靠（non-overlay flex dock）**，使用与主工作区对称的伴生 Shell Card 几何（`6px` 外/上/下间距、`8px` 圆角、`1px solid var(--gs-border)`、`background-color: var(--gs-surface)`、`box-shadow: none`），将 `overflow-hidden rounded-[inherit]` 置于内层容器以避免裁切 `PanelResizeHandle`。默认宽度 `420px`（`DEFAULT_RIGHT_PANEL_WIDTH = 420`），拖拽调节范围 `340px .. 680px`（持久化于 `gamestudio_right_panel_width`），头部与主顶部条齐平（`h-10 lg:h-9 px-3.5`）。
 2. **macOS 原生窗口拖拽区预留（`apps/desktop/src-tauri/tauri.conf.json`）**：
    - 桌面窗体启用 `titleBarStyle: "Overlay"` 与 `hiddenTitle: true`（`trafficLightPosition: { x: 16, y: 24 }`），左侧栏顶部与主顶部条须保留 `data-tauri-drag-region` 且避开红绿灯点击区。
 
@@ -38,10 +39,13 @@ version: 2.6
 
 ## 3. 主题色板与 Design Tokens（`apps/web/src/index.css` & `lib/palettes.ts`）
 
-- **默认主题与石墨深炭基准（`neutral` Dark）**：默认采用石墨深炭中性配色（主画布 `--gs-bg: #181818`、左树/顶栏/右停靠栏框架 `--gs-sidebar / --gs-topbar-bg / .gs-desktop-dock: #212121`、输入框 `--gs-composer: #252525`、激活态胶囊 `--gs-surface-subtle: #2d2d2d`、行内代码冷灰蓝 `--gs-code-text: #93b4d0`），配对纯净浅色模式（`#fafafa` / `#f2f2f2` / `#ffffff`）。
-- **语义变量前缀 `--gs-*`**：严禁在组件中硬编码高亮紫/蓝背景色破坏克制中性氛围，必须通过 `--gs-bg`、`--gs-sidebar`、`--gs-surface`、`--gs-surface-subtle`、`--gs-surface-hover`、`--gs-composer`、`--gs-border`、`--gs-border-strong`、`--gs-text`、`--gs-text-secondary`、`--gs-text-muted`、`--gs-accent`、`--gs-accent-fg`、`--gs-code-text` 适配 Light/Dark 模式。
-- **子 Worker 会话详情展示**：`WorkerLiveChatPanel.tsx` 采用无框内联过程折叠行（`.gs-worker-disclosure`，末尾 `›` 箭头）、去重复说话人横幅的纯白正文流、冷灰蓝工具目标与居中圆形回到底部按钮，与全站会话质感同源统一。
-- **6 套内置调色板**：`neutral`（中性灰，默认）、`warm`（暖岩灰）、`obsidian`（极夜黑）、`slate`（静谧蓝灰）、`sage`（苔原绿灰）、`amber`（琥珀砂灰）。
+- **默认主题与中性色基准（`neutral`，默认 Dark）**：
+  - **Dark**：主画布 `--gs-bg: #0a0a0a`、外框/侧栏 `--gs-shell-frame / --gs-sidebar: #171717`、面板/右停靠栏 `--gs-surface / .gs-desktop-dock: #141414`、强调主色 `--gs-accent: #e5e5e5`。
+  - **Light**：主画布 `--gs-bg: #ffffff`、外框/侧栏 `--gs-shell-frame / --gs-sidebar: #f5f5f5`、面板/右停靠栏 `--gs-surface / .gs-desktop-dock: #ffffff`、强调主色 `--gs-accent: #171717`。
+- **Shell Card 与实色浮层令牌**：新增 `--gs-shell-frame`、`--gs-shell-inset: 6px`、`--gs-shell-radius: 8px`、`--gs-sidebar-active`、`--gs-topbar-bg: var(--gs-bg)`；保留 `--gs-glass-*` 变量名向后兼容但将 `--gs-glass-blur: 0px` 归零，所有浮层/菜单/弹框/抽屉均采用实色高对比底面，**全站 CSS 零 `backdrop-filter`**。
+- **语义变量前缀 `--gs-*`**：严禁在 TSX 组件中硬编码 Tailwind 色值、hex、`backdrop-blur*` 或 `shadow-(2xs..2xl)`，必须通过 `--gs-*` 语义令牌适配 6 套调色板 × Light/Dark 全部 12 组组合。
+- **子 Worker 会话详情展示**：`WorkerLiveChatPanel.tsx` 采用无框内联过程折叠行（`.gs-worker-disclosure`，末尾 `›` 箭头）、去重复说话人横幅的纯净正文流、冷灰蓝工具目标与居中圆形回到底部按钮，编辑卡片（`.gs-editorial-card`）采用 `2px` 细左导轨与克制底色混合（`14%–18%`），与全站会话质感同源统一。
+- **6 套内置调色板（全部围绕 Orca 层级重新调校）**：`neutral`（中性灰，默认）、`warm`（暖岩灰）、`obsidian`（极夜黑）、`slate`（静谧蓝灰）、`sage`（苔原绿灰）、`amber`（琥珀砂灰）。
 
 ## 4. 视觉验收基准图清单（`docs/art/ui-reference/`）
 
@@ -63,12 +67,14 @@ version: 2.6
 2. **统一表单控件与语义按钮（`apps/web/src/index.css` & `lib/theme-tokens.ts`）**：
    - 输入框统一 `.gs-input`；复选框统一 `.gs-checkbox`（基于 `--gs-accent` / `--gs-accent-fg`）；滑动条统一 `.gs-range`；开关统一 `gs-switch-control`（`.gs-switch-track` + `.gs-switch-thumb`）。
    - 语义动作按钮统一 `.gs-btn-primary` / `.gs-btn-ghost` / `.gs-btn-danger` / `.gs-btn-warning` / `.gs-btn-success`，禁止直接使用 `emerald/amber/rose/cyan/indigo` 等硬编码 Tailwind 色值。
-3. **无重阴影与无模糊遮罩层级**：
-   - 卡片、输入框、顶栏与移动底栏保持纯平 `1px` 边界分割（`--gs-shadow-card: none`、`--gs-shadow-composer: none`、`--gs-inner-highlight: transparent`），移除卡片 hover 上浮位移与 `backdrop-filter` 模糊，模态遮罩统一使用 `.gs-modal-scrim`（`var(--gs-scrim)`）。
-4. **统一会话输入区（Unified Floating Chat Composer）**：
-   - 所有会话视图（项目主对话 `ProjectDispatcherChatView`、Worker 实时会话画布与抽屉 `WorkerLiveChatPanel`、任务会话 `TaskChatPanel`、全局调度会话 `StudioGlobalDispatcherChatView`）必须统一采用悬浮圆角 `.gs-composer` 卡片置于 `--gs-bg` 主画布之上（桌面画布 `max-w-[760px]` / `rounded-[20px]`、紧凑抽屉 `rounded-[16px]`），内部嵌套无边框透明 `<textarea>` 与克制单色工具操作行。
-   - 所有会话视图统一复用 `ComposerAttachMenu`（`+` 聚合菜单，抽屉等易裁切容器启用 `portal`）、`ComposerPendingImagesBar`、`ComposerPendingLinksBar`、`ComposerPendingQuotesBar`、`CapabilityCuiPalette` 与圆形向上箭头 `ComposerSendButton`（严禁出现两套割裂设计）；子 Worker 会话在 `worker-session-meta-footer` 首项内嵌 Codex 风格轻量 `ComposerModelSelector`（触发器与浮层经 Portal 挂载 `document.body`，支持多 CLI 标签、搜索、模型与推理档位热切换）。
-   - 严禁在底部输入区外部再铺设全宽 `border-t bg-[var(--gs-composer)]` 分割底栏，严禁为内部 `<textarea>` 再叠加 `.gs-input` 嵌套边框，也严禁使用高饱和黄色/警示色胶囊（如 `.gs-badge-warning` / `.gs-callout-warning`）渲染常驻发送模式切换按钮。
+3. **无重阴影、无模糊遮罩与精致滚动条层级**：
+   - 卡片、输入框、顶栏与移动底栏保持纯平 `1px` 边界分割（`--gs-shadow-card: none`、`--gs-shadow-composer: none`、`--gs-inner-highlight: transparent`），全站移除 `backdrop-filter` 模糊与卡片 hover 上浮位移；弹出菜单统一 `rounded-[12px]`、模态框统一 `rounded-xl` 实色 `--gs-surface-elevated` 底面，遮罩统一 `.gs-modal-scrim`（`var(--gs-scrim)`）。
+   - 全局滚动条采用 Orca 风格 `12px` 透明轨道 + `padding-box` 胶囊滑块（`3px` 透明描边，闲置 `28%` / 悬停 `48%` `--gs-text-muted` 混合）；开关控件（`.gs-switch-track`）为无边框 `36×20` 轨道配 `14×14` 圆形滑块（开启位 `translateX(16px)`）；设置侧栏宽 `13.5rem`、分组列表 `rounded-[10px]` 配 `1px var(--gs-border)`。
+4. **统一会话输入区（Unified Solid Chat Composer）**：
+   - 所有会话视图（项目主对话 `ProjectDispatcherChatView`、Worker 实时会话画布与抽屉 `WorkerLiveChatPanel`、任务会话 `TaskChatPanel`、全局调度会话 `StudioGlobalDispatcherChatView`）必须统一采用实色 `rounded-xl` `.gs-composer` 卡片置于 `--gs-bg` 主画布之上（桌面画布 `max-w-[760px]`），内部嵌套无边框透明 `<textarea>` 与克制单色工具操作行；用户消息气泡统一 `rounded-2xl rounded-br-[4px]`，普通助手头像无边框无底色。
+   - **探索模式边框契约**：移除动画流光 `gsComposerExploreSheen` / `::before` / `::after` 柔晕，改用克制实色 `--gs-info` 边框与 `1px` / `2px` 清晰聚焦环。
+   - 所有会话视图统一复用 `ComposerAttachMenu`（`+` 聚合菜单，`rounded-[12px]` 实色弹层，抽屉等易裁切容器启用 `portal`）、`ComposerPendingImagesBar`、`ComposerPendingLinksBar`、`ComposerPendingQuotesBar`、`CapabilityCuiPalette` 与圆形向上箭头 `ComposerSendButton`；子 Worker 会话在 `worker-session-meta-footer` 首项内嵌 Codex 风格轻量 `ComposerModelSelector`。
+   - 严禁在底部输入区外部再铺设全宽 `border-t bg-[var(--gs-composer)]` 分割底栏，严禁为内部 `<textarea>` 再叠加 `.gs-input` 嵌套边框，也严禁使用高饱和黄色/警示色胶囊渲染常驻发送模式切换按钮。
 
 ## 6. 克制的状态信号体系（Status Signal System）
 
@@ -107,22 +113,22 @@ version: 2.6
    - **对话字体（`--gs-font-chat` / `--gs-chat-font-size` / `--gs-chat-line-height`）**：通过 `.gs-chat-prose` / `.gs-chat-prose-compact` / `.gs-chat-input` 专用于总控与任务会话流、用户气泡、Markdown `surface="chat"` 与输入框；支持 6 套预设（`现代清晰` / `系统原生` / `温润人文` / `书卷宋体` / `文雅楷体` / `精密工程`）、`13..18px` 字号与 `1.55 / 1.72 / 1.88` 行高。
    - **代码字体（`--gs-font-mono` / `--gs-code-font-size` / `--gs-code-line-height`）**：通过 `code/pre/.font-mono/.gs-code-block-pre/.gs-diff-table` 作用于代码块、行内代码、Diff 对比与架构图等宽文本；支持 5 套预设（`JetBrains Mono` / `Fira Code` / `IBM Plex Mono` / `系统原生等宽` / `经典终端`）、`11..16px` 字号与 `1.48 / 1.62 / 1.78` 行高，并桥接 Tailwind `--font-mono`。
 2. **100% 离线自托管 WOFF2 与中西文光学对齐（`apps/web/src/styles/fonts.css`）**：
-   - 内置 7 组 `@fontsource` 拉丁 WOFF2（`GS Inter` / `GS Plus Jakarta Sans` / `GS IBM Plex Sans` / `GS Source Serif 4` / `GS JetBrains Mono` / `GS Fira Code` / `GS IBM Plex Mono`），零外链请求；配置显式拉丁 `unicode-range`、`size-adjust`（97%~103%）与 `font-display: swap`，确保 CJK 立即回退至各平台原生优质中文字体（苹方 / 冬青黑体 / 鸿蒙 / MiSans / 思源黑体 / 微软雅黑 / 宋体 / 楷体）且不发生字体加载闪烁或乱码。
+   - `studio-sans` 与 `studio-reading` 预设默认以自托管可变字体 `"GS Geist"`（`@fontsource-variable/geist`，normal/italic WOFF2，`size-adjust: 99%`）领衔，后接 `"GS Inter"` 及其余 7 组离线 `@fontsource` 拉丁 WOFF2（`GS Inter` / `GS Plus Jakarta Sans` / `GS IBM Plex Sans` / `GS Source Serif 4` / `GS JetBrains Mono` / `GS Fira Code` / `GS IBM Plex Mono`），零外链请求；配置显式拉丁 `unicode-range`、`size-adjust` 与 `font-display: swap`，确保 CJK 立即回退至各平台原生优质中文字体（苹方 / 冬青黑体 / 鸿蒙 / MiSans / 思源黑体 / 微软雅黑 / 宋体 / 楷体）。
 3. **移动端（`< 640px`）光学放大与防缩放**：
    - 移动端自动将有效界面与对话字号提升 `+1px`（默认 `15px`）、代码下限 `12px`，输入框强制 `max(16px, var(--gs-chat-font-size-effective))` 防止 WebView 聚焦自动缩放，并配合 `.gs-chat-prose` 柔和字距提升手机端可读性。
 4. **设置入口收口与持久化**：
    - 统一收口于 `StudioSettingsView.tsx` 的「`外观与排版` -> `字体与排版`」（含实时三域预览与 `恢复默认`），以 JSON 持久化至 `localStorage` `gamestudio_typography_v1` 并于 `main.tsx` 首屏挂载前同步注入，不向左下角页脚泄漏任何额外控件。
 
-## 9. 精雕光学图标体系规范（Studio Craft Icon System v2）
+## 9. 图标体系规范（`lucide-react` + Studio Craft 定制图形）
 
-1. **100% 自研统一几何规范（`apps/web/src/components/icons/`）**：
-   - 全站 115 枚语义图标全部由自研 `Studio Craft v2` 原创绘制并注册于 `STUDIO_ICON_REGISTRY`（`source: "studio-craft"`），统一 `viewBox="0 0 256 256"`、圆润倒角端帽（`strokeLinecap="round"` / `strokeLinejoin="round"`）、连续方圆（Squircle）轮廓与均衡正负空间留白，消除第三方图标库混搭与许可依赖。
-   - 按语义划分为 `navigation` / `action` / `status` / `domain` / `brand` 五类，同步服务 Web 桌面端、Tauri 桌面应用及 Capacitor 移动端（`apps/mobile`）。
+1. **统一 24×24 几何规范（`apps/web/src/components/icons/`）**：
+   - 保留 `<StudioIcon name=... />` 语义 API 与 `data-studio-icon` 属性契约，全站 118 枚语义图标注册于 `STUDIO_ICON_REGISTRY`：其中 111 枚迁移至 `lucide-react`（`source: "lucide"`），仅保留 7 枚品牌/加载器/Provider 专属图标（`brand-mark`、`loader` 及 5 枚 `provider-*`）由 `custom-glyphs.tsx` 定制绘制（`source: "studio-craft"`）。
+   - 全部图标统一 `viewBox="0 0 24 24"`、圆润端帽（`strokeLinecap="round"` / `strokeLinejoin="round"`），按语义划分为 `navigation` / `action` / `status` / `domain` / `brand` 五类，同步服务 Web 桌面端、Tauri 桌面应用及 Capacitor 移动端（`apps/mobile`）。
 2. **光学字号自适应线宽引擎（`resolveOpticalStrokeWidth`）**：
-   - 借鉴 SF Symbols 光学补偿机制，按渲染尺寸动态校准 256×256 坐标线宽（`12px → 22`、`14px → 20.5`、`16px → 19`、`20px → 17.5`、`>=24px → 16`），确保各尺寸下实际渲染描边保持在 `1.03px–1.55px` 清晰区间，小字号不糊边、不变细发虚。
-   - 尺寸严格对齐 4/8px 光学栅格（`xs=12 / sm=14 / md=16 / lg=20 / xl=24 / 2xl=32`），禁用非栅格奇数像素尺寸；侧栏与抽屉导航及工具栏操作小图标统一使用 `md`（`16px`），移动端顶栏面板开关使用 `lg`（`20px`）。
+   - 在 `24×24` 坐标系下按渲染尺寸动态校准描边宽度（`<=12px → 2.0`、`<=14px → 1.85`、`<=16px → 1.75`、`<=20px → 1.65`、`>20px → 1.5`），确保小字号清晰锐利、常规尺寸对齐 Orca 克制轮廓质感。
+   - 尺寸严格对齐 4/8px 光学栅格（`xs=12 / sm=14 / md=16 / lg=20 / xl=24 / 2xl=32`），禁用非栅格奇数像素尺寸；侧栏导航与工具栏小图标统一使用 `md`（`16px`），移动端顶栏面板开关使用 `lg`（`20px`）。
 - **主题色板联动与交互态（`--gs-icon-*`）**：
-  - 禁止图标内硬编码任何 hex 颜色，统一通过 `currentColor`、`--gs-icon-*` 语义色令牌与 `.gs-icon-duotone-fill`（`--gs-icon-duotone-opacity`: Light `0.14` / Dark `0.22`）自适应 6 套调色板与双主题；覆盖 `hover` 态提亮、`active` 微缩反馈、`disabled` 降透明及 `prefers-reduced-motion` / `data-reduced-motion` 减弱动效守卫。
+  - 禁止图标内硬编码任何 hex 颜色，统一通过 `currentColor` 与 `--gs-icon-*` 语义色令牌自适应 6 套调色板与双主题；覆盖 `hover` 态提亮、`active` 微缩反馈、`disabled` 降透明及 `prefers-reduced-motion` / `data-reduced-motion` 减弱动效守卫。
 
 ## 10. 顶部路径栏与跨端返回规范
 

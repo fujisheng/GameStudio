@@ -3680,19 +3680,19 @@ describe("@gamestudio/web PWA & Workbench", () => {
       expect(document.documentElement.dataset.palette).toBe("neutral");
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
-        bgHex: "#181818",
+        bgHex: "#0a0a0a",
       });
 
       const settingsView = await openSettings(user, "appearance");
       await user.click(within(settingsView).getByTestId("theme-toggle-button"));
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "light",
-        bgHex: "#fafafa",
+        bgHex: "#ffffff",
       });
       await user.click(within(settingsView).getByTestId("theme-toggle-button"));
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
-        bgHex: "#181818",
+        bgHex: "#0a0a0a",
       });
 
       // Settings preset gallery: switch to 暖岩灰 (warm), 苔原绿灰 (sage), then reset to default (neutral)
@@ -3708,7 +3708,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       expect(window.localStorage.getItem("gamestudio_palette")).toBe("warm");
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
-        bgHex: "#161412",
+        bgHex: "#110f0d",
       });
 
       await user.click(within(appearanceCard).getByTestId("settings-palette-card-sage"));
@@ -5484,7 +5484,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(within(sidebar).queryByTestId("theme-toggle-button")).toBeNull();
 
     const themeMeta = document.head.querySelector('meta[name="theme-color"]');
-    expect(themeMeta?.getAttribute("content")).toBe("#181818");
+    expect(themeMeta?.getAttribute("content")).toBe("#0a0a0a");
 
     const settingsView = await openSettings(user, "appearance");
     expect(within(settingsView).getByTestId("settings-nav-general")).toBeInTheDocument();
@@ -5498,21 +5498,21 @@ describe("@gamestudio/web PWA & Workbench", () => {
     expect(within(settingsView).getByTestId("settings-nav-account")).toBeInTheDocument();
 
     await user.click(within(settingsView).getByTestId("theme-toggle-button"));
-    expect(themeMeta?.getAttribute("content")).toBe("#fafafa");
+    expect(themeMeta?.getAttribute("content")).toBe("#ffffff");
     await user.click(within(settingsView).getByTestId("theme-toggle-button"));
-    expect(themeMeta?.getAttribute("content")).toBe("#181818");
+    expect(themeMeta?.getAttribute("content")).toBe("#0a0a0a");
 
     const appearanceCard = await within(settingsView).findByTestId(
       "settings-appearance-card",
     );
     await user.click(within(appearanceCard).getByTestId("settings-palette-card-warm"));
-    expect(themeMeta?.getAttribute("content")).toBe("#161412");
+    expect(themeMeta?.getAttribute("content")).toBe("#110f0d");
 
     await user.click(within(appearanceCard).getByTestId("settings-palette-card-slate"));
-    expect(themeMeta?.getAttribute("content")).toBe("#10141d");
+    expect(themeMeta?.getAttribute("content")).toBe("#0c1018");
 
     await user.click(within(appearanceCard).getByTestId("settings-palette-reset-button"));
-    expect(themeMeta?.getAttribute("content")).toBe("#181818");
+    expect(themeMeta?.getAttribute("content")).toBe("#0a0a0a");
 
     await user.click(screen.getByTestId("project-view-tab-chat"));
     await user.click(await screen.findByTestId("open-execution-drawer-button"));
@@ -5635,7 +5635,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       const mobileHeader = await screen.findByTestId("mobile-app-header");
       await waitFor(() => {
         expect(statusSetStyle).toHaveBeenCalledWith({ style: "DARK" });
-        expect(statusSetBg).toHaveBeenCalledWith({ color: "#181818" });
+        expect(statusSetBg).toHaveBeenCalledWith({ color: "#0a0a0a" });
       });
 
       await user.click(

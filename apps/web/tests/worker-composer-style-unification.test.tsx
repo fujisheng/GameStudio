@@ -248,7 +248,7 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     expect(shell.className).toContain("gs-composer");
     expect(shell.className).toContain("gs-mobile-composer-shell");
     expect(shell.className).toContain("max-w-[760px]");
-    expect(shell.className).toContain("rounded-[20px]");
+    expect(shell.className).toContain("rounded-xl");
     expect(shell.className).toContain("border");
 
     const textarea = within(shell).getByTestId("drawer-steer-input");
@@ -374,7 +374,7 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
       "worker-chat-composer-shell",
     );
     expect(shell.className).toContain("gs-composer");
-    expect(shell.className).toContain("rounded-[16px]");
+    expect(shell.className).toContain("rounded-xl");
     expect(shell.className).toContain("border");
 
     const textarea = within(shell).getByTestId("drawer-steer-input");
@@ -397,7 +397,7 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
 
     const shell = await screen.findByTestId("task-chat-composer-shell");
     expect(shell.className).toContain("gs-composer");
-    expect(shell.className).toContain("rounded-[16px]");
+    expect(shell.className).toContain("rounded-xl");
     expect(shell.className).toContain("border");
 
     const textarea = within(shell).getByLabelText("发送指令给 Agent");
@@ -411,7 +411,7 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     expect(interruptBtn.className).toContain("gs-btn-ghost");
   });
 
-  it("unifies StudioGlobalDispatcherChatView composer into borderless floating .gs-composer rounded-[20px] card", async () => {
+  it("unifies StudioGlobalDispatcherChatView composer into borderless floating .gs-composer rounded-xl card", async () => {
     installStudioProviderFetchMock();
     render(
       <StudioProvider>
@@ -422,7 +422,7 @@ describe("Worker & Secondary Chat Composer Style Unification (TDD)", () => {
     const shell = await screen.findByTestId("global-composer-shell");
     expect(shell.className).toContain("gs-composer");
     expect(shell.className).toContain("gs-mobile-composer-shell");
-    expect(shell.className).toContain("rounded-[20px]");
+    expect(shell.className).toContain("rounded-xl");
 
     const outerWrapper = shell.parentElement?.parentElement;
     expect(outerWrapper?.className ?? "").not.toContain("border-t");

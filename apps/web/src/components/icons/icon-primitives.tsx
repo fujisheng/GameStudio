@@ -1,4 +1,4 @@
-import { forwardRef, type ReactNode, type SVGProps } from "react";
+import { forwardRef, type ComponentType, type ReactNode, type SVGProps } from "react";
 import {
   ICON_SIZE_PX,
   resolveOpticalStrokeWidth,
@@ -22,6 +22,13 @@ export interface StudioGlyphRenderContext {
     fill: "currentColor";
     className: "gs-icon-duotone-fill";
   };
+}
+
+export interface LucideLikeIconProps extends SVGProps<SVGSVGElement> {
+  size?: number | string;
+  strokeWidth?: number | string;
+  color?: string;
+  absoluteStrokeWidth?: boolean;
 }
 
 const DUOTONE_PROPS = {
@@ -72,7 +79,7 @@ export function createStudioGlyph(
           xmlns="http://www.w3.org/2000/svg"
           width={size}
           height={size}
-          viewBox="0 0 256 256"
+          viewBox="0 0 24 24"
           fill="none"
           color={color}
           strokeLinecap="round"
@@ -89,6 +96,44 @@ export function createStudioGlyph(
             duotoneProps: DUOTONE_PROPS,
           })}
         </svg>
+      );
+    },
+  );
+  Comp.displayName = displayName;
+  return Comp;
+}
+
+export function wrapLucideGlyph(
+  IconComponent: ComponentType<LucideLikeIconProps>,
+  displayName: string,
+) {
+  const Comp = forwardRef<SVGSVGElement, StudioGlyphProps>(
+    (
+      {
+        size = ICON_SIZE_PX.md,
+        weight = "regular",
+        color = "currentColor",
+        mirrored = false,
+        transform,
+        ...rest
+      },
+      ref,
+    ) => {
+      const pixelSize = parseNumericSize(size);
+      const sw = resolveOpticalStrokeWidth(weight, pixelSize);
+      const mergedTransform = mirrored
+        ? [transform, "scale(-1, 1)"].filter(Boolean).join(" ")
+        : transform;
+
+      return (
+        <IconComponent
+          ref={ref}
+          size={size}
+          strokeWidth={sw}
+          color={color}
+          transform={mergedTransform || undefined}
+          {...rest}
+        />
       );
     },
   );

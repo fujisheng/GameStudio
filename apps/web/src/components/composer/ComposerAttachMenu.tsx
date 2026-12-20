@@ -248,7 +248,7 @@ export function ComposerAttachMenu({
               role={linkViewOpen ? "dialog" : "menu"}
               aria-label={linkViewOpen ? "添加参考链接" : "附件与指令菜单"}
               style={portal ? portalStyle : undefined}
-              className={`gs-composer-popover rounded-2xl border p-1.5 text-xs ${
+              className={`gs-composer-popover rounded-[12px] border p-1.5 text-xs ${
                 portal
                   ? ""
                   : `absolute bottom-[calc(100%+8px)] left-0 z-30 ${
@@ -350,10 +350,10 @@ export function ComposerAttachMenu({
                   closeMenu();
                   onPickImages();
                 }}
-                className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition disabled:opacity-45 disabled:cursor-not-allowed"
+                className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <span className="flex min-w-0 items-center gap-2 text-[var(--gs-text)]">
-                  <StudioIcon name="image" size="md" className="shrink-0 text-[var(--gs-text-secondary)]" />
+                  <StudioIcon name="image" size="md" weight="light" className="shrink-0 text-[var(--gs-text-secondary)]" />
                   <span className="truncate font-medium">上传图片</span>
                 </span>
                 <span className="shrink-0 text-[10.5px] gs-text-muted tabular-nums">
@@ -370,10 +370,10 @@ export function ComposerAttachMenu({
                   setLinkError(null);
                   setLinkViewOpen(true);
                 }}
-                className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition disabled:opacity-45 disabled:cursor-not-allowed"
+                className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <span className="flex min-w-0 items-center gap-2 text-[var(--gs-text)]">
-                  <StudioIcon name="link" size="md" className="shrink-0 text-[var(--gs-text-secondary)]" />
+                  <StudioIcon name="link" size="md" weight="light" className="shrink-0 text-[var(--gs-text-secondary)]" />
                   <span className="truncate font-medium">添加链接</span>
                 </span>
                 <span className="shrink-0 text-[10.5px] gs-text-muted tabular-nums">
@@ -392,10 +392,10 @@ export function ComposerAttachMenu({
                       closeMenu();
                       onOpenSlashCommands();
                     }}
-                    className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition"
+                    className="gs-composer-menu-item flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition"
                   >
                     <span className="flex min-w-0 items-center gap-2 text-[var(--gs-text)]">
-                      <StudioIcon name="sparkles" size="md" className="shrink-0 text-[var(--gs-text-secondary)]" />
+                      <StudioIcon name="sparkles" size="md" weight="light" className="shrink-0 text-[var(--gs-text-secondary)]" />
                       <span className="truncate font-medium">能力指令</span>
                     </span>
                     <kbd className="shrink-0 rounded border border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] leading-none gs-text-muted">

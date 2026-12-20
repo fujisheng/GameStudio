@@ -580,7 +580,7 @@ export function SubscriptionQuotaEntry({
       style={popoverStyle}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className="gs-quota-popover z-50 overflow-hidden rounded-2xl border text-xs"
+      className="gs-quota-popover z-50 overflow-hidden rounded-[12px] border text-xs"
     >
       {/* Header */}
       <div className="gs-quota-popover-header flex items-center justify-between gap-2 px-3.5 py-3">
