@@ -226,6 +226,11 @@ import type {
   StudioPluginStatus,
   TriggerUnityWebGLBuildBody,
   UnityEditorInstallation,
+  UnityLiveConsoleEntry,
+  UnityLiveControlBody,
+  UnityLiveInputEvent,
+  UnityLiveStartBody,
+  UnityLiveStatus,
   UnityPreviewBuildInfo,
   UnityPreviewBuildJob,
   UnityPreviewBuildSource,
@@ -235,10 +240,12 @@ import type {
   UpdateStudioPluginState,
   UpdateUnityPreviewConfigBody,
 } from "@gamestudio/protocol";
+import { UNITY_LIVE_WS_PATH } from "@gamestudio/protocol";
 import {
   getAppSessionToken,
   getRelayAccessToken,
   resolveApiUrl,
+  resolveCustomWsUrl,
   resolveMediaUrl,
   resolveSandboxUrl,
   setAppSessionToken,
@@ -1782,6 +1789,12 @@ export function unityPreviewSandboxUrl(
 ): string {
   const base = `/sandbox/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/`;
   return resolveSandboxUrl(nonce !== undefined ? `${base}?v=${nonce}` : base);
+}
+
+export function resolveUnityLiveWsUrl(projectId: string): string {
+  return resolveCustomWsUrl(
+    `${UNITY_LIVE_WS_PATH}?projectId=${encodeURIComponent(projectId)}`,
+  );
 }
 
 export function customPluginPreviewSandboxUrl(
@@ -4324,6 +4337,85 @@ export const api = {
         method: "POST",
         body: JSON.stringify(payload),
       },
+    );
+  },
+
+  /** Unity 原生实时推流（Live）：查询当前项目实时画面推流状态 */
+  getUnityLiveStatus(projectId: string) {
+    return requestJson<UnityLiveStatus>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/live/status`,
+    );
+  },
+
+  /** Unity 原生实时推流（Live）：启动双载体实时推流（editor_attach / standalone_player） */
+  startUnityLive(projectId: string, payload: Partial<UnityLiveStartBody> = {}) {
+    return requestJson<UnityLiveStatus>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/live/start`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Unity 原生实时推流（Live）：停止推流并回收后台 Standalone Player 进程 */
+  stopUnityLive(projectId: string) {
+    return requestJson<UnityLiveStatus>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/live/stop`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+
+  /** Unity 原生实时推流（Live）：发送 Play/Pause/Step/LoadScene/Reload 控制指令 */
+  controlUnityLive(projectId: string, payload: UnityLiveControlBody) {
+    return requestJson<{ sent: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/live/control`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Unity 原生实时推流（Live）：HTTP 兜底发送键鼠输入事件 */
+  sendUnityLiveInput(projectId: string, payload: UnityLiveInputEvent) {
+    return requestJson<{ sent: boolean }>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/live/input`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Unity 原生实时推流（Live）：截取当前画面帧并落盘 */
+  captureUnityLiveScreenshot(
+    projectId: string,
+    payload: { fileName?: string } = {},
+  ) {
+    return requestJson<{
+      filePath: string;
+      width: number;
+      height: number;
+      codec: "jpeg" | "h264";
+      ts: number;
+      dataBase64: string;
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/live/screenshot`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    );
+  },
+
+  /** Unity 原生实时推流（Live）：读取 Unity Console 日志缓冲 */
+  getUnityLiveConsole(projectId: string, limit = 100) {
+    return requestJson<{ entries: UnityLiveConsoleEntry[] }>(
+      `/api/projects/${encodeURIComponent(projectId)}/plugins/unity-preview/live/console?limit=${encodeURIComponent(String(limit))}`,
     );
   },
 

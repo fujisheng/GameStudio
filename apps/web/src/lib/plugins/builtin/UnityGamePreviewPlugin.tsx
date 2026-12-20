@@ -6,6 +6,9 @@ import {
 import { StudioIcon } from "../../../components/icons";
 import { api, unityPreviewSandboxUrl } from "../../api";
 import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
+import { UnityLiveStreamStage } from "./UnityLiveStreamStage";
+
+type UnityPreviewMode = "webgl" | "live";
 
 interface UnityTelemetryState {
   wasmVersion: number;
@@ -49,6 +52,7 @@ function UnityGamePreviewStage({
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [localNonce, setLocalNonce] = useState(0);
   const [telemetry, setTelemetry] = useState<UnityTelemetryState | null>(null);
+  const [previewMode, setPreviewMode] = useState<UnityPreviewMode>("webgl");
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
   const effectiveNonce = reloadNonce + localNonce;
@@ -235,13 +239,59 @@ function UnityGamePreviewStage({
   const build = status?.build;
   const buildJob = status?.buildJob;
 
+  const modeSwitcher = (
+    <div
+      role="group"
+      aria-label="Unity 预览模式"
+      className="gs-wiki-category-tray inline-flex items-center gap-0.5 rounded-lg text-[10.5px]"
+    >
+      <button
+        type="button"
+        data-testid="unity-mode-webgl"
+        data-active={previewMode === "webgl" ? "true" : "false"}
+        onClick={() => setPreviewMode("webgl")}
+        className="gs-wiki-category-tab rounded-md px-2 py-0.5 font-medium"
+      >
+        WebGL 沙箱
+      </button>
+      <button
+        type="button"
+        data-testid="unity-mode-live"
+        data-active={previewMode === "live" ? "true" : "false"}
+        onClick={() => setPreviewMode("live")}
+        className="gs-wiki-category-tab inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium"
+      >
+        <StudioIcon name="radio" size="xs" />
+        <span>原生实时推流</span>
+      </button>
+    </div>
+  );
+
+  if (previewMode === "live") {
+    return (
+      <UnityLiveStreamStage
+        project={project}
+        inspection={inspection}
+        bezelSizeClass={bezelSizeClass}
+        modeSwitcher={modeSwitcher}
+        onBackToChat={onBackToChat}
+        onLiveActiveChange={(active) => {
+          if (active) {
+            onCanPreviewChange?.(true, null);
+          }
+        }}
+      />
+    );
+  }
+
   if (build?.available) {
     return (
       <div
         className={`gs-preview-bezel flex flex-col overflow-hidden rounded-2xl ${bezelSizeClass}`}
       >
         <div className="gs-terminal-header flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 text-[10.5px]">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {modeSwitcher}
             <StudioIcon
               name="gamepad"
               size="xs"
@@ -357,15 +407,20 @@ function UnityGamePreviewStage({
                 Unity 游戏预览
               </h2>
               <span className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px]">
-                内置插件 · {inspection?.unityVersion ?? "Unity WebGL"}
+                内置插件 ·{" "}
+                {inspection?.unityProjectSubdir
+                  ? `${inspection.unityProjectSubdir} · `
+                  : ""}
+                {inspection?.unityVersion ?? "Unity WebGL"}
               </span>
             </div>
             <p className="text-xs gs-text-muted leading-relaxed">
               {inspection?.buildSupportNote ??
-                "自动探测工程内 WebGL 构建产物，支持无头打包或一键生成可交互 WASM 校验样本在应用内试玩。"}
+                "支持「原生实时推流（附着 Editor / 后台 Standalone Player）」与「WebGL/WASM 沙箱」双模预览。"}
             </p>
           </div>
         </div>
+        <div className="shrink-0">{modeSwitcher}</div>
       </div>
 
       {errorMsg && (
@@ -487,7 +542,7 @@ export const unityGamePreviewPlugin: GamePreviewPlugin = {
   id: UNITY_GAME_PREVIEW_PLUGIN_ID,
   name: "Unity 游戏预览",
   description:
-    "在独立 WebGL/WASM 沙箱中运行 Unity 游戏构建，支持工程检测、无头构建与交互校验样本。",
+    "支持「原生实时画面推流（附着 Editor / 后台 Standalone Player）」与「WebGL/WASM 沙箱」双模运行 Unity 游戏。",
   engineTypes: ["unity"],
   priority: 200,
   match: (project) => project.engineType === "unity",
