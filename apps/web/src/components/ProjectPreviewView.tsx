@@ -334,7 +334,7 @@ export function ProjectPreviewView({
                   data-gs-overlay="true"
                   role="listbox"
                   aria-label="设备与分辨率预设"
-                  className="gs-popover absolute left-0 top-full z-50 mt-1.5 w-80 max-h-[72vh] overflow-y-auto rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] p-2 text-xs text-[var(--gs-text)]"
+                  className="gs-select-popover absolute left-0 top-full z-50 mt-1.5 w-80 max-h-[72vh] overflow-y-auto p-2 text-xs"
                 >
                   {PREVIEW_DEVICE_GROUPS.map((group) => {
                     const items = PREVIEW_DEVICE_PROFILES.filter(
@@ -371,7 +371,7 @@ export function ProjectPreviewView({
                                 }}
                                 className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
                                   selected
-                                    ? "bg-[var(--gs-accent)]/12 text-[var(--gs-accent)] font-medium"
+                                    ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)] font-semibold"
                                     : "hover:bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
                                 }`}
                               >
@@ -473,7 +473,7 @@ export function ProjectPreviewView({
               }}
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
                 viewport.showSafeArea
-                  ? "border-[var(--gs-accent)] bg-[var(--gs-accent)]/15 text-[var(--gs-accent)]"
+                  ? "border-[var(--gs-accent)] bg-[var(--gs-accent-soft)] text-[var(--gs-text)]"
                   : "gs-btn-ghost"
               }`}
             >

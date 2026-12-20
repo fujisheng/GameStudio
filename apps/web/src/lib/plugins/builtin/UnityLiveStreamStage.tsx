@@ -1335,7 +1335,7 @@ export function UnityLiveStreamStage({
                   "检测到工程文件变化，点击后台增量重建并热切换"
                 }
                 onClick={() => void handleStartLive(true)}
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-warning)]/50 bg-[var(--gs-warning)]/15 px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-warning)] hover:bg-[var(--gs-warning)]/25 transition disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--gs-warning-border)] bg-[var(--gs-warning-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--gs-warning)] hover:bg-[var(--gs-warning)]/20 transition disabled:opacity-50"
               >
                 <StudioIcon
                   name={busyAction === "rebuild" ? "loader" : "wrench"}
@@ -1452,7 +1452,7 @@ export function UnityLiveStreamStage({
               <span
                 className={`ml-0.5 rounded px-1 text-[9.5px] tabular-nums ${
                   errorCount > 0
-                    ? "bg-[var(--gs-danger)] text-white"
+                    ? "bg-[var(--gs-danger)] text-[var(--gs-terminal-text)]"
                     : "bg-[var(--gs-terminal-border)] text-[var(--gs-terminal-text)]"
                 }`}
               >
@@ -1490,9 +1490,10 @@ export function UnityLiveStreamStage({
               </button>
               {moreMenuOpen && (
                 <div
+                  data-gs-overlay="true"
                   role="menu"
                   aria-label="打包预览选项"
-                  className="absolute right-0 top-full z-40 mt-1 w-48 rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] p-1 shadow-lg text-xs text-[var(--gs-text)]"
+                  className="gs-select-popover absolute right-0 top-full z-40 mt-1 w-48 text-xs"
                 >
                   <button
                     type="button"
@@ -1545,7 +1546,7 @@ export function UnityLiveStreamStage({
       {/* 主舞台：运行时优先自动拉起并按真实视口比例自适应渲染 */}
       <div
         className={`relative flex-1 min-h-0 w-full p-3 flex flex-col ${
-          nativeSurfaceActive ? "bg-transparent" : "bg-[var(--gs-canvas)]"
+          nativeSurfaceActive ? "bg-transparent" : "bg-[var(--gs-terminal-bg)]"
         }`}
       >
         <div
@@ -1844,10 +1845,10 @@ export function UnityLiveStreamStage({
                   <span
                     className={`uppercase text-[9.5px] px-1 rounded shrink-0 ${
                       entry.level === "error" || entry.level === "exception"
-                        ? "bg-red-500/20 text-red-300"
+                        ? "bg-[var(--gs-danger-soft)] text-[var(--gs-danger)]"
                         : entry.level === "warning"
-                          ? "bg-amber-500/20 text-amber-300"
-                          : "bg-white/10 text-[var(--gs-terminal-muted)]"
+                          ? "bg-[var(--gs-warning-soft)] text-[var(--gs-warning)]"
+                          : "bg-[var(--gs-terminal-border)] text-[var(--gs-terminal-muted)]"
                     }`}
                   >
                     {entry.level}

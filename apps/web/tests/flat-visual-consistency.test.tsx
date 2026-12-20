@@ -22,6 +22,7 @@ import { StudioSelect } from "../src/components/ui/StudioSelect";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
 const COMPONENTS_DIR = path.join(WEB_ROOT, "src/components");
+const PLUGINS_DIR = path.join(WEB_ROOT, "src/lib/plugins");
 
 function walkTsxFiles(dir: string): string[] {
   const results: string[] = [];
@@ -327,10 +328,28 @@ describe("3. Flat CSS Token & Control Contract (index.css & mobile-app.css)", ()
 
     expect(mobileCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
+
+  it("disables horizontal feather mask on desktop vertical settings nav and uses gs-select-popover for device dropdown", () => {
+    expect(indexCss).toMatch(
+      /@media\s*\(min-width:\s*768px\)\s*\{[\s\S]*?\.gs-settings-nav\.gs-scroll-feather-x\s*\{[\s\S]*?mask-image:\s*none;/,
+    );
+    const previewView = fs.readFileSync(
+      path.join(COMPONENTS_DIR, "ProjectPreviewView.tsx"),
+      "utf8",
+    );
+    const dropdownIdx = previewView.indexOf('data-testid="preview-device-dropdown-menu"');
+    expect(dropdownIdx).toBeGreaterThan(-1);
+    const dropdownSnippet = previewView.slice(dropdownIdx, dropdownIdx + 320);
+    expect(dropdownSnippet).toContain("gs-select-popover");
+    expect(dropdownSnippet).not.toMatch(/\bgs-popover\b/);
+  });
 });
 
 describe("4. Full-Site Zero Native <select>, Zero Hardcoded Colors, Zero Heavy Shadows Guard", () => {
-  const tsxFiles = walkTsxFiles(COMPONENTS_DIR);
+  const tsxFiles = [
+    ...walkTsxFiles(COMPONENTS_DIR),
+    ...walkTsxFiles(PLUGINS_DIR),
+  ].sort();
 
   it("has zero native <select> tags across every component in apps/web/src/components", () => {
     const violations: string[] = [];

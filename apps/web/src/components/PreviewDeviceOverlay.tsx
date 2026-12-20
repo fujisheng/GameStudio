@@ -47,25 +47,25 @@ export function PreviewDeviceOverlay({
             <>
               {ov.safeTop > 0 && (
                 <div
-                  className="absolute left-0 right-0 top-0 bg-[var(--gs-accent)]/15"
+                  className="absolute left-0 right-0 top-0 bg-[var(--gs-info-soft)]"
                   style={{ height: `${ov.safeTop}px` }}
                 />
               )}
               {ov.safeBottom > 0 && (
                 <div
-                  className="absolute bottom-0 left-0 right-0 bg-[var(--gs-accent)]/15"
+                  className="absolute bottom-0 left-0 right-0 bg-[var(--gs-info-soft)]"
                   style={{ height: `${ov.safeBottom}px` }}
                 />
               )}
               {ov.safeLeft > 0 && (
                 <div
-                  className="absolute bottom-0 left-0 top-0 bg-[var(--gs-accent)]/15"
+                  className="absolute bottom-0 left-0 top-0 bg-[var(--gs-info-soft)]"
                   style={{ width: `${ov.safeLeft}px` }}
                 />
               )}
               {ov.safeRight > 0 && (
                 <div
-                  className="absolute bottom-0 right-0 top-0 bg-[var(--gs-accent)]/15"
+                  className="absolute bottom-0 right-0 top-0 bg-[var(--gs-info-soft)]"
                   style={{ width: `${ov.safeRight}px` }}
                 />
               )}
@@ -75,7 +75,7 @@ export function PreviewDeviceOverlay({
             className={
               nativeLayerHandlesCutout
                 ? "absolute border border-transparent"
-                : "absolute border border-dashed border-[var(--gs-accent)]/85"
+                : "absolute border border-dashed border-[var(--gs-info)]"
             }
             style={{
               top: `${ov.safeTop}px`,
@@ -84,7 +84,7 @@ export function PreviewDeviceOverlay({
               right: `${ov.safeRight}px`,
             }}
           >
-            <span className="absolute right-1.5 top-1 rounded bg-black/75 px-1 py-0.5 font-mono text-[9px] leading-none text-white tabular-nums">
+            <span className="absolute right-1.5 top-1 rounded border border-[var(--gs-terminal-border)] bg-[var(--gs-terminal-bg)]/85 px-1 py-0.5 font-mono text-[9px] leading-none text-[var(--gs-terminal-text)] tabular-nums">
               Safe {ov.insetTopLogical}/{ov.insetBottomLogical}/
               {ov.insetLeftLogical}/{ov.insetRightLogical}
             </span>
