@@ -98,6 +98,7 @@ import {
 import { resolveOutcomeTargetJobId } from "../lib/inspector-focus";
 import { getPrefersReducedMotion } from "../lib/motion";
 import { triggerHapticFeedback } from "../lib/runtime";
+import { useOptionalRightDockActions } from "../lib/right-dock/context";
 import { useStudio } from "../lib/store";
 import { extractDispatchStateSubviewSignals } from "../lib/sidebar-unread";
 import {
@@ -230,6 +231,7 @@ export function ProjectDispatcherChatView({
   sendRequestTimeoutMs = DEFAULT_SEND_REQUEST_TIMEOUT_MS,
   planningTimeoutMs = DEFAULT_PLANNING_TIMEOUT_MS,
 }: ProjectDispatcherChatViewProps = {}) {
+  const rightDockActions = useOptionalRightDockActions();
   const {
     selectedProjectId,
     projects,
@@ -4155,12 +4157,15 @@ export function ProjectDispatcherChatView({
 
               <ComposerPendingLinksBar
                 links={pendingLinks}
-                onOpenLink={(url) =>
-                  openRightDockPane?.({
-                    kind: "browser",
-                    singletonKey: "browser",
-                    payload: { url, navNonce: Date.now() },
-                  })
+                onOpenLink={
+                  rightDockActions?.canHandleExternalLink?.(
+                    pendingLinks[0]?.url ?? "https://example.com",
+                    "composer",
+                  )
+                    ? (url) => {
+                        rightDockActions?.openExternalLink?.(url, "composer");
+                      }
+                    : undefined
                 }
                 onRemove={(linkId) =>
                   setPendingLinks((prev) => prev.filter((item) => item.id !== linkId))

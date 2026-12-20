@@ -1,11 +1,21 @@
-import { useSyncExternalStore } from "react";
+import { Suspense, useSyncExternalStore } from "react";
 import {
   BUILTIN_STUDIO_PLUGIN_MANIFESTS,
   type Project,
   type StudioPluginRecord,
 } from "@gamestudio/protocol";
-import type { GamePreviewPlugin, StudioToolPlugin } from "./types";
+import type {
+  GamePreviewPlugin,
+  PluginLinkSurface,
+  StudioRightDockUtilityContribution,
+  StudioToolPlugin,
+} from "./types";
 import { createCustomGamePreviewPlugin } from "./builtin/CustomGamePreviewPlugin";
+import type {
+  OpenRightDockPaneInput,
+  RightDockPaneRegistry,
+  RightDockTab,
+} from "../right-dock";
 
 export function createDefaultBuiltinPluginRecords(): StudioPluginRecord[] {
   const now = 0;
@@ -292,4 +302,203 @@ export function resolveActiveToolPlugins(
     active.push({ plugin, record: rec });
   }
   return active;
+}
+
+export interface ResolvedRightDockUtility {
+  plugin: StudioToolPlugin;
+  record: StudioPluginRecord;
+  utility: StudioRightDockUtilityContribution;
+  priority: number;
+}
+
+function normalizeUtilityIcon(
+  rawIcon: string | undefined,
+  fallback: StudioRightDockUtilityContribution["icon"],
+): StudioRightDockUtilityContribution["icon"] {
+  if (
+    rawIcon === "globe" ||
+    rawIcon === "blocks" ||
+    rawIcon === "gamepad" ||
+    rawIcon === "code" ||
+    rawIcon === "wrench"
+  ) {
+    return rawIcon;
+  }
+  return fallback;
+}
+
+/** 解析已安装且已启用插件声明的右侧常驻工具栏按钮，按 priority 降序排列 */
+export function resolveActiveRightDockUtilities(
+  registry: StudioToolPluginRegistry,
+  records?: ReadonlyArray<StudioPluginRecord>,
+): ResolvedRightDockUtility[] {
+  const activeTools = resolveActiveToolPlugins(registry, records);
+  const utilities: ResolvedRightDockUtility[] = [];
+  for (const { plugin, record } of activeTools) {
+    if (!plugin.rightDockUtility) continue;
+    const manifestUtil = record.manifest.contributes?.rightDockUtility;
+    const merged: StudioRightDockUtilityContribution = {
+      ...plugin.rightDockUtility,
+      ...(manifestUtil
+        ? {
+            id: manifestUtil.id || plugin.rightDockUtility.id,
+            label: manifestUtil.label || plugin.rightDockUtility.label,
+            icon: normalizeUtilityIcon(
+              manifestUtil.icon,
+              plugin.rightDockUtility.icon,
+            ),
+            priority: manifestUtil.priority ?? plugin.rightDockUtility.priority,
+            paneKind: manifestUtil.paneKind || plugin.rightDockUtility.paneKind,
+            keepAlive: manifestUtil.keepAlive ?? plugin.rightDockUtility.keepAlive,
+          }
+        : {}),
+    };
+    utilities.push({
+      plugin,
+      record,
+      utility: merged,
+      priority: merged.priority ?? plugin.priority ?? 100,
+    });
+  }
+  return utilities.sort((a, b) => b.priority - a.priority);
+}
+
+export interface ResolvedLinkHandler {
+  plugin: StudioToolPlugin;
+  record: StudioPluginRecord;
+  openInput: OpenRightDockPaneInput<Record<string, unknown>>;
+}
+
+function extractUrlScheme(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol.replace(/:$/, "").toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** 解析可接管目标 URL 的最高优先级已启用插件（无匹配时返回 null，回退原生外链） */
+export function resolveActiveLinkHandler(
+  registry: StudioToolPluginRegistry,
+  records: ReadonlyArray<StudioPluginRecord> | undefined,
+  rawUrl: string,
+  surface?: PluginLinkSurface,
+): ResolvedLinkHandler | null {
+  const scheme = extractUrlScheme(rawUrl);
+  if (!scheme) return null;
+
+  const candidates: Array<{
+    priority: number;
+    plugin: StudioToolPlugin;
+    record: StudioPluginRecord;
+  }> = [];
+
+  for (const { plugin, record } of resolveActiveToolPlugins(registry, records)) {
+    const handler = plugin.linkHandler;
+    if (!handler) continue;
+    const manifestHandler = record.manifest.contributes?.linkHandler;
+    const schemes = (manifestHandler?.schemes ?? handler.schemes).map((s) =>
+      s.toLowerCase(),
+    );
+    if (!schemes.includes(scheme)) continue;
+    const surfaces = manifestHandler?.surfaces ?? handler.surfaces;
+    if (surface && surfaces && surfaces.length > 0 && !surfaces.includes(surface)) {
+      continue;
+    }
+    const priority = manifestHandler?.priority ?? handler.priority ?? plugin.priority ?? 100;
+    candidates.push({ priority, plugin, record });
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.priority - a.priority);
+  const winner = candidates[0]!;
+  return {
+    plugin: winner.plugin,
+    record: winner.record,
+    openInput: winner.plugin.linkHandler!.buildOpenPaneInput(rawUrl),
+  };
+}
+
+/** 反查某右侧停靠标签页所属的插件 ID（零硬编码特定插件 ID） */
+export function resolvePluginIdForRightDockTab(
+  registry: StudioToolPluginRegistry,
+  tab: Pick<RightDockTab, "kind" | "payload">,
+): string | null {
+  if (tab.kind === "plugin") {
+    const p = tab.payload as Record<string, unknown>;
+    return typeof p.pluginId === "string" && p.pluginId ? p.pluginId : null;
+  }
+  for (const plugin of registry.listPlugins()) {
+    if (plugin.rightDockUtility?.paneKind === tab.kind) {
+      return plugin.id;
+    }
+  }
+  return null;
+}
+
+/** 将工具插件 ID 转换为右侧停靠打开指令（自动匹配插件声明的 utility paneKind） */
+export function resolveRightDockOpenInputForToolPlugin(
+  registry: StudioToolPluginRegistry,
+  pluginId: string,
+  payload?: Record<string, unknown> | null,
+): OpenRightDockPaneInput<Record<string, unknown>> {
+  const toolPlugin = registry.getPlugin(pluginId);
+  if (toolPlugin?.rightDockUtility) {
+    const util = toolPlugin.rightDockUtility;
+    const hasUrl = Boolean(
+      payload && typeof payload.url === "string" && payload.url.trim(),
+    );
+    return {
+      kind: util.paneKind,
+      singletonKey: util.singletonKey ?? util.id,
+      payload: {
+        ...(payload ?? {}),
+        ...(hasUrl ? { navNonce: Date.now() } : {}),
+      },
+    };
+  }
+  return {
+    kind: "plugin",
+    singletonKey: `plugin:${pluginId}`,
+    payload: { pluginId, pluginPayload: payload ?? null },
+  };
+}
+
+/** 将声明了 rightDockUtility + rightDockPanel 的工具插件自动同步注册到右侧栏面板注册表 */
+export function syncToolPluginRightDockPanes(
+  toolRegistry: StudioToolPluginRegistry,
+  paneRegistry: RightDockPaneRegistry,
+  renderUtilityPane: (props: {
+    pluginId: string;
+    payload: Record<string, unknown>;
+    wide: boolean;
+    closeTab: () => void;
+    toggleWide: () => void;
+  }) => ReturnType<typeof Suspense>,
+): void {
+  for (const plugin of toolRegistry.listPlugins()) {
+    const util = plugin.rightDockUtility;
+    if (!util || !plugin.rightDockPanel) continue;
+    paneRegistry.register<Record<string, unknown>>({
+      kind: util.paneKind,
+      defaultTitle: util.label,
+      icon: util.icon,
+      ariaLabel: util.ariaLabel ?? util.label,
+      keepAlive: util.keepAlive ?? true,
+      supportsWide: util.supportsWide ?? true,
+      resolveSingletonKey: () => util.singletonKey ?? util.id,
+      resolveTitle: util.resolveTitle
+        ? (tab) => util.resolveTitle!({ kind: tab.kind, payload: tab.payload })
+        : undefined,
+      render: (ctx) =>
+        renderUtilityPane({
+          pluginId: plugin.id,
+          payload: ctx.payload,
+          wide: ctx.wide,
+          closeTab: ctx.closeTab,
+          toggleWide: ctx.toggleWide,
+        }),
+    });
+  }
 }

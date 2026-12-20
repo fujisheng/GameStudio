@@ -112,6 +112,8 @@ export function EgoBrowserWorkspace({
   const lastMoveSentAtRef = useRef(0);
   const lastInitialUrlAppliedRef = useRef<string | null>(null);
   const lastSyncedUrlKeyRef = useRef<string | null>(null);
+  const autoLaunchAttemptedRef = useRef(false);
+  const stoppedByUserRef = useRef(false);
 
   const activeTab = useMemo(
     () =>
@@ -147,27 +149,55 @@ export function EgoBrowserWorkspace({
   }, [refreshStatus]);
 
   useEffect(() => {
+    if (!status || !status.pluginEnabled) return;
     const cleanUrl = initialUrl?.trim();
-    if (!cleanUrl) return;
-    const navKey = `${cleanUrl}::${navigationNonce ?? 0}`;
-    if (lastSyncedUrlKeyRef.current !== navKey) {
-      lastSyncedUrlKeyRef.current = navKey;
+
+    if (cleanUrl) {
+      const navKey = `${cleanUrl}::${navigationNonce ?? 0}`;
+      if (lastSyncedUrlKeyRef.current !== navKey) {
+        lastSyncedUrlKeyRef.current = navKey;
+        setUrlInput(cleanUrl);
+      }
+      if (lastInitialUrlAppliedRef.current === navKey) return;
+      lastInitialUrlAppliedRef.current = navKey;
+      autoLaunchAttemptedRef.current = true;
+      stoppedByUserRef.current = false;
       setUrlInput(cleanUrl);
-    }
-    if (lastInitialUrlAppliedRef.current === navKey) return;
-    if (!status || !status.pluginEnabled || !status.runtime.ready) return;
-    lastInitialUrlAppliedRef.current = navKey;
-    setUrlInput(cleanUrl);
-    setBusyAction("navigate");
-    void (status.running
-      ? egoBrowserApi.navigate({ url: cleanUrl })
-      : egoBrowserApi.launch({ url: cleanUrl })
-    )
-      .then((next) => setStatus(next))
-      .catch((err) =>
-        setErrorMsg(err instanceof Error ? err.message : "导航失败"),
+      setErrorMsg(null);
+      setBusyAction(status.running ? "navigate" : "launch");
+      void (status.running
+        ? egoBrowserApi.navigate({ url: cleanUrl })
+        : egoBrowserApi.launch({ url: cleanUrl, autoProvision: true })
       )
-      .finally(() => setBusyAction(null));
+        .then((next) => setStatus(next))
+        .catch((err) =>
+          setErrorMsg(err instanceof Error ? err.message : "启动或导航失败"),
+        )
+        .finally(() => setBusyAction(null));
+      return;
+    }
+
+    if (
+      !status.running &&
+      status.status !== "starting" &&
+      !autoLaunchAttemptedRef.current &&
+      !stoppedByUserRef.current
+    ) {
+      autoLaunchAttemptedRef.current = true;
+      setErrorMsg(null);
+      setBusyAction("launch");
+      void egoBrowserApi
+        .launch({ autoProvision: true })
+        .then((next) => {
+          setStatus(next);
+          const cur = next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
+          if (cur?.url) setUrlInput((prev) => prev || cur.url);
+        })
+        .catch((err) =>
+          setErrorMsg(err instanceof Error ? err.message : "自动启动独立浏览器失败"),
+        )
+        .finally(() => setBusyAction(null));
+    }
   }, [initialUrl, navigationNonce, status]);
 
   useEffect(() => {
@@ -386,34 +416,16 @@ export function EgoBrowserWorkspace({
     }
   };
 
-  const handleProvision = async (launchAfter = false) => {
-    setBusyAction("provision");
-    setErrorMsg(null);
-    setNoticeMsg(null);
-    try {
-      const next = await egoBrowserApi.provisionRuntime({ forceReinstall: false });
-      setStatus(next);
-      setNoticeMsg("独立 Chromium 内核已就绪，与本机浏览器完全隔离。");
-      if (launchAfter && next.runtime.ready) {
-        const launched = await egoBrowserApi.launch({
-          url: urlInput.trim() || undefined,
-        });
-        setStatus(launched);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "准备独立内核失败");
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
   const handleLaunch = async (targetUrl?: string) => {
+    stoppedByUserRef.current = false;
+    autoLaunchAttemptedRef.current = true;
     setBusyAction("launch");
     setErrorMsg(null);
     setNoticeMsg(null);
     try {
       const next = await egoBrowserApi.launch({
         url: targetUrl?.trim() || urlInput.trim() || undefined,
+        autoProvision: true,
       });
       setStatus(next);
       const cur = next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
@@ -426,6 +438,7 @@ export function EgoBrowserWorkspace({
   };
 
   const handleStop = async () => {
+    stoppedByUserRef.current = true;
     setBusyAction("stop");
     setErrorMsg(null);
     try {
@@ -434,6 +447,28 @@ export function EgoBrowserWorkspace({
       setLastFrameInfo(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "停止独立实例失败");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleToggleLoginWindow = async () => {
+    const isHeaded = status?.mode === "headed" && status?.running;
+    setBusyAction(isHeaded ? "login_close" : "login_open");
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const next = isHeaded
+        ? await egoBrowserApi.closeLoginWindow()
+        : await egoBrowserApi.openLoginWindow(activeTab?.url && activeTab.url !== "about:blank" ? activeTab.url : undefined);
+      setStatus(next);
+      setNoticeMsg(
+        isHeaded
+          ? "已返回后台无头运行。"
+          : "已打开可见登录窗口，完成登录后点击「返回后台运行」。",
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "切换登录窗口失败");
     } finally {
       setBusyAction(null);
     }
@@ -476,10 +511,13 @@ export function EgoBrowserWorkspace({
     e.preventDefault();
     const trimmed = urlInput.trim();
     if (!trimmed) return;
+    stoppedByUserRef.current = false;
     setBusyAction("navigate");
     setErrorMsg(null);
     try {
-      const next = await egoBrowserApi.navigate({ url: trimmed });
+      const next = status?.running
+        ? await egoBrowserApi.navigate({ url: trimmed })
+        : await egoBrowserApi.launch({ url: trimmed, autoProvision: true });
       setStatus(next);
       const cur = next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
       if (cur?.url) setUrlInput(cur.url);
@@ -629,16 +667,35 @@ export function EgoBrowserWorkspace({
   const isProvisioning =
     runtime?.status === "downloading" || runtime?.status === "extracting";
   const isRunning = Boolean(status?.running);
+  const isHeaded = isRunning && status?.mode === "headed";
+  const isStarting =
+    isProvisioning || status?.status === "starting" || busyAction === "launch";
+  const hasBootError =
+    !isRunning &&
+    !isStarting &&
+    Boolean(
+      status?.status === "error" ||
+        runtime?.status === "error" ||
+        errorMsg ||
+        status?.error ||
+        runtime?.error,
+    );
 
   const statusPillLabel = isRunning
-    ? wsConnected
-      ? "独立内核 · 在线"
-      : "独立内核 · 运行中"
+    ? isHeaded
+      ? "登录窗口"
+      : wsConnected
+        ? "独立内核 · 在线"
+        : "独立内核 · 运行中"
     : isProvisioning
-      ? `${runtime?.status === "extracting" ? "解压中" : "准备中"} ${Math.round(runtime?.progressPercent ?? 0)}%`
-      : isRuntimeReady
-        ? "独立内核 · 已就绪"
-        : "独立内核 · 未准备";
+      ? `${runtime?.status === "extracting" ? "解压中" : "下载内核"} ${Math.round(runtime?.progressPercent ?? 0)}%`
+      : isStarting
+        ? "正在启动…"
+        : hasBootError
+          ? "启动异常"
+          : isRuntimeReady
+            ? "独立内核 · 已就绪"
+            : "准备中";
 
   return (
     <div
@@ -664,6 +721,21 @@ export function EgoBrowserWorkspace({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            data-testid="ego-browser-login-window-btn"
+            disabled={busyAction === "login_open" || busyAction === "login_close"}
+            title={isHeaded ? "返回后台运行" : "打开可见登录窗口"}
+            onClick={() => void handleToggleLoginWindow()}
+            className={`gs-icon-btn inline-flex h-7 items-center gap-1 rounded-lg border px-1.5 text-[10.5px] font-medium transition disabled:opacity-50 ${
+              isHeaded
+                ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]"
+                : "border-transparent gs-text-muted"
+            }`}
+          >
+            <StudioIcon name="external-link" size="xs" />
+            <span className="hidden xl:inline">{isHeaded ? "返回后台" : "登录窗口"}</span>
+          </button>
           <button
             type="button"
             data-testid="ego-devtools-toggle"
@@ -811,7 +883,7 @@ export function EgoBrowserWorkspace({
           <button
             type="submit"
             data-testid="ego-browser-go-btn"
-            disabled={busyAction === "navigate" || !urlInput.trim() || !isRuntimeReady}
+            disabled={busyAction === "navigate" || !urlInput.trim()}
             className="gs-btn-ghost absolute right-1 top-1/2 -translate-y-1/2 rounded-full px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-40"
           >
             前往
@@ -882,67 +954,107 @@ export function EgoBrowserWorkspace({
         </div>
       )}
 
-      {/* 4. 主舞台区 */}
+      {/* 4. 主舞台区（零点击自动准备并启动，无手动拦截卡） */}
+      {isHeaded && (
+        <div
+          data-testid="ego-browser-headed-banner"
+          className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px]"
+        >
+          <span className="truncate text-[var(--gs-text)]">
+            当前正在独立可见登录窗口中运行，完成登录或 2FA 后可返回后台继续预览。
+          </span>
+          <button
+            type="button"
+            data-testid="ego-browser-return-headless-btn"
+            disabled={busyAction === "login_close"}
+            onClick={() => void handleToggleLoginWindow()}
+            className="gs-btn-primary shrink-0 rounded-md px-2.5 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
+          >
+            返回后台运行
+          </button>
+        </div>
+      )}
+
       <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--gs-bg)]">
-        {!isRuntimeReady ? (
+        {!isRunning && hasBootError ? (
           <div
-            data-testid="ego-runtime-setup-card"
+            data-testid="ego-browser-error-state"
             className="flex flex-1 min-h-0 flex-col items-center justify-center p-5 text-center"
           >
-            <div className="gs-wiki-paper max-w-sm w-full rounded-2xl p-5 space-y-3.5 text-left">
-              <div className="flex items-start gap-3">
-                <span className="gs-empty-medallion h-10 w-10 shrink-0">
-                  <StudioIcon name="globe" size="md" weight="duotone" />
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-[13.5px] font-semibold text-[var(--gs-text)]">
-                    准备独立隔离浏览器内核
+            <div className="max-w-sm w-full rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3 text-left">
+              <div className="flex items-start gap-2.5">
+                <StudioIcon name="alert-triangle" size="md" tone="warning" className="mt-0.5 shrink-0" />
+                <div className="min-w-0 space-y-1">
+                  <div className="text-xs font-semibold text-[var(--gs-text)]">
+                    独立浏览器启动失败
                   </div>
-                  <p className="text-[11px] gs-text-muted leading-relaxed">
-                    本插件使用自有独立隔离 Chromium 实例（Chrome for Testing），不依赖也不影响你本机已安装的浏览器。
+                  <p className="text-[11px] gs-text-muted break-all leading-relaxed">
+                    {errorMsg ?? status?.error ?? runtime?.error ?? "未能准备或启动独立 Chrome for Testing 内核。"}
                   </p>
                 </div>
               </div>
-
-              <div className="gs-surface-subtle rounded-xl border border-[var(--gs-border)] p-2.5 space-y-1 text-[10.5px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="gs-text-muted">目标平台</span>
-                  <span className="font-mono text-[var(--gs-text)]">
-                    {runtime?.platform ?? "unknown"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="gs-text-muted">隔离运行目录</span>
-                  <span
-                    className="font-mono text-[var(--gs-text)] truncate max-w-[180px]"
-                    title={runtime?.managedDir}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="ego-browser-retry-btn"
+                  disabled={busyAction === "launch"}
+                  onClick={() => void handleLaunch()}
+                  className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold disabled:opacity-50"
+                >
+                  <StudioIcon name="refresh" size="xs" />
+                  <span>重试启动</span>
+                </button>
+                {onOpenPluginStore && (
+                  <button
+                    type="button"
+                    onClick={onOpenPluginStore}
+                    className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium"
                   >
-                    {runtime?.managedDir ?? "-"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="gs-text-muted">独立 Profile</span>
-                  <span
-                    className="font-mono text-[var(--gs-text)] truncate max-w-[180px]"
-                    title={status?.profileDir}
-                  >
-                    {status?.profileDir ?? "-"}
-                  </span>
-                </div>
+                    <span>插件设置</span>
+                  </button>
+                )}
               </div>
-
+            </div>
+          </div>
+        ) : !isRunning && stoppedByUserRef.current && !isStarting ? (
+          <div
+            data-testid="ego-browser-stopped-state"
+            className="flex flex-1 min-h-0 flex-col items-center justify-center p-5 text-center"
+          >
+            <div className="max-w-sm w-full rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] p-4 space-y-3">
+              <div className="text-xs font-medium text-[var(--gs-text)]">
+                独立浏览器实例已停止
+              </div>
+              <button
+                type="button"
+                data-testid="ego-browser-launch-btn"
+                disabled={busyAction === "launch"}
+                onClick={() => void handleLaunch()}
+                className="gs-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
+              >
+                <StudioIcon name="globe" size="xs" />
+                <span>重新启动</span>
+              </button>
+            </div>
+          </div>
+        ) : !isRunning ? (
+          <div
+            data-testid="ego-browser-starting-state"
+            className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center"
+          >
+            <div className="max-w-xs w-full space-y-3">
+              <div className="inline-flex items-center justify-center gap-2 text-xs font-medium text-[var(--gs-text)]">
+                <StudioIcon name="loader" size="sm" spin />
+                <span>
+                  {isProvisioning
+                    ? runtime?.status === "extracting"
+                      ? "正在解压独立 Chrome for Testing 内核…"
+                      : "正在自动准备独立 Chrome for Testing 内核…"
+                    : "正在自动启动独立隔离浏览器…"}
+                </span>
+              </div>
               {isProvisioning && (
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10.5px] gs-text-muted">
-                    <span>
-                      {runtime?.status === "extracting"
-                        ? "正在安全解压独立内核…"
-                        : "正在下载独立便携内核…"}
-                    </span>
-                    <span className="tabular-nums font-mono">
-                      {Math.round(runtime?.progressPercent ?? 0)}%
-                    </span>
-                  </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--gs-surface-subtle)] border border-[var(--gs-border)]">
                     <div
                       className="h-full bg-[var(--gs-accent)] transition-all duration-200"
@@ -951,116 +1063,20 @@ export function EgoBrowserWorkspace({
                       }}
                     />
                   </div>
-                  {(runtime?.downloadedBytes ?? 0) > 0 && (
-                    <div className="text-[10px] font-mono gs-text-muted text-right tabular-nums">
-                      {formatBytes(runtime?.downloadedBytes)}
-                      {runtime?.totalBytes ? ` / ${formatBytes(runtime.totalBytes)}` : ""}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {runtime?.error && !isProvisioning && (
-                <div className="text-[10.5px] text-[var(--gs-danger)] break-all">
-                  {runtime.error}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <button
-                  type="button"
-                  data-testid="ego-runtime-provision-btn"
-                  disabled={busyAction === "provision" || isProvisioning}
-                  onClick={() => void handleProvision(false)}
-                  className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
-                >
-                  {busyAction === "provision" || isProvisioning ? (
-                    <StudioIcon name="loader" size="xs" spin />
-                  ) : (
-                    <StudioIcon name="globe" size="xs" />
-                  )}
-                  <span>准备独立内核</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="ego-runtime-provision-launch-btn"
-                  disabled={busyAction === "provision" || isProvisioning}
-                  onClick={() => void handleProvision(true)}
-                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50"
-                >
-                  <span>准备并启动</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : !isRunning ? (
-          <div
-            data-testid="ego-browser-launch-card"
-            className="flex flex-1 min-h-0 flex-col items-center justify-center p-5 text-center"
-          >
-            <div className="gs-wiki-paper max-w-sm w-full rounded-2xl p-5 space-y-3.5 text-left">
-              <div className="flex items-start gap-3">
-                <span className="gs-empty-medallion h-10 w-10 shrink-0">
-                  <StudioIcon name="globe" size="md" weight="duotone" />
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-[13.5px] font-semibold text-[var(--gs-text)]">
-                    启动独立内嵌浏览器
+                  <div className="flex items-center justify-between text-[10px] font-mono gs-text-muted tabular-nums">
+                    <span>{runtime?.source ?? "auto"}</span>
+                    <span>
+                      {Math.round(runtime?.progressPercent ?? 0)}%
+                      {(runtime?.downloadedBytes ?? 0) > 0
+                        ? ` · ${formatBytes(runtime?.downloadedBytes)}${runtime?.totalBytes ? ` / ${formatBytes(runtime.totalBytes)}` : ""}`
+                        : ""}
+                    </span>
                   </div>
-                  <p className="text-[11px] gs-text-muted leading-relaxed">
-                    {runtime?.isolationNote ??
-                      "插件自带独立隔离浏览器实例，与本机其他浏览器完全互不影响。"}
-                  </p>
                 </div>
-              </div>
-
-              <div className="gs-surface-subtle rounded-xl border border-[var(--gs-border)] p-2.5 space-y-1 text-[10.5px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="gs-text-muted">独立内核版本</span>
-                  <span className="font-mono text-[var(--gs-text)]">
-                    Chromium {runtime?.version ?? "ready"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="gs-text-muted">来源通道</span>
-                  <span className="font-mono text-[var(--gs-text)]">
-                    {runtime?.source ?? "managed"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="gs-text-muted">Worker MCP 工具</span>
-                  <span className="text-[var(--gs-text)]">
-                    {status?.mcp.autoMountWorkerMcp
-                      ? `已开启 (${status.mcp.toolCount} 工具)`
-                      : "未开启"}
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                <button
-                  type="button"
-                  data-testid="ego-browser-launch-btn"
-                  disabled={busyAction === "launch"}
-                  onClick={() => void handleLaunch()}
-                  className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
-                >
-                  {busyAction === "launch" ? (
-                    <StudioIcon name="loader" size="xs" spin />
-                  ) : (
-                    <StudioIcon name="globe" size="xs" />
-                  )}
-                  <span>启动独立浏览器</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void refreshStatus()}
-                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium"
-                >
-                  <StudioIcon name="refresh" size="xs" />
-                  <span>刷新状态</span>
-                </button>
-              </div>
+              )}
+              <p className="text-[10.5px] gs-text-muted leading-relaxed">
+                完全独立于本机已安装浏览器，运行数据保存在插件专属目录。
+              </p>
             </div>
           </div>
         ) : (

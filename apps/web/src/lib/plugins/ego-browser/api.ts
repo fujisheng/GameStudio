@@ -12,6 +12,9 @@ import {
   type EgoBrowserResetProfileResponse,
   type EgoBrowserSnapshot,
   type EgoBrowserStatusResponse,
+  type EgoBrowserStorageExportResponse,
+  type EgoBrowserStorageImportResponse,
+  type EgoBrowserStorageState,
   type EgoBrowserViewportBody,
 } from "@gamestudio/protocol";
 import { requestJson } from "../../api";
@@ -168,6 +171,42 @@ export const egoBrowserApi = {
   getConsole(limit = 100, clear = false) {
     return requestJson<{ entries: EgoBrowserConsoleEntry[] }>(
       `${EGO_BROWSER_API_PREFIX}/console?limit=${encodeURIComponent(String(limit))}${clear ? "&clear=1" : ""}`,
+    );
+  },
+  openLoginWindow(url?: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      `${EGO_BROWSER_API_PREFIX}/login-window/open`,
+      {
+        method: "POST",
+        body: JSON.stringify(url ? { url } : {}),
+      },
+    );
+  },
+  closeLoginWindow() {
+    return requestJson<EgoBrowserStatusResponse>(
+      `${EGO_BROWSER_API_PREFIX}/login-window/close`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+  exportStorageState(origins?: string[]) {
+    return requestJson<EgoBrowserStorageExportResponse>(
+      `${EGO_BROWSER_API_PREFIX}/storage/export`,
+      {
+        method: "POST",
+        body: JSON.stringify(origins && origins.length > 0 ? { origins } : {}),
+      },
+    );
+  },
+  importStorageState(storageState: EgoBrowserStorageState, clearExisting = false) {
+    return requestJson<EgoBrowserStorageImportResponse>(
+      `${EGO_BROWSER_API_PREFIX}/storage/import`,
+      {
+        method: "POST",
+        body: JSON.stringify({ storageState, clearExisting }),
+      },
     );
   },
 };

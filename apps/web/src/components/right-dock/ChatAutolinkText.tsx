@@ -19,31 +19,34 @@ export function ChatAutolinkText({ text }: { text: string }) {
     <>
       {parts.map((part, idx) => {
         if (/^https?:\/\//i.test(part)) {
+          const canHandle = Boolean(
+            rightDockActions?.canHandleExternalLink?.(part, "chat"),
+          );
           return (
             <a
               key={`${idx}:${part}`}
               href={part}
               target="_blank"
               rel="noopener noreferrer"
-              data-chat-browser-link="true"
-              onClick={(e) => {
-                if (
-                  !rightDockActions ||
-                  e.metaKey ||
-                  e.ctrlKey ||
-                  e.shiftKey ||
-                  e.altKey ||
-                  e.button !== 0
-                ) {
-                  return;
-                }
-                e.preventDefault();
-                rightDockActions.openRightDockPane({
-                  kind: "browser",
-                  singletonKey: "browser",
-                  payload: { url: part, navNonce: Date.now() },
-                });
-              }}
+              data-chat-browser-link={canHandle ? "true" : undefined}
+              onClick={
+                canHandle
+                  ? (e) => {
+                      if (
+                        e.metaKey ||
+                        e.ctrlKey ||
+                        e.shiftKey ||
+                        e.altKey ||
+                        e.button !== 0
+                      ) {
+                        return;
+                      }
+                      if (rightDockActions?.openExternalLink?.(part, "chat")) {
+                        e.preventDefault();
+                      }
+                    }
+                  : undefined
+              }
               className="text-[var(--gs-text-strong)] underline underline-offset-[3px] decoration-[var(--gs-border-strong)] hover:decoration-[var(--gs-text-strong)] transition break-all"
             >
               {part}

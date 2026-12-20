@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  EGO_BROWSER_PLUGIN_ID,
   USER_PERMISSION_PRESETS,
   type CapabilityRunResult,
   type ChatQuote,
@@ -146,6 +145,13 @@ import {
   type RightDockActionsContextValue,
   type RightDockTab,
 } from "./right-dock";
+import {
+  defaultStudioToolPluginRegistry,
+  resolveActiveLinkHandler,
+  resolvePluginIdForRightDockTab,
+  resolveRightDockOpenInputForToolPlugin,
+  type PluginLinkSurface,
+} from "./plugins";
 import {
   consumeTopBackOverlay,
 } from "./back-overlay-registry";
@@ -1491,18 +1497,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [activeRightDockTab]);
   const activePluginDock = useMemo(() => {
     if (!rightDock.open || !activeRightDockTab) return null;
-    if (activeRightDockTab.kind === "browser") {
-      return {
-        pluginId: EGO_BROWSER_PLUGIN_ID,
-        expanded: rightDock.wide,
-        payload: activeRightDockTab.payload as Record<string, unknown>,
-      };
-    }
+    const pluginId = resolvePluginIdForRightDockTab(
+      defaultStudioToolPluginRegistry,
+      activeRightDockTab,
+    );
+    if (!pluginId) return null;
     if (activeRightDockTab.kind === "plugin") {
       const p = activeRightDockTab.payload as Record<string, unknown>;
-      if (typeof p.pluginId !== "string" || !p.pluginId) return null;
       return {
-        pluginId: p.pluginId,
+        pluginId,
         expanded: rightDock.wide,
         payload:
           p.pluginPayload && typeof p.pluginPayload === "object"
@@ -1510,8 +1513,28 @@ export function StudioProvider({ children }: { children: ReactNode }) {
             : null,
       };
     }
-    return null;
+    return {
+      pluginId,
+      expanded: rightDock.wide,
+      payload: activeRightDockTab.payload as Record<string, unknown>,
+    };
   }, [activeRightDockTab, rightDock.open, rightDock.wide]);
+
+  // 插件被禁用或卸载时，立即关闭其关联的右侧停靠标签页（释放 keepAlive WS 与实例引用）
+  useEffect(() => {
+    if (studioPlugins.length === 0 || rightDock.tabs.length === 0) return;
+    for (const tab of rightDock.tabs) {
+      const pluginId = resolvePluginIdForRightDockTab(
+        defaultStudioToolPluginRegistry,
+        tab,
+      );
+      if (!pluginId) continue;
+      const rec = studioPlugins.find((p) => p.manifest.id === pluginId);
+      if (rec && (!rec.installed || !rec.enabled)) {
+        dispatchRightDock({ type: "close_tab", tabId: tab.id });
+      }
+    }
+  }, [rightDock.tabs, studioPlugins]);
 
   const [activeCapabilityRun, setActiveCapabilityRunState] =
     useState<CapabilityRunResult | null>(null);
@@ -5012,31 +5035,50 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const openPluginDock = useCallback(
     (pluginId: string, payload?: Record<string, unknown> | null) => {
-      if (pluginId === EGO_BROWSER_PLUGIN_ID) {
-        const hasUrl = Boolean(payload && typeof payload.url === "string" && payload.url.trim());
-        openRightDockPane({
-          kind: "browser",
-          singletonKey: "browser",
-          payload: {
-            ...(payload ?? {}),
-            ...(hasUrl ? { navNonce: Date.now() } : {}),
-          },
-        });
-        return;
-      }
-      openRightDockPane({
-        kind: "plugin",
-        singletonKey: `plugin:${pluginId}`,
-        payload: { pluginId, pluginPayload: payload ?? null },
-      });
+      openRightDockPane(
+        resolveRightDockOpenInputForToolPlugin(
+          defaultStudioToolPluginRegistry,
+          pluginId,
+          payload,
+        ),
+      );
     },
     [openRightDockPane],
+  );
+
+  const canHandleExternalLink = useCallback(
+    (url: string, surface?: PluginLinkSurface): boolean =>
+      resolveActiveLinkHandler(
+        defaultStudioToolPluginRegistry,
+        studioPlugins,
+        url,
+        surface,
+      ) !== null,
+    [studioPlugins],
+  );
+
+  const openExternalLink = useCallback(
+    (url: string, surface?: PluginLinkSurface): boolean => {
+      const matched = resolveActiveLinkHandler(
+        defaultStudioToolPluginRegistry,
+        studioPlugins,
+        url,
+        surface,
+      );
+      if (!matched) return false;
+      openRightDockPane(matched.openInput);
+      return true;
+    },
+    [openRightDockPane, studioPlugins],
   );
 
   const closePluginDock = useCallback(() => {
     const cur = rightDockRef.current;
     const active = cur.tabs.find((t) => t.id === cur.activeTabId);
-    if (active && (active.kind === "browser" || active.kind === "plugin")) {
+    if (
+      active &&
+      resolvePluginIdForRightDockTab(defaultStudioToolPluginRegistry, active) !== null
+    ) {
       dispatchRightDock({ type: "close_tab", tabId: active.id });
       return;
     }
@@ -5047,15 +5089,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     (pluginId: string, payload?: Record<string, unknown> | null) => {
       const cur = rightDockRef.current;
       const active = cur.tabs.find((t) => t.id === cur.activeTabId);
-      const isMatchingBrowser =
-        cur.open &&
-        pluginId === EGO_BROWSER_PLUGIN_ID &&
-        active?.kind === "browser";
-      const isMatchingPlugin =
-        cur.open &&
-        active?.kind === "plugin" &&
-        (active.payload as Record<string, unknown>)?.pluginId === pluginId;
-      if (isMatchingBrowser || isMatchingPlugin) {
+      const activePluginId = active
+        ? resolvePluginIdForRightDockTab(defaultStudioToolPluginRegistry, active)
+        : null;
+      if (cur.open && activePluginId === pluginId) {
         closeRightDock();
         return;
       }
@@ -6293,8 +6330,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       activateRightDockTab,
       closeRightDockTab,
       closeRightDock,
+      canHandleExternalLink,
+      openExternalLink,
     }),
-    [activateRightDockTab, closeRightDock, closeRightDockTab, openRightDockPane],
+    [
+      activateRightDockTab,
+      canHandleExternalLink,
+      closeRightDock,
+      closeRightDockTab,
+      openExternalLink,
+      openRightDockPane,
+    ],
   );
 
   return (

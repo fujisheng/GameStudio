@@ -25,27 +25,40 @@ import {
   MIN_RIGHT_PANEL_WIDTH,
   useStudio,
 } from "../../lib/store";
+import {
+  defaultStudioToolPluginRegistry,
+  resolveActiveRightDockUtilities,
+  useStudioToolPlugins,
+} from "../../lib/plugins";
 import { StudioIcon } from "../icons";
 import { PanelResizeHandle } from "../ui/PanelResizeHandle";
 
 /**
- * Slim fixed desktop utility rail containing ONLY persistent tools:
- * 内置浏览器 (browser) and 连接器 (connectors).
+ * Slim fixed desktop utility rail driven by active plugin `rightDockUtility`
+ * contributions plus the built-in 连接器 (connectors) utility.
  */
 export function RightDockUtilityRail() {
   const {
+    studioPlugins,
     rightDockOpen,
     activeRightDockTab,
     openRightDockPane,
     closeRightDock,
   } = useStudio();
+  useStudioToolPlugins(defaultStudioToolPluginRegistry);
 
-  const browserActive =
-    rightDockOpen && activeRightDockTab?.kind === "browser";
+  const activeUtilities = useMemo(
+    () =>
+      resolveActiveRightDockUtilities(
+        defaultStudioToolPluginRegistry,
+        studioPlugins,
+      ),
+    [studioPlugins],
+  );
   const connectorsActive =
     rightDockOpen && activeRightDockTab?.kind === "connectors";
 
-  const handleToggleUtility = (kind: "browser" | "connectors") => {
+  const handleToggleUtility = (kind: string, singletonKey: string) => {
     const isActive = rightDockOpen && activeRightDockTab?.kind === kind;
     if (isActive) {
       closeRightDock();
@@ -53,7 +66,7 @@ export function RightDockUtilityRail() {
     }
     openRightDockPane({
       kind,
-      singletonKey: kind,
+      singletonKey,
       payload: {},
     });
   };
@@ -64,26 +77,38 @@ export function RightDockUtilityRail() {
       aria-label="右侧常驻工具栏"
       className="hidden lg:flex w-10 shrink-0 flex-col items-center gap-1.5 bg-[var(--gs-shell-frame,var(--gs-sidebar))] pt-[var(--gs-shell-inset)] pb-2 pr-0.5"
     >
-      <button
-        type="button"
-        data-testid="right-dock-rail-browser"
-        aria-label="内置浏览器"
-        aria-pressed={browserActive}
-        data-active={browserActive ? "true" : "false"}
-        title="内置浏览器"
-        onClick={() => handleToggleUtility("browser")}
-        className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
-          browserActive
-            ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text)]"
-            : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
-        }`}
-      >
-        <StudioIcon
-          name="globe"
-          size="md"
-          weight={browserActive ? "bold" : "regular"}
-        />
-      </button>
+      {activeUtilities.map(({ utility }) => {
+        const isActive =
+          rightDockOpen && activeRightDockTab?.kind === utility.paneKind;
+        return (
+          <button
+            key={utility.id}
+            type="button"
+            data-testid={utility.testId}
+            aria-label={utility.label}
+            aria-pressed={isActive}
+            data-active={isActive ? "true" : "false"}
+            title={utility.label}
+            onClick={() =>
+              handleToggleUtility(
+                utility.paneKind,
+                utility.singletonKey ?? utility.id,
+              )
+            }
+            className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
+              isActive
+                ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text)]"
+                : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
+            }`}
+          >
+            <StudioIcon
+              name={utility.icon}
+              size="md"
+              weight={isActive ? "bold" : "regular"}
+            />
+          </button>
+        );
+      })}
 
       <button
         type="button"
@@ -92,7 +117,7 @@ export function RightDockUtilityRail() {
         aria-pressed={connectorsActive}
         data-active={connectorsActive ? "true" : "false"}
         title="连接器"
-        onClick={() => handleToggleUtility("connectors")}
+        onClick={() => handleToggleUtility("connectors", "connectors")}
         className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
           connectorsActive
             ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text)]"
@@ -203,6 +228,7 @@ function RightDockPaneSlot({
  */
 export function RightDockHost() {
   const {
+    studioPlugins,
     rightDockOpen,
     rightDockTabs,
     activeRightDockTabId,
@@ -223,6 +249,15 @@ export function RightDockHost() {
     resetRightPanelWidth,
   } = useStudio();
   const registeredPanes = useRightDockPanes(defaultRightDockPaneRegistry);
+  useStudioToolPlugins(defaultStudioToolPluginRegistry);
+  const activeUtilities = useMemo(
+    () =>
+      resolveActiveRightDockUtilities(
+        defaultStudioToolPluginRegistry,
+        studioPlugins,
+      ),
+    [studioPlugins],
+  );
 
   const resolvedOpen = rightDockOpen ?? executionDrawerOpen ?? false;
   const resolvedTabs: RightDockTab[] = useMemo(
@@ -575,21 +610,24 @@ export function RightDockHost() {
               )}
 
               {/* Mobile quick access to persistent utility tools */}
-              <button
-                type="button"
-                aria-label="内置浏览器"
-                title="内置浏览器"
-                onClick={() =>
-                  openRightDockPane({
-                    kind: "browser",
-                    singletonKey: "browser",
-                    payload: {},
-                  })
-                }
-                className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-              >
-                <StudioIcon name="globe" size="xs" />
-              </button>
+              {activeUtilities.map(({ utility }) => (
+                <button
+                  key={utility.id}
+                  type="button"
+                  aria-label={utility.label}
+                  title={utility.label}
+                  onClick={() =>
+                    handleOpenPane({
+                      kind: utility.paneKind,
+                      singletonKey: utility.singletonKey ?? utility.id,
+                      payload: {},
+                    })
+                  }
+                  className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
+                >
+                  <StudioIcon name={utility.icon} size="xs" />
+                </button>
+              ))}
               <button
                 type="button"
                 aria-label="连接器"

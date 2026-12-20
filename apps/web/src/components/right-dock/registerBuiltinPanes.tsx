@@ -1,8 +1,12 @@
 import { extractResourceFileName } from "../../lib/markdown-plugins/resource-resolver";
 import { splitDiffFilePath } from "../../lib/report-diff-utils";
 import {
+  defaultStudioToolPluginRegistry,
+  syncToolPluginRightDockPanes,
+} from "../../lib/plugins";
+import {
+  defaultRightDockPaneRegistry,
   registerRightDockPane,
-  type BrowserPanePayload,
   type CapabilityRunPanePayload,
   type ConnectorsPanePayload,
   type CreativePlanPanePayload,
@@ -16,7 +20,7 @@ import {
   type TracePanePayload,
   type WorkerSessionPanePayload,
 } from "../../lib/right-dock";
-import { BrowserRightDockPane } from "./BrowserRightDockPane";
+import { PluginUtilityRightDockPane } from "./BrowserRightDockPane";
 import { CapabilityRunRightDockPane } from "./CapabilityRunRightDockPane";
 import { ConnectorsRightDockPane } from "./ConnectorsRightDockPane";
 import { CreativePlanRightDockPane } from "./CreativePlanRightDockPane";
@@ -41,25 +45,15 @@ export function ensureBuiltinRightDockPanesRegistered(): void {
   if (builtinRegistered) return;
   builtinRegistered = true;
 
-  registerRightDockPane<BrowserPanePayload>({
-    kind: "browser",
-    defaultTitle: "内置浏览器",
-    icon: "globe",
-    ariaLabel: "内置浏览器",
-    keepAlive: true,
-    supportsWide: true,
-    resolveSingletonKey: () => "browser",
-    resolveTitle: (tab) => {
-      const url = tab.payload.url?.trim();
-      if (!url) return "内置浏览器";
-      try {
-        return new URL(url).hostname || "内置浏览器";
-      } catch {
-        return "内置浏览器";
-      }
-    },
-    render: (ctx) => <BrowserRightDockPane {...ctx} />,
-  });
+  const syncUtilityPanes = () => {
+    syncToolPluginRightDockPanes(
+      defaultStudioToolPluginRegistry,
+      defaultRightDockPaneRegistry,
+      (props) => <PluginUtilityRightDockPane {...props} />,
+    );
+  };
+  syncUtilityPanes();
+  defaultStudioToolPluginRegistry.subscribe(syncUtilityPanes);
 
   registerRightDockPane<ConnectorsPanePayload>({
     kind: "connectors",
