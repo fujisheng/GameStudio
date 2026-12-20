@@ -43,10 +43,13 @@ struct GsMacosSurfaceHostInner {
     CALayer* surface_layer = nil;
     CVDisplayLinkRef display_link = nullptr;
     std::shared_ptr<GsMacosSurfaceHostInner>* callback_ctx = nullptr;
+    id<NSObject> miniaturize_observer = nil;
+    id<NSObject> deminiaturize_observer = nil;
 
     std::atomic<uint32_t> active_surface_id{0};
     std::atomic<int32_t> flipped_y{0};
     std::atomic<bool> visible{false};
+    std::atomic<bool> window_miniaturized{false};
     std::atomic<bool> link_running{false};
     std::atomic<bool> stopped{false};
     std::atomic<bool> frame_pending{false};
@@ -89,7 +92,8 @@ void StartDisplayLinkIfNeededOnMain(const std::shared_ptr<GsMacosSurfaceHostInne
     if (!inner || !inner->display_link || inner->stopped.load(std::memory_order_acquire)) {
         return;
     }
-    if (!inner->visible.load(std::memory_order_acquire)) {
+    if (!inner->visible.load(std::memory_order_acquire) ||
+        inner->window_miniaturized.load(std::memory_order_acquire)) {
         return;
     }
     if (inner->link_running.load(std::memory_order_acquire)) {
@@ -110,7 +114,8 @@ void ApplySurfaceFrameOnMain(const std::shared_ptr<GsMacosSurfaceHostInner>& inn
 
     const uint32_t sid = inner->active_surface_id.load(std::memory_order_acquire);
     const int32_t flip = inner->flipped_y.load(std::memory_order_acquire);
-    if (sid == 0 || !inner->visible.load(std::memory_order_acquire)) {
+    if (sid == 0 || !inner->visible.load(std::memory_order_acquire) ||
+        inner->window_miniaturized.load(std::memory_order_acquire)) {
         return;
     }
 
@@ -159,6 +164,8 @@ void ApplyRectOnMain(
     const double safe_h = (std::isfinite(height) && height > 0.0) ? height : 0.0;
     const double ns_y = content_h - safe_y - safe_h;
     const BOOL should_show = (visible != 0) && safe_w > 0.0 && safe_h > 0.0;
+    const BOOL miniaturized = inner->window_miniaturized.load(std::memory_order_acquire) ? YES : NO;
+    const BOOL effective_show = should_show && !miniaturized;
 
     CGFloat scale = 2.0;
     if (std::isfinite(dpr) && dpr > 0.0) {
@@ -170,19 +177,76 @@ void ApplyRectOnMain(
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     inner->view.frame = NSMakeRect(safe_x, ns_y, safe_w, safe_h);
-    inner->view.hidden = !should_show;
+    inner->view.hidden = !effective_show;
     inner->surface_layer.bounds = CGRectMake(0.0, 0.0, safe_w, safe_h);
     inner->surface_layer.position = CGPointMake(safe_w * 0.5, safe_h * 0.5);
     inner->surface_layer.contentsScale = scale;
     [CATransaction commit];
 
     inner->visible.store(should_show == YES, std::memory_order_release);
-    if (should_show) {
+    if (effective_show) {
         ApplySurfaceFrameOnMain(inner);
         StartDisplayLinkIfNeededOnMain(inner);
     } else {
         StopDisplayLinkOnMain(inner, false);
     }
+}
+
+void UnregisterWindowObserversOnMain(const std::shared_ptr<GsMacosSurfaceHostInner>& inner) {
+    if (!inner) return;
+    NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+    if (inner->miniaturize_observer) {
+        [nc removeObserver:inner->miniaturize_observer];
+        inner->miniaturize_observer = nil;
+    }
+    if (inner->deminiaturize_observer) {
+        [nc removeObserver:inner->deminiaturize_observer];
+        inner->deminiaturize_observer = nil;
+    }
+}
+
+void RegisterWindowObserversOnMain(
+    const std::shared_ptr<GsMacosSurfaceHostInner>& inner,
+    NSWindow* window
+) {
+    if (!inner || !window) return;
+    NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+    std::weak_ptr<GsMacosSurfaceHostInner> weak_inner = inner;
+
+    inner->miniaturize_observer = [nc addObserverForName:NSWindowWillMiniaturizeNotification
+                                                  object:window
+                                                   queue:[NSOperationQueue mainQueue]
+                                              usingBlock:^(NSNotification* /*note*/) {
+                                                  auto locked = weak_inner.lock();
+                                                  if (!locked || locked->stopped.load(std::memory_order_acquire)) {
+                                                      return;
+                                                  }
+                                                  locked->window_miniaturized.store(true, std::memory_order_release);
+                                                  StopDisplayLinkOnMain(locked, false);
+                                                  if (locked->view) {
+                                                      locked->view.hidden = YES;
+                                                  }
+                                              }];
+
+    inner->deminiaturize_observer = [nc addObserverForName:NSWindowDidDeminiaturizeNotification
+                                                    object:window
+                                                     queue:[NSOperationQueue mainQueue]
+                                                usingBlock:^(NSNotification* /*note*/) {
+                                                    auto locked = weak_inner.lock();
+                                                    if (!locked || locked->stopped.load(std::memory_order_acquire)) {
+                                                        return;
+                                                    }
+                                                    locked->window_miniaturized.store(false, std::memory_order_release);
+                                                    const bool should_show =
+                                                        locked->visible.load(std::memory_order_acquire);
+                                                    if (locked->view) {
+                                                        locked->view.hidden = !should_show;
+                                                    }
+                                                    if (should_show) {
+                                                        ApplySurfaceFrameOnMain(locked);
+                                                        StartDisplayLinkIfNeededOnMain(locked);
+                                                    }
+                                                }];
 }
 
 CVReturn DisplayLinkCallback(
@@ -199,7 +263,8 @@ CVReturn DisplayLinkCallback(
     if (!inner || inner->stopped.load(std::memory_order_acquire)) {
         return kCVReturnSuccess;
     }
-    if (!inner->visible.load(std::memory_order_acquire)) {
+    if (!inner->visible.load(std::memory_order_acquire) ||
+        inner->window_miniaturized.load(std::memory_order_acquire)) {
         return kCVReturnSuccess;
     }
     bool expected = false;
@@ -319,6 +384,12 @@ GsMacosSurfaceHost* gs_macos_surface_attach(
         inner->display_link = link;
         inner->callback_ctx = ctx;
 
+        NSWindow* parent_window = host_view.window;
+        if (parent_window) {
+            inner->window_miniaturized.store(parent_window.miniaturized == YES, std::memory_order_release);
+            RegisterWindowObserversOnMain(inner, parent_window);
+        }
+
         ApplyRectOnMain(inner, x, y, width, height, dpr, visible);
         ok = true;
     });
@@ -382,6 +453,7 @@ void gs_macos_surface_detach(GsMacosSurfaceHost* host) {
     if (inner) {
         inner->stopped.store(true, std::memory_order_release);
         RunOnMainSync(^{
+            UnregisterWindowObserversOnMain(inner);
             StopDisplayLinkOnMain(inner, true);
             if (inner->surface_layer) {
                 [CATransaction begin];

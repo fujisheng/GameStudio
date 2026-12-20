@@ -934,7 +934,8 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_get_surface_info(GsBridgeSur
     out_info->width = g_state.alloc_surface_w;
     out_info->height = g_state.alloc_surface_h;
     out_info->pixel_format = GS_PIXEL_FORMAT_BGRA8;
-    out_info->flipped_y = g_state.last_flipped_y;
+    // BlitTextureToTarget already bakes Y-flip in the Metal shader, so published IOSurfaces are upright.
+    out_info->flipped_y = 0;
     out_info->generation = g_state.generation;
     out_info->pid = static_cast<uint32_t>(getpid());
     return 0;
