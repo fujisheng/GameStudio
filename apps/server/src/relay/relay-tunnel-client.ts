@@ -1,18 +1,33 @@
 import http from "node:http";
-import { WebSocket } from "ws";
+import { WebSocket, type RawData } from "ws";
 import {
+  RELAY_BINARY_KIND_WS_FORWARD,
   RELAY_PROTOCOL_VERSION,
   RelayTunnelMessageSchema,
   buildRelayTunnelWsUrl,
+  decodeRelayBinaryFrame,
+  encodeRelayBinaryFrame,
+  isGsufNonKeyframePacket,
   type RelayConnectionState,
   type RelayRuntimeStatus,
   type RelayTunnelMessage,
 } from "@gamestudio/protocol";
 
 const HTTP_CHUNK_BYTES = 64 * 1024;
+const DEFAULT_MAX_VIDEO_BUFFERED_BYTES = 2 * 1024 * 1024;
 const DEFAULT_RECONNECT_BACKOFF_MS = [500, 1000, 2000, 5000, 15000];
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 20_000;
 const DEFAULT_HEARTBEAT_TIMEOUT_MS = 45_000;
+
+function rawDataToBuffer(raw: RawData): Buffer {
+  if (Buffer.isBuffer(raw)) {
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    return Buffer.concat(raw);
+  }
+  return Buffer.from(raw);
+}
 
 export interface RelayTunnelConnectParams {
   relayUrl: string;
@@ -27,6 +42,7 @@ export interface RelayTunnelClientOptions {
   reconnectBackoffMs?: number[];
   heartbeatIntervalMs?: number;
   heartbeatTimeoutMs?: number;
+  maxVideoBufferedBytes?: number;
 }
 
 interface ActiveLocalHttpRequest {
@@ -50,6 +66,7 @@ export class RelayTunnelClient {
   private reconnectAttempts = 0;
   private latencyMs: number | null = null;
   private stopped = true;
+  private binaryWsNegotiated = false;
 
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -64,6 +81,7 @@ export class RelayTunnelClient {
   private readonly backoffMs: number[];
   private readonly heartbeatIntervalMs: number;
   private readonly heartbeatTimeoutMs: number;
+  private readonly maxVideoBufferedBytes: number;
 
   constructor(private readonly options: RelayTunnelClientOptions) {
     this.backoffMs = options.reconnectBackoffMs ?? DEFAULT_RECONNECT_BACKOFF_MS;
@@ -71,6 +89,8 @@ export class RelayTunnelClient {
       options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
     this.heartbeatTimeoutMs =
       options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
+    this.maxVideoBufferedBytes =
+      options.maxVideoBufferedBytes ?? DEFAULT_MAX_VIDEO_BUFFERED_BYTES;
   }
 
   getStatus(): RelayRuntimeStatus {
@@ -144,6 +164,7 @@ export class RelayTunnelClient {
     }
     this.connectedAt = null;
     this.latencyMs = null;
+    this.binaryWsNegotiated = false;
     if (markDisabled) {
       this.params = null;
       this.state = "disabled";
@@ -187,6 +208,7 @@ export class RelayTunnelClient {
     }
 
     this.ws = socket;
+    this.binaryWsNegotiated = false;
 
     socket.on("open", () => {
       if (this.ws !== socket || this.stopped) {
@@ -201,6 +223,9 @@ export class RelayTunnelClient {
         authSecret: params.authSecret,
         clientAccessToken: params.clientAccessToken,
         serverVersion: "0.1.0",
+        capabilities: {
+          binaryWsFrames: true,
+        },
       });
     });
 
@@ -208,8 +233,29 @@ export class RelayTunnelClient {
       this.lastHeartbeatAckAt = Date.now();
     });
 
-    socket.on("message", (rawData) => {
+    socket.on("message", (rawData, isBinary) => {
       if (this.ws !== socket) {
+        return;
+      }
+      if (isBinary) {
+        const frame = decodeRelayBinaryFrame(rawDataToBuffer(rawData));
+        if (!frame || frame.kind !== RELAY_BINARY_KIND_WS_FORWARD) {
+          return;
+        }
+        const localWs = this.activeWs.get(frame.connId);
+        if (localWs && localWs.readyState === WebSocket.OPEN) {
+          if (
+            localWs.bufferedAmount > this.maxVideoBufferedBytes &&
+            isGsufNonKeyframePacket(frame.payload)
+          ) {
+            return;
+          }
+          try {
+            localWs.send(frame.payload, { binary: true });
+          } catch {
+            // ignore send errors; close handler cleans up
+          }
+        }
         return;
       }
       let parsedJson: unknown;
@@ -238,6 +284,7 @@ export class RelayTunnelClient {
       }
       this.ws = null;
       this.connectedAt = null;
+      this.binaryWsNegotiated = false;
       this.stopHeartbeat();
       this.teardownActiveStreams();
     this.localHttpAgent.destroy();
@@ -324,6 +371,9 @@ export class RelayTunnelClient {
         this.connectedAt = Date.now();
         this.lastError = null;
         this.reconnectAttempts = 0;
+        this.binaryWsNegotiated = Boolean(
+          msg.negotiatedCapabilities?.binaryWsFrames,
+        );
         this.lastHeartbeatAckAt = Date.now();
         this.startHeartbeat(msg.heartbeatIntervalMs);
         break;
@@ -551,10 +601,22 @@ export class RelayTunnelClient {
       if (this.activeWs.get(msg.connId) !== localWs) {
         return;
       }
+      if (isBinary && this.binaryWsNegotiated) {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        const buf = rawDataToBuffer(raw);
+        if (
+          this.ws.bufferedAmount > this.maxVideoBufferedBytes &&
+          isGsufNonKeyframePacket(buf)
+        ) {
+          return;
+        }
+        this.sendBinaryFrame(encodeRelayBinaryFrame(msg.connId, buf));
+        return;
+      }
       const data = isBinary
-        ? (Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer)).toString(
-            "base64",
-          )
+        ? rawDataToBuffer(raw).toString("base64")
         : raw.toString("utf8");
       this.sendMessage({
         type: "ws.message",
@@ -622,6 +684,18 @@ export class RelayTunnelClient {
     }
     try {
       this.ws.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private sendBinaryFrame(frame: Uint8Array): boolean {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      this.ws.send(frame, { binary: true });
       return true;
     } catch {
       return false;

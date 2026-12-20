@@ -4,21 +4,36 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
-import { WebSocket, WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer, type RawData } from "ws";
 import {
+  RELAY_BINARY_KIND_WS_FORWARD,
   RELAY_PROTOCOL_VERSION,
   RELAY_TOKEN_HEADER,
   RELAY_TOKEN_QUERY_PARAM,
   RedeemRelayPairingCodeSchema,
   RelayNodeIdSchema,
   RelayTunnelMessageSchema,
+  decodeRelayBinaryFrame,
+  encodeRelayBinaryFrame,
+  isGsufNonKeyframePacket,
   type RelayTunnelMessage,
 } from "@gamestudio/protocol";
 
 const HTTP_CHUNK_BYTES = 64 * 1024;
+const DEFAULT_MAX_VIDEO_BUFFERED_BYTES = 2 * 1024 * 1024;
 const MAX_PENDING_CLIENT_WS_MESSAGES = 64;
 const MAX_PAIRING_TTL_MS = 10 * 60 * 1000;
 const RELAY_SERVER_VERSION = "0.1.0";
+
+function rawDataToBuffer(raw: RawData): Buffer {
+  if (Buffer.isBuffer(raw)) {
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    return Buffer.concat(raw);
+  }
+  return Buffer.from(raw);
+}
 
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
@@ -57,6 +72,7 @@ export interface RelayServerConfig {
   maxBodyBytes?: number;
   maxConcurrentHttpPerNode?: number;
   maxConcurrentWsPerNode?: number;
+  maxVideoBufferedBytes?: number;
   rateLimitWindowMs?: number;
   rateLimitMaxRequests?: number;
   authFailMaxAttempts?: number;
@@ -79,7 +95,10 @@ interface PendingClientWsBridge {
   nodeId: string;
   clientWs: WebSocket;
   opened: boolean;
-  queuedMessages: Array<{ isBinary: boolean; data: string }>;
+  queuedMessages: Array<
+    | { isBinary: true; data: Buffer }
+    | { isBinary: false; data: string }
+  >;
 }
 
 interface RegisteredNode {
@@ -90,6 +109,7 @@ interface RegisteredNode {
   ws: WebSocket;
   connectedAt: number;
   lastPongAt: number;
+  binaryWsNegotiated: boolean;
   activeHttp: Map<string, PendingHttpTunnelRequest>;
   activeWs: Map<string, PendingClientWsBridge>;
 }
@@ -300,6 +320,7 @@ export class RelayServer {
   private readonly maxBodyBytes: number;
   private readonly maxConcurrentHttpPerNode: number;
   private readonly maxConcurrentWsPerNode: number;
+  private readonly maxVideoBufferedBytes: number;
   private readonly rateLimitWindowMs: number;
   private readonly rateLimitMaxRequests: number;
   private readonly authFailMaxAttempts: number;
@@ -322,6 +343,8 @@ export class RelayServer {
     this.maxBodyBytes = config.maxBodyBytes ?? 64 * 1024 * 1024;
     this.maxConcurrentHttpPerNode = config.maxConcurrentHttpPerNode ?? 64;
     this.maxConcurrentWsPerNode = config.maxConcurrentWsPerNode ?? 32;
+    this.maxVideoBufferedBytes =
+      config.maxVideoBufferedBytes ?? DEFAULT_MAX_VIDEO_BUFFERED_BYTES;
     this.rateLimitWindowMs = config.rateLimitWindowMs ?? 60_000;
     this.rateLimitMaxRequests = config.rateLimitMaxRequests ?? 300;
     this.authFailMaxAttempts = config.authFailMaxAttempts ?? 20;
@@ -981,7 +1004,39 @@ export class RelayServer {
       }
     });
 
-    ws.on("message", (rawData) => {
+    ws.on("message", (rawData, isBinary) => {
+      if (isBinary) {
+        if (!registeredNode) {
+          this.sendTunnelMessage(ws, {
+            type: "tunnel.error",
+            code: "NOT_REGISTERED",
+            message: "First frame must be tunnel.register",
+          });
+          ws.close(4001, "Registration required");
+          return;
+        }
+        const frame = decodeRelayBinaryFrame(rawDataToBuffer(rawData));
+        if (!frame || frame.kind !== RELAY_BINARY_KIND_WS_FORWARD) {
+          return;
+        }
+        const bridge = registeredNode.activeWs.get(frame.connId);
+        if (!bridge || bridge.clientWs.readyState !== WebSocket.OPEN) {
+          return;
+        }
+        if (
+          bridge.clientWs.bufferedAmount > this.maxVideoBufferedBytes &&
+          isGsufNonKeyframePacket(frame.payload)
+        ) {
+          return;
+        }
+        try {
+          bridge.clientWs.send(frame.payload, { binary: true });
+        } catch {
+          // ignore send errors; close handler cleans up
+        }
+        return;
+      }
+
       let rawJson: unknown;
       try {
         rawJson = JSON.parse(rawData.toString("utf8"));
@@ -1038,6 +1093,7 @@ export class RelayServer {
         }
 
         const now = Date.now();
+        const binaryWsNegotiated = Boolean(msg.capabilities?.binaryWsFrames);
         registeredNode = {
           nodeId: msg.nodeId,
           nodeName: msg.nodeName || msg.nodeId,
@@ -1046,6 +1102,7 @@ export class RelayServer {
           ws,
           connectedAt: now,
           lastPongAt: now,
+          binaryWsNegotiated,
           activeHttp: new Map(),
           activeWs: new Map(),
         };
@@ -1057,6 +1114,9 @@ export class RelayServer {
           sessionId: registeredNode.sessionId,
           heartbeatIntervalMs: this.heartbeatIntervalMs,
           serverTime: now,
+          negotiatedCapabilities: {
+            binaryWsFrames: binaryWsNegotiated,
+          },
         });
         return;
       }
@@ -1200,12 +1260,16 @@ export class RelayServer {
         }
         bridge.opened = true;
         for (const queued of bridge.queuedMessages.splice(0)) {
-          this.sendTunnelMessage(node.ws, {
-            type: "ws.message",
-            connId: bridge.connId,
-            isBinary: queued.isBinary,
-            data: queued.data,
-          });
+          if (queued.isBinary) {
+            this.forwardClientBinaryToNode(node, bridge.connId, queued.data);
+          } else {
+            this.sendTunnelMessage(node.ws, {
+              type: "ws.message",
+              connId: bridge.connId,
+              isBinary: false,
+              data: queued.data,
+            });
+          }
         }
         break;
       }
@@ -1268,23 +1332,33 @@ export class RelayServer {
     });
 
     clientWs.on("message", (raw, isBinary) => {
-      const payload = isBinary
-        ? (Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer)).toString(
-            "base64",
-          )
-        : raw.toString("utf8");
+      if (isBinary) {
+        const buf = rawDataToBuffer(raw);
+        if (!bridge.opened) {
+          if (bridge.queuedMessages.length < MAX_PENDING_CLIENT_WS_MESSAGES) {
+            bridge.queuedMessages.push({
+              isBinary: true,
+              data: Buffer.from(buf),
+            });
+          }
+          return;
+        }
+        this.forwardClientBinaryToNode(node, connId, buf);
+        return;
+      }
 
+      const text = raw.toString("utf8");
       if (!bridge.opened) {
         if (bridge.queuedMessages.length < MAX_PENDING_CLIENT_WS_MESSAGES) {
-          bridge.queuedMessages.push({ isBinary, data: payload });
+          bridge.queuedMessages.push({ isBinary: false, data: text });
         }
         return;
       }
       this.sendTunnelMessage(node.ws, {
         type: "ws.message",
         connId,
-        isBinary,
-        data: payload,
+        isBinary: false,
+        data: text,
       });
     });
 
@@ -1403,12 +1477,49 @@ export class RelayServer {
     }
   }
 
+  private forwardClientBinaryToNode(
+    node: RegisteredNode,
+    connId: string,
+    buf: Buffer,
+  ): void {
+    if (node.binaryWsNegotiated) {
+      if (node.ws.readyState !== WebSocket.OPEN) {
+        return;
+      }
+      if (
+        node.ws.bufferedAmount > this.maxVideoBufferedBytes &&
+        isGsufNonKeyframePacket(buf)
+      ) {
+        return;
+      }
+      this.sendTunnelBinary(node.ws, encodeRelayBinaryFrame(connId, buf));
+      return;
+    }
+    this.sendTunnelMessage(node.ws, {
+      type: "ws.message",
+      connId,
+      isBinary: true,
+      data: buf.toString("base64"),
+    });
+  }
+
   private sendTunnelMessage(ws: WebSocket, msg: RelayTunnelMessage): void {
     if (ws.readyState !== WebSocket.OPEN) {
       return;
     }
     try {
       ws.send(JSON.stringify(msg));
+    } catch {
+      // ignore send errors; close handler cleans up
+    }
+  }
+
+  private sendTunnelBinary(ws: WebSocket, frame: Uint8Array): void {
+    if (ws.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    try {
+      ws.send(frame, { binary: true });
     } catch {
       // ignore send errors; close handler cleans up
     }
