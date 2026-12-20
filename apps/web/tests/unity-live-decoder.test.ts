@@ -405,6 +405,7 @@ describe("UnityWebCodecsDecoder", () => {
         codec: "avc1.42E01F",
         codedWidth: 1280,
         codedHeight: 720,
+        hardwareAcceleration: "prefer-hardware",
         avc: { format: "annexb" },
       }),
     );
@@ -452,6 +453,117 @@ describe("UnityWebCodecsDecoder", () => {
 
     decoder.dispose();
     expect(closeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("cleans up when configure throws and closes stale callbacks from a replaced decoder", () => {
+    const instances: Array<{
+      state: string;
+      output: (frame: VideoFrame) => void;
+      error: (err: unknown) => void;
+      close: ReturnType<typeof vi.fn>;
+    }> = [];
+    let shouldThrowOnConfigure = true;
+
+    class FlakyVideoDecoder {
+      state = "unconfigured";
+      output: (frame: VideoFrame) => void;
+      error: (err: unknown) => void;
+      close = vi.fn(() => {
+        this.state = "closed";
+      });
+      constructor(init: { output: (frame: VideoFrame) => void; error: (err: unknown) => void }) {
+        this.output = init.output;
+        this.error = init.error;
+        instances.push(this);
+      }
+      configure() {
+        if (shouldThrowOnConfigure) {
+          throw new Error("hardware decoder unavailable");
+        }
+        this.state = "configured";
+      }
+      decode() {
+        // noop
+      }
+      reset() {
+        this.state = "unconfigured";
+      }
+    }
+
+    class MockEncodedVideoChunk {
+      constructor(_init: { type: string; timestamp: number; data: Uint8Array }) {}
+    }
+
+    vi.stubGlobal("VideoDecoder", FlakyVideoDecoder);
+    vi.stubGlobal("EncodedVideoChunk", MockEncodedVideoChunk);
+    vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+
+    const onError = vi.fn();
+    const onNeedKeyframe = vi.fn();
+    const { canvas, drawImage } = createMockCanvas();
+    const decoder = new UnityWebCodecsDecoder({ canvas, onError, onNeedKeyframe });
+
+    // configure() throw must close the newly created instance and keep waiting for keyframe
+    expect(
+      decoder.pushFrame({
+        payload: SAMPLE_ANNEX_B_IDR,
+        width: 1280,
+        height: 720,
+        keyframe: true,
+      }),
+    ).toBe(false);
+    expect(instances).toHaveLength(1);
+    expect(instances[0].close).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onNeedKeyframe).toHaveBeenCalledTimes(1);
+    expect(
+      decoder.pushFrame({
+        payload: SAMPLE_ANNEX_B_DELTA,
+        width: 1280,
+        height: 720,
+        keyframe: false,
+      }),
+    ).toBe(false);
+
+    // Recover with decoder #2, then replace it with decoder #3 via dimension change
+    shouldThrowOnConfigure = false;
+    onError.mockClear();
+    onNeedKeyframe.mockClear();
+    expect(
+      decoder.pushFrame({
+        payload: SAMPLE_ANNEX_B_IDR,
+        width: 1280,
+        height: 720,
+        keyframe: true,
+      }),
+    ).toBe(true);
+    expect(
+      decoder.pushFrame({
+        payload: SAMPLE_ANNEX_B_IDR,
+        width: 1920,
+        height: 1080,
+        keyframe: true,
+      }),
+    ).toBe(true);
+    expect(instances).toHaveLength(3);
+
+    // Stale output/error from decoder #2 must close the VideoFrame and be ignored
+    const staleFrame = {
+      displayWidth: 1280,
+      displayHeight: 720,
+      codedWidth: 1280,
+      codedHeight: 720,
+      close: vi.fn(),
+    } as unknown as VideoFrame;
+    instances[1].output(staleFrame);
+    instances[1].error(new Error("late stale error"));
+    expect(staleFrame.close).toHaveBeenCalledTimes(1);
+    expect(drawImage).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(onNeedKeyframe).not.toHaveBeenCalled();
+
+    decoder.dispose();
   });
 });
 
@@ -632,6 +744,199 @@ describe("UnityMseH264Decoder", () => {
 
     decoder.dispose();
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock-mse-url");
+  });
+
+  it("prevents remove() GOP-snap starvation, requests keyframe on delta drop, and flushes SPS/PPS-only init", () => {
+    const createHarness = (opts: { snapRemoveNoOp?: boolean; maxQueueLength?: number } = {}) => {
+      let bufferedStart = 0;
+      let bufferedEnd = 0;
+      const appended: Uint8Array[] = [];
+      const removeCalls: Array<[number, number]> = [];
+      const sbListeners = new Map<string, Array<() => void>>();
+
+      const sb = {
+        updating: false,
+        mode: "segments",
+        get buffered() {
+          return {
+            length: bufferedEnd > bufferedStart ? 1 : 0,
+            start: () => bufferedStart,
+            end: () => bufferedEnd,
+          };
+        },
+        addEventListener(type: string, cb: () => void) {
+          const list = sbListeners.get(type) ?? [];
+          list.push(cb);
+          sbListeners.set(type, list);
+        },
+        removeEventListener(type: string, cb: () => void) {
+          const list = sbListeners.get(type) ?? [];
+          sbListeners.set(type, list.filter((fn) => fn !== cb));
+        },
+        appendBuffer(data: BufferSource) {
+          this.updating = true;
+          const view =
+            data instanceof ArrayBuffer
+              ? new Uint8Array(data)
+              : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          appended.push(view.slice());
+        },
+        remove(start: number, end: number) {
+          this.updating = true;
+          removeCalls.push([start, end]);
+          if (!opts.snapRemoveNoOp) {
+            bufferedStart = end;
+          }
+        },
+      };
+
+      const msListeners = new Map<string, Array<() => void>>();
+      class LocalMediaSource {
+        static isTypeSupported(mime: string) {
+          return mime.includes("avc1.");
+        }
+        readyState = "closed";
+        addEventListener(type: string, cb: () => void) {
+          const list = msListeners.get(type) ?? [];
+          list.push(cb);
+          msListeners.set(type, list);
+        }
+        removeEventListener(type: string, cb: () => void) {
+          const list = msListeners.get(type) ?? [];
+          msListeners.set(type, list.filter((fn) => fn !== cb));
+        }
+        addSourceBuffer() {
+          return sb;
+        }
+        removeSourceBuffer() {}
+        endOfStream() {
+          this.readyState = "ended";
+        }
+        open() {
+          this.readyState = "open";
+          for (const cb of [...(msListeners.get("sourceopen") ?? [])]) {
+            cb();
+          }
+        }
+      }
+
+      let createdMs: LocalMediaSource | null = null;
+      vi.stubGlobal("MediaSource", LocalMediaSource);
+      vi.stubGlobal("URL", {
+        createObjectURL: vi.fn((ms: MediaSource) => {
+          createdMs = ms as unknown as LocalMediaSource;
+          return "blob:mock-mse-edge";
+        }),
+        revokeObjectURL: vi.fn(),
+      });
+
+      const video = {
+        src: "",
+        currentTime: 0,
+        removeAttribute(this: { src: string }, name: string) {
+          if (name === "src") this.src = "";
+        },
+      } as unknown as HTMLVideoElement;
+
+      const onNeedKeyframe = vi.fn();
+      const decoder = new UnityMseH264Decoder({
+        video,
+        maxQueueLength: opts.maxQueueLength ?? 8,
+        onNeedKeyframe,
+      });
+
+      const emitUpdateEnd = () => {
+        sb.updating = false;
+        for (const cb of [...(sbListeners.get("updateend") ?? [])]) {
+          cb();
+        }
+      };
+
+      return {
+        decoder,
+        onNeedKeyframe,
+        appended,
+        removeCalls,
+        open: () => createdMs!.open(),
+        emitUpdateEnd,
+        setBuffered: (start: number, end: number) => {
+          bufferedStart = start;
+          bufferedEnd = end;
+        },
+      };
+    };
+
+    // 1) GOP-snap remove() starvation guard: remove leaves start=0, next updateend MUST flush queue
+    const h1 = createHarness({ snapRemoveNoOp: true });
+    h1.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_IDR, width: 1280, height: 720, keyframe: true });
+    h1.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_DELTA, width: 1280, height: 720, keyframe: false });
+    h1.open();
+    expect(h1.appended).toHaveLength(1);
+    h1.setBuffered(0, 8.0);
+    h1.emitUpdateEnd(); // attempts remove(0, 3.0) which leaves start=0
+    expect(h1.removeCalls).toHaveLength(1);
+    h1.emitUpdateEnd(); // must NOT call remove again; must flush queued IDR
+    expect(h1.removeCalls).toHaveLength(1);
+    expect(h1.appended).toHaveLength(2);
+    // Once buffer end advances by >= 1.0s, trimming retries
+    h1.setBuffered(0, 9.0);
+    h1.emitUpdateEnd();
+    expect(h1.removeCalls).toHaveLength(2);
+    h1.decoder.dispose();
+
+    // 2) Backpressure delta drop invokes onNeedKeyframe
+    const h2 = createHarness({ maxQueueLength: 3 });
+    h2.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_IDR, width: 1280, height: 720, keyframe: true });
+    h2.open(); // init appended (updating=true), queue holds [idr]
+    h2.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_DELTA, width: 1280, height: 720, keyframe: false });
+    h2.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_DELTA, width: 1280, height: 720, keyframe: false });
+    expect(h2.onNeedKeyframe).not.toHaveBeenCalled();
+    h2.decoder.pushFrame({ payload: SAMPLE_ANNEX_B_DELTA, width: 1280, height: 720, keyframe: false });
+    expect(h2.onNeedKeyframe).toHaveBeenCalledTimes(1);
+    h2.decoder.dispose();
+
+    // 3) SPS/PPS-only keyframe flushes init segment but stays waitingForKeyframe until real IDR VCL
+    const h3 = createHarness();
+    const spsPpsOnly = concatBytes(START4, SAMPLE_SPS, START4, SAMPLE_PPS);
+    expect(
+      h3.decoder.pushFrame({ payload: spsPpsOnly, width: 1280, height: 720, keyframe: true }),
+    ).toBe(false);
+    h3.open();
+    expect(h3.appended).toHaveLength(1);
+    expect(readBoxes(h3.appended[0]).map((b) => b.type)).toEqual(["ftyp", "moov"]);
+    h3.emitUpdateEnd();
+    // Delta must still be rejected until a real VCL IDR arrives
+    expect(
+      h3.decoder.pushFrame({
+        payload: SAMPLE_ANNEX_B_DELTA,
+        width: 1280,
+        height: 720,
+        keyframe: false,
+      }),
+    ).toBe(false);
+    expect(h3.appended).toHaveLength(1);
+    // Real VCL IDR unlocks streaming
+    expect(
+      h3.decoder.pushFrame({
+        payload: concatBytes(START4, SAMPLE_IDR),
+        width: 1280,
+        height: 720,
+        keyframe: true,
+      }),
+    ).toBe(true);
+    expect(h3.appended).toHaveLength(2);
+    expect(readBoxes(h3.appended[1]).map((b) => b.type)).toEqual(["moof", "mdat"]);
+    h3.emitUpdateEnd();
+    expect(
+      h3.decoder.pushFrame({
+        payload: SAMPLE_ANNEX_B_DELTA,
+        width: 1280,
+        height: 720,
+        keyframe: false,
+      }),
+    ).toBe(true);
+    expect(h3.appended).toHaveLength(3);
+    h3.decoder.dispose();
   });
 });
 

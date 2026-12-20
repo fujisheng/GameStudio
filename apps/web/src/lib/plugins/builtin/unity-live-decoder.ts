@@ -212,7 +212,17 @@ export class UnityWebCodecsDecoder {
           this.configuredWidth !== frame.width ||
           this.configuredHeight !== frame.height;
         if (needsReconfigure) {
-          this.configureDecoder(parsed.codec, spsKey, frame.width, frame.height, g.VideoDecoder);
+          if (
+            !this.configureDecoder(
+              parsed.codec,
+              spsKey,
+              frame.width,
+              frame.height,
+              g.VideoDecoder,
+            )
+          ) {
+            return false;
+          }
         }
         this.waitingForKeyframe = false;
       } else if (this.waitingForKeyframe || !this.decoder || this.decoder.state !== "configured") {
@@ -277,14 +287,20 @@ export class UnityWebCodecsDecoder {
     width: number,
     height: number,
     VideoDecoderCtor: typeof VideoDecoder,
-  ): void {
+  ): boolean {
     this.clearPendingFrame();
     this.closeDecoder();
 
     const decoder = new VideoDecoderCtor({
-      output: (videoFrame) => this.handleDecodedFrame(videoFrame),
+      output: (videoFrame) => {
+        if (this.disposed || this.decoder !== decoder) {
+          videoFrame.close();
+          return;
+        }
+        this.handleDecodedFrame(videoFrame);
+      },
       error: (err) => {
-        if (this.disposed) return;
+        if (this.disposed || this.decoder !== decoder) return;
         this.waitingForKeyframe = true;
         this.options.onError?.(toError(err));
         this.options.onNeedKeyframe?.();
@@ -294,15 +310,29 @@ export class UnityWebCodecsDecoder {
       codec,
       codedWidth: width,
       codedHeight: height,
+      hardwareAcceleration: "prefer-hardware",
       optimizeForLatency: true,
       avc: { format: "annexb" },
     };
-    decoder.configure(config);
     this.decoder = decoder;
+    try {
+      decoder.configure(config);
+    } catch (err) {
+      this.closeDecoder();
+      this.configuredCodec = null;
+      this.configuredSpsKey = null;
+      this.configuredWidth = 0;
+      this.configuredHeight = 0;
+      this.waitingForKeyframe = true;
+      this.options.onError?.(toError(err));
+      this.options.onNeedKeyframe?.();
+      return false;
+    }
     this.configuredCodec = codec;
     this.configuredSpsKey = spsKey;
     this.configuredWidth = width;
     this.configuredHeight = height;
+    return true;
   }
 
   private handleDecodedFrame(videoFrame: VideoFrame): void {
@@ -408,6 +438,8 @@ export class UnityMseH264Decoder {
   private initialized = false;
   private waitingForKeyframe = true;
   private lastTimestampUs: number | null = null;
+  private lastTrimmedBufferStart: number | null = null;
+  private lastTrimmedBufferEnd: number | null = null;
   private appendQueue: QueuedMseSegment[] = [];
   private disposed = false;
 
@@ -457,6 +489,7 @@ export class UnityMseH264Decoder {
       return false;
     }
 
+    let queuedInit = false;
     if (frame.keyframe) {
       const parsed = parseAvcCodecFromAnnexB(frame.payload);
       if (parsed) {
@@ -480,8 +513,8 @@ export class UnityMseH264Decoder {
           this.activeSpsKey = spsKey;
           this.initialized = true;
           this.appendQueue.push({ data: initSegment, isInit: true, isKeyframe: false });
+          queuedInit = true;
         }
-        this.waitingForKeyframe = false;
       } else if (!this.initialized) {
         this.waitingForKeyframe = true;
         this.options.onNeedKeyframe?.();
@@ -491,10 +524,21 @@ export class UnityMseH264Decoder {
       return false;
     }
 
+    const prevTimestampUs = this.lastTimestampUs;
     const durationTicks = this.computeDurationTicks(frame.timestampUs);
     const mediaSegment = this.muxer.buildMediaSegment(nalus, frame.keyframe, durationTicks);
     if (mediaSegment.byteLength === 0) {
+      this.lastTimestampUs = prevTimestampUs;
+      if (queuedInit) {
+        this.flushQueue();
+      }
+      if (frame.keyframe) {
+        this.waitingForKeyframe = true;
+      }
       return false;
+    }
+    if (frame.keyframe) {
+      this.waitingForKeyframe = false;
     }
     this.enqueueMediaSegment(mediaSegment, frame.keyframe);
     this.options.onFrameSize?.(frame.width, frame.height);
@@ -538,18 +582,36 @@ export class UnityMseH264Decoder {
 
   private enqueueMediaSegment(data: Uint8Array<ArrayBuffer>, isKeyframe: boolean): void {
     this.appendQueue.push({ data, isInit: false, isKeyframe });
+    let droppedDelta = false;
     while (this.appendQueue.length > this.maxQueueLength) {
-      const dropDeltaIdx = this.appendQueue.findIndex((item) => !item.isInit && !item.isKeyframe);
+      const nextKeyframeIdx = this.appendQueue.findIndex((item) => !item.isInit && item.isKeyframe);
+      const dropBeforeKfIdx =
+        nextKeyframeIdx > 0
+          ? this.appendQueue.findIndex(
+              (item, idx) => idx < nextKeyframeIdx && !item.isInit && !item.isKeyframe,
+            )
+          : -1;
+      const dropDeltaIdx =
+        dropBeforeKfIdx >= 0
+          ? dropBeforeKfIdx
+          : this.appendQueue.findIndex((item) => !item.isInit && !item.isKeyframe);
       if (dropDeltaIdx >= 0) {
         this.appendQueue.splice(dropDeltaIdx, 1);
+        droppedDelta = true;
         continue;
       }
       const dropOldestMediaIdx = this.appendQueue.findIndex((item) => !item.isInit);
       if (dropOldestMediaIdx >= 0) {
-        this.appendQueue.splice(dropOldestMediaIdx, 1);
+        const [removed] = this.appendQueue.splice(dropOldestMediaIdx, 1);
+        if (removed && !removed.isKeyframe) {
+          droppedDelta = true;
+        }
         continue;
       }
       break;
+    }
+    if (droppedDelta) {
+      this.options.onNeedKeyframe?.();
     }
   }
 
@@ -624,7 +686,14 @@ export class UnityMseH264Decoder {
     }
 
     const trimEnd = end - this.trimBehindSec;
-    if (!sb.updating && trimEnd > start + 0.1) {
+    const advancedSinceLastTrim =
+      this.lastTrimmedBufferEnd === null ||
+      this.lastTrimmedBufferStart === null ||
+      end - this.lastTrimmedBufferEnd >= 1.0 ||
+      Math.abs(start - this.lastTrimmedBufferStart) >= 0.1;
+    if (!sb.updating && trimEnd > start + 0.1 && advancedSinceLastTrim) {
+      this.lastTrimmedBufferStart = start;
+      this.lastTrimmedBufferEnd = end;
       try {
         sb.remove(start, trimEnd);
       } catch (err) {
@@ -637,6 +706,8 @@ export class UnityMseH264Decoder {
     this.appendQueue = [];
     this.sourceOpen = false;
     this.initialized = false;
+    this.lastTrimmedBufferStart = null;
+    this.lastTrimmedBufferEnd = null;
 
     const sb = this.sourceBuffer;
     this.sourceBuffer = null;
