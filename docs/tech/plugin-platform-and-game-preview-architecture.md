@@ -1,6 +1,6 @@
 ---
 status: canonical
-version: 1.0
+version: 2.0
 doc_type: architecture
 wiki: true
 ---
@@ -82,3 +82,19 @@ stateDiagram-v2
 
 1. **Store 运行时零代码扩展**：在设置中心「插件 Store 与管理 → 注册插件」表单（或调用 `POST /api/plugins/register`）填写 `id`、`name`、`engineTypes` 与导出产物扫描子目录（如 `["export/web"]`）。服务端自动托管 `/sandbox/projects/:projectId/plugins/:pluginId/preview/` 网关，前端由 `CustomGamePreviewPlugin` 适配器自动承接对应 `engineType` 的「预览」页签。
 2. **代码级深度定制插件**：在 `apps/web/src/lib/plugins/builtin/` 新增 `<Engine>GamePreviewPlugin.tsx` 并实现 `GamePreviewPlugin` 接口（`match` 与 `renderStage`），在 `apps/web/src/lib/plugins/index.ts` 调用 `defaultGamePreviewPluginRegistry.register(...)`；渲染阶段自动受 `PluginErrorBoundary` 故障隔离保护，并受服务端 `studio_plugins` 开关统一控制。
+
+## 5. v2.0 升级：Unity 双模预览（原生实时画面推流 Live + WebGL 沙箱）
+
+`gs.unity-game-preview` v2.0.0 在完整保留既有 WebGL/WASM 隔离沙箱的基础上，补齐以下三项生产级能力：
+
+1. **嵌套 Unity 工程与多目录自动识别（P0）**：
+   - `UnityPreviewService.resolveUnityProjectDirectory` 自动识别位于仓库子目录（如 `UnityClient/`、`Client/`、`Unity/` 等）的 Unity 工程，并同步暴露 `unityProjectPath`、`unityProjectSubdir`、`editorRunning`（基于 `Temp/UnityLockfile`）、`standaloneBuildReady` 与 `bridgeInstalled`。
+   - 默认 WebGL 构建产物扫描补充 `.gamestudio/preview`、`artifacts/builds/webgl` 与 `UnityClient/Builds/WebGL`，且无头打包自动指向实际嵌套工程目录。
+2. **双载体原生实时画面推流（Live）**：
+   - **零 Git 污染 C# 桥接（`apps/server/src/plugins/unity-preview/bridge-generator.ts`）**：自动在目标 Unity 工程生成 `Assets/GameStudioPreviewBridge/GameStudioLiveBridge.cs` 与 `Editor/GameStudioStandaloneBuilder.cs`，并同步写入仓库及子目录 `.git/info/exclude`。通过 `ScreenCapture.CaptureScreenshotIntoRenderTexture` + `AsyncGPUReadback` + 本机 `127.0.0.1` TCP `GSUF` 二进制帧协议推流，支持 New Input System 与 UGUI EventSystem 键鼠回注及 `Application.logMessageReceived` 日志流。
+   - **双载体运行时（`apps/server/src/plugins/unity-preview/live-stream-service.ts`）**：
+     - `editor_attach`：零编译直连正在运行的 Unity Editor（写入 `.gamestudio/unity-previews/live-attach.json`）。
+     - `standalone_player`：通过 `-batchmode -quit -nographics` 增量构建 Development Standalone Player，并在**保留 GPU 渲染管线（不传 `-nographics`）**的前提下后台拉起（POSIX 进程树组回收 + Windows `windowsHide: true`），无观看者时自动停帧并在空闲超时后自动回收进程。
+   - **统一宿主接入（`apps/server/src/plugins/unity-preview/plugin.ts`）**：通过 `StudioPluginHost` 挂载 `/api/projects/:projectId/plugins/unity-preview/live/*`、单端口 WebSocket 通道 `/ws/plugins/gs.unity-game-preview/live?projectId=...`（带 `canUserAccessProject` 权限校验）与 Worker 专属 MCP 服务 `gs-unity-preview`（严格限制仅 `worker`/`explorer`/`integrator` 可见，总控角色一律 `403 FORBIDDEN_ROLE`）。
+3. **前端双模工作台（`UnityGamePreviewPlugin.tsx` + `UnityLiveStreamStage.tsx`）**：
+   - 在现有预览舞台头内提供 `WebGL 沙箱` / `原生实时推流` 双模切换（默认保留 WebGL 沙箱体验零回退），Live 模式提供双载体切换、增量构建终端日志、交互式 `<canvas>` 键鼠转发、Play/Pause/Step/Reload/Scene 切换（`StudioSelect`）、截帧落盘与实时 Console 抽屉。
