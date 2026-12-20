@@ -9,8 +9,11 @@ import {
   EgoBrowserEvaluateBodySchema,
   EgoBrowserInteractBodySchema,
   EgoBrowserLaunchBodySchema,
+  EgoBrowserLoginWindowBodySchema,
   EgoBrowserNavigateBodySchema,
   EgoBrowserProvisionBodySchema,
+  EgoBrowserStorageExportBodySchema,
+  EgoBrowserStorageImportBodySchema,
   EgoBrowserViewportBodySchema,
 } from "@gamestudio/protocol";
 import {
@@ -96,6 +99,46 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/profile/reset`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         return service.resetProfile();
+      });
+
+      app.post(`${base}/login-window/open`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserLoginWindowBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_LOGIN_WINDOW_INPUT",
+        );
+        return service.openLoginWindow(body.url);
+      });
+
+      app.post(`${base}/login-window/close`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        return service.returnToHeadless();
+      });
+
+      app.post(`${base}/storage/export`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const body = validateInput(
+          EgoBrowserStorageExportBodySchema,
+          req.body ?? {},
+          "INVALID_EGO_STORAGE_EXPORT_INPUT",
+        );
+        return service.exportStorageState(body);
+      });
+
+      app.post(`${base}/storage/import`, { preHandler: userGuard }, async (req) => {
+        assertUserPermission(host.appCtx, req.authUser!, "view");
+        const rawBody = req.body as Record<string, unknown> | undefined;
+        const normalizedBody =
+          rawBody && typeof rawBody === "object" && "storageState" in rawBody
+            ? rawBody
+            : { storageState: rawBody ?? {}, clearExisting: false };
+        const body = validateInput(
+          EgoBrowserStorageImportBodySchema,
+          normalizedBody,
+          "INVALID_EGO_STORAGE_IMPORT_INPUT",
+        );
+        return service.importStorageState(body);
       });
 
       app.post(`${base}/launch`, { preHandler: userGuard }, async (req) => {

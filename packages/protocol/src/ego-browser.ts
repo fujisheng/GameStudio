@@ -26,7 +26,18 @@ export type EgoBrowserRuntimeStatus = z.infer<
   typeof EgoBrowserRuntimeStatusSchema
 >;
 
-/** 独立便携内核（Chrome for Testing chrome-headless-shell）下载源 */
+/** 独立浏览器内核类型（默认使用完整 Chrome for Testing `chrome`） */
+export const EgoBrowserEngineKindSchema = z.enum([
+  "chrome",
+  "chrome-headless-shell",
+]);
+export type EgoBrowserEngineKind = z.infer<typeof EgoBrowserEngineKindSchema>;
+
+/** 独立浏览器启动模式（后台无头 / 可见登录窗口） */
+export const EgoBrowserLaunchModeSchema = z.enum(["headless", "headed"]);
+export type EgoBrowserLaunchMode = z.infer<typeof EgoBrowserLaunchModeSchema>;
+
+/** 独立便携内核（Chrome for Testing chrome）下载源 */
 export const EgoBrowserMirrorSourceSchema = z.enum([
   "auto",
   "npmmirror",
@@ -41,6 +52,7 @@ export type EgoBrowserMirrorSource = z.infer<
 export const EgoBrowserRuntimeInfoSchema = z.object({
   status: EgoBrowserRuntimeStatusSchema,
   ready: z.boolean(),
+  engine: EgoBrowserEngineKindSchema.optional(),
   managedDir: z.string(),
   executablePath: z.string().nullable(),
   version: z.string().nullable(),
@@ -149,10 +161,12 @@ export const EgoBrowserStatusResponseSchema = z.object({
   pluginEnabled: z.boolean(),
   running: z.boolean(),
   status: z.enum(["stopped", "starting", "running", "error"]),
+  mode: EgoBrowserLaunchModeSchema.optional(),
   error: z.string().nullable(),
   instanceId: z.string().nullable(),
   cdpWsUrl: z.string().nullable(),
   profileDir: z.string(),
+  profileSizeBytes: z.number().int().nonnegative().optional(),
   runtime: EgoBrowserRuntimeInfoSchema,
   activeTabId: z.string().nullable(),
   tabs: z.array(EgoBrowserTabSchema),
@@ -181,8 +195,96 @@ export const EgoBrowserLaunchBodySchema = z.object({
   url: z.string().trim().max(4096).optional(),
   viewport: EgoBrowserViewportSchema.partial().optional(),
   autoProvision: z.boolean().optional(),
+  mode: EgoBrowserLaunchModeSchema.optional(),
 });
 export type EgoBrowserLaunchBody = z.infer<typeof EgoBrowserLaunchBodySchema>;
+
+/** 打开可见登录窗口请求体 */
+export const EgoBrowserLoginWindowBodySchema = z.object({
+  url: z.string().trim().max(4096).optional(),
+});
+export type EgoBrowserLoginWindowBody = z.infer<
+  typeof EgoBrowserLoginWindowBodySchema
+>;
+
+/** Playwright 兼容 Cookie 结构 */
+export const EgoBrowserCookieSchema = z.object({
+  name: z.string().min(1),
+  value: z.string(),
+  domain: z.string().optional(),
+  path: z.string().default("/"),
+  expires: z.number().optional(),
+  httpOnly: z.boolean().optional(),
+  secure: z.boolean().optional(),
+  sameSite: z.enum(["Strict", "Lax", "None"]).optional(),
+  url: z.string().optional(),
+});
+export type EgoBrowserCookie = z.infer<typeof EgoBrowserCookieSchema>;
+
+/** 单 Origin 的 localStorage 条目集合 */
+export const EgoBrowserOriginLocalStorageSchema = z.object({
+  origin: z.string().trim().min(1),
+  localStorage: z.array(
+    z.object({
+      name: z.string(),
+      value: z.string(),
+    }),
+  ),
+});
+export type EgoBrowserOriginLocalStorage = z.infer<
+  typeof EgoBrowserOriginLocalStorageSchema
+>;
+
+/** Playwright 兼容 storageState.json 会话状态 */
+export const EgoBrowserStorageStateSchema = z.object({
+  cookies: z.array(EgoBrowserCookieSchema).default([]),
+  origins: z.array(EgoBrowserOriginLocalStorageSchema).default([]),
+});
+export type EgoBrowserStorageState = z.infer<
+  typeof EgoBrowserStorageStateSchema
+>;
+
+/** 导出 storageState.json 请求体（仅用户 HTTP 接口） */
+export const EgoBrowserStorageExportBodySchema = z.object({
+  origins: z.array(z.string().trim().min(1)).max(32).optional(),
+});
+export type EgoBrowserStorageExportBody = z.infer<
+  typeof EgoBrowserStorageExportBodySchema
+>;
+
+/** 导出 storageState.json 响应体 */
+export const EgoBrowserStorageExportResponseSchema = z.object({
+  ok: z.literal(true),
+  exportedAt: z.number(),
+  cookieCount: z.number().int().nonnegative(),
+  originCount: z.number().int().nonnegative(),
+  warning: z.string(),
+  storageState: EgoBrowserStorageStateSchema,
+});
+export type EgoBrowserStorageExportResponse = z.infer<
+  typeof EgoBrowserStorageExportResponseSchema
+>;
+
+/** 导入 storageState.json 请求体（仅用户 HTTP 接口） */
+export const EgoBrowserStorageImportBodySchema = z.object({
+  storageState: EgoBrowserStorageStateSchema,
+  clearExisting: z.boolean().optional().default(false),
+});
+export type EgoBrowserStorageImportBody = z.infer<
+  typeof EgoBrowserStorageImportBodySchema
+>;
+
+/** 导入 storageState.json 响应体 */
+export const EgoBrowserStorageImportResponseSchema = z.object({
+  ok: z.literal(true),
+  importedCookies: z.number().int().nonnegative(),
+  importedOrigins: z.number().int().nonnegative(),
+  skippedCookies: z.number().int().nonnegative(),
+  warnings: z.array(z.string()),
+});
+export type EgoBrowserStorageImportResponse = z.infer<
+  typeof EgoBrowserStorageImportResponseSchema
+>;
 
 /** 导航请求体 */
 export const EgoBrowserNavigateBodySchema = z.object({

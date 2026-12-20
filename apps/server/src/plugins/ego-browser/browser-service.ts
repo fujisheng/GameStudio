@@ -11,15 +11,21 @@ import {
   type EgoBrowserEvaluateBody,
   type EgoBrowserInteractBody,
   type EgoBrowserLaunchBody,
+  type EgoBrowserLaunchMode,
   type EgoBrowserMcpInfo,
   type EgoBrowserMirrorSource,
   type EgoBrowserNavigateBody,
+  type EgoBrowserOriginLocalStorage,
   type EgoBrowserProvisionBody,
   type EgoBrowserRuntimeInfo,
   type EgoBrowserServerWsEvent,
   type EgoBrowserSnapshot,
   type EgoBrowserSnapshotNode,
   type EgoBrowserStatusResponse,
+  type EgoBrowserStorageExportBody,
+  type EgoBrowserStorageExportResponse,
+  type EgoBrowserStorageImportBody,
+  type EgoBrowserStorageImportResponse,
   type EgoBrowserTab,
   type EgoBrowserViewport,
   type EgoBrowserViewportPreset,
@@ -31,6 +37,14 @@ import {
   ManagedChromiumRuntimeManager,
   type LaunchedIsolatedBrowser,
 } from "./runtime-manager.js";
+import {
+  assertMcpCdpMethodAllowed,
+  buildLocatorResolveExpression,
+  buildSemanticSnapshotFromAxTree,
+  normalizeCdpCookiesToStorageState,
+  normalizeStorageStateCookiesForCdp,
+  parseEgoLocator,
+} from "./sdk-helpers.js";
 
 const VIEWPORT_PRESETS: Record<
   EgoBrowserViewportPreset,
@@ -42,22 +56,9 @@ const VIEWPORT_PRESETS: Record<
 };
 
 const MAX_CONSOLE_ENTRIES = 200;
-
-const INTERACTIVE_ROLES = new Set([
-  "button",
-  "link",
-  "textbox",
-  "searchbox",
-  "combobox",
-  "checkbox",
-  "radio",
-  "switch",
-  "tab",
-  "menuitem",
-  "option",
-  "slider",
-  "spinbutton",
-]);
+const IDLE_STOP_TIMEOUT_MS = 30 * 60 * 1000;
+const STORAGE_EXPORT_WARNING =
+  "该文件包含登录会话 Cookie 与本地存储凭证，请妥善保管，切勿上传到公开仓库或分享给他人。";
 
 export interface EgoBrowserPluginHooks {
   fetchFn?: typeof fetch;
@@ -67,6 +68,8 @@ export interface EgoBrowserPluginHooks {
     executablePath: string;
     initialUrl: string;
     viewport: EgoBrowserViewport;
+    mode?: EgoBrowserLaunchMode;
+    onExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
   }) => Promise<LaunchedIsolatedBrowser>;
 }
 
@@ -234,49 +237,16 @@ function formatCdpRemoteObject(arg: Record<string, unknown>): string {
   return String(arg.type ?? "unknown");
 }
 
-function buildSemanticSnapshotFromAxTree(
-  nodesRaw: Array<Record<string, unknown>>,
-): { text: string; nodes: EgoBrowserSnapshotNode[] } {
-  const nodes: EgoBrowserSnapshotNode[] = [];
-  const lines: string[] = [];
-  let seq = 0;
-
-  for (const raw of nodesRaw) {
-    if (raw.ignored === true) continue;
-    const role = String((raw.role as { value?: string } | undefined)?.value ?? "").trim();
-    const name = String((raw.name as { value?: string } | undefined)?.value ?? "").trim();
-    const valRaw = (raw.value as { value?: unknown } | undefined)?.value;
-    const value = valRaw !== undefined && valRaw !== null ? String(valRaw) : undefined;
-    const backendDOMNodeId =
-      typeof raw.backendDOMNodeId === "number" ? raw.backendDOMNodeId : undefined;
-
-    if (!role || role === "none" || role === "generic" || role === "InlineTextBox") {
-      continue;
+function tryParseHttpOrigin(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.origin;
     }
-    const interactive = INTERACTIVE_ROLES.has(role.toLowerCase());
-    if (!interactive && !name && !value) continue;
-    if (nodes.length >= 240) break;
-
-    seq += 1;
-    const ref = `@e${seq}`;
-    nodes.push({
-      ref,
-      role,
-      name: name.slice(0, 160),
-      ...(value !== undefined ? { value: value.slice(0, 160) } : {}),
-      ...(backendDOMNodeId !== undefined ? { backendDOMNodeId } : {}),
-      interactive,
-    });
-
-    const suffix = value ? ` value=${JSON.stringify(value.slice(0, 80))}` : "";
-    const tag = interactive ? `[${ref}] ` : "";
-    lines.push(`${tag}${role}${name ? ` "${name.slice(0, 120)}"` : ""}${suffix}`);
+    return null;
+  } catch {
+    return null;
   }
-
-  return {
-    text: lines.join("\n") || "(页面暂无可提取的语义节点)",
-    nodes,
-  };
 }
 
 /** 插件自有独立浏览器核心服务：仅管理插件私有 Chromium 实例、CDP 画面流与 Worker MCP */
@@ -285,6 +255,8 @@ export class EgoBrowserPluginService {
   private readonly hooks: EgoBrowserPluginHooks;
 
   private runtimeStatus: "stopped" | "starting" | "running" | "error" = "stopped";
+  private launchMode: EgoBrowserLaunchMode = "headless";
+  private intentionalStop = false;
   private lastError: string | null = null;
   private browserProcess: LaunchedIsolatedBrowser | null = null;
   private cdp: CdpClient | null = null;
@@ -298,6 +270,7 @@ export class EgoBrowserPluginService {
   private consoleEntries: EgoBrowserConsoleEntry[] = [];
   private subscribers = new Set<(event: EgoBrowserServerWsEvent) => void>();
   private launchingPromise: Promise<EgoBrowserStatusResponse> | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     pluginDataDir: string,
@@ -390,10 +363,12 @@ export class EgoBrowserPluginService {
       pluginEnabled: Boolean(rec?.installed && rec?.enabled),
       running: this.runtimeStatus === "running" && Boolean(this.cdp?.isOpen()),
       status: this.runtimeStatus,
+      mode: this.launchMode,
       error: this.lastError,
       instanceId: this.browserProcess?.instanceId ?? null,
       cdpWsUrl: this.browserProcess?.wsUrl ?? null,
       profileDir: this.runtimeManager.defaultProfileDir,
+      profileSizeBytes: this.runtimeManager.getProfileSizeBytes(),
       runtime: this.getRuntimeInfo(),
       activeTabId: this.activeTabId,
       tabs,
@@ -456,18 +431,105 @@ export class EgoBrowserPluginService {
     };
   }
 
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private touchIdleTimer(): void {
+    this.clearIdleTimer();
+    if (this.runtimeStatus !== "running" || this.subscribers.size > 0 || this.launchMode === "headed") {
+      return;
+    }
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (this.subscribers.size === 0 && this.launchMode === "headless" && this.runtimeStatus === "running") {
+        void this.stop().catch(() => undefined);
+      }
+    }, IDLE_STOP_TIMEOUT_MS);
+    this.idleTimer.unref?.();
+  }
+
+  async openLoginWindow(url?: string): Promise<EgoBrowserStatusResponse> {
+    this.assertPluginActive();
+    return this.launch({
+      url: url?.trim() || undefined,
+      mode: "headed",
+      autoProvision: true,
+    });
+  }
+
+  async returnToHeadless(url?: string): Promise<EgoBrowserStatusResponse> {
+    this.assertPluginActive();
+    return this.launch({
+      url: url?.trim() || undefined,
+      mode: "headless",
+      autoProvision: true,
+    });
+  }
+
+  private handleUnexpectedDisconnect(cdpRef: CdpClient | null, procRef: LaunchedIsolatedBrowser | null): void {
+    const matchesCurrent =
+      (cdpRef && this.cdp === cdpRef) || (procRef && this.browserProcess === procRef);
+    if (!matchesCurrent) return;
+    const prevMode = this.launchMode;
+    const wasIntentional = this.intentionalStop;
+    const oldCdp = this.cdp;
+    this.clearIdleTimer();
+    this.cdp = null;
+    this.browserProcess = null;
+    this.tabs.clear();
+    this.activeTabId = null;
+    this.screencastTabId = null;
+    this.launchMode = "headless";
+    if (this.runtimeStatus === "running") {
+      this.runtimeStatus = "stopped";
+    }
+    if (oldCdp) {
+      void oldCdp.close().catch(() => undefined);
+    }
+    this.broadcastState();
+
+    // 当用户手动关闭可见登录窗口时，自动以同一隔离 Profile 切回后台无头模式，确保登录态立即可用
+    if (!wasIntentional && prevMode === "headed" && this.isPluginActive() && !this.launchingPromise) {
+      void this.launch({ mode: "headless", autoProvision: false }).catch(() => undefined);
+    }
+  }
+
   async launch(input: EgoBrowserLaunchBody = {}): Promise<EgoBrowserStatusResponse> {
     this.assertPluginActive();
     if (this.launchingPromise) return this.launchingPromise;
 
+    const targetMode: EgoBrowserLaunchMode = input.mode ?? this.launchMode ?? "headless";
     if (this.runtimeStatus === "running" && this.cdp?.isOpen()) {
-      if (input.url?.trim()) {
-        return this.navigate({ url: input.url.trim() });
+      if (this.launchMode === targetMode) {
+        this.touchIdleTimer();
+        if (input.url?.trim()) {
+          return this.navigate({ url: input.url.trim() });
+        }
+        return this.getStatus();
       }
-      return this.getStatus();
+      // 切换 headless <-> headed 时保留当前活跃页面地址并先安全释放单实例锁
+      const activeTab = this.activeTabId ? this.tabs.get(this.activeTabId) : undefined;
+      const resumeUrl = input.url?.trim() || (activeTab?.url && activeTab.url !== "about:blank" ? activeTab.url : undefined);
+      this.launchingPromise = (async () => {
+        await this.stop();
+        return this.launchInternal({
+          ...input,
+          mode: targetMode,
+          ...(resumeUrl ? { url: resumeUrl } : {}),
+        });
+      })();
+      try {
+        return await this.launchingPromise;
+      } finally {
+        this.launchingPromise = null;
+      }
     }
 
-    this.launchingPromise = this.launchInternal(input);
+    this.launchingPromise = this.launchInternal({ ...input, mode: targetMode });
     try {
       return await this.launchingPromise;
     } finally {
@@ -478,6 +540,9 @@ export class EgoBrowserPluginService {
   private async launchInternal(
     input: EgoBrowserLaunchBody,
   ): Promise<EgoBrowserStatusResponse> {
+    const mode: EgoBrowserLaunchMode = input.mode ?? "headless";
+    this.intentionalStop = false;
+    this.launchMode = mode;
     this.lastError = null;
     this.runtimeStatus = "starting";
     this.broadcastState();
@@ -502,7 +567,7 @@ export class EgoBrowserPluginService {
     if (!runtimeInfo.ready || !runtimeInfo.executablePath) {
       if (!allowAutoProvision) {
         this.runtimeStatus = "error";
-        this.lastError = "独立 Chromium 内核尚未准备，请先点击「准备独立内核」。";
+        this.lastError = "独立完整版 Chromium 内核尚未准备，请等待自动准备或点击重试。";
         this.broadcastState();
         throw new ServiceError(this.lastError, 409, "RUNTIME_NOT_PROVISIONED");
       }
@@ -535,26 +600,23 @@ export class EgoBrowserPluginService {
       const launcher =
         this.hooks.launchRuntime ??
         ((opts) => this.runtimeManager.launchProcess(opts));
+      let procRef: LaunchedIsolatedBrowser | null = null;
       const proc = await launcher({
         executablePath: runtimeInfo.executablePath,
         initialUrl,
         viewport: this.viewport,
+        mode,
+        onExit: () => {
+          this.handleUnexpectedDisconnect(null, procRef);
+        },
       });
+      procRef = proc;
       this.browserProcess = proc;
 
       const cdp = new CdpClient(proc.wsUrl);
       cdp.on("event", (evt: CdpEventPayload) => this.handleCdpEvent(evt));
       cdp.on("close", () => {
-        if (this.cdp === cdp) {
-          this.cdp = null;
-          this.tabs.clear();
-          this.activeTabId = null;
-          this.screencastTabId = null;
-          if (this.runtimeStatus === "running") {
-            this.runtimeStatus = "stopped";
-          }
-          this.broadcastState();
-        }
+        this.handleUnexpectedDisconnect(cdp, null);
       });
 
       await cdp.connect();
@@ -573,6 +635,7 @@ export class EgoBrowserPluginService {
       if (this.subscribers.size > 0) {
         await this.ensureScreencastRunning().catch(() => undefined);
       }
+      this.touchIdleTimer();
       this.broadcastState();
       return this.getStatus();
     } catch (err) {
@@ -585,6 +648,8 @@ export class EgoBrowserPluginService {
   }
 
   async stop(): Promise<EgoBrowserStatusResponse> {
+    this.intentionalStop = true;
+    this.clearIdleTimer();
     await this.stopScreencast().catch(() => undefined);
     const cdp = this.cdp;
     const proc = this.browserProcess;
@@ -593,6 +658,7 @@ export class EgoBrowserPluginService {
     this.tabs.clear();
     this.activeTabId = null;
     this.screencastTabId = null;
+    this.launchMode = "headless";
     this.runtimeStatus = "stopped";
     this.lastError = null;
 
@@ -604,6 +670,8 @@ export class EgoBrowserPluginService {
   }
 
   async close(): Promise<void> {
+    this.intentionalStop = true;
+    this.clearIdleTimer();
     this.runtimeManager.cancelProvision();
     await this.stop();
     this.subscribers.clear();
@@ -612,11 +680,12 @@ export class EgoBrowserPluginService {
   private async ensureRunning(): Promise<CdpClient> {
     this.assertPluginActive();
     if (!this.cdp?.isOpen()) {
-      await this.launch();
+      await this.launch({ autoProvision: true });
     }
     if (!this.cdp?.isOpen()) {
       throw new ServiceError("独立浏览器内核未就绪", 503, "EGO_KERNEL_NOT_RUNNING");
     }
+    this.touchIdleTimer();
     return this.cdp;
   }
 
@@ -1000,11 +1069,17 @@ export class EgoBrowserPluginService {
     };
   }
 
-  async sendCdp(input: EgoBrowserCdpBody): Promise<{
+  async sendCdp(
+    input: EgoBrowserCdpBody,
+    options?: { fromMcp?: boolean },
+  ): Promise<{
     tabId: string | null;
     method: string;
     result: Record<string, unknown>;
   }> {
+    if (options?.fromMcp) {
+      assertMcpCdpMethodAllowed(input.method, input.params);
+    }
     const cdp = await this.ensureRunning();
     const isBrowserLevel =
       input.method.startsWith("Browser.") || input.method.startsWith("Target.");
@@ -1017,6 +1092,234 @@ export class EgoBrowserPluginService {
       tabId: tab?.targetId ?? null,
       method: input.method,
       result,
+    };
+  }
+
+  /** 仅用户 HTTP 接口调用：导出独立 Profile 中的 Cookies 与各 Origin localStorage（Playwright storageState 兼容） */
+  async exportStorageState(
+    input: EgoBrowserStorageExportBody = {},
+  ): Promise<EgoBrowserStorageExportResponse> {
+    const cdp = await this.ensureRunning();
+    const tab = this.resolveTargetTab();
+    await cdp
+      .send("Network.enable", {}, { sessionId: tab.sessionId, timeoutMs: 4_000 })
+      .catch(() => undefined);
+
+    let rawCookies: Array<Record<string, unknown>> = [];
+    try {
+      const res = await cdp.send(
+        "Network.getAllCookies",
+        {},
+        { sessionId: tab.sessionId, timeoutMs: 8_000 },
+      );
+      if (Array.isArray(res.cookies)) {
+        rawCookies = res.cookies as Array<Record<string, unknown>>;
+      }
+    } catch {
+      const res = await cdp.send(
+        "Storage.getCookies",
+        {},
+        { sessionId: tab.sessionId, timeoutMs: 8_000 },
+      );
+      if (Array.isArray(res.cookies)) {
+        rawCookies = res.cookies as Array<Record<string, unknown>>;
+      }
+    }
+    const cookies = normalizeCdpCookiesToStorageState(rawCookies);
+
+    const originFilter =
+      input.origins && input.origins.length > 0
+        ? new Set(input.origins.map((o) => tryParseHttpOrigin(o) ?? o))
+        : null;
+    const seenOrigins = new Set<string>();
+    const origins: EgoBrowserOriginLocalStorage[] = [];
+
+    for (const openTab of this.tabs.values()) {
+      const origin = tryParseHttpOrigin(openTab.url);
+      if (!origin || seenOrigins.has(origin)) continue;
+      if (originFilter && !originFilter.has(origin)) continue;
+      seenOrigins.add(origin);
+      const evalRes = await cdp
+        .send(
+          "Runtime.evaluate",
+          {
+            expression: `(() => {
+              const items = [];
+              for (let i = 0; i < window.localStorage.length; i += 1) {
+                const k = window.localStorage.key(i);
+                if (k !== null) {
+                  items.push({ name: k, value: String(window.localStorage.getItem(k) ?? "") });
+                }
+              }
+              return items;
+            })()`,
+            returnByValue: true,
+          },
+          { sessionId: openTab.sessionId, timeoutMs: 5_000 },
+        )
+        .catch(() => null);
+      const itemsRaw = (evalRes?.result as { value?: unknown } | undefined)?.value;
+      if (Array.isArray(itemsRaw) && itemsRaw.length > 0) {
+        origins.push({
+          origin,
+          localStorage: itemsRaw
+            .filter(
+              (item): item is { name: string; value: string } =>
+                Boolean(item) &&
+                typeof item === "object" &&
+                typeof (item as { name?: unknown }).name === "string",
+            )
+            .map((item) => ({
+              name: item.name,
+              value: typeof item.value === "string" ? item.value : String(item.value ?? ""),
+            })),
+        });
+      }
+    }
+
+    return {
+      ok: true,
+      exportedAt: Date.now(),
+      cookieCount: cookies.length,
+      originCount: origins.length,
+      warning: STORAGE_EXPORT_WARNING,
+      storageState: { cookies, origins },
+    };
+  }
+
+  /** 仅用户 HTTP 接口调用：导入 Playwright storageState.json 到插件独立 Profile */
+  async importStorageState(
+    input: EgoBrowserStorageImportBody,
+  ): Promise<EgoBrowserStorageImportResponse> {
+    const cdp = await this.ensureRunning();
+    const tab = this.resolveTargetTab();
+    await cdp
+      .send("Network.enable", {}, { sessionId: tab.sessionId, timeoutMs: 4_000 })
+      .catch(() => undefined);
+
+    const warnings: string[] = [];
+    if (input.clearExisting) {
+      await cdp
+        .send("Network.clearBrowserCookies", {}, { sessionId: tab.sessionId, timeoutMs: 8_000 })
+        .catch((err) => {
+          warnings.push(`清空旧 Cookie 失败: ${err instanceof Error ? err.message : String(err)}`);
+        });
+    }
+
+    const rawCookies = input.storageState.cookies ?? [];
+    const normalized = normalizeStorageStateCookiesForCdp(rawCookies);
+    let skippedCookies = rawCookies.length - normalized.length;
+    let importedCookies = 0;
+
+    if (normalized.length > 0) {
+      try {
+        await cdp.send(
+          "Network.setCookies",
+          { cookies: normalized },
+          { sessionId: tab.sessionId, timeoutMs: 12_000 },
+        );
+        importedCookies = normalized.length;
+      } catch {
+        for (const cookieParam of normalized) {
+          try {
+            const res = await cdp.send(
+              "Network.setCookie",
+              cookieParam,
+              { sessionId: tab.sessionId, timeoutMs: 5_000 },
+            );
+            if (res.success === false) {
+              skippedCookies += 1;
+            } else {
+              importedCookies += 1;
+            }
+          } catch (err) {
+            skippedCookies += 1;
+            warnings.push(
+              `Cookie '${String(cookieParam.name)}' 导入失败: ${err instanceof Error ? err.message : String(err)}`,
+            );
+          }
+        }
+      }
+    }
+
+    let importedOrigins = 0;
+    for (const originEntry of input.storageState.origins ?? []) {
+      const origin = tryParseHttpOrigin(originEntry.origin);
+      if (!origin || originEntry.localStorage.length === 0) continue;
+
+      const existingTab = Array.from(this.tabs.values()).find(
+        (t) => tryParseHttpOrigin(t.url) === origin,
+      );
+      const injectExpression = `(() => {
+        const pairs = ${JSON.stringify(originEntry.localStorage)};
+        for (const item of pairs) {
+          window.localStorage.setItem(item.name, item.value);
+        }
+        return pairs.length;
+      })()`;
+
+      if (existingTab) {
+        try {
+          await cdp.send(
+            "Runtime.evaluate",
+            { expression: injectExpression, returnByValue: true },
+            { sessionId: existingTab.sessionId, timeoutMs: 6_000 },
+          );
+          importedOrigins += 1;
+        } catch (err) {
+          warnings.push(
+            `Origin '${origin}' localStorage 写入失败: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        continue;
+      }
+
+      let tempTargetId: string | null = null;
+      try {
+        const created = await cdp.send(
+          "Target.createTarget",
+          { url: origin },
+          { timeoutMs: 8_000 },
+        );
+        tempTargetId = String(created.targetId ?? "");
+        if (!tempTargetId) {
+          throw new Error("createTarget returned empty targetId");
+        }
+        const attached = await cdp.send(
+          "Target.attachToTarget",
+          { targetId: tempTargetId, flatten: true },
+          { timeoutMs: 6_000 },
+        );
+        const tempSessionId = String(attached.sessionId ?? "");
+        await cdp
+          .send("Page.navigate", { url: origin }, { sessionId: tempSessionId, timeoutMs: 10_000 })
+          .catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        await cdp.send(
+          "Runtime.evaluate",
+          { expression: injectExpression, returnByValue: true },
+          { sessionId: tempSessionId, timeoutMs: 6_000 },
+        );
+        importedOrigins += 1;
+      } catch (err) {
+        warnings.push(
+          `Origin '${origin}' localStorage 导入失败: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      } finally {
+        if (tempTargetId) {
+          await cdp
+            .send("Target.closeTarget", { targetId: tempTargetId }, { timeoutMs: 4_000 })
+            .catch(() => undefined);
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      importedCookies,
+      importedOrigins,
+      skippedCookies,
+      warnings,
     };
   }
 
@@ -1085,26 +1388,28 @@ export class EgoBrowserPluginService {
 
     if (input.action === "fill") {
       const text = input.value ?? "";
-      const refNode = target.startsWith("@") ? tab.snapshotNodes.get(target) : undefined;
+      const locator = parseEgoLocator(target);
+      const refNode = locator.kind === "ref" ? tab.snapshotNodes.get(locator.ref) : undefined;
       if (refNode?.backendDOMNodeId) {
         await cdp.send(
           "DOM.focus",
           { backendNodeId: refNode.backendDOMNodeId },
           { sessionId: tab.sessionId },
         );
-      } else {
+      } else if (locator.kind !== "ref") {
         await cdp.send(
           "Runtime.evaluate",
           {
-            expression: `(() => {
-              const el = document.querySelector(${JSON.stringify(target)});
-              if (!el) throw new Error("Element not found");
-              el.focus();
-              if ("value" in el) el.value = "";
-            })()`,
+            expression: buildLocatorResolveExpression(locator, "focus"),
             returnByValue: true,
           },
           { sessionId: tab.sessionId },
+        );
+      } else {
+        throw new ServiceError(
+          `未在当前快照中找到引用 '${target}'，请先执行一次语义快照。`,
+          404,
+          "SNAPSHOT_REF_NOT_FOUND",
         );
       }
       await cdp.send("Input.insertText", { text }, { sessionId: tab.sessionId });
@@ -1119,8 +1424,9 @@ export class EgoBrowserPluginService {
     tab: ManagedTabRuntime,
     target: string,
   ): Promise<{ x: number; y: number }> {
-    if (target.startsWith("@")) {
-      const node = tab.snapshotNodes.get(target);
+    const locator = parseEgoLocator(target);
+    if (locator.kind === "ref") {
+      const node = tab.snapshotNodes.get(locator.ref);
       if (!node?.backendDOMNodeId) {
         throw new ServiceError(
           `未在当前快照中找到引用 '${target}'，请先执行一次语义快照。`,
@@ -1146,13 +1452,7 @@ export class EgoBrowserPluginService {
     const evalRes = await cdp.send(
       "Runtime.evaluate",
       {
-        expression: `(() => {
-          const el = document.querySelector(${JSON.stringify(target)});
-          if (!el) return null;
-          el.scrollIntoView({ block: "center", inline: "center" });
-          const r = el.getBoundingClientRect();
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        })()`,
+        expression: buildLocatorResolveExpression(locator, "center"),
         returnByValue: true,
       },
       { sessionId: tab.sessionId },
@@ -1176,6 +1476,7 @@ export class EgoBrowserPluginService {
 
   subscribeClient(listener: (event: EgoBrowserServerWsEvent) => void): () => void {
     this.subscribers.add(listener);
+    this.clearIdleTimer();
     listener({ type: "state", status: this.getStatus() });
 
     if (this.runtimeStatus === "running" && this.cdp?.isOpen()) {
@@ -1186,6 +1487,7 @@ export class EgoBrowserPluginService {
       this.subscribers.delete(listener);
       if (this.subscribers.size === 0) {
         void this.stopScreencast().catch(() => undefined);
+        this.touchIdleTimer();
       }
       this.broadcastState();
     };
@@ -1267,10 +1569,10 @@ export class EgoBrowserPluginService {
       "Page.startScreencast",
       {
         format: "jpeg",
-        quality: 78,
+        quality: 75,
         maxWidth: this.viewport.width,
         maxHeight: this.viewport.height,
-        everyNthFrame: 1,
+        everyNthFrame: 2,
       },
       { sessionId: tab.sessionId, timeoutMs: 5_000 },
     );
@@ -1432,7 +1734,7 @@ export class EgoBrowserPluginService {
               ? params.protocolVersion
               : "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "gs-ego-browser", version: "2.0.0" },
+          serverInfo: { name: "gs-ego-browser", version: "2.1.0" },
         },
       };
     }
@@ -1549,14 +1851,17 @@ export class EgoBrowserPluginService {
           awaitPromise: true,
         });
       case "ego_browser_cdp":
-        return this.sendCdp({
-          method: String(args.method ?? ""),
-          params:
-            args.params && typeof args.params === "object"
-              ? (args.params as Record<string, unknown>)
-              : undefined,
-          tabId: typeof args.tabId === "string" ? args.tabId : undefined,
-        });
+        return this.sendCdp(
+          {
+            method: String(args.method ?? ""),
+            params:
+              args.params && typeof args.params === "object"
+                ? (args.params as Record<string, unknown>)
+                : undefined,
+            tabId: typeof args.tabId === "string" ? args.tabId : undefined,
+          },
+          { fromMcp: true },
+        );
       case "ego_browser_console":
         return {
           entries: this.getConsoleEntries(

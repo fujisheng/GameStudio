@@ -48,10 +48,37 @@ export const PluginSettingFieldSchema = z.object({
 });
 export type PluginSettingField = z.infer<typeof PluginSettingFieldSchema>;
 
+/** 插件声明的右侧常驻工具栏入口贡献 */
+export const StudioPluginRightDockUtilitySchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  label: z.string().trim().min(1).max(64),
+  icon: z.string().trim().min(1).max(64).default("blocks"),
+  priority: z.number().int().min(-1000).max(1000).default(100),
+  paneKind: z.string().trim().min(1).max(64).optional(),
+  keepAlive: z.boolean().default(true),
+});
+export type StudioPluginRightDockUtility = z.infer<
+  typeof StudioPluginRightDockUtilitySchema
+>;
+
+/** 插件声明的外部链接接管贡献 */
+export const StudioPluginLinkHandlerSchema = z.object({
+  schemes: z.array(z.string().trim().min(1).max(32)).min(1),
+  priority: z.number().int().min(-1000).max(1000).default(100),
+  surfaces: z
+    .array(z.enum(["chat", "report", "wiki", "composer"]))
+    .default(["chat", "report", "wiki", "composer"]),
+});
+export type StudioPluginLinkHandler = z.infer<
+  typeof StudioPluginLinkHandlerSchema
+>;
+
 /** 插件声明式宿主扩展点贡献契约（向后兼容 v1 清单） */
 export const StudioPluginContributesSchema = z.object({
   sidebarNav: z.boolean().optional(),
   rightDockPanel: z.boolean().optional(),
+  rightDockUtility: StudioPluginRightDockUtilitySchema.optional(),
+  linkHandler: StudioPluginLinkHandlerSchema.optional(),
   previewToolbarAction: z.boolean().optional(),
   wsChannels: z.array(z.string().trim().min(1).max(64)).optional(),
   mcpServerName: z.string().trim().min(1).max(64).optional(),
