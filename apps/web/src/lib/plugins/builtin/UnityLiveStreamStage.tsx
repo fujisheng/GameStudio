@@ -274,28 +274,37 @@ export function UnityLiveStreamStage({
     onAttachError: (msg) => setErrorMsg(msg),
   });
 
-  // Dispose inactive decoders whenever rendering target switches or unmounts
+  // Dispose inactive decoders whenever transport/target switches or stream stops
   useEffect(() => {
-    if (nativeSurfaceActive) {
+    if (!isStreamActive || nativeSurfaceActive) {
       disposeDecoders();
       return;
     }
-    if (useMseVideo) {
+    if (!useMseVideo) {
+      mseDecoderRef.current?.dispose();
+      mseDecoderRef.current = null;
+      mseVideoElRef.current = null;
+    }
+    if (effectiveTransport !== "hw_h264" || useMseVideo) {
       webCodecsDecoderRef.current?.dispose();
       webCodecsDecoderRef.current = null;
       webCodecsCanvasRef.current = null;
+    }
+    if (
+      effectiveTransport === "hw_h264" ||
+      effectiveTransport === "native_surface"
+    ) {
       jpegDecoderRef.current?.dispose();
       jpegDecoderRef.current = null;
       jpegCanvasRef.current = null;
-      return;
     }
-    mseDecoderRef.current?.dispose();
-    mseDecoderRef.current = null;
-    mseVideoElRef.current = null;
-    if (!isStreamActive) {
-      disposeDecoders();
-    }
-  }, [disposeDecoders, isStreamActive, nativeSurfaceActive, useMseVideo]);
+  }, [
+    disposeDecoders,
+    effectiveTransport,
+    isStreamActive,
+    nativeSurfaceActive,
+    useMseVideo,
+  ]);
 
   useEffect(() => {
     return () => {

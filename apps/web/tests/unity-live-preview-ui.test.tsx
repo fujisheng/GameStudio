@@ -5,6 +5,7 @@ import {
   BUILTIN_STUDIO_PLUGIN_MANIFESTS,
   UNITY_GAME_PREVIEW_PLUGIN_ID,
   UNITY_LIVE_CODEC_ID_H264,
+  UNITY_LIVE_CODEC_ID_JPEG,
   UNITY_LIVE_FRAME_FLAG_KEYFRAME,
   UNITY_LIVE_FRAME_FLAG_SPS_PPS,
   UNITY_LIVE_FRAME_HEADER_BYTES,
@@ -206,6 +207,21 @@ function makeGsufH264Keyframe(width = 1280, height = 720): ArrayBuffer {
     UNITY_LIVE_FRAME_FLAG_KEYFRAME | UNITY_LIVE_FRAME_FLAG_SPS_PPS,
     false,
   );
+  view.setUint32(12, payload.byteLength, false);
+  new Uint8Array(buf, UNITY_LIVE_FRAME_HEADER_BYTES).set(payload);
+  return buf;
+}
+
+function makeGsufJpegFrame(width = 640, height = 360): ArrayBuffer {
+  const payload = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const buf = new ArrayBuffer(UNITY_LIVE_FRAME_HEADER_BYTES + payload.byteLength);
+  const view = new DataView(buf);
+  view.setUint32(0, UNITY_LIVE_FRAME_MAGIC, false);
+  view.setUint8(4, 1);
+  view.setUint8(5, UNITY_LIVE_CODEC_ID_JPEG);
+  view.setUint16(6, width, false);
+  view.setUint16(8, height, false);
+  view.setUint16(10, UNITY_LIVE_FRAME_FLAG_KEYFRAME, false);
   view.setUint32(12, payload.byteLength, false);
   new Uint8Array(buf, UNITY_LIVE_FRAME_HEADER_BYTES).set(payload);
   return buf;
@@ -478,6 +494,7 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
 
     const decodedChunks: unknown[] = [];
     const configuredConfigs: unknown[] = [];
+    let closedDecoderCount = 0;
     class MockVideoDecoder {
       state = "unconfigured";
       constructor(_init: { output: (frame: unknown) => void; error: (err: unknown) => void }) {}
@@ -492,6 +509,9 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
         this.state = "unconfigured";
       }
       close() {
+        if (this.state !== "closed") {
+          closedDecoderCount += 1;
+        }
         this.state = "closed";
       }
     }
@@ -500,6 +520,24 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     }
     vi.stubGlobal("VideoDecoder", MockVideoDecoder);
     vi.stubGlobal("EncodedVideoChunk", MockEncodedVideoChunk);
+
+    const drawImageSpy = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      drawImage: drawImageSpy,
+    } as unknown as CanvasRenderingContext2D);
+    let resolveBitmap!: (bitmap: { width: number; height: number; close: () => void }) => void;
+    const staleBitmapClose = vi.fn();
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn(
+        () =>
+          new Promise<{ width: number; height: number; close: () => void }>(
+            (resolve) => {
+              resolveBitmap = resolve;
+            },
+          ),
+      ),
+    );
 
     const streamingStatus = makeBaseLiveStatus(project.id, {
       state: "streaming",
@@ -576,6 +614,41 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
       ),
     ).toBe(true);
     expect(container.querySelectorAll("select")).toHaveLength(0);
+
+    // Toggling hw_h264 -> mjpeg_binary disposes WebCodecs decoder
+    act(() => {
+      ws.emitServerMessage({
+        type: "subscriber_state",
+        effectiveTransport: "mjpeg_binary",
+        captureMode: "mjpeg_binary",
+      });
+    });
+    await waitFor(() => expect(closedDecoderCount).toBe(1));
+
+    // In-flight JPEG decode arriving before switching back to hw_h264 must be discarded without painting
+    act(() => {
+      ws.emitBinaryFrame(makeGsufJpegFrame(640, 360));
+    });
+    act(() => {
+      ws.emitServerMessage({
+        type: "subscriber_state",
+        effectiveTransport: "hw_h264",
+        captureMode: "hw_h264",
+      });
+    });
+    await act(async () => {
+      resolveBitmap({ width: 640, height: 360, close: staleBitmapClose });
+      await Promise.resolve();
+    });
+    expect(staleBitmapClose).toHaveBeenCalledTimes(1);
+    expect(drawImageSpy).not.toHaveBeenCalled();
+
+    // Switching back to hw_h264 creates and configures a fresh WebCodecs decoder
+    act(() => {
+      ws.emitBinaryFrame(makeGsufH264Keyframe(1280, 720));
+    });
+    await waitFor(() => expect(configuredConfigs.length).toBe(2));
+    expect(decodedChunks.length).toBe(2);
   });
 
   it("renders plain-HTTP LAN MSE <video> with transparent input overlay forwarding mouse and keyboard events when VideoDecoder is unavailable", async () => {
@@ -885,5 +958,168 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
         true,
       ),
     );
+  });
+
+  it("does not duplicate in-flight or failed native_surface attaches on repeated WS state messages, and hot-updates when activeSlot/generation changes", async () => {
+    const project = makeUnityProject();
+    vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
+
+    let attachCallCount = 0;
+    const attachResolvers: Array<
+      (val: {
+        ok: boolean;
+        backend: string;
+        generation: number;
+        hotUpdated: boolean;
+        message: string | null;
+      }) => void
+    > = [];
+    const mockInvoke = vi.fn(async (cmd: string) => {
+      if (cmd === "unity_native_surface_capabilities") {
+        return { supported: true, platform: "macos", backend: "iosurface" };
+      }
+      if (cmd === "unity_native_surface_attach") {
+        attachCallCount += 1;
+        return await new Promise((resolve) => {
+          attachResolvers.push(resolve);
+        });
+      }
+      if (cmd === "unity_native_surface_update_rect") {
+        return true;
+      }
+      if (cmd === "unity_native_surface_detach") {
+        return true;
+      }
+      return null;
+    });
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: mockInvoke,
+    };
+
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 280,
+      y: 64,
+      left: 280,
+      top: 64,
+      right: 920,
+      bottom: 424,
+      width: 640,
+      height: 360,
+      toJSON: () => ({}),
+    });
+
+    const baseSurface = {
+      kind: "macos_iosurface" as const,
+      surfaceId: 42,
+      secondarySurfaceId: 43,
+      activeSlot: 0 as 0 | 1,
+      sharedName: null,
+      width: 1280,
+      height: 720,
+      pixelFormat: "bgra8" as const,
+      flippedY: true,
+      generation: 1,
+      pid: 4242,
+    };
+
+    const makeNativeStatus = (surface: typeof baseSurface, fps = 60) =>
+      makeBaseLiveStatus(project.id, {
+        state: "streaming",
+        carrier: "standalone_player",
+        fps,
+        bridgeConnected: true,
+        isPlaying: true,
+        transport: "native_surface",
+        captureMode: "native_surface",
+        nativePluginLoaded: true,
+        nativeSurface: surface,
+      });
+
+    const previewStatus = makePreviewStatus(project);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/plugins/unity-preview/live/status") && method === "GET") {
+        return createJsonRes(makeNativeStatus({ ...baseSurface }));
+      }
+      if (url.includes("/plugins/unity-preview/status") && method === "GET") {
+        return createJsonRes(previewStatus);
+      }
+      return createJsonRes({});
+    });
+
+    const user = userEvent.setup();
+    render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={makeBuiltinRecords()}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByTestId("unity-mode-live"));
+    await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
+    const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+
+    act(() => {
+      ws.emitServerMessage({ type: "state", status: makeNativeStatus({ ...baseSurface }) });
+      ws.emitServerMessage({
+        type: "subscriber_state",
+        effectiveTransport: "native_surface",
+        captureMode: "native_surface",
+      });
+    });
+
+    await waitFor(() => expect(attachCallCount).toBe(1));
+
+    // Repeated WS state frames while attach is still in-flight must NOT re-invoke attach
+    act(() => {
+      ws.emitServerMessage({ type: "state", status: makeNativeStatus({ ...baseSurface }, 59) });
+      ws.emitServerMessage({ type: "state", status: makeNativeStatus({ ...baseSurface }, 60) });
+    });
+    expect(attachCallCount).toBe(1);
+
+    // Resolve first attach as failure -> repeated WS state frames with same surfaceKey must NOT retry-storm
+    await act(async () => {
+      attachResolvers[0]!({
+        ok: false,
+        backend: "none",
+        generation: 1,
+        hotUpdated: false,
+        message: "surface unavailable",
+      });
+      await Promise.resolve();
+    });
+    expect(await screen.findByText("surface unavailable")).toBeInTheDocument();
+
+    act(() => {
+      ws.emitServerMessage({ type: "state", status: makeNativeStatus({ ...baseSurface }, 58) });
+      ws.emitServerMessage({ type: "state", status: makeNativeStatus({ ...baseSurface }, 57) });
+    });
+    expect(attachCallCount).toBe(1);
+
+    // Real surfaceKey change (activeSlot + generation) MUST hot-update via attach
+    act(() => {
+      ws.emitServerMessage({
+        type: "state",
+        status: makeNativeStatus({ ...baseSurface, activeSlot: 1 as const, generation: 2 }),
+      });
+    });
+    await waitFor(() => expect(attachCallCount).toBe(2));
+    await act(async () => {
+      attachResolvers[1]!({
+        ok: true,
+        backend: "iosurface",
+        generation: 2,
+        hotUpdated: true,
+        message: null,
+      });
+      await Promise.resolve();
+    });
   });
 });

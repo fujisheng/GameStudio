@@ -112,15 +112,17 @@ export function useUnityNativeSurface({
 
   const surfaceKey = surface ? buildSurfaceKey(surface) : null;
 
+  const surfaceRef = useRef(surface);
   const shouldAttachRef = useRef(shouldAttach);
   const attachedRef = useRef(false);
   const attachInFlightRef = useRef(false);
   const attachSeqRef = useRef(0);
-  const lastSurfaceKeyRef = useRef<string | null>(null);
+  const lastAttemptedSurfaceKeyRef = useRef<string | null>(null);
   const lastSentRectRef = useRef<UnityNativeSurfaceRect | null>(null);
   const lastBlockedRef = useRef<boolean>(overlayBlocked);
   const onAttachErrorRef = useRef(onAttachError);
 
+  surfaceRef.current = surface;
   shouldAttachRef.current = shouldAttach;
   onAttachErrorRef.current = onAttachError;
 
@@ -130,10 +132,12 @@ export function useUnityNativeSurface({
       if (attachedRef.current || attachInFlightRef.current) {
         attachedRef.current = false;
         attachInFlightRef.current = false;
-        lastSurfaceKeyRef.current = null;
+        lastAttemptedSurfaceKeyRef.current = null;
         lastSentRectRef.current = null;
         setAttached(false);
         void detachUnityNativeSurface();
+      } else {
+        lastAttemptedSurfaceKeyRef.current = null;
       }
       return;
     }
@@ -235,20 +239,24 @@ export function useUnityNativeSurface({
       if (attachedRef.current || attachInFlightRef.current) {
         attachedRef.current = false;
         attachInFlightRef.current = false;
-        lastSurfaceKeyRef.current = null;
+        lastAttemptedSurfaceKeyRef.current = null;
         lastSentRectRef.current = null;
         setAttached(false);
         void detachUnityNativeSurface();
+      } else {
+        lastAttemptedSurfaceKeyRef.current = null;
       }
     };
   }, [shouldAttach, slotRef]);
 
   // Effect 2: Attach or hot-update the surface descriptor without detaching on double-buffer slot flips.
+  // Key strictly on surfaceKey (not object identity) so repeated WS state frames never retry in-flight/failed attaches.
   useEffect(() => {
-    if (!shouldAttach || !surface || !surfaceKey) {
+    const currentSurface = surfaceRef.current;
+    if (!shouldAttach || !currentSurface || !surfaceKey) {
       return;
     }
-    if (attachedRef.current && lastSurfaceKeyRef.current === surfaceKey) {
+    if (lastAttemptedSurfaceKeyRef.current === surfaceKey) {
       return;
     }
 
@@ -257,13 +265,13 @@ export function useUnityNativeSurface({
     setOverlayBlocked(blocked);
 
     const rect = computeSlotRect(slotRef.current, blocked);
-    lastSurfaceKeyRef.current = surfaceKey;
+    lastAttemptedSurfaceKeyRef.current = surfaceKey;
     lastSentRectRef.current = rect;
 
     const seq = ++attachSeqRef.current;
     attachInFlightRef.current = true;
 
-    void attachUnityNativeSurface(surface, rect).then((res) => {
+    void attachUnityNativeSurface(currentSurface, rect).then((res) => {
       if (seq === attachSeqRef.current) {
         attachInFlightRef.current = false;
       }
@@ -295,7 +303,7 @@ export function useUnityNativeSurface({
         onAttachErrorRef.current?.(res.message ?? "本地原生画面挂载失败");
       }
     });
-  }, [shouldAttach, surface, surfaceKey, slotRef]);
+  }, [shouldAttach, surfaceKey, slotRef]);
 
   return { attached, overlayBlocked };
 }
