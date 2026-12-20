@@ -12,14 +12,17 @@ import {
 } from "react";
 import {
   EGO_BROWSER_PLUGIN_ID,
+  EGO_BROWSER_USER_SPACE_ID,
   type EgoBrowserClientWsMessage,
   type EgoBrowserConsoleEntry,
   type EgoBrowserServerWsEvent,
   type EgoBrowserSnapshot,
+  type EgoBrowserSpace,
   type EgoBrowserStatusResponse,
   type EgoBrowserViewportPreset,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
+import { setPluginUtilityBadge } from "../registry";
 import {
   egoBrowserApi,
   resolveEgoBrowserMcpEndpoint,
@@ -115,6 +118,57 @@ export function EgoBrowserWorkspace({
   const autoLaunchAttemptedRef = useRef(false);
   const stoppedByUserRef = useRef(false);
 
+  const spaces = useMemo<EgoBrowserSpace[]>(() => {
+    if (status?.spaces && status.spaces.length > 0) {
+      return status.spaces;
+    }
+    return [
+      {
+        id: EGO_BROWSER_USER_SPACE_ID,
+        name: "我的空间",
+        kind: "user",
+        ownership: "user",
+        status: "active",
+        isolated: false,
+        browserContextId: null,
+        activeTabId: status?.activeTabId ?? null,
+        tabs: status?.tabs ?? [],
+        handoffReason: null,
+        userTakeoverActive: false,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ];
+  }, [status]);
+
+  const watchedSpaceId = status?.watchedSpaceId ?? EGO_BROWSER_USER_SPACE_ID;
+  const watchedSpace = useMemo(
+    () => spaces.find((s) => s.id === watchedSpaceId) ?? spaces[0] ?? null,
+    [spaces, watchedSpaceId],
+  );
+  const isAgentSpace = watchedSpace?.kind === "agent";
+  const isHandoffOrTakeover =
+    isAgentSpace && watchedSpace?.ownership === "agentDelegatedToUser";
+  const isTakeoverInteractive =
+    isHandoffOrTakeover && Boolean(watchedSpace?.userTakeoverActive);
+  const isReadOnlyWatch = isAgentSpace && !isTakeoverInteractive;
+  const pendingHandoffSpaces = useMemo(
+    () =>
+      spaces.filter(
+        (s) =>
+          s.kind === "agent" &&
+          s.status === "handoff_pending" &&
+          s.ownership === "agentDelegatedToUser",
+      ),
+    [spaces],
+  );
+  const pendingHandoffCount =
+    status?.pendingHandoffCount ?? pendingHandoffSpaces.length;
+  const firstOtherPendingHandoff = useMemo(
+    () => pendingHandoffSpaces.find((s) => s.id !== watchedSpaceId) ?? null,
+    [pendingHandoffSpaces, watchedSpaceId],
+  );
+
   const activeTab = useMemo(
     () =>
       status?.tabs.find((t) => t.id === status.activeTabId) ??
@@ -122,6 +176,19 @@ export function EgoBrowserWorkspace({
       null,
     [status],
   );
+
+  useEffect(() => {
+    setPluginUtilityBadge(
+      EGO_BROWSER_PLUGIN_ID,
+      status?.pluginEnabled && pendingHandoffCount > 0
+        ? {
+            count: pendingHandoffCount,
+            tone: "warning",
+            label: `${pendingHandoffCount} 个 AI 浏览空间待接管`,
+          }
+        : null,
+    );
+  }, [pendingHandoffCount, status?.pluginEnabled]);
 
   const refreshStatus = useCallback(async () => {
     setErrorMsg(null);
@@ -166,7 +233,15 @@ export function EgoBrowserWorkspace({
       setErrorMsg(null);
       setBusyAction(status.running ? "navigate" : "launch");
       void (status.running
-        ? egoBrowserApi.navigate({ url: cleanUrl })
+        ? (async () => {
+            if ((status.watchedSpaceId ?? EGO_BROWSER_USER_SPACE_ID) !== EGO_BROWSER_USER_SPACE_ID) {
+              await egoBrowserApi.watchSpace(EGO_BROWSER_USER_SPACE_ID);
+            }
+            return egoBrowserApi.navigate({
+              url: cleanUrl,
+              spaceId: EGO_BROWSER_USER_SPACE_ID,
+            });
+          })()
         : egoBrowserApi.launch({ url: cleanUrl, autoProvision: true })
       )
         .then((next) => setStatus(next))
@@ -238,6 +313,29 @@ export function EgoBrowserWorkspace({
         if (curTab?.url) {
           setUrlInput((prev) => (prev ? prev : curTab.url));
         }
+        return;
+      }
+      if (parsed.type === "space_handoff") {
+        setStatus((prev) => {
+          if (!prev) return prev;
+          const prevSpaces = prev.spaces ?? [];
+          const exists = prevSpaces.some((s) => s.id === parsed.space.id);
+          const nextSpaces = exists
+            ? prevSpaces.map((s) => (s.id === parsed.space.id ? parsed.space : s))
+            : [...prevSpaces, parsed.space];
+          const nextPending = nextSpaces.filter(
+            (s) =>
+              s.kind === "agent" &&
+              s.status === "handoff_pending" &&
+              s.ownership === "agentDelegatedToUser",
+          ).length;
+          return {
+            ...prev,
+            spaces: nextSpaces,
+            pendingHandoffCount: nextPending,
+          };
+        });
+        setNoticeMsg(`AI 空间「${parsed.space.name}」请求接管：${parsed.reason}`);
         return;
       }
       if (parsed.type === "console") {
@@ -323,6 +421,7 @@ export function EgoBrowserWorkspace({
   );
 
   const handleCanvasMouseDown = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (isReadOnlyWatch) return;
     canvasRef.current?.focus();
     const { x, y } = mapPointerCoords(e);
     sendWs({
@@ -338,6 +437,7 @@ export function EgoBrowserWorkspace({
   };
 
   const handleCanvasMouseUp = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (isReadOnlyWatch) return;
     const { x, y } = mapPointerCoords(e);
     sendWs({
       type: "mouse",
@@ -352,6 +452,7 @@ export function EgoBrowserWorkspace({
   };
 
   const handleCanvasMouseMove = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (isReadOnlyWatch) return;
     const now = performance.now();
     if (now - lastMoveSentAtRef.current < 28) return;
     lastMoveSentAtRef.current = now;
@@ -368,6 +469,7 @@ export function EgoBrowserWorkspace({
   };
 
   const handleCanvasWheel = (e: ReactWheelEvent<HTMLCanvasElement>) => {
+    if (isReadOnlyWatch) return;
     e.preventDefault();
     const { x, y } = mapPointerCoords(e);
     sendWs({
@@ -382,6 +484,7 @@ export function EgoBrowserWorkspace({
   };
 
   const handleCanvasKeyDown = (e: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    if (isReadOnlyWatch) return;
     if (e.nativeEvent.isComposing) return;
     e.preventDefault();
     const text = e.key.length === 1 && !e.ctrlKey && !e.metaKey ? e.key : undefined;
@@ -397,6 +500,7 @@ export function EgoBrowserWorkspace({
   };
 
   const handleCanvasKeyUp = (e: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    if (isReadOnlyWatch) return;
     e.preventDefault();
     sendWs({
       type: "key",
@@ -411,8 +515,57 @@ export function EgoBrowserWorkspace({
   const handleCanvasCompositionEnd = (
     e: ReactCompositionEvent<HTMLCanvasElement>,
   ) => {
+    if (isReadOnlyWatch) return;
     if (e.data) {
       sendWs({ type: "insert_text", text: e.data });
+    }
+  };
+
+  const handleWatchSpace = async (spaceId: string) => {
+    setBusyAction(`watch:${spaceId}`);
+    setErrorMsg(null);
+    setLastFrameInfo(null);
+    try {
+      const next = await egoBrowserApi.watchSpace(spaceId);
+      setStatus(next);
+      const cur = next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
+      if (cur?.url) setUrlInput(cur.url);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "切换浏览空间失败");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTakeOverSpace = async (spaceId: string) => {
+    setBusyAction(`takeover:${spaceId}`);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const next = await egoBrowserApi.takeOverSpace(spaceId);
+      setStatus(next);
+      const cur = next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
+      if (cur?.url) setUrlInput(cur.url);
+      setNoticeMsg("已接管该 AI 空间，可直接操作页面；完成后请点击「完成并交回 AI」。");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "接管 AI 空间失败");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleHandBackSpace = async (spaceId: string) => {
+    setBusyAction(`handback:${spaceId}`);
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    try {
+      const next = await egoBrowserApi.handBackSpace(spaceId);
+      setStatus(next);
+      setNoticeMsg("已交回 AI，后台任务可继续执行。");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "交回 AI 失败");
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -509,6 +662,7 @@ export function EgoBrowserWorkspace({
 
   const handleNavigateSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (isReadOnlyWatch) return;
     const trimmed = urlInput.trim();
     if (!trimmed) return;
     stoppedByUserRef.current = false;
@@ -516,7 +670,7 @@ export function EgoBrowserWorkspace({
     setErrorMsg(null);
     try {
       const next = status?.running
-        ? await egoBrowserApi.navigate({ url: trimmed })
+        ? await egoBrowserApi.navigate({ url: trimmed, spaceId: watchedSpaceId })
         : await egoBrowserApi.launch({ url: trimmed, autoProvision: true });
       setStatus(next);
       const cur = next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
@@ -538,6 +692,7 @@ export function EgoBrowserWorkspace({
         height: spec.height,
         deviceScaleFactor: spec.deviceScaleFactor,
         preset,
+        spaceId: watchedSpaceId,
       });
       setStatus(next);
     } catch (err) {
@@ -551,7 +706,7 @@ export function EgoBrowserWorkspace({
     setBusyAction("snapshot");
     setErrorMsg(null);
     try {
-      const snap = await egoBrowserApi.captureSnapshot();
+      const snap = await egoBrowserApi.captureSnapshot(undefined, watchedSpaceId);
       setSnapshot(snap);
       setDevtoolsOpen(true);
       setDevtoolsTab("snapshot");
@@ -563,10 +718,15 @@ export function EgoBrowserWorkspace({
   };
 
   const handleClickSnapshotRef = async (ref: string) => {
+    if (isReadOnlyWatch) return;
     setBusyAction("interact");
     setErrorMsg(null);
     try {
-      await egoBrowserApi.interact({ action: "click", target: ref });
+      await egoBrowserApi.interact({
+        action: "click",
+        target: ref,
+        spaceId: watchedSpaceId,
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : `点击 ${ref} 失败`);
     } finally {
@@ -776,6 +936,98 @@ export function EgoBrowserWorkspace({
         </div>
       </div>
 
+      {/* 1.5 浏览空间切换栏（我的空间 / AI 后台空间） */}
+      {status && (
+        <div
+          data-testid="ego-browser-space-bar"
+          className="shrink-0 flex items-center gap-1 overflow-x-auto border-b border-[var(--gs-hairline)] bg-[var(--gs-surface)] px-2 py-1"
+        >
+          {spaces.map((space) => {
+            const isWatched = space.id === watchedSpaceId;
+            const isFinished = space.status === "finished";
+            const isPendingHandoff =
+              space.kind === "agent" &&
+              space.ownership === "agentDelegatedToUser" &&
+              !space.userTakeoverActive;
+            const isTakenOver =
+              space.kind === "agent" &&
+              space.ownership === "agentDelegatedToUser" &&
+              space.userTakeoverActive;
+            const badgeText =
+              space.kind === "user"
+                ? null
+                : isFinished
+                  ? "已完成"
+                  : isPendingHandoff
+                    ? "待接管"
+                    : isTakenOver
+                      ? "已接管"
+                      : "AI 运行中";
+            const dotClass = isFinished
+              ? "bg-[var(--gs-text-subtle)]"
+              : isPendingHandoff
+                ? "bg-[var(--gs-warning)]"
+                : "bg-[var(--gs-accent)]";
+
+            return (
+              <button
+                key={space.id}
+                type="button"
+                disabled={isFinished}
+                data-testid={`ego-space-pill-${space.id}`}
+                data-active={isWatched ? "true" : "false"}
+                data-space-status={space.status}
+                data-ownership={space.ownership}
+                title={space.handoffReason ?? space.name}
+                onClick={() => void handleWatchSpace(space.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] transition disabled:opacity-55 ${
+                  isWatched
+                    ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text)] font-medium"
+                    : "border-transparent gs-text-muted hover:bg-[var(--gs-surface-subtle)]/70 hover:text-[var(--gs-text)]"
+                }`}
+              >
+                <StudioIcon
+                  name={space.kind === "user" ? "user" : "bot"}
+                  size="xs"
+                />
+                <span className="truncate max-w-[120px]">{space.name}</span>
+                {badgeText && (
+                  <span className="inline-flex items-center gap-1 text-[10px] gs-text-muted">
+                    <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+                    <span>{badgeText}</span>
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 1.6 跨空间待接管提醒条 */}
+      {firstOtherPendingHandoff && (
+        <div
+          data-testid="ego-browser-pending-handoff-notice"
+          className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px]"
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <StudioIcon name="alert-triangle" size="xs" tone="warning" className="shrink-0" />
+            <span className="truncate text-[var(--gs-text)]">
+              AI 空间「{firstOtherPendingHandoff.name}」待接管：
+              {firstOtherPendingHandoff.handoffReason ?? "需要人工协助"}
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="ego-pending-handoff-takeover-btn"
+            disabled={busyAction === `takeover:${firstOtherPendingHandoff.id}`}
+            onClick={() => void handleTakeOverSpace(firstOtherPendingHandoff.id)}
+            className="gs-btn-primary shrink-0 rounded-md px-2.5 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
+          >
+            接管
+          </button>
+        </div>
+      )}
+
       {/* 2. 标签页条 */}
       {status && status.tabs.length > 0 && (
         <div
@@ -796,7 +1048,7 @@ export function EgoBrowserWorkspace({
               <button
                 type="button"
                 onClick={() =>
-                  void egoBrowserApi.activateTab(tab.id).then((next) => {
+                  void egoBrowserApi.activateTab(tab.id, watchedSpaceId).then((next) => {
                     setStatus(next);
                     setUrlInput(tab.url);
                   })
@@ -809,10 +1061,11 @@ export function EgoBrowserWorkspace({
               <button
                 type="button"
                 aria-label="关闭标签页"
+                disabled={isReadOnlyWatch}
                 onClick={() =>
                   void egoBrowserApi.closeTab(tab.id).then((next) => setStatus(next))
                 }
-                className="opacity-60 hover:opacity-100 shrink-0"
+                className="opacity-60 hover:opacity-100 shrink-0 disabled:opacity-25"
               >
                 <StudioIcon name="close" size="xs" />
               </button>
@@ -823,10 +1076,13 @@ export function EgoBrowserWorkspace({
             data-testid="ego-browser-new-tab-btn"
             aria-label="新建标签页"
             title="新建标签页"
+            disabled={isReadOnlyWatch}
             onClick={() =>
-              void egoBrowserApi.createTab({}).then((next) => setStatus(next))
+              void egoBrowserApi
+                .createTab({ spaceId: watchedSpaceId })
+                .then((next) => setStatus(next))
             }
-            className="gs-icon-btn inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md gs-text-muted"
+            className="gs-icon-btn inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md gs-text-muted disabled:opacity-35"
           >
             <StudioIcon name="plus" size="xs" />
           </button>
@@ -842,8 +1098,12 @@ export function EgoBrowserWorkspace({
           <button
             type="button"
             aria-label="后退"
-            disabled={!isRunning || !activeTab?.canGoBack}
-            onClick={() => void egoBrowserApi.goBack().then((next) => setStatus(next))}
+            disabled={!isRunning || isReadOnlyWatch || !activeTab?.canGoBack}
+            onClick={() =>
+              void egoBrowserApi
+                .goBack(undefined, watchedSpaceId)
+                .then((next) => setStatus(next))
+            }
             className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted disabled:opacity-35"
           >
             <StudioIcon name="arrow-left" size="xs" />
@@ -851,9 +1111,11 @@ export function EgoBrowserWorkspace({
           <button
             type="button"
             aria-label="前进"
-            disabled={!isRunning || !activeTab?.canGoForward}
+            disabled={!isRunning || isReadOnlyWatch || !activeTab?.canGoForward}
             onClick={() =>
-              void egoBrowserApi.goForward().then((next) => setStatus(next))
+              void egoBrowserApi
+                .goForward(undefined, watchedSpaceId)
+                .then((next) => setStatus(next))
             }
             className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted disabled:opacity-35"
           >
@@ -862,8 +1124,12 @@ export function EgoBrowserWorkspace({
           <button
             type="button"
             aria-label="刷新"
-            disabled={!isRunning}
-            onClick={() => void egoBrowserApi.reload().then((next) => setStatus(next))}
+            disabled={!isRunning || isReadOnlyWatch}
+            onClick={() =>
+              void egoBrowserApi
+                .reload(undefined, watchedSpaceId)
+                .then((next) => setStatus(next))
+            }
             className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted disabled:opacity-35"
           >
             <StudioIcon name="refresh" size="xs" spin={busyAction === "navigate"} />
@@ -875,15 +1141,16 @@ export function EgoBrowserWorkspace({
             type="text"
             data-testid="ego-browser-url-input"
             aria-label="浏览器地址栏"
+            disabled={isReadOnlyWatch}
             placeholder="输入 URL（如 http://127.0.0.1:3900 或 https://…）"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            className="gs-input h-7.5 w-full rounded-full border px-3 pr-14 text-xs font-mono"
+            className="gs-input h-7.5 w-full rounded-full border px-3 pr-14 text-xs font-mono disabled:opacity-60"
           />
           <button
             type="submit"
             data-testid="ego-browser-go-btn"
-            disabled={busyAction === "navigate" || !urlInput.trim()}
+            disabled={isReadOnlyWatch || busyAction === "navigate" || !urlInput.trim()}
             className="gs-btn-ghost absolute right-1 top-1/2 -translate-y-1/2 rounded-full px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-40"
           >
             前往
@@ -955,6 +1222,104 @@ export function EgoBrowserWorkspace({
       )}
 
       {/* 4. 主舞台区（零点击自动准备并启动，无手动拦截卡） */}
+      {isHandoffOrTakeover && watchedSpace && (
+        <div
+          data-testid="ego-browser-handoff-banner"
+          className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-2 text-[11px]"
+        >
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <StudioIcon
+              name={isTakeoverInteractive ? "user-check" : "alert-triangle"}
+              size="xs"
+              tone={isTakeoverInteractive ? "primary" : "warning"}
+              className="mt-0.5 shrink-0"
+            />
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-semibold text-[var(--gs-text)]">
+                {isTakeoverInteractive ? "已接管 · 可直接交互" : "AI 请求接管（待接管）"}
+              </div>
+              {watchedSpace.handoffReason && (
+                <div className="text-[10.5px] gs-text-muted break-words">
+                  {watchedSpace.handoffReason}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {!isTakeoverInteractive && (
+              <button
+                type="button"
+                data-testid="ego-space-takeover-btn"
+                disabled={busyAction === `takeover:${watchedSpace.id}`}
+                onClick={() => void handleTakeOverSpace(watchedSpace.id)}
+                className="gs-btn-primary rounded-md px-2.5 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+              >
+                接管
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="ego-handoff-open-window-btn"
+              disabled={busyAction === "login_open"}
+              onClick={() =>
+                void egoBrowserApi
+                  .openLoginWindow(
+                    activeTab?.url && activeTab.url !== "about:blank"
+                      ? activeTab.url
+                      : undefined,
+                  )
+                  .then((next) => {
+                    setStatus(next);
+                    setNoticeMsg("已打开独立可见浏览器窗口，完成操作后可返回后台或交回 AI。");
+                  })
+                  .catch((err) =>
+                    setErrorMsg(
+                      err instanceof Error ? err.message : "打开浏览器窗口失败",
+                    ),
+                  )
+              }
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10.5px] font-medium disabled:opacity-50"
+            >
+              <StudioIcon name="external-link" size="xs" />
+              <span>打开浏览器窗口</span>
+            </button>
+            <button
+              type="button"
+              data-testid="ego-space-handback-btn"
+              disabled={busyAction === `handback:${watchedSpace.id}`}
+              onClick={() => void handleHandBackSpace(watchedSpace.id)}
+              className="gs-btn-primary inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[10.5px] font-semibold disabled:opacity-50"
+            >
+              <StudioIcon name="check" size="xs" />
+              <span>完成并交回 AI</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!isHandoffOrTakeover && isReadOnlyWatch && watchedSpace && (
+        <div
+          data-testid="ego-browser-readonly-bar"
+          className="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--gs-border)] bg-[var(--gs-surface-subtle)] px-3 py-1.5 text-[11px]"
+        >
+          <div className="flex items-center gap-1.5 min-w-0 gs-text-muted">
+            <StudioIcon name="eye" size="xs" className="shrink-0" />
+            <span className="truncate">
+              AI 后台运行中 · 只读观摩（输入已锁定）
+            </span>
+          </div>
+          <button
+            type="button"
+            data-testid="ego-space-takeover-btn"
+            disabled={busyAction === `takeover:${watchedSpace.id}`}
+            onClick={() => void handleTakeOverSpace(watchedSpace.id)}
+            className="gs-btn-ghost shrink-0 rounded-md border px-2.5 py-0.5 text-[10.5px] font-medium disabled:opacity-50"
+          >
+            接管
+          </button>
+        </div>
+      )}
+
       {isHeaded && (
         <div
           data-testid="ego-browser-headed-banner"
@@ -1085,6 +1450,7 @@ export function EgoBrowserWorkspace({
               ref={canvasRef}
               tabIndex={0}
               data-testid="ego-browser-canvas"
+              data-readonly={isReadOnlyWatch ? "true" : "false"}
               width={status?.viewport.width ?? 1280}
               height={status?.viewport.height ?? 800}
               onMouseDown={handleCanvasMouseDown}
@@ -1095,7 +1461,9 @@ export function EgoBrowserWorkspace({
               onKeyUp={handleCanvasKeyUp}
               onCompositionEnd={handleCanvasCompositionEnd}
               onContextMenu={(e) => e.preventDefault()}
-              className="max-h-full max-w-full rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] outline-none focus:ring-2 focus:ring-[var(--gs-border-strong)] cursor-default"
+              className={`max-h-full max-w-full rounded-xl border border-[var(--gs-border)] bg-[var(--gs-surface)] outline-none focus:ring-2 focus:ring-[var(--gs-border-strong)] ${
+                isReadOnlyWatch ? "cursor-not-allowed" : "cursor-default"
+              }`}
               style={{
                 aspectRatio: `${status?.viewport.width ?? 1280} / ${status?.viewport.height ?? 800}`,
               }}

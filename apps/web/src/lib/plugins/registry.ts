@@ -465,6 +465,69 @@ export function resolveRightDockOpenInputForToolPlugin(
   };
 }
 
+export interface PluginUtilityBadge {
+  count: number;
+  tone?: "warning" | "accent" | "danger";
+  label?: string;
+}
+
+const badgeListeners = new Set<() => void>();
+let pluginUtilityBadges: Record<string, PluginUtilityBadge> = {};
+
+function emitBadgeListeners(): void {
+  for (const listener of badgeListeners) {
+    listener();
+  }
+}
+
+export function setPluginUtilityBadge(
+  pluginId: string,
+  badge: PluginUtilityBadge | null,
+): void {
+  const prev = pluginUtilityBadges[pluginId];
+  if (!badge || badge.count <= 0) {
+    if (!prev) return;
+    const next = { ...pluginUtilityBadges };
+    delete next[pluginId];
+    pluginUtilityBadges = next;
+    emitBadgeListeners();
+    return;
+  }
+  const count = Math.floor(badge.count);
+  if (
+    prev &&
+    prev.count === count &&
+    prev.tone === badge.tone &&
+    prev.label === badge.label
+  ) {
+    return;
+  }
+  pluginUtilityBadges = {
+    ...pluginUtilityBadges,
+    [pluginId]: { count, tone: badge.tone, label: badge.label },
+  };
+  emitBadgeListeners();
+}
+
+export function clearPluginUtilityBadges(): void {
+  if (Object.keys(pluginUtilityBadges).length === 0) return;
+  pluginUtilityBadges = {};
+  emitBadgeListeners();
+}
+
+export function usePluginUtilityBadges(): Readonly<Record<string, PluginUtilityBadge>> {
+  return useSyncExternalStore(
+    (listener) => {
+      badgeListeners.add(listener);
+      return () => {
+        badgeListeners.delete(listener);
+      };
+    },
+    () => pluginUtilityBadges,
+    () => pluginUtilityBadges,
+  );
+}
+
 /** 将声明了 rightDockUtility + rightDockPanel 的工具插件自动同步注册到右侧栏面板注册表 */
 export function syncToolPluginRightDockPanes(
   toolRegistry: StudioToolPluginRegistry,

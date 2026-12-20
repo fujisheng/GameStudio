@@ -28,6 +28,7 @@ import {
 import {
   defaultStudioToolPluginRegistry,
   resolveActiveRightDockUtilities,
+  usePluginUtilityBadges,
   useStudioToolPlugins,
 } from "../../lib/plugins";
 import { StudioIcon } from "../icons";
@@ -46,6 +47,7 @@ export function RightDockUtilityRail() {
     closeRightDock,
   } = useStudio();
   useStudioToolPlugins(defaultStudioToolPluginRegistry);
+  const utilityBadges = usePluginUtilityBadges();
 
   const activeUtilities = useMemo(
     () =>
@@ -77,9 +79,10 @@ export function RightDockUtilityRail() {
       aria-label="右侧常驻工具栏"
       className="hidden lg:flex w-10 shrink-0 flex-col items-center gap-1.5 bg-[var(--gs-shell-frame,var(--gs-sidebar))] pt-[var(--gs-shell-inset)] pb-2 pr-0.5"
     >
-      {activeUtilities.map(({ utility }) => {
+      {activeUtilities.map(({ plugin, utility }) => {
         const isActive =
           rightDockOpen && activeRightDockTab?.kind === utility.paneKind;
+        const badge = utilityBadges[plugin.id];
         return (
           <button
             key={utility.id}
@@ -88,14 +91,14 @@ export function RightDockUtilityRail() {
             aria-label={utility.label}
             aria-pressed={isActive}
             data-active={isActive ? "true" : "false"}
-            title={utility.label}
+            title={badge?.label ? `${utility.label} · ${badge.label}` : utility.label}
             onClick={() =>
               handleToggleUtility(
                 utility.paneKind,
                 utility.singletonKey ?? utility.id,
               )
             }
-            className={`gs-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
+            className={`gs-icon-btn relative inline-flex h-8 w-8 items-center justify-center rounded-md border border-transparent transition ${
               isActive
                 ? "bg-[var(--gs-sidebar-active)] text-[var(--gs-text)]"
                 : "text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)]"
@@ -106,6 +109,14 @@ export function RightDockUtilityRail() {
               size="md"
               weight={isActive ? "bold" : "regular"}
             />
+            {badge && badge.count > 0 && (
+              <span
+                data-testid={`right-dock-rail-badge-${utility.id}`}
+                data-badge-count={String(badge.count)}
+                aria-label={badge.label ?? `${badge.count} 项待处理`}
+                className="pointer-events-none absolute top-1 right-1 h-2 w-2 rounded-full bg-[var(--gs-warning)]"
+              />
+            )}
           </button>
         );
       })}
@@ -250,6 +261,7 @@ export function RightDockHost() {
   } = useStudio();
   const registeredPanes = useRightDockPanes(defaultRightDockPaneRegistry);
   useStudioToolPlugins(defaultStudioToolPluginRegistry);
+  const utilityBadges = usePluginUtilityBadges();
   const activeUtilities = useMemo(
     () =>
       resolveActiveRightDockUtilities(
@@ -610,24 +622,33 @@ export function RightDockHost() {
               )}
 
               {/* Mobile quick access to persistent utility tools */}
-              {activeUtilities.map(({ utility }) => (
-                <button
-                  key={utility.id}
-                  type="button"
-                  aria-label={utility.label}
-                  title={utility.label}
-                  onClick={() =>
-                    handleOpenPane({
-                      kind: utility.paneKind,
-                      singletonKey: utility.singletonKey ?? utility.id,
-                      payload: {},
-                    })
-                  }
-                  className="lg:hidden gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
-                >
-                  <StudioIcon name={utility.icon} size="xs" />
-                </button>
-              ))}
+              {activeUtilities.map(({ plugin, utility }) => {
+                const badge = utilityBadges[plugin.id];
+                return (
+                  <button
+                    key={utility.id}
+                    type="button"
+                    aria-label={utility.label}
+                    title={badge?.label ? `${utility.label} · ${badge.label}` : utility.label}
+                    onClick={() =>
+                      handleOpenPane({
+                        kind: utility.paneKind,
+                        singletonKey: utility.singletonKey ?? utility.id,
+                        payload: {},
+                      })
+                    }
+                    className="lg:hidden gs-icon-btn relative inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-[var(--gs-text-muted)] hover:bg-[var(--gs-accent-soft)] hover:text-[var(--gs-text)] transition"
+                  >
+                    <StudioIcon name={utility.icon} size="xs" />
+                    {badge && badge.count > 0 && (
+                      <span
+                        data-testid={`right-dock-mobile-badge-${utility.id}`}
+                        className="pointer-events-none absolute top-0.5 right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--gs-warning)]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 aria-label="连接器"

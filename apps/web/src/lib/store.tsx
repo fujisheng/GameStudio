@@ -149,6 +149,7 @@ import {
   defaultStudioToolPluginRegistry,
   resolveActiveLinkHandler,
   resolvePluginIdForRightDockTab,
+  setPluginUtilityBadge,
   resolveRightDockOpenInputForToolPlugin,
   type PluginLinkSurface,
 } from "./plugins";
@@ -1520,9 +1521,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
   }, [activeRightDockTab, rightDock.open, rightDock.wide]);
 
-  // 插件被禁用或卸载时，立即关闭其关联的右侧停靠标签页（释放 keepAlive WS 与实例引用）
+  // 插件被禁用或卸载时，立即关闭其关联的右侧停靠标签页并清理徽标
   useEffect(() => {
-    if (studioPlugins.length === 0 || rightDock.tabs.length === 0) return;
+    if (studioPlugins.length === 0) return;
+    for (const rec of studioPlugins) {
+      if (!rec.installed || !rec.enabled) {
+        setPluginUtilityBadge(rec.manifest.id, null);
+      }
+    }
+    if (rightDock.tabs.length === 0) return;
     for (const tab of rightDock.tabs) {
       const pluginId = resolvePluginIdForRightDockTab(
         defaultStudioToolPluginRegistry,
@@ -4202,6 +4209,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         case "lan.pairing_updated":
         case "lan.device_revoked": {
           void refreshLanDiscoveryStatus();
+          break;
+        }
+        case "plugin.badge_updated": {
+          setPluginUtilityBadge(
+            ev.pluginId,
+            ev.count > 0
+              ? { count: ev.count, tone: ev.tone, label: ev.label }
+              : null,
+          );
           break;
         }
         case "server.restarting": {
