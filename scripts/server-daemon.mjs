@@ -259,11 +259,21 @@ async function fetchHealthz(port, timeoutMs = 1500) {
   }
 }
 
-async function waitForHealthzReady(port, timeoutMs = 8000) {
+async function waitForHealthzReady(
+  port,
+  timeoutMs = 8000,
+  options = {},
+) {
   const deadline = Date.now() + timeoutMs;
+  const excludeStartedAt =
+    typeof options.excludeStartedAt === "number" ? options.excludeStartedAt : null;
   while (Date.now() < deadline) {
     const hz = await fetchHealthz(port, 1200);
-    if (hz && hz.status === "ok") {
+    if (
+      hz &&
+      hz.status === "ok" &&
+      (excludeStartedAt === null || hz.serverStartedAt !== excludeStartedAt)
+    ) {
       return hz;
     }
     sleepMs(120);
@@ -327,7 +337,16 @@ async function runRestart(config) {
   }
   const domain = domainTarget();
   const state = readLaunchdState(domain, config.label);
+  const beforeHealthz = await fetchHealthz(config.port, 1200);
+  const beforeListeningPids = findListeningGameStudioPids(config.port);
+  const hasForeignListener = beforeListeningPids.some(
+    (pid) => state.pid === null || pid !== state.pid,
+  );
   if (state.loaded) {
+    if (hasForeignListener) {
+      // 若 :3900 当前被 GameStudio.app 内置服务端等非 launchd 进程占用，先优雅停止再由 launchd 接管，避免 EADDRINUSE 假成功
+      stopListeningGameStudioProcesses(config.port, 8000);
+    }
     execFileSync("launchctl", ["kickstart", "-k", `${domain}/${config.label}`], {
       stdio: "pipe",
     });
@@ -340,7 +359,9 @@ async function runRestart(config) {
       stdio: "pipe",
     });
   }
-  const healthz = await waitForHealthzReady(config.port, 8000);
+  const healthz = await waitForHealthzReady(config.port, 10000, {
+    excludeStartedAt: beforeHealthz?.serverStartedAt ?? null,
+  });
   const after = readLaunchdState(domain, config.label);
   const listeningPids = findListeningGameStudioPids(config.port);
   return {

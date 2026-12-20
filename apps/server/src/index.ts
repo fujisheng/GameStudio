@@ -11,6 +11,10 @@ import {
   isDirectEntryPoint,
   stripWindowsExtendedPathPrefix,
 } from "./scheduling/process-spawn.js";
+import {
+  acquireServerDataDirLock,
+  probeTcpPortAvailable,
+} from "./server-instance-lock.js";
 import { ProjectService } from "./services/project-service.js";
 
 export {
@@ -117,9 +121,39 @@ async function startMain(): Promise<void> {
     };
   };
 
-  const server = await buildServer(config, {
-    onRequestServerRestart: ({ reason }) => scheduleSelfRestart(reason),
+  const entryPath = stripWindowsExtendedPathPrefix(fileURLToPath(import.meta.url));
+  const dataDirLock = acquireServerDataDirLock(config.dataDir, {
+    port: config.port,
+    host: config.host,
+    entryPath,
   });
+  if (!dataDirLock.acquired) {
+    const ownerDesc = dataDirLock.owner
+      ? `PID=${dataDirLock.owner.pid}, port=${dataDirLock.owner.port}`
+      : "unknown owner";
+    throw new Error(
+      `数据目录 ${config.dataDir} 已被另一 GameStudio 服务端实例持有（${ownerDesc}），已跳过数据库初始化并安全退出`,
+    );
+  }
+
+  const portProbe = await probeTcpPortAvailable(config.host, config.port);
+  if (!portProbe.available) {
+    dataDirLock.release();
+    throw new Error(
+      `监听地址 ${config.host}:${config.port} 不可用（${portProbe.code ?? "EADDRINUSE"}: ${portProbe.message ?? "address already in use"}），已跳过数据库初始化与调度恢复`,
+    );
+  }
+
+  let server: BuiltServer;
+  try {
+    server = await buildServer(config, {
+      deferBackgroundStart: true,
+      onRequestServerRestart: ({ reason }) => scheduleSelfRestart(reason),
+    });
+  } catch (err) {
+    dataDirLock.release();
+    throw err;
+  }
   const pidFilePath = path.join(config.dataDir, "gamestudio-server.pid");
 
   const removePidFile = () => {
@@ -152,10 +186,12 @@ async function startMain(): Promise<void> {
     try {
       await server.close();
       removePidFile();
+      dataDirLock.release();
       process.exit(0);
     } catch (err) {
       console.error("[gamestudio-server] 关闭过程发生异常:", err);
       removePidFile();
+      dataDirLock.release();
       process.exit(1);
     }
   };
@@ -163,12 +199,23 @@ async function startMain(): Promise<void> {
   triggerGracefulShutdown = shutdown;
   process.once("SIGINT", () => void shutdown("SIGINT"));
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
-  process.once("exit", removePidFile);
-
-  const listenUrl = await server.app.listen({
-    port: config.port,
-    host: config.host,
+  process.once("exit", () => {
+    removePidFile();
+    dataDirLock.release();
   });
+
+  let listenUrl: string;
+  try {
+    listenUrl = await server.app.listen({
+      port: config.port,
+      host: config.host,
+    });
+  } catch (err) {
+    await server.close().catch(() => undefined);
+    removePidFile();
+    dataDirLock.release();
+    throw err;
+  }
   try {
     fs.mkdirSync(config.dataDir, { recursive: true });
     fs.writeFileSync(
@@ -178,11 +225,12 @@ async function startMain(): Promise<void> {
         port: config.port,
         host: config.host,
         startedAt: Date.now(),
-        entryPath: stripWindowsExtendedPathPrefix(fileURLToPath(import.meta.url)),
+        entryPath,
       }),
       "utf8",
     );
   } catch {}
+  await server.startBackgroundServices();
   await server.startLanDiscovery();
   server.relayService.startIfConfigured();
   console.log(

@@ -449,6 +449,8 @@ export interface BuildServerOptions {
   enableStartupWarmup?: boolean;
   onRequestServerRestart?: import("./http/middleware.js").ServerRestartHook;
   pluginOptions?: Record<string, unknown>;
+  /** 延迟启动调度编排与后台恢复，供 CLI 入口在 `app.listen()` 成功绑端口后再启动（避免 EADDRINUSE 写脏活库） */
+  deferBackgroundStart?: boolean;
 }
 
 export interface BuiltServer {
@@ -462,6 +464,7 @@ export interface BuiltServer {
   relayService: RelayService;
   lanPairingService: LanPairingService;
   lanDiscoveryResponder: LanDiscoveryResponder | null;
+  startBackgroundServices: () => Promise<void>;
   startLanDiscovery: () => Promise<void>;
   close: () => Promise<void>;
 }
@@ -741,7 +744,15 @@ export async function buildServer(
       enableStartupWarmup,
       ...options?.schedulingOptions,
     });
-    await schedulingOrchestrator.start();
+    let backgroundServicesStarted = false;
+    const startBackgroundServices = async () => {
+      if (backgroundServicesStarted) return;
+      backgroundServicesStarted = true;
+      await schedulingOrchestrator.start();
+    };
+    if (!options?.deferBackgroundStart) {
+      await startBackgroundServices();
+    }
 
     const dispatcherService = new DispatcherService({
       config,
@@ -1006,6 +1017,7 @@ export async function buildServer(
       relayService,
       lanPairingService,
       lanDiscoveryResponder,
+      startBackgroundServices,
       startLanDiscovery,
       close,
     };
