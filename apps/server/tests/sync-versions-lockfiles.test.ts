@@ -131,7 +131,7 @@ describe("sync-versions lockfile sync, release.yml native macOS matrix, and desk
       path.join(REPO_ROOT, ".github/workflows/release.yml"),
       "utf8",
     );
-    expect(releaseYml).toContain("runner: macos-14");
+    expect(releaseYml).toContain("runner: macos-15");
     expect(releaseYml).toContain("runner: macos-15-intel");
     expect(releaseYml).toContain("verify-desktop-server-smoke.mjs");
     expect(releaseYml).not.toMatch(/stage-desktop-server\.mjs[^\n]*--skip-if-arch-mismatch/);
