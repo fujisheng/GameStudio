@@ -233,6 +233,13 @@ export function TaskReportRightDockPane({
             })
           }
           onOpenFullTaskReport={openTaskReport}
+          onOpenRelatedTaskReport={(tid) =>
+            openPane({
+              kind: "task_report",
+              singletonKey: `report:${tid}`,
+              payload: { projectId, taskId: tid },
+            })
+          }
           onOpenKnowledgeDoc={(docPath) =>
             openKnowledgeDoc(docPath, projectId ?? undefined)
           }

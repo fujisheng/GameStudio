@@ -760,18 +760,29 @@ export function ReportAnnotationsPanel({
                               ticket.status}
                           </span>
                         </div>
-                        {(onOpenWorkerSession || onOpenTaskReport) && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenWorkerSession
-                                ? onOpenWorkerSession(ticket.id)
-                                : onOpenTaskReport?.(ticket.id)
-                            }
-                            className="gs-btn-ghost shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
-                          >
-                            查看
-                          </button>
+                        {(onOpenTaskReport || onOpenWorkerSession) && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            {onOpenTaskReport && (
+                              <button
+                                type="button"
+                                data-testid={`annotation-ticket-report-${ticket.id}`}
+                                onClick={() => onOpenTaskReport(ticket.id)}
+                                className="gs-btn-ghost shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
+                              >
+                                报告
+                              </button>
+                            )}
+                            {onOpenWorkerSession && (
+                              <button
+                                type="button"
+                                data-testid={`annotation-ticket-session-${ticket.id}`}
+                                onClick={() => onOpenWorkerSession(ticket.id)}
+                                className="gs-btn-ghost shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium"
+                              >
+                                会话
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
                     ))}

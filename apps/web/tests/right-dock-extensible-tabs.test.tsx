@@ -225,6 +225,229 @@ function installMockBackend(opts: MockBackendOptions = {}) {
     ? []
     : [makeEgoPluginRecord(egoEnabled), makeUnityPluginRecord()];
 
+  const capabilitySkills = [
+    {
+      id: "cap-gs-vfx-unity-authoring",
+      slug: "gs-vfx-unity-authoring",
+      scope: "project",
+      projectId: "proj-alpha",
+      name: "Unity 特效实操编排与 6 宫格盲审闭环",
+      description: "工具驱动 VFX 生产",
+      version: 1,
+      contentMd: "# Unity VFX",
+      bundlePath: null,
+      contentHash: "hash-vfx",
+      requiredTools: [],
+      requiredLocks: [],
+      category: "art",
+      preferredAgentId: null,
+      checklist: [],
+      expectedOutputs: ["filmstrip.png"],
+      sourceKind: "builtin",
+      sourcePath: null,
+      tags: ["builtin", "v2", "vfx"],
+      engines: ["unity", "web"],
+      taskTypes: ["art_audio"],
+      genres: [],
+      license: "MIT",
+      upstream: null,
+      status: "active",
+      ownerRole: "art_vfx",
+      engineRole: "shared",
+      cliSpec: {
+        namespace: "vfx",
+        actions: [
+          {
+            id: "build-shuriken",
+            label: "生成 6 宫格胶片",
+            description: "输出 6 宫格胶片 PNG",
+            command:
+              "node scripts/capabilities/gs-cap.mjs run gs-vfx-unity-authoring:build-shuriken --json",
+            params: [
+              {
+                name: "preset",
+                label: "预设",
+                type: "enum",
+                required: true,
+                defaultValue: "fire_slash",
+                options: ["fire_slash", "arcane_nova"],
+              },
+            ],
+            outputs: [{ kind: "image", pathHint: "filmstrip.png" }],
+            requiresApproval: null,
+          },
+        ],
+      },
+      cuiSpec: {
+        slashCommand: "/vfx",
+        aliases: ["/fx"],
+        intakeCard: {
+          title: "VFX 快选",
+          maxQuestions: 2,
+          fields: [
+            {
+              name: "preset",
+              label: "预设",
+              type: "enum",
+              required: true,
+              defaultValue: "fire_slash",
+              options: ["fire_slash", "arcane_nova"],
+            },
+          ],
+        },
+      },
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+
+  const reportJob1 = {
+    taskId: "job-1",
+    projectId: "proj-alpha",
+    title: "战斗 HUD 重构",
+    roleLabel: "前端",
+    status: "done",
+    source: "structured",
+    reportType: "implementation",
+    executiveSummary: "已完成 HUD 重构与对齐。参考 [外部规范](https://report.example.org/hud)",
+    completeness: { score: 5, total: 5, missingSections: [] },
+    attemptNo: 1,
+    changedFiles: ["src/ui/Hud.tsx"],
+    decisions: [],
+    technicalChoices: [],
+    architecture: {
+      overview: "中心画布与右侧详情宿主机理隔离",
+      modules: [],
+      dataFlow: "Reference -> openRightDockPane -> RightDockHost",
+      boundaries: [],
+    },
+    implementation: {
+      approach: "复用 --gs-* 令牌",
+      steps: [],
+      changedFiles: ["src/ui/Hud.tsx"],
+    },
+    deliverables: [],
+    outcome: {
+      achieved: "已完成 HUD 重构与对齐。",
+      metrics: [],
+      verification: "vitest passed",
+      risksOrFollowups: [],
+    },
+    gateReport: null,
+    wikiDocsUpdated: [],
+    processArtifacts: [],
+    createdAt: now,
+    updatedAt: now + 1000,
+    finishedAt: now + 1000,
+    reportMdPath: ".gamestudio/task-reports/job-1.md",
+  };
+
+  const reportJob2 = {
+    taskId: "job-2",
+    projectId: "proj-alpha",
+    title: "打击音效接入",
+    roleLabel: "音频",
+    status: "running",
+    source: "synthesized",
+    reportType: "implementation",
+    executiveSummary: "正在接入打击音效触发逻辑。",
+    completeness: { score: 2, total: 5, missingSections: ["outcome", "decisions", "architecture"] },
+    attemptNo: 1,
+    changedFiles: [],
+    decisions: [],
+    technicalChoices: [],
+    architecture: { overview: "", modules: [], dataFlow: "", boundaries: [] },
+    implementation: { approach: "", steps: [], changedFiles: [] },
+    deliverables: [],
+    outcome: { achieved: "", metrics: [], verification: "", risksOrFollowups: [] },
+    gateReport: null,
+    wikiDocsUpdated: [],
+    processArtifacts: [],
+    createdAt: now + 200,
+    updatedAt: now + 1200,
+    finishedAt: null,
+    reportMdPath: ".gamestudio/task-reports/job-2.md",
+  };
+
+  const plan1 = {
+    id: "plan-1",
+    projectId: "proj-alpha",
+    title: "战斗手感规划方案",
+    summary: "打击感与受击反馈拆解",
+    proposalMd: "## 核心方案\n\n通过顿帧与音效提升打击感。",
+    lane: "L3_tech_explore",
+    status: "expanded",
+    revision: 1,
+    revisions: [],
+    tasks: [
+      {
+        key: "t1",
+        title: "顿帧参数化",
+        roleLabel: "程序",
+        goal: "提高打击感",
+        executionGranularity: "ticket",
+        targetFiles: [],
+        dependsOnKeys: [],
+        selected: true,
+        rationale: "提高打击感",
+      },
+    ],
+    openQuestions: [],
+    revising: false,
+    latestExplorerNote: "",
+    goals: [],
+    nonGoals: [],
+    lockedDecisions: [],
+    defaultAssumptions: [],
+    visualAnchorRefs: [],
+    acceptanceCriteria: [],
+    writeScopeWarnings: [],
+    expandedTicketIds: ["job-1"],
+    expandedAt: now + 500,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const expandedTicketsForPlan1 = [
+    {
+      id: "job-1",
+      title: "战斗 HUD 重构",
+      roleLabel: "前端",
+      status: "done",
+      updatedAt: now + 1000,
+    },
+  ];
+
+  const knowledgeItems = [
+    {
+      path: "docs/design/combat.md",
+      name: "combat.md",
+      title: "战斗手感规范",
+      category: "design",
+      kind: "markdown",
+      docStatus: "canonical",
+      sourceGroup: "docs",
+      sizeBytes: 512,
+      updatedAt: now,
+      excerpt: "核心打击感",
+      producedByJobId: "job-1",
+      producedByRole: "前端",
+      producedByTitle: "战斗 HUD 重构",
+    },
+    {
+      path: "docs/tech/hud-arch.md",
+      name: "hud-arch.md",
+      title: "HUD 架构规范",
+      category: "tech",
+      kind: "markdown",
+      docStatus: "canonical",
+      sourceGroup: "docs",
+      sizeBytes: 400,
+      updatedAt: now - 500,
+      excerpt: "层级与组件",
+    },
+  ];
+
   const fetchSpy = vi
     .spyOn(globalThis, "fetch")
     .mockImplementation(async (input, init) => {
@@ -622,7 +845,29 @@ function installMockBackend(opts: MockBackendOptions = {}) {
               updatedAt: now + 1200,
             },
           ],
-          skills: [],
+          skills: capabilitySkills,
+        });
+      }
+      if (p === "/api/skills") {
+        return jsonResponse({ skills: capabilitySkills });
+      }
+      if (p === "/api/skills/readiness") {
+        return jsonResponse({ items: [] });
+      }
+      if (p === "/api/capabilities/gs-vfx-unity-authoring/run" && method === "POST") {
+        return jsonResponse({
+          result: {
+            runId: "caprun-worker-1",
+            slug: "gs-vfx-unity-authoring",
+            actionId: "build-shuriken",
+            ok: true,
+            status: "completed",
+            summary: "火焰斩 6 宫格胶片已生成",
+            durationMs: 120,
+            viewerHint: "vfx_filmstrip",
+            data: { preset: "fire_slash", overexposurePass: true },
+            artifacts: [],
+          },
         });
       }
       if (p === "/api/projects/proj-beta/dispatch") {
@@ -652,120 +897,205 @@ function installMockBackend(opts: MockBackendOptions = {}) {
       }
       if (p.endsWith("/task-reports")) {
         return jsonResponse({
-          reports: [
-            {
-              taskId: "job-1",
-              projectId: "proj-alpha",
-              title: "战斗 HUD 重构",
-              roleLabel: "前端",
-              status: "done",
-              source: "structured",
-              reportType: "implementation",
-              executiveSummary: "已完成 HUD 重构与对齐。",
-              completeness: { score: 5, total: 5, missingSections: [] },
-              attemptNo: 1,
-              changedFiles: [],
-              decisions: [],
-              technicalChoices: [],
-              architecture: {
-                overview: "",
-                modules: [],
-                dataFlow: "",
-                boundaries: [],
+          summary: {
+            totalTasks: 2,
+            completedTasks: 1,
+            runningTasks: 1,
+            attentionTasks: 0,
+            structuredReportsCount: 1,
+            synthesizedReportsCount: 1,
+            coveragePercent: 100,
+            totalDecisionsCount: 1,
+            totalTechChoicesCount: 1,
+            totalProcessArtifactsCount: 0,
+            recentVisualDeliverables: [
+              {
+                taskId: "job-1",
+                taskTitle: "战斗 HUD 重构",
+                reportType: "ui_ux_craft",
+                summary: "完成紧凑 HUD 排版",
               },
-              implementation: {
-                approach: "",
-                steps: [],
-                changedFiles: [],
+            ],
+            recentDesignAndResearchHighlights: [
+              {
+                taskId: "job-1",
+                taskTitle: "战斗 HUD 重构",
+                reportType: "game_design",
+                headline: "HUD 信息层级简化",
+                detail: "减少遮挡",
               },
-              deliverables: [],
-              outcome: {
-                achieved: "已完成 HUD 重构与对齐。",
-                metrics: [],
-                verification: "vitest passed",
-                risksOrFollowups: [],
+            ],
+            recentQaAndBugfixHighlights: [
+              {
+                taskId: "job-1",
+                taskTitle: "战斗 HUD 重构",
+                badgeLabel: "已验收",
+                headline: "HUD 回归通过",
+                detail: "0 报错",
               },
-              gateReport: null,
-              wikiDocsUpdated: [],
-              processArtifacts: [],
-              createdAt: now,
-              updatedAt: now + 1000,
-              finishedAt: now + 1000,
-              reportMdPath: ".gamestudio/task-reports/job-1.md",
-            },
-          ],
+            ],
+            recentDecisions: [
+              {
+                taskId: "job-1",
+                taskTitle: "战斗 HUD 重构",
+                title: "HUD 布局采用扁平无边框风格",
+                owner: "tech",
+                decision: "统一复用 --gs-* 语义令牌",
+                rationale: "对齐 32 套主题",
+              },
+            ],
+            recentTechChoices: [
+              {
+                taskId: "job-1",
+                taskTitle: "战斗 HUD 重构",
+                topic: "右侧栏宿主架构",
+                chosen: "注册表多标签",
+                rationale: "避免硬编码面板",
+                alternatives: ["固定三标签"],
+              },
+            ],
+            architectureHighlights: [
+              {
+                taskId: "job-1",
+                taskTitle: "战斗 HUD 重构",
+                overview: "中心画布与右侧详情宿主机理隔离",
+                dataFlow: "Reference -> openRightDockPane -> RightDockHost",
+              },
+            ],
+          },
+          reports: [reportJob1, reportJob2],
+          unlinkedProcessArtifacts: [],
           legacyArtifacts: [],
         });
       }
       if (p === "/api/projects/proj-alpha/task-reports/job-1") {
+        return jsonResponse({ report: reportJob1 });
+      }
+      if (p === "/api/projects/proj-alpha/task-reports/job-2") {
+        return jsonResponse({ report: reportJob2 });
+      }
+      if (p === "/api/projects/proj-alpha/task-reports/job-1/diff-files") {
         return jsonResponse({
-          report: {
-            taskId: "job-1",
-            projectId: "proj-alpha",
-            title: "战斗 HUD 重构",
-            roleLabel: "前端",
-            status: "done",
-            source: "structured",
-            reportType: "implementation",
-            executiveSummary: "已完成 HUD 重构与对齐。",
-            completeness: { score: 5, total: 5, missingSections: [] },
-            attemptNo: 1,
-            changedFiles: [],
-            decisions: [],
-            technicalChoices: [],
-            architecture: {
-              overview: "",
-              modules: [],
-              dataFlow: "",
-              boundaries: [],
+          taskId: "job-1",
+          totals: { files: 1, additions: 4, deletions: 1 },
+          unavailableReason: null,
+          files: [
+            {
+              path: "src/ui/Hud.tsx",
+              status: "modified",
+              additions: 4,
+              deletions: 1,
+              isBinary: false,
+              isImage: false,
+              inReport: true,
+              inGit: true,
             },
-            implementation: {
-              approach: "",
-              steps: [],
-              changedFiles: [],
+          ],
+        });
+      }
+      if (p === "/api/projects/proj-alpha/task-reports/job-1/file-diff") {
+        return jsonResponse({
+          taskId: "job-1",
+          filePath: "src/ui/Hud.tsx",
+          status: "modified",
+          additions: 4,
+          deletions: 1,
+          isBinary: false,
+          isImage: false,
+          unavailableReason: null,
+          truncated: false,
+          totalLines: 2,
+          offset: 0,
+          limit: 400,
+          hunks: [
+            {
+              header: "@@ -1,1 +1,2 @@",
+              lines: [
+                { type: "add", content: "export const hud = true;", oldLine: null, newLine: 1 },
+              ],
             },
-            deliverables: [],
-            outcome: {
-              achieved: "已完成 HUD 重构与对齐。",
-              metrics: [],
-              verification: "vitest passed",
-              risksOrFollowups: [],
-            },
-            gateReport: null,
-            wikiDocsUpdated: [],
-            processArtifacts: [],
-            createdAt: now,
-            updatedAt: now + 1000,
-            finishedAt: now + 1000,
-            reportMdPath: ".gamestudio/task-reports/job-1.md",
-          },
+          ],
+        });
+      }
+      if (p === "/api/projects/proj-alpha/harness/state") {
+        return jsonResponse({
+          activePlan: null,
+          plans: [plan1],
+          expandedTicketsByPlanId: { "plan-1": expandedTicketsForPlan1 },
+          hooks: {},
+          projectTasteProfile: {},
+          studioTasteProfile: {},
         });
       }
       if (p === "/api/projects/proj-alpha/explore-plans/plan-1") {
         return jsonResponse({
-          plan: {
-            id: "plan-1",
-            projectId: "proj-alpha",
-            title: "战斗手感规划方案",
-            summary: "打击感与受击反馈拆解",
-            lane: "L3_tech_explore",
-            status: "ready",
-            revision: 1,
-            tasks: [
-              {
-                key: "t1",
-                title: "顿帧参数化",
-                roleLabel: "程序",
-                selected: true,
-                rationale: "提高打击感",
-              },
-            ],
-            openQuestions: [],
-            revising: false,
-            createdAt: now,
-            updatedAt: now,
-          },
-          expandedTickets: [],
+          plan: plan1,
+          expandedTickets: expandedTicketsForPlan1,
+        });
+      }
+      if (p === "/api/projects/proj-alpha/report-annotations/counts") {
+        return jsonResponse({
+          counts: [
+            {
+              targetKind: "task_report",
+              targetKey: "job-1",
+              totalCount: 1,
+              openCount: 0,
+              convertedCount: 1,
+            },
+          ],
+        });
+      }
+      if (p === "/api/projects/proj-alpha/report-annotations") {
+        return jsonResponse({
+          annotations: [
+            {
+              id: "ann-1",
+              projectId: "proj-alpha",
+              targetKind: "task_report",
+              targetKey: "job-1",
+              targetTitle: "战斗 HUD 重构",
+              sourceTaskId: "job-1",
+              kind: "issue",
+              status: "converted",
+              anchor: { sectionKey: "executiveSummary", quoteText: "HUD 重构" },
+              commentMd: "需要补音效联动",
+              authorName: "制作人",
+              conversionId: "conv-1",
+              createdAt: now,
+              updatedAt: now,
+              resolvedAt: null,
+            },
+          ],
+          conversions: [
+            {
+              id: "conv-1",
+              projectId: "proj-alpha",
+              targetKind: "task_report",
+              targetKey: "job-1",
+              targetTitle: "战斗 HUD 重构",
+              dispatchMessageId: "msg-conv-1",
+              annotationIds: ["ann-1"],
+              splitStrategy: "single",
+              producerNote: "补充音效联动",
+              compiledPromptMd: "补充音效联动",
+              dispatchState: "assigned",
+              derivedTickets: [
+                {
+                  id: "job-2",
+                  title: "打击音效接入",
+                  roleLabel: "音频",
+                  status: "running",
+                  linkKind: "created",
+                  providerId: "antigravity",
+                  modelId: "gemini-pro",
+                  createdAt: now,
+                  updatedAt: now + 100,
+                },
+              ],
+              createdAt: now,
+            },
+          ],
         });
       }
       if (p.includes("/dispatch/workers/") && p.endsWith("/logs")) {
@@ -779,6 +1109,24 @@ function installMockBackend(opts: MockBackendOptions = {}) {
       }
       if (p.endsWith("/scheduling/tickets")) {
         return jsonResponse({ tickets: [], mergeQueue: [] });
+      }
+      if (p === "/api/projects/proj-alpha/knowledge/file") {
+        const reqPath = url.searchParams.get("path") ?? "";
+        const item =
+          knowledgeItems.find((k) => k.path === reqPath) ?? knowledgeItems[0]!;
+        const content =
+          item.path === "docs/design/combat.md"
+            ? "# 战斗手感规范\n\n参考外部链接：[Wiki外部资料](https://wiki-ref.example.org/spec)"
+            : "# HUD 架构规范\n\n扁平层级与语义令牌约束。";
+        return jsonResponse({ item, content });
+      }
+      if (p === "/api/projects/proj-alpha/knowledge") {
+        return jsonResponse({
+          workspaceRoot: "/Volumes/FData/GameStudio",
+          counts: { all: 2, design: 1, tech: 1, art: 0, qa: 0, general: 0 },
+          items: knowledgeItems,
+          ledgers: [],
+        });
       }
       if (p.endsWith("/knowledge")) {
         return jsonResponse({ items: [], ledgers: [] });
@@ -1256,20 +1604,224 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     await user.click(within(drawer).getByTestId("worker-pane-open-center"));
     expect(await screen.findByTestId("worker-live-session-canvas")).toBeInTheDocument();
 
-    // Navigate to reports view -> clicking a report item opens task_report tab in right dock
+    // Navigate to reports view -> clicking a report item updates center detail ONLY (no right dock)
     await user.click(screen.getByTestId("project-view-tab-reports"));
     const reportItems = await screen.findAllByTestId("task-report-item");
     await user.click(reportItems[0]!);
-    const drawerAfterReport = await screen.findByTestId("execution-inspector-drawer");
-    await within(drawerAfterReport).findByTestId("drawer-task-report-view");
+    expect(await screen.findByTestId("task-report-detail-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+  });
 
-    // Close all tabs closes dock cleanly
-    if (within(drawerAfterReport).queryByTestId("right-dock-close-all")) {
-      await user.click(within(drawerAfterReport).getByTestId("right-dock-close-all"));
-      await waitFor(() => {
-        expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
-      });
-    }
+  it("keeps master-detail list selection center-only without creative-plan snap-back", async () => {
+    installMockBackend({ egoEnabled: true });
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByTestId("project-view-tab-reports"));
+    expect(await screen.findByTestId("task-reports-rollup-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    // Selecting a report row updates center only
+    const reportItems = await screen.findAllByTestId("task-report-item");
+    await user.click(reportItems[0]!);
+    expect(await screen.findByTestId("task-report-detail-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    // Selecting a creative plan row updates center only
+    const planRow = await screen.findByTestId("creative-report-sidebar-item-plan-1");
+    await user.click(planRow);
+    expect(await screen.findByTestId("creative-report-fullpage-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    // Switching back to a task report stays on task report (no snap-back to creative plan)
+    await user.click(reportItems[0]!);
+    expect(await screen.findByTestId("task-report-detail-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("creative-report-fullpage-view")).toBeNull();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    // Switching from creative plan back to rollup stays on rollup (no snap-back)
+    await user.click(planRow);
+    expect(await screen.findByTestId("creative-report-fullpage-view")).toBeInTheDocument();
+    await user.click(screen.getByTestId("task-reports-rollup-tab"));
+    expect(await screen.findByTestId("task-reports-rollup-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("creative-report-fullpage-view")).toBeNull();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+  });
+
+  it("opens embedded report references (rollup links, derived tickets, annotation report/worker links, file diff back) in right dock keeping center intact", async () => {
+    installMockBackend({ egoEnabled: true });
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByTestId("project-view-tab-reports"));
+    const rollup = await screen.findByTestId("task-reports-rollup-view");
+
+    // 1. Rollup embedded references open task_report in right dock while rollup remains in center
+    await user.click(within(rollup).getByTestId("rollup-visual-open-report-job-1"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    await within(drawer).findByTestId("drawer-task-report-view");
+    expect(screen.getByTestId("task-reports-rollup-view")).toBeInTheDocument();
+
+    await user.click(within(drawer).getByTestId("right-dock-tab-close-" + drawer.querySelector("[data-pane-kind='task_report']")!.getAttribute("data-testid")!.replace("right-dock-tab-", "")));
+    await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
+
+    await user.click(within(rollup).getByTestId("rollup-decision-open-report-job-1"));
+    expect(await screen.findByTestId("drawer-task-report-view")).toBeInTheDocument();
+    expect(screen.getByTestId("task-reports-rollup-view")).toBeInTheDocument();
+
+    await user.click(within(rollup).getByTestId("rollup-tech-open-report-job-1"));
+    expect(await screen.findByTestId("drawer-task-report-view")).toBeInTheDocument();
+    expect(screen.getByTestId("task-reports-rollup-view")).toBeInTheDocument();
+
+    await user.click(within(rollup).getByTestId("rollup-arch-open-report-job-1"));
+    expect(await screen.findByTestId("drawer-task-report-view")).toBeInTheDocument();
+    expect(screen.getByTestId("task-reports-rollup-view")).toBeInTheDocument();
+
+    // 2. Derived ticket in creative plan opens task_report tab while plan stays in center
+    const closeTaskTabBtn = within(screen.getByTestId("execution-inspector-drawer")).getByRole("button", {
+      name: /关闭标签页/,
+    });
+    await user.click(closeTaskTabBtn);
+    await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
+
+    await user.click(await screen.findByTestId("creative-report-sidebar-item-plan-1"));
+    const planView = await screen.findByTestId("creative-report-fullpage-view");
+    await user.click(within(planView).getByTestId("creative-report-linked-ticket-job-1"));
+    expect(await screen.findByTestId("drawer-task-report-view")).toBeInTheDocument();
+    expect(screen.getByTestId("creative-report-fullpage-view")).toBeInTheDocument();
+
+    // 3. Annotation derived ticket report/session links open right dock while report stays in center
+    const reportRow = (await screen.findAllByTestId("task-report-item")).find(
+      (el) => el.getAttribute("data-task-id") === "job-1",
+    )!;
+    await user.click(reportRow);
+    const detail = await screen.findByTestId("task-report-detail-view");
+    await user.click(within(detail).getByTestId("task-report-annotations-toggle"));
+    const annSidebar = await screen.findByTestId("task-report-annotations-sidebar");
+
+    await user.click(await within(annSidebar).findByTestId("annotation-ticket-report-job-2"));
+    const drawerAfterAnn = await screen.findByTestId("execution-inspector-drawer");
+    await waitFor(() => {
+      expect(drawerAfterAnn).toHaveAttribute("data-active-pane-kind", "task_report");
+    });
+    expect(screen.getByTestId("task-report-detail-view")).toBeInTheDocument();
+
+    await user.click(within(annSidebar).getByTestId("annotation-ticket-session-job-2"));
+    await waitFor(() => {
+      expect(drawerAfterAnn).toHaveAttribute("data-active-pane-kind", "worker_session");
+    });
+    await within(drawerAfterAnn).findByTestId("drawer-focused-worker-view");
+    expect(screen.getByTestId("task-report-detail-view")).toBeInTheDocument();
+
+    // 4. Changed-file diff opens file_diff tab and "返回报告" returns to task_report tab
+    await user.click(within(detail).getByTestId("report-changed-files-toggle"));
+    const fileItems = await within(detail).findAllByTestId("report-changed-file-item");
+    await user.click(fileItems[0]!);
+    const diffPane = await within(drawerAfterAnn).findByTestId("right-dock-file-diff-pane");
+    await user.click(within(diffPane).getByTestId("drawer-diff-back-to-report"));
+    await within(drawerAfterAnn).findByTestId("drawer-task-report-view");
+    expect(within(drawerAfterAnn).queryByTestId("right-dock-file-diff-pane")).toBeNull();
+  });
+
+  it("routes report worker buttons distinctly (右侧栏对比 -> right dock, 会话回看 -> center) and opens capability_run (not task_report) from Worker live session", async () => {
+    installMockBackend({ egoEnabled: true });
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByTestId("project-view-tab-reports"));
+    const reportRow = (await screen.findAllByTestId("task-report-item")).find(
+      (el) => el.getAttribute("data-task-id") === "job-1",
+    )!;
+    await user.click(reportRow);
+    const detail = await screen.findByTestId("task-report-detail-view");
+
+    // "右侧栏对比" opens worker_session tab in right dock keeping center report mounted
+    await user.click(within(detail).getByTestId("task-report-open-worker-dock"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    await within(drawer).findByTestId("drawer-focused-worker-view");
+    expect(screen.getByTestId("task-report-detail-view")).toBeInTheDocument();
+
+    // "会话回看" / "进入实时会话" navigates center to worker live session canvas
+    await user.click(within(detail).getByTestId("task-report-open-worker-center"));
+    const canvas = await screen.findByTestId("worker-live-session-canvas");
+    await waitFor(() => {
+      expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    });
+
+    // Running capability from Worker live session opens capability_run (NOT task_report)
+    const input = await within(canvas).findByTestId("drawer-steer-input");
+    await user.type(input, "/");
+    await user.click(await screen.findByTestId("cui-slash-item-gs-vfx-unity-authoring"));
+    await user.click(await screen.findByTestId("cui-intake-run-btn"));
+
+    const capDrawer = await screen.findByTestId("execution-inspector-drawer");
+    await waitFor(() => {
+      expect(capDrawer).toHaveAttribute("data-active-pane-kind", "capability_run");
+    });
+    expect(await within(capDrawer).findByTestId("inspector-capability-preview")).toBeInTheDocument();
+    expect(within(capDrawer).queryByTestId("drawer-task-report-view")).toBeNull();
+    expect(capDrawer.querySelector("[data-pane-kind='task_report']")).toBeNull();
+  });
+
+  it("keeps Wiki doc tree, Capabilities list, and left sidebar nav center-only while opening Wiki report and http(s) links in right dock", async () => {
+    const { navUrls } = installMockBackend({ egoEnabled: true, egoRuntimeReady: true });
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Left sidebar navigation stays center-only
+    await user.click(await screen.findByTestId("project-view-tab-kb"));
+    await screen.findByTestId("kb-doc-viewer");
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    // Switching Wiki doc rows stays center-only
+    await user.click(screen.getByText("HUD 架构规范"));
+    await waitFor(() => {
+      expect(screen.getByTestId("kb-doc-viewer")).toHaveTextContent("HUD 架构规范");
+    });
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    // Switch back to doc produced by job-1
+    await user.click(screen.getByText("战斗手感规范"));
+    await waitFor(() => {
+      expect(screen.getByTestId("kb-doc-viewer")).toHaveTextContent("Wiki外部资料");
+    });
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    // Wiki "查看产出任务报告" opens task_report tab in right dock keeping Wiki in center
+    await user.click(screen.getByTestId("wiki-open-produced-report-btn"));
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    await within(drawer).findByTestId("drawer-task-report-view");
+    expect(screen.getByTestId("kb-doc-viewer")).toBeInTheDocument();
+
+    // Wiki external http(s) link opens right-dock browser pane
+    const wikiExternalLink = within(screen.getByTestId("kb-doc-viewer")).getByRole("link", {
+      name: "Wiki外部资料",
+    });
+    expect(wikiExternalLink).toHaveAttribute("data-right-dock-browser-link", "true");
+    await user.click(wikiExternalLink);
+    await waitFor(() => {
+      expect(navUrls).toContain("https://wiki-ref.example.org/spec");
+    });
+    expect(screen.getByTestId("kb-doc-viewer")).toBeInTheDocument();
+
+    // Close all tabs -> verify Capabilities list & sidebar nav stay center-only
+    await user.click(within(drawer).getByTestId("right-dock-close-all"));
+    await waitFor(() => expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull());
+
+    await user.click(screen.getByTestId("project-view-tab-skills"));
+    const capCard = await screen.findByTestId("capability-card-gs-vfx-unity-authoring");
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+    await user.click(capCard);
+    expect(await screen.findByTestId("capability-detail-pane")).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    await user.click(screen.getByTestId("project-view-tab-preview"));
+    expect(await screen.findByTestId("project-preview-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
+
+    await user.click(screen.getByTestId("project-view-tab-chat"));
+    expect(await screen.findByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
   });
 
   it("shows empty and error states cleanly in Connectors pane", async () => {

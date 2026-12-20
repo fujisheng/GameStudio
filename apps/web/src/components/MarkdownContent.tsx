@@ -373,7 +373,9 @@ function MarkdownAnchor({
   }
   const finalHref = resolvedHref || rawHref;
   const shouldOpenInRightBrowser =
-    context.surface === "chat" &&
+    (context.surface === "chat" ||
+      context.surface === "report" ||
+      context.surface === "wiki") &&
     Boolean(rightDockActions) &&
     /^https?:\/\//i.test(finalHref);
   return (
@@ -382,7 +384,10 @@ function MarkdownAnchor({
       title={title}
       target="_blank"
       rel="noopener noreferrer"
-      data-chat-browser-link={shouldOpenInRightBrowser ? "true" : undefined}
+      data-chat-browser-link={
+        context.surface === "chat" && shouldOpenInRightBrowser ? "true" : undefined
+      }
+      data-right-dock-browser-link={shouldOpenInRightBrowser ? "true" : undefined}
       onClick={
         shouldOpenInRightBrowser
           ? (e) => {

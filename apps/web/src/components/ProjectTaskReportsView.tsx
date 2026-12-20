@@ -836,16 +836,58 @@ export function ProjectTaskReportsView({
       ? (selectedExecutionDiffFilePath ?? null)
       : null;
 
+  const handleOpenReportInRightDock = useCallback(
+    (taskId: string, title?: string) => {
+      const matched = reports.find((r) => r.taskId === taskId);
+      const resolvedTitle = title ?? matched?.title;
+      if (typeof openRightDockPane === "function") {
+        openRightDockPane({
+          kind: "task_report",
+          singletonKey: `report:${taskId}`,
+          title: resolvedTitle,
+          payload: { projectId, taskId },
+        });
+        return;
+      }
+      openExecutionDrawer?.("report", taskId, null, projectId);
+    },
+    [openExecutionDrawer, openRightDockPane, projectId, reports],
+  );
+
+  const handleOpenWorkerInRightDock = useCallback(
+    (taskId: string, title?: string) => {
+      const matched = reports.find((r) => r.taskId === taskId);
+      const resolvedTitle = title ?? matched?.title;
+      if (typeof openRightDockPane === "function") {
+        openRightDockPane({
+          kind: "worker_session",
+          singletonKey: `worker:${taskId}`,
+          title: resolvedTitle,
+          payload: { projectId, jobId: taskId },
+        });
+        return;
+      }
+      openExecutionDrawer?.("workers", taskId, null, projectId);
+    },
+    [openExecutionDrawer, openRightDockPane, projectId, reports],
+  );
+
   const handleOpenChangedFileDiff = useCallback(
     (file: TaskReportDiffFileSummary) => {
       if (!activeReport) return;
       if (typeof openReportFileDiff === "function") {
         openReportFileDiff(activeReport.taskId, file.path, projectId);
+      } else if (typeof openRightDockPane === "function") {
+        openRightDockPane({
+          kind: "file_diff",
+          singletonKey: `diff:${activeReport.taskId}`,
+          payload: { projectId, taskId: activeReport.taskId, filePath: file.path },
+        });
       } else {
         openExecutionDrawer("report", activeReport.taskId);
       }
     },
-    [activeReport, openReportFileDiff, openExecutionDrawer, projectId],
+    [activeReport, openReportFileDiff, openRightDockPane, openExecutionDrawer, projectId],
   );
 
   const activeLegacyArtifact: ExcludedKnowledgeCandidate | null = useMemo(() => {
@@ -984,6 +1026,7 @@ export function ProjectTaskReportsView({
         updatedAt: matched.updatedAt,
       });
     }
+    setSelectedCreativePlanId?.(null);
     setTarget({ kind: "task", taskId });
     setEditing(false);
     setMobileMetaExpanded(false);
@@ -995,22 +1038,13 @@ export function ProjectTaskReportsView({
     if (typeof enterMobileSubPane === "function") {
       enterMobileSubPane("reports", taskId);
     } else {
+      setSelectedTaskReportId?.(taskId);
       setMobilePane("reader");
-    }
-    if (
-      typeof openRightDockPane === "function" &&
-      (typeof window === "undefined" || window.innerWidth >= 1024)
-    ) {
-      openRightDockPane({
-        kind: "task_report",
-        singletonKey: `report:${taskId}`,
-        title: matched?.title,
-        payload: { projectId, taskId },
-      });
     }
   };
 
   const handleSelectRollup = () => {
+    setSelectedCreativePlanId?.(null);
     setTarget({ kind: "rollup" });
     setEditing(false);
     setMobileMetaExpanded(false);
@@ -1025,9 +1059,11 @@ export function ProjectTaskReportsView({
     } else {
       setMobilePane("reader");
     }
+    setSelectedTaskReportId?.(null);
   };
 
   const handleSelectLegacyArtifact = (artifactPath: string) => {
+    setSelectedCreativePlanId?.(null);
     setTarget({ kind: "legacy_artifact", path: artifactPath });
     setSelectedTaskReportId?.(null);
     setEditing(false);
@@ -1767,13 +1803,6 @@ export function ProjectTaskReportsView({
                         setAnnotationsOpen(false);
                         if (typeof window !== "undefined" && window.innerWidth < 1024) {
                           setMobilePane("reader");
-                        } else if (typeof openRightDockPane === "function") {
-                          openRightDockPane({
-                            kind: "creative_plan",
-                            singletonKey: `plan:${plan.id}`,
-                            title: plan.title,
-                            payload: { projectId, planId: plan.id },
-                          });
                         }
                       }}
                       className="gs-wiki-doc-row gs-no-press w-full min-w-0 rounded-xl px-2.5 py-2 text-left flex flex-col items-stretch gap-1 overflow-hidden"
@@ -2057,13 +2086,8 @@ export function ProjectTaskReportsView({
                   navigationMode: "drill",
                 })
               }
-              onOpenTaskReport={(tid) => handleSelectTask(tid)}
-              onOpenWorkerSession={(tid) =>
-                openWorkerLiveSession?.(tid, {
-                  projectId,
-                  returnView: "reports",
-                })
-              }
+              onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
+              onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
               onAnnotationsChanged={() => void loadAnnotationCounts()}
               onClose={() => {
                 setAnnotationsOpen(false);
@@ -2147,6 +2171,7 @@ export function ProjectTaskReportsView({
                       openWorkerLiveSession(activeReport.taskId, {
                         projectId,
                         returnView: "reports",
+                        target: "center",
                       }),
                   },
                 ]}
@@ -2363,7 +2388,11 @@ export function ProjectTaskReportsView({
                         </span>
                         <button
                           type="button"
-                          onClick={() => handleSelectTask(item.taskId)}
+                          data-testid={`rollup-visual-open-report-${item.taskId}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenReportInRightDock(item.taskId, item.taskTitle);
+                          }}
                           className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] shrink-0"
                         >
                           查看详情 →
@@ -2427,7 +2456,11 @@ export function ProjectTaskReportsView({
                         </div>
                         <button
                           type="button"
-                          onClick={() => handleSelectTask(item.taskId)}
+                          data-testid={`rollup-design-open-report-${item.taskId}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenReportInRightDock(item.taskId, item.taskTitle);
+                          }}
                           className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] shrink-0"
                         >
                           查看详情 →
@@ -2490,7 +2523,11 @@ export function ProjectTaskReportsView({
                         </div>
                         <button
                           type="button"
-                          onClick={() => handleSelectTask(item.taskId)}
+                          data-testid={`rollup-qa-open-report-${item.taskId}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenReportInRightDock(item.taskId, item.taskTitle);
+                          }}
                           className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] shrink-0"
                         >
                           查看详情 →
@@ -2560,7 +2597,11 @@ export function ProjectTaskReportsView({
                         </div>
                         <button
                           type="button"
-                          onClick={() => handleSelectTask(d.taskId)}
+                          data-testid={`rollup-decision-open-report-${d.taskId}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenReportInRightDock(d.taskId, d.taskTitle);
+                          }}
                           className="text-[11px] gs-text-muted hover:text-[var(--gs-text)] inline-flex items-center gap-1 max-w-full min-w-0"
                         >
                           <span className="max-w-[180px] truncate">
@@ -2626,7 +2667,11 @@ export function ProjectTaskReportsView({
                         </span>
                         <button
                           type="button"
-                          onClick={() => handleSelectTask(tc.taskId)}
+                          data-testid={`rollup-tech-open-report-${tc.taskId}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenReportInRightDock(tc.taskId);
+                          }}
                           className="text-[10.5px] gs-text-muted hover:text-[var(--gs-text)] shrink-0"
                         >
                           查看任务 →
@@ -2689,7 +2734,11 @@ export function ProjectTaskReportsView({
                         </span>
                         <button
                           type="button"
-                          onClick={() => handleSelectTask(ah.taskId)}
+                          data-testid={`rollup-arch-open-report-${ah.taskId}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenReportInRightDock(ah.taskId, ah.taskTitle);
+                          }}
                           className="gs-btn-ghost shrink-0 rounded-lg border px-2 py-0.5 text-[10.5px] font-medium"
                         >
                           完整架构
@@ -2816,10 +2865,12 @@ export function ProjectTaskReportsView({
                     </button>
                     <button
                       type="button"
+                      data-testid="task-report-open-worker-center"
                       onClick={() =>
                         openWorkerLiveSession(activeReport.taskId, {
                           projectId,
                           returnView: "reports",
+                          target: "center",
                         })
                       }
                       className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium text-[var(--gs-text)]"
@@ -2836,8 +2887,12 @@ export function ProjectTaskReportsView({
                     </button>
                     <button
                       type="button"
+                      data-testid="task-report-open-worker-dock"
                       onClick={() =>
-                        openExecutionDrawer("workers", activeReport.taskId)
+                        handleOpenWorkerInRightDock(
+                          activeReport.taskId,
+                          activeReport.title,
+                        )
                       }
                       className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
                     >
@@ -3080,9 +3135,8 @@ export function ProjectTaskReportsView({
                 refreshTrigger={dispatchVersion}
                 expandedTickets={linkedTickets}
                 onOpenTicket={(tid) => {
-                  setSelectedCreativePlanId?.(null);
-                  setSelectedTaskReportId(tid);
-                  setTarget({ kind: "task", taskId: tid });
+                  const linked = linkedTickets.find((t) => t.id === tid);
+                  handleOpenReportInRightDock(tid, linked?.title);
                 }}
                 onAnnotationsChanged={() => {
                   void loadAnnotationCounts();
@@ -3405,13 +3459,8 @@ export function ProjectTaskReportsView({
                   navigationMode: "drill",
                 })
               }
-              onOpenTaskReport={(tid) => handleSelectTask(tid)}
-              onOpenWorkerSession={(tid) =>
-                openWorkerLiveSession?.(tid, {
-                  projectId,
-                  returnView: "reports",
-                })
-              }
+              onOpenTaskReport={(tid) => handleOpenReportInRightDock(tid)}
+              onOpenWorkerSession={(tid) => handleOpenWorkerInRightDock(tid)}
               onAnnotationsChanged={() => void loadAnnotationCounts()}
               onClose={() => {
                 setAnnotationsOpen(false);

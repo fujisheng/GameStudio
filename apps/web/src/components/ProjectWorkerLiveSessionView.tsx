@@ -56,6 +56,7 @@ export function ProjectWorkerLiveSessionView({
     openProjectView,
     openWorkerLiveSession,
     closeWorkerLiveSession,
+    openRightDockPane,
     openExecutionDrawer,
     setActiveCapabilityRun,
     bumpProjectDispatchVersion,
@@ -483,6 +484,14 @@ export function ProjectWorkerLiveSessionView({
 
   const handleDockRight = useCallback(() => {
     closeWorkerLiveSession();
+    if (typeof openRightDockPane === "function") {
+      openRightDockPane({
+        kind: "worker_session",
+        singletonKey: `worker:${jobId}`,
+        payload: { projectId, jobId },
+      });
+      return;
+    }
     openExecutionDrawer(
       "workers",
       jobId,
@@ -494,6 +503,7 @@ export function ProjectWorkerLiveSessionView({
     activeJob?.dispatchMessageId,
     closeWorkerLiveSession,
     jobId,
+    openRightDockPane,
     openExecutionDrawer,
     projectId,
   ]);
@@ -735,13 +745,15 @@ export function ProjectWorkerLiveSessionView({
         projectEngine={resolvedProject?.engineType ?? null}
         onRunCapabilityResult={(result) => {
           setActiveCapabilityRun?.(result);
-          openExecutionDrawer(
-            "report",
-            jobId,
-            activeJob?.dispatchMessageId ?? null,
-            projectId,
-            "project",
-          );
+          if (typeof openRightDockPane === "function") {
+            openRightDockPane({
+              kind: "capability_run",
+              title: result.slug || undefined,
+              payload: { result },
+            });
+            return;
+          }
+          openExecutionDrawer("report", null, null, projectId, "project");
         }}
         modelSwitcher={
           activeJob
