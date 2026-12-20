@@ -300,6 +300,9 @@ struct BridgeState {
     uint32_t vt_fps = 0;
     uint32_t vt_bitrate_kbps = 0;
     bool vt_is_hardware = false;
+    bool vt_probed = false;
+    bool vt_probe_ok = false;
+    bool vt_probe_hw = false;
     int64_t frame_pts = 0;
     std::atomic<bool> force_keyframe{true};
     std::mutex sps_mutex;
@@ -658,7 +661,8 @@ void UNITY_INTERFACE_API OnRenderEvent(int /*event_id*/) {
 
             if (wants_h264) {
                 if (EnsureEncoderLocked(stream_w, stream_h, stream_fps, bitrate_kbps)) {
-                    if (wants_native && stream_w == surf_w && stream_h == surf_h && surface_dst) {
+                    if (wants_native && stream_w == surf_w && stream_h == surf_h &&
+                        (stream_w & 1u) == 0u && (stream_h & 1u) == 0u && surface_dst) {
                         surface_to_encode = g_state.surfaces[next_slot];
                     } else if (EnsureEncodeSurfaceLocked(AlignUp(stream_w, 2), AlignUp(stream_h, 2))) {
                         encode_dst = g_state.encode_texture;
@@ -815,12 +819,16 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_get_capabilities(GsBridgeCap
                           (g_state.renderer == kUnityGfxRendererNull && MTLCreateSystemDefaultDevice() != nil);
     out_caps->native_surface_capable = is_metal ? 1 : 0;
 
-    // Probe VideoToolbox availability
+    // Probe VideoToolbox availability once and cache result for O(1) capability polling
     bool vt_ok = false;
     bool is_hw = g_state.vt_is_hardware;
     if (g_state.vt_session) {
         vt_ok = true;
+    } else if (g_state.vt_probed) {
+        vt_ok = g_state.vt_probe_ok;
+        is_hw = g_state.vt_probe_hw;
     } else {
+        g_state.vt_probed = true;
         NSDictionary* spec = @{
             (__bridge NSString*)kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: @YES,
         };
@@ -851,6 +859,8 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_get_capabilities(GsBridgeCap
             VTCompressionSessionInvalidate(probe);
             CFRelease(probe);
         }
+        g_state.vt_probe_ok = vt_ok;
+        g_state.vt_probe_hw = is_hw;
     }
 
     out_caps->hw_encoder_available = vt_ok ? 1 : 0;

@@ -193,6 +193,26 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("CaptureScreenshotIntoRenderTexture");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("AsyncGPUReadback");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("InputState");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("_capturePendingSince");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("PollNativeCapabilitiesIfChanged");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("_lastObservedActiveSlot");
+
+    // Verify Windows build script & C++ source hygiene (oleaut32.lib, async MFT events, AcquireSync == S_OK, COM init, window class filter)
+    const buildScriptSrc = fs.readFileSync(BUILD_SCRIPT_PATH, "utf8");
+    const winCppSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "native/unity-bridge/windows/gs_unity_bridge_win.cpp"),
+      "utf8",
+    );
+    expect(buildScriptSrc).toContain('"oleaut32.lib"');
+    expect(winCppSrc).toContain("#include <oleauto.h>");
+    expect(winCppSrc).toContain('#pragma comment(lib, "oleaut32.lib")');
+    expect(winCppSrc).toContain("IMFMediaEventGenerator");
+    expect(winCppSrc).toContain("METransformNeedInput");
+    expect(winCppSrc).toContain("METransformHaveOutput");
+    expect(winCppSrc).toContain("AcquireSync(0, 16) == S_OK");
+    expect(winCppSrc).toContain("CoInitializeEx");
+    expect(winCppSrc).toContain("UnityWndClass");
+    expect(winCppSrc).toContain("ResolveSubresource");
   });
 
   it.skipIf(process.platform !== "darwin")(
@@ -328,12 +348,12 @@ int main(int argc, char** argv) {
       expect(nalTypes).toContain(8); // PPS
       expect(nalTypes).toContain(5); // IDR
 
-      // Sanity check binary sha256 is real hex
+      // Verify manifest sha256 matches the actual built bundle binary hash exactly
       const actualBinHash = crypto
         .createHash("sha256")
         .update(fs.readFileSync(binaryPath))
         .digest("hex");
-      expect(actualBinHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(manifest.sha256).toBe(actualBinHash);
     },
     60_000,
   );

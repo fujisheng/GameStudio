@@ -162,6 +162,9 @@ namespace GameStudio.Preview.Live
         private IntPtr _renderEventFunc = IntPtr.Zero;
         private uint _lastReportedSurfaceGen;
         private int _lastReportedActiveSlot = -1;
+        private uint _lastObservedSurfaceGen;
+        private int _lastObservedActiveSlot = -1;
+        private float _nextCapabilityPollTime;
         private byte[] _pollBuffer = new byte[2 * 1024 * 1024];
 
         private TcpClient _client;
@@ -170,6 +173,7 @@ namespace GameStudio.Preview.Live
         private volatile bool _running;
         private volatile bool _streamingActive = true;
         private bool _capturePending;
+        private float _capturePendingSince;
         private float _nextCaptureTime;
         private RenderTexture _captureRt;
         private RenderTexture _mjpegRt;
@@ -511,6 +515,11 @@ namespace GameStudio.Preview.Live
             if (_nativePluginLoaded && _running)
             {
                 DrainNativePackets();
+                if (Time.unscaledTime >= _nextCapabilityPollTime)
+                {
+                    _nextCapabilityPollTime = Time.unscaledTime + 0.5f;
+                    PollNativeCapabilitiesIfChanged();
+                }
             }
         }
 
@@ -794,6 +803,47 @@ namespace GameStudio.Preview.Live
             _lastCaptureProgressTime = Time.unscaledTime;
         }
 
+        private bool PollNativeCapabilitiesIfChanged()
+        {
+            if (!_nativePluginLoaded) return false;
+            try
+            {
+                if (gs_bridge_get_capabilities(out var caps) == 0)
+                {
+                    bool newNativeCapable = caps.native_plugin_loaded != 0 && caps.native_surface_capable != 0;
+                    bool newHwAvailable = caps.native_plugin_loaded != 0 && caps.hw_encoder_available != 0;
+                    string newHwName = caps.hw_encoder_name ?? "";
+                    string newApi = !string.IsNullOrEmpty(caps.graphics_api) ? caps.graphics_api : _graphicsApi;
+                    if (newNativeCapable != _nativeSurfaceCapable ||
+                        newHwAvailable != _hwEncoderAvailable ||
+                        newHwName != _hwEncoderName ||
+                        newApi != _graphicsApi)
+                    {
+                        _nativeSurfaceCapable = newNativeCapable;
+                        _hwEncoderAvailable = newHwAvailable;
+                        _hwEncoderName = newHwName;
+                        _graphicsApi = newApi;
+                        if (_running) SendJson(BuildHelloJson());
+                        return true;
+                    }
+                }
+            }
+            catch (DllNotFoundException)
+            {
+                DisableNativePluginFallback();
+                if (_running) SendJson(BuildHelloJson());
+                return true;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                DisableNativePluginFallback();
+                if (_running) SendJson(BuildHelloJson());
+                return true;
+            }
+            catch { }
+            return false;
+        }
+
         private void EmitSurfaceInfoIfUpdated()
         {
             if (!_nativePluginLoaded) return;
@@ -801,7 +851,17 @@ namespace GameStudio.Preview.Live
             {
                 if (gs_bridge_get_surface_info(out var info) == 0 && info.kind != 0)
                 {
-                    if (info.generation == _lastReportedSurfaceGen && info.active_slot == _lastReportedActiveSlot)
+                    if (info.generation != _lastObservedSurfaceGen || info.active_slot != _lastObservedActiveSlot)
+                    {
+                        _lastObservedSurfaceGen = info.generation;
+                        _lastObservedActiveSlot = info.active_slot;
+                        _lastCaptureProgressTime = Time.unscaledTime;
+                        _consecutiveCaptureErrors = 0;
+                    }
+                    bool shouldEmit = info.kind == 1
+                        ? (info.generation != _lastReportedSurfaceGen || info.active_slot != _lastReportedActiveSlot)
+                        : (info.generation != _lastReportedSurfaceGen);
+                    if (!shouldEmit)
                     {
                         return;
                     }
@@ -836,8 +896,9 @@ namespace GameStudio.Preview.Live
             catch { }
         }
 
-        private void DrainNativePackets()
+        private int DrainNativePackets()
         {
+            int drained = 0;
             for (int i = 0; i < 8; i++)
             {
                 int n;
@@ -852,13 +913,14 @@ namespace GameStudio.Preview.Live
                 catch (DllNotFoundException)
                 {
                     DisableNativePluginFallback();
-                    return;
+                    if (_running) SendJson(BuildHelloJson());
+                    return drained;
                 }
                 catch
                 {
-                    return;
+                    return drained;
                 }
-                if (n == 0) return;
+                if (n == 0) return drained;
                 if (n < 0)
                 {
                     int needed = -n;
@@ -867,12 +929,16 @@ namespace GameStudio.Preview.Live
                         _pollBuffer = new byte[needed];
                         continue;
                     }
-                    return;
+                    return drained;
                 }
                 var payload = new byte[n];
                 Buffer.BlockCopy(_pollBuffer, 0, payload, 0, n);
                 SendVideoFrame((byte)codec, w, h, flags, payload);
+                drained++;
+                _lastCaptureProgressTime = Time.unscaledTime;
+                _consecutiveCaptureErrors = 0;
             }
+            return drained;
         }
 
         private void ProcessPendingSnapshot(string requestId)
@@ -932,8 +998,14 @@ namespace GameStudio.Preview.Live
                 if (!_streamingActive || _captureMode == "off") continue;
 
                 float now = Time.unscaledTime;
+                if (_capturePending && now - _capturePendingSince > STALL_FALLBACK_SECONDS)
+                {
+                    _capturePending = false;
+                    _useOffscreenCameraCapture = true;
+                }
                 if (!_useOffscreenCameraCapture && _lastCaptureAttemptTime > 0f && now - _lastCaptureProgressTime > STALL_FALLBACK_SECONDS)
                 {
+                    _capturePending = false;
                     _useOffscreenCameraCapture = true;
                 }
 
@@ -963,12 +1035,11 @@ namespace GameStudio.Preview.Live
                         }
                         if (wantsNative) EmitSurfaceInfoIfUpdated();
                         if (wantsH264) DrainNativePackets();
-                        _lastCaptureProgressTime = Time.unscaledTime;
-                        _consecutiveCaptureErrors = 0;
                     }
                     catch (DllNotFoundException)
                     {
                         DisableNativePluginFallback();
+                        if (_running) SendJson(BuildHelloJson());
                     }
                     catch
                     {
@@ -988,6 +1059,7 @@ namespace GameStudio.Preview.Live
                         readTarget = _mjpegRt;
                     }
                     _capturePending = true;
+                    _capturePendingSince = Time.unscaledTime;
                     int capturedW = readTarget.width;
                     int capturedH = readTarget.height;
                     AsyncGPUReadback.Request(readTarget, 0, TextureFormat.RGBA32, req =>

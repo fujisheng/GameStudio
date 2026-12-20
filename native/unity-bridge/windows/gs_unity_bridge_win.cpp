@@ -16,6 +16,7 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mftransform.h>
+#include <oleauto.h>
 #include <wmcodecdsp.h>
 #include <wrl/client.h>
 
@@ -39,6 +40,7 @@
 #pragma comment(lib, "mfuuid.lib")
 #pragma comment(lib, "wmcodecdspuuid.lib")
 #pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "oleaut32.lib")
 #pragma comment(lib, "user32.lib")
 
 namespace {
@@ -50,6 +52,19 @@ constexpr uint8_t kAnnexBStartCode[4] = {0x00, 0x00, 0x00, 0x01};
 
 inline uint32_t AlignUp(uint32_t v, uint32_t a) {
     return (v + a - 1u) & ~(a - 1u);
+}
+
+inline bool IsBgraCompatibleFormat(DXGI_FORMAT fmt) {
+    return fmt == DXGI_FORMAT_B8G8R8A8_UNORM || fmt == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+}
+
+void EnsureComInitializedForCurrentThread() {
+    thread_local bool t_com_initialized = false;
+    if (t_com_initialized) return;
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (hr == S_OK || hr == S_FALSE || hr == RPC_E_CHANGED_MODE) {
+        t_com_initialized = true;
+    }
 }
 
 std::string SanitizeProjectId(const std::string& raw) {
@@ -142,8 +157,10 @@ struct WinBridgeState {
     std::string shared_name_utf8;
     uint32_t shared_w = 0;
     uint32_t shared_h = 0;
+    int32_t active_slot = 0;
     uint32_t generation = 0;
     int32_t last_flipped_y = 0;
+    bool native_surface_compatible = true;
 
     // Pending texture from main thread
     void* pending_texture_ptr = nullptr;
@@ -171,8 +188,11 @@ struct WinBridgeState {
     ComPtr<IMFDXGIDeviceManager> dxgi_manager;
     ComPtr<IMFTransform> video_processor;
     ComPtr<IMFTransform> h264_encoder;
+    ComPtr<IMFMediaEventGenerator> enc_event_gen;
     ComPtr<ICodecAPI> codec_api;
     ComPtr<ID3D11Texture2D> vp_input_tex;
+    bool enc_is_async = false;
+    uint32_t async_need_input_count = 0;
     uint32_t vp_src_w = 0;
     uint32_t vp_src_h = 0;
     uint32_t enc_w = 0;
@@ -198,6 +218,7 @@ void ReleaseSharedSurfaceLocked() {
     g_state.shared_name_utf8.clear();
     g_state.shared_w = 0;
     g_state.shared_h = 0;
+    g_state.active_slot = 0;
 }
 
 void ReleaseEncoderLocked() {
@@ -206,9 +227,12 @@ void ReleaseEncoderLocked() {
         g_state.h264_encoder->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
     }
     g_state.codec_api.Reset();
+    g_state.enc_event_gen.Reset();
     g_state.h264_encoder.Reset();
     g_state.video_processor.Reset();
     g_state.vp_input_tex.Reset();
+    g_state.enc_is_async = false;
+    g_state.async_need_input_count = 0;
     g_state.vp_src_w = 0;
     g_state.vp_src_h = 0;
     g_state.dxgi_manager.Reset();
@@ -222,6 +246,7 @@ void ReleaseEncoderLocked() {
 }
 
 void EnsureMfStartedLocked() {
+    EnsureComInitializedForCurrentThread();
     if (!g_state.mf_started) {
         if (SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_FULL))) {
             g_state.mf_started = true;
@@ -286,6 +311,121 @@ void ProbeHardwareEncoderLocked() {
     }
 }
 
+void CacheSequenceHeaderLocked() {
+    if (!g_state.h264_encoder) return;
+    ComPtr<IMFMediaType> current_out;
+    if (SUCCEEDED(g_state.h264_encoder->GetOutputCurrentType(0, &current_out)) && current_out) {
+        UINT32 seq_len = 0;
+        if (SUCCEEDED(current_out->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &seq_len)) && seq_len > 0) {
+            std::vector<uint8_t> seq(seq_len);
+            if (SUCCEEDED(current_out->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, seq.data(), seq_len, &seq_len))) {
+                ExtractSpsPpsFromAnnexB(seq.data(), seq_len, g_state.cached_sps, g_state.cached_pps);
+            }
+        }
+    }
+}
+
+bool DrainEncoderOutputLocked(bool single_sample) {
+    if (!g_state.h264_encoder) return false;
+    MFT_OUTPUT_STREAM_INFO info = {};
+    if (FAILED(g_state.h264_encoder->GetOutputStreamInfo(0, &info))) return false;
+    const bool provides_samples = (info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) != 0;
+
+    for (;;) {
+        MFT_OUTPUT_DATA_BUFFER out_buf = {};
+        ComPtr<IMFSample> sample;
+        ComPtr<IMFMediaBuffer> buffer;
+        if (!provides_samples) {
+            if (FAILED(MFCreateSample(&sample))) return false;
+            if (FAILED(MFCreateMemoryBuffer(std::max<DWORD>(info.cbSize, 512 * 1024), &buffer))) return false;
+            sample->AddBuffer(buffer.Get());
+            out_buf.pSample = sample.Get();
+        }
+        DWORD status = 0;
+        HRESULT hr = g_state.h264_encoder->ProcessOutput(0, 1, &out_buf, &status);
+        if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
+            if (provides_samples && out_buf.pSample) out_buf.pSample->Release();
+            if (out_buf.pEvents) out_buf.pEvents->Release();
+            ComPtr<IMFMediaType> new_out;
+            if (SUCCEEDED(g_state.h264_encoder->GetOutputAvailableType(0, 0, &new_out)) && new_out) {
+                g_state.h264_encoder->SetOutputType(0, new_out.Get(), 0);
+                CacheSequenceHeaderLocked();
+            }
+            if (single_sample) return true;
+            continue;
+        }
+        if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT || FAILED(hr)) {
+            if (provides_samples && out_buf.pSample) out_buf.pSample->Release();
+            if (out_buf.pEvents) out_buf.pEvents->Release();
+            return false;
+        }
+        IMFSample* ready = out_buf.pSample;
+        if (ready) {
+            ComPtr<IMFMediaBuffer> contiguous;
+            if (SUCCEEDED(ready->ConvertToContiguousBuffer(&contiguous)) && contiguous) {
+                BYTE* ptr = nullptr;
+                DWORD cur_len = 0;
+                if (SUCCEEDED(contiguous->Lock(&ptr, nullptr, &cur_len)) && ptr && cur_len > 0) {
+                    UINT32 clean_point = 0;
+                    const bool is_key = SUCCEEDED(ready->GetUINT32(MFSampleExtension_CleanPoint, &clean_point)) &&
+                                        clean_point != 0;
+                    if (is_key) {
+                        ExtractSpsPpsFromAnnexB(ptr, cur_len, g_state.cached_sps, g_state.cached_pps);
+                    }
+                    std::vector<uint8_t> packet;
+                    uint16_t flags = 0;
+                    if (is_key) {
+                        if (!HasAnnexBSps(ptr, cur_len) && !g_state.cached_sps.empty() && !g_state.cached_pps.empty()) {
+                            packet.insert(packet.end(), kAnnexBStartCode, kAnnexBStartCode + 4);
+                            packet.insert(packet.end(), g_state.cached_sps.begin(), g_state.cached_sps.end());
+                            packet.insert(packet.end(), kAnnexBStartCode, kAnnexBStartCode + 4);
+                            packet.insert(packet.end(), g_state.cached_pps.begin(), g_state.cached_pps.end());
+                        }
+                        flags = static_cast<uint16_t>(GS_FLAG_KEYFRAME | GS_FLAG_SPS_PPS);
+                    }
+                    packet.insert(packet.end(), ptr, ptr + cur_len);
+                    g_state.packet_ring.push(
+                        GS_CODEC_H264_ANNEX_B,
+                        static_cast<uint16_t>(g_state.enc_w),
+                        static_cast<uint16_t>(g_state.enc_h),
+                        flags,
+                        std::move(packet));
+                    contiguous->Unlock();
+                }
+            }
+        }
+        if (provides_samples && out_buf.pSample) out_buf.pSample->Release();
+        if (out_buf.pEvents) out_buf.pEvents->Release();
+        if (single_sample) return true;
+    }
+}
+
+// Drives asynchronous hardware MFTs (NVENC / QSV / AMF) without blocking the Unity render thread.
+void PumpAsyncEncoderEventsLocked() {
+    if (!g_state.enc_is_async || !g_state.enc_event_gen) return;
+    for (int i = 0; i < 32; ++i) {
+        ComPtr<IMFMediaEvent> ev;
+        HRESULT hr = g_state.enc_event_gen->GetEvent(MF_EVENT_FLAG_NO_WAIT, &ev);
+        if (hr == MF_E_NO_EVENTS_AVAILABLE || FAILED(hr) || !ev) {
+            break;
+        }
+        MediaEventType ev_type = MEUnknown;
+        if (FAILED(ev->GetType(&ev_type))) {
+            continue;
+        }
+        if (ev_type == METransformNeedInput) {
+            g_state.async_need_input_count += 1;
+        } else if (ev_type == METransformHaveOutput) {
+            DrainEncoderOutputLocked(true);
+        } else if (ev_type == MEError) {
+            g_state.hw_available = false;
+            g_state.hw_encoder_name.clear();
+            ReleaseEncoderLocked();
+            return;
+        }
+    }
+}
+
 bool EnsureSharedSurfaceLocked(uint32_t width, uint32_t height) {
     EnsureD3D11DeviceLocked();
     if (!g_state.device || width == 0 || height == 0) return false;
@@ -329,11 +469,13 @@ bool EnsureSharedSurfaceLocked(uint32_t width, uint32_t height) {
     g_state.shared_name_utf8 = name_utf8;
     g_state.shared_w = width;
     g_state.shared_h = height;
+    g_state.active_slot = 0;
     g_state.generation = next_gen;
     return true;
 }
 
 bool EnsureEncoderLocked(uint32_t src_w, uint32_t src_h, uint32_t enc_w, uint32_t enc_h, uint32_t fps, uint32_t bitrate_kbps) {
+    EnsureComInitializedForCurrentThread();
     ProbeHardwareEncoderLocked();
     if (!g_state.hw_available || !g_state.device) return false;
 
@@ -370,6 +512,7 @@ bool EnsureEncoderLocked(uint32_t src_w, uint32_t src_h, uint32_t enc_w, uint32_
         &count);
     if (FAILED(hr) || count == 0 || !activates) {
         g_state.hw_available = false;
+        g_state.hw_encoder_name.clear();
         return false;
     }
 
@@ -381,15 +524,28 @@ bool EnsureEncoderLocked(uint32_t src_w, uint32_t src_h, uint32_t enc_w, uint32_
     CoTaskMemFree(activates);
     if (FAILED(hr) || !encoder) {
         g_state.hw_available = false;
+        g_state.hw_encoder_name.clear();
         return false;
     }
 
-    // Unlock async hardware MFT if required
+    // Unlock async hardware MFT (NVENC / Intel QSV / AMD AMF) and bind IMFMediaEventGenerator
+    bool is_async = false;
+    ComPtr<IMFMediaEventGenerator> event_gen;
     ComPtr<IMFAttributes> enc_attrs;
     if (SUCCEEDED(encoder->GetAttributes(&enc_attrs)) && enc_attrs) {
-        UINT32 is_async = 0;
-        if (SUCCEEDED(enc_attrs->GetUINT32(MF_TRANSFORM_ASYNC, &is_async)) && is_async) {
-            enc_attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE);
+        UINT32 async_flag = 0;
+        if (SUCCEEDED(enc_attrs->GetUINT32(MF_TRANSFORM_ASYNC, &async_flag)) && async_flag) {
+            is_async = true;
+            if (FAILED(enc_attrs->SetUINT32(MF_TRANSFORM_ASYNC_UNLOCK, TRUE))) {
+                g_state.hw_available = false;
+                g_state.hw_encoder_name.clear();
+                return false;
+            }
+            if (FAILED(encoder.As(&event_gen)) || !event_gen) {
+                g_state.hw_available = false;
+                g_state.hw_encoder_name.clear();
+                return false;
+            }
         }
     }
 
@@ -397,7 +553,7 @@ bool EnsureEncoderLocked(uint32_t src_w, uint32_t src_h, uint32_t enc_w, uint32_
 
     ComPtr<ICodecAPI> codec_api;
     if (SUCCEEDED(encoder.As(&codec_api)) && codec_api) {
-        VARIANT v;
+        VARIANT v = {};
         VariantInit(&v);
         v.vt = VT_BOOL;
         v.boolVal = VARIANT_TRUE;
@@ -429,6 +585,8 @@ bool EnsureEncoderLocked(uint32_t src_w, uint32_t src_h, uint32_t enc_w, uint32_
     MFSetAttributeRatio(enc_out_type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     hr = encoder->SetOutputType(0, enc_out_type.Get(), 0);
     if (FAILED(hr)) {
+        g_state.hw_available = false;
+        g_state.hw_encoder_name.clear();
         ReleaseEncoderLocked();
         return false;
     }
@@ -443,26 +601,19 @@ bool EnsureEncoderLocked(uint32_t src_w, uint32_t src_h, uint32_t enc_w, uint32_
     MFSetAttributeRatio(enc_in_type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     hr = encoder->SetInputType(0, enc_in_type.Get(), 0);
     if (FAILED(hr)) {
+        g_state.hw_available = false;
+        g_state.hw_encoder_name.clear();
         ReleaseEncoderLocked();
         return false;
     }
 
-    // Cache SPS/PPS from negotiated output media type if available
-    ComPtr<IMFMediaType> current_out;
-    if (SUCCEEDED(encoder->GetOutputCurrentType(0, &current_out)) && current_out) {
-        UINT32 seq_len = 0;
-        if (SUCCEEDED(current_out->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &seq_len)) && seq_len > 0) {
-            std::vector<uint8_t> seq(seq_len);
-            if (SUCCEEDED(current_out->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, seq.data(), seq_len, &seq_len))) {
-                ExtractSpsPpsFromAnnexB(seq.data(), seq_len, g_state.cached_sps, g_state.cached_pps);
-            }
-        }
-    }
-
     // 2. GPU VideoProcessor MFT (BGRA -> NV12 + GPU scale)
+    EnsureComInitializedForCurrentThread();
     ComPtr<IMFTransform> vp;
     hr = CoCreateInstance(CLSID_VideoProcessorMFT, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&vp));
     if (FAILED(hr) || !vp) {
+        g_state.hw_available = false;
+        g_state.hw_encoder_name.clear();
         ReleaseEncoderLocked();
         return false;
     }
@@ -478,11 +629,15 @@ bool EnsureEncoderLocked(uint32_t src_w, uint32_t src_h, uint32_t enc_w, uint32_
     MFSetAttributeRatio(vp_in_type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     hr = vp->SetInputType(0, vp_in_type.Get(), 0);
     if (FAILED(hr)) {
+        g_state.hw_available = false;
+        g_state.hw_encoder_name.clear();
         ReleaseEncoderLocked();
         return false;
     }
     hr = vp->SetOutputType(0, enc_in_type.Get(), 0);
     if (FAILED(hr)) {
+        g_state.hw_available = false;
+        g_state.hw_encoder_name.clear();
         ReleaseEncoderLocked();
         return false;
     }
@@ -497,6 +652,8 @@ bool EnsureEncoderLocked(uint32_t src_w, uint32_t src_h, uint32_t enc_w, uint32_
     vp_desc.Usage = D3D11_USAGE_DEFAULT;
     vp_desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     if (FAILED(g_state.device->CreateTexture2D(&vp_desc, nullptr, &g_state.vp_input_tex))) {
+        g_state.hw_available = false;
+        g_state.hw_encoder_name.clear();
         ReleaseEncoderLocked();
         return false;
     }
@@ -508,6 +665,9 @@ bool EnsureEncoderLocked(uint32_t src_w, uint32_t src_h, uint32_t enc_w, uint32_
 
     g_state.video_processor = vp;
     g_state.h264_encoder = encoder;
+    g_state.enc_event_gen = event_gen;
+    g_state.enc_is_async = is_async;
+    g_state.async_need_input_count = 0;
     g_state.codec_api = codec_api;
     g_state.vp_src_w = src_w;
     g_state.vp_src_h = src_h;
@@ -516,77 +676,32 @@ bool EnsureEncoderLocked(uint32_t src_w, uint32_t src_h, uint32_t enc_w, uint32_
     g_state.enc_fps = fps;
     g_state.enc_bitrate_kbps = bitrate_kbps;
     g_state.force_keyframe.store(true);
+
+    CacheSequenceHeaderLocked();
+    if (is_async) {
+        PumpAsyncEncoderEventsLocked();
+    }
     return true;
 }
 
-void DrainEncoderLocked() {
-    if (!g_state.h264_encoder) return;
-    MFT_OUTPUT_STREAM_INFO info = {};
-    if (FAILED(g_state.h264_encoder->GetOutputStreamInfo(0, &info))) return;
-    const bool provides_samples = (info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) != 0;
-
-    for (;;) {
-        MFT_OUTPUT_DATA_BUFFER out_buf = {};
-        ComPtr<IMFSample> sample;
-        ComPtr<IMFMediaBuffer> buffer;
-        if (!provides_samples) {
-            if (FAILED(MFCreateSample(&sample))) break;
-            if (FAILED(MFCreateMemoryBuffer(std::max<DWORD>(info.cbSize, 512 * 1024), &buffer))) break;
-            sample->AddBuffer(buffer.Get());
-            out_buf.pSample = sample.Get();
-        }
-        DWORD status = 0;
-        HRESULT hr = g_state.h264_encoder->ProcessOutput(0, 1, &out_buf, &status);
-        if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT || FAILED(hr)) {
-            if (provides_samples && out_buf.pSample) out_buf.pSample->Release();
-            if (out_buf.pEvents) out_buf.pEvents->Release();
-            break;
-        }
-        IMFSample* ready = out_buf.pSample;
-        if (ready) {
-            ComPtr<IMFMediaBuffer> contiguous;
-            if (SUCCEEDED(ready->ConvertToContiguousBuffer(&contiguous)) && contiguous) {
-                BYTE* ptr = nullptr;
-                DWORD cur_len = 0;
-                if (SUCCEEDED(contiguous->Lock(&ptr, nullptr, &cur_len)) && ptr && cur_len > 0) {
-                    UINT32 clean_point = 0;
-                    const bool is_key = SUCCEEDED(ready->GetUINT32(MFSampleExtension_CleanPoint, &clean_point)) &&
-                                        clean_point != 0;
-                    if (is_key) {
-                        ExtractSpsPpsFromAnnexB(ptr, cur_len, g_state.cached_sps, g_state.cached_pps);
-                    }
-                    std::vector<uint8_t> packet;
-                    uint16_t flags = 0;
-                    if (is_key) {
-                        if (!HasAnnexBSps(ptr, cur_len) && !g_state.cached_sps.empty() && !g_state.cached_pps.empty()) {
-                            packet.insert(packet.end(), kAnnexBStartCode, kAnnexBStartCode + 4);
-                            packet.insert(packet.end(), g_state.cached_sps.begin(), g_state.cached_sps.end());
-                            packet.insert(packet.end(), kAnnexBStartCode, kAnnexBStartCode + 4);
-                            packet.insert(packet.end(), g_state.cached_pps.begin(), g_state.cached_pps.end());
-                        }
-                        flags = static_cast<uint16_t>(GS_FLAG_KEYFRAME | GS_FLAG_SPS_PPS);
-                    }
-                    packet.insert(packet.end(), ptr, ptr + cur_len);
-                    g_state.packet_ring.push(
-                        GS_CODEC_H264_ANNEX_B,
-                        static_cast<uint16_t>(g_state.enc_w),
-                        static_cast<uint16_t>(g_state.enc_h),
-                        flags,
-                        std::move(packet));
-                    contiguous->Unlock();
-                }
-            }
-        }
-        if (provides_samples && out_buf.pSample) out_buf.pSample->Release();
-        if (out_buf.pEvents) out_buf.pEvents->Release();
-    }
-}
-
-void EncodeFrameFromTextureLocked(ID3D11Texture2D* src_tex, uint32_t src_w, uint32_t src_h) {
+void EncodeFrameFromTextureLocked(ID3D11Texture2D* src_tex, const D3D11_TEXTURE2D_DESC& src_desc) {
     if (!src_tex || !g_state.context || !g_state.video_processor || !g_state.h264_encoder || !g_state.vp_input_tex) {
         return;
     }
-    g_state.context->CopyResource(g_state.vp_input_tex.Get(), src_tex);
+
+    if (g_state.enc_is_async) {
+        PumpAsyncEncoderEventsLocked();
+        if (!g_state.h264_encoder || g_state.async_need_input_count == 0) {
+            return;
+        }
+    }
+
+    if (src_desc.SampleDesc.Count > 1) {
+        g_state.context->ResolveSubresource(
+            g_state.vp_input_tex.Get(), 0, src_tex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+    } else {
+        g_state.context->CopyResource(g_state.vp_input_tex.Get(), src_tex);
+    }
 
     ComPtr<IMFMediaBuffer> in_buf;
     if (FAILED(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), g_state.vp_input_tex.Get(), 0, FALSE, &in_buf))) {
@@ -634,14 +749,27 @@ void EncodeFrameFromTextureLocked(ID3D11Texture2D* src_tex, uint32_t src_w, uint
         vp_out.pSample->SetSampleTime(pts);
         vp_out.pSample->SetSampleDuration(dur);
         if (g_state.force_keyframe.exchange(false) && g_state.codec_api) {
-            VARIANT v;
+            VARIANT v = {};
             VariantInit(&v);
             v.vt = VT_UI4;
             v.ulVal = 1;
             g_state.codec_api->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &v);
         }
-        g_state.h264_encoder->ProcessInput(0, vp_out.pSample, 0);
-        DrainEncoderLocked();
+        HRESULT pi_hr = g_state.h264_encoder->ProcessInput(0, vp_out.pSample, 0);
+        if (SUCCEEDED(pi_hr)) {
+            if (g_state.enc_is_async) {
+                if (g_state.async_need_input_count > 0) {
+                    g_state.async_need_input_count -= 1;
+                }
+                PumpAsyncEncoderEventsLocked();
+            } else {
+                DrainEncoderOutputLocked(false);
+            }
+        } else if (pi_hr != MF_E_NOTACCEPTING) {
+            g_state.hw_available = false;
+            g_state.hw_encoder_name.clear();
+            ReleaseEncoderLocked();
+        }
     }
     if (vp_provides && vp_out.pSample) vp_out.pSample->Release();
     if (vp_out.pEvents) vp_out.pEvents->Release();
@@ -677,47 +805,90 @@ void UNITY_INTERFACE_API OnRenderEvent(int /*event_id*/) {
     D3D11_TEXTURE2D_DESC src_desc = {};
     src_tex->GetDesc(&src_desc);
 
+    if (!IsBgraCompatibleFormat(src_desc.Format)) {
+        g_state.native_surface_compatible = false;
+        g_state.hw_available = false;
+        g_state.hw_encoder_name.clear();
+        return;
+    }
+    g_state.native_surface_compatible = true;
+
     const bool wants_native = (g_state.mode == GS_MODE_NATIVE_SURFACE ||
                                g_state.mode == GS_MODE_NATIVE_AND_H264 ||
                                g_state.mode == GS_MODE_NATIVE_AND_MJPEG);
     const bool wants_h264 = (g_state.mode == GS_MODE_HW_H264 || g_state.mode == GS_MODE_NATIVE_AND_H264);
 
     if (wants_native && EnsureSharedSurfaceLocked(src_desc.Width, src_desc.Height)) {
+        auto copy_into_shared = [&]() {
+            if (src_desc.SampleDesc.Count > 1) {
+                g_state.context->ResolveSubresource(
+                    g_state.shared_tex.Get(), 0, src_tex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+            } else {
+                g_state.context->CopyResource(g_state.shared_tex.Get(), src_tex);
+            }
+            g_state.context->Flush();
+            g_state.active_slot = (g_state.active_slot + 1) & 1;
+            g_state.last_flipped_y = g_state.pending_flip_y ? 1 : 0;
+        };
+
         ComPtr<IDXGIKeyedMutex> km;
         if (SUCCEEDED(g_state.shared_tex.As(&km)) && km) {
-            if (SUCCEEDED(km->AcquireSync(0, 16))) {
-                g_state.context->CopyResource(g_state.shared_tex.Get(), src_tex);
-                g_state.context->Flush();
+            if (km->AcquireSync(0, 16) == S_OK) {
+                copy_into_shared();
                 km->ReleaseSync(0);
             }
         } else {
-            g_state.context->CopyResource(g_state.shared_tex.Get(), src_tex);
-            g_state.context->Flush();
+            copy_into_shared();
         }
-        g_state.last_flipped_y = g_state.pending_flip_y ? 1 : 0;
     }
 
     if (wants_h264) {
         uint32_t sw = g_state.stream_width > 0 ? g_state.stream_width : src_desc.Width;
         uint32_t sh = g_state.stream_height > 0 ? g_state.stream_height : src_desc.Height;
         if (EnsureEncoderLocked(src_desc.Width, src_desc.Height, sw, sh, g_state.stream_fps, g_state.bitrate_kbps)) {
-            EncodeFrameFromTextureLocked(src_tex, src_desc.Width, src_desc.Height);
+            EncodeFrameFromTextureLocked(src_tex, src_desc);
         }
     }
 }
 
 struct EnumWindowsCtx {
     DWORD pid;
-    bool cloak;
+    std::vector<HWND> unity_hwnds;
+    std::vector<HWND> fallback_hwnds;
 };
 
-BOOL CALLBACK EnumProcessWindowsProc(HWND hwnd, LPARAM lparam) {
+bool IsSkippedHelperWindowClass(const wchar_t* cls) {
+    if (!cls || cls[0] == L'\0') return true;
+    return wcscmp(cls, L"IME") == 0 ||
+           wcscmp(cls, L"MSCTFIME UI") == 0 ||
+           wcscmp(cls, L"CicLoaderWndClass") == 0 ||
+           wcscmp(cls, L"tooltips_class32") == 0 ||
+           wcscmp(cls, L"GDI+ Hook Window Class") == 0;
+}
+
+BOOL CALLBACK CollectProcessWindowsProc(HWND hwnd, LPARAM lparam) {
     auto* ctx = reinterpret_cast<EnumWindowsCtx*>(lparam);
     DWORD win_pid = 0;
     GetWindowThreadProcessId(hwnd, &win_pid);
     if (win_pid != ctx->pid) return TRUE;
+    if (GetWindow(hwnd, GW_OWNER) != nullptr) return TRUE;
+    if (!IsWindowVisible(hwnd)) return TRUE;
+
+    wchar_t cls[128] = {};
+    GetClassNameW(hwnd, cls, 128);
+    if (IsSkippedHelperWindowClass(cls)) return TRUE;
+
+    if (wcscmp(cls, L"UnityWndClass") == 0) {
+        ctx->unity_hwnds.push_back(hwnd);
+    } else {
+        ctx->fallback_hwnds.push_back(hwnd);
+    }
+    return TRUE;
+}
+
+void ApplyWindowCloak(HWND hwnd, bool cloak) {
     LONG_PTR ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    if (ctx->cloak) {
+    if (cloak) {
         ex_style = (ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~static_cast<LONG_PTR>(WS_EX_APPWINDOW);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style);
         SetWindowPos(hwnd, HWND_BOTTOM, -32000, -32000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -726,7 +897,6 @@ BOOL CALLBACK EnumProcessWindowsProc(HWND hwnd, LPARAM lparam) {
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style);
         SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_FRAMECHANGED);
     }
-    return TRUE;
 }
 
 } // namespace
@@ -771,7 +941,8 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_get_capabilities(GsBridgeCap
     ProbeHardwareEncoderLocked();
 
     out_caps->native_plugin_loaded = 1;
-    out_caps->native_surface_capable = (g_state.renderer == kUnityGfxRendererD3D11) ? 1 : 0;
+    out_caps->native_surface_capable =
+        (g_state.renderer == kUnityGfxRendererD3D11 && g_state.native_surface_compatible) ? 1 : 0;
     out_caps->hw_encoder_available = g_state.hw_available ? 1 : 0;
     if (!g_state.hw_encoder_name.empty()) {
         std::strncpy(out_caps->hw_encoder_name, g_state.hw_encoder_name.c_str(), sizeof(out_caps->hw_encoder_name) - 1);
@@ -838,7 +1009,7 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_get_surface_info(GsBridgeSur
     out_info->kind = GS_SURFACE_WINDOWS_DXGI_NAMED;
     out_info->surface_id = 0;
     out_info->secondary_surface_id = 0;
-    out_info->active_slot = 0;
+    out_info->active_slot = g_state.active_slot;
     out_info->width = g_state.shared_w;
     out_info->height = g_state.shared_h;
     out_info->pixel_format = GS_PIXEL_FORMAT_BGRA8;
@@ -857,6 +1028,13 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_poll_packet(
     uint16_t* out_height,
     uint16_t* out_flags
 ) {
+    {
+        std::lock_guard<std::mutex> lock(g_state.mutex);
+        if (g_state.enc_is_async) {
+            EnsureComInitializedForCurrentThread();
+            PumpAsyncEncoderEventsLocked();
+        }
+    }
     return g_state.packet_ring.pop(out_buf, out_capacity, out_codec, out_width, out_height, out_flags);
 }
 
@@ -866,8 +1044,13 @@ GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_request_keyframe(void) {
 
 GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(int32_t cloak_enabled) {
     SetThreadExecutionState(cloak_enabled ? (ES_CONTINUOUS | ES_SYSTEM_REQUIRED) : ES_CONTINUOUS);
-    EnumWindowsCtx ctx = {GetCurrentProcessId(), cloak_enabled != 0};
-    EnumWindows(EnumProcessWindowsProc, reinterpret_cast<LPARAM>(&ctx));
+    EnumWindowsCtx ctx;
+    ctx.pid = GetCurrentProcessId();
+    EnumWindows(CollectProcessWindowsProc, reinterpret_cast<LPARAM>(&ctx));
+    const auto& targets = !ctx.unity_hwnds.empty() ? ctx.unity_hwnds : ctx.fallback_hwnds;
+    for (HWND hwnd : targets) {
+        ApplyWindowCloak(hwnd, cloak_enabled != 0);
+    }
     return 0;
 }
 
