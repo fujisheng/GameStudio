@@ -3708,7 +3708,7 @@ describe("@gamestudio/web PWA & Workbench", () => {
       expect(window.localStorage.getItem("gamestudio_palette")).toBe("warm");
       expect(invokeMock).toHaveBeenCalledWith("set_window_appearance", {
         theme: "dark",
-        bgHex: "#161412",
+        bgHex: "#110f0d",
       });
 
       await user.click(within(appearanceCard).getByTestId("settings-palette-card-sage"));

@@ -257,8 +257,8 @@ async function runCdpCheck({ executablePath, httpBase, cookieValue, profileDir, 
     const domAuditRes = await cdp("Runtime.evaluate", {
       expression: `(() => {
         const studioIcons = Array.from(document.querySelectorAll('svg[data-studio-icon]'));
-        const invalidStudioViewBox = studioIcons.filter((svg) => svg.getAttribute('viewBox') !== '0 0 256 256').length;
-        const legacyLucide = document.querySelectorAll('svg.lucide, svg[viewBox="0 0 24 24"]').length;
+        const invalidStudioViewBox = studioIcons.filter((svg) => svg.getAttribute('viewBox') !== '0 0 24 24').length;
+        const legacy256Icons = document.querySelectorAll('svg[viewBox="0 0 256 256"]').length;
         const aside = document.querySelector('aside');
         const main = document.querySelector('main');
         const asideRect = aside ? aside.getBoundingClientRect() : null;
@@ -268,7 +268,7 @@ async function runCdpCheck({ executablePath, httpBase, cookieValue, profileDir, 
           clientBuildId: document.documentElement.dataset.webBuildId ?? null,
           studioIconCount: studioIcons.length,
           invalidStudioViewBox,
-          legacyLucide,
+          legacy256Icons,
           horizontalOverflow,
           hasUpdateToast: Boolean(document.querySelector('[data-testid="frontend-update-toast"]')),
           asideWidth: asideRect ? Math.round(asideRect.width) : null,
@@ -282,7 +282,7 @@ async function runCdpCheck({ executablePath, httpBase, cookieValue, profileDir, 
     if (expectedBuildId && audit?.clientBuildId !== expectedBuildId) {
       throw new Error(`Client DOM webBuildId mismatch: expected=${expectedBuildId}, actual=${audit?.clientBuildId}`);
     }
-    if (!audit || audit.studioIconCount < 5 || audit.invalidStudioViewBox > 0 || audit.legacyLucide > 0) {
+    if (!audit || audit.studioIconCount < 5 || audit.invalidStudioViewBox > 0 || audit.legacy256Icons > 0) {
       throw new Error(`Upgraded StudioIcon DOM audit failed: ${JSON.stringify(audit)}`);
     }
     if (audit.horizontalOverflow > 0) {
