@@ -10,15 +10,25 @@ import {
   type EgoBrowserNavigateBody,
   type EgoBrowserProvisionBody,
   type EgoBrowserResetProfileResponse,
+  type EgoBrowserRunStepsBody,
+  type EgoBrowserRunStepsResponse,
   type EgoBrowserSnapshot,
+  type EgoBrowserSpace,
+  type EgoBrowserSpaceCreateBody,
   type EgoBrowserStatusResponse,
+  type EgoBrowserStorageExportResponse,
+  type EgoBrowserStorageImportResponse,
+  type EgoBrowserStorageState,
   type EgoBrowserViewportBody,
 } from "@gamestudio/protocol";
 import { requestJson } from "../../api";
 import { resolveApiUrl, resolveCustomWsUrl } from "../../runtime";
 
-export function resolveEgoBrowserWsUrl(): string {
-  return resolveCustomWsUrl(EGO_BROWSER_WS_PATH);
+export function resolveEgoBrowserWsUrl(options?: { eventsOnly?: boolean }): string {
+  const path = options?.eventsOnly
+    ? `${EGO_BROWSER_WS_PATH}?eventsOnly=1`
+    : EGO_BROWSER_WS_PATH;
+  return resolveCustomWsUrl(path);
 }
 
 export function resolveEgoBrowserMcpEndpoint(pathSuffix?: string): string {
@@ -64,18 +74,88 @@ export const egoBrowserApi = {
       body: JSON.stringify({}),
     });
   },
+  listSpaces() {
+    return requestJson<{
+      spaces: EgoBrowserSpace[];
+      watchedSpaceId: string;
+      pendingHandoffCount: number;
+    }>(`${EGO_BROWSER_API_PREFIX}/spaces`);
+  },
+  openSpace(payload: EgoBrowserSpaceCreateBody = { isolated: false, createNew: false }) {
+    return requestJson<{
+      space: EgoBrowserSpace;
+      tabId: string;
+      status: EgoBrowserStatusResponse;
+    }>(`${EGO_BROWSER_API_PREFIX}/spaces`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  watchSpace(spaceId: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      `${EGO_BROWSER_API_PREFIX}/spaces/${encodeURIComponent(spaceId)}/watch`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+  handOffSpace(spaceId: string, reason: string) {
+    return requestJson<{ space: EgoBrowserSpace; status: EgoBrowserStatusResponse }>(
+      `${EGO_BROWSER_API_PREFIX}/spaces/${encodeURIComponent(spaceId)}/handoff`,
+      {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      },
+    );
+  },
+  takeOverSpace(spaceId: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      `${EGO_BROWSER_API_PREFIX}/spaces/${encodeURIComponent(spaceId)}/takeover`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+  handBackSpace(spaceId: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      `${EGO_BROWSER_API_PREFIX}/spaces/${encodeURIComponent(spaceId)}/handback`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+  finishSpace(spaceId: string) {
+    return requestJson<{
+      finished: true;
+      spaceId: string;
+      closedTabs: number;
+      status: EgoBrowserStatusResponse;
+    }>(`${EGO_BROWSER_API_PREFIX}/spaces/${encodeURIComponent(spaceId)}/finish`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  },
+  runSteps(payload: EgoBrowserRunStepsBody) {
+    return requestJson<EgoBrowserRunStepsResponse>(`${EGO_BROWSER_API_PREFIX}/run-steps`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
   createTab(payload: EgoBrowserCreateTabBody = {}) {
     return requestJson<EgoBrowserStatusResponse>(`${EGO_BROWSER_API_PREFIX}/tabs`, {
       method: "POST",
       body: JSON.stringify(payload),
     });
   },
-  activateTab(tabId: string) {
+  activateTab(tabId: string, spaceId?: string) {
     return requestJson<EgoBrowserStatusResponse>(
       `${EGO_BROWSER_API_PREFIX}/tabs/${encodeURIComponent(tabId)}/activate`,
       {
         method: "POST",
-        body: JSON.stringify({}),
+        body: JSON.stringify(spaceId ? { spaceId } : {}),
       },
     );
   },
@@ -93,22 +173,31 @@ export const egoBrowserApi = {
       body: JSON.stringify(payload),
     });
   },
-  reload(tabId?: string) {
+  reload(tabId?: string, spaceId?: string) {
     return requestJson<EgoBrowserStatusResponse>(`${EGO_BROWSER_API_PREFIX}/reload`, {
       method: "POST",
-      body: JSON.stringify(tabId ? { tabId } : {}),
+      body: JSON.stringify({
+        ...(tabId ? { tabId } : {}),
+        ...(spaceId ? { spaceId } : {}),
+      }),
     });
   },
-  goBack(tabId?: string) {
+  goBack(tabId?: string, spaceId?: string) {
     return requestJson<EgoBrowserStatusResponse>(`${EGO_BROWSER_API_PREFIX}/back`, {
       method: "POST",
-      body: JSON.stringify(tabId ? { tabId } : {}),
+      body: JSON.stringify({
+        ...(tabId ? { tabId } : {}),
+        ...(spaceId ? { spaceId } : {}),
+      }),
     });
   },
-  goForward(tabId?: string) {
+  goForward(tabId?: string, spaceId?: string) {
     return requestJson<EgoBrowserStatusResponse>(`${EGO_BROWSER_API_PREFIX}/forward`, {
       method: "POST",
-      body: JSON.stringify(tabId ? { tabId } : {}),
+      body: JSON.stringify({
+        ...(tabId ? { tabId } : {}),
+        ...(spaceId ? { spaceId } : {}),
+      }),
     });
   },
   setViewport(payload: EgoBrowserViewportBody) {
@@ -117,13 +206,16 @@ export const egoBrowserApi = {
       body: JSON.stringify(payload),
     });
   },
-  captureSnapshot(tabId?: string) {
+  captureSnapshot(tabId?: string, spaceId?: string) {
     return requestJson<EgoBrowserSnapshot>(`${EGO_BROWSER_API_PREFIX}/snapshot`, {
       method: "POST",
-      body: JSON.stringify(tabId ? { tabId } : {}),
+      body: JSON.stringify({
+        ...(tabId ? { tabId } : {}),
+        ...(spaceId ? { spaceId } : {}),
+      }),
     });
   },
-  captureScreenshot(payload: { tabId?: string; fullPage?: boolean } = {}) {
+  captureScreenshot(payload: { tabId?: string; spaceId?: string; fullPage?: boolean } = {}) {
     return requestJson<{
       tabId: string;
       format: "png";
@@ -168,6 +260,42 @@ export const egoBrowserApi = {
   getConsole(limit = 100, clear = false) {
     return requestJson<{ entries: EgoBrowserConsoleEntry[] }>(
       `${EGO_BROWSER_API_PREFIX}/console?limit=${encodeURIComponent(String(limit))}${clear ? "&clear=1" : ""}`,
+    );
+  },
+  openLoginWindow(url?: string) {
+    return requestJson<EgoBrowserStatusResponse>(
+      `${EGO_BROWSER_API_PREFIX}/login-window/open`,
+      {
+        method: "POST",
+        body: JSON.stringify(url ? { url } : {}),
+      },
+    );
+  },
+  closeLoginWindow() {
+    return requestJson<EgoBrowserStatusResponse>(
+      `${EGO_BROWSER_API_PREFIX}/login-window/close`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+  },
+  exportStorageState(origins?: string[]) {
+    return requestJson<EgoBrowserStorageExportResponse>(
+      `${EGO_BROWSER_API_PREFIX}/storage/export`,
+      {
+        method: "POST",
+        body: JSON.stringify(origins && origins.length > 0 ? { origins } : {}),
+      },
+    );
+  },
+  importStorageState(storageState: EgoBrowserStorageState, clearExisting = false) {
+    return requestJson<EgoBrowserStorageImportResponse>(
+      `${EGO_BROWSER_API_PREFIX}/storage/import`,
+      {
+        method: "POST",
+        body: JSON.stringify({ storageState, clearExisting }),
+      },
     );
   },
 };

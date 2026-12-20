@@ -1,51 +1,63 @@
-import { lazy, Suspense } from "react";
-import { EGO_BROWSER_PLUGIN_ID } from "@gamestudio/protocol";
-import type {
-  BrowserPanePayload,
-  RightDockPaneRenderContext,
-} from "../../lib/right-dock";
+import { useMemo, Suspense } from "react";
+import { PluginErrorBoundary } from "../../lib/markdown-plugins";
+import {
+  defaultStudioToolPluginRegistry,
+  resolveActiveToolPlugins,
+  useStudioToolPlugins,
+} from "../../lib/plugins";
 import { useStudio } from "../../lib/store";
 import { StudioIcon } from "../icons";
 
-const LazyEgoBrowserWorkspace = lazy(() =>
-  import("../../lib/plugins/ego-browser/EgoBrowserWorkspace").then((m) => ({
-    default: m.EgoBrowserWorkspace,
-  })),
-);
-
-export function BrowserRightDockPane({
+/**
+ * Generic right-dock renderer for utility panes contributed by tool plugins.
+ * Checks `installed && enabled` dynamically with zero hardcoded plugin IDs.
+ */
+export function PluginUtilityRightDockPane({
+  pluginId,
   payload,
   wide,
+  closeTab,
   toggleWide,
-}: RightDockPaneRenderContext<BrowserPanePayload>) {
+}: {
+  pluginId: string;
+  payload: Record<string, unknown>;
+  wide: boolean;
+  closeTab: () => void;
+  toggleWide: () => void;
+}) {
   const { studioPlugins, openSettings } = useStudio();
-  const egoRecord = studioPlugins.find(
-    (p) => p.manifest.id === EGO_BROWSER_PLUGIN_ID,
+  useStudioToolPlugins(defaultStudioToolPluginRegistry);
+
+  const activeEntry = useMemo(
+    () =>
+      resolveActiveToolPlugins(defaultStudioToolPluginRegistry, studioPlugins).find(
+        (entry) => entry.plugin.id === pluginId,
+      ),
+    [pluginId, studioPlugins],
   );
-  const pluginExplicitlyUnavailable =
-    Boolean(egoRecord) && (!egoRecord!.installed || !egoRecord!.enabled);
   const targetUrl =
     typeof payload.url === "string" && payload.url.trim()
       ? payload.url.trim()
       : null;
 
-  if (pluginExplicitlyUnavailable) {
+  if (!activeEntry || !activeEntry.plugin.rightDockPanel) {
+    const rec = studioPlugins.find((p) => p.manifest.id === pluginId);
+    const displayName = rec?.manifest.name ?? pluginId;
     return (
       <div
-        data-testid="ego-browser-plugin-disabled"
+        data-testid="right-dock-plugin-disabled"
         className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center"
       >
         <div className="gs-wiki-paper max-w-sm w-full rounded-2xl p-6 space-y-3.5">
           <span className="gs-empty-medallion mx-auto h-11 w-11">
-            <StudioIcon name="globe" size="lg" tone="warning" />
+            <StudioIcon name="blocks" size="lg" tone="warning" />
           </span>
           <div className="space-y-1">
             <h3 className="text-sm font-semibold text-[var(--gs-text)]">
-              「Ego Light 内嵌浏览器」插件未安装或已禁用
+              「{displayName}」插件未安装或已禁用
             </h3>
             <p className="text-xs gs-text-muted leading-relaxed">
-              请在设置中心的「插件与扩展」安装并启用 {EGO_BROWSER_PLUGIN_ID}
-              ，即可在右侧栏直接使用独立隔离浏览器打开网页链接。
+              请在设置中心的「插件与扩展」安装并启用 {pluginId}。
             </p>
           </div>
           {targetUrl && (
@@ -56,7 +68,7 @@ export function BrowserRightDockPane({
           <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             <button
               type="button"
-              data-testid="ego-browser-open-plugin-store"
+              data-testid="right-dock-open-plugin-store"
               onClick={() => openSettings("plugins", "plugin-store")}
               className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
             >
@@ -71,7 +83,7 @@ export function BrowserRightDockPane({
                 className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium"
               >
                 <StudioIcon name="external-link" size="xs" />
-                <span>外部浏览器打开</span>
+                <span>外部打开</span>
               </a>
             )}
           </div>
@@ -82,28 +94,34 @@ export function BrowserRightDockPane({
 
   return (
     <div
-      data-testid="ego-browser-dock-drawer"
+      data-testid={activeEntry.plugin.rightDockPanel.drawerTestId}
       className="flex flex-1 min-h-0 flex-col overflow-hidden"
     >
-      <Suspense
-        fallback={
-          <div
-            data-testid="ego-browser-loading"
-            className="flex flex-1 min-h-0 items-center justify-center gap-2 text-xs gs-text-muted p-6"
-          >
-            <StudioIcon name="loader" size="sm" spin />
-            <span>正在加载内置浏览器…</span>
-          </div>
-        }
+      <PluginErrorBoundary
+        pluginId={activeEntry.plugin.id}
+        pluginName={activeEntry.plugin.name}
       >
-        <LazyEgoBrowserWorkspace
-          variant={wide ? "full" : "docked"}
-          initialUrl={targetUrl}
-          navigationNonce={payload.navNonce}
-          onToggleExpand={toggleWide}
-          onOpenPluginStore={() => openSettings("plugins", "plugin-store")}
-        />
-      </Suspense>
+        <Suspense
+          fallback={
+            <div
+              className="flex flex-1 min-h-0 items-center justify-center gap-2 text-xs gs-text-muted p-6"
+              aria-busy="true"
+            >
+              <StudioIcon name="loader" size="sm" spin />
+              <span>正在加载 {activeEntry.plugin.name}…</span>
+            </div>
+          }
+        >
+          {activeEntry.plugin.rightDockPanel.render({
+            variant: wide ? "full" : "docked",
+            payload,
+            record: activeEntry.record,
+            onClose: closeTab,
+            onToggleExpand: toggleWide,
+            onOpenPluginStore: () => openSettings("plugins", "plugin-store"),
+          })}
+        </Suspense>
+      </PluginErrorBoundary>
     </div>
   );
 }

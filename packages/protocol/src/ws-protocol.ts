@@ -439,6 +439,14 @@ export const ServerToWebEventSchema = z.discriminatedUnion("type", [
     ts: z.number().int(),
   }),
   z.object({
+    type: z.literal("plugin.badge_updated"),
+    pluginId: z.string().min(1),
+    count: z.number().int().nonnegative(),
+    tone: z.enum(["warning", "accent", "danger"]).optional(),
+    label: z.string().optional(),
+    ts: z.number().int(),
+  }),
+  z.object({
     type: z.literal("server.restarting"),
     reason: z.string().min(1),
     mode: z.enum(["daemon_restart", "self_respawn"]),

@@ -19,7 +19,11 @@ import {
 } from "@gamestudio/protocol";
 import { App } from "../src/App";
 import { MarkdownContent } from "../src/components/MarkdownContent";
-import { defaultStudioToolPluginRegistry } from "../src/lib/plugins";
+import {
+  clearPluginUtilityBadges,
+  defaultStudioToolPluginRegistry,
+  setPluginUtilityBadge,
+} from "../src/lib/plugins";
 import {
   createRightDockPaneRegistry,
   INITIAL_RIGHT_DOCK_STATE,
@@ -148,6 +152,19 @@ function makeEgoPluginRecord(enabled: boolean): StudioPluginRecord {
       contributes: {
         sidebarNav: false,
         rightDockPanel: true,
+        rightDockUtility: {
+          id: "browser",
+          label: "内置浏览器",
+          icon: "globe",
+          priority: 220,
+          paneKind: "browser",
+          keepAlive: true,
+        },
+        linkHandler: {
+          schemes: ["http", "https"],
+          priority: 220,
+          surfaces: ["chat", "report", "wiki", "composer"],
+        },
         previewToolbarAction: true,
         wsChannels: ["stream"],
         mcpServerName: "gs-ego-browser",
@@ -464,6 +481,24 @@ function installMockBackend(opts: MockBackendOptions = {}) {
       }
       if (p === "/api/plugins") {
         return jsonResponse({ plugins });
+      }
+      if (p === `/api/plugins/${EGO_BROWSER_PLUGIN_ID}` && method === "PATCH") {
+        const body = init?.body
+          ? (JSON.parse(String(init.body)) as { installed?: boolean; enabled?: boolean })
+          : {};
+        const idx = plugins.findIndex((pl) => pl.manifest.id === EGO_BROWSER_PLUGIN_ID);
+        if (idx >= 0) {
+          const prev = plugins[idx]!;
+          const nextInstalled = body.installed ?? prev.installed;
+          const nextEnabled = nextInstalled ? (body.enabled ?? prev.enabled) : false;
+          plugins[idx] = {
+            ...prev,
+            installed: nextInstalled,
+            enabled: nextEnabled,
+            status: !nextInstalled ? "not_installed" : nextEnabled ? "active" : "disabled",
+          };
+          return jsonResponse({ plugin: plugins[idx] });
+        }
       }
       if (p === "/api/relay/config") {
         if (opts.relayDelayMs) {
@@ -1551,18 +1586,19 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     }
   });
 
-  it("shows install/enable guidance in browser pane when gs.ego-browser is disabled, and does NOT intercept non-chat links", async () => {
+  it("hides browser rail utility and falls back links to native anchors when gs.ego-browser is disabled, and cleans up open tab live on toggle", async () => {
     installMockBackend({ egoEnabled: false });
-    const user = userEvent.setup();
     render(<App />);
 
+    const rail = await screen.findByTestId("right-dock-utility-rail");
+    expect(within(rail).queryByTestId("right-dock-rail-browser")).toBeNull();
+    expect(within(rail).getByTestId("right-dock-rail-connectors")).toBeInTheDocument();
+
     const mdLink = await screen.findByRole("link", { name: "设计文档" });
-    await user.click(mdLink);
-    const disabledCard = await screen.findByTestId("ego-browser-plugin-disabled");
-    expect(disabledCard).toHaveTextContent("https://docs.example.com/guide");
-    expect(
-      within(disabledCard).getByTestId("ego-browser-open-plugin-store"),
-    ).toBeInTheDocument();
+    expect(mdLink).not.toHaveAttribute("data-chat-browser-link");
+    expect(mdLink).toHaveAttribute("target", "_blank");
+    expect(mdLink).toHaveAttribute("href", "https://docs.example.com/guide");
+    expect(screen.queryByTestId("execution-inspector-drawer")).toBeNull();
 
     // Standalone wiki surface link is NOT intercepted as a chat browser link
     render(
@@ -1573,6 +1609,72 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     );
     const wikiLink = screen.getByRole("link", { name: "Wiki外链" });
     expect(wikiLink).not.toHaveAttribute("data-chat-browser-link");
+  });
+
+  it("closes open browser tab, closes WS, hides rail icon and restores everything on live plugin disable -> re-enable without reload", async () => {
+    installMockBackend({ egoEnabled: true, egoRuntimeReady: true });
+    const user = userEvent.setup();
+    render(<App />);
+
+    const rail = await screen.findByTestId("right-dock-utility-rail");
+    const browserRailBtn = within(rail).getByTestId("right-dock-rail-browser");
+    await user.click(browserRailBtn);
+
+    const drawer = await screen.findByTestId("execution-inspector-drawer");
+    await within(drawer).findByTestId("ego-browser-workspace");
+    await waitFor(() => {
+      expect(
+        MockWebSocket.instances.some(
+          (ws) => ws.url.includes("ego-browser") || ws.url.includes("stream"),
+        ),
+      ).toBe(true);
+    });
+    const egoWs = MockWebSocket.instances.find(
+      (ws) => ws.url.includes("ego-browser") || ws.url.includes("stream"),
+    )!;
+    expect(egoWs.closed).toBe(false);
+
+    // 打开设置中心 -> 插件与扩展，禁用浏览器插件
+    await user.click(screen.getByTestId("account-menu-trigger"));
+    await user.click(await screen.findByTestId("nav-settings"));
+    await user.click(await screen.findByTestId("settings-nav-plugins"));
+    const toggle = await screen.findByTestId(`plugin-store-toggle-${EGO_BROWSER_PLUGIN_ID}`);
+    await user.click(toggle);
+
+    // 禁用后：浏览器标签页自动关闭、WS 关闭、工具栏入口消失
+    await waitFor(() => {
+      expect(screen.queryByTestId("right-dock-rail-browser")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(egoWs.closed).toBe(true);
+    });
+    expect(screen.queryByTestId("ego-browser-workspace")).toBeNull();
+
+    // 重新启用后：工具栏入口立即恢复，无需刷新页面
+    await user.click(await screen.findByTestId(`plugin-store-toggle-${EGO_BROWSER_PLUGIN_ID}`));
+    await waitFor(() => {
+      expect(screen.getByTestId("right-dock-rail-browser")).toBeInTheDocument();
+    });
+
+    // 工具栏徽标：插件存在待接管空间时显示，清零或禁用时消失
+    const { act } = await import("@testing-library/react");
+    act(() => {
+      setPluginUtilityBadge(EGO_BROWSER_PLUGIN_ID, {
+        count: 1,
+        tone: "warning",
+        label: "1 个 AI 浏览空间待接管",
+      });
+    });
+    expect(await screen.findByTestId("right-dock-rail-badge-browser")).toHaveAttribute(
+      "data-badge-count",
+      "1",
+    );
+    act(() => {
+      clearPluginUtilityBadges();
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("right-dock-rail-badge-browser")).toBeNull();
+    });
   });
 
   it("opens multiple worker_session tabs keeping center intact, opens report from ProjectTaskReportsView, and renders Connectors states", async () => {

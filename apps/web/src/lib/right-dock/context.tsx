@@ -1,5 +1,6 @@
 import { createContext, useContext } from "react";
 import type { OpenRightDockPaneInput } from "./types";
+import type { PluginLinkSurface } from "../plugins/types";
 
 export interface RightDockActionsContextValue {
   openRightDockPane: <TPayload = Record<string, unknown>>(
@@ -8,6 +9,8 @@ export interface RightDockActionsContextValue {
   activateRightDockTab: (tabId: string) => void;
   closeRightDockTab: (tabId: string) => void;
   closeRightDock: () => void;
+  canHandleExternalLink?: (url: string, surface?: PluginLinkSurface) => boolean;
+  openExternalLink?: (url: string, surface?: PluginLinkSurface) => boolean;
 }
 
 /**

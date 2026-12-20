@@ -95,7 +95,7 @@ export class StudioPluginService {
   ): void {
     const now = Date.now();
     const selectStmt = this.db.prepare(
-      "SELECT id, manifest_json, source, kind, config_json FROM studio_plugins WHERE id = ? LIMIT 1",
+      "SELECT id, manifest_json, source, kind, installed, enabled, config_json, installed_at, created_at, updated_at FROM studio_plugins WHERE id = ? LIMIT 1",
     );
     const insertStmt = this.db.prepare(
       `INSERT INTO studio_plugins (
@@ -108,6 +108,11 @@ export class StudioPluginService {
        SET manifest_json = ?, source = ?, kind = ?, config_json = ?, updated_at = ?
        WHERE id = ?`,
     );
+    const upgradeDefaultInstalledStmt = this.db.prepare(
+      `UPDATE studio_plugins
+       SET manifest_json = ?, source = ?, kind = ?, installed = 1, enabled = ?, config_json = ?, installed_at = ?, updated_at = ?
+       WHERE id = ?`,
+    );
 
     const tx = this.db.transaction(() => {
       for (const manifest of manifests) {
@@ -118,7 +123,12 @@ export class StudioPluginService {
               manifest_json: string;
               source: string;
               kind: string;
+              installed: number;
+              enabled: number;
               config_json: string;
+              installed_at: number | null;
+              created_at: number;
+              updated_at: number;
             }
           | undefined;
         if (!existing) {
@@ -141,6 +151,10 @@ export class StudioPluginService {
             now,
           );
         } else {
+          const oldManifest = parseJson<{ defaultInstalled?: boolean }>(
+            existing.manifest_json,
+            {},
+          );
           const sanitizeKeys =
             options?.sanitizeConfigKeysByPluginId?.[manifest.id] ?? [];
           let nextConfigJson = existing.config_json;
@@ -161,7 +175,25 @@ export class StudioPluginService {
             }
           }
 
-          if (
+          const shouldUpgradeUntouchedDefaultInstall =
+            oldManifest.defaultInstalled === false &&
+            manifest.defaultInstalled === true &&
+            existing.installed === 0 &&
+            existing.installed_at === null &&
+            existing.updated_at === existing.created_at;
+
+          if (shouldUpgradeUntouchedDefaultInstall) {
+            upgradeDefaultInstalledStmt.run(
+              manifestJson,
+              manifest.source,
+              manifest.kind,
+              manifest.defaultEnabled ? 1 : 0,
+              nextConfigJson,
+              now,
+              now,
+              manifest.id,
+            );
+          } else if (
             existing.manifest_json !== manifestJson ||
             existing.source !== manifest.source ||
             existing.kind !== manifest.kind ||

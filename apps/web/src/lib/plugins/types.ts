@@ -102,7 +102,40 @@ export interface StudioPreviewToolbarActionContribution {
   buildPayload?: (context: { externalPreviewUrl: string | null }) => Record<string, unknown> | null;
 }
 
-/** 通用工具类前端插件契约（支持声明侧栏入口、右侧停靠面板与预览工具栏扩展点） */
+export type PluginLinkSurface = "chat" | "report" | "wiki" | "composer";
+
+export interface StudioRightDockUtilityContribution {
+  id: string;
+  testId: string;
+  label: string;
+  icon: "globe" | "blocks" | "gamepad" | "code" | "wrench";
+  priority?: number;
+  paneKind: string;
+  singletonKey?: string;
+  keepAlive?: boolean;
+  supportsWide?: boolean;
+  ariaLabel?: string;
+  resolveTitle?: (tab: { kind: string; payload: Record<string, unknown> }) => string;
+}
+
+export interface StudioLinkHandlerContribution {
+  schemes: ReadonlyArray<string>;
+  priority?: number;
+  surfaces?: ReadonlyArray<PluginLinkSurface>;
+  buildOpenPaneInput: (url: string) => {
+    kind: string;
+    singletonKey?: string | null;
+    payload?: Record<string, unknown>;
+  };
+}
+
+export interface PluginSettingsPanelProps {
+  record: StudioPluginRecord;
+  canManage: boolean;
+  onRefreshPlugins?: () => Promise<void>;
+}
+
+/** 通用工具类前端插件契约（支持声明侧栏入口、右侧常驻工具栏、链接拦截、停靠面板、设置面板与预览工具栏扩展点） */
 export interface StudioToolPlugin {
   id: string;
   name: string;
@@ -110,6 +143,11 @@ export interface StudioToolPlugin {
   priority?: number;
   sidebarNav?: StudioSidebarNavContribution;
   previewToolbarAction?: StudioPreviewToolbarActionContribution;
+  rightDockUtility?: StudioRightDockUtilityContribution;
+  linkHandler?: StudioLinkHandlerContribution;
+  settingsPanel?: {
+    render: (props: PluginSettingsPanelProps) => ReactNode;
+  };
   rightDockPanel?: {
     ariaLabel: string;
     drawerTestId: string;

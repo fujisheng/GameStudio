@@ -176,7 +176,10 @@ import {
   syncGlobalThreadState,
 } from "./global-dispatch-helpers.js";
 import { SchedulingEngine } from "./scheduling-engine.js";
-import { SchedulingMcpGateway } from "./scheduling-mcp-gateway.js";
+import {
+  SchedulingMcpGateway,
+  appendPluginMcpPromptHints,
+} from "./scheduling-mcp-gateway.js";
 import type {
   MergeQueueItem,
   SchedulingInput,
@@ -7552,13 +7555,18 @@ export class SchedulingOrchestrator {
     this.deps.onBroadcastDispatchUpdated?.(payload.projectId);
 
     try {
+      const explorerInitialPrompt = appendPluginMcpPromptHints(
+        initialPrompt,
+        "explorer",
+        this.mcpGateway.listAvailablePluginMcpServersForRole("explorer"),
+      );
       const handle = await this.driver.startSession({
         projectId: payload.projectId,
         role: "explorer",
         providerId: t3Target.providerId,
         modelId: t3Target.modelId,
         cwd,
-        initialPrompt,
+        initialPrompt: explorerInitialPrompt,
         ...(promptImages.length > 0 ? { images: promptImages } : {}),
         mcpToken: explorerToken,
         mcpHttpUrl,
@@ -8215,6 +8223,18 @@ export class SchedulingOrchestrator {
         }
       };
 
+      const workerPluginServers =
+        this.mcpGateway.listAvailablePluginMcpServersForRole("worker");
+      const finalWorkerPrompt = appendPluginMcpPromptHints(
+        workerPrompt,
+        "worker",
+        workerPluginServers,
+      );
+      const finalResumePrompt = appendPluginMcpPromptHints(
+        resumePrompt,
+        "worker",
+        workerPluginServers,
+      );
       const handle = await this.driver.startSession({
         projectId: refreshedTicket.projectId,
         role: "worker",
@@ -8224,10 +8244,10 @@ export class SchedulingOrchestrator {
         cwd: workerCwd,
         ticketId: refreshedTicket.id,
         assignmentId: assignment.id,
-        initialPrompt: workerPrompt,
+        initialPrompt: finalWorkerPrompt,
         ...(workerImages.length > 0 ? { images: workerImages } : {}),
         resumeSessionId: priorSessionId,
-        resumePrompt,
+        resumePrompt: finalResumePrompt,
         mcpToken: workerToken,
         mcpHttpUrl,
         sandboxPolicy: {
@@ -9433,6 +9453,11 @@ export class SchedulingOrchestrator {
         }
       }
       let lastIntegBroadcastAt = 0;
+      const integratorPrompt = appendPluginMcpPromptHints(
+        prompt,
+        "integrator",
+        this.mcpGateway.listAvailablePluginMcpServersForRole("integrator"),
+      );
       const handle = await this.driver.startSession({
         projectId,
         role: "integrator",
@@ -9441,7 +9466,7 @@ export class SchedulingOrchestrator {
         modelEffort: resolvedTarget.modelEffort ?? null,
         cwd: ctx.worktreePath,
         ticketId: ctx.ticket.id,
-        initialPrompt: prompt,
+        initialPrompt: integratorPrompt,
         mcpToken: integratorToken,
         mcpHttpUrl,
         sandboxPolicy: {

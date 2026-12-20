@@ -1,9 +1,14 @@
-import { useEffect, useMemo, useState, type FormEvent, type Ref } from "react";
+import { Suspense, useEffect, useMemo, useState, type FormEvent, type Ref } from "react";
 import type {
   ProjectEngineType,
   StudioPluginKind,
   StudioPluginRecord,
 } from "@gamestudio/protocol";
+import { PluginErrorBoundary } from "../lib/markdown-plugins";
+import {
+  defaultStudioToolPluginRegistry,
+  useStudioToolPlugins,
+} from "../lib/plugins";
 import { StudioIcon, type StudioIconName } from "./icons";
 import { api } from "../lib/api";
 import { SettingsSection, SettingsSwitch } from "./settings/SettingsControls";
@@ -75,6 +80,7 @@ export function PluginStoreSection({
   const [configDrafts, setConfigDrafts] = useState<
     Record<string, Record<string, unknown>>
   >({});
+  useStudioToolPlugins(defaultStudioToolPluginRegistry);
   const [storeNotice, setStoreNotice] = useState<string | null>(null);
   const [storeError, setStoreError] = useState<string | null>(null);
 
@@ -520,7 +526,10 @@ export function PluginStoreSection({
           const badge = getStatusBadgeMeta(rec);
           const isBusy = busyPluginId === id;
           const isConfigOpen = expandedConfigId === id;
-          const hasSettings = rec.manifest.settingsSchema.length > 0;
+          const toolPlugin = defaultStudioToolPluginRegistry.getPlugin(id);
+          const hasSchemaSettings = rec.manifest.settingsSchema.length > 0;
+          const hasCustomPanel = Boolean(toolPlugin?.settingsPanel);
+          const hasSettings = hasSchemaSettings || hasCustomPanel;
           const draft = configDrafts[id] ?? rec.config;
 
           return (
@@ -654,93 +663,126 @@ export function PluginStoreSection({
               </div>
 
               {isConfigOpen && hasSettings && (
-                <div className="gs-surface-subtle rounded-xl border p-3 space-y-2.5">
-                  {rec.manifest.settingsSchema.map((field) => {
-                    const currentVal = draft[field.key];
-                    return (
-                      <div
-                        key={field.key}
-                        className="flex flex-wrap items-center justify-between gap-2"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="font-medium text-[var(--gs-text)]">
-                            {field.label}
-                          </div>
-                          {field.description && (
-                            <div className="text-[10.5px] gs-text-muted">
-                              {field.description}
+                <div className="gs-surface-subtle rounded-xl border border-[var(--gs-border)] p-3 space-y-3">
+                  {hasSchemaSettings && (
+                    <div className="space-y-2.5">
+                      {rec.manifest.settingsSchema.map((field) => {
+                        const currentVal = draft[field.key];
+                        return (
+                          <div
+                            key={field.key}
+                            className="flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="font-medium text-[var(--gs-text)]">
+                                {field.label}
+                              </div>
+                              {field.description && (
+                                <div className="text-[10.5px] gs-text-muted">
+                                  {field.description}
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
-                        {field.type === "select" && field.options ? (
-                          <StudioSelect
-                            ariaLabel={field.label}
-                            testId={`plugin-store-config-field-${id}-${field.key}`}
-                            value={String(
-                              currentVal ?? field.defaultValue ?? "",
+                            {field.type === "select" && field.options ? (
+                              <StudioSelect
+                                ariaLabel={field.label}
+                                testId={`plugin-store-config-field-${id}-${field.key}`}
+                                value={String(
+                                  currentVal ?? field.defaultValue ?? "",
+                                )}
+                                disabled={!canManage}
+                                onChange={(val) =>
+                                  setConfigDrafts((prev) => ({
+                                    ...prev,
+                                    [id]: { ...(prev[id] ?? {}), [field.key]: val },
+                                  }))
+                                }
+                                options={field.options}
+                                className="w-[170px]"
+                              />
+                            ) : field.type === "boolean" ? (
+                              <SettingsSwitch
+                                testId={`plugin-store-config-field-${id}-${field.key}`}
+                                ariaLabel={field.label}
+                                checked={Boolean(
+                                  currentVal ?? field.defaultValue ?? false,
+                                )}
+                                disabled={!canManage}
+                                onChange={(checked) =>
+                                  setConfigDrafts((prev) => ({
+                                    ...prev,
+                                    [id]: {
+                                      ...(prev[id] ?? {}),
+                                      [field.key]: checked,
+                                    },
+                                  }))
+                                }
+                              />
+                            ) : (
+                              <input
+                                type="text"
+                                data-testid={`plugin-store-config-field-${id}-${field.key}`}
+                                aria-label={field.label}
+                                disabled={!canManage}
+                                placeholder={field.placeholder}
+                                value={String(currentVal ?? "")}
+                                onChange={(e) =>
+                                  setConfigDrafts((prev) => ({
+                                    ...prev,
+                                    [id]: {
+                                      ...(prev[id] ?? {}),
+                                      [field.key]: e.target.value,
+                                    },
+                                  }))
+                                }
+                                className="gs-input h-8 w-full sm:w-[240px] rounded-lg border px-2.5 text-xs font-mono"
+                              />
                             )}
-                            disabled={!canManage}
-                            onChange={(val) =>
-                              setConfigDrafts((prev) => ({
-                                ...prev,
-                                [id]: { ...(prev[id] ?? {}), [field.key]: val },
-                              }))
-                            }
-                            options={field.options}
-                            className="w-[170px]"
-                          />
-                        ) : field.type === "boolean" ? (
-                          <SettingsSwitch
-                            testId={`plugin-store-config-field-${id}-${field.key}`}
-                            ariaLabel={field.label}
-                            checked={Boolean(
-                              currentVal ?? field.defaultValue ?? false,
-                            )}
-                            disabled={!canManage}
-                            onChange={(checked) =>
-                              setConfigDrafts((prev) => ({
-                                ...prev,
-                                [id]: {
-                                  ...(prev[id] ?? {}),
-                                  [field.key]: checked,
-                                },
-                              }))
-                            }
-                          />
-                        ) : (
-                          <input
-                            type="text"
-                            data-testid={`plugin-store-config-field-${id}-${field.key}`}
-                            aria-label={field.label}
-                            disabled={!canManage}
-                            placeholder={field.placeholder}
-                            value={String(currentVal ?? "")}
-                            onChange={(e) =>
-                              setConfigDrafts((prev) => ({
-                                ...prev,
-                                [id]: {
-                                  ...(prev[id] ?? {}),
-                                  [field.key]: e.target.value,
-                                },
-                              }))
-                            }
-                            className="gs-input h-8 w-full sm:w-[240px] rounded-lg border px-2.5 text-xs font-mono"
-                          />
-                        )}
+                          </div>
+                        );
+                      })}
+                      <div className="flex justify-end pt-1">
+                        <button
+                          type="button"
+                          data-testid={`plugin-store-config-save-${id}`}
+                          disabled={!canManage || isBusy}
+                          onClick={() => void handleSaveConfig(rec)}
+                          className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          <span>保存配置</span>
+                        </button>
                       </div>
-                    );
-                  })}
-                  <div className="flex justify-end pt-1">
-                    <button
-                      type="button"
-                      data-testid={`plugin-store-config-save-${id}`}
-                      disabled={!canManage || isBusy}
-                      onClick={() => void handleSaveConfig(rec)}
-                      className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[11px] font-semibold disabled:opacity-50"
+                    </div>
+                  )}
+
+                  {hasCustomPanel && toolPlugin?.settingsPanel && (
+                    <div
+                      className={
+                        hasSchemaSettings
+                          ? "border-t border-[var(--gs-hairline)] pt-3"
+                          : ""
+                      }
                     >
-                      <span>保存配置</span>
-                    </button>
-                  </div>
+                      <PluginErrorBoundary
+                        pluginId={`${id}:settings`}
+                        pluginName={rec.manifest.name}
+                      >
+                        <Suspense
+                          fallback={
+                            <div className="py-2 text-[11px] gs-text-muted">
+                              正在加载插件扩展设置…
+                            </div>
+                          }
+                        >
+                          {toolPlugin.settingsPanel.render({
+                            record: rec,
+                            canManage,
+                            onRefreshPlugins,
+                          })}
+                        </Suspense>
+                      </PluginErrorBoundary>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

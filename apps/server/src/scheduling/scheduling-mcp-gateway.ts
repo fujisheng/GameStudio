@@ -49,6 +49,7 @@ import type { SchedulingEngine } from "./scheduling-engine.js";
 import type { MergeQueueService } from "./merge-queue-service.js";
 import type { GlobalRouteDecisionResult, RouteDecisionItem } from "./types.js";
 import type { SessionRole } from "./runtime-driver.js";
+import type { StudioPluginMcpCallerContext } from "../plugins/types.js";
 import type { WorkerStreamStore } from "./worker-stream-store.js";
 
 export interface ScopedMcpTokenRecord {
@@ -1905,6 +1906,7 @@ const TOOL_NAMES_BY_ROLE: Record<SessionRole, Set<string>> = {
 
 export type PluginMcpRpcHandler = (
   body: Record<string, unknown>,
+  caller?: StudioPluginMcpCallerContext,
 ) => Promise<Record<string, unknown> | null>;
 
 /** 通用插件 MCP 服务提供方（严格禁止向总控角色暴露，严守 CONSTRAINTS §5） */
@@ -1914,12 +1916,35 @@ export interface PluginMcpProvider {
   allowedRoles: ReadonlySet<SessionRole>;
   isEnabled: () => boolean;
   handleRpc: PluginMcpRpcHandler;
+  getPromptHint?: (role: SessionRole) => string | null;
 }
 
 const COORDINATOR_FORBIDDEN_ROLES = new Set<SessionRole>([
   "coordinator",
   "global_coordinator",
 ]);
+
+/**
+ * Idempotently append short capability hints for plugin MCP servers mounted on
+ * non-coordinator roles. Coordinator/global_coordinator prompts are NEVER modified.
+ */
+export function appendPluginMcpPromptHints(
+  prompt: string,
+  role: SessionRole,
+  pluginServers: ReadonlyArray<{ serverName: string; promptHint?: string | null }>,
+): string {
+  if (COORDINATOR_FORBIDDEN_ROLES.has(role)) return prompt;
+  const hints: string[] = [];
+  const seen = new Set<string>();
+  for (const ps of pluginServers) {
+    const raw = ps.promptHint?.trim();
+    if (!raw || seen.has(raw) || prompt.includes(raw)) continue;
+    seen.add(raw);
+    hints.push(raw);
+  }
+  if (hints.length === 0) return prompt;
+  return `${prompt}\n\n## 可用插件扩展工具\n${hints.join("\n\n")}`;
+}
 
 export interface SchedulingMcpGatewayDeps {
   engine: SchedulingEngine;
@@ -1969,11 +1994,17 @@ export class SchedulingMcpGateway {
 
   listAvailablePluginMcpServersForRole(
     role: SessionRole,
-  ): Array<{ pluginId: string; serverName: string; getUrl: (token: string) => string }> {
+  ): Array<{
+    pluginId: string;
+    serverName: string;
+    getUrl: (token: string) => string;
+    promptHint: string | null;
+  }> {
     const out: Array<{
       pluginId: string;
       serverName: string;
       getUrl: (token: string) => string;
+      promptHint: string | null;
     }> = [];
     for (const provider of this.pluginMcpProviders.values()) {
       if (!this.isPluginMcpAllowedForRole(provider, role)) continue;
@@ -1982,6 +2013,7 @@ export class SchedulingMcpGateway {
         pluginId: provider.pluginId,
         serverName: provider.serverName,
         getUrl: (token: string) => this.getPluginMcpUrl(provider.pluginId, token),
+        promptHint: provider.getPromptHint?.(role)?.trim() || null,
       });
     }
     return out;
@@ -2332,8 +2364,16 @@ export class SchedulingMcpGateway {
     }
 
     try {
+      const caller: StudioPluginMcpCallerContext = {
+        role: tokenRecord.role,
+        projectId: tokenRecord.projectId,
+        ...(tokenRecord.ticketId ? { ticketId: tokenRecord.ticketId } : {}),
+        ...(tokenRecord.assignmentId ? { assignmentId: tokenRecord.assignmentId } : {}),
+        tokenKey: crypto.createHash("sha256").update(token).digest("hex").slice(0, 12),
+      };
       const result = await provider.handleRpc(
         (parsed && typeof parsed === "object" ? parsed : {}) as Record<string, unknown>,
+        caller,
       );
       if (result === null) {
         res.writeHead(202);

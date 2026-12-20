@@ -38,7 +38,7 @@ import {
   subscribeMobileKeyboard,
   triggerHapticFeedback,
 } from "../lib/runtime";
-import { compareSemver, EGO_BROWSER_PLUGIN_ID } from "@gamestudio/protocol";
+import { compareSemver } from "@gamestudio/protocol";
 import {
   defaultStudioToolPluginRegistry,
   resolveActiveToolPlugins,
@@ -133,11 +133,7 @@ function ToolPluginSidebarEntries({
   const activeEntries = resolveActiveToolPlugins(
     defaultStudioToolPluginRegistry,
     studioPlugins,
-  ).filter(
-    (entry) =>
-      entry.plugin.id !== EGO_BROWSER_PLUGIN_ID &&
-      Boolean(entry.plugin.sidebarNav),
-  );
+  ).filter((entry) => Boolean(entry.plugin.sidebarNav));
 
   if (activeEntries.length === 0) return null;
 

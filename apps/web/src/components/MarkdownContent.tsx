@@ -372,12 +372,15 @@ function MarkdownAnchor({
     );
   }
   const finalHref = resolvedHref || rawHref;
+  const linkSurface =
+    context.surface === "chat" ||
+    context.surface === "report" ||
+    context.surface === "wiki"
+      ? context.surface
+      : undefined;
   const shouldOpenInRightBrowser =
-    (context.surface === "chat" ||
-      context.surface === "report" ||
-      context.surface === "wiki") &&
-    Boolean(rightDockActions) &&
-    /^https?:\/\//i.test(finalHref);
+    Boolean(linkSurface) &&
+    Boolean(rightDockActions?.canHandleExternalLink?.(finalHref, linkSurface));
   return (
     <a
       href={finalHref}
@@ -400,12 +403,9 @@ function MarkdownAnchor({
               ) {
                 return;
               }
-              e.preventDefault();
-              rightDockActions?.openRightDockPane({
-                kind: "browser",
-                singletonKey: "browser",
-                payload: { url: finalHref, navNonce: Date.now() },
-              });
+              if (rightDockActions?.openExternalLink?.(finalHref, linkSurface)) {
+                e.preventDefault();
+              }
             }
           : undefined
       }

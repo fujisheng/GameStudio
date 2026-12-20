@@ -3,6 +3,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
+  EgoBrowserEngineKind,
+  EgoBrowserLaunchMode,
   EgoBrowserMirrorSource,
   EgoBrowserProvisionBody,
   EgoBrowserRuntimeInfo,
@@ -12,10 +14,13 @@ import type {
 export interface LaunchedIsolatedBrowser {
   wsUrl: string;
   instanceId: string;
+  mode: EgoBrowserLaunchMode;
+  pid?: number;
   stop: () => Promise<void>;
 }
 
 interface RuntimeManifestFile {
+  engine?: EgoBrowserEngineKind;
   version: string;
   platform: string;
   channel: string;
@@ -24,18 +29,26 @@ interface RuntimeManifestFile {
   installedAt: number;
 }
 
+interface CftDownloadEntry {
+  platform?: string;
+  url?: string;
+}
+
 interface CftMetadataResponse {
   channels?: {
     Stable?: {
       version?: string;
       downloads?: {
-        "chrome-headless-shell"?: Array<{
-          platform?: string;
-          url?: string;
-        }>;
+        chrome?: CftDownloadEntry[];
+        "chrome-headless-shell"?: CftDownloadEntry[];
       };
     };
   };
+}
+
+interface NpmMirrorDirEntry {
+  name?: string;
+  type?: string;
 }
 
 export interface ManagedChromiumRuntimeManagerOptions {
@@ -50,6 +63,8 @@ export interface ManagedChromiumRuntimeManagerOptions {
 
 const NPMMIRROR_METADATA_URL =
   "https://registry.npmmirror.com/-/binary/chrome-for-testing/last-known-good-versions-with-downloads.json";
+const NPMMIRROR_DIR_URL =
+  "https://registry.npmmirror.com/-/binary/chrome-for-testing/";
 const NPMMIRROR_CDN_PREFIX =
   "https://cdn.npmmirror.com/binaries/chrome-for-testing/";
 const OFFICIAL_METADATA_URL =
@@ -58,7 +73,7 @@ const OFFICIAL_STORAGE_PREFIX =
   "https://storage.googleapis.com/chrome-for-testing-public/";
 
 const ISOLATION_NOTE =
-  "完全隔离的独立 Chromium 实例（Chrome for Testing），运行与数据均位于插件专属目录，不探测、不复用也不影响本机已安装的浏览器。";
+  "完全隔离的独立完整版 Chromium 实例（Chrome for Testing），运行与数据均位于插件专属目录，不探测、不复用也不影响本机已安装的浏览器。";
 
 export function resolveCftPlatformKey(
   platform: NodeJS.Platform = process.platform,
@@ -70,13 +85,16 @@ export function resolveCftPlatformKey(
   if (platform === "win32") {
     return arch === "ia32" ? "win32" : "win64";
   }
+  if (platform === "linux") {
+    return arch === "arm64" ? "linux-arm64" : "linux64";
+  }
   return "linux64";
 }
 
-function getExecutableName(platform: NodeJS.Platform): string {
-  return platform === "win32"
-    ? "chrome-headless-shell.exe"
-    : "chrome-headless-shell";
+function getChromeExecutableName(platform: NodeJS.Platform): string {
+  if (platform === "darwin") return "Google Chrome for Testing";
+  if (platform === "win32") return "chrome.exe";
+  return "chrome";
 }
 
 function assertPathInsideRoot(rootDir: string, candidatePath: string): string {
@@ -150,8 +168,9 @@ export function readAndValidateZipEntryNames(zipFilePath: string): string[] {
 function findFileRecursively(
   rootDir: string,
   targetFileName: string,
-  maxDepth = 5,
+  maxDepth = 6,
   depth = 0,
+  predicate?: (fullPath: string) => boolean,
 ): string | null {
   if (depth > maxDepth || !fs.existsSync(rootDir)) {
     return null;
@@ -163,16 +182,104 @@ function findFileRecursively(
     return null;
   }
   for (const entry of entries) {
+    if (entry.name === "__MACOSX") continue;
     const fullPath = path.join(rootDir, entry.name);
     if (entry.isFile() && entry.name === targetFileName) {
-      return fullPath;
+      if (!predicate || predicate(fullPath)) {
+        return fullPath;
+      }
     }
     if (entry.isDirectory()) {
-      const nested = findFileRecursively(fullPath, targetFileName, maxDepth, depth + 1);
+      const nested = findFileRecursively(
+        fullPath,
+        targetFileName,
+        maxDepth,
+        depth + 1,
+        predicate,
+      );
       if (nested) return nested;
     }
   }
   return null;
+}
+
+/** 定位完整版 Chrome for Testing 可执行文件（避免误匹配 macOS Helper / Framework 二进制） */
+export function findChromeExecutable(
+  rootDir: string,
+  platform: NodeJS.Platform,
+): string | null {
+  if (!fs.existsSync(rootDir)) return null;
+  if (platform === "darwin") {
+    const appRelPath = path.join(
+      "Google Chrome for Testing.app",
+      "Contents",
+      "MacOS",
+      "Google Chrome for Testing",
+    );
+    const direct = path.join(rootDir, appRelPath);
+    if (fs.existsSync(direct) && fs.statSync(direct).isFile()) {
+      return direct;
+    }
+    try {
+      for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name === "__MACOSX") continue;
+        const nested = path.join(rootDir, entry.name, appRelPath);
+        if (fs.existsSync(nested) && fs.statSync(nested).isFile()) {
+          return nested;
+        }
+      }
+    } catch {
+      // fall through
+    }
+    const macSuffix = path.join(
+      "Google Chrome for Testing.app",
+      "Contents",
+      "MacOS",
+      "Google Chrome for Testing",
+    );
+    return findFileRecursively(
+      rootDir,
+      "Google Chrome for Testing",
+      6,
+      0,
+      (fullPath) => fullPath.endsWith(macSuffix),
+    );
+  }
+  const exeName = getChromeExecutableName(platform);
+  return findFileRecursively(rootDir, exeName, 5);
+}
+
+/** 构建独立 Chrome for Testing 启动参数（纯函数便于单元测试） */
+export function buildChromeLaunchArgs(opts: {
+  mode: EgoBrowserLaunchMode;
+  profileDir: string;
+  cacheDir: string;
+  viewport: EgoBrowserViewport;
+  initialUrl: string;
+}): string[] {
+  const args: string[] = [];
+  if (opts.mode === "headless") {
+    args.push("--headless=new");
+  }
+  args.push(
+    "--remote-debugging-port=0",
+    "--remote-debugging-address=127.0.0.1",
+    `--user-data-dir=${opts.profileDir}`,
+    `--disk-cache-dir=${opts.cacheDir}`,
+    `--window-size=${opts.viewport.width},${opts.viewport.height}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-sync",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-component-update",
+    "--disable-default-apps",
+    "--use-mock-keychain",
+    "--password-store=basic",
+    "--disable-features=Translate,OptimizationHints",
+    opts.initialUrl || "about:blank",
+  );
+  return args;
 }
 
 async function defaultExtractZip(
@@ -186,7 +293,7 @@ async function defaultExtractZip(
       execFileSync("tar", ["-xf", zipPath, "-C", destDir], {
         stdio: "ignore",
         windowsHide: true,
-        timeout: 120_000,
+        timeout: 180_000,
       });
       return;
     } catch {
@@ -202,24 +309,56 @@ async function defaultExtractZip(
         {
           stdio: "ignore",
           windowsHide: true,
-          timeout: 180_000,
+          timeout: 240_000,
         },
       );
       return;
     }
   }
 
+  if (platform === "darwin") {
+    try {
+      // ditto 完整保留 macOS .app bundle 符号链接与可执行权限
+      execFileSync("ditto", ["-x", "-k", zipPath, destDir], {
+        stdio: "ignore",
+        timeout: 180_000,
+      });
+      return;
+    } catch {
+      // fallback to unzip below
+    }
+  }
+
   execFileSync("unzip", ["-q", "-o", zipPath, "-d", destDir], {
     stdio: "ignore",
     windowsHide: true,
-    timeout: 120_000,
+    timeout: 180_000,
   });
+}
+
+function compareSemverSegments(a: string, b: string): number {
+  const pa = a.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+interface MirrorPlanStep {
+  name: string;
+  metadataUrls: string[];
+  dirFallbackUrl?: string;
+  rewriteUrl: (url: string) => string;
+  buildVersionUrl: (version: string, cftPlatform: string) => string;
 }
 
 function buildMirrorPlan(
   mirror: EgoBrowserMirrorSource,
   customMirrorUrl?: string | null,
-): Array<{ name: string; metadataUrl: string; rewriteUrl: (url: string) => string }> {
+): MirrorPlanStep[] {
   const cleanCustom = customMirrorUrl?.trim().replace(/\/+$/, "");
   if (mirror === "custom") {
     if (!cleanCustom) {
@@ -228,38 +367,91 @@ function buildMirrorPlan(
     return [
       {
         name: "custom",
-        metadataUrl: cleanCustom.endsWith(".json")
-          ? cleanCustom
-          : `${cleanCustom}/last-known-good-versions-with-downloads.json`,
+        metadataUrls: [
+          cleanCustom.endsWith(".json")
+            ? cleanCustom
+            : `${cleanCustom}/last-known-good-versions-with-downloads.json`,
+        ],
         rewriteUrl: (url) => {
           if (cleanCustom.endsWith(".json")) return url;
           return url.startsWith(OFFICIAL_STORAGE_PREFIX)
             ? `${cleanCustom}/${url.slice(OFFICIAL_STORAGE_PREFIX.length)}`
             : url;
         },
+        buildVersionUrl: (version, cftPlatform) =>
+          cleanCustom.endsWith(".json")
+            ? `${OFFICIAL_STORAGE_PREFIX}${version}/${cftPlatform}/chrome-${cftPlatform}.zip`
+            : `${cleanCustom}/${version}/${cftPlatform}/chrome-${cftPlatform}.zip`,
       },
     ];
   }
-  const npmmirror = {
+  const npmmirror: MirrorPlanStep = {
     name: "npmmirror",
-    metadataUrl: NPMMIRROR_METADATA_URL,
+    // npmmirror 目前已移除 metadata JSON（返回 404），优先尝试镜像 JSON，失败时回退官方 JSON（仅 ~20KB）并仍走 npmmirror CDN 下载大包
+    metadataUrls: [NPMMIRROR_METADATA_URL, OFFICIAL_METADATA_URL],
+    dirFallbackUrl: NPMMIRROR_DIR_URL,
     rewriteUrl: (url: string) =>
       url.startsWith(OFFICIAL_STORAGE_PREFIX)
         ? `${NPMMIRROR_CDN_PREFIX}${url.slice(OFFICIAL_STORAGE_PREFIX.length)}`
         : url,
+    buildVersionUrl: (version, cftPlatform) =>
+      `${NPMMIRROR_CDN_PREFIX}${version}/${cftPlatform}/chrome-${cftPlatform}.zip`,
   };
-  const official = {
+  const official: MirrorPlanStep = {
     name: "official",
-    metadataUrl: OFFICIAL_METADATA_URL,
+    metadataUrls: [OFFICIAL_METADATA_URL],
     rewriteUrl: (url: string) => url,
+    buildVersionUrl: (version, cftPlatform) =>
+      `${OFFICIAL_STORAGE_PREFIX}${version}/${cftPlatform}/chrome-${cftPlatform}.zip`,
   };
   if (mirror === "npmmirror") return [npmmirror];
   if (mirror === "official") return [official];
   return [npmmirror, official];
 }
 
+function computeDirSizeBytes(rootDir: string, maxFiles = 2000): number {
+  if (!fs.existsSync(rootDir)) return 0;
+  let total = 0;
+  let visited = 0;
+  const stack: string[] = [rootDir];
+  while (stack.length > 0 && visited < maxFiles) {
+    const dir = stack.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (visited >= maxFiles) break;
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isFile()) {
+        visited += 1;
+        try {
+          total += fs.statSync(fullPath).size;
+        } catch {
+          // ignore transient lock/temp files
+        }
+      } else if (entry.isDirectory()) {
+        stack.push(fullPath);
+      }
+    }
+  }
+  return total;
+}
+
+function removeStaleSingletonLocks(profileDir: string): void {
+  for (const name of ["SingletonLock", "SingletonSocket", "SingletonCookie"]) {
+    try {
+      fs.rmSync(path.join(profileDir, name), { force: true });
+    } catch {
+      // ignore
+    }
+  }
+}
+
 /**
- * 插件自有独立隔离 Chromium 运行时管理器：
+ * 插件自有独立隔离 Chromium 运行时管理器（完整版 Chrome for Testing `chrome`）：
  * - 所有内核文件、Profile、缓存、临时目录与截图严格隔离在 pluginDataDir 内；
  * - 零探测、零调用本机已安装的 Chrome / Edge / Ego Lite。
  */
@@ -317,12 +509,17 @@ export class ManagedChromiumRuntimeManager {
     this.onProgress = options.onProgress;
   }
 
+  getProfileSizeBytes(): number {
+    return computeDirSizeBytes(this.defaultProfileDir);
+  }
+
   /** 仅检查插件私有目录（及显式预置资源目录），绝不扫描本机任何已安装浏览器 */
   inspect(): EgoBrowserRuntimeInfo {
     if (this.transientState) {
       return {
         status: this.transientState.status,
         ready: false,
+        engine: "chrome",
         managedDir: this.runtimeDir,
         executablePath: null,
         version: null,
@@ -342,40 +539,47 @@ export class ManagedChromiumRuntimeManager {
         const raw = JSON.parse(
           fs.readFileSync(this.manifestPath, "utf8"),
         ) as RuntimeManifestFile;
-        const candidate = assertPathInsideRoot(
-          this.runtimeDir,
-          path.join(this.runtimeDir, raw.executableRelPath),
-        );
-        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-          return {
-            status: "ready",
-            ready: true,
-            managedDir: this.runtimeDir,
-            executablePath: candidate,
-            version: raw.version,
-            platform: raw.platform,
-            channel: raw.channel || "Stable",
-            source: raw.source,
-            progressPercent: 100,
-            downloadedBytes: 0,
-            totalBytes: null,
-            error: null,
-            isolationNote: ISOLATION_NOTE,
-          };
+        // 旧版 chrome-headless-shell 清单视为未就绪，触发自动升级到完整版 Chrome for Testing
+        const isFullChrome =
+          raw.engine === "chrome" &&
+          !raw.executableRelPath.includes("chrome-headless-shell");
+        if (isFullChrome) {
+          const candidate = assertPathInsideRoot(
+            this.runtimeDir,
+            path.join(this.runtimeDir, raw.executableRelPath),
+          );
+          if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+            return {
+              status: "ready",
+              ready: true,
+              engine: "chrome",
+              managedDir: this.runtimeDir,
+              executablePath: candidate,
+              version: raw.version,
+              platform: raw.platform,
+              channel: raw.channel || "Stable",
+              source: raw.source,
+              progressPercent: 100,
+              downloadedBytes: 0,
+              totalBytes: null,
+              error: null,
+              isolationNote: ISOLATION_NOTE,
+            };
+          }
         }
       } catch {
-        // 清单损坏时回退未准备态，等待用户重新准备
+        // 清单损坏时回退未准备态，等待自动重新准备
       }
     }
 
-    // 仅支持显式随包附带的只读预置目录
+    // 仅支持显式随包附带的只读预置目录（仅接受完整 Chrome）
     if (this.bundledRuntimeDir && fs.existsSync(this.bundledRuntimeDir)) {
-      const exeName = getExecutableName(this.platform);
-      const found = findFileRecursively(this.bundledRuntimeDir, exeName, 4);
+      const found = findChromeExecutable(this.bundledRuntimeDir, this.platform);
       if (found) {
         return {
           status: "ready",
           ready: true,
+          engine: "chrome",
           managedDir: this.bundledRuntimeDir,
           executablePath: found,
           version: "bundled",
@@ -394,6 +598,7 @@ export class ManagedChromiumRuntimeManager {
     return {
       status: "not_installed",
       ready: false,
+      engine: "chrome",
       managedDir: this.runtimeDir,
       executablePath: null,
       version: null,
@@ -408,12 +613,91 @@ export class ManagedChromiumRuntimeManager {
     };
   }
 
-  private emitProgress(next: NonNullable<ManagedChromiumRuntimeManager["transientState"]>): void {
+  private emitProgress(
+    next: NonNullable<ManagedChromiumRuntimeManager["transientState"]>,
+  ): void {
     this.transientState = next;
     this.onProgress?.(this.inspect());
   }
 
-  /** 下载并安全解压插件自有独立便携内核（防 Zip-Slip、并发去重、支持镜像回退） */
+  private async resolveChromeDownload(
+    step: MirrorPlanStep,
+    requestedVersion: string | undefined,
+    signal: AbortSignal,
+  ): Promise<{ version: string; downloadUrl: string }> {
+    const cleanRequested = requestedVersion?.trim();
+    if (cleanRequested) {
+      return {
+        version: cleanRequested,
+        downloadUrl: step.buildVersionUrl(cleanRequested, this.cftPlatform),
+      };
+    }
+
+    let lastMetaError: Error | null = null;
+    for (const metadataUrl of step.metadataUrls) {
+      try {
+        const metaRes = await this.fetchFn(metadataUrl, { signal });
+        if (!metaRes.ok) {
+          lastMetaError = new Error(
+            `获取独立内核版本清单失败 (${step.name}): HTTP ${metaRes.status}`,
+          );
+          continue;
+        }
+        const metadata = (await metaRes.json()) as CftMetadataResponse;
+        const stable = metadata.channels?.Stable;
+        const version = stable?.version?.trim();
+        const candidates = stable?.downloads?.chrome ?? [];
+        const match = candidates.find((item) => item.platform === this.cftPlatform);
+        if (version && match?.url) {
+          return {
+            version,
+            downloadUrl: step.rewriteUrl(match.url),
+          };
+        }
+        lastMetaError = new Error(
+          `镜像源 ${step.name} 未提供适用于平台 ${this.cftPlatform} 的完整版 Chrome for Testing`,
+        );
+      } catch (err) {
+        lastMetaError = err instanceof Error ? err : new Error(String(err));
+      }
+    }
+
+    if (step.dirFallbackUrl) {
+      try {
+        const dirRes = await this.fetchFn(step.dirFallbackUrl, { signal });
+        if (dirRes.ok) {
+          const entries = (await dirRes.json()) as NpmMirrorDirEntry[];
+          const versions = entries
+            .filter(
+              (entry) =>
+                entry.type === "dir" &&
+                typeof entry.name === "string" &&
+                /^\d+\.\d+\.\d+\.\d+\/?$/.test(entry.name),
+            )
+            .map((entry) => entry.name!.replace(/\/+$/, ""))
+            .sort((a, b) => compareSemverSegments(b, a));
+          const latest = versions[0];
+          if (latest) {
+            return {
+              version: latest,
+              downloadUrl: step.buildVersionUrl(latest, this.cftPlatform),
+            };
+          }
+        }
+      } catch (err) {
+        lastMetaError = err instanceof Error ? err : new Error(String(err));
+      }
+    }
+
+    throw (
+      lastMetaError ??
+      new Error(
+        `镜像源 ${step.name} 无法解析适用于平台 ${this.cftPlatform} 的完整版 Chrome for Testing`,
+      )
+    );
+  }
+
+  /** 下载并安全解压插件自有完整版 Chrome for Testing（防 Zip-Slip、并发去重、镜像回退） */
   async provision(
     options: EgoBrowserProvisionBody = { forceReinstall: false },
   ): Promise<EgoBrowserRuntimeInfo> {
@@ -442,7 +726,7 @@ export class ManagedChromiumRuntimeManager {
       for (const step of plan) {
         const tempZipPath = path.join(
           this.downloadsDir,
-          `cft-${crypto.randomUUID()}.zip`,
+          `cft-chrome-${crypto.randomUUID()}.zip`,
         );
         const tempExtractDir = path.join(
           this.tmpDir,
@@ -458,26 +742,12 @@ export class ManagedChromiumRuntimeManager {
             error: null,
           });
 
-          const metaRes = await this.fetchFn(step.metadataUrl, {
-            signal: controller.signal,
-          });
-          if (!metaRes.ok) {
-            throw new Error(
-              `获取独立内核版本清单失败 (${step.name}): HTTP ${metaRes.status}`,
-            );
-          }
-          const metadata = (await metaRes.json()) as CftMetadataResponse;
-          const stable = metadata.channels?.Stable;
-          const version = options.version?.trim() || stable?.version?.trim();
-          const candidates = stable?.downloads?.["chrome-headless-shell"] ?? [];
-          const match = candidates.find((item) => item.platform === this.cftPlatform);
-          if (!version || !match?.url) {
-            throw new Error(
-              `镜像源 ${step.name} 未提供适用于平台 ${this.cftPlatform} 的独立 Chromium 内核`,
-            );
-          }
+          const { version, downloadUrl } = await this.resolveChromeDownload(
+            step,
+            options.version,
+            controller.signal,
+          );
 
-          const downloadUrl = step.rewriteUrl(match.url);
           const zipRes = await this.fetchFn(downloadUrl, {
             signal: controller.signal,
           });
@@ -545,26 +815,28 @@ export class ManagedChromiumRuntimeManager {
           fs.mkdirSync(tempExtractDir, { recursive: true });
           await this.extractZipFn(tempZipPath, tempExtractDir);
 
-          const exeName = getExecutableName(this.platform);
-          const extractedExe = findFileRecursively(tempExtractDir, exeName, 5);
+          const extractedExe = findChromeExecutable(tempExtractDir, this.platform);
           if (!extractedExe) {
-            throw new Error(`解压后未找到独立内核可执行文件 ${exeName}`);
+            throw new Error(
+              `解压后未找到完整版 Chrome 可执行文件 ${getChromeExecutableName(this.platform)}`,
+            );
           }
 
           const targetVersionDir = assertPathInsideRoot(
             this.runtimeDir,
-            path.join(this.runtimeDir, `${this.cftPlatform}-${version}`),
+            path.join(this.runtimeDir, `chrome-${this.cftPlatform}-${version}`),
           );
-          // 清理同目录旧版本后原子迁入新版本
           fs.rmSync(targetVersionDir, { recursive: true, force: true });
-          const extractedRoot = path.dirname(extractedExe);
-          // 保留顶层子目录（含 dylib / framework / pak 资源）
-          const topChildren = fs.readdirSync(tempExtractDir);
+
+          // 过滤 __MACOSX，保留完整顶层目录（含 macOS .app bundle / framework / dylib）
+          const nonMacChildren = fs
+            .readdirSync(tempExtractDir)
+            .filter((name) => name !== "__MACOSX");
           const moveSrc =
-            topChildren.length === 1 &&
-            fs.statSync(path.join(tempExtractDir, topChildren[0]!)).isDirectory()
-              ? path.join(tempExtractDir, topChildren[0]!)
-              : extractedRoot;
+            nonMacChildren.length === 1 &&
+            fs.statSync(path.join(tempExtractDir, nonMacChildren[0]!)).isDirectory()
+              ? path.join(tempExtractDir, nonMacChildren[0]!)
+              : tempExtractDir;
           try {
             fs.renameSync(moveSrc, targetVersionDir);
           } catch (renameErr) {
@@ -580,15 +852,18 @@ export class ManagedChromiumRuntimeManager {
             }
           }
 
-          const finalExe = findFileRecursively(targetVersionDir, exeName, 4);
+          const finalExe = findChromeExecutable(targetVersionDir, this.platform);
           if (!finalExe) {
-            throw new Error(`迁入运行目录后未找到可执行文件 ${exeName}`);
+            throw new Error(
+              `迁入运行目录后未找到完整版 Chrome 可执行文件 ${getChromeExecutableName(this.platform)}`,
+            );
           }
           if (this.platform !== "win32") {
             fs.chmodSync(finalExe, 0o755);
           }
 
           const manifest: RuntimeManifestFile = {
+            engine: "chrome",
             version,
             platform: this.cftPlatform,
             channel: "Stable",
@@ -608,7 +883,6 @@ export class ManagedChromiumRuntimeManager {
           return finalInfo;
         } catch (err) {
           lastError = err instanceof Error ? err : new Error(String(err));
-          // 如果是 Zip-Slip 安全异常，立即中止，不回退重试
           if (/unsafe zip|path traversal|absolute path/i.test(lastError.message)) {
             this.transientState = {
               status: "error",
@@ -628,7 +902,7 @@ export class ManagedChromiumRuntimeManager {
       }
 
       const finalMsg =
-        lastError?.message ?? "准备插件自有独立 Chromium 内核失败";
+        lastError?.message ?? "准备插件自有完整版 Chrome for Testing 内核失败";
       this.transientState = {
         status: "error",
         source: null,
@@ -653,33 +927,27 @@ export class ManagedChromiumRuntimeManager {
     this.activeAbortController?.abort();
   }
 
-  /** 启动插件自有独立隔离浏览器子进程（环境变量与数据目录完全隔离） */
+  /** 启动插件自有独立隔离浏览器子进程（支持 headless=new 后台无头 与 headed 可见登录窗口） */
   async launchProcess(opts: {
     executablePath: string;
     initialUrl: string;
     viewport: EgoBrowserViewport;
+    mode?: EgoBrowserLaunchMode;
+    onExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
   }): Promise<LaunchedIsolatedBrowser> {
+    const mode: EgoBrowserLaunchMode = opts.mode ?? "headless";
     fs.mkdirSync(this.defaultProfileDir, { recursive: true });
     fs.mkdirSync(this.cacheDir, { recursive: true });
     fs.mkdirSync(this.tmpDir, { recursive: true });
 
     const instanceId = `ego-iso-${crypto.randomBytes(4).toString("hex")}`;
-    const args = [
-      "--remote-debugging-port=0",
-      "--remote-debugging-address=127.0.0.1",
-      `--user-data-dir=${this.defaultProfileDir}`,
-      `--disk-cache-dir=${this.cacheDir}`,
-      `--window-size=${opts.viewport.width},${opts.viewport.height}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-sync",
-      "--disable-extensions",
-      "--disable-background-timer-throttling",
-      "--disable-renderer-backgrounding",
-      "--disable-component-update",
-      "--disable-default-apps",
-      opts.initialUrl || "about:blank",
-    ];
+    const args = buildChromeLaunchArgs({
+      mode,
+      profileDir: this.defaultProfileDir,
+      cacheDir: this.cacheDir,
+      viewport: opts.viewport,
+      initialUrl: opts.initialUrl || "about:blank",
+    });
 
     const isolatedEnv: NodeJS.ProcessEnv = { ...process.env };
     isolatedEnv.TMPDIR = this.tmpDir;
@@ -690,7 +958,7 @@ export class ManagedChromiumRuntimeManager {
 
     const child: ChildProcess = spawn(opts.executablePath, args, {
       stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
+      windowsHide: mode === "headless",
       env: isolatedEnv,
     });
 
@@ -746,11 +1014,20 @@ export class ManagedChromiumRuntimeManager {
       });
     });
 
+    if (opts.onExit) {
+      child.once("exit", (code, signal) => {
+        opts.onExit?.(code, signal);
+      });
+    }
+
     return {
       wsUrl,
       instanceId,
+      mode,
+      pid: child.pid,
       stop: async () => {
         if (child.killed || child.exitCode !== null || child.signalCode !== null) {
+          removeStaleSingletonLocks(this.defaultProfileDir);
           return;
         }
         const pid = child.pid;
@@ -760,13 +1037,16 @@ export class ManagedChromiumRuntimeManager {
               stdio: "ignore",
               windowsHide: true,
             });
+            removeStaleSingletonLocks(this.defaultProfileDir);
             return;
           } catch {
             // fall through
           }
         }
+        let forcedKill = false;
         await new Promise<void>((resolve) => {
           const killTimer = setTimeout(() => {
+            forcedKill = true;
             try {
               child.kill("SIGKILL");
             } catch {
@@ -785,6 +1065,9 @@ export class ManagedChromiumRuntimeManager {
             resolve();
           }
         });
+        if (forcedKill) {
+          removeStaleSingletonLocks(this.defaultProfileDir);
+        }
       },
     };
   }
