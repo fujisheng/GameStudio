@@ -96,6 +96,10 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_poll_packet(
     uint16_t* out_flags
 );
 GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_request_keyframe(void);
+// mode 0 = restore/uncloak + release App Nap
+// mode 1 = cloak hidden standalone player + prevent App Nap
+// mode 2 = prevent App Nap only (keep user-opened visible Unity Editor interactive)
+// mode 3 = background Editor cloak + NSWindow/NSApplication swizzles + Accessory policy + prevent App Nap
 GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(int32_t cloak_enabled);
 GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_pointer(
     int32_t event_type,
@@ -136,6 +140,11 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_macos_selftest_pointer_drag(
     int32_t* out_up_count,
     float* out_last_x,
     float* out_last_y
+);
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_macos_selftest_background_editor_mode(
+    int32_t* out_cloaked_ok,
+    int32_t* out_swizzle_blocked,
+    int32_t* out_restored_ok
 );
 #endif
 

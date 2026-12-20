@@ -1269,6 +1269,7 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(
     // mode 0 = uncloak + release execution state
     // mode 1 = cloak hidden standalone player + prevent sleep
     // mode 2 = prevent sleep ONLY (keep Unity Editor window visible)
+    // mode 3 = background Editor cloak + prevent sleep
     SetThreadExecutionState(cloak_enabled ? (ES_CONTINUOUS | ES_SYSTEM_REQUIRED) : ES_CONTINUOUS);
     if (cloak_enabled == 2) {
         return 0;
@@ -1278,7 +1279,7 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(
     EnumWindows(CollectProcessWindowsProc, reinterpret_cast<LPARAM>(&ctx));
     const auto& targets = !ctx.unity_hwnds.empty() ? ctx.unity_hwnds : ctx.fallback_hwnds;
     for (HWND hwnd : targets) {
-        ApplyWindowCloak(hwnd, cloak_enabled == 1);
+        ApplyWindowCloak(hwnd, cloak_enabled == 1 || cloak_enabled == 3);
     }
     return 0;
 }

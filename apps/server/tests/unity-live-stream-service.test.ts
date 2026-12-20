@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -545,11 +545,13 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     );
     expect(editorBridgeCs).toContain("GAMESTUDIO_LIVE_ATTACH_FILE");
     expect(editorBridgeCs).toContain("gs_bridge_configure_background_window(2)");
+    expect(editorBridgeCs).toContain("gs_bridge_configure_background_window(3)");
     expect(editorBridgeCs).toContain("SuppressInputSystemRestartModalIfAutoPlay");
 
     const attachPath = path.join(storageRoot, "live-attach.json");
     const attachData = JSON.parse(fs.readFileSync(attachPath, "utf8")) as Record<string, unknown>;
     expect(attachData.autoEnterPlay).toBe(true);
+    expect(attachData.backgroundEditor).toBe(true);
     expect(attachData.bridgeVersion).toBe(3);
     expect(attachData.hasSafeArea).toBe(true);
     expect(attachData.cutoutType).toBe("dynamic_island");
@@ -742,5 +744,252 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     expect(syncedMode?.surfaceHeight).toBe(780);
     expect(syncedMode?.streamWidth).toBe(404);
     expect(syncedMode?.streamHeight).toBe(720);
+  });
+
+  it("5. launches managed background Editor with -batchmode (no -nographics/-quit), tracks lifecycle, surfaces non-zero exit log tail, protects user-opened Editors, releases lock on standalone rebuild, and supports openVisibleEditor", async () => {
+    const tmp = makeTmp("gs-unity-bg-lifecycle-");
+    const repoRoot = path.join(tmp, "BgRepo");
+    const { unityDir } = createUnityGitRepo(repoRoot);
+
+    const server = await buildServer(
+      loadServerConfig({
+        ...process.env,
+        STUDIO_DATA_DIR: path.join(tmp, "data"),
+        STUDIO_HOST: "127.0.0.1",
+        STUDIO_PORT: "0",
+        STUDIO_ADMIN_USERNAME: "admin",
+        STUDIO_ADMIN_PASSWORD: "test-password-123",
+        STUDIO_TOKEN_SECRET: "unity-bg-secret-0123456789abcdef",
+      }),
+      { runtimeDriver: new FakeAcpDriver() },
+    );
+    cleanups.push(() => server.close());
+
+    const project = server.ctx.projectService.createProject({
+      name: "BgUnityDemo",
+      slug: "bg-unity-demo",
+      engineType: "unity",
+      settings: { unityProjectPath: repoRoot },
+    });
+    const storageRoot =
+      server.ctx.unityPreviewService.resolvePreviewStorageRootForProject(project.id);
+    const attachPath = path.join(storageRoot, "live-attach.json");
+
+    // 5a. Launch hook receives exact -batchmode args/env (never -nographics or -quit) and cleans up on stop & idle
+    const launchCalls: Array<{
+      args: string[];
+      env: Record<string, string>;
+      backgroundEditor: boolean;
+      logPath: string | null;
+    }> = [];
+    let managedStopCount = 0;
+    const fakeEditor = path.join(tmp, "FakeEditor.sh");
+    fs.writeFileSync(fakeEditor, "#!/bin/sh\nsleep 30\n", { mode: 0o755 });
+
+    const origDiscover = server.ctx.unityPreviewService.discoverUnityEditors.bind(
+      server.ctx.unityPreviewService,
+    );
+    server.ctx.unityPreviewService.discoverUnityEditors = () => [
+      { version: "6000.3.22f1", editorPath: fakeEditor, hasWebGLSupport: false },
+    ];
+    cleanups.push(() => {
+      server.ctx.unityPreviewService.discoverUnityEditors = origDiscover;
+    });
+
+    const hookService = new UnityLiveStreamService({
+      config: server.ctx.config,
+      projectService: server.ctx.projectService,
+      pluginService: server.ctx.studioPluginService,
+      unityPreviewService: server.ctx.unityPreviewService,
+      idleTimeoutMs: 120,
+      hooks: {
+        launchUnityEditor: async (params) => {
+          launchCalls.push({
+            args: params.args,
+            env: params.env,
+            backgroundEditor: params.backgroundEditor,
+            logPath: params.logPath,
+          });
+          if (params.backgroundEditor) {
+            return {
+              pid: 424242,
+              stop: async () => {
+                managedStopCount += 1;
+              },
+            };
+          }
+        },
+        buildStandalonePlayer: async () => {},
+        spawnStandalonePlayer: async () => ({ stop: async () => {} }),
+      },
+    });
+    cleanups.push(() => hookService.close());
+
+    const bgStatus = await hookService.startLiveSession(project.id, {
+      carrier: "editor_attach",
+      launchEditor: true,
+      autoEnterPlay: true,
+    });
+    expect(bgStatus.backgroundEditor).toBe(true);
+    expect(bgStatus.managedEditorRunning).toBe(true);
+    expect(launchCalls).toHaveLength(1);
+    expect(launchCalls[0]?.backgroundEditor).toBe(true);
+    expect(launchCalls[0]?.args).toContain("-batchmode");
+    expect(launchCalls[0]?.args).toContain("-silent-crashes");
+    expect(launchCalls[0]?.args).toContain("-projectPath");
+    expect(launchCalls[0]?.args).toContain("-logFile");
+    expect(launchCalls[0]?.args).not.toContain("-nographics");
+    expect(launchCalls[0]?.args).not.toContain("-quit");
+    expect(launchCalls[0]?.env.GAMESTUDIO_BACKGROUND_EDITOR).toBe("1");
+    expect(launchCalls[0]?.env.GAMESTUDIO_LIVE_ATTACH_FILE).toBe(attachPath);
+
+    const attachJson = JSON.parse(fs.readFileSync(attachPath, "utf8")) as Record<string, unknown>;
+    expect(attachJson.backgroundEditor).toBe(true);
+
+    // Wait for idle timeout to automatically stop our managed background Editor
+    await new Promise((r) => setTimeout(r, 280));
+    expect(managedStopCount).toBe(1);
+    expect(hookService.getLiveStatus(project.id).managedEditorRunning).toBe(false);
+    expect(hookService.getLiveStatus(project.id).backgroundEditor).toBe(false);
+
+    // 5b. Restart background Editor -> openVisibleEditor stops managed Editor and relaunches visible GUI
+    await hookService.startLiveSession(project.id, {
+      carrier: "editor_attach",
+      launchEditor: true,
+    });
+    const visibleStatus = await hookService.openVisibleEditor(project.id);
+    expect(managedStopCount).toBe(2);
+    expect(visibleStatus.backgroundEditor).toBe(false);
+    expect(visibleStatus.managedEditorRunning).toBe(false);
+    expect(launchCalls).toHaveLength(3);
+    expect(launchCalls[2]?.backgroundEditor).toBe(false);
+    expect(launchCalls[2]?.args).toEqual(["-projectPath", fs.realpathSync(unityDir)]);
+    expect(launchCalls[2]?.env.GAMESTUDIO_BACKGROUND_EDITOR).toBeUndefined();
+    const visibleAttach = JSON.parse(fs.readFileSync(attachPath, "utf8")) as Record<string, unknown>;
+    expect(visibleAttach.backgroundEditor).toBe(false);
+    await hookService.stopLiveSession(project.id);
+
+    // 5c. Switching to standalone_player rebuildPlayer terminates managed Editor to release lockfile
+    const lockDir = path.join(unityDir, "Temp");
+    fs.mkdirSync(lockDir, { recursive: true });
+    const lockFile = path.join(lockDir, "UnityLockfile");
+    const lockHolder = spawn(
+      process.execPath,
+      [
+        "-e",
+        `const fs=require('fs'); const fd=fs.openSync(${JSON.stringify(lockFile)},'w'); setInterval(()=>{}, 10000);`,
+      ],
+      { stdio: "ignore" },
+    );
+    cleanups.push(() => {
+      try {
+        lockHolder.kill("SIGKILL");
+      } catch {}
+    });
+    // Wait until lsof sees the lock holder (macOS/Linux)
+    const lockWaitDeadline = Date.now() + 2000;
+    while (Date.now() < lockWaitDeadline && !hookService.getLiveStatus(project.id).editorLockActive) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+
+    // Attaching while a user-visible Editor holds the lock sets backgroundEditor=false, skips spawn, and never kills lock holder
+    const attachCallsBefore = launchCalls.length;
+    const attachedUser = await hookService.startLiveSession(project.id, {
+      carrier: "editor_attach",
+      launchEditor: true,
+    });
+    expect(attachedUser.backgroundEditor).toBe(false);
+    expect(attachedUser.managedEditorRunning).toBe(false);
+    expect(launchCalls).toHaveLength(attachCallsBefore);
+    await hookService.stopLiveSession(project.id);
+    expect(lockHolder.exitCode).toBeNull();
+
+    // Standalone rebuild while user-visible Editor holds lock still rejects 409
+    await expect(
+      hookService.startLiveSession(project.id, {
+        carrier: "standalone_player",
+        rebuildPlayer: true,
+      }),
+    ).rejects.toMatchObject({ code: "UNITY_EDITOR_LOCKED", statusCode: 409 });
+
+    // Kill user lock holder, restore discoverUnityEditors so explicit editorPath resolves cleanly,
+    // then test real spawnManagedUnityEditor non-zero exit surfaces log tail
+    lockHolder.kill("SIGKILL");
+    await new Promise((r) => setTimeout(r, 150));
+    fs.rmSync(lockFile, { force: true });
+    server.ctx.unityPreviewService.discoverUnityEditors = origDiscover;
+
+    const failingEditor = path.join(tmp, "FailUnity.sh");
+    fs.writeFileSync(
+      failingEditor,
+      `#!/bin/sh
+LOG=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-logFile" ]; then LOG="$2"; shift 2; continue; fi
+  shift
+done
+echo "Normal startup line" > "$LOG"
+echo "An error occurred while resolving packages: invalid dependencies" >> "$LOG"
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    const realSpawnService = new UnityLiveStreamService({
+      config: server.ctx.config,
+      projectService: server.ctx.projectService,
+      pluginService: server.ctx.studioPluginService,
+      unityPreviewService: server.ctx.unityPreviewService,
+      hooks: {
+        buildStandalonePlayer: async () => {},
+        spawnStandalonePlayer: async () => ({ stop: async () => {} }),
+      },
+    });
+    cleanups.push(() => realSpawnService.close());
+    await realSpawnService.startLiveSession(project.id, {
+      carrier: "editor_attach",
+      launchEditor: true,
+      editorPath: failingEditor,
+    });
+    const errDeadline = Date.now() + 3000;
+    while (Date.now() < errDeadline && realSpawnService.getLiveStatus(project.id).state !== "error") {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    const failStatus = realSpawnService.getLiveStatus(project.id);
+    expect(failStatus.state).toBe("error");
+    expect(failStatus.error).toContain("code=1");
+    expect(failStatus.error).toContain("invalid dependencies");
+    expect(failStatus.buildLogTail?.some((l) => l.includes("invalid dependencies"))).toBe(true);
+    expect(failStatus.managedEditorRunning).toBe(false);
+
+    // Real managed background Editor holding lockfile gets terminated cleanly when switching to standalone rebuild
+    const realBgEditor = path.join(tmp, "RealBgUnity.sh");
+    fs.writeFileSync(
+      realBgEditor,
+      `#!/bin/sh
+exec "${process.execPath}" -e 'const fs=require("fs"),p=require("path");const args=process.argv;const idx=args.indexOf("-projectPath");const dir=args[idx+1];fs.mkdirSync(p.join(dir,"Temp"),{recursive:true});const fd=fs.openSync(p.join(dir,"Temp","UnityLockfile"),"w");setInterval(()=>{},10000);' -- "$@"
+`,
+      { mode: 0o755 },
+    );
+    await realSpawnService.startLiveSession(project.id, {
+      carrier: "editor_attach",
+      launchEditor: true,
+      editorPath: realBgEditor,
+    });
+    const bgLockDeadline = Date.now() + 3000;
+    while (
+      Date.now() < bgLockDeadline &&
+      !realSpawnService.getLiveStatus(project.id).editorLockActive
+    ) {
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    expect(realSpawnService.getLiveStatus(project.id).managedEditorRunning).toBe(true);
+    const rebuilt = await realSpawnService.startLiveSession(project.id, {
+      carrier: "standalone_player",
+      rebuildPlayer: true,
+      editorPath: realBgEditor,
+    });
+    expect(rebuilt.carrier).toBe("standalone_player");
+    expect(rebuilt.managedEditorRunning).toBe(false);
+    await realSpawnService.stopLiveSession(project.id);
   });
 });

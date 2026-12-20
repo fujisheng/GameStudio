@@ -224,6 +224,15 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("SimulatedSafeArea");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain('case "exit_play":');
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("gs_bridge_configure_background_window(2)");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("gs_bridge_configure_background_window(3)");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("public bool backgroundEditor;");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("GAMESTUDIO_BACKGROUND_EDITOR");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("Application.isBatchMode");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("QualitySettings.vSyncCount = 0;");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("Application.targetFrameRate");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("forceDirectUiDispatch");
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain('if (_carrier != "editor_attach" || !_backgroundEditor)');
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain('case "refresh_assets":');
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("EditorApplication.QueuePlayerLoopUpdate()");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("[InitializeOnLoad]");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("EditorApplication.update");
@@ -231,6 +240,12 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("HideFlags.HideAndDontSave");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("live-attach.json");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain('cmd.action == "set_resolution"');
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain('cmd.action == "refresh_assets"');
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("public bool backgroundEditor;");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("GAMESTUDIO_BACKGROUND_EDITOR");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("gs_bridge_configure_background_window(3)");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("gs_bridge_configure_background_window(2)");
+    expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("ApplyEditorBackgroundWindowModeIfNeeded");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("attach.autoEnterPlay");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("EditorUtility.scriptCompilationFailed");
     expect(UNITY_EDITOR_LIVE_BRIDGE_CS).toContain("AUTO_PLAY_SESSION_KEY");
@@ -299,6 +314,11 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(macMmSrc).toContain("GsHookedMouseLocationOutsideOfEventStream");
     expect(macMmSrc).toContain("[view mouseDragged:ev]");
     expect(macMmSrc).toContain("gs_bridge_macos_selftest_pointer_drag");
+    expect(macMmSrc).toContain("editor_bg_cloaked");
+    expect(macMmSrc).toContain("GsSwizzledMakeKeyAndOrderFront");
+    expect(macMmSrc).toContain("GsSwizzledActivateIgnoringOtherApps");
+    expect(macMmSrc).toContain("gs_bridge_macos_selftest_background_editor_mode");
+    expect(winCppSrc).toContain("cloak_enabled == 1 || cloak_enabled == 3");
   });
 
   it.skipIf(process.platform !== "darwin")(
@@ -372,6 +392,12 @@ typedef int32_t (*DragSelfTestFn)(
     float* out_last_y
 );
 
+typedef int32_t (*BgEditorSelfTestFn)(
+    int32_t* out_cloaked_ok,
+    int32_t* out_swizzle_blocked,
+    int32_t* out_restored_ok
+);
+
 int main(int argc, char** argv) {
     if (argc < 3) return 2;
     void* handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
@@ -415,6 +441,18 @@ int main(int argc, char** argv) {
         return 8;
     }
     std::printf("DRAG_OK downs=%d drags=%d ups=%d last=(%.1f,%.1f)\\n", downs, drags, ups, lx, ly);
+    auto bg_fn = reinterpret_cast<BgEditorSelfTestFn>(dlsym(handle, "gs_bridge_macos_selftest_background_editor_mode"));
+    if (!bg_fn) {
+        std::fprintf(stderr, "dlsym bg editor selftest failed: %s\\n", dlerror());
+        return 9;
+    }
+    int32_t cloaked_ok = 0, swizzle_blocked = 0, restored_ok = 0;
+    int32_t brc = bg_fn(&cloaked_ok, &swizzle_blocked, &restored_ok);
+    if (brc != 0) {
+        std::fprintf(stderr, "bg editor selftest rc=%d cloaked=%d blocked=%d restored=%d\\n", brc, cloaked_ok, swizzle_blocked, restored_ok);
+        return 10;
+    }
+    std::printf("BG_EDITOR_OK cloaked=%d blocked=%d restored=%d\\n", cloaked_ok, swizzle_blocked, restored_ok);
     dlclose(handle);
     return 0;
 }
@@ -436,6 +474,7 @@ int main(int argc, char** argv) {
       expect(probeOut).toContain("lookup_ok=1");
       expect(probeOut).toContain("flags=3"); // keyframe (1) | sps_pps_prepended (2)
       expect(probeOut).toContain("DRAG_OK downs=1 drags=2 ups=1 last=(150.0,40.0)");
+      expect(probeOut).toContain("BG_EDITOR_OK cloaked=1 blocked=1 restored=1");
 
       // Parse Annex-B NAL units and assert SPS (7), PPS (8), and IDR (5) are present, starting with 00 00 00 01!
       const annexb = fs.readFileSync(outAnnexB);

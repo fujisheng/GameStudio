@@ -172,6 +172,7 @@ namespace GameStudio.Preview.Live
         private string _token = "";
         private string _projectId = "";
         private string _carrier = "standalone_player";
+        private bool _backgroundEditor;
         private int _targetFps = 24;
         private int _streamFps = 24;
         private int _jpegQuality = 75;
@@ -264,6 +265,7 @@ namespace GameStudio.Preview.Live
             public float safeRight;
             public string cutoutType = "none";
             public string profileId = "responsive";
+            public bool backgroundEditor;
         }
 
         [Serializable]
@@ -278,6 +280,7 @@ namespace GameStudio.Preview.Live
             public int width;
             public int height;
             public bool autoEnterPlay;
+            public bool backgroundEditor;
             public string sceneName;
             public int bridgeVersion;
             public bool hasSafeArea;
@@ -287,6 +290,17 @@ namespace GameStudio.Preview.Live
             public float safeRight;
             public string cutoutType;
             public string profileId;
+        }
+
+        private static bool ResolveIsBackgroundEditor(bool attachFlag)
+        {
+#if UNITY_EDITOR
+            return attachFlag
+                || Application.isBatchMode
+                || string.Equals(Environment.GetEnvironmentVariable("GAMESTUDIO_BACKGROUND_EDITOR"), "1", StringComparison.Ordinal);
+#else
+            return false;
+#endif
         }
 
         private static bool TryResolveLaunchConfig(out BridgeLaunchConfig cfg)
@@ -379,6 +393,7 @@ namespace GameStudio.Preview.Live
                         cfg.safeRight = parsed.safeRight;
                         cfg.cutoutType = string.IsNullOrEmpty(parsed.cutoutType) ? "none" : parsed.cutoutType;
                         cfg.profileId = string.IsNullOrEmpty(parsed.profileId) ? "responsive" : parsed.profileId;
+                        cfg.backgroundEditor = ResolveIsBackgroundEditor(parsed.backgroundEditor);
                         return true;
                     }
                 }
@@ -560,7 +575,10 @@ namespace GameStudio.Preview.Live
                     gv = EditorWindow.GetWindow(gameViewType, false, "Game", false);
                 }
                 if (gv == null) return false;
-                try { gv.Show(); } catch { }
+                if (!ResolveIsBackgroundEditor(_instance != null && _instance._backgroundEditor))
+                {
+                    try { gv.Show(); } catch { }
+                }
 
                 var lowResProp = gameViewType.GetProperty("lowResolutionForAspectRatios", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
                 if (lowResProp != null && lowResProp.CanWrite)
@@ -787,9 +805,25 @@ namespace GameStudio.Preview.Live
 #if UNITY_EDITOR
             if (_carrier == "editor_attach")
             {
+                _backgroundEditor = ResolveIsBackgroundEditor(cfg.backgroundEditor);
+                if (Application.isBatchMode)
+                {
+                    QualitySettings.vSyncCount = 0;
+                    Application.targetFrameRate = Mathf.Clamp(Mathf.Max(60, _streamFps), 30, 120);
+                }
                 if (_nativePluginLoaded)
                 {
-                    try { gs_bridge_configure_background_window(2); }
+                    try
+                    {
+                        if (_backgroundEditor)
+                        {
+                            gs_bridge_configure_background_window(3);
+                        }
+                        else
+                        {
+                            gs_bridge_configure_background_window(2);
+                        }
+                    }
                     catch (DllNotFoundException) { DisableNativePluginFallback(); }
                     catch (EntryPointNotFoundException) { DisableNativePluginFallback(); }
                     catch { }
@@ -840,13 +874,16 @@ namespace GameStudio.Preview.Live
             float safeLeft,
             float safeRight,
             string cutoutType,
-            string profileId
+            string profileId,
+            bool backgroundEditor = false
         )
         {
             if (port <= 0 || string.IsNullOrEmpty(token)) return;
             string safeHost = string.IsNullOrEmpty(host) ? "127.0.0.1" : host;
+            bool resolvedBg = ResolveIsBackgroundEditor(backgroundEditor);
             if (_instance != null)
             {
+                _instance._backgroundEditor = resolvedBg;
                 if (_instance._running && _instance._port == port && _instance._token == token)
                 {
                     return;
@@ -873,6 +910,7 @@ namespace GameStudio.Preview.Live
                 token = token,
                 projectId = projectId ?? "",
                 carrier = "editor_attach",
+                backgroundEditor = resolvedBg,
                 fps = Mathf.Clamp(fps > 0 ? fps : 24, 5, 120),
                 quality = Mathf.Clamp(quality > 0 ? quality : 75, 30, 95),
                 width = Mathf.Clamp(width > 0 ? width : 1280, 160, 3840),
@@ -1371,6 +1409,11 @@ namespace GameStudio.Preview.Live
                     EditorApplication.isPlaying = false;
 #endif
                     return;
+                case "refresh_assets":
+#if UNITY_EDITOR
+                    AssetDatabase.Refresh();
+#endif
+                    return;
                 case "set_resolution":
                     if (cmd.hasSafeArea)
                     {
@@ -1552,8 +1595,12 @@ namespace GameStudio.Preview.Live
                 }
             }
 
+            bool forceDirectUiDispatch = false;
+#if UNITY_EDITOR
+            forceDirectUiDispatch = _backgroundEditor || Application.isBatchMode;
+#endif
             // 2. Optional URUI/FUI direct pointer dispatch (avoid double-click when focused window already gets native events)
-            if (!nativeInjected || !Application.isFocused)
+            if (!nativeInjected || !Application.isFocused || forceDirectUiDispatch)
             {
                 DispatchUruiPointerEvent(cmd, normX, normY, btn);
             }
@@ -1593,7 +1640,14 @@ namespace GameStudio.Preview.Live
             catch { }
 #endif
             // 3. Fallback UGUI EventSystem pointer press + drag + drop + click dispatch when native injection is inactive
-            if (EventSystem.current != null && !nativeInjected)
+            //    or in background/batchmode Editor where non-active NSWindow drops synthetic NSEvents (skip when InputSystemUIInputModule consumes _virtualMouse).
+            bool allowUguiFallback = !nativeInjected;
+            if (!allowUguiFallback && forceDirectUiDispatch && EventSystem.current != null)
+            {
+                var inputModule = EventSystem.current.currentInputModule;
+                allowUguiFallback = inputModule == null || !inputModule.GetType().Name.Contains("InputSystem");
+            }
+            if (EventSystem.current != null && allowUguiFallback)
             {
                 if (_uguiPointerData == null)
                 {
@@ -2170,7 +2224,10 @@ namespace GameStudio.Preview.Live
                 {
                     _captureMode = "off";
                     ApplyNativeConfig();
-                    gs_bridge_configure_background_window(0);
+                    if (_carrier != "editor_attach" || !_backgroundEditor)
+                    {
+                        gs_bridge_configure_background_window(0);
+                    }
                 }
                 catch { }
 #else
@@ -2500,6 +2557,7 @@ namespace GameStudio.Preview.Live
             public int width;
             public int height;
             public bool autoEnterPlay;
+            public bool backgroundEditor;
             public string sceneName;
             public int bridgeVersion;
             public bool hasSafeArea;
@@ -2551,7 +2609,7 @@ namespace GameStudio.Preview.Live
         private static double _nextCaptureTime;
         private static double _nextAutoPlayAttemptTime;
         private static bool _refreshTriggeredForVersion;
-        private static bool _appNapDisabled;
+        private static int _appliedBackgroundWindowMode = -1;
         private static bool _inputModalSuppressed;
         private static bool _loggedFirstUpdate;
         private static string _lastLoggedAttachKey = "";
@@ -2589,10 +2647,42 @@ namespace GameStudio.Preview.Live
         private static RenderTexture _captureRt;
         private static RenderTexture _mjpegRt;
 
+        private static bool ResolveIsBackgroundEditor(AttachFilePayload attach)
+        {
+            return (attach != null && attach.backgroundEditor)
+                || Application.isBatchMode
+                || string.Equals(Environment.GetEnvironmentVariable("GAMESTUDIO_BACKGROUND_EDITOR"), "1", StringComparison.Ordinal);
+        }
+
+        private static void ApplyEditorBackgroundWindowModeIfNeeded(AttachFilePayload attach)
+        {
+            int desiredMode = ResolveIsBackgroundEditor(attach) ? 3 : 2;
+            if (_appliedBackgroundWindowMode == desiredMode) return;
+            _appliedBackgroundWindowMode = desiredMode;
+            try
+            {
+                if (desiredMode == 3)
+                {
+                    gs_bridge_configure_background_window(3);
+                }
+                else
+                {
+                    gs_bridge_configure_background_window(2);
+                }
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+            catch { }
+        }
+
         static GameStudioEditorLiveBridge()
         {
             Debug.Log("[GameStudioEditorLiveBridge] Initialized (dataPath=" + Application.dataPath + ", compiledBridgeVersion=" + COMPILED_BRIDGE_VERSION + ")");
             var initialAttach = FindLatestAttachFile();
+            if (initialAttach != null || ResolveIsBackgroundEditor(null))
+            {
+                ApplyEditorBackgroundWindowModeIfNeeded(initialAttach);
+            }
             if (initialAttach != null && initialAttach.autoEnterPlay)
             {
                 SuppressInputSystemRestartModalIfAutoPlay();
@@ -2788,14 +2878,7 @@ namespace GameStudio.Preview.Live
                     }
                     return;
                 }
-                if (!_appNapDisabled)
-                {
-                    _appNapDisabled = true;
-                    try { gs_bridge_configure_background_window(2); }
-                    catch (DllNotFoundException) { }
-                    catch (EntryPointNotFoundException) { }
-                    catch { }
-                }
+                ApplyEditorBackgroundWindowModeIfNeeded(attach);
                 if (attach.autoEnterPlay && !_inputModalSuppressed)
                 {
                     SuppressInputSystemRestartModalIfAutoPlay();
@@ -2828,7 +2911,8 @@ namespace GameStudio.Preview.Live
                         attach.safeLeft,
                         attach.safeRight,
                         attach.cutoutType,
-                        attach.profileId
+                        attach.profileId,
+                        attach.backgroundEditor
                     );
                     EditorApplication.QueuePlayerLoopUpdate();
                 }
@@ -3206,6 +3290,10 @@ namespace GameStudio.Preview.Live
                 {
                     SessionState.SetBool(AUTO_PLAY_SESSION_KEY, false);
                     if (EditorApplication.isPlaying) EditorApplication.isPlaying = false;
+                }
+                else if (cmd.action == "refresh_assets")
+                {
+                    AssetDatabase.Refresh();
                 }
                 else if (cmd.action == "reload_scene")
                 {

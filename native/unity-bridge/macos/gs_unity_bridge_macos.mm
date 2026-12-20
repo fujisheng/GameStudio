@@ -327,6 +327,7 @@ struct BridgeState {
 
     // Cloak & virtual pointer tracking for hidden-window mousePosition & drag injection
     std::atomic<bool> window_cloaked{false};
+    std::atomic<bool> editor_bg_cloaked{false};
     std::atomic<bool> virtual_pointer_active{false};
     std::atomic<double> virtual_pointer_norm_x{0.5};
     std::atomic<double> virtual_pointer_norm_y{0.5};
@@ -1061,14 +1062,191 @@ GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_request_keyframe(void) {
     g_state.force_keyframe.store(true);
 }
 
+struct SavedEditorWinState {
+    NSPoint origin;
+    CGFloat alpha;
+    BOOL ignores_mouse;
+    NSWindowCollectionBehavior behavior;
+};
+
+std::mutex g_saved_editor_win_mutex;
+std::unordered_map<NSInteger, SavedEditorWinState> g_saved_editor_win_states;
+bool g_saved_activation_policy = false;
+NSApplicationActivationPolicy g_orig_activation_policy = NSApplicationActivationPolicyRegular;
+std::atomic<int32_t> g_swizzle_block_count{0};
+
+using WinSenderImp = void (*)(id, SEL, id);
+using WinVoidImp = void (*)(id, SEL);
+using AppBoolImp = void (*)(id, SEL, BOOL);
+using AppVoidImp = void (*)(id, SEL);
+using AppSenderImp = void (*)(id, SEL, id);
+
+WinSenderImp g_orig_make_key_and_order_front = nullptr;
+WinSenderImp g_orig_order_front = nullptr;
+WinVoidImp g_orig_order_front_regardless = nullptr;
+AppBoolImp g_orig_activate_ignoring = nullptr;
+AppVoidImp g_orig_activate = nullptr;
+AppSenderImp g_orig_unhide = nullptr;
+
+void ApplyEditorCloakToWindow(NSWindow* win) {
+    if (!win) return;
+    const NSInteger num = [win windowNumber];
+    {
+        std::lock_guard<std::mutex> lock(g_saved_editor_win_mutex);
+        if (num > 0 && g_saved_editor_win_states.find(num) == g_saved_editor_win_states.end()) {
+            g_saved_editor_win_states[num] = SavedEditorWinState{
+                win.frame.origin,
+                win.alphaValue,
+                win.ignoresMouseEvents,
+                win.collectionBehavior,
+            };
+        }
+    }
+    [win setAlphaValue:0.0];
+    [win setIgnoresMouseEvents:YES];
+    [win setHidesOnDeactivate:NO];
+    [win setCollectionBehavior:
+        NSWindowCollectionBehaviorCanJoinAllSpaces |
+        NSWindowCollectionBehaviorStationary |
+        NSWindowCollectionBehaviorIgnoresCycle];
+    [win setFrameOrigin:NSMakePoint(-16000.0, -16000.0)];
+    [win orderBack:nil];
+}
+
+void RestoreEditorCloakedWindows() {
+    std::unordered_map<NSInteger, SavedEditorWinState> copy;
+    {
+        std::lock_guard<std::mutex> lock(g_saved_editor_win_mutex);
+        copy = g_saved_editor_win_states;
+        g_saved_editor_win_states.clear();
+    }
+    if (!NSApp) return;
+    for (NSWindow* win in [NSApp windows]) {
+        if (!win) continue;
+        auto it = copy.find([win windowNumber]);
+        if (it != copy.end()) {
+            [win setFrameOrigin:it->second.origin];
+            [win setAlphaValue:it->second.alpha > 0.05 ? it->second.alpha : 1.0];
+            [win setIgnoresMouseEvents:it->second.ignores_mouse];
+            [win setCollectionBehavior:it->second.behavior];
+        } else {
+            [win setAlphaValue:1.0];
+            [win setIgnoresMouseEvents:NO];
+        }
+    }
+    if (g_saved_activation_policy) {
+        [NSApp setActivationPolicy:g_orig_activation_policy];
+        g_saved_activation_policy = false;
+    }
+}
+
+void GsSwizzledMakeKeyAndOrderFront(NSWindow* self, SEL _cmd, id sender) {
+    if (g_state.editor_bg_cloaked.load(std::memory_order_acquire)) {
+        g_swizzle_block_count.fetch_add(1, std::memory_order_relaxed);
+        ApplyEditorCloakToWindow(self);
+        return;
+    }
+    if (g_orig_make_key_and_order_front) {
+        g_orig_make_key_and_order_front(self, _cmd, sender);
+    }
+}
+
+void GsSwizzledOrderFront(NSWindow* self, SEL _cmd, id sender) {
+    if (g_state.editor_bg_cloaked.load(std::memory_order_acquire)) {
+        g_swizzle_block_count.fetch_add(1, std::memory_order_relaxed);
+        ApplyEditorCloakToWindow(self);
+        return;
+    }
+    if (g_orig_order_front) {
+        g_orig_order_front(self, _cmd, sender);
+    }
+}
+
+void GsSwizzledOrderFrontRegardless(NSWindow* self, SEL _cmd) {
+    if (g_state.editor_bg_cloaked.load(std::memory_order_acquire)) {
+        g_swizzle_block_count.fetch_add(1, std::memory_order_relaxed);
+        ApplyEditorCloakToWindow(self);
+        return;
+    }
+    if (g_orig_order_front_regardless) {
+        g_orig_order_front_regardless(self, _cmd);
+    }
+}
+
+void GsSwizzledActivateIgnoringOtherApps(NSApplication* self, SEL _cmd, BOOL flag) {
+    if (g_state.editor_bg_cloaked.load(std::memory_order_acquire)) {
+        g_swizzle_block_count.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (g_orig_activate_ignoring) {
+        g_orig_activate_ignoring(self, _cmd, flag);
+    }
+}
+
+void GsSwizzledActivate(NSApplication* self, SEL _cmd) {
+    if (g_state.editor_bg_cloaked.load(std::memory_order_acquire)) {
+        g_swizzle_block_count.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (g_orig_activate) {
+        g_orig_activate(self, _cmd);
+    }
+}
+
+void GsSwizzledUnhide(NSApplication* self, SEL _cmd, id sender) {
+    if (g_state.editor_bg_cloaked.load(std::memory_order_acquire)) {
+        g_swizzle_block_count.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    if (g_orig_unhide) {
+        g_orig_unhide(self, _cmd, sender);
+    }
+}
+
+void InstallEditorBackgroundSwizzlesOnce() {
+    static dispatch_once_t s_once;
+    dispatch_once(&s_once, ^{
+        Class winCls = [NSWindow class];
+        if (Method m = class_getInstanceMethod(winCls, @selector(makeKeyAndOrderFront:))) {
+            g_orig_make_key_and_order_front = reinterpret_cast<WinSenderImp>(
+                method_setImplementation(m, reinterpret_cast<IMP>(GsSwizzledMakeKeyAndOrderFront)));
+        }
+        if (Method m = class_getInstanceMethod(winCls, @selector(orderFront:))) {
+            g_orig_order_front = reinterpret_cast<WinSenderImp>(
+                method_setImplementation(m, reinterpret_cast<IMP>(GsSwizzledOrderFront)));
+        }
+        if (Method m = class_getInstanceMethod(winCls, @selector(orderFrontRegardless))) {
+            g_orig_order_front_regardless = reinterpret_cast<WinVoidImp>(
+                method_setImplementation(m, reinterpret_cast<IMP>(GsSwizzledOrderFrontRegardless)));
+        }
+        Class appCls = [NSApplication class];
+        if (Method m = class_getInstanceMethod(appCls, @selector(activateIgnoringOtherApps:))) {
+            g_orig_activate_ignoring = reinterpret_cast<AppBoolImp>(
+                method_setImplementation(m, reinterpret_cast<IMP>(GsSwizzledActivateIgnoringOtherApps)));
+        }
+        SEL actSel = NSSelectorFromString(@"activate");
+        if (Method m = class_getInstanceMethod(appCls, actSel)) {
+            g_orig_activate = reinterpret_cast<AppVoidImp>(
+                method_setImplementation(m, reinterpret_cast<IMP>(GsSwizzledActivate)));
+        }
+        if (Method m = class_getInstanceMethod(appCls, @selector(unhide:))) {
+            g_orig_unhide = reinterpret_cast<AppSenderImp>(
+                method_setImplementation(m, reinterpret_cast<IMP>(GsSwizzledUnhide)));
+        }
+    });
+}
+
 GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(int32_t cloak_enabled) {
     @autoreleasepool {
-        // mode 0 = uncloak + release App Nap
+        // mode 0 = restore/uncloak + release App Nap
         // mode 1 = cloak hidden standalone player + prevent App Nap
         // mode 2 = prevent App Nap ONLY (keep Unity Editor window visible and interactive)
+        // mode 3 = background Editor cloak + NSWindow/NSApplication swizzles + Accessory policy + prevent App Nap
         const bool prevent_app_nap = cloak_enabled != 0;
         const bool enable_cloak = cloak_enabled == 1;
+        const bool enable_editor_cloak = cloak_enabled == 3;
         g_state.window_cloaked.store(enable_cloak, std::memory_order_release);
+        g_state.editor_bg_cloaked.store(enable_editor_cloak, std::memory_order_release);
         if (!enable_cloak) {
             g_state.virtual_pointer_active.store(false, std::memory_order_release);
         }
@@ -1096,6 +1274,25 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(
         dispatch_async(dispatch_get_main_queue(), ^{
             @autoreleasepool {
                 if (!NSApp) return;
+                if (enable_editor_cloak) {
+                    InstallEditorBackgroundSwizzlesOnce();
+                    if (!g_saved_activation_policy) {
+                        g_orig_activation_policy = [NSApp activationPolicy];
+                        g_saved_activation_policy = true;
+                    }
+                    if ([NSApp activationPolicy] != NSApplicationActivationPolicyAccessory) {
+                        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+                    }
+                    NSArray<NSWindow*>* wins = [[NSApp windows] copy];
+                    for (NSWindow* win in wins) {
+                        ApplyEditorCloakToWindow(win);
+                    }
+                    return;
+                }
+                if (cloak_enabled == 0) {
+                    RestoreEditorCloakedWindows();
+                    return;
+                }
                 for (NSWindow* win in [NSApp windows]) {
                     if (enable_cloak) {
                         InstallMouseLocationHookForWindow(win);
@@ -1108,9 +1305,6 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_configure_background_window(
                             NSWindowCollectionBehaviorIgnoresCycle];
                         [win setFrameOrigin:NSMakePoint(-16000.0, -16000.0)];
                         [win orderBack:nil];
-                    } else {
-                        [win setAlphaValue:1.0];
-                        [win setIgnoresMouseEvents:NO];
                     }
                 }
             }
@@ -1249,11 +1443,14 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_inject_editor_pointer(
                     static_cast<CGFloat>(screen_x),
                     main_h - static_cast<CGFloat>(screen_y));
 
+                const bool allow_hidden =
+                    g_state.editor_bg_cloaked.load(std::memory_order_acquire) || [NSApp isHidden];
                 NSWindow* target_win = nil;
                 NSWindow* fallback_win = nil;
                 CGFloat max_area = 0.0;
                 for (NSWindow* win in [NSApp windows]) {
-                    if (!win || !win.contentView || !win.isVisible) continue;
+                    if (!win || !win.contentView) continue;
+                    if (!allow_hidden && !win.isVisible) continue;
                     const NSRect fr = win.frame;
                     if (fr.size.width <= 1.0 || fr.size.height <= 1.0) continue;
                     if (NSPointInRect(screen_pt, fr)) {
@@ -1654,6 +1851,69 @@ GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_macos_selftest_pointer_drag(
         *out_last_y = last_y;
         return (downs == 1 && drags == 2 && ups == 1 &&
                 std::fabs(last_x - 150.0f) < 0.5f && std::fabs(last_y - 40.0f) < 0.5f) ? 0 : -30;
+    }
+}
+
+GS_BRIDGE_API int32_t UNITY_INTERFACE_API gs_bridge_macos_selftest_background_editor_mode(
+    int32_t* out_cloaked_ok,
+    int32_t* out_swizzle_blocked,
+    int32_t* out_restored_ok
+) {
+    if (!out_cloaked_ok || !out_swizzle_blocked || !out_restored_ok) return -1;
+    *out_cloaked_ok = 0;
+    *out_swizzle_blocked = 0;
+    *out_restored_ok = 0;
+    @autoreleasepool {
+        __block int32_t cloaked_ok = 0;
+        __block int32_t swizzle_blocked = 0;
+        __block int32_t restored_ok = 0;
+
+        void (^run)(void) = ^{
+            [NSApplication sharedApplication];
+            InstallEditorBackgroundSwizzlesOnce();
+            const bool prev_bg = g_state.editor_bg_cloaked.load(std::memory_order_acquire);
+            const NSApplicationActivationPolicy prev_pol = [NSApp activationPolicy];
+            const bool prev_saved_pol = g_saved_activation_policy;
+            const NSApplicationActivationPolicy prev_orig_pol = g_orig_activation_policy;
+
+            NSWindow* win = [[NSWindow alloc]
+                initWithContentRect:NSMakeRect(100, 100, 200, 200)
+                          styleMask:NSWindowStyleMaskBorderless
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+            [win setReleasedWhenClosed:NO];
+            [win setAlphaValue:1.0];
+            [win setIgnoresMouseEvents:NO];
+
+            g_saved_activation_policy = true;
+            g_orig_activation_policy = prev_pol;
+            g_swizzle_block_count.store(0, std::memory_order_relaxed);
+            g_state.editor_bg_cloaked.store(true, std::memory_order_release);
+            [win makeKeyAndOrderFront:nil];
+            cloaked_ok = (win.alphaValue < 0.01 && win.ignoresMouseEvents == YES) ? 1 : 0;
+            swizzle_blocked = g_swizzle_block_count.load(std::memory_order_relaxed) > 0 ? 1 : 0;
+
+            g_state.editor_bg_cloaked.store(false, std::memory_order_release);
+            RestoreEditorCloakedWindows();
+            restored_ok = (win.alphaValue > 0.99 && win.ignoresMouseEvents == NO) ? 1 : 0;
+
+            [win close];
+            g_state.editor_bg_cloaked.store(prev_bg, std::memory_order_release);
+            g_saved_activation_policy = prev_saved_pol;
+            g_orig_activation_policy = prev_orig_pol;
+            [NSApp setActivationPolicy:prev_pol];
+        };
+
+        if ([NSThread isMainThread]) {
+            run();
+        } else {
+            dispatch_sync(dispatch_get_main_queue(), run);
+        }
+
+        *out_cloaked_ok = cloaked_ok;
+        *out_swizzle_blocked = swizzle_blocked;
+        *out_restored_ok = restored_ok;
+        return (cloaked_ok == 1 && swizzle_blocked == 1 && restored_ok == 1) ? 0 : 1;
     }
 }
 

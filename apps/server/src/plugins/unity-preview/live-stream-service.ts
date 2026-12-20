@@ -161,6 +161,11 @@ export function buildUnityBridgeVideoPacket(params: {
   return out;
 }
 
+export interface UnityLiveManagedEditorHandle {
+  pid?: number | null;
+  stop: () => Promise<void>;
+}
+
 export interface UnityLiveHooks {
   buildStandalonePlayer?: (params: {
     projectId: string;
@@ -179,7 +184,11 @@ export interface UnityLiveHooks {
     projectId: string;
     unityProjectPath: string;
     editorPath: string;
-  }) => Promise<void>;
+    args: string[];
+    env: Record<string, string>;
+    backgroundEditor: boolean;
+    logPath: string | null;
+  }) => Promise<UnityLiveManagedEditorHandle | void>;
 }
 
 interface ProjectLiveSession {
@@ -209,9 +218,11 @@ interface ProjectLiveSession {
   isPlaying: boolean;
   isPaused: boolean;
   autoEnterPlay: boolean;
+  backgroundEditor: boolean;
   reconnecting: boolean;
   safeArea: UnityLiveSafeArea | null;
   requestedSceneName: string | null;
+  lastEditorPath: string | null;
   token: string;
   tcpServer: net.Server | null;
   tcpPort: number | null;
@@ -219,6 +230,10 @@ interface ProjectLiveSession {
   bridgeAuthenticated: boolean;
   attachFilePath: string | null;
   playerHandle: { stop: () => Promise<void> } | null;
+  managedEditorHandle: { pid: number | null; stop: () => Promise<void> } | null;
+  managedEditorLogPath: string | null;
+  managedEditorUnityDir: string | null;
+  managedEditorStopping: boolean;
   buildProcess: ChildProcess | null;
   buildLogTail: string[];
   lastFrame: {
@@ -560,6 +575,35 @@ function syncCachedStandaloneNativePlugin(
   }
 }
 
+function readUnityEditorLogTail(logPath: string | null, maxLines = 12): string[] {
+  if (!logPath) return [];
+  try {
+    if (!fs.existsSync(logPath)) return [];
+    const stat = fs.statSync(logPath);
+    const readSize = Math.min(stat.size, 32 * 1024);
+    if (readSize <= 0) return [];
+    const fd = fs.openSync(logPath, "r");
+    try {
+      const buf = Buffer.allocUnsafe(readSize);
+      fs.readSync(fd, buf, 0, readSize, stat.size - readSize);
+      const lines = buf
+        .toString("utf8")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      const errorLines = lines.filter((line) =>
+        /error|exception|failed|invalid dependencies|license|aborting|crash|cannot/i.test(line),
+      );
+      const chosen = errorLines.length > 0 ? errorLines : lines;
+      return chosen.slice(-maxLines);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return [];
+  }
+}
+
 export interface UnityLiveStreamServiceOptions {
   config: ServerConfig;
   projectService: ProjectService;
@@ -630,9 +674,11 @@ export class UnityLiveStreamService {
         isPlaying: false,
         isPaused: false,
         autoEnterPlay: false,
+        backgroundEditor: false,
         reconnecting: false,
         safeArea: null,
         requestedSceneName: null,
+        lastEditorPath: null,
         token: crypto.randomBytes(24).toString("hex"),
         tcpServer: null,
         tcpPort: null,
@@ -640,6 +686,10 @@ export class UnityLiveStreamService {
         bridgeAuthenticated: false,
         attachFilePath: null,
         playerHandle: null,
+        managedEditorHandle: null,
+        managedEditorLogPath: null,
+        managedEditorUnityDir: null,
+        managedEditorStopping: false,
         buildProcess: null,
         buildLogTail: [],
         lastFrame: null,
@@ -759,6 +809,8 @@ export class UnityLiveStreamService {
       isPaused: sess?.isPaused ?? false,
       autoEnterPlay: sess?.autoEnterPlay ?? false,
       reconnecting: sess?.reconnecting ?? false,
+      backgroundEditor: sess?.backgroundEditor ?? false,
+      managedEditorRunning: Boolean(sess?.managedEditorHandle),
       subscribers: sess?.subscribers.size ?? 0,
       bridgeConnected: Boolean(sess?.bridgeSocket && sess.bridgeAuthenticated),
       editorRunning,
@@ -1654,6 +1706,138 @@ export class UnityLiveStreamService {
     };
   }
 
+  private async stopManagedEditor(
+    sess: ProjectLiveSession,
+    options?: { sendExitPlay?: boolean },
+  ): Promise<void> {
+    const handle = sess.managedEditorHandle;
+    if (!handle) return;
+    sess.managedEditorStopping = true;
+    sess.managedEditorHandle = null;
+    try {
+      if (options?.sendExitPlay && sess.carrier === "editor_attach" && sess.bridgeAuthenticated) {
+        this.sendBridgeJson(sess, { type: "control", action: "exit_play" });
+        await new Promise<void>((resolve) => setTimeout(resolve, 80));
+      }
+      await handle.stop().catch(() => undefined);
+    } finally {
+      sess.managedEditorUnityDir = null;
+      sess.managedEditorStopping = false;
+      sess.cachedInspection = null;
+    }
+  }
+
+  private async waitForEditorLockRelease(
+    unityDir: string,
+    timeoutMs = 3_000,
+  ): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (!isUnityEditorProcessLockActive(unityDir)) {
+        return true;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 100));
+    }
+    return !isUnityEditorProcessLockActive(unityDir);
+  }
+
+  private spawnManagedUnityEditor(params: {
+    sess: ProjectLiveSession;
+    editorPath: string;
+    unityDir: string;
+    args: string[];
+    env: Record<string, string>;
+    logPath: string;
+  }): { pid: number | null; stop: () => Promise<void> } {
+    const { sess, editorPath, unityDir, args, env, logPath } = params;
+    const child = spawn(editorPath, args, {
+      cwd: unityDir,
+      detached: process.platform !== "win32",
+      stdio: "ignore",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        ...env,
+      },
+    });
+    const pid = child.pid ?? null;
+
+    const handleUnexpectedExit = (message: string) => {
+      if (sess.managedEditorHandle?.pid !== pid) return;
+      sess.managedEditorHandle = null;
+      sess.managedEditorUnityDir = null;
+      sess.cachedInspection = null;
+      if (sess.managedEditorStopping) return;
+      if (
+        sess.state === "preparing" ||
+        sess.state === "starting" ||
+        sess.state === "streaming" ||
+        sess.state === "paused"
+      ) {
+        const tail = readUnityEditorLogTail(logPath);
+        sess.buildLogTail = tail;
+        sess.state = "error";
+        sess.reconnecting = false;
+        sess.isPlaying = false;
+        const summary = tail.length > 0 ? `：${tail[tail.length - 1]}` : "";
+        sess.error = `${message}${summary}`;
+        this.broadcastState(sess);
+      }
+    };
+
+    child.once("error", (err) => {
+      handleUnexpectedExit(`后台 Unity Editor 启动失败 (${err.message})`);
+    });
+    child.once("close", (code, signal) => {
+      if (code === 0 && !sess.managedEditorStopping) {
+        handleUnexpectedExit("后台 Unity Editor 提前退出 (code=0)");
+        return;
+      }
+      if (code !== 0) {
+        const suffix = signal ? `signal=${signal}` : `code=${code ?? -1}`;
+        handleUnexpectedExit(`后台 Unity Editor 异常退出 (${suffix})`);
+      } else if (sess.managedEditorHandle?.pid === pid) {
+        sess.managedEditorHandle = null;
+        sess.managedEditorUnityDir = null;
+        sess.cachedInspection = null;
+      }
+    });
+
+    return {
+      pid,
+      stop: async () => {
+        if (child.killed || child.exitCode !== null) return;
+        const targetPid = child.pid;
+        if (targetPid && process.platform !== "win32") {
+          killPosixProcessTree(targetPid, "SIGTERM");
+        } else {
+          try {
+            child.kill("SIGTERM");
+          } catch {}
+        }
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            if (child.exitCode === null) {
+              if (targetPid && process.platform !== "win32") {
+                killPosixProcessTree(targetPid, "SIGKILL");
+              } else {
+                try {
+                  child.kill("SIGKILL");
+                } catch {}
+              }
+            }
+            resolve();
+          }, 3_000);
+          timer.unref?.();
+          child.once("close", () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      },
+    };
+  }
+
   private writeLiveAttachFile(
     sess: ProjectLiveSession,
     projectId: string,
@@ -1673,6 +1857,7 @@ export class UnityLiveStreamService {
           width: sess.width,
           height: sess.height,
           autoEnterPlay: sess.autoEnterPlay,
+          backgroundEditor: sess.backgroundEditor,
           sceneName: sess.requestedSceneName ?? null,
           bridgeVersion: 3,
           hasSafeArea: Boolean(safe),
@@ -1716,6 +1901,7 @@ export class UnityLiveStreamService {
     const editorLockActivePrecheck = isUnityEditorProcessLockActive(unityDir);
 
     // Guard packaged rebuild / missing-player build BEFORE tearing down any already-streaming session.
+    // If our own managed background Editor holds the lock, release it automatically before building.
     if (carrier === "standalone_player") {
       const targetPrecheck = resolveStandaloneBuildOutputTarget(storageRoot);
       const execPrecheck =
@@ -1724,16 +1910,36 @@ export class UnityLiveStreamService {
           : targetPrecheck.executablePath;
       const existsPrecheck = fs.existsSync(execPrecheck);
       if ((!existsPrecheck || input.rebuildPlayer) && editorLockActivePrecheck) {
-        throw new ServiceError(
-          "Unity Editor 正在占用当前工程，无法同时执行无头打包构建；请先关闭 Unity Editor 后重试，或切换至「Unity Play 模式」实时预览。",
-          409,
-          "UNITY_EDITOR_LOCKED",
-        );
+        const existingSess = this.sessions.get(projectId);
+        if (existingSess?.managedEditorHandle) {
+          await this.stopManagedEditor(existingSess, { sendExitPlay: true });
+          const released = await this.waitForEditorLockRelease(unityDir, 3_000);
+          if (!released && isUnityEditorProcessLockActive(unityDir)) {
+            throw new ServiceError(
+              "Unity Editor 正在占用当前工程，无法同时执行无头打包构建；请先关闭 Unity Editor 后重试，或切换至「Unity Play 模式」实时预览。",
+              409,
+              "UNITY_EDITOR_LOCKED",
+            );
+          }
+        } else {
+          throw new ServiceError(
+            "Unity Editor 正在占用当前工程，无法同时执行无头打包构建；请先关闭 Unity Editor 后重试，或切换至「Unity Play 模式」实时预览。",
+            409,
+            "UNITY_EDITOR_LOCKED",
+          );
+        }
       }
     }
 
     const sess = this.getOrCreateSession(projectId);
-    await this.stopLiveSession(projectId, { suppressBroadcast: true });
+    const wantsBackgroundEditor = input.backgroundEditor !== false;
+    const keepManagedEditor =
+      carrier === "editor_attach" &&
+      Boolean(sess.managedEditorHandle && sess.backgroundEditor && wantsBackgroundEditor);
+    await this.stopLiveSession(projectId, {
+      suppressBroadcast: true,
+      keepManagedEditor,
+    });
     sess.cachedInspection = null;
 
     const defaultSize = resolveDisplaySafeInitialSize(
@@ -1794,9 +2000,16 @@ export class UnityLiveStreamService {
     if (carrier === "editor_attach") {
       const attachPath = path.join(storageRoot, "live-attach.json");
       sess.attachFilePath = attachPath;
-      this.writeLiveAttachFile(sess, projectId, attachPath);
       const liveEditorRunning = isUnityEditorProcessLockActive(unityDir);
-      if (input.launchEditor && !liveEditorRunning) {
+      sess.backgroundEditor = keepManagedEditor
+        ? true
+        : liveEditorRunning
+          ? false
+          : input.launchEditor
+            ? wantsBackgroundEditor
+            : false;
+      this.writeLiveAttachFile(sess, projectId, attachPath);
+      if (input.launchEditor && !liveEditorRunning && !sess.managedEditorHandle) {
         const plugin = this.opts.pluginService.getPlugin(UNITY_GAME_PREVIEW_PLUGIN_ID);
         const configuredEditor =
           input.editorPath?.trim() ||
@@ -1824,27 +2037,72 @@ export class UnityLiveStreamService {
             fs.rmSync(attachPath, { force: true });
           } catch {}
           sess.attachFilePath = null;
+          sess.backgroundEditor = false;
           sess.state = "error";
           sess.error =
             "未检测到本机 Unity Editor，无法自动启动；请在插件设置中指定 Unity Editor 路径。";
           this.broadcastState(sess);
           throw new ServiceError(sess.error, 400, "UNITY_EDITOR_NOT_FOUND");
         }
+        sess.lastEditorPath = matchedEditor.editorPath;
+        const editorLogPath = path.join(storageRoot, "unity-editor-live.log");
+        const isBackgroundLaunch = wantsBackgroundEditor;
+        const launchArgs = isBackgroundLaunch
+          ? [
+              "-batchmode",
+              "-silent-crashes",
+              "-projectPath",
+              unityDir,
+              "-logFile",
+              editorLogPath,
+            ]
+          : ["-projectPath", unityDir];
+        const launchEnv: Record<string, string> = isBackgroundLaunch
+          ? {
+              GAMESTUDIO_LIVE_ATTACH_FILE: attachPath,
+              GAMESTUDIO_BACKGROUND_EDITOR: "1",
+            }
+          : {
+              GAMESTUDIO_LIVE_ATTACH_FILE: attachPath,
+            };
         if (this.opts.hooks?.launchUnityEditor) {
-          await this.opts.hooks.launchUnityEditor({
+          const handle = await this.opts.hooks.launchUnityEditor({
             projectId,
             unityProjectPath: unityDir,
             editorPath: matchedEditor.editorPath,
+            args: launchArgs,
+            env: launchEnv,
+            backgroundEditor: isBackgroundLaunch,
+            logPath: isBackgroundLaunch ? editorLogPath : null,
+          });
+          if (handle && typeof handle.stop === "function") {
+            sess.managedEditorHandle = {
+              pid: handle.pid ?? null,
+              stop: handle.stop,
+            };
+            sess.managedEditorLogPath = isBackgroundLaunch ? editorLogPath : null;
+            sess.managedEditorUnityDir = unityDir;
+          }
+        } else if (isBackgroundLaunch) {
+          sess.managedEditorLogPath = editorLogPath;
+          sess.managedEditorUnityDir = unityDir;
+          sess.managedEditorHandle = this.spawnManagedUnityEditor({
+            sess,
+            editorPath: matchedEditor.editorPath,
+            unityDir,
+            args: launchArgs,
+            env: launchEnv,
+            logPath: editorLogPath,
           });
         } else {
-          const child = spawn(matchedEditor.editorPath, ["-projectPath", unityDir], {
+          const child = spawn(matchedEditor.editorPath, launchArgs, {
             cwd: unityDir,
             detached: true,
             stdio: "ignore",
-            windowsHide: true,
+            windowsHide: false,
             env: {
               ...process.env,
-              GAMESTUDIO_LIVE_ATTACH_FILE: attachPath,
+              ...launchEnv,
             },
           });
           child.unref();
@@ -1973,9 +2231,43 @@ export class UnityLiveStreamService {
     this.broadcastState(sess);
   }
 
+  async openVisibleEditor(projectId: string): Promise<UnityLiveStatus> {
+    this.assertActive();
+    this.opts.projectService.requireProjectById(projectId);
+    const inspection = this.opts.unityPreviewService.inspectUnityProject(projectId);
+    const unityDir = inspection.unityProjectPath ?? inspection.workspacePath;
+    if (!inspection.isUnityProject || !unityDir) {
+      throw new ServiceError(
+        "当前项目尚未检测到有效的本地 Unity 工程目录（需包含 Assets/ 与 ProjectSettings/）",
+        400,
+        "NOT_A_UNITY_PROJECT",
+      );
+    }
+    const existing = this.sessions.get(projectId);
+    const prevAutoEnterPlay = existing?.autoEnterPlay ?? true;
+    const prevWidth = existing?.width;
+    const prevHeight = existing?.height;
+    const prevSafeArea = existing?.safeArea ?? undefined;
+    const prevEditorPath = existing?.lastEditorPath ?? undefined;
+    if (existing?.managedEditorHandle) {
+      await this.stopManagedEditor(existing, { sendExitPlay: true });
+      await this.waitForEditorLockRelease(unityDir, 3_000);
+    }
+    return this.startLiveSession(projectId, {
+      carrier: "editor_attach",
+      launchEditor: true,
+      backgroundEditor: false,
+      autoEnterPlay: prevAutoEnterPlay,
+      ...(prevWidth ? { width: prevWidth } : {}),
+      ...(prevHeight ? { height: prevHeight } : {}),
+      ...(prevSafeArea ? { safeArea: prevSafeArea } : {}),
+      ...(prevEditorPath ? { editorPath: prevEditorPath } : {}),
+    });
+  }
+
   async stopLiveSession(
     projectId: string,
-    options?: { suppressBroadcast?: boolean },
+    options?: { suppressBroadcast?: boolean; keepManagedEditor?: boolean },
   ): Promise<UnityLiveStatus> {
     const sess = this.sessions.get(projectId);
     if (!sess) {
@@ -2010,6 +2302,12 @@ export class UnityLiveStreamService {
       } catch {}
       sess.bridgeSocket = null;
       sess.bridgeAuthenticated = false;
+    }
+
+    if (!options?.keepManagedEditor) {
+      await this.stopManagedEditor(sess);
+      sess.backgroundEditor = false;
+      sess.managedEditorLogPath = null;
     }
 
     if (sess.tcpServer) {
@@ -2089,6 +2387,13 @@ export class UnityLiveStreamService {
           // ignore transient filesystem write issues
         }
       }
+    } else if (command.action === "open_visible_editor") {
+      void this.openVisibleEditor(projectId).catch((err) => {
+        sess.state = "error";
+        sess.error = err instanceof Error ? err.message : String(err);
+        this.broadcastState(sess);
+      });
+      return { sent: true };
     } else if (command.action === "exit_play") {
       sess.autoEnterPlay = false;
       if (sess.carrier === "editor_attach" && sess.attachFilePath) {
