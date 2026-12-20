@@ -337,13 +337,47 @@ export function ProjectKnowledgeBaseView({
     exitMobileSubPane,
     setProjectKnowledgeCount,
     reportProjectSubviewSignals,
+    openRightDockPane,
     openExecutionDrawer,
     openProjectView,
-    openTaskReport,
     openWorkerLiveSession,
     dispatchVersionByProject,
     stageQuoteToProjectChat,
   } = useStudio();
+
+  const handleOpenTaskReportInRightDock = useCallback(
+    (taskId: string, title?: string) => {
+      if (typeof openRightDockPane === "function") {
+        openRightDockPane({
+          kind: "task_report",
+          singletonKey: `report:${taskId}`,
+          title,
+          payload: { projectId, taskId },
+        });
+        return;
+      }
+      openExecutionDrawer?.("report", taskId, null, projectId);
+    },
+    [openExecutionDrawer, openRightDockPane, projectId],
+  );
+
+  const handleOpenWorkerSessionInRightDock = useCallback(
+    (taskId: string) => {
+      if (typeof openRightDockPane === "function") {
+        openRightDockPane({
+          kind: "worker_session",
+          singletonKey: `worker:${taskId}`,
+          payload: { projectId, jobId: taskId },
+        });
+        return;
+      }
+      openWorkerLiveSession?.(taskId, {
+        projectId,
+        returnView: "knowledge",
+      });
+    },
+    [openRightDockPane, openWorkerLiveSession, projectId],
+  );
 
   const dispatchVersion = dispatchVersionByProject[projectId] ?? 0;
   const {
@@ -2102,13 +2136,8 @@ export function ProjectKnowledgeBaseView({
                     navigationMode: "drill",
                   })
                 }
-                onOpenTaskReport={(tid) => openTaskReport?.(tid, projectId)}
-                onOpenWorkerSession={(tid) =>
-                  openWorkerLiveSession?.(tid, {
-                    projectId,
-                    returnView: "knowledge",
-                  })
-                }
+                onOpenTaskReport={(tid) => handleOpenTaskReportInRightDock(tid)}
+                onOpenWorkerSession={(tid) => handleOpenWorkerSessionInRightDock(tid)}
                 onAnnotationsChanged={() => void loadAnnotationCounts()}
                 onClose={() => {
                   setAnnotationsOpen(false);
@@ -2205,16 +2234,11 @@ export function ProjectKnowledgeBaseView({
                       label: "查看产出任务报告",
                       icon: "file-text",
                       dividerBefore: true,
-                      onClick: () => {
-                        if (openTaskReport) {
-                          openTaskReport(activeItem.producedByJobId!, projectId);
-                        } else {
-                          openExecutionDrawer(
-                            "report",
-                            activeItem.producedByJobId,
-                          );
-                        }
-                      },
+                      onClick: () =>
+                        handleOpenTaskReportInRightDock(
+                          activeItem.producedByJobId!,
+                          activeItem.producedByTitle ?? undefined,
+                        ),
                     });
                   }
                   return list;
@@ -2476,16 +2500,13 @@ export function ProjectKnowledgeBaseView({
                     {activeItem.producedByJobId && (
                       <button
                         type="button"
-                        onClick={() => {
-                          if (openTaskReport) {
-                            openTaskReport(activeItem.producedByJobId!, projectId);
-                          } else {
-                            openExecutionDrawer(
-                              "report",
-                              activeItem.producedByJobId,
-                            );
-                          }
-                        }}
+                        data-testid="wiki-open-produced-report-btn"
+                        onClick={() =>
+                          handleOpenTaskReportInRightDock(
+                            activeItem.producedByJobId!,
+                            activeItem.producedByTitle ?? undefined,
+                          )
+                        }
                         className="gs-btn-ghost inline-flex max-w-full min-w-0 items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium"
                       >
                         <span
@@ -2854,13 +2875,8 @@ export function ProjectKnowledgeBaseView({
                     navigationMode: "drill",
                   })
                 }
-                onOpenTaskReport={(tid) => openTaskReport?.(tid, projectId)}
-                onOpenWorkerSession={(tid) =>
-                  openWorkerLiveSession?.(tid, {
-                    projectId,
-                    returnView: "knowledge",
-                  })
-                }
+                onOpenTaskReport={(tid) => handleOpenTaskReportInRightDock(tid)}
+                onOpenWorkerSession={(tid) => handleOpenWorkerSessionInRightDock(tid)}
                 onAnnotationsChanged={() => void loadAnnotationCounts()}
                 onClose={() => {
                   setAnnotationsOpen(false);

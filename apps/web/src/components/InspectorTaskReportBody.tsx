@@ -104,6 +104,7 @@ export interface InspectorTaskReportBodyProps {
   onOpenFileDiff?: (file: TaskReportDiffFileSummary) => void;
   onOpenLiveSession?: () => void;
   onOpenFullTaskReport?: (taskId: string, projectId: string) => void;
+  onOpenRelatedTaskReport?: (taskId: string) => void;
   onOpenKnowledgeDoc: (path: string) => void;
   onOpenCoordinatorChat?: () => void;
   onOpenWorkerSession?: (taskId: string) => void;
@@ -125,6 +126,7 @@ export function InspectorTaskReportBody({
   onOpenFileDiff,
   onOpenLiveSession,
   onOpenFullTaskReport,
+  onOpenRelatedTaskReport,
   onOpenKnowledgeDoc,
   onOpenCoordinatorChat,
   onOpenWorkerSession,
@@ -940,9 +942,10 @@ export function InspectorTaskReportBody({
               onLocateAnnotation={handleLocateAnnotation}
               onOpenCoordinatorChat={onOpenCoordinatorChat}
               onOpenTaskReport={
-                onOpenFullTaskReport
+                onOpenRelatedTaskReport ??
+                (onOpenFullTaskReport
                   ? (tid) => onOpenFullTaskReport(tid, projectId)
-                  : undefined
+                  : undefined)
               }
               onOpenWorkerSession={onOpenWorkerSession}
               onAnnotationsChanged={() =>

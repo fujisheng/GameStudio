@@ -4195,7 +4195,15 @@ export function ProjectDispatcherChatView({
                   }}
                   onRunResult={(result) => {
                     setActiveCapabilityRun(result);
-                    openExecutionDrawer("report", null, null);
+                    if (typeof openRightDockPane === "function") {
+                      openRightDockPane({
+                        kind: "capability_run",
+                        title: result.slug || undefined,
+                        payload: { result },
+                      });
+                    } else {
+                      openExecutionDrawer("report", null, null);
+                    }
                     setDraftText("");
                     setCuiPaletteOpen(false);
                   }}
