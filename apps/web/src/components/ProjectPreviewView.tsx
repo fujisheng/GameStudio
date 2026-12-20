@@ -25,14 +25,18 @@ import {
 } from "../lib/plugins";
 import {
   DEFAULT_RESPONSIVE_VIEWPORT,
+  PREVIEW_CUSTOM_MAX_DIMENSION,
   PREVIEW_DEVICE_GROUPS,
   PREVIEW_DEVICE_PROFILES,
   createCustomViewport,
   createViewportForProfile,
   flipPreviewViewportOrientation,
+  formatProfileOptionLabel,
   formatViewportSummaryLabel,
   getCutoutLabel,
+  getPreviewDeviceProfile,
   resolveEffectiveLogicalSize,
+  resolveRenderScaleDescription,
 } from "../lib/plugins/builtin/unity-live-viewport";
 import { useOptionalStudio } from "../lib/store";
 
@@ -246,6 +250,9 @@ export function ProjectPreviewView({
   };
 
   const effectiveLogicalSize = resolveEffectiveLogicalSize(viewport);
+  const viewportSummary = formatViewportSummaryLabel(viewport);
+  const renderScaleNote = resolveRenderScaleDescription(viewport);
+  const responsiveProfile = getPreviewDeviceProfile("responsive");
   const bezelSizeClass = !effectiveLogicalSize
     ? "w-full h-full min-h-[440px]"
     : effectiveLogicalSize.width >= effectiveLogicalSize.height
@@ -310,8 +317,13 @@ export function ProjectPreviewView({
                 aria-label="选择预览设备或分辨率"
                 aria-haspopup="listbox"
                 aria-expanded={deviceMenuOpen}
+                title={
+                  renderScaleNote
+                    ? `${viewportSummary}（${renderScaleNote}）`
+                    : viewportSummary
+                }
                 onClick={() => setDeviceMenuOpen((prev) => !prev)}
-                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11.5px] font-medium max-w-[220px]"
+                className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg bg-[var(--gs-surface-subtle)] px-2.5 py-1 text-[11.5px] font-medium max-w-[290px]"
               >
                 <StudioIcon
                   name={
@@ -324,9 +336,7 @@ export function ProjectPreviewView({
                   }
                   size="xs"
                 />
-                <span className="truncate">
-                  {formatViewportSummaryLabel(viewport)}
-                </span>
+                <span className="truncate">{viewportSummary}</span>
                 <StudioIcon name="chevron-down" size="xs" />
               </button>
 
@@ -336,67 +346,102 @@ export function ProjectPreviewView({
                   data-gs-overlay="true"
                   role="listbox"
                   aria-label="设备与分辨率预设"
-                  className="gs-select-popover absolute right-0 xl:left-0 xl:right-auto top-full z-50 mt-1.5 w-[312px] max-w-[calc(100vw-24px)] max-h-[min(500px,calc(100vh-148px))] overflow-y-auto overscroll-contain gs-scroll-pane p-2 text-xs"
+                  className="gs-select-popover flex flex-col overflow-hidden absolute right-0 xl:left-0 xl:right-auto top-full z-50 mt-1.5 w-[360px] max-w-[calc(100vw-24px)] max-h-[min(540px,calc(100vh-148px))] p-2 text-xs"
                 >
-                  {PREVIEW_DEVICE_GROUPS.map((group) => {
-                    const items = PREVIEW_DEVICE_PROFILES.filter(
-                      (p) => p.group === group.id,
-                    );
-                    return (
-                      <div key={group.id} className="mb-2 last:mb-0">
-                        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide gs-text-muted">
-                          {group.label}
-                        </div>
-                        <div className="space-y-0.5">
-                          {items.map((profile) => {
-                            const selected = viewport.profileId === profile.id;
-                            const sizeLabel =
-                              profile.width && profile.height
-                                ? `${profile.width}×${profile.height}`
-                                : "自适应";
-                            return (
-                              <button
-                                key={profile.id}
-                                type="button"
-                                role="option"
-                                aria-selected={selected}
-                                data-testid={`preview-device-option-${profile.id}`}
-                                onClick={() => {
-                                  setViewportTouched(true);
-                                  setViewport(
-                                    createViewportForProfile(
-                                      profile.id,
-                                      Boolean(viewport.showSafeArea),
-                                    ),
-                                  );
-                                  setDeviceMenuOpen(false);
-                                }}
-                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
-                                  selected
-                                    ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)] font-semibold"
-                                    : "hover:bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
-                                }`}
-                              >
-                                <span className="flex min-w-0 items-center gap-1.5">
-                                  <span className="truncate">{profile.label}</span>
-                                  {profile.cutoutType !== "none" && (
-                                    <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1 py-0.5 text-[9.5px] leading-none gs-text-muted">
-                                      {getCutoutLabel(profile.cutoutType)}
-                                    </span>
-                                  )}
-                                </span>
-                                <span className="shrink-0 font-mono text-[10.5px] gs-text-muted tabular-nums">
-                                  {profile.ratioLabel} · {sizeLabel}
-                                </span>
-                              </button>
+                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain gs-scroll-pane pr-0.5">
+                    {responsiveProfile && (
+                      <div className="mb-2 border-b border-[var(--gs-border-subtle)] pb-1.5">
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={viewport.profileId === "responsive"}
+                          aria-label={formatProfileOptionLabel(responsiveProfile)}
+                          data-testid="preview-device-option-responsive"
+                          onClick={() => {
+                            setViewportTouched(true);
+                            setViewport(
+                              createViewportForProfile(
+                                responsiveProfile.id,
+                                Boolean(viewport.showSafeArea),
+                              ),
                             );
-                          })}
-                        </div>
+                            setDeviceMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                            viewport.profileId === "responsive"
+                              ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)] font-semibold"
+                              : "hover:bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                          }`}
+                        >
+                          <span className="truncate">{responsiveProfile.label}</span>
+                          <span className="shrink-0 font-mono text-[10.5px] gs-text-muted tabular-nums">
+                            {responsiveProfile.ratioLabel}
+                          </span>
+                        </button>
                       </div>
-                    );
-                  })}
+                    )}
 
-                  <div className="mt-2 border-t border-[var(--gs-border-subtle)] pt-2 px-1 space-y-1.5">
+                    {PREVIEW_DEVICE_GROUPS.map((group) => {
+                      const items = PREVIEW_DEVICE_PROFILES.filter(
+                        (p) => p.group === group.id && p.id !== "responsive",
+                      );
+                      return (
+                        <div key={group.id} className="mb-2 last:mb-0">
+                          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide gs-text-muted">
+                            {group.label}
+                          </div>
+                          <div className="space-y-0.5">
+                            {items.map((profile) => {
+                              const selected = viewport.profileId === profile.id;
+                              const sizeLabel =
+                                profile.width && profile.height
+                                  ? `${profile.width}×${profile.height}`
+                                  : "自适应";
+                              return (
+                                <button
+                                  key={profile.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={selected}
+                                  aria-label={formatProfileOptionLabel(profile)}
+                                  data-testid={`preview-device-option-${profile.id}`}
+                                  onClick={() => {
+                                    setViewportTouched(true);
+                                    setViewport(
+                                      createViewportForProfile(
+                                        profile.id,
+                                        Boolean(viewport.showSafeArea),
+                                      ),
+                                    );
+                                    setDeviceMenuOpen(false);
+                                  }}
+                                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                                    selected
+                                      ? "bg-[var(--gs-accent-soft)] text-[var(--gs-text)] font-semibold"
+                                      : "hover:bg-[var(--gs-surface-hover)] text-[var(--gs-text)]"
+                                  }`}
+                                >
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <span className="truncate">{profile.label}</span>
+                                    {profile.cutoutType !== "none" && (
+                                      <span className="shrink-0 rounded bg-[var(--gs-surface-subtle)] px-1 py-0.5 text-[9.5px] leading-none gs-text-muted">
+                                        {getCutoutLabel(profile.cutoutType)}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="shrink-0 font-mono text-[10.5px] gs-text-muted tabular-nums">
+                                    {sizeLabel} · {profile.ratioLabel}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="shrink-0 mt-2 border-t border-[var(--gs-border-subtle)] pt-2 px-1 space-y-1.5">
                     <div className="text-[10px] font-semibold uppercase tracking-wide gs-text-muted px-1">
                       自定义分辨率
                     </div>
@@ -404,7 +449,7 @@ export function ProjectPreviewView({
                       <input
                         type="number"
                         min={160}
-                        max={3840}
+                        max={PREVIEW_CUSTOM_MAX_DIMENSION}
                         data-testid="preview-custom-width-input"
                         aria-label="自定义宽度"
                         value={customWidthInput}
@@ -418,7 +463,7 @@ export function ProjectPreviewView({
                       <input
                         type="number"
                         min={120}
-                        max={2160}
+                        max={PREVIEW_CUSTOM_MAX_DIMENSION}
                         data-testid="preview-custom-height-input"
                         aria-label="自定义高度"
                         value={customHeightInput}
@@ -437,6 +482,14 @@ export function ProjectPreviewView({
                         应用
                       </button>
                     </div>
+                    {renderScaleNote && (
+                      <div
+                        data-testid="preview-render-scale-note"
+                        className="px-1 text-[10px] gs-text-muted"
+                      >
+                        {renderScaleNote}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

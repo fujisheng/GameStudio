@@ -25,18 +25,20 @@ export interface PreviewDeviceProfile {
   label: string;
   shortLabel: string;
   ratioLabel: string;
-  /** Portrait-or-default logical width (null only for adaptive responsive window). */
+  /** Portrait-or-default physical screen width in pixels (null only for adaptive responsive window). */
   width: number | null;
-  /** Portrait-or-default logical height (null only for adaptive responsive window). */
+  /** Portrait-or-default physical screen height in pixels (null only for adaptive responsive window). */
   height: number | null;
   defaultOrientation: PreviewOrientation;
+  /** Corner radius in physical pixels relative to base width/height. */
   cornerRadius: number;
   cutoutType: PreviewDeviceCutoutType;
-  /** Normalized cutout box in portrait/default orientation relative to logical width/height. */
+  /** Cutout box in portrait/default orientation in physical pixels relative to base width/height. */
   cutoutWidth?: number;
   cutoutHeight?: number;
   cutoutTopOffset?: number;
   hasHomeIndicator?: boolean;
+  /** Safe-area insets in physical pixels relative to base width/height. */
   safeArea: PreviewSafeAreaInsets;
 }
 

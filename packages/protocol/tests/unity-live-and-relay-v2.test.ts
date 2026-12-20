@@ -15,6 +15,7 @@ import {
   UNITY_LIVE_FRAME_FLAG_SPS_PPS,
   UNITY_LIVE_FRAME_HEADER_BYTES,
   UNITY_LIVE_FRAME_MAGIC,
+  UNITY_LIVE_MAX_DIMENSION,
   UnityLiveCaptureModeSchema,
   UnityLiveClientWsMessageSchema,
   UnityLiveControlBodySchema,
@@ -83,12 +84,19 @@ describe("Unity Live Preview v3.1 dual-transport schemas", () => {
     expect(max4k.streamFps).toBe(60);
     expect(max4k.bitrateKbps).toBe(6000);
 
+    expect(UNITY_LIVE_MAX_DIMENSION).toBe(5120);
     expect(UnityLiveStartBodySchema.safeParse({ width: 160, height: 120, fps: 5, bitrateKbps: 500 }).success).toBe(true);
+    expect(UnityLiveStartBodySchema.safeParse({ width: 1206, height: 2622, streamWidth: 1206, streamHeight: 2622 }).success).toBe(true);
+    expect(UnityLiveStartBodySchema.safeParse({ width: 1644, height: 3840, streamWidth: 1644, streamHeight: 3840 }).success).toBe(true);
+    expect(UnityLiveStartBodySchema.safeParse({ width: 5120, height: 1440, streamWidth: 5120, streamHeight: 1440 }).success).toBe(true);
     expect(UnityLiveStartBodySchema.safeParse({ bitrateKbps: 25000 }).success).toBe(true);
     expect(UnityLiveStartBodySchema.safeParse({ bitrateKbps: 499 }).success).toBe(false);
     expect(UnityLiveStartBodySchema.safeParse({ bitrateKbps: 25001 }).success).toBe(false);
     expect(UnityLiveStartBodySchema.safeParse({ fps: 121 }).success).toBe(false);
-    expect(UnityLiveStartBodySchema.safeParse({ width: 3841 }).success).toBe(false);
+    expect(UnityLiveStartBodySchema.safeParse({ width: 5121 }).success).toBe(false);
+    expect(UnityLiveStartBodySchema.safeParse({ height: 5121 }).success).toBe(false);
+    expect(UnityLiveStartBodySchema.safeParse({ streamWidth: 5121 }).success).toBe(false);
+    expect(UnityLiveStartBodySchema.safeParse({ streamHeight: 5121 }).success).toBe(false);
 
     const ctrl4k = UnityLiveControlBodySchema.parse({
       action: "set_resolution",
@@ -97,6 +105,11 @@ describe("Unity Live Preview v3.1 dual-transport schemas", () => {
       fps: 120,
     });
     expect(ctrl4k.fps).toBe(120);
+    expect(UnityLiveControlBodySchema.safeParse({ action: "set_resolution", width: 1206, height: 2622 }).success).toBe(true);
+    expect(UnityLiveControlBodySchema.safeParse({ action: "set_resolution", width: 1644, height: 3840 }).success).toBe(true);
+    expect(UnityLiveControlBodySchema.safeParse({ action: "set_resolution", width: 5120, height: 1440 }).success).toBe(true);
+    expect(UnityLiveControlBodySchema.safeParse({ action: "set_resolution", width: 5121, height: 1440 }).success).toBe(false);
+    expect(UnityLiveControlBodySchema.safeParse({ action: "set_resolution", width: 1644, height: 5121 }).success).toBe(false);
     expect(UnityLiveControlBodySchema.safeParse({ action: "set_quality", width: 160, height: 120 }).success).toBe(true);
   });
 
@@ -142,6 +155,10 @@ describe("Unity Live Preview v3.1 dual-transport schemas", () => {
       error: null,
     });
     expect(legacyV2Status.state).toBe("streaming");
+    expect(UnityLiveStatusSchema.safeParse({ ...legacyV2Status, width: 1644, height: 3840 }).success).toBe(true);
+    expect(UnityLiveStatusSchema.safeParse({ ...legacyV2Status, width: 5120, height: 1440 }).success).toBe(true);
+    expect(UnityLiveStatusSchema.safeParse({ ...legacyV2Status, width: 5121, height: 1440 }).success).toBe(false);
+    expect(UnityLiveStatusSchema.safeParse({ ...legacyV2Status, width: 1644, height: 5121 }).success).toBe(false);
 
     const v3Status = UnityLiveStatusSchema.parse({
       ...legacyV2Status,

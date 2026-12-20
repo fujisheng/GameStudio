@@ -26,6 +26,7 @@ export const UNITY_LIVE_CODEC_ID_JPEG = 1;
 export const UNITY_LIVE_CODEC_ID_H264 = 2;
 export const UNITY_LIVE_FRAME_FLAG_KEYFRAME = 1;
 export const UNITY_LIVE_FRAME_FLAG_SPS_PPS = 2;
+export const UNITY_LIVE_MAX_DIMENSION = 5120;
 
 export const UnityLiveCarrierSchema = z.enum([
   "editor_attach",
@@ -116,8 +117,8 @@ export const UnityLiveStatusSchema = z.object({
   fps: z.number().nonnegative(),
   targetFps: z.number().int().min(1).max(120),
   quality: z.number().int().min(20).max(95),
-  width: z.number().int().min(160).max(3840),
-  height: z.number().int().min(120).max(2160),
+  width: z.number().int().min(160).max(UNITY_LIVE_MAX_DIMENSION),
+  height: z.number().int().min(120).max(UNITY_LIVE_MAX_DIMENSION),
   sceneName: z.string().nullable(),
   isPlaying: z.boolean(),
   isPaused: z.boolean(),
@@ -154,8 +155,8 @@ export const UnityLiveStartBodySchema = z.object({
   codec: UnityLiveCodecSchema.optional().default("jpeg"),
   fps: z.number().int().min(5).max(120).optional().default(24),
   quality: z.number().int().min(30).max(95).optional().default(75),
-  width: z.number().int().min(160).max(3840).optional().default(1280),
-  height: z.number().int().min(120).max(2160).optional().default(720),
+  width: z.number().int().min(160).max(UNITY_LIVE_MAX_DIMENSION).optional().default(1280),
+  height: z.number().int().min(120).max(UNITY_LIVE_MAX_DIMENSION).optional().default(720),
   rebuildPlayer: z.boolean().optional().default(false),
   launchEditor: z.boolean().optional().default(false),
   autoEnterPlay: z.boolean().optional(),
@@ -164,8 +165,8 @@ export const UnityLiveStartBodySchema = z.object({
   editorPath: z.string().trim().max(500).optional(),
   sceneName: z.string().trim().max(260).optional(),
   transport: UnityLiveTransportSchema.optional().default("auto"),
-  streamWidth: z.number().int().min(160).max(3840).optional().default(1920),
-  streamHeight: z.number().int().min(120).max(2160).optional().default(1080),
+  streamWidth: z.number().int().min(160).max(UNITY_LIVE_MAX_DIMENSION).optional().default(1920),
+  streamHeight: z.number().int().min(120).max(UNITY_LIVE_MAX_DIMENSION).optional().default(1080),
   streamFps: z.number().int().min(5).max(120).optional().default(60),
   bitrateKbps: z.number().int().min(500).max(25000).optional().default(4500),
 });
@@ -187,8 +188,8 @@ export const UnityLiveControlBodySchema = z.object({
   sceneName: z.string().trim().max(260).optional(),
   fps: z.number().int().min(5).max(120).optional(),
   quality: z.number().int().min(30).max(95).optional(),
-  width: z.number().int().min(160).max(3840).optional(),
-  height: z.number().int().min(120).max(2160).optional(),
+  width: z.number().int().min(160).max(UNITY_LIVE_MAX_DIMENSION).optional(),
+  height: z.number().int().min(120).max(UNITY_LIVE_MAX_DIMENSION).optional(),
   safeArea: UnityLiveSafeAreaSchema.optional(),
 });
 export type UnityLiveControlBody = z.infer<typeof UnityLiveControlBodySchema>;

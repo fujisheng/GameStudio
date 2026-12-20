@@ -10,6 +10,7 @@ import {
   UNITY_LIVE_FRAME_FLAG_KEYFRAME,
   UNITY_LIVE_FRAME_HEADER_BYTES,
   UNITY_LIVE_FRAME_MAGIC,
+  UNITY_LIVE_MAX_DIMENSION,
   UnityNativeSurfaceInfoSchema,
   type UnityLiveCaptureMode,
   type UnityLiveCarrier,
@@ -50,6 +51,8 @@ const MAX_VIDEO_BUFFERED_BYTES = 2 * 1024 * 1024;
 const MJPEG_MAX_WIDTH = 1280;
 const MJPEG_MAX_HEIGHT = 720;
 const MJPEG_MAX_FPS = 24;
+const H264_MAX_WIDTH = 3840;
+const H264_MAX_HEIGHT = 2160;
 const DEFAULT_SNAPSHOT_TIMEOUT_MS = 3_000;
 const INSPECTION_CACHE_TTL_MS = 2_000;
 
@@ -902,14 +905,22 @@ export class UnityLiveStreamService {
     mode: UnityLiveCaptureMode,
   ): Record<string, unknown> {
     const usesMjpeg = mode === "mjpeg_binary" || mode === "native_and_mjpeg";
-    const mjpegFitted = usesMjpeg
+    const usesH264 = mode === "hw_h264" || mode === "native_and_h264";
+    const fittedStream = usesMjpeg
       ? fitWithinBoxPreservingAspect(
           sess.streamWidth,
           sess.streamHeight,
           MJPEG_MAX_WIDTH,
           MJPEG_MAX_HEIGHT,
         )
-      : { width: sess.streamWidth, height: sess.streamHeight };
+      : usesH264
+        ? fitWithinBoxPreservingAspect(
+            sess.streamWidth,
+            sess.streamHeight,
+            H264_MAX_WIDTH,
+            H264_MAX_HEIGHT,
+          )
+        : { width: sess.streamWidth, height: sess.streamHeight };
     const streamFps = usesMjpeg
       ? Math.min(sess.streamFps, MJPEG_MAX_FPS)
       : sess.streamFps;
@@ -918,8 +929,8 @@ export class UnityLiveStreamService {
       mode,
       surfaceWidth: sess.width,
       surfaceHeight: sess.height,
-      streamWidth: mjpegFitted.width,
-      streamHeight: mjpegFitted.height,
+      streamWidth: fittedStream.width,
+      streamHeight: fittedStream.height,
       streamFps,
       bitrateKbps: sess.bitrateKbps,
       quality: sess.quality,
@@ -1859,7 +1870,7 @@ export class UnityLiveStreamService {
           autoEnterPlay: sess.autoEnterPlay,
           backgroundEditor: sess.backgroundEditor,
           sceneName: sess.requestedSceneName ?? null,
-          bridgeVersion: 3,
+          bridgeVersion: 4,
           hasSafeArea: Boolean(safe),
           safeTop: safe?.top ?? 0,
           safeBottom: safe?.bottom ?? 0,
@@ -1948,14 +1959,30 @@ export class UnityLiveStreamService {
     );
     const hasExplicitSize =
       typeof input.width === "number" && typeof input.height === "number";
-    const resolvedWidth = hasExplicitSize ? input.width! : defaultSize.width;
-    const resolvedHeight = hasExplicitSize ? input.height! : defaultSize.height;
-    const resolvedStreamWidth =
+    const normalizedSize = hasExplicitSize
+      ? fitWithinBoxPreservingAspect(
+          input.width!,
+          input.height!,
+          UNITY_LIVE_MAX_DIMENSION,
+          UNITY_LIVE_MAX_DIMENSION,
+        )
+      : defaultSize;
+    const resolvedWidth = normalizedSize.width;
+    const resolvedHeight = normalizedSize.height;
+    const rawStreamWidth =
       typeof input.streamWidth === "number" ? input.streamWidth : resolvedWidth;
-    const resolvedStreamHeight =
+    const rawStreamHeight =
       typeof input.streamHeight === "number"
         ? input.streamHeight
         : resolvedHeight;
+    const normalizedStream = fitWithinBoxPreservingAspect(
+      rawStreamWidth,
+      rawStreamHeight,
+      UNITY_LIVE_MAX_DIMENSION,
+      UNITY_LIVE_MAX_DIMENSION,
+    );
+    const resolvedStreamWidth = normalizedStream.width;
+    const resolvedStreamHeight = normalizedStream.height;
 
     sess.carrier = carrier;
     sess.codec = input.codec ?? "jpeg";
@@ -2367,15 +2394,34 @@ export class UnityLiveStreamService {
       }
       if (command.quality) sess.quality = command.quality;
     } else if (command.action === "set_resolution") {
-      if (command.width) {
-        const safeW = Math.min(3840, Math.max(160, Math.round(command.width / 2) * 2));
-        sess.width = safeW;
-        sess.streamWidth = safeW;
-      }
-      if (command.height) {
-        const safeH = Math.min(2160, Math.max(120, Math.round(command.height / 2) * 2));
-        sess.height = safeH;
-        sess.streamHeight = safeH;
+      if (command.width && command.height) {
+        const fitted = fitWithinBoxPreservingAspect(
+          command.width,
+          command.height,
+          UNITY_LIVE_MAX_DIMENSION,
+          UNITY_LIVE_MAX_DIMENSION,
+        );
+        sess.width = fitted.width;
+        sess.height = fitted.height;
+        sess.streamWidth = fitted.width;
+        sess.streamHeight = fitted.height;
+      } else {
+        if (command.width) {
+          const safeW = Math.min(
+            UNITY_LIVE_MAX_DIMENSION,
+            Math.max(160, Math.round(command.width / 2) * 2),
+          );
+          sess.width = safeW;
+          sess.streamWidth = safeW;
+        }
+        if (command.height) {
+          const safeH = Math.min(
+            UNITY_LIVE_MAX_DIMENSION,
+            Math.max(120, Math.round(command.height / 2) * 2),
+          );
+          sess.height = safeH;
+          sess.streamHeight = safeH;
+        }
       }
       if (command.safeArea !== undefined) {
         sess.safeArea = command.safeArea;
@@ -2408,14 +2454,18 @@ export class UnityLiveStreamService {
       type: "control",
       ...command,
     };
-    if (command.action === "set_resolution" && command.safeArea) {
-      bridgePayload.hasSafeArea = true;
-      bridgePayload.safeTop = command.safeArea.top;
-      bridgePayload.safeBottom = command.safeArea.bottom;
-      bridgePayload.safeLeft = command.safeArea.left;
-      bridgePayload.safeRight = command.safeArea.right;
-      bridgePayload.cutoutType = command.safeArea.cutoutType ?? "none";
-      bridgePayload.profileId = command.safeArea.profileId ?? "";
+    if (command.action === "set_resolution") {
+      bridgePayload.width = sess.width;
+      bridgePayload.height = sess.height;
+      if (command.safeArea) {
+        bridgePayload.hasSafeArea = true;
+        bridgePayload.safeTop = command.safeArea.top;
+        bridgePayload.safeBottom = command.safeArea.bottom;
+        bridgePayload.safeLeft = command.safeArea.left;
+        bridgePayload.safeRight = command.safeArea.right;
+        bridgePayload.cutoutType = command.safeArea.cutoutType ?? "none";
+        bridgePayload.profileId = command.safeArea.profileId ?? "";
+      }
     }
     const sent = this.sendBridgeJson(sess, bridgePayload);
     if (command.action === "set_quality" || command.action === "set_resolution") {

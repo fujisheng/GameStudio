@@ -405,15 +405,15 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     expect(startBodies[0]?.carrier).toBe("editor_attach");
     expect(startBodies[0]?.launchEditor).toBe(true);
     expect(startBodies[0]?.autoEnterPlay).toBe(true);
-    expect(startBodies[0]?.width).toBe(540);
-    expect(startBodies[0]?.height).toBe(960);
-    expect(startBodies[0]?.streamWidth).toBe(540);
-    expect(startBodies[0]?.streamHeight).toBe(960);
+    expect(startBodies[0]?.width).toBe(1080);
+    expect(startBodies[0]?.height).toBe(1920);
+    expect(startBodies[0]?.streamWidth).toBe(1080);
+    expect(startBodies[0]?.streamHeight).toBe(1920);
     expect(screen.queryByTestId("unity-live-carrier-editor")).toBeNull();
     expect(stage).not.toHaveTextContent("启动 Unity Editor");
     expect(stage).not.toHaveTextContent("附着运行中 Editor");
     expect(await screen.findByTestId("preview-device-dropdown-trigger")).toHaveTextContent(
-      "9:16 · 360×640",
+      "经典 16:9 · 1080×1920",
     );
 
     await waitFor(() => {
@@ -1610,21 +1610,35 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     expect(screen.queryByTestId("unity-live-carrier-editor")).toBeNull();
     expect(screen.getByTestId("unity-live-stage")).not.toHaveTextContent("启动 Unity Editor");
 
-    // 2. Open grouped device dropdown -> verify groups (桌面显示器 / 平板 / 手机（含超宽/异形屏）) & select iPhone 16 Pro (Dynamic Island)
+    // 2. Open grouped device dropdown -> verify groups & real high-res presets & select iPhone 16 Pro (Dynamic Island)
     await user.click(await screen.findByTestId("preview-device-dropdown-trigger"));
     const menu = await screen.findByTestId("preview-device-dropdown-menu");
     expect(menu).toHaveTextContent("桌面显示器");
     expect(menu).toHaveTextContent("平板");
     expect(menu).toHaveTextContent("手机（含超宽/异形屏）");
+    expect(menu).toHaveTextContent("1206×2622");
+    expect(menu).toHaveTextContent("1320×2868");
+    expect(menu).toHaveTextContent("1644×3840");
+    expect(menu).toHaveTextContent("2064×2752");
+    expect(menu).toHaveTextContent("5120×1440");
     await user.click(screen.getByTestId("preview-device-option-phone-iphone-16-pro"));
+    expect(screen.getByTestId("preview-device-dropdown-trigger")).toHaveTextContent(
+      "iPhone 16 Pro · 1206×2622 · 19.5:9",
+    );
     await waitFor(() =>
       expect(
         controlBodies.some(
-          (c) =>
-            c.action === "set_resolution" &&
-            c.width === 442 &&
-            c.height === 960 &&
-            (c.safeArea as Record<string, unknown> | undefined)?.cutoutType === "dynamic_island",
+          (c) => {
+            const sa = c.safeArea as Record<string, unknown> | undefined;
+            return (
+              c.action === "set_resolution" &&
+              c.width === 884 &&
+              c.height === 1920 &&
+              sa?.cutoutType === "dynamic_island" &&
+              Math.abs(Number(sa?.top) - 186 / 2622) < 0.001 &&
+              Math.abs(Number(sa?.bottom) - 102 / 2622) < 0.001
+            );
+          },
         ),
       ).toBe(true),
     );
@@ -1640,20 +1654,20 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
         controlBodies.some(
           (c) =>
             c.action === "set_resolution" &&
-            c.width === 1600 &&
-            c.height === 736 &&
+            c.width === 1920 &&
+            c.height === 884 &&
             ((c.safeArea as Record<string, unknown> | undefined)?.left as number) > 0,
         ),
       ).toBe(true),
     );
 
-    // 4. Select ultra-wide 21:9 (3440x1440) and 32:9 (3840x1080) & custom resolution
+    // 4. Select ultra-wide 21:9 (3440x1440), 32:9 (3840x1080 / 5120x1440) & custom high-res/standard resolutions
     await user.click(screen.getByTestId("preview-device-dropdown-trigger"));
     await user.click(await screen.findByTestId("preview-device-option-desktop-21-9-uwqhd"));
     await waitFor(() =>
       expect(
         controlBodies.some(
-          (c) => c.action === "set_resolution" && c.width === 1600 && c.height === 670,
+          (c) => c.action === "set_resolution" && c.width === 1920 && c.height === 804,
         ),
       ).toBe(true),
     );
@@ -1662,7 +1676,31 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     await waitFor(() =>
       expect(
         controlBodies.some(
-          (c) => c.action === "set_resolution" && c.width === 1600 && c.height === 450,
+          (c) => c.action === "set_resolution" && c.width === 1920 && c.height === 540,
+        ),
+      ).toBe(true),
+    );
+    await user.click(screen.getByTestId("preview-device-dropdown-trigger"));
+    await user.click(await screen.findByTestId("preview-device-option-desktop-32-9-dqhd"));
+    await waitFor(() =>
+      expect(
+        controlBodies.filter(
+          (c) => c.action === "set_resolution" && c.width === 1920 && c.height === 540,
+        ).length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+    await user.click(screen.getByTestId("preview-device-dropdown-trigger"));
+    const wInputTall = await screen.findByTestId("preview-custom-width-input");
+    const hInputTall = await screen.findByTestId("preview-custom-height-input");
+    await user.clear(wInputTall);
+    await user.type(wInputTall, "1206");
+    await user.clear(hInputTall);
+    await user.type(hInputTall, "2622");
+    await user.click(screen.getByTestId("preview-custom-apply-btn"));
+    await waitFor(() =>
+      expect(
+        controlBodies.some(
+          (c) => c.action === "set_resolution" && c.width === 884 && c.height === 1920,
         ),
       ).toBe(true),
     );

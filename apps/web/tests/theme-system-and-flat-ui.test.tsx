@@ -453,8 +453,8 @@ describe("4. Flat / No-Box UI & Visual Polish Regression Guards", () => {
       "utf8",
     );
     expect(preview).not.toContain("lg:hidden gs-badge gs-badge-neutral");
-    expect(preview).toContain("w-[312px]");
-    expect(preview).toContain("max-h-[min(500px,calc(100vh-148px))]");
+    expect(preview).toContain("w-[360px]");
+    expect(preview).toContain("max-h-[min(540px,calc(100vh-148px))]");
 
     const unityPlugin = fs.readFileSync(
       path.join(WEB_ROOT, "src/lib/plugins/builtin/UnityGamePreviewPlugin.tsx"),

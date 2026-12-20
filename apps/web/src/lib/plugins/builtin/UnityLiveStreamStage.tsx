@@ -48,6 +48,7 @@ import {
   getViewportAspectRatio,
   resolveDefaultViewportFromInspection,
   resolveNormalizedSafeAreaPayload,
+  resolveRenderScaleDescription,
   resolveScaledDeviceOverlayGeometry,
   resolveTargetUnityResolution,
 } from "./unity-live-viewport";
@@ -1217,6 +1218,15 @@ export function UnityLiveStreamStage({
     });
   }, [inspection?.scenes]);
 
+  const renderScaleHint = useMemo(
+    () =>
+      resolveRenderScaleDescription(
+        viewport,
+        activeFrameSize ?? resolveTargetUnityResolution(viewport, stageSize, 1),
+      ),
+    [activeFrameSize, stageSize, viewport],
+  );
+
   const errorCount = useMemo(
     () =>
       consoleEntries.filter(
@@ -1296,7 +1306,11 @@ export function UnityLiveStreamStage({
             {resolveTransportLabel(displayedTransport)}
           </span>
           {liveStatus && isStreamActive && (
-            <span className="font-mono text-[var(--gs-terminal-muted)] tabular-nums">
+            <span
+              data-testid="unity-live-resolution-meta"
+              title={renderScaleHint ?? undefined}
+              className="font-mono text-[var(--gs-terminal-muted)] tabular-nums"
+            >
               {liveStatus.fps} FPS ·{" "}
               {lastFrameSize?.width ?? liveStatus.width}×
               {lastFrameSize?.height ?? liveStatus.height} ·{" "}

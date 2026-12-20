@@ -47,6 +47,9 @@ namespace GameStudio.Preview.Live
         private const uint FRAME_MAGIC = 0x47535546u; // "GSUF"
         private const byte CODEC_JPEG = 1;
         private const byte CODEC_H264 = 2;
+        private const int MAX_CAPTURE_DIM = 5120;
+        private const int H264_MAX_WIDTH = 3840;
+        private const int H264_MAX_HEIGHT = 2160;
         private const int MJPEG_MAX_WIDTH = 1280;
         private const int MJPEG_MAX_HEIGHT = 720;
         private const int MJPEG_MAX_FPS = 24;
@@ -317,8 +320,8 @@ namespace GameStudio.Preview.Live
                 else if (a == "-gsProjectId" && !string.IsNullOrEmpty(next)) cfg.projectId = next;
                 else if (a == "-gsFps" && int.TryParse(next, out int f)) cfg.fps = Mathf.Clamp(f, 5, 120);
                 else if (a == "-gsQuality" && int.TryParse(next, out int q)) cfg.quality = Mathf.Clamp(q, 30, 95);
-                else if (a == "-gsWidth" && int.TryParse(next, out int w)) cfg.width = Mathf.Clamp(w, 320, 3840);
-                else if (a == "-gsHeight" && int.TryParse(next, out int h)) cfg.height = Mathf.Clamp(h, 240, 2160);
+                else if (a == "-gsWidth" && int.TryParse(next, out int w)) cfg.width = Mathf.Clamp(w, 320, MAX_CAPTURE_DIM);
+                else if (a == "-gsHeight" && int.TryParse(next, out int h)) cfg.height = Mathf.Clamp(h, 240, MAX_CAPTURE_DIM);
             }
             if (cfg.port > 0 && !string.IsNullOrEmpty(cfg.token))
             {
@@ -384,8 +387,8 @@ namespace GameStudio.Preview.Live
                         cfg.carrier = "editor_attach";
                         cfg.fps = parsed.targetFps > 0 ? Mathf.Clamp(parsed.targetFps, 5, 120) : 24;
                         cfg.quality = parsed.quality > 0 ? Mathf.Clamp(parsed.quality, 30, 95) : 75;
-                        cfg.width = parsed.width > 0 ? Mathf.Clamp(parsed.width, 160, 3840) : 1280;
-                        cfg.height = parsed.height > 0 ? Mathf.Clamp(parsed.height, 120, 2160) : 720;
+                        cfg.width = parsed.width > 0 ? Mathf.Clamp(parsed.width, 160, MAX_CAPTURE_DIM) : 1280;
+                        cfg.height = parsed.height > 0 ? Mathf.Clamp(parsed.height, 120, MAX_CAPTURE_DIM) : 720;
                         cfg.hasSafeArea = parsed.hasSafeArea;
                         cfg.safeTop = parsed.safeTop;
                         cfg.safeBottom = parsed.safeBottom;
@@ -402,7 +405,7 @@ namespace GameStudio.Preview.Live
             return false;
         }
 
-        private static void FitWithinBoxPreservingAspect(int w, int h, int maxW, int maxH, out int outW, out int outH)
+        internal static void FitWithinBoxPreservingAspect(int w, int h, int maxW, int maxH, out int outW, out int outH)
         {
             int safeMaxW = Mathf.Max(160, (maxW / 2) * 2);
             int safeMaxH = Mathf.Max(120, (maxH / 2) * 2);
@@ -417,6 +420,22 @@ namespace GameStudio.Preview.Live
             int sh = Mathf.RoundToInt((h * scale) / 2f) * 2;
             outW = Mathf.Clamp(sw, 160, safeMaxW);
             outH = Mathf.Clamp(sh, 120, safeMaxH);
+        }
+
+        internal static void FitStreamResolution(int w, int h, string mode, out int outW, out int outH)
+        {
+            if (mode == "mjpeg_binary" || mode == "native_and_mjpeg")
+            {
+                FitWithinBoxPreservingAspect(w, h, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out outW, out outH);
+            }
+            else if (mode == "hw_h264" || mode == "native_and_h264")
+            {
+                FitWithinBoxPreservingAspect(w, h, H264_MAX_WIDTH, H264_MAX_HEIGHT, out outW, out outH);
+            }
+            else
+            {
+                FitWithinBoxPreservingAspect(w, h, MAX_CAPTURE_DIM, MAX_CAPTURE_DIM, out outW, out outH);
+            }
         }
 
         private void GetDisplaySafeWindowBounds(out int maxW, out int maxH)
@@ -446,8 +465,8 @@ namespace GameStudio.Preview.Live
                 dispW = 1920;
                 dispH = 1080;
             }
-            maxW = Mathf.Clamp(dispW - 64, 320, 3840);
-            maxH = Mathf.Clamp(dispH - 120, 240, 2160);
+            maxW = Mathf.Clamp(dispW - 64, 320, MAX_CAPTURE_DIM);
+            maxH = Mathf.Clamp(dispH - 120, 240, MAX_CAPTURE_DIM);
         }
 
         private void RecloakBackgroundWindowIfNeeded()
@@ -500,8 +519,8 @@ namespace GameStudio.Preview.Live
         {
             try
             {
-                int w = Mathf.Clamp((width / 2) * 2, 160, 3840);
-                int h = Mathf.Clamp((height / 2) * 2, 120, 2160);
+                int w = Mathf.Clamp((width / 2) * 2, 160, MAX_CAPTURE_DIM);
+                int h = Mathf.Clamp((height / 2) * 2, 120, MAX_CAPTURE_DIM);
                 const string label = "GameStudio Preview";
                 var editorAsm = typeof(Editor).Assembly;
                 var gameViewType = editorAsm.GetType("UnityEditor.GameView");
@@ -654,8 +673,8 @@ namespace GameStudio.Preview.Live
 
         private void ApplyPlayerResolution(int requestedW, int requestedH)
         {
-            int reqW = requestedW > 0 ? Mathf.Clamp(requestedW, 160, 3840) : _captureWidth;
-            int reqH = requestedH > 0 ? Mathf.Clamp(requestedH, 120, 2160) : _captureHeight;
+            int reqW = requestedW > 0 ? Mathf.Clamp(requestedW, 160, MAX_CAPTURE_DIM) : _captureWidth;
+            int reqH = requestedH > 0 ? Mathf.Clamp(requestedH, 120, MAX_CAPTURE_DIM) : _captureHeight;
             int targetW = (reqW / 2) * 2;
             int targetH = (reqH / 2) * 2;
             if (_carrier == "standalone_player")
@@ -663,18 +682,9 @@ namespace GameStudio.Preview.Live
                 GetDisplaySafeWindowBounds(out int maxWinW, out int maxWinH);
                 FitWithinBoxPreservingAspect(targetW, targetH, maxWinW, maxWinH, out targetW, out targetH);
             }
-            _captureWidth = Mathf.Clamp(targetW, 160, 3840);
-            _captureHeight = Mathf.Clamp(targetH, 120, 2160);
-            bool usesMjpeg = _captureMode == "mjpeg_binary" || _captureMode == "native_and_mjpeg";
-            if (usesMjpeg)
-            {
-                FitWithinBoxPreservingAspect(_captureWidth, _captureHeight, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out _streamWidth, out _streamHeight);
-            }
-            else
-            {
-                _streamWidth = _captureWidth;
-                _streamHeight = _captureHeight;
-            }
+            _captureWidth = Mathf.Clamp(targetW, 160, MAX_CAPTURE_DIM);
+            _captureHeight = Mathf.Clamp(targetH, 120, MAX_CAPTURE_DIM);
+            FitStreamResolution(_captureWidth, _captureHeight, _captureMode, out _streamWidth, out _streamHeight);
             if (_carrier == "standalone_player")
             {
                 try
@@ -726,16 +736,7 @@ namespace GameStudio.Preview.Live
             _captureHeight = actualH;
             _lastAppliedWindowWidth = actualW;
             _lastAppliedWindowHeight = actualH;
-            bool usesMjpeg = _captureMode == "mjpeg_binary" || _captureMode == "native_and_mjpeg";
-            if (usesMjpeg)
-            {
-                FitWithinBoxPreservingAspect(_captureWidth, _captureHeight, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out _streamWidth, out _streamHeight);
-            }
-            else
-            {
-                _streamWidth = _captureWidth;
-                _streamHeight = _captureHeight;
-            }
+            FitStreamResolution(_captureWidth, _captureHeight, _captureMode, out _streamWidth, out _streamHeight);
             RecloakBackgroundWindowIfNeeded();
             UpdateSimulatedSafeAreaRect();
             ApplyNativeConfig();
@@ -913,8 +914,8 @@ namespace GameStudio.Preview.Live
                 backgroundEditor = resolvedBg,
                 fps = Mathf.Clamp(fps > 0 ? fps : 24, 5, 120),
                 quality = Mathf.Clamp(quality > 0 ? quality : 75, 30, 95),
-                width = Mathf.Clamp(width > 0 ? width : 1280, 160, 3840),
-                height = Mathf.Clamp(height > 0 ? height : 720, 120, 2160),
+                width = Mathf.Clamp(width > 0 ? width : 1280, 160, MAX_CAPTURE_DIM),
+                height = Mathf.Clamp(height > 0 ? height : 720, 120, MAX_CAPTURE_DIM),
                 hasSafeArea = hasSafeArea,
                 safeTop = safeTop,
                 safeBottom = safeBottom,
@@ -1008,10 +1009,10 @@ namespace GameStudio.Preview.Live
                 var cfg = new GsBridgeConfig
                 {
                     mode = ParseModeId(_captureMode),
-                    surface_width = (uint)Mathf.Clamp(_captureWidth, 160, 3840),
-                    surface_height = (uint)Mathf.Clamp(_captureHeight, 120, 2160),
-                    stream_width = (uint)Mathf.Clamp(_streamWidth, 160, 3840),
-                    stream_height = (uint)Mathf.Clamp(_streamHeight, 120, 2160),
+                    surface_width = (uint)Mathf.Clamp(_captureWidth, 160, MAX_CAPTURE_DIM),
+                    surface_height = (uint)Mathf.Clamp(_captureHeight, 120, MAX_CAPTURE_DIM),
+                    stream_width = (uint)Mathf.Clamp(_streamWidth, 160, MAX_CAPTURE_DIM),
+                    stream_height = (uint)Mathf.Clamp(_streamHeight, 120, MAX_CAPTURE_DIM),
                     stream_fps = (uint)Mathf.Clamp(_streamFps, 5, 120),
                     bitrate_kbps = (uint)Mathf.Clamp(_bitrateKbps, 500, 25000),
                     quality = Mathf.Clamp(_jpegQuality, 30, 95),
@@ -1329,18 +1330,18 @@ namespace GameStudio.Preview.Live
                 _lastCaptureProgressTime = Time.unscaledTime;
             }
 
-            if (cmd.surfaceWidth > 0) _captureWidth = Mathf.Clamp(cmd.surfaceWidth, 160, 3840);
-            if (cmd.surfaceHeight > 0) _captureHeight = Mathf.Clamp(cmd.surfaceHeight, 120, 2160);
-            if (cmd.streamWidth > 0) _streamWidth = Mathf.Clamp(cmd.streamWidth, 160, 3840);
-            if (cmd.streamHeight > 0) _streamHeight = Mathf.Clamp(cmd.streamHeight, 120, 2160);
+            if (cmd.surfaceWidth > 0) _captureWidth = Mathf.Clamp(cmd.surfaceWidth, 160, MAX_CAPTURE_DIM);
+            if (cmd.surfaceHeight > 0) _captureHeight = Mathf.Clamp(cmd.surfaceHeight, 120, MAX_CAPTURE_DIM);
+            if (cmd.streamWidth > 0) _streamWidth = Mathf.Clamp(cmd.streamWidth, 160, MAX_CAPTURE_DIM);
+            if (cmd.streamHeight > 0) _streamHeight = Mathf.Clamp(cmd.streamHeight, 120, MAX_CAPTURE_DIM);
             if (cmd.streamFps > 0) _streamFps = Mathf.Clamp(cmd.streamFps, 5, 120);
             if (cmd.bitrateKbps > 0) _bitrateKbps = Mathf.Clamp(cmd.bitrateKbps, 500, 25000);
             if (cmd.quality > 0) _jpegQuality = Mathf.Clamp(cmd.quality, 30, 95);
 
+            FitStreamResolution(_streamWidth, _streamHeight, _captureMode, out _streamWidth, out _streamHeight);
             bool usesMjpeg = _captureMode == "mjpeg_binary" || _captureMode == "native_and_mjpeg";
             if (usesMjpeg)
             {
-                FitWithinBoxPreservingAspect(_streamWidth, _streamHeight, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out _streamWidth, out _streamHeight);
                 _streamFps = Mathf.Min(_streamFps, MJPEG_MAX_FPS);
             }
 
@@ -1991,8 +1992,8 @@ namespace GameStudio.Preview.Live
         private void ProcessPendingSnapshot(string requestId)
         {
             SyncActualScreenResolutionIfDiverged(false);
-            int cw = Mathf.Clamp(_captureWidth, 160, 3840);
-            int ch = Mathf.Clamp(_captureHeight, 120, 2160);
+            int cw = Mathf.Clamp(_captureWidth, 160, MAX_CAPTURE_DIM);
+            int ch = Mathf.Clamp(_captureHeight, 120, MAX_CAPTURE_DIM);
             FitWithinBoxPreservingAspect(cw, ch, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out int w, out int h);
             EnsureRenderTarget(ref _captureRt, cw, ch);
             bool usedOffscreenCamera = CaptureFrameIntoTarget(_captureRt, false);
@@ -2074,8 +2075,8 @@ namespace GameStudio.Preview.Live
                 _nextCaptureTime = now + (1f / Mathf.Max(5, intervalFps));
 
                 SyncActualScreenResolutionIfDiverged(true);
-                int w = Mathf.Clamp(_captureWidth, 160, 3840);
-                int h = Mathf.Clamp(_captureHeight, 120, 2160);
+                int w = Mathf.Clamp(_captureWidth, 160, MAX_CAPTURE_DIM);
+                int h = Mathf.Clamp(_captureHeight, 120, MAX_CAPTURE_DIM);
                 EnsureRenderTarget(ref _captureRt, w, h);
                 bool usedOffscreenCamera = CaptureFrameIntoTarget(_captureRt, true);
 
@@ -2459,6 +2460,9 @@ namespace GameStudio.Preview.Live
         private const byte CHANNEL_VIDEO = 2;
         private const uint FRAME_MAGIC = 0x47535546u; // "GSUF"
         private const byte CODEC_JPEG = 1;
+        private const int MAX_CAPTURE_DIM = 5120;
+        private const int H264_MAX_WIDTH = 3840;
+        private const int H264_MAX_HEIGHT = 2160;
         private const int MJPEG_MAX_WIDTH = 1280;
         private const int MJPEG_MAX_HEIGHT = 720;
         private const int MJPEG_MAX_FPS = 24;
@@ -2603,7 +2607,7 @@ namespace GameStudio.Preview.Live
 
         private const string AUTO_PLAY_SESSION_KEY = "GameStudio.LivePreview.AutoEnteredPlay";
         private const string AUTO_PLAY_TOKEN_KEY = "GameStudio.LivePreview.AutoPlayToken";
-        private const int COMPILED_BRIDGE_VERSION = 3;
+        private const int COMPILED_BRIDGE_VERSION = 4;
 
         private static double _nextPollTime;
         private static double _nextCaptureTime;
@@ -3067,10 +3071,10 @@ namespace GameStudio.Preview.Live
                 var cfg = new GsBridgeConfig
                 {
                     mode = ParseModeId(_captureMode),
-                    surface_width = (uint)Mathf.Clamp(_captureWidth, 160, 3840),
-                    surface_height = (uint)Mathf.Clamp(_captureHeight, 120, 2160),
-                    stream_width = (uint)Mathf.Clamp(_streamWidth, 160, 3840),
-                    stream_height = (uint)Mathf.Clamp(_streamHeight, 120, 2160),
+                    surface_width = (uint)Mathf.Clamp(_captureWidth, 160, MAX_CAPTURE_DIM),
+                    surface_height = (uint)Mathf.Clamp(_captureHeight, 120, MAX_CAPTURE_DIM),
+                    stream_width = (uint)Mathf.Clamp(_streamWidth, 160, MAX_CAPTURE_DIM),
+                    stream_height = (uint)Mathf.Clamp(_streamHeight, 120, MAX_CAPTURE_DIM),
                     stream_fps = (uint)Mathf.Clamp(_streamFps, 5, 120),
                     bitrate_kbps = (uint)Mathf.Clamp(_bitrateKbps, 500, 25000),
                     quality = Mathf.Clamp(_jpegQuality, 30, 95),
@@ -3093,10 +3097,9 @@ namespace GameStudio.Preview.Live
             _targetFps = attach.targetFps > 0 ? Mathf.Clamp(attach.targetFps, 5, MJPEG_MAX_FPS) : 20;
             _streamFps = _targetFps;
             _jpegQuality = attach.quality > 0 ? Mathf.Clamp(attach.quality, 30, 95) : 75;
-            _captureWidth = attach.width > 0 ? Mathf.Clamp(attach.width, 320, 3840) : 1280;
-            _captureHeight = attach.height > 0 ? Mathf.Clamp(attach.height, 240, 2160) : 720;
-            _streamWidth = Mathf.Min(_captureWidth, MJPEG_MAX_WIDTH);
-            _streamHeight = Mathf.Min(_captureHeight, MJPEG_MAX_HEIGHT);
+            _captureWidth = attach.width > 0 ? Mathf.Clamp(attach.width, 320, MAX_CAPTURE_DIM) : 1280;
+            _captureHeight = attach.height > 0 ? Mathf.Clamp(attach.height, 240, MAX_CAPTURE_DIM) : 720;
+            GameStudioLiveBridge.FitStreamResolution(_captureWidth, _captureHeight, _captureMode, out _streamWidth, out _streamHeight);
             _graphicsApi = SystemInfo.graphicsDeviceType.ToString();
             _lastReportedSurfaceGen = 0;
             _lastReportedActiveSlot = -1;
@@ -3235,18 +3238,14 @@ namespace GameStudio.Preview.Live
                 if (!_nativePluginLoaded && requested != "off") requested = "mjpeg_binary";
                 _captureMode = requested;
                 _streamingActive = requested != "off";
-                if (cmd.surfaceWidth > 0) _captureWidth = Mathf.Clamp(cmd.surfaceWidth, 160, 3840);
-                if (cmd.surfaceHeight > 0) _captureHeight = Mathf.Clamp(cmd.surfaceHeight, 120, 2160);
-                if (cmd.streamWidth > 0) _streamWidth = Mathf.Clamp(cmd.streamWidth, 160, 3840);
-                if (cmd.streamHeight > 0) _streamHeight = Mathf.Clamp(cmd.streamHeight, 120, 2160);
+                if (cmd.surfaceWidth > 0) _captureWidth = Mathf.Clamp(cmd.surfaceWidth, 160, MAX_CAPTURE_DIM);
+                if (cmd.surfaceHeight > 0) _captureHeight = Mathf.Clamp(cmd.surfaceHeight, 120, MAX_CAPTURE_DIM);
+                if (cmd.streamWidth > 0) _streamWidth = Mathf.Clamp(cmd.streamWidth, 160, MAX_CAPTURE_DIM);
+                if (cmd.streamHeight > 0) _streamHeight = Mathf.Clamp(cmd.streamHeight, 120, MAX_CAPTURE_DIM);
                 if (cmd.streamFps > 0) _streamFps = Mathf.Clamp(cmd.streamFps, 5, MJPEG_MAX_FPS);
                 if (cmd.bitrateKbps > 0) _bitrateKbps = Mathf.Clamp(cmd.bitrateKbps, 500, 25000);
                 if (cmd.quality > 0) _jpegQuality = Mathf.Clamp(cmd.quality, 30, 95);
-                if (_captureMode == "mjpeg_binary" || _captureMode == "native_and_mjpeg")
-                {
-                    _streamWidth = Mathf.Min(_streamWidth, MJPEG_MAX_WIDTH);
-                    _streamHeight = Mathf.Min(_streamHeight, MJPEG_MAX_HEIGHT);
-                }
+                GameStudioLiveBridge.FitStreamResolution(_streamWidth, _streamHeight, _captureMode, out _streamWidth, out _streamHeight);
                 if (_captureMode == "native_surface" || _captureMode == "native_and_h264" || _captureMode == "native_and_mjpeg")
                 {
                     _lastReportedSurfaceGen = 0;
@@ -3306,20 +3305,17 @@ namespace GameStudio.Preview.Live
                 }
                 else if (cmd.action == "set_resolution")
                 {
-                    if (cmd.width > 0) _captureWidth = Mathf.Clamp((cmd.width / 2) * 2, 160, 3840);
-                    if (cmd.height > 0) _captureHeight = Mathf.Clamp((cmd.height / 2) * 2, 120, 2160);
-                    GameStudioLiveBridge.ApplyEditorGameViewSize(_captureWidth, _captureHeight);
-                    if (_captureMode == "mjpeg_binary" || _captureMode == "native_and_mjpeg")
+                    if (cmd.width > 0 && cmd.height > 0)
                     {
-                        float scale = Mathf.Min(1f, Mathf.Min((float)MJPEG_MAX_WIDTH / _captureWidth, (float)MJPEG_MAX_HEIGHT / _captureHeight));
-                        _streamWidth = Mathf.Clamp(Mathf.RoundToInt((_captureWidth * scale) / 2f) * 2, 160, MJPEG_MAX_WIDTH);
-                        _streamHeight = Mathf.Clamp(Mathf.RoundToInt((_captureHeight * scale) / 2f) * 2, 120, MJPEG_MAX_HEIGHT);
+                        GameStudioLiveBridge.FitWithinBoxPreservingAspect(cmd.width, cmd.height, MAX_CAPTURE_DIM, MAX_CAPTURE_DIM, out _captureWidth, out _captureHeight);
                     }
                     else
                     {
-                        _streamWidth = _captureWidth;
-                        _streamHeight = _captureHeight;
+                        if (cmd.width > 0) _captureWidth = Mathf.Clamp((cmd.width / 2) * 2, 160, MAX_CAPTURE_DIM);
+                        if (cmd.height > 0) _captureHeight = Mathf.Clamp((cmd.height / 2) * 2, 120, MAX_CAPTURE_DIM);
                     }
+                    GameStudioLiveBridge.ApplyEditorGameViewSize(_captureWidth, _captureHeight);
+                    GameStudioLiveBridge.FitStreamResolution(_captureWidth, _captureHeight, _captureMode, out _streamWidth, out _streamHeight);
                     ApplyNativeConfig();
                     SendJson(BuildHelloJson());
                 }
@@ -3377,8 +3373,8 @@ namespace GameStudio.Preview.Live
 
         private static void CaptureEditModeFrame(bool wantsNative, bool wantsH264, bool wantsMjpeg)
         {
-            int w = Mathf.Clamp(_captureWidth, 160, 3840);
-            int h = Mathf.Clamp(_captureHeight, 120, 2160);
+            int w = Mathf.Clamp(_captureWidth, 160, MAX_CAPTURE_DIM);
+            int h = Mathf.Clamp(_captureHeight, 120, MAX_CAPTURE_DIM);
             EnsureRt(ref _captureRt, w, h, 24, RenderTextureFormat.BGRA32);
             if (!RenderEditorCamerasInto(_captureRt)) return;
 
@@ -3401,8 +3397,7 @@ namespace GameStudio.Preview.Live
 
             if (wantsMjpeg && !_readbackPending)
             {
-                int mw = Mathf.Clamp(_streamWidth, 160, MJPEG_MAX_WIDTH);
-                int mh = Mathf.Clamp(_streamHeight, 120, MJPEG_MAX_HEIGHT);
+                GameStudioLiveBridge.FitWithinBoxPreservingAspect(_streamWidth, _streamHeight, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out int mw, out int mh);
                 EnsureRt(ref _mjpegRt, mw, mh, 0, RenderTextureFormat.ARGB32);
                 Graphics.Blit(_captureRt, _mjpegRt);
                 _readbackPending = true;
@@ -3433,10 +3428,9 @@ namespace GameStudio.Preview.Live
 
         private static void CaptureAndSendSnapshot(string requestId)
         {
-            int cw = Mathf.Clamp(_captureWidth, 160, 3840);
-            int ch = Mathf.Clamp(_captureHeight, 120, 2160);
-            int w = Mathf.Clamp(_streamWidth > 0 ? _streamWidth : cw, 160, MJPEG_MAX_WIDTH);
-            int h = Mathf.Clamp(_streamHeight > 0 ? _streamHeight : ch, 120, MJPEG_MAX_HEIGHT);
+            int cw = Mathf.Clamp(_captureWidth, 160, MAX_CAPTURE_DIM);
+            int ch = Mathf.Clamp(_captureHeight, 120, MAX_CAPTURE_DIM);
+            GameStudioLiveBridge.FitWithinBoxPreservingAspect(_streamWidth > 0 ? _streamWidth : cw, _streamHeight > 0 ? _streamHeight : ch, MJPEG_MAX_WIDTH, MJPEG_MAX_HEIGHT, out int w, out int h);
             EnsureRt(ref _captureRt, cw, ch, 24, RenderTextureFormat.BGRA32);
             if (!RenderEditorCamerasInto(_captureRt))
             {

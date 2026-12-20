@@ -11,6 +11,7 @@ function CustomGamePreviewStage({
   record,
   project,
   bezelSizeClass,
+  bezelStyle,
   reloadNonce,
   onBackToChat,
   onCanPreviewChange,
@@ -66,6 +67,7 @@ function CustomGamePreviewStage({
   if (status?.available) {
     return (
       <div
+        style={bezelStyle}
         className={`gs-preview-bezel flex flex-col overflow-hidden rounded-2xl ${bezelSizeClass}`}
       >
         <div className="gs-terminal-header flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2 text-[10.5px]">

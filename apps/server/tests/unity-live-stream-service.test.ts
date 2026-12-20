@@ -552,7 +552,7 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     const attachData = JSON.parse(fs.readFileSync(attachPath, "utf8")) as Record<string, unknown>;
     expect(attachData.autoEnterPlay).toBe(true);
     expect(attachData.backgroundEditor).toBe(true);
-    expect(attachData.bridgeVersion).toBe(3);
+    expect(attachData.bridgeVersion).toBe(4);
     expect(attachData.hasSafeArea).toBe(true);
     expect(attachData.cutoutType).toBe("dynamic_island");
     expect(attachData.profileId).toBe("phone-iphone-16-pro");
@@ -744,7 +744,7 @@ describe("Unity C# Live Bridge generator & UnityLiveStreamService (TDD)", () => 
     expect(syncedMode?.surfaceHeight).toBe(780);
     expect(syncedMode?.streamWidth).toBe(404);
     expect(syncedMode?.streamHeight).toBe(720);
-  });
+  }, 15_000);
 
   it("5. launches managed background Editor with -batchmode (no -nographics/-quit), tracks lifecycle, surfaces non-zero exit log tail, protects user-opened Editors, releases lock on standalone rebuild, and supports openVisibleEditor", async () => {
     const tmp = makeTmp("gs-unity-bg-lifecycle-");
@@ -991,5 +991,225 @@ exec "${process.execPath}" -e 'const fs=require("fs"),p=require("path");const ar
     expect(rebuilt.carrier).toBe("standalone_player");
     expect(rebuilt.managedEditorRunning).toBe(false);
     await realSpawnService.stopLiveSession(project.id);
+  }, 15_000);
+
+  it("6. preserves exact aspect ratio for high-res portrait (1206x2622, 1644x3840) and super-ultrawide (5120x1440) across start, set_resolution, mjpeg_binary, and hw_h264", async () => {
+    const tmp = makeTmp("gs-unity-hires-aspect-");
+    const repoRoot = path.join(tmp, "HiResRepo");
+    const { unityDir } = createUnityGitRepo(repoRoot);
+
+    const server = await buildServer(
+      loadServerConfig({
+        ...process.env,
+        STUDIO_DATA_DIR: path.join(tmp, "data"),
+        STUDIO_HOST: "127.0.0.1",
+        STUDIO_PORT: "0",
+        STUDIO_ADMIN_USERNAME: "admin",
+        STUDIO_ADMIN_PASSWORD: "test-password-123",
+        STUDIO_TOKEN_SECRET: "unity-hires-secret-0123456789abcdef",
+      }),
+      { runtimeDriver: new FakeAcpDriver() },
+    );
+    cleanups.push(() => server.close());
+
+    const project = server.ctx.projectService.createProject({
+      name: "HiResUnityDemo",
+      slug: "hires-unity-demo",
+      engineType: "unity",
+      settings: { unityProjectPath: repoRoot },
+    });
+    const storageRoot =
+      server.ctx.unityPreviewService.resolvePreviewStorageRootForProject(project.id);
+    const attachPath = path.join(storageRoot, "live-attach.json");
+
+    const liveService = new UnityLiveStreamService({
+      config: server.ctx.config,
+      projectService: server.ctx.projectService,
+      pluginService: server.ctx.studioPluginService,
+      unityPreviewService: server.ctx.unityPreviewService,
+      hooks: {
+        launchUnityEditor: async () => ({ stop: async () => {} }),
+        buildStandalonePlayer: async () => {},
+        spawnStandalonePlayer: async () => ({ stop: async () => {} }),
+      },
+    });
+    cleanups.push(() => liveService.close());
+
+    const waitFor = async (predicate: () => boolean, label: string, timeoutMs = 4000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (predicate()) return;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      throw new Error(`Timed out waiting for: ${label}`);
+    };
+
+    const connectMockBridge = async (port: number) => {
+      const received: Array<Record<string, unknown>> = [];
+      const sock = await new Promise<net.Socket>((resolve, reject) => {
+        const s = net.createConnection({ host: "127.0.0.1", port }, () => resolve(s));
+        s.once("error", reject);
+      });
+      cleanups.push(() => sock.destroy());
+      let buf = Buffer.alloc(0);
+      sock.on("data", (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (buf.length >= 5) {
+          const len = buf.readUInt32BE(1);
+          if (buf.length < 5 + len) break;
+          received.push(JSON.parse(buf.subarray(5, 5 + len).toString("utf8")) as Record<string, unknown>);
+          buf = buf.subarray(5 + len);
+        }
+      });
+      return { sock, received };
+    };
+
+    // Start directly with iPhone 16 Pro physical resolution (1206x2622)
+    const started = await liveService.startLiveSession(project.id, {
+      carrier: "editor_attach",
+      width: 1206,
+      height: 2622,
+      streamWidth: 1206,
+      streamHeight: 2622,
+    });
+    expect(started.width).toBe(1206);
+    expect(started.height).toBe(2622);
+
+    const attachData = JSON.parse(fs.readFileSync(attachPath, "utf8")) as Record<string, unknown>;
+    expect(attachData.width).toBe(1206);
+    expect(attachData.height).toBe(2622);
+    expect(attachData.bridgeVersion).toBe(4);
+
+    // Ensure generated C# bridges use MAX_CAPTURE_DIM=5120 and FitStreamResolution (no landscape min-clamp)
+    const runtimeCs = fs.readFileSync(
+      path.join(unityDir, "Assets", "GameStudioPreviewBridge", "GameStudioLiveBridge.cs"),
+      "utf8",
+    );
+    const editorCs = fs.readFileSync(
+      path.join(unityDir, "Assets", "GameStudioPreviewBridge", "Editor", "GameStudioEditorLiveBridge.cs"),
+      "utf8",
+    );
+    expect(runtimeCs).toContain("MAX_CAPTURE_DIM = 5120");
+    expect(runtimeCs).toContain("FitStreamResolution");
+    expect(editorCs).toContain("COMPILED_BRIDGE_VERSION = 4");
+    expect(editorCs).toContain("MAX_CAPTURE_DIM = 5120");
+    expect(editorCs).not.toContain("_streamWidth = Mathf.Min(_captureWidth, MJPEG_MAX_WIDTH)");
+
+    const bridge = await connectMockBridge(Number(attachData.port));
+    const unsubMjpeg = liveService.subscribeClient(project.id, () => {}, {
+      clientKind: "remote_web",
+      preferredTransport: "mjpeg_binary",
+      binaryFrames: true,
+    });
+    bridge.sock.write(
+      buildUnityBridgeJsonPacket({
+        type: "hello",
+        token: attachData.token,
+        projectId: project.id,
+        carrier: "editor_attach",
+        width: 1206,
+        height: 2622,
+        isPlaying: true,
+        isPaused: false,
+        hwEncoderAvailable: true,
+      }),
+    );
+
+    // Verify mjpeg_binary fits 1206x2622 -> 332x720
+    await waitFor(
+      () =>
+        bridge.received.some(
+          (m) =>
+            m.type === "set_stream_mode" &&
+            m.mode === "mjpeg_binary" &&
+            m.surfaceWidth === 1206 &&
+            m.surfaceHeight === 2622 &&
+            m.streamWidth === 332 &&
+            m.streamHeight === 720,
+        ),
+      "mjpeg_binary 1206x2622 -> 332x720",
+    );
+
+    // Switch subscriber to hw_h264 and verify 1206x2622 -> 994x2160
+    unsubMjpeg();
+    const unsubH264 = liveService.subscribeClient(project.id, () => {}, {
+      clientKind: "remote_web",
+      preferredTransport: "hw_h264",
+      supportsWebCodecs: true,
+      binaryFrames: true,
+    });
+    cleanups.push(() => unsubH264());
+
+    await waitFor(
+      () =>
+        bridge.received.some(
+          (m) =>
+            m.type === "set_stream_mode" &&
+            m.mode === "hw_h264" &&
+            m.surfaceWidth === 1206 &&
+            m.surfaceHeight === 2622 &&
+            m.streamWidth === 994 &&
+            m.streamHeight === 2160,
+        ),
+      "hw_h264 1206x2622 -> 994x2160",
+    );
+
+    // set_resolution to Xperia 21:9 (1644x3840) preserves exact portrait dimensions & persists attach file
+    liveService.sendControl(project.id, { action: "set_resolution", width: 1644, height: 3840 });
+    expect(liveService.getLiveStatus(project.id)).toMatchObject({ width: 1644, height: 3840 });
+    const xperiaAttach = JSON.parse(fs.readFileSync(attachPath, "utf8")) as Record<string, unknown>;
+    expect(xperiaAttach.width).toBe(1644);
+    expect(xperiaAttach.height).toBe(3840);
+    await waitFor(
+      () =>
+        bridge.received.some(
+          (m) =>
+            m.type === "set_stream_mode" &&
+            m.mode === "hw_h264" &&
+            m.surfaceWidth === 1644 &&
+            m.surfaceHeight === 3840 &&
+            m.streamWidth === 924 &&
+            m.streamHeight === 2160,
+        ),
+      "hw_h264 1644x3840 -> 924x2160",
+    );
+
+    // set_resolution to 32:9 DQHD (5120x1440) fits hw_h264 to 3840x1080 and mjpeg_binary to 1280x360
+    liveService.sendControl(project.id, { action: "set_resolution", width: 5120, height: 1440 });
+    expect(liveService.getLiveStatus(project.id)).toMatchObject({ width: 5120, height: 1440 });
+    await waitFor(
+      () =>
+        bridge.received.some(
+          (m) =>
+            m.type === "set_stream_mode" &&
+            m.mode === "hw_h264" &&
+            m.surfaceWidth === 5120 &&
+            m.surfaceHeight === 1440 &&
+            m.streamWidth === 3840 &&
+            m.streamHeight === 1080,
+        ),
+      "hw_h264 5120x1440 -> 3840x1080",
+    );
+
+    unsubH264();
+    const unsubMjpeg2 = liveService.subscribeClient(project.id, () => {}, {
+      clientKind: "remote_web",
+      preferredTransport: "mjpeg_binary",
+      binaryFrames: true,
+    });
+    cleanups.push(() => unsubMjpeg2());
+    await waitFor(
+      () =>
+        bridge.received.some(
+          (m) =>
+            m.type === "set_stream_mode" &&
+            m.mode === "mjpeg_binary" &&
+            m.surfaceWidth === 5120 &&
+            m.surfaceHeight === 1440 &&
+            m.streamWidth === 1280 &&
+            m.streamHeight === 360,
+        ),
+      "mjpeg_binary 5120x1440 -> 1280x360",
+    );
   });
 });

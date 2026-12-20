@@ -5,6 +5,7 @@ import {
   type UnityPreviewStatusResponse,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
+import { PreviewDeviceOverlay } from "../../../components/PreviewDeviceOverlay";
 import { api, unityPreviewSandboxUrl } from "../../api";
 import type { GamePreviewPlugin, GamePreviewStageProps } from "../types";
 import { UnityLiveStreamStage, type UnityLiveMode } from "./UnityLiveStreamStage";
@@ -81,6 +82,11 @@ function UnityGamePreviewStage({
   const [modeTouched, setModeTouched] = useState(false);
   const prevProjectIdRef = useRef(project.id);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const webglStageRef = useRef<HTMLDivElement | null>(null);
+  const [webglStageSize, setWebglStageSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
 
   useEffect(() => {
     if (prevProjectIdRef.current !== project.id) {
@@ -155,6 +161,37 @@ function UnityGamePreviewStage({
     setTelemetry(null);
     void loadStatus();
   }, [loadStatus, reloadNonce]);
+
+  const webglAvailable = previewMode === "webgl" && Boolean(status?.build?.available);
+
+  useEffect(() => {
+    if (!webglAvailable) {
+      setWebglStageSize(null);
+      return;
+    }
+    const el = webglStageRef.current;
+    if (!el) return;
+    const sync = (w: number, h: number) => {
+      if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+      const rw = Math.floor(w);
+      const rh = Math.floor(h);
+      setWebglStageSize((prev) =>
+        prev && Math.abs(prev.width - rw) < 2 && Math.abs(prev.height - rh) < 2
+          ? prev
+          : { width: rw, height: rh },
+      );
+    };
+    const rect = el.getBoundingClientRect();
+    sync(rect.width, rect.height);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      sync(entry.contentRect.width, entry.contentRect.height);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [webglAvailable]);
 
   useEffect(() => {
     if (status?.buildJob?.status !== "building") {
@@ -425,7 +462,7 @@ function UnityGamePreviewStage({
               <StudioIcon name="folder-open" size="xs" />
               <span>切换构建目录</span>
             </button>
-            <span className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-[var(--gs-terminal-muted)]">
+            <span className="gs-preview-bezel-meta inline-flex shrink-0 whitespace-nowrap items-center gap-1 text-[var(--gs-terminal-muted)]">
               <StudioIcon name="shield-check" size="xs" />
               <span>WebGL Sandbox</span>
             </span>
@@ -461,7 +498,7 @@ function UnityGamePreviewStage({
           </div>
         )}
 
-        <div className="relative flex-1 min-h-0 w-full">
+        <div ref={webglStageRef} className="relative flex-1 min-h-0 w-full">
           {!iframeLoaded && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-xs text-[var(--gs-terminal-muted)]">
               <StudioIcon name="loader" size="sm" spin />
@@ -479,6 +516,13 @@ function UnityGamePreviewStage({
             onLoad={() => setIframeLoaded(true)}
             className="block h-full w-full border-0 bg-transparent"
           />
+          {webglStageSize && webglStageSize.width > 0 && webglStageSize.height > 0 && (
+            <PreviewDeviceOverlay
+              viewport={viewport}
+              width={webglStageSize.width}
+              height={webglStageSize.height}
+            />
+          )}
         </div>
       </div>
     );
