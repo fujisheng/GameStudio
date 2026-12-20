@@ -293,7 +293,7 @@ export async function registerUpdateRoutes(
         ctx.wsHub.broadcastToWeb(null, {
           type: "server.restarting",
           reason: `${reason}:draining`,
-          mode: "drain",
+          mode: "self_respawn",
           serverVersion: ctx.updateDistributionService.serverVersion,
           activeTasksCount: preContinuity.activeTasksCount,
           runningWorkersCount: preContinuity.runningWorkersCount,

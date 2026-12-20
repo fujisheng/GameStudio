@@ -7702,8 +7702,8 @@ export class SchedulingOrchestrator {
     }
     if (this.drainingForRestart) {
       throw new EffectLaterError(
-        "Server is draining for graceful restart; deferring new assignment launch",
         1_000,
+        "Server is draining for graceful restart; deferring new assignment launch",
       );
     }
     if (!this.started) {

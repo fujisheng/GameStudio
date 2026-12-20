@@ -465,7 +465,6 @@ export class MergeQueueService {
     }
     this.updateQueueRow(ticketId, {
       status: "merged",
-      requireApproval: false,
       mergedCommitSha: finalSha,
       mergedAt: now,
       lastError: null,
@@ -1386,6 +1385,22 @@ export class MergeQueueService {
     return check.exitCode !== 0;
   }
 
+  private isHydratedNodeModulesStatusLine(
+    rootReal: string,
+    wtReal: string,
+    statusLine: string,
+  ): boolean {
+    const rawPath = statusLine.slice(3).trim();
+    const cleanPath = rawPath.includes(" -> ")
+      ? rawPath.split(" -> ").pop()!.trim()
+      : rawPath;
+    return this.isHydratedNodeModulesSymlink(
+      rootReal,
+      wtReal,
+      cleanPath.replace(/^"|"$/g, ""),
+    );
+  }
+
   private isHydratedNodeModulesSymlink(
     rootReal: string,
     wtReal: string,
@@ -2040,7 +2055,7 @@ export class MergeQueueService {
             `Merge ${params.mergeTarget} for ${params.ticketId}`,
           ]);
           if (!commitRes.ok) {
-            lastFailureSummary = `L1 提交合并结果失败: ${commitRes.stderr || "git commit failed"}`;
+            failureSummary = `L1 提交合并结果失败: ${commitRes.stderr || "git commit failed"}`;
             continue;
           }
         }
@@ -2267,7 +2282,12 @@ export class MergeQueueService {
               gateConflictCheck.unmergedFiles.length > 0 ||
               gateConflictCheck.filesWithMarkers.length > 0
             ) {
-              lastFailureSummary = "L1 门禁修复后工作区仍残留未解决冲突标记";
+              return {
+                gateReport,
+                attempts,
+                escalationReason: "functional_conflict",
+                failureSummary: "L1 门禁修复后工作区仍残留未解决冲突标记",
+              };
             } else {
               const st = await runGitExec(wtReal, ["status", "--porcelain"], {
                 throwOnError: false,
