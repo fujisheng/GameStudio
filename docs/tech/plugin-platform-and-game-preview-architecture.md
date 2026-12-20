@@ -1,6 +1,6 @@
 ---
 status: canonical
-version: 2.0
+version: 3.0
 doc_type: architecture
 wiki: true
 ---
@@ -98,3 +98,30 @@ stateDiagram-v2
    - **统一宿主接入（`apps/server/src/plugins/unity-preview/plugin.ts`）**：通过 `StudioPluginHost` 挂载 `/api/projects/:projectId/plugins/unity-preview/live/*`、单端口 WebSocket 通道 `/ws/plugins/gs.unity-game-preview/live?projectId=...`（带 `canUserAccessProject` 权限校验）与 Worker 专属 MCP 服务 `gs-unity-preview`（严格限制仅 `worker`/`explorer`/`integrator` 可见，总控角色一律 `403 FORBIDDEN_ROLE`）。
 3. **前端双模工作台（`UnityGamePreviewPlugin.tsx` + `UnityLiveStreamStage.tsx`）**：
    - 在现有预览舞台头内提供 `WebGL 沙箱` / `原生实时推流` 双模切换（默认保留 WebGL 沙箱体验零回退），Live 模式提供双载体切换、增量构建终端日志、交互式 `<canvas>` 键鼠转发、Play/Pause/Step/Reload/Scene 切换（`StudioSelect`）、截帧落盘与实时 Console 抽屉。
+
+## 6. v3.0 升级：双通道零拷贝原生视口 + 硬件 H.264 + Relay Binary Tunnel v2 + Plain-HTTP LAN MSE
+
+`gs.unity-game-preview` v3.0.0 在 v2.0 双模架构上进一步消除 CPU Readback 与 Base64/JSON 传输瓶颈，打通本机桌面零拷贝 60 FPS 直渲染、跨端硬件 H.264 低延迟编码与无 HTTPS 局域网 MSE 播放闭环：
+
+1. **三档传输模式与协议契约（`packages/protocol/src/unity-live-preview.ts`）**：
+   - 支持 `auto`（自动择优）、`native_surface`（本地原生零拷贝）、`hw_h264`（硬件编码 H.264）与 `mjpeg_binary`（二进制 JPEG 兜底），采集状态由服务端通过 `captureMode`（`off | native_surface | hw_h264 | mjpeg_binary | native_and_h264 | native_and_mjpeg`）与 `subscriber_state` 逐订阅者下发。
+   - 统一保留 16 字节大端头 `GSUF` 二进制帧协议（Magic `0x47535546`，Codec `1=JPEG / 2=H264_ANNEX_B`，Flags `keyframe | sps_pps_prepended`），前端通过 `ws.binaryType = "arraybuffer"` 零拷贝解析。
+2. **原生 GPU 桥接插件与无窗口后台 Standalone Player（`native/unity-bridge/` + `scripts/build-unity-native-bridge.mjs`）**：
+   - **macOS**：`native/unity-bridge/macos/gs_unity_bridge_macos.mm` 基于 Metal + 双缓冲 `IOSurface` 零拷贝共享纹理 + VideoToolbox 硬件 H.264（Annex-B）编码，支持后台隐藏 `LSUIElement` Standalone Player 保持 60 FPS 无休眠运行。
+   - **Windows**：`native/unity-bridge/windows/gs_unity_bridge_win.cpp` 基于 D3D11 + Named DXGI 共享纹理（`Local\GameStudioUnitySurface_*`）+ Media Foundation 异步硬件 H.264 编码，处理 MSAA SRGB 解析与多级 mip 拷贝。
+   - 公共无锁环形包缓冲位于 `native/unity-bridge/common/packet_ring.hpp`，由 `bridge-generator.ts` 自动按需部署并写入 `.git/info/exclude`。
+3. **Tauri 桌面端零拷贝原生视口宿主（`apps/desktop/src-tauri/`）**：
+   - Rust 控制与校验层：`src/unity_native_surface.rs` 提供 `unity_native_surface_capabilities`、`unity_native_surface_attach`、`unity_native_surface_update_rect`、`unity_native_surface_detach` 四个 IPC 命令，覆盖状态机防重复回收、双缓冲 `activeSlot` 热更新、Windows `sharedName` 白名单校验、DPI 物理像素换算与主线程同步派发。
+   - 平台渲染层：`native/macos_surface_host.mm`（`NSView` / `IOSurface` 翻转坐标映射）与 `native/windows_surface_host.cpp`（Win32 子窗口 DXGI 合成、UI 线程设备重置与 `MWMO_INPUTAVAILABLE` 消息泵防死锁）。
+4. **服务端单编码器仲裁与按需快照（`apps/server/src/plugins/unity-preview/`）**：
+   - `live-stream-service.ts` 与 `plugin.ts` 按订阅者能力（`clientKind`、`preferredTransport`、`supportsWebCodecs`、`supportsMseH264`、`binaryFrames`）动态计算 `effectiveTransport` 与 `captureMode`：本地桌面满足条件时优先直通 `native_surface`；远程订阅者满足硬件解码能力时优先 `hw_h264`，若存在仅支持 JPEG 的远程端则遵循**单远程编码器原则**统一下调远端流为 `mjpeg_binary`（不影响本地 `native_surface`）；支持 `set_transport` 动态切换、`request_keyframe` 关键帧请求与按需截帧快照。
+5. **Relay Binary Tunnel v2（`packages/protocol/src/relay.ts`、`apps/relay/src/relay-server.ts`、`apps/server/src/relay/relay-tunnel-client.ts`）**：
+   - 新增 `GSRB` 二进制隧道帧协议（Magic `0x47535242`），支持向后兼容协商与慢连接 GOP 级背压丢帧保护，避免中转通道积压引发端到端延迟雪崩。
+6. **浏览器多策略解码器（`apps/web/src/lib/plugins/builtin/unity-live-decoder.ts` + `unity-live-fmp4-muxer.ts`）**：
+   - **WebCodecs 硬件解码（`UnityWebCodecsDecoder`）**：在 HTTPS / `localhost` 环境优先启用 `hardwareAcceleration: "prefer-hardware"` + `optimizeForLatency: true`，首帧前丢弃非关键帧，单槽 `VideoFrame` rAF 绘制并在 `finally` 立即 `close()`。
+   - **Plain-HTTP LAN MSE 播放（`Fmp4H264Muxer` + `UnityMseH264Decoder`）**：在无 `VideoDecoder` 的纯 HTTP 局域网环境将 Annex-B H.264 实时封装为 ISO-BMFF fMP4 推入 `<video>` `SourceBuffer`，串行化 `appendBuffer`、追赶直播边缘（lag > 0.25s）并裁剪旧缓冲（> 5s），退出时撤销 ObjectURL。
+   - **二进制 JPEG 兜底（`UnityBinaryJpegDecoder`）**：使用 `createImageBitmap` 单槽合并解码，解码完毕立即 `close()`。
+7. **前端双通道舞台与遮挡守卫（`apps/web/src/lib/runtime.ts` + `useUnityNativeSurface.ts` + `UnityLiveStreamStage.tsx`）**：
+   - `runtime.ts` 封装 `isConnectedToLocalDesktopServer()` 与 `unity_native_surface_*` 类型化 IPC（非 Tauri 环境零副作用）。
+   - `useUnityNativeSurface` 通过 `ResizeObserver` / `scroll` / `resize` rAF 节流同步透明槽位（`unity-native-surface-slot`）几何，并借助 `MutationObserver` 监听 `[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"], [data-gs-overlay="true"]` 与 `document.visibilityState`，一旦出现弹窗/下拉菜单或页面隐藏即刻以 `visible: false` 隐藏原生层，关闭后自动恢复，卸载/失活必触发 `detach`。
+   - `UnityLiveStreamStage` 顶部使用 `StudioSelect`（`testId="unity-live-transport-select"`，全仓零原生 `<select>`）动态发送 `set_transport`，并在 MSE 模式渲染 `<video data-testid="unity-live-mse-video">` + 透明输入叠加层（`unity-live-input-overlay`）回传键鼠事件。

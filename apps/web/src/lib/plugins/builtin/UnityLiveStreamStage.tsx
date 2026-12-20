@@ -11,17 +11,32 @@ import {
 } from "react";
 import type {
   Project,
+  UnityLiveCaptureMode,
   UnityLiveCarrier,
   UnityLiveClientWsMessage,
   UnityLiveConsoleEntry,
   UnityLiveControlBody,
   UnityLiveServerWsEvent,
   UnityLiveStatus,
+  UnityLiveTransport,
   UnityProjectInspection,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
 import { StudioSelect } from "../../../components/ui/StudioSelect";
 import { api, resolveUnityLiveWsUrl } from "../../api";
+import {
+  getUnityNativeSurfaceCapabilities,
+  isConnectedToLocalDesktopServer,
+  type UnityNativeSurfaceCapabilities,
+} from "../../runtime";
+import {
+  detectBrowserH264DecodeCapabilities,
+  parseGsufBinaryFrame,
+  UnityBinaryJpegDecoder,
+  UnityMseH264Decoder,
+  UnityWebCodecsDecoder,
+} from "./unity-live-decoder";
+import { useUnityNativeSurface } from "./useUnityNativeSurface";
 
 export interface UnityLiveStreamStageProps {
   project: Project;
@@ -57,12 +72,35 @@ function extractSceneShortName(scenePath: string): string {
   return base.replace(/\.unity$/i, "");
 }
 
+const TRANSPORT_OPTIONS: ReadonlyArray<{
+  value: UnityLiveTransport;
+  label: string;
+}> = [
+  { value: "auto", label: "自动择优" },
+  { value: "native_surface", label: "本地原生 (0延迟)" },
+  { value: "hw_h264", label: "硬件编码 H.264" },
+  { value: "mjpeg_binary", label: "兼容 JPEG" },
+];
+
+function resolveTransportLabel(transport: UnityLiveTransport): string {
+  switch (transport) {
+    case "native_surface":
+      return "本地原生 (0延迟)";
+    case "hw_h264":
+      return "硬件编码 H.264";
+    case "mjpeg_binary":
+      return "兼容 JPEG";
+    default:
+      return "自动择优";
+  }
+}
+
 function computeNormalizedCoords(
-  canvas: HTMLCanvasElement,
+  el: HTMLElement,
   clientX: number,
   clientY: number,
 ): { x: number; y: number } {
-  const rect = canvas.getBoundingClientRect();
+  const rect = el.getBoundingClientRect();
   if (!rect || rect.width <= 0 || rect.height <= 0) {
     return { x: 0.5, y: 0.5 };
   }
@@ -74,6 +112,7 @@ function computeNormalizedCoords(
 /**
  * Unity 原生实时画面推流（Live）舞台组件：
  * - 双载体：附着运行中 Unity Editor（零编译） / 后台无头 Standalone Player（免开 Editor）；
+ * - 双通道：本地桌面零拷贝原生层（IOSurface / DXGI） + 硬件 H.264（WebCodecs / LAN MSE） + 二进制 JPEG 兜底；
  * - 复用单端口 WsHub 通道（/ws/plugins/gs.unity-game-preview/live?projectId=...），实时渲染画面帧并回传键鼠事件；
  * - 支持 Play/Pause/Step/Reload/Scene 切换、截帧落盘与实时 Console 抽屉。
  */
@@ -90,6 +129,13 @@ export function UnityLiveStreamStage({
     inspection?.editorRunning ? "editor_attach" : "standalone_player",
   );
   const [carrierTouched, setCarrierTouched] = useState(false);
+  const [preferredTransport, setPreferredTransport] =
+    useState<UnityLiveTransport>("auto");
+  const [effectiveTransport, setEffectiveTransport] =
+    useState<UnityLiveTransport | null>(null);
+  const [, setCaptureMode] = useState<UnityLiveCaptureMode>("off");
+  const [nativeCaps, setNativeCaps] =
+    useState<UnityNativeSurfaceCapabilities | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -104,13 +150,100 @@ export function UnityLiveStreamStage({
   } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const nativeSlotRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const webCodecsDecoderRef = useRef<UnityWebCodecsDecoder | null>(null);
+  const webCodecsCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mseDecoderRef = useRef<UnityMseH264Decoder | null>(null);
+  const mseVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const jpegDecoderRef = useRef<UnityBinaryJpegDecoder | null>(null);
+  const jpegCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastMoveSentAtRef = useRef(0);
+  const lastKeyframeReqAtRef = useRef(0);
 
-  const webCodecsReady = useMemo(
-    () => typeof window !== "undefined" && "VideoDecoder" in window,
-    [],
+  const decodeCaps = useMemo(() => detectBrowserH264DecodeCapabilities(), []);
+  const isLocalDesktop = useMemo(() => isConnectedToLocalDesktopServer(), []);
+
+  const preferredTransportRef = useRef<UnityLiveTransport>(preferredTransport);
+  const effectiveClientKindRef = useRef<"desktop_local" | "remote_web">(
+    isLocalDesktop ? "desktop_local" : "remote_web",
   );
+
+  preferredTransportRef.current = preferredTransport;
+
+  const updateFrameSize = useCallback((width: number, height: number) => {
+    if (width <= 0 || height <= 0) return;
+    setLastFrameSize((prev) =>
+      prev && prev.width === width && prev.height === height
+        ? prev
+        : { width, height },
+    );
+  }, []);
+
+  const sendWsMessage = useCallback((msg: UnityLiveClientWsMessage): boolean => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    try {
+      ws.send(JSON.stringify(msg));
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const requestKeyframeThrottled = useCallback(() => {
+    const now = performance.now();
+    if (now - lastKeyframeReqAtRef.current < 500) {
+      return;
+    }
+    lastKeyframeReqAtRef.current = now;
+    sendWsMessage({ type: "request_keyframe" });
+  }, [sendWsMessage]);
+
+  const disposeDecoders = useCallback(() => {
+    webCodecsDecoderRef.current?.dispose();
+    webCodecsDecoderRef.current = null;
+    webCodecsCanvasRef.current = null;
+
+    mseDecoderRef.current?.dispose();
+    mseDecoderRef.current = null;
+    mseVideoElRef.current = null;
+
+    jpegDecoderRef.current?.dispose();
+    jpegDecoderRef.current = null;
+    jpegCanvasRef.current = null;
+  }, []);
+
+  // Query Tauri native surface host capabilities on local desktop runtime
+  useEffect(() => {
+    if (!isLocalDesktop) {
+      setNativeCaps({ supported: false, platform: "web", backend: "none" });
+      return;
+    }
+    let cancelled = false;
+    void getUnityNativeSurfaceCapabilities().then((caps) => {
+      if (cancelled) return;
+      setNativeCaps(caps);
+      if (!caps.supported) {
+        effectiveClientKindRef.current = "remote_web";
+        sendWsMessage({
+          type: "subscribe",
+          projectId: project.id,
+          clientKind: "remote_web",
+          preferredTransport: preferredTransportRef.current,
+          supportsWebCodecs: decodeCaps.supportsWebCodecs,
+          supportsMseH264: decodeCaps.supportsMseH264,
+          binaryFrames: true,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [decodeCaps.supportsMseH264, decodeCaps.supportsWebCodecs, isLocalDesktop, project.id, sendWsMessage]);
 
   const editorRunning = Boolean(
     liveStatus?.editorRunning ?? inspection?.editorRunning,
@@ -119,6 +252,56 @@ export function UnityLiveStreamStage({
   const state = liveStatus?.state ?? "idle";
   const isStreamActive =
     state === "streaming" || state === "paused" || Boolean(liveStatus?.bridgeConnected);
+
+  const displayedTransport: UnityLiveTransport =
+    effectiveTransport ?? liveStatus?.transport ?? preferredTransport;
+  const nativeSurfaceActive =
+    isStreamActive &&
+    effectiveTransport === "native_surface" &&
+    isLocalDesktop &&
+    Boolean(nativeCaps?.supported);
+  const useMseVideo =
+    isStreamActive &&
+    effectiveTransport === "hw_h264" &&
+    !decodeCaps.supportsWebCodecs &&
+    decodeCaps.supportsMseH264;
+
+  const { overlayBlocked: nativeOverlayBlocked } = useUnityNativeSurface({
+    slotRef: nativeSlotRef,
+    active: nativeSurfaceActive,
+    surface: liveStatus?.nativeSurface ?? null,
+    capabilities: nativeCaps,
+    onAttachError: (msg) => setErrorMsg(msg),
+  });
+
+  // Dispose inactive decoders whenever rendering target switches or unmounts
+  useEffect(() => {
+    if (nativeSurfaceActive) {
+      disposeDecoders();
+      return;
+    }
+    if (useMseVideo) {
+      webCodecsDecoderRef.current?.dispose();
+      webCodecsDecoderRef.current = null;
+      webCodecsCanvasRef.current = null;
+      jpegDecoderRef.current?.dispose();
+      jpegDecoderRef.current = null;
+      jpegCanvasRef.current = null;
+      return;
+    }
+    mseDecoderRef.current?.dispose();
+    mseDecoderRef.current = null;
+    mseVideoElRef.current = null;
+    if (!isStreamActive) {
+      disposeDecoders();
+    }
+  }, [disposeDecoders, isStreamActive, nativeSurfaceActive, useMseVideo]);
+
+  useEffect(() => {
+    return () => {
+      disposeDecoders();
+    };
+  }, [disposeDecoders]);
 
   useEffect(() => {
     onLiveActiveChange?.(isStreamActive);
@@ -153,7 +336,93 @@ export function UnityLiveStreamStage({
     void loadLiveStatus();
   }, [loadLiveStatus]);
 
-  // Connect live WS channel for real-time frames, state updates, console entries, and input forwarding
+  const handleBinaryFrame = useCallback(
+    (buffer: ArrayBuffer) => {
+      const parsed = parseGsufBinaryFrame(buffer);
+      if (!parsed) return;
+      updateFrameSize(parsed.width, parsed.height);
+
+      if (parsed.codec === "h264") {
+        const shouldUseMse =
+          !decodeCaps.supportsWebCodecs && decodeCaps.supportsMseH264;
+        if (shouldUseMse) {
+          const video = videoRef.current;
+          if (!video) return;
+          if (!mseDecoderRef.current || mseVideoElRef.current !== video) {
+            mseDecoderRef.current?.dispose();
+            mseVideoElRef.current = video;
+            mseDecoderRef.current = new UnityMseH264Decoder({
+              video,
+              onFrameSize: updateFrameSize,
+              onNeedKeyframe: requestKeyframeThrottled,
+              onError: (err) => setErrorMsg(err.message),
+            });
+          }
+          mseDecoderRef.current.pushFrame({
+            payload: parsed.payload,
+            width: parsed.width,
+            height: parsed.height,
+            keyframe: parsed.keyframe,
+          });
+          return;
+        }
+        if (decodeCaps.supportsWebCodecs) {
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          if (
+            !webCodecsDecoderRef.current ||
+            webCodecsCanvasRef.current !== canvas
+          ) {
+            webCodecsDecoderRef.current?.dispose();
+            webCodecsCanvasRef.current = canvas;
+            webCodecsDecoderRef.current = new UnityWebCodecsDecoder({
+              canvas,
+              onFramePainted: updateFrameSize,
+              onNeedKeyframe: requestKeyframeThrottled,
+              onError: (err) => setErrorMsg(err.message),
+            });
+          }
+          webCodecsDecoderRef.current.pushFrame({
+            payload: parsed.payload,
+            width: parsed.width,
+            height: parsed.height,
+            keyframe: parsed.keyframe,
+          });
+        }
+        return;
+      }
+
+      if (parsed.codec === "jpeg") {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        if (!jpegDecoderRef.current || jpegCanvasRef.current !== canvas) {
+          jpegDecoderRef.current?.dispose();
+          jpegCanvasRef.current = canvas;
+          jpegDecoderRef.current = new UnityBinaryJpegDecoder({
+            canvas,
+            onFramePainted: updateFrameSize,
+            onError: (err) => setErrorMsg(err.message),
+          });
+        }
+        jpegDecoderRef.current.pushFrame({
+          payload: parsed.payload,
+          width: parsed.width,
+          height: parsed.height,
+        });
+      }
+    },
+    [
+      decodeCaps.supportsMseH264,
+      decodeCaps.supportsWebCodecs,
+      requestKeyframeThrottled,
+      updateFrameSize,
+    ],
+  );
+
+  const handleBinaryFrameRef = useRef(handleBinaryFrame);
+  handleBinaryFrameRef.current = handleBinaryFrame;
+
+  // Connect live WS channel for real-time binary/JSON frames, state updates, console entries, and input forwarding
   useEffect(() => {
     if (typeof WebSocket === "undefined") {
       return;
@@ -163,11 +432,31 @@ export function UnityLiveStreamStage({
 
     const connect = () => {
       if (closed) return;
-      const ws = new WebSocket(resolveUnityLiveWsUrl(project.id));
+      const baseUrl = resolveUnityLiveWsUrl(project.id);
+      const sep = baseUrl.includes("?") ? "&" : "?";
+      const wsUrl = `${baseUrl}${sep}clientKind=${encodeURIComponent(
+        effectiveClientKindRef.current,
+      )}&preferredTransport=${encodeURIComponent(
+        preferredTransportRef.current,
+      )}&supportsWebCodecs=${decodeCaps.supportsWebCodecs ? "1" : "0"}&supportsMseH264=${
+        decodeCaps.supportsMseH264 ? "1" : "0"
+      }&binaryFrames=1`;
+      const ws = new WebSocket(wsUrl);
+      ws.binaryType = "arraybuffer";
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (!closed) setWsConnected(true);
+        if (closed) return;
+        setWsConnected(true);
+        sendWsMessage({
+          type: "subscribe",
+          projectId: project.id,
+          clientKind: effectiveClientKindRef.current,
+          preferredTransport: preferredTransportRef.current,
+          supportsWebCodecs: decodeCaps.supportsWebCodecs,
+          supportsMseH264: decodeCaps.supportsMseH264,
+          binaryFrames: true,
+        });
       };
       ws.onclose = () => {
         if (wsRef.current === ws) {
@@ -183,10 +472,19 @@ export function UnityLiveStreamStage({
       };
       ws.onmessage = (event) => {
         if (closed) return;
+        if (event.data instanceof ArrayBuffer) {
+          handleBinaryFrameRef.current(event.data);
+          return;
+        }
         let parsed: UnityLiveServerWsEvent;
         try {
           parsed = JSON.parse(String(event.data)) as UnityLiveServerWsEvent;
         } catch {
+          return;
+        }
+        if (parsed.type === "subscriber_state") {
+          setEffectiveTransport(parsed.effectiveTransport);
+          setCaptureMode(parsed.captureMode);
           return;
         }
         if (parsed.type === "state") {
@@ -205,7 +503,7 @@ export function UnityLiveStreamStage({
           return;
         }
         if (parsed.type === "frame") {
-          setLastFrameSize({ width: parsed.width, height: parsed.height });
+          updateFrameSize(parsed.width, parsed.height);
           const canvas = canvasRef.current;
           if (!canvas) return;
           if (parsed.codec === "jpeg") {
@@ -245,20 +543,20 @@ export function UnityLiveStreamStage({
       }
       setWsConnected(false);
     };
-  }, [project.id]);
+  }, [
+    decodeCaps.supportsMseH264,
+    decodeCaps.supportsWebCodecs,
+    project.id,
+    sendWsMessage,
+    updateFrameSize,
+  ]);
 
-  const sendWsMessage = useCallback((msg: UnityLiveClientWsMessage): boolean => {
-    const ws = wsRef.current;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-      return false;
-    }
-    try {
-      ws.send(JSON.stringify(msg));
-      return true;
-    } catch {
-      return false;
-    }
-  }, []);
+  const handleTransportChange = (nextValue: string) => {
+    const next = nextValue as UnityLiveTransport;
+    setPreferredTransport(next);
+    preferredTransportRef.current = next;
+    sendWsMessage({ type: "set_transport", transport: next });
+  };
 
   const handleStartLive = async (rebuildPlayer = false) => {
     setBusyAction(rebuildPlayer ? "rebuild" : "start");
@@ -270,6 +568,7 @@ export function UnityLiveStreamStage({
         fps: 24,
         quality: 75,
         rebuildPlayer,
+        transport: preferredTransport,
       });
       setLiveStatus(next);
     } catch (err) {
@@ -326,7 +625,7 @@ export function UnityLiveStreamStage({
     }
   };
 
-  const handleCanvasMouseMove = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+  const handleSurfaceMouseMove = (e: ReactMouseEvent<HTMLElement>) => {
     const now = performance.now();
     if (now - lastMoveSentAtRef.current < 33) return;
     lastMoveSentAtRef.current = now;
@@ -341,7 +640,7 @@ export function UnityLiveStreamStage({
     });
   };
 
-  const handleCanvasMouseDown = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+  const handleSurfaceMouseDown = (e: ReactMouseEvent<HTMLElement>) => {
     e.currentTarget.focus();
     const { x, y } = computeNormalizedCoords(
       e.currentTarget,
@@ -354,7 +653,7 @@ export function UnityLiveStreamStage({
     });
   };
 
-  const handleCanvasMouseUp = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+  const handleSurfaceMouseUp = (e: ReactMouseEvent<HTMLElement>) => {
     const { x, y } = computeNormalizedCoords(
       e.currentTarget,
       e.clientX,
@@ -366,7 +665,7 @@ export function UnityLiveStreamStage({
     });
   };
 
-  const handleCanvasWheel = (e: ReactWheelEvent<HTMLCanvasElement>) => {
+  const handleSurfaceWheel = (e: ReactWheelEvent<HTMLElement>) => {
     const { x, y } = computeNormalizedCoords(
       e.currentTarget,
       e.clientX,
@@ -384,7 +683,7 @@ export function UnityLiveStreamStage({
     });
   };
 
-  const handleCanvasKeyDown = (e: ReactKeyboardEvent<HTMLCanvasElement>) => {
+  const handleSurfaceKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
     sendWsMessage({
       type: "input",
       event: {
@@ -396,7 +695,7 @@ export function UnityLiveStreamStage({
     });
   };
 
-  const handleCanvasKeyUp = (e: ReactKeyboardEvent<HTMLCanvasElement>) => {
+  const handleSurfaceKeyUp = (e: ReactKeyboardEvent<HTMLElement>) => {
     sendWsMessage({
       type: "input",
       event: {
@@ -448,13 +747,22 @@ export function UnityLiveStreamStage({
             />
             <span>{resolveStateLabel(state)}</span>
           </span>
+          <span
+            data-testid="unity-live-transport-badge"
+            className="gs-badge gs-badge-neutral px-2 py-0.5 text-[10px] inline-flex items-center gap-1"
+          >
+            {resolveTransportLabel(displayedTransport)}
+          </span>
           {liveStatus && isStreamActive && (
             <span className="font-mono text-[var(--gs-terminal-muted)] tabular-nums">
               {liveStatus.fps} FPS ·{" "}
               {lastFrameSize?.width ?? liveStatus.width}×
               {lastFrameSize?.height ?? liveStatus.height} ·{" "}
-              {liveStatus.codec.toUpperCase()}
-              {webCodecsReady ? " (WebCodecs)" : ""}
+              {nativeSurfaceActive
+                ? (nativeCaps?.backend || "native").toUpperCase()
+                : effectiveTransport === "hw_h264"
+                  ? `H264 (${useMseVideo ? "MSE" : decodeCaps.supportsWebCodecs ? "WebCodecs" : "JPEG"})`
+                  : `${liveStatus.codec.toUpperCase()}${decodeCaps.supportsWebCodecs ? " (WebCodecs)" : ""}`}
             </span>
           )}
           {liveStatus?.sceneName && (
@@ -465,6 +773,16 @@ export function UnityLiveStreamStage({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="w-36">
+            <StudioSelect
+              testId="unity-live-transport-select"
+              ariaLabel="选择 Unity 传输模式"
+              size="sm"
+              value={preferredTransport}
+              options={TRANSPORT_OPTIONS}
+              onChange={handleTransportChange}
+            />
+          </div>
           {isStreamActive && (
             <>
               {liveStatus?.isPaused ? (
@@ -602,24 +920,68 @@ export function UnityLiveStreamStage({
         </div>
       )}
 
-      {/* 主舞台：推流中展示交互 Canvas，否则展示双载体启动卡片 / 增量编译日志 */}
-      <div className="relative flex-1 min-h-0 w-full flex items-center justify-center bg-[var(--gs-canvas)] overflow-auto p-4">
+      {/* 主舞台：推流中按传输协议渲染透明原生槽位 / MSE Video / Canvas，否则展示双载体启动卡片 */}
+      <div
+        className={`relative flex-1 min-h-0 w-full flex items-center justify-center overflow-auto p-4 ${
+          nativeSurfaceActive ? "bg-transparent" : "bg-[var(--gs-canvas)]"
+        }`}
+      >
         {isStreamActive ? (
-          <canvas
-            ref={canvasRef}
-            data-testid="unity-live-canvas"
-            tabIndex={0}
-            width={liveStatus?.width ?? 1280}
-            height={liveStatus?.height ?? 720}
-            onMouseMove={handleCanvasMouseMove}
-            onMouseDown={handleCanvasMouseDown}
-            onMouseUp={handleCanvasMouseUp}
-            onWheel={handleCanvasWheel}
-            onKeyDown={handleCanvasKeyDown}
-            onKeyUp={handleCanvasKeyUp}
-            onContextMenu={(e) => e.preventDefault()}
-            className="max-h-full max-w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair"
-          />
+          nativeSurfaceActive ? (
+            <div
+              ref={nativeSlotRef}
+              data-testid="unity-native-surface-slot"
+              data-overlay-blocked={nativeOverlayBlocked ? "true" : "false"}
+              tabIndex={0}
+              onMouseMove={handleSurfaceMouseMove}
+              onMouseDown={handleSurfaceMouseDown}
+              onMouseUp={handleSurfaceMouseUp}
+              onWheel={handleSurfaceWheel}
+              onKeyDown={handleSurfaceKeyDown}
+              onKeyUp={handleSurfaceKeyUp}
+              onContextMenu={(e) => e.preventDefault()}
+              className="h-full w-full min-h-[240px] rounded-lg border border-transparent bg-transparent outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair"
+            />
+          ) : useMseVideo ? (
+            <div className="relative flex max-h-full max-w-full items-center justify-center">
+              <video
+                ref={videoRef}
+                data-testid="unity-live-mse-video"
+                autoPlay
+                muted
+                playsInline
+                className="max-h-full max-w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain"
+              />
+              <div
+                data-testid="unity-live-input-overlay"
+                tabIndex={0}
+                onMouseMove={handleSurfaceMouseMove}
+                onMouseDown={handleSurfaceMouseDown}
+                onMouseUp={handleSurfaceMouseUp}
+                onWheel={handleSurfaceWheel}
+                onKeyDown={handleSurfaceKeyDown}
+                onKeyUp={handleSurfaceKeyUp}
+                onContextMenu={(e) => e.preventDefault()}
+                className="absolute inset-0 rounded-lg outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair"
+              />
+            </div>
+          ) : (
+            <canvas
+              ref={canvasRef}
+              data-testid="unity-live-canvas"
+              tabIndex={0}
+              width={liveStatus?.width ?? 1280}
+              height={liveStatus?.height ?? 720}
+              onMouseMove={handleSurfaceMouseMove}
+              onMouseDown={handleSurfaceMouseDown}
+              onMouseUp={handleSurfaceMouseUp}
+              onWheel={handleSurfaceWheel}
+              onKeyDown={handleSurfaceKeyDown}
+              onKeyUp={handleSurfaceKeyUp}
+              onContextMenu={(e) => e.preventDefault()}
+              className="max-h-full max-w-full rounded-lg border border-[var(--gs-border)] bg-black object-contain outline-none focus:ring-2 focus:ring-[var(--gs-accent)] cursor-crosshair"
+            />
+          )
         ) : (
           <div className="gs-wiki-paper max-w-xl w-full rounded-2xl p-5 space-y-4 text-left">
             <div className="flex items-start gap-3">

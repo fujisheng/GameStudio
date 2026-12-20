@@ -1,9 +1,14 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BUILTIN_STUDIO_PLUGIN_MANIFESTS,
   UNITY_GAME_PREVIEW_PLUGIN_ID,
+  UNITY_LIVE_CODEC_ID_H264,
+  UNITY_LIVE_FRAME_FLAG_KEYFRAME,
+  UNITY_LIVE_FRAME_FLAG_SPS_PPS,
+  UNITY_LIVE_FRAME_HEADER_BYTES,
+  UNITY_LIVE_FRAME_MAGIC,
   UNITY_LIVE_WS_PATH,
   type Project,
   type StudioPluginRecord,
@@ -11,6 +16,7 @@ import {
   type UnityPreviewStatusResponse,
 } from "@gamestudio/protocol";
 import { ProjectPreviewView } from "../src/components/ProjectPreviewView";
+import { selectStudioOption } from "./helpers/select-helper";
 
 function createJsonRes(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -58,6 +64,7 @@ class MockLiveWebSocket {
   static readonly CLOSED = 3;
 
   readonly url: string;
+  binaryType = "blob";
   readyState = MockLiveWebSocket.OPEN;
   sent: Array<Record<string, unknown>> = [];
   onopen: ((ev: Event) => void) | null = null;
@@ -87,11 +94,129 @@ class MockLiveWebSocket {
       new MessageEvent("message", { data: JSON.stringify(payload) }),
     );
   }
+
+  emitBinaryFrame(buffer: ArrayBuffer) {
+    this.onmessage?.(new MessageEvent("message", { data: buffer }));
+  }
+}
+
+function makePreviewStatus(project: Project): UnityPreviewStatusResponse {
+  return {
+    projectId: project.id,
+    pluginId: UNITY_GAME_PREVIEW_PLUGIN_ID,
+    pluginInstalled: true,
+    pluginEnabled: true,
+    inspection: {
+      isUnityProject: true,
+      workspacePath: "/Volumes/FData/3DBubbleShoter",
+      unityProjectPath: "/Volumes/FData/3DBubbleShoter/UnityClient",
+      unityProjectSubdir: "UnityClient",
+      unityVersion: "6000.3.22f1",
+      scenes: ["Assets/Scenes/Main.unity", "Assets/Scenes/Level2.unity"],
+      configuredBuildPath: "artifacts/builds/webgl",
+      discoveredEditors: [
+        {
+          version: "6000.3.22f1",
+          editorPath:
+            "/Applications/Unity/Hub/Editor/6000.3.22f1/Unity.app/Contents/MacOS/Unity",
+          hasWebGLSupport: true,
+        },
+      ],
+      webglBuildReady: true,
+      standaloneBuildReady: true,
+      editorRunning: true,
+      bridgeInstalled: false,
+      buildSupportNote: "就绪",
+    },
+    build: {
+      available: true,
+      source: "workspace_build",
+      buildDir: "/Volumes/FData/3DBubbleShoter/artifacts/builds/webgl",
+      entryFile: "index.html",
+      loaderFile: "Build/webgl.loader.js",
+      frameworkFile: "Build/webgl.framework.js",
+      wasmFile: "Build/webgl.wasm",
+      dataFile: "Build/webgl.data",
+      compression: "none",
+      fileCount: 5,
+      totalSizeBytes: 102400,
+      builtAt: 1_765_000_000_000,
+      previewUrl: `/sandbox/projects/${project.id}/plugins/unity-preview/`,
+    },
+    buildJob: {
+      status: "idle",
+      startedAt: null,
+      finishedAt: null,
+      exitCode: null,
+      error: null,
+      logTail: [],
+      editorVersion: null,
+      outputDir: null,
+    },
+  };
+}
+
+function makeBaseLiveStatus(
+  projectId: string,
+  overrides?: Partial<UnityLiveStatus>,
+): UnityLiveStatus {
+  return {
+    projectId,
+    state: "idle",
+    carrier: null,
+    codec: "jpeg",
+    supportedCodecs: ["jpeg", "h264"],
+    fps: 0,
+    targetFps: 60,
+    quality: 75,
+    width: 1280,
+    height: 720,
+    sceneName: "Main",
+    isPlaying: false,
+    isPaused: false,
+    subscribers: 1,
+    bridgeConnected: false,
+    editorRunning: true,
+    standalonePlayerReady: true,
+    standalonePlayerPath: null,
+    bridgeInstalled: true,
+    lastFrameAt: null,
+    error: null,
+    buildLogTail: [],
+    ...overrides,
+  };
+}
+
+function makeGsufH264Keyframe(width = 1280, height = 720): ArrayBuffer {
+  // Annex-B SPS (Baseline 42E01F) + PPS + minimal IDR slice
+  const payload = new Uint8Array([
+    0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xe0, 0x1f, 0x8c, 0x8d,
+    0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x38, 0x80,
+    0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x00,
+  ]);
+  const buf = new ArrayBuffer(UNITY_LIVE_FRAME_HEADER_BYTES + payload.byteLength);
+  const view = new DataView(buf);
+  view.setUint32(0, UNITY_LIVE_FRAME_MAGIC, false);
+  view.setUint8(4, 1);
+  view.setUint8(5, UNITY_LIVE_CODEC_ID_H264);
+  view.setUint16(6, width, false);
+  view.setUint16(8, height, false);
+  view.setUint16(
+    10,
+    UNITY_LIVE_FRAME_FLAG_KEYFRAME | UNITY_LIVE_FRAME_FLAG_SPS_PPS,
+    false,
+  );
+  view.setUint32(12, payload.byteLength, false);
+  new Uint8Array(buf, UNITY_LIVE_FRAME_HEADER_BYTES).set(payload);
+  return buf;
 }
 
 describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () => {
   afterEach(() => {
     MockLiveWebSocket.instances = [];
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI__;
+    window.localStorage.clear();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -345,5 +470,420 @@ describe("Unity Dual-Mode Preview UI (Live Native Stream + WebGL Sandbox)", () =
     // 7. Switch back to WebGL Sandbox mode cleanly
     await user.click(screen.getByTestId("unity-mode-webgl"));
     expect(await screen.findByTestId("unity-preview-iframe")).toBeInTheDocument();
+  });
+
+  it("opens binary WS with binaryFrames=1, renders WebCodecs hw_h264 badge and frame, and switches transport via StudioSelect", async () => {
+    const project = makeUnityProject();
+    vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
+
+    const decodedChunks: unknown[] = [];
+    const configuredConfigs: unknown[] = [];
+    class MockVideoDecoder {
+      state = "unconfigured";
+      constructor(_init: { output: (frame: unknown) => void; error: (err: unknown) => void }) {}
+      configure(cfg: unknown) {
+        this.state = "configured";
+        configuredConfigs.push(cfg);
+      }
+      decode(chunk: unknown) {
+        decodedChunks.push(chunk);
+      }
+      reset() {
+        this.state = "unconfigured";
+      }
+      close() {
+        this.state = "closed";
+      }
+    }
+    class MockEncodedVideoChunk {
+      constructor(public readonly init: unknown) {}
+    }
+    vi.stubGlobal("VideoDecoder", MockVideoDecoder);
+    vi.stubGlobal("EncodedVideoChunk", MockEncodedVideoChunk);
+
+    const streamingStatus = makeBaseLiveStatus(project.id, {
+      state: "streaming",
+      carrier: "standalone_player",
+      codec: "h264",
+      fps: 60,
+      bridgeConnected: true,
+      isPlaying: true,
+      transport: "hw_h264",
+      captureMode: "hw_h264",
+      hwEncoderAvailable: true,
+    });
+    const previewStatus = makePreviewStatus(project);
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/plugins/unity-preview/live/status") && method === "GET") {
+        return createJsonRes(streamingStatus);
+      }
+      if (url.includes("/plugins/unity-preview/status") && method === "GET") {
+        return createJsonRes(previewStatus);
+      }
+      return createJsonRes({});
+    });
+
+    const user = userEvent.setup();
+    const { container } = render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={makeBuiltinRecords()}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByTestId("unity-mode-live"));
+    await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
+    const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+    expect(ws.binaryType).toBe("arraybuffer");
+    expect(ws.url).toContain("binaryFrames=1");
+    expect(ws.url).toContain("supportsWebCodecs=1");
+
+    act(() => {
+      ws.emitServerMessage({ type: "state", status: streamingStatus });
+      ws.emitServerMessage({
+        type: "subscriber_state",
+        effectiveTransport: "hw_h264",
+        captureMode: "hw_h264",
+      });
+    });
+
+    expect(await screen.findByTestId("unity-live-canvas")).toBeInTheDocument();
+    expect(screen.getByTestId("unity-live-transport-badge")).toHaveTextContent(
+      "硬件编码 H.264",
+    );
+    expect(container.querySelectorAll("select")).toHaveLength(0);
+
+    act(() => {
+      ws.emitBinaryFrame(makeGsufH264Keyframe(1280, 720));
+    });
+    await waitFor(() => expect(configuredConfigs.length).toBe(1));
+    expect(decodedChunks.length).toBe(1);
+
+    const transportTrigger = screen.getByTestId("unity-live-transport-select");
+    await selectStudioOption(user, transportTrigger, "mjpeg_binary");
+    expect(
+      ws.sent.some(
+        (m) => m.type === "set_transport" && m.transport === "mjpeg_binary",
+      ),
+    ).toBe(true);
+    expect(container.querySelectorAll("select")).toHaveLength(0);
+  });
+
+  it("renders plain-HTTP LAN MSE <video> with transparent input overlay forwarding mouse and keyboard events when VideoDecoder is unavailable", async () => {
+    const project = makeUnityProject();
+    vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal("VideoDecoder", undefined);
+    vi.stubGlobal("EncodedVideoChunk", undefined);
+
+    class MockMediaSource {
+      static isTypeSupported(mime: string) {
+        return mime.includes("avc1.42E01F");
+      }
+      readyState = "open";
+      addEventListener() {}
+      removeEventListener() {}
+      addSourceBuffer() {
+        return {
+          mode: "segments",
+          updating: false,
+          buffered: { length: 0, start: () => 0, end: () => 0 },
+          addEventListener() {},
+          removeEventListener() {},
+          appendBuffer() {},
+          remove() {},
+        };
+      }
+      removeSourceBuffer() {}
+      endOfStream() {}
+    }
+    vi.stubGlobal("MediaSource", MockMediaSource);
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => "blob:mock-mse"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+
+    try {
+      const streamingStatus = makeBaseLiveStatus(project.id, {
+        state: "streaming",
+        carrier: "standalone_player",
+        codec: "h264",
+        fps: 60,
+        bridgeConnected: true,
+        isPlaying: true,
+        transport: "hw_h264",
+        captureMode: "hw_h264",
+        hwEncoderAvailable: true,
+      });
+      const previewStatus = makePreviewStatus(project);
+
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.includes("/plugins/unity-preview/live/status") && method === "GET") {
+          return createJsonRes(streamingStatus);
+        }
+        if (url.includes("/plugins/unity-preview/status") && method === "GET") {
+          return createJsonRes(previewStatus);
+        }
+        return createJsonRes({});
+      });
+
+      const user = userEvent.setup();
+      const { container } = render(
+        <ProjectPreviewView
+          project={project}
+          dispatchState={null}
+          loading={false}
+          onRefresh={vi.fn()}
+          onOpenReport={vi.fn()}
+          onBackToChat={vi.fn()}
+          studioPlugins={makeBuiltinRecords()}
+          onOpenPluginStore={vi.fn()}
+        />,
+      );
+
+      await user.click(await screen.findByTestId("unity-mode-live"));
+      await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
+      const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+      expect(ws.url).toContain("supportsWebCodecs=0");
+      expect(ws.url).toContain("supportsMseH264=1");
+
+      act(() => {
+        ws.emitServerMessage({ type: "state", status: streamingStatus });
+        ws.emitServerMessage({
+          type: "subscriber_state",
+          effectiveTransport: "hw_h264",
+          captureMode: "hw_h264",
+        });
+      });
+
+      const video = await screen.findByTestId("unity-live-mse-video");
+      const overlay = await screen.findByTestId("unity-live-input-overlay");
+      expect(video.tagName).toBe("VIDEO");
+      expect(container.querySelectorAll("select")).toHaveLength(0);
+
+      fireEvent.mouseDown(overlay, { clientX: 80, clientY: 40, button: 0 });
+      fireEvent.mouseUp(overlay, { clientX: 80, clientY: 40, button: 0 });
+      fireEvent.keyDown(overlay, { code: "Space", key: " " });
+      fireEvent.keyUp(overlay, { code: "Space", key: " " });
+
+      expect(
+        ws.sent.some(
+          (m) =>
+            m.type === "input" &&
+            (m.event as Record<string, unknown>)?.type === "pointer_down",
+        ),
+      ).toBe(true);
+      expect(
+        ws.sent.some(
+          (m) =>
+            m.type === "input" &&
+            (m.event as Record<string, unknown>)?.type === "pointer_up",
+        ),
+      ).toBe(true);
+      expect(
+        ws.sent.some(
+          (m) =>
+            m.type === "input" &&
+            (m.event as Record<string, unknown>)?.type === "key_down" &&
+            (m.event as Record<string, unknown>)?.code === "Space",
+        ),
+      ).toBe(true);
+      expect(
+        ws.sent.some(
+          (m) =>
+            m.type === "input" &&
+            (m.event as Record<string, unknown>)?.type === "key_up" &&
+            (m.event as Record<string, unknown>)?.code === "Space",
+        ),
+      ).toBe(true);
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", {
+        configurable: true,
+        writable: true,
+        value: origCreateObjectURL,
+      });
+      Object.defineProperty(URL, "revokeObjectURL", {
+        configurable: true,
+        writable: true,
+        value: origRevokeObjectURL,
+      });
+    }
+  });
+
+  it("attaches local Tauri native_surface, hides on modal dialog mount, restores on removal, and detaches on unmount", async () => {
+    const project = makeUnityProject();
+    vi.stubGlobal("WebSocket", MockLiveWebSocket as unknown as typeof WebSocket);
+
+    const invokeCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    const mockInvoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      invokeCalls.push({ cmd, args });
+      if (cmd === "unity_native_surface_capabilities") {
+        return { supported: true, platform: "macos", backend: "iosurface" };
+      }
+      if (cmd === "unity_native_surface_attach") {
+        return {
+          ok: true,
+          backend: "iosurface",
+          generation: 1,
+          hotUpdated: false,
+          message: null,
+        };
+      }
+      if (cmd === "unity_native_surface_update_rect") {
+        return true;
+      }
+      if (cmd === "unity_native_surface_detach") {
+        return true;
+      }
+      return null;
+    });
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: mockInvoke,
+    };
+
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 280,
+      y: 64,
+      left: 280,
+      top: 64,
+      right: 920,
+      bottom: 424,
+      width: 640,
+      height: 360,
+      toJSON: () => ({}),
+    });
+
+    const nativeSurfaceInfo = {
+      kind: "macos_iosurface" as const,
+      surfaceId: 42,
+      secondarySurfaceId: 43,
+      activeSlot: 0 as const,
+      sharedName: null,
+      width: 1280,
+      height: 720,
+      pixelFormat: "bgra8" as const,
+      flippedY: true,
+      generation: 1,
+      pid: 4242,
+    };
+
+    const nativeStatus = makeBaseLiveStatus(project.id, {
+      state: "streaming",
+      carrier: "standalone_player",
+      fps: 60,
+      bridgeConnected: true,
+      isPlaying: true,
+      transport: "native_surface",
+      captureMode: "native_surface",
+      nativePluginLoaded: true,
+      nativeSurface: nativeSurfaceInfo,
+    });
+    const previewStatus = makePreviewStatus(project);
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/plugins/unity-preview/live/status") && method === "GET") {
+        return createJsonRes(nativeStatus);
+      }
+      if (url.includes("/plugins/unity-preview/status") && method === "GET") {
+        return createJsonRes(previewStatus);
+      }
+      return createJsonRes({});
+    });
+
+    const user = userEvent.setup();
+    const { unmount } = render(
+      <ProjectPreviewView
+        project={project}
+        dispatchState={null}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenReport={vi.fn()}
+        onBackToChat={vi.fn()}
+        studioPlugins={makeBuiltinRecords()}
+        onOpenPluginStore={vi.fn()}
+      />,
+    );
+
+    await user.click(await screen.findByTestId("unity-mode-live"));
+    await waitFor(() => expect(MockLiveWebSocket.instances.length).toBeGreaterThanOrEqual(1));
+    const ws = MockLiveWebSocket.instances[MockLiveWebSocket.instances.length - 1]!;
+    expect(ws.url).toContain("clientKind=desktop_local");
+
+    act(() => {
+      ws.emitServerMessage({ type: "state", status: nativeStatus });
+      ws.emitServerMessage({
+        type: "subscriber_state",
+        effectiveTransport: "native_surface",
+        captureMode: "native_surface",
+      });
+    });
+
+    expect(await screen.findByTestId("unity-native-surface-slot")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(invokeCalls.some((c) => c.cmd === "unity_native_surface_attach")).toBe(
+        true,
+      ),
+    );
+    const attachCall = invokeCalls.find((c) => c.cmd === "unity_native_surface_attach")!;
+    expect(attachCall.args).toMatchObject({
+      params: {
+        surface: nativeSurfaceInfo,
+        rect: { width: 640, height: 360, visible: true },
+      },
+    });
+
+    // Mount modal dialog -> hides native overlay
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    document.body.appendChild(dialog);
+    await waitFor(() => {
+      const updates = invokeCalls.filter(
+        (c) => c.cmd === "unity_native_surface_update_rect",
+      );
+      expect(updates.length).toBeGreaterThanOrEqual(1);
+      expect((updates[updates.length - 1]!.args as { rect: { visible: boolean } }).rect.visible).toBe(
+        false,
+      );
+    });
+
+    // Remove modal dialog -> restores native overlay
+    dialog.remove();
+    await waitFor(() => {
+      const updates = invokeCalls.filter(
+        (c) => c.cmd === "unity_native_surface_update_rect",
+      );
+      expect(updates.length).toBeGreaterThanOrEqual(2);
+      expect((updates[updates.length - 1]!.args as { rect: { visible: boolean } }).rect.visible).toBe(
+        true,
+      );
+    });
+
+    // Unmount -> detaches native surface
+    unmount();
+    await waitFor(() =>
+      expect(invokeCalls.some((c) => c.cmd === "unity_native_surface_detach")).toBe(
+        true,
+      ),
+    );
   });
 });

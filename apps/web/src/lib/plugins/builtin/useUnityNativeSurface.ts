@@ -1,0 +1,301 @@
+import { useEffect, useRef, useState, type RefObject } from "react";
+import type { UnityNativeSurfaceInfo } from "@gamestudio/protocol";
+import {
+  attachUnityNativeSurface,
+  detachUnityNativeSurface,
+  isConnectedToLocalDesktopServer,
+  updateUnityNativeSurfaceRect,
+  type UnityNativeSurfaceCapabilities,
+  type UnityNativeSurfaceRect,
+} from "../../runtime";
+
+const OVERLAY_SELECTOR =
+  '[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"], [data-gs-overlay="true"]';
+
+export interface UseUnityNativeSurfaceParams {
+  slotRef: RefObject<HTMLElement | null>;
+  active: boolean;
+  surface: UnityNativeSurfaceInfo | null | undefined;
+  capabilities: UnityNativeSurfaceCapabilities | null;
+  onAttachError?: (message: string) => void;
+}
+
+export interface UseUnityNativeSurfaceResult {
+  attached: boolean;
+  overlayBlocked: boolean;
+}
+
+function hasBlockingOverlay(): boolean {
+  if (typeof document === "undefined") {
+    return false;
+  }
+  if (document.hidden || document.visibilityState === "hidden") {
+    return true;
+  }
+  return document.querySelector(OVERLAY_SELECTOR) !== null;
+}
+
+function computeSlotRect(
+  el: HTMLElement | null,
+  overlayBlocked: boolean,
+): UnityNativeSurfaceRect {
+  const dpr =
+    typeof window !== "undefined" &&
+    Number.isFinite(window.devicePixelRatio) &&
+    window.devicePixelRatio > 0
+      ? window.devicePixelRatio
+      : 1;
+  if (!el) {
+    return { x: 0, y: 0, width: 0, height: 0, dpr, visible: false };
+  }
+  const r = el.getBoundingClientRect();
+  const x = Number.isFinite(r.left) ? r.left : 0;
+  const y = Number.isFinite(r.top) ? r.top : 0;
+  const width = Number.isFinite(r.width) ? Math.max(0, r.width) : 0;
+  const height = Number.isFinite(r.height) ? Math.max(0, r.height) : 0;
+  const visible = !overlayBlocked && width > 0 && height > 0;
+  return { x, y, width, height, dpr, visible };
+}
+
+function rectsEqual(
+  a: UnityNativeSurfaceRect | null,
+  b: UnityNativeSurfaceRect,
+): boolean {
+  if (!a) return false;
+  return (
+    a.x === b.x &&
+    a.y === b.y &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.dpr === b.dpr &&
+    a.visible === b.visible
+  );
+}
+
+function buildSurfaceKey(surface: UnityNativeSurfaceInfo): string {
+  return [
+    surface.kind,
+    surface.surfaceId ?? "",
+    surface.secondarySurfaceId ?? "",
+    surface.activeSlot ?? "",
+    surface.sharedName ?? "",
+    surface.width,
+    surface.height,
+    surface.pixelFormat,
+    surface.flippedY ? 1 : 0,
+    surface.generation,
+    surface.pid,
+  ].join("|");
+}
+
+/**
+ * Synchronizes a local Tauri zero-copy native Unity surface (IOSurface / DXGI)
+ * with a transparent DOM slot, auto-hiding immediately whenever modals,
+ * popovers, menus, listboxes, or document visibility hide the slot, and always
+ * detaching on deactivation or unmount.
+ */
+export function useUnityNativeSurface({
+  slotRef,
+  active,
+  surface,
+  capabilities,
+  onAttachError,
+}: UseUnityNativeSurfaceParams): UseUnityNativeSurfaceResult {
+  const [attached, setAttached] = useState(false);
+  const [overlayBlocked, setOverlayBlocked] = useState(() => hasBlockingOverlay());
+
+  const shouldAttach =
+    active &&
+    isConnectedToLocalDesktopServer() &&
+    Boolean(capabilities?.supported) &&
+    Boolean(surface);
+
+  const surfaceKey = surface ? buildSurfaceKey(surface) : null;
+
+  const shouldAttachRef = useRef(shouldAttach);
+  const attachedRef = useRef(false);
+  const attachInFlightRef = useRef(false);
+  const attachSeqRef = useRef(0);
+  const lastSurfaceKeyRef = useRef<string | null>(null);
+  const lastSentRectRef = useRef<UnityNativeSurfaceRect | null>(null);
+  const lastBlockedRef = useRef<boolean>(overlayBlocked);
+  const onAttachErrorRef = useRef(onAttachError);
+
+  shouldAttachRef.current = shouldAttach;
+  onAttachErrorRef.current = onAttachError;
+
+  // Effect 1: Observe slot geometry and blocking overlays while eligible, and guarantee detach on exit/unmount.
+  useEffect(() => {
+    if (!shouldAttach) {
+      if (attachedRef.current || attachInFlightRef.current) {
+        attachedRef.current = false;
+        attachInFlightRef.current = false;
+        lastSurfaceKeyRef.current = null;
+        lastSentRectRef.current = null;
+        setAttached(false);
+        void detachUnityNativeSurface();
+      }
+      return;
+    }
+
+    let rafId: number | null = null;
+
+    const pushRectNow = () => {
+      const blocked = hasBlockingOverlay();
+      if (blocked !== lastBlockedRef.current) {
+        lastBlockedRef.current = blocked;
+        setOverlayBlocked(blocked);
+      }
+      if (!attachedRef.current) {
+        return;
+      }
+      const nextRect = computeSlotRect(slotRef.current, blocked);
+      if (rectsEqual(lastSentRectRef.current, nextRect)) {
+        return;
+      }
+      lastSentRectRef.current = nextRect;
+      void updateUnityNativeSurfaceRect(nextRect);
+    };
+
+    const scheduleRectSync = () => {
+      if (rafId !== null) {
+        return;
+      }
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          pushRectNow();
+        });
+      } else {
+        rafId = globalThis.setTimeout(() => {
+          rafId = null;
+          pushRectNow();
+        }, 16) as unknown as number;
+      }
+    };
+
+    const cancelScheduledSync = () => {
+      if (rafId === null) {
+        return;
+      }
+      if (typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(rafId);
+      } else {
+        globalThis.clearTimeout(rafId);
+      }
+      rafId = null;
+    };
+
+    const handleOverlayCheck = () => {
+      const blocked = hasBlockingOverlay();
+      if (blocked !== lastBlockedRef.current) {
+        cancelScheduledSync();
+        pushRectNow();
+      }
+    };
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && slotRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        scheduleRectSync();
+      });
+      resizeObserver.observe(slotRef.current);
+    }
+
+    let mutationObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined" && typeof document !== "undefined" && document.body) {
+      mutationObserver = new MutationObserver(handleOverlayCheck);
+      mutationObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["role", "data-gs-overlay"],
+      });
+    }
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("resize", scheduleRectSync);
+      window.addEventListener("scroll", scheduleRectSync, true);
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleOverlayCheck);
+    }
+
+    return () => {
+      cancelScheduledSync();
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("resize", scheduleRectSync);
+        window.removeEventListener("scroll", scheduleRectSync, true);
+      }
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleOverlayCheck);
+      }
+      if (attachedRef.current || attachInFlightRef.current) {
+        attachedRef.current = false;
+        attachInFlightRef.current = false;
+        lastSurfaceKeyRef.current = null;
+        lastSentRectRef.current = null;
+        setAttached(false);
+        void detachUnityNativeSurface();
+      }
+    };
+  }, [shouldAttach, slotRef]);
+
+  // Effect 2: Attach or hot-update the surface descriptor without detaching on double-buffer slot flips.
+  useEffect(() => {
+    if (!shouldAttach || !surface || !surfaceKey) {
+      return;
+    }
+    if (attachedRef.current && lastSurfaceKeyRef.current === surfaceKey) {
+      return;
+    }
+
+    const blocked = hasBlockingOverlay();
+    lastBlockedRef.current = blocked;
+    setOverlayBlocked(blocked);
+
+    const rect = computeSlotRect(slotRef.current, blocked);
+    lastSurfaceKeyRef.current = surfaceKey;
+    lastSentRectRef.current = rect;
+
+    const seq = ++attachSeqRef.current;
+    attachInFlightRef.current = true;
+
+    void attachUnityNativeSurface(surface, rect).then((res) => {
+      if (seq === attachSeqRef.current) {
+        attachInFlightRef.current = false;
+      }
+      if (!shouldAttachRef.current) {
+        if (res?.ok) {
+          void detachUnityNativeSurface();
+        }
+        return;
+      }
+      if (seq !== attachSeqRef.current) {
+        return;
+      }
+      if (res?.ok) {
+        attachedRef.current = true;
+        setAttached(true);
+        const latestBlocked = hasBlockingOverlay();
+        if (latestBlocked !== lastBlockedRef.current) {
+          lastBlockedRef.current = latestBlocked;
+          setOverlayBlocked(latestBlocked);
+        }
+        const latestRect = computeSlotRect(slotRef.current, latestBlocked);
+        if (!rectsEqual(lastSentRectRef.current, latestRect)) {
+          lastSentRectRef.current = latestRect;
+          void updateUnityNativeSurfaceRect(latestRect);
+        }
+        return;
+      }
+      if (res && !res.ok) {
+        onAttachErrorRef.current?.(res.message ?? "本地原生画面挂载失败");
+      }
+    });
+  }, [shouldAttach, surface, surfaceKey, slotRef]);
+
+  return { attached, overlayBlocked };
+}

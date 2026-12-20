@@ -1,6 +1,7 @@
 import {
   buildRelayNodeEndpointUrl,
   validateRelayUrl,
+  type UnityNativeSurfaceInfo,
 } from "@gamestudio/protocol";
 
 const SERVER_URL_STORAGE_KEY = "gamestudio_server_url";
@@ -505,6 +506,108 @@ export function isLocalLoopbackServerUrl(rawUrl?: string): boolean {
     effectivePort === "3900" ||
     (isTauriRuntime() && effectivePort === desktopLocalServerPort)
   );
+}
+
+/**
+ * Returns true only when running inside the Tauri desktop shell connected to
+ * the local loopback control-plane server (never LAN or Relay).
+ */
+export function isConnectedToLocalDesktopServer(): boolean {
+  return (
+    isTauriRuntime() &&
+    !getRelayAccessToken() &&
+    isLocalLoopbackServerUrl()
+  );
+}
+
+export interface UnityNativeSurfaceCapabilities {
+  supported: boolean;
+  platform: string;
+  backend: string;
+}
+
+export interface UnityNativeSurfaceRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  dpr: number;
+  visible: boolean;
+}
+
+export interface UnityNativeSurfaceAttachResult {
+  ok: boolean;
+  backend: string;
+  generation: number;
+  hotUpdated: boolean;
+  message: string | null;
+}
+
+const UNSUPPORTED_NATIVE_SURFACE_CAPS: UnityNativeSurfaceCapabilities = {
+  supported: false,
+  platform: "web",
+  backend: "none",
+};
+
+/** Queries native zero-copy Unity surface host capabilities from Tauri desktop IPC. */
+export async function getUnityNativeSurfaceCapabilities(): Promise<UnityNativeSurfaceCapabilities> {
+  if (!isTauriRuntime()) {
+    return UNSUPPORTED_NATIVE_SURFACE_CAPS;
+  }
+  const caps = await invokeTauriCommand<UnityNativeSurfaceCapabilities>(
+    "unity_native_surface_capabilities",
+  );
+  if (!caps || typeof caps.supported !== "boolean") {
+    return { supported: false, platform: "unknown", backend: "none" };
+  }
+  return caps;
+}
+
+/** Attaches or hot-updates the local native zero-copy Unity surface inside the Tauri window. */
+export async function attachUnityNativeSurface(
+  surface: UnityNativeSurfaceInfo,
+  rect: UnityNativeSurfaceRect,
+): Promise<UnityNativeSurfaceAttachResult | null> {
+  if (!isTauriRuntime()) {
+    return null;
+  }
+  const res = await invokeTauriCommandResult<UnityNativeSurfaceAttachResult>(
+    "unity_native_surface_attach",
+    { params: { surface, rect } },
+  );
+  if (res.ok) {
+    return res.data;
+  }
+  return {
+    ok: false,
+    backend: "none",
+    generation: surface.generation,
+    hotUpdated: false,
+    message: res.error,
+  };
+}
+
+/** Updates geometry and visibility of the attached local native Unity surface. */
+export async function updateUnityNativeSurfaceRect(
+  rect: UnityNativeSurfaceRect,
+): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  const ok = await invokeTauriCommand<boolean>(
+    "unity_native_surface_update_rect",
+    { rect },
+  );
+  return Boolean(ok);
+}
+
+/** Detaches the local native zero-copy Unity surface if currently attached. */
+export async function detachUnityNativeSurface(): Promise<boolean> {
+  if (!isTauriRuntime()) {
+    return false;
+  }
+  const ok = await invokeTauriCommand<boolean>("unity_native_surface_detach");
+  return Boolean(ok);
 }
 
 export async function ensureDesktopLocalServer(): Promise<{
