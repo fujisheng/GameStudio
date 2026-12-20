@@ -219,20 +219,31 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     );
     expect(winCppSrc).toContain("CopySubresourceRegion");
 
-    // Final fix wave assertions: upright GPU Y-flip once in C#, stall-fallback reset, Windows PID/SPS/stream-change, macOS Metal-only capability
-    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("_uprightRt");
+    // Real-machine Unity 6 URP orientation fix: native GPU vertical flip (Metal fragment / D3D11 CS) + CPU RGBA row flip for JPEG
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("FlipRgbaRowsVertically");
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain(
-      "Graphics.Blit(_captureRt, _uprightRt, new Vector2(1f, -1f), new Vector2(0f, 1f))",
+      "int flipY = (usedOffscreenCamera || !SystemInfo.graphicsUVStartsAtTop) ? 1 : 0;",
     );
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain(
-      "!_useOffscreenCameraCapture && SystemInfo.graphicsUVStartsAtTop",
+      "bool flipCpuRows = !usedOffscreenCamera && SystemInfo.graphicsUVStartsAtTop;",
     );
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain(
-      "gs_bridge_submit_texture(uprightRt.GetNativeTexturePtr(), (uint)w, (uint)h, 0)",
+      "gs_bridge_submit_texture(_captureRt.GetNativeTexturePtr(), (uint)w, (uint)h, flipY);",
+    );
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain(
+      "UnityEngine.ScreenCapture, UnityEngine.ScreenCaptureModule",
+    );
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).not.toContain(
+      "ScreenCapture.CaptureScreenshotIntoRenderTexture(",
+    );
+    expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain(
+      "RenderTexture readTarget = _captureRt;",
     );
     expect(UNITY_LIVE_BRIDGE_RUNTIME_CS).toContain("CaptureFrameIntoTarget(_captureRt, false)");
     expect(winCppSrc).toContain("std::to_string(GetCurrentProcessId())");
     expect(winCppSrc).toContain("out_info->flipped_y = 0;");
+    expect(winCppSrc).toContain("d3dcompiler_47.dll");
+    expect(winCppSrc).toContain("FlipTextureOnGpuLocked");
     expect(winCppSrc).toContain("subtype == MFVideoFormat_H264");
     expect(winCppSrc).toContain("GetOutputStreamInfo(0, &info)");
     expect(winCppSrc).toContain(
@@ -245,6 +256,7 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
     expect(macMmSrc).toContain(
       "const bool is_metal = (g_state.renderer == kUnityGfxRendererMetal);",
     );
+    expect(macMmSrc).toContain("encodeSrgb");
   });
 
   it.skipIf(process.platform !== "darwin")(

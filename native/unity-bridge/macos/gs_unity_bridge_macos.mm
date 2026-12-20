@@ -241,9 +241,20 @@ vertex VertexOut gs_vs_fullscreen(uint vid [[vertex_id]], constant uint& flipY [
     return out;
 }
 
-fragment float4 gs_fs_sample(VertexOut in [[stage_in]], texture2d<float> src [[texture(0)]]) {
+fragment float4 gs_fs_sample(
+    VertexOut in [[stage_in]],
+    texture2d<float> src [[texture(0)]],
+    constant uint& encodeSrgb [[buffer(0)]]
+) {
     constexpr sampler s(mag_filter::linear, min_filter::linear, address::clamp_to_edge);
-    return src.sample(s, in.texcoord);
+    float4 c = src.sample(s, in.texcoord);
+    if (encodeSrgb != 0) {
+        float3 lin = max(c.rgb, float3(0.0));
+        float3 lo = lin * 12.92;
+        float3 hi = 1.055 * pow(lin, float3(1.0 / 2.4)) - 0.055;
+        c.rgb = select(hi, lo, lin <= float3(0.0031308));
+    }
+    return c;
 }
 )";
 
@@ -579,7 +590,11 @@ bool BlitTextureToTarget(
     if (!enc) return false;
     [enc setRenderPipelineState:pipeline];
     uint32_t flip_flag = flip_y ? 1u : 0u;
+    uint32_t encode_srgb =
+        (src.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB ||
+         src.pixelFormat == MTLPixelFormatRGBA8Unorm_sRGB) ? 1u : 0u;
     [enc setVertexBytes:&flip_flag length:sizeof(flip_flag) atIndex:0];
+    [enc setFragmentBytes:&encode_srgb length:sizeof(encode_srgb) atIndex:0];
     [enc setFragmentTexture:src atIndex:0];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc endEncoding];
@@ -655,7 +670,8 @@ void UNITY_INTERFACE_API OnRenderEvent(int /*event_id*/) {
                 if (EnsureSurfacesLocked(surf_w, surf_h)) {
                     next_slot = (g_state.active_slot + 1) & 1;
                     surface_dst = g_state.surface_textures[next_slot];
-                    g_state.last_flipped_y = flip_y ? 1 : 0;
+                    // BlitTextureToTarget bakes vertical flip directly into surface_dst when flip_y != 0.
+                    g_state.last_flipped_y = 0;
                 }
             }
 

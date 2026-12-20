@@ -50,6 +50,32 @@ using gamestudio::bridge::BoundedPacketRing;
 
 constexpr uint8_t kAnnexBStartCode[4] = {0x00, 0x00, 0x00, 0x01};
 
+constexpr const char* kFlipComputeShaderHlsl = R"(
+Texture2D<float4> srcTex : register(t0);
+RWTexture2D<float4> dstTex : register(u0);
+[numthreads(8, 8, 1)]
+void main(uint3 tid : SV_DispatchThreadID) {
+    uint w, h;
+    dstTex.GetDimensions(w, h);
+    if (tid.x < w && tid.y < h) {
+        dstTex[tid.xy] = srcTex.Load(int3(tid.x, h - 1 - tid.y, 0));
+    }
+}
+)";
+
+using PFN_D3DCompile = HRESULT(WINAPI*)(
+    LPCVOID pSrcData,
+    SIZE_T SrcDataSize,
+    LPCSTR pSourceName,
+    const D3D_SHADER_MACRO* pDefines,
+    ID3DInclude* pInclude,
+    LPCSTR pEntrypoint,
+    LPCSTR pTarget,
+    UINT Flags1,
+    UINT Flags2,
+    ID3DBlob** ppCode,
+    ID3DBlob** ppErrorMsgs);
+
 inline uint32_t AlignUp(uint32_t v, uint32_t a) {
     return (v + a - 1u) & ~(a - 1u);
 }
@@ -157,6 +183,16 @@ struct WinBridgeState {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
 
+    // GPU vertical-flip compute shader resources (normalizes Unity RenderTextures to top-down BGRA8)
+    bool flip_cs_init_attempted = false;
+    ComPtr<ID3D11ComputeShader> flip_cs;
+    ComPtr<ID3D11Texture2D> flip_src_tex;
+    ComPtr<ID3D11ShaderResourceView> flip_src_srv;
+    ComPtr<ID3D11Texture2D> flip_dst_tex;
+    ComPtr<ID3D11UnorderedAccessView> flip_dst_uav;
+    uint32_t flip_w = 0;
+    uint32_t flip_h = 0;
+
     // Shared NT-handle DXGI texture (BGRA8)
     ComPtr<ID3D11Texture2D> shared_tex;
     HANDLE shared_handle = nullptr;
@@ -214,6 +250,151 @@ struct WinBridgeState {
 };
 
 WinBridgeState g_state;
+
+void ReleaseFlipResourcesLocked() {
+    g_state.flip_dst_uav.Reset();
+    g_state.flip_dst_tex.Reset();
+    g_state.flip_src_srv.Reset();
+    g_state.flip_src_tex.Reset();
+    g_state.flip_cs.Reset();
+    g_state.flip_cs_init_attempted = false;
+    g_state.flip_w = 0;
+    g_state.flip_h = 0;
+}
+
+bool EnsureFlipShaderLocked() {
+    if (g_state.flip_cs) return true;
+    if (g_state.flip_cs_init_attempted || !g_state.device) return false;
+    g_state.flip_cs_init_attempted = true;
+    if (g_state.device->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0) return false;
+
+    HMODULE compiler_mod = LoadLibraryW(L"d3dcompiler_47.dll");
+    if (!compiler_mod) return false;
+    auto pfn_compile = reinterpret_cast<PFN_D3DCompile>(GetProcAddress(compiler_mod, "D3DCompile"));
+    if (!pfn_compile) {
+        FreeLibrary(compiler_mod);
+        return false;
+    }
+
+    ComPtr<ID3DBlob> code;
+    ComPtr<ID3DBlob> errors;
+    HRESULT hr = pfn_compile(
+        kFlipComputeShaderHlsl,
+        std::strlen(kFlipComputeShaderHlsl),
+        "gs_flip_y.hlsl",
+        nullptr,
+        nullptr,
+        "main",
+        "cs_5_0",
+        0,
+        0,
+        &code,
+        &errors);
+    if (SUCCEEDED(hr) && code) {
+        g_state.device->CreateComputeShader(
+            code->GetBufferPointer(),
+            code->GetBufferSize(),
+            nullptr,
+            &g_state.flip_cs);
+    }
+    code.Reset();
+    errors.Reset();
+    FreeLibrary(compiler_mod);
+    return g_state.flip_cs != nullptr;
+}
+
+bool EnsureFlipTexturesLocked(uint32_t width, uint32_t height) {
+    if (!g_state.device || width == 0 || height == 0) return false;
+    if (g_state.flip_src_tex && g_state.flip_src_srv &&
+        g_state.flip_dst_tex && g_state.flip_dst_uav &&
+        g_state.flip_w == width && g_state.flip_h == height) {
+        return true;
+    }
+    g_state.flip_dst_uav.Reset();
+    g_state.flip_dst_tex.Reset();
+    g_state.flip_src_srv.Reset();
+    g_state.flip_src_tex.Reset();
+    g_state.flip_w = 0;
+    g_state.flip_h = 0;
+
+    D3D11_TEXTURE2D_DESC src_desc = {};
+    src_desc.Width = width;
+    src_desc.Height = height;
+    src_desc.MipLevels = 1;
+    src_desc.ArraySize = 1;
+    src_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    src_desc.SampleDesc.Count = 1;
+    src_desc.Usage = D3D11_USAGE_DEFAULT;
+    src_desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(g_state.device->CreateTexture2D(&src_desc, nullptr, &g_state.flip_src_tex))) {
+        return false;
+    }
+    if (FAILED(g_state.device->CreateShaderResourceView(g_state.flip_src_tex.Get(), nullptr, &g_state.flip_src_srv))) {
+        g_state.flip_src_tex.Reset();
+        return false;
+    }
+
+    D3D11_TEXTURE2D_DESC dst_desc = src_desc;
+    dst_desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
+    if (FAILED(g_state.device->CreateTexture2D(&dst_desc, nullptr, &g_state.flip_dst_tex))) {
+        g_state.flip_src_srv.Reset();
+        g_state.flip_src_tex.Reset();
+        return false;
+    }
+    if (FAILED(g_state.device->CreateUnorderedAccessView(g_state.flip_dst_tex.Get(), nullptr, &g_state.flip_dst_uav))) {
+        g_state.flip_dst_tex.Reset();
+        g_state.flip_src_srv.Reset();
+        g_state.flip_src_tex.Reset();
+        return false;
+    }
+    g_state.flip_w = width;
+    g_state.flip_h = height;
+    return true;
+}
+
+ID3D11Texture2D* FlipTextureOnGpuLocked(
+    ID3D11Texture2D* src_tex,
+    const D3D11_TEXTURE2D_DESC& src_desc,
+    D3D11_TEXTURE2D_DESC& out_desc
+) {
+    if (!src_tex || !g_state.context || !EnsureFlipShaderLocked() ||
+        !EnsureFlipTexturesLocked(src_desc.Width, src_desc.Height)) {
+        return nullptr;
+    }
+
+    if (src_desc.SampleDesc.Count > 1) {
+        g_state.context->ResolveSubresource(
+            g_state.flip_src_tex.Get(), 0, src_tex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+    } else if (src_desc.MipLevels == 1 && src_desc.ArraySize == 1) {
+        g_state.context->CopyResource(g_state.flip_src_tex.Get(), src_tex);
+    } else {
+        g_state.context->CopySubresourceRegion(
+            g_state.flip_src_tex.Get(), 0, 0, 0, 0, src_tex, 0, nullptr);
+    }
+
+    ComPtr<ID3D11ComputeShader> prev_cs;
+    g_state.context->CSGetShader(&prev_cs, nullptr, nullptr);
+    ComPtr<ID3D11ShaderResourceView> prev_srv;
+    g_state.context->CSGetShaderResources(0, 1, &prev_srv);
+    ComPtr<ID3D11UnorderedAccessView> prev_uav;
+    g_state.context->CSGetUnorderedAccessViews(0, 1, &prev_uav);
+
+    ID3D11ShaderResourceView* srvs[1] = {g_state.flip_src_srv.Get()};
+    ID3D11UnorderedAccessView* uavs[1] = {g_state.flip_dst_uav.Get()};
+    g_state.context->CSSetShader(g_state.flip_cs.Get(), nullptr, 0);
+    g_state.context->CSSetShaderResources(0, 1, srvs);
+    g_state.context->CSSetUnorderedAccessViews(0, 1, uavs, nullptr);
+    g_state.context->Dispatch((src_desc.Width + 7u) / 8u, (src_desc.Height + 7u) / 8u, 1u);
+
+    ID3D11UnorderedAccessView* restore_uav[1] = {prev_uav.Get()};
+    ID3D11ShaderResourceView* restore_srv[1] = {prev_srv.Get()};
+    g_state.context->CSSetUnorderedAccessViews(0, 1, restore_uav, nullptr);
+    g_state.context->CSSetShaderResources(0, 1, restore_srv);
+    g_state.context->CSSetShader(prev_cs.Get(), nullptr, 0);
+
+    g_state.flip_dst_tex->GetDesc(&out_desc);
+    return g_state.flip_dst_tex.Get();
+}
 
 void ReleaseSharedSurfaceLocked() {
     if (g_state.shared_handle) {
@@ -816,6 +997,7 @@ void UNITY_INTERFACE_API OnGraphicsDeviceEvent(UnityGfxDeviceEventType event_typ
     } else if (event_type == kUnityGfxDeviceEventShutdown) {
         ReleaseEncoderLocked();
         ReleaseSharedSurfaceLocked();
+        ReleaseFlipResourcesLocked();
         g_state.context.Reset();
         g_state.device.Reset();
     }
@@ -846,20 +1028,30 @@ void UNITY_INTERFACE_API OnRenderEvent(int /*event_id*/) {
                                g_state.mode == GS_MODE_NATIVE_AND_MJPEG);
     const bool wants_h264 = (g_state.mode == GS_MODE_HW_H264 || g_state.mode == GS_MODE_NATIVE_AND_H264);
 
-    if (wants_native && EnsureSharedSurfaceLocked(src_desc.Width, src_desc.Height)) {
+    ID3D11Texture2D* effective_tex = src_tex;
+    D3D11_TEXTURE2D_DESC effective_desc = src_desc;
+    if (g_state.pending_flip_y != 0 && (wants_native || wants_h264)) {
+        D3D11_TEXTURE2D_DESC flipped_desc = {};
+        if (ID3D11Texture2D* flipped = FlipTextureOnGpuLocked(src_tex, src_desc, flipped_desc)) {
+            effective_tex = flipped;
+            effective_desc = flipped_desc;
+        }
+    }
+
+    if (wants_native && EnsureSharedSurfaceLocked(effective_desc.Width, effective_desc.Height)) {
         auto copy_into_shared = [&]() {
-            if (src_desc.SampleDesc.Count > 1) {
+            if (effective_desc.SampleDesc.Count > 1) {
                 g_state.context->ResolveSubresource(
-                    g_state.shared_tex.Get(), 0, src_tex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
-            } else if (src_desc.MipLevels == 1 && src_desc.ArraySize == 1) {
-                g_state.context->CopyResource(g_state.shared_tex.Get(), src_tex);
+                    g_state.shared_tex.Get(), 0, effective_tex, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+            } else if (effective_desc.MipLevels == 1 && effective_desc.ArraySize == 1) {
+                g_state.context->CopyResource(g_state.shared_tex.Get(), effective_tex);
             } else {
                 g_state.context->CopySubresourceRegion(
-                    g_state.shared_tex.Get(), 0, 0, 0, 0, src_tex, 0, nullptr);
+                    g_state.shared_tex.Get(), 0, 0, 0, 0, effective_tex, 0, nullptr);
             }
             g_state.context->Flush();
             g_state.active_slot = (g_state.active_slot + 1) & 1;
-            g_state.last_flipped_y = g_state.pending_flip_y ? 1 : 0;
+            g_state.last_flipped_y = 0;
         };
 
         ComPtr<IDXGIKeyedMutex> km;
@@ -874,10 +1066,10 @@ void UNITY_INTERFACE_API OnRenderEvent(int /*event_id*/) {
     }
 
     if (wants_h264) {
-        uint32_t sw = g_state.stream_width > 0 ? g_state.stream_width : src_desc.Width;
-        uint32_t sh = g_state.stream_height > 0 ? g_state.stream_height : src_desc.Height;
-        if (EnsureEncoderLocked(src_desc.Width, src_desc.Height, sw, sh, g_state.stream_fps, g_state.bitrate_kbps)) {
-            EncodeFrameFromTextureLocked(src_tex, src_desc);
+        uint32_t sw = g_state.stream_width > 0 ? g_state.stream_width : effective_desc.Width;
+        uint32_t sh = g_state.stream_height > 0 ? g_state.stream_height : effective_desc.Height;
+        if (EnsureEncoderLocked(effective_desc.Width, effective_desc.Height, sw, sh, g_state.stream_fps, g_state.bitrate_kbps)) {
+            EncodeFrameFromTextureLocked(effective_tex, effective_desc);
         }
     }
 }
@@ -1089,6 +1281,7 @@ GS_BRIDGE_API void UNITY_INTERFACE_API gs_bridge_shutdown(void) {
     std::lock_guard<std::mutex> lock(g_state.mutex);
     ReleaseEncoderLocked();
     ReleaseSharedSurfaceLocked();
+    ReleaseFlipResourcesLocked();
     g_state.packet_ring.clear();
     g_state.pending_texture_ptr = nullptr;
     g_state.context.Reset();
