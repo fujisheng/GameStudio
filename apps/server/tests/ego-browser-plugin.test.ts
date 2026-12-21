@@ -660,6 +660,10 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(normalizedCookies[0]?.expires).toBeUndefined();
     expect(normalizeStorageStateCookiesForCdp(normalizedCookies)[0]?.name).toBe("sid");
     expect(() => assertMcpCdpMethodAllowed("Network.clearBrowserCookies")).toThrow(/禁止/);
+    expect(() => assertMcpCdpMethodAllowed("Target.getTargets")).toThrow(/禁止/);
+    expect(() => assertMcpCdpMethodAllowed("Target.createTarget", { url: "https://example.com" })).toThrow(/禁止/);
+    expect(() => assertMcpCdpMethodAllowed("Target.setDiscoverTargets", { discover: true })).toThrow(/禁止/);
+    expect(() => assertMcpCdpMethodAllowed("Target.createBrowserContext")).toThrow(/禁止/);
     expect(() => assertMcpCdpMethodAllowed("Storage.clearCookies", {})).toThrow(/browserContextId/);
     expect(() => assertMcpCdpMethodAllowed("Storage.clearCookies", { browserContextId: "ctx-1" })).not.toThrow();
     expect(() => assertMcpCdpMethodAllowed("Storage.clearDataForOrigin", { origin: "https://example.com" })).not.toThrow();
