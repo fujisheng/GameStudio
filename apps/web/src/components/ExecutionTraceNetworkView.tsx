@@ -50,6 +50,10 @@ const MODEL_SOURCE_LABELS: Readonly<Record<ExecutionModelSource, string>> = {
   studio_setting: "工作台配置",
   runtime_detected: "运行时探测",
   executor_default: "执行器默认",
+  activity_preferred: "活动首选",
+  capability_pool_ladder: "能力梯队",
+  tier_upward_borrow: "向上借档",
+  auto_scored_catalog: "自动能力匹配",
 };
 
 const STEP_KIND_META: Readonly<

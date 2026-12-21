@@ -7,6 +7,9 @@ updated_at: 2026-12-11
 
 # GameStudio CLI/模型设置回退修复与按任务类型调度方案（v1）
 
+> [!NOTE]
+> **v2 能力驱动调度已上线（Phase 1 & Phase 2）**：请参阅 [capability-dispatch-engine-v2.md](capability-dispatch-engine-v2.md)。本文件保留作 v1 向后兼容参考（旧 `taskRouting` 与 `tierT1..T3` 列仍被懒迁移兼容读取）。
+
 ## 1. 现状核查结论（回复制作人）
 
 1. **术语对应**：制作人提及的「COI」对应工作台中的 **ACP 订阅 CLI / 执行器 / Provider**（当前内置 `opencode2` = OpenCode ACP、`antigravity` = Antigravity ACP，并支持通过 `AcpProviderRegistry` 扩展其他 ACP CLI）及其对应模型配置。

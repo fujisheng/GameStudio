@@ -9,6 +9,11 @@ import {
 } from "./dispatch-attachments.js";
 import { ProjectEngineTypeSchema, ProjectStatusSchema } from "./enums.js";
 import { SchedulingTaskTypeSchema } from "./scheduling-routing.js";
+import {
+  DispatchActivityIdSchema,
+  ModelCapabilityIdSchema,
+  TaskDifficultySchema,
+} from "./capability-dispatch.js";
 import { TaskReportSourceSchema, TaskReportTypeSchema } from "./task-reports.js";
 import {
   TicketDependencyBlockedStateSchema,
@@ -253,6 +258,9 @@ export const GlobalRouteDecisionItemSchema = z.discriminatedUnion("kind", [
     mandate: z.string().min(1),
     roleLabel: z.string().optional(),
     taskType: SchedulingTaskTypeSchema.optional(),
+    activity: DispatchActivityIdSchema.optional(),
+    difficulty: TaskDifficultySchema.optional(),
+    requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
     workspaceMode: z.enum(["isolated_worktree", "serial_shared"]).optional(),
     localKey: z.string().trim().min(1).max(80).optional(),
     dependsOn: z.array(z.string()).optional(),

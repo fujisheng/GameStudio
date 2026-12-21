@@ -4,27 +4,42 @@ import {
   buildOutputLanguageDirective,
   compareCapabilityTiers,
   formatSprintContractPromptSection,
+  inferBuiltinModelProfile,
   inferModelCapabilityTier,
+  legacyTaskTypeToActivity,
+  legacyTierToModelTier,
+  modelTierToLegacyTier,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
+  resolveEffectiveModelCatalogEntry,
   resolveTaskRequiredCapabilityTier,
   stripModelVariantSuffix,
   type BlindReviewFinding,
   type BlindReviewResult,
   type BlindReviewSeverity,
   type BlindReviewVerdict,
+  type DispatchActivityId,
+  type DispatchDecisionRecord,
+  type ModelCapabilityId,
+  type ModelCatalogOverrides,
   type ModelFallbackPolicy,
+  type NormalizedActivityRoutingConfig,
+  type NormalizedCapabilityPoolsConfig,
   type OutputLanguage,
   type SchedulingTaskType,
   type SprintContract,
   type SubscriptionUsageSummary,
+  type TaskDifficulty,
   type TaskTypeRoutingConfig,
   type TaskTypeRoutingRule,
+  buildModelCatalogKey,
 } from "@gamestudio/protocol";
 import {
+  deriveProviderCapabilities,
   resolveProviderFailoverProfile,
   type ProviderFailoverProfile,
 } from "./acp-provider-registry.js";
+import { CapabilityDispatchResolver } from "./capability-dispatch.js";
 import type { QuotaCooldownRegistry } from "./model-failover.js";
 import type { DiscoveredProviderInfo } from "./runtime-driver.js";
 import type { WorkspaceMode } from "./types.js";
@@ -32,8 +47,10 @@ import type { WorkspaceMode } from "./types.js";
 export interface SelectedPeerTarget {
   providerId: string;
   modelId: string;
+  modelEffort?: string | null;
   modelTier: "t1" | "t2" | "t3";
   poolKey: string;
+  decision?: DispatchDecisionRecord | null;
 }
 
 function getProfile(
@@ -72,12 +89,30 @@ function listEligibleCandidates(input: {
   usageSummary?: SubscriptionUsageSummary | null;
   policy: ModelFallbackPolicy;
   requiredTier: "t1" | "t2" | "t3";
+  requiredCapabilities?: ReadonlyArray<ModelCapabilityId>;
+  catalogOverrides?: ModelCatalogOverrides;
   enforceFloor?: boolean;
 }): Array<SelectedPeerTarget & { canonical: string }> {
   const out: Array<SelectedPeerTarget & { canonical: string }> = [];
+  const reqCaps = input.requiredCapabilities ?? [];
+  const anyProviderHasModels = input.providers.some(
+    (p) => Array.isArray(p.models) && p.models.length > 0,
+  );
   for (const prov of input.providers) {
     if (!prov.available) continue;
     const profile = getProfile(input.profilesByProvider, prov.id);
+    const cliCaps =
+      Array.isArray(prov.capabilities) && prov.capabilities.length > 0
+        ? prov.capabilities
+        : deriveProviderCapabilities({
+            id: prov.id,
+            supportsHttpMcp: prov.supportsHttpMcp,
+            supportsStdioMcp: prov.supportsStdioMcp,
+            supportsImagePrompt: prov.supportsImagePrompt,
+            supportsEffort: prov.supportsEffort,
+            models: prov.models,
+            failoverProfile: profile,
+          });
     const models =
       Array.isArray(prov.models) && prov.models.length > 0
         ? prov.models
@@ -97,17 +132,46 @@ function listEligibleCandidates(input: {
         );
       if (cooled) continue;
 
-      const inferred = inferModelCapabilityTier(m.id || "t2");
-      if (input.enforceFloor !== false && input.policy.strictCapabilityFloor) {
-        if (inferred === "free") continue;
-        if (compareCapabilityTiers(inferred, input.requiredTier) < 0) continue;
+      const override = m.id
+        ? input.catalogOverrides?.[buildModelCatalogKey(prov.id, m.id)] ?? null
+        : null;
+      const catalogEntry = m.id
+        ? resolveEffectiveModelCatalogEntry({
+            providerId: prov.id,
+            model: m,
+            poolId,
+            cliCapabilities: cliCaps,
+            override,
+          })
+        : null;
+      if (catalogEntry && !catalogEntry.enabled) continue;
+
+      if (reqCaps.length > 0 && (catalogEntry || anyProviderHasModels)) {
+        const missing = reqCaps.some((cap) => {
+          if (!catalogEntry) return true;
+          if (cap === "vision") return catalogEntry.effectiveVision === "none";
+          if (cap === "image_generation") return catalogEntry.effectiveImageGen === "none";
+          return !catalogEntry.capabilities.includes(cap);
+        });
+        if (missing) continue;
       }
 
-      const safeTier: "t1" | "t2" | "t3" =
-        inferred === "free" ? "t1" : inferred;
+      const inferred = catalogEntry
+        ? modelTierToLegacyTier(catalogEntry.defaultTier)
+        : inferModelCapabilityTier(m.id || "t2");
+      const safeTier: "t1" | "t2" | "t3" = inferred === "free" ? "t1" : inferred;
+      const isFree = catalogEntry
+        ? catalogEntry.defaultTier === "free"
+        : inferred === "free";
+      if (input.enforceFloor !== false && input.policy.strictCapabilityFloor) {
+        if (isFree) continue;
+        if (compareCapabilityTiers(safeTier, input.requiredTier) < 0) continue;
+      }
+
       out.push({
         providerId: prov.id,
         modelId: m.id,
+        modelEffort: catalogEntry?.defaultEffort ?? null,
         modelTier: safeTier,
         poolKey: input.cooldowns.buildPoolKey(prov.id, poolId),
         canonical: m.id ? profile.extractCanonicalModelId(m.id) : "",
@@ -126,6 +190,12 @@ export function selectConsultPeer(input: {
   ticketTaskType?: SchedulingTaskType | null;
   ticketModelTier?: "t1" | "t2" | "t3" | null;
   targetTaskType?: SchedulingTaskType | null;
+  targetActivity?: DispatchActivityId | null;
+  requiredCapabilities?: ModelCapabilityId[] | null;
+  hasImages?: boolean;
+  catalogOverrides?: ModelCatalogOverrides;
+  capabilityPools?: NormalizedCapabilityPoolsConfig;
+  activityRouting?: NormalizedActivityRoutingConfig;
   explicitTargetProviderId?: string | null;
   explicitTargetModelId?: string | null;
   policy: ModelFallbackPolicy;
@@ -137,6 +207,10 @@ export function selectConsultPeer(input: {
   cooldowns: QuotaCooldownRegistry;
   usageSummary?: SubscriptionUsageSummary | null;
 }): SelectedPeerTarget | null {
+  const requiredCaps: ModelCapabilityId[] = [
+    ...(input.requiredCapabilities ?? []),
+    ...(input.hasImages ? (["vision"] as ModelCapabilityId[]) : []),
+  ];
   const requiredTier = resolveTaskRequiredCapabilityTier({
     taskType: input.targetTaskType ?? input.ticketTaskType ?? "coding",
     primaryModelId: input.authorModelId,
@@ -149,6 +223,8 @@ export function selectConsultPeer(input: {
     usageSummary: input.usageSummary,
     policy: input.policy,
     requiredTier,
+    requiredCapabilities: requiredCaps,
+    catalogOverrides: input.catalogOverrides,
   });
 
   const expProv = input.explicitTargetProviderId?.trim();
@@ -217,6 +293,12 @@ export function selectHeterogeneousReviewer(input: {
   authorModelId: string | null;
   ticketTaskType?: SchedulingTaskType | null;
   ticketModelTier?: "t1" | "t2" | "t3" | null;
+  requiredCapabilities?: ModelCapabilityId[] | null;
+  visualReview?: boolean;
+  hasImages?: boolean;
+  catalogOverrides?: ModelCatalogOverrides;
+  capabilityPools?: NormalizedCapabilityPoolsConfig;
+  activityRouting?: NormalizedActivityRoutingConfig;
   explicitTargetProviderId?: string | null;
   explicitTargetModelId?: string | null;
   policy: ModelFallbackPolicy;
@@ -228,6 +310,10 @@ export function selectHeterogeneousReviewer(input: {
   cooldowns: QuotaCooldownRegistry;
   usageSummary?: SubscriptionUsageSummary | null;
 }): SelectedPeerTarget | null {
+  const requiredCaps: ModelCapabilityId[] = [
+    ...(input.requiredCapabilities ?? []),
+    ...(input.visualReview || input.hasImages ? (["vision"] as ModelCapabilityId[]) : []),
+  ];
   const requiredTier = resolveTaskRequiredCapabilityTier({
     taskType: input.ticketTaskType ?? "qa_verify",
     primaryModelId: input.authorModelId,
@@ -240,6 +326,8 @@ export function selectHeterogeneousReviewer(input: {
     usageSummary: input.usageSummary,
     policy: input.policy,
     requiredTier,
+    requiredCapabilities: requiredCaps,
+    catalogOverrides: input.catalogOverrides,
   });
 
   // Sort eligible highest-tier first so T3 reviewers win over T2 when multiple heterogeneous options exist
@@ -306,6 +394,13 @@ export function selectDelegateTarget(input: {
   currentProviderId: string;
   currentModelId: string | null;
   targetTaskType?: SchedulingTaskType | null;
+  targetActivity?: DispatchActivityId | null;
+  difficulty?: TaskDifficulty | null;
+  requiredCapabilities?: ModelCapabilityId[] | null;
+  hasImages?: boolean;
+  catalogOverrides?: ModelCatalogOverrides;
+  capabilityPools?: NormalizedCapabilityPoolsConfig;
+  activityRouting?: NormalizedActivityRoutingConfig;
   ticketModelTier?: "t1" | "t2" | "t3" | null;
   explicitTargetProviderId?: string | null;
   explicitTargetModelId?: string | null;
@@ -319,11 +414,22 @@ export function selectDelegateTarget(input: {
   usageSummary?: SubscriptionUsageSummary | null;
 }): SelectedPeerTarget | null {
   const effectiveTaskType: SchedulingTaskType = input.targetTaskType ?? "coding";
-  const requiredTier = resolveTaskRequiredCapabilityTier({
-    taskType: effectiveTaskType,
-    primaryModelId: input.currentModelId,
-    ticketModelTier: input.ticketModelTier,
-  });
+  const effectiveActivity: DispatchActivityId =
+    input.targetActivity ?? legacyTaskTypeToActivity(effectiveTaskType);
+  const requiredCaps: ModelCapabilityId[] = [
+    ...(input.requiredCapabilities ?? []),
+    ...(input.hasImages ? (["vision"] as ModelCapabilityId[]) : []),
+    ...(effectiveActivity === "image_create"
+      ? (["image_generation"] as ModelCapabilityId[])
+      : []),
+  ];
+  const requiredTier = input.difficulty === "high"
+    ? "t3"
+    : resolveTaskRequiredCapabilityTier({
+        taskType: effectiveTaskType,
+        primaryModelId: input.currentModelId,
+        ticketModelTier: input.ticketModelTier,
+      });
   const eligible = listEligibleCandidates({
     providers: input.providers,
     profilesByProvider: input.profilesByProvider,
@@ -331,7 +437,54 @@ export function selectDelegateTarget(input: {
     usageSummary: input.usageSummary,
     policy: input.policy,
     requiredTier,
+    requiredCapabilities: requiredCaps,
+    catalogOverrides: input.catalogOverrides,
   });
+
+  if (input.capabilityPools && input.activityRouting && !input.explicitTargetProviderId) {
+    const resolver = new CapabilityDispatchResolver(input.cooldowns);
+    const dec = resolver.resolve(
+      {
+        activity: effectiveActivity,
+        ...(input.difficulty ? { difficulty: input.difficulty } : {}),
+        ...(requiredCaps.length > 0 ? { requiredCapabilities: requiredCaps } : {}),
+        phase: "initial",
+        currentTarget: {
+          providerId: input.currentProviderId,
+          modelId: input.currentModelId,
+        },
+        contextHints: {
+          ...(input.hasImages ? { hasImages: true } : {}),
+        },
+      },
+      {
+        providers: input.providers,
+        profilesByProvider: input.profilesByProvider,
+        cooldowns: input.cooldowns,
+        usageSummary: input.usageSummary,
+        policy: input.policy,
+        capabilityPools: input.capabilityPools,
+        activityRouting: input.activityRouting,
+        catalogOverrides: input.catalogOverrides ?? {},
+      },
+    );
+    if (dec.resolved && dec.selected) {
+      return {
+        providerId: dec.selected.providerId,
+        modelId: dec.selected.modelId,
+        modelEffort: dec.selected.effort,
+        modelTier: modelTierToLegacyTier(dec.selected.effectiveTier),
+        poolKey: dec.selected.poolKey,
+        decision: dec,
+      };
+    }
+    if (
+      dec.effectiveRequirement.requiredCapabilities.includes("image_generation") ||
+      (input.hasImages && dec.effectiveRequirement.requiredCapabilities.includes("vision"))
+    ) {
+      return null;
+    }
+  }
 
   const expProv = input.explicitTargetProviderId?.trim();
   const expModel = input.explicitTargetModelId?.trim();

@@ -10,6 +10,10 @@ export const ExecutionModelSourceSchema = z.enum([
   "studio_setting",
   "runtime_detected",
   "executor_default",
+  "activity_preferred",
+  "capability_pool_ladder",
+  "tier_upward_borrow",
+  "auto_scored_catalog",
 ]);
 export type ExecutionModelSource = z.infer<typeof ExecutionModelSourceSchema>;
 

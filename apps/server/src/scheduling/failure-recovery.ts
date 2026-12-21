@@ -55,10 +55,15 @@ export type RecoveryDecision =
 
 export interface EvaluateRecoveryParams {
   key: string;
+  rateLimitKey?: string;
   errorMessage: string;
   tracker: RecoveryTracker;
   connectivityProbe: ConnectivityProbe;
   maxAutoHealRounds: number;
+  treatRepeatedRateLimitAsCooldown?: boolean;
+  rateLimitWindowMs?: number;
+  rateLimitFailoverThreshold?: number;
+  rateLimitCooldownMs?: number;
   networkBackoffBaseMs?: number;
   networkBackoffMaxMs?: number;
   maxNetworkWaitMs?: number;
@@ -80,6 +85,21 @@ const DEFAULT_NETWORK_MAX_MS = 60_000;
 const DEFAULT_MAX_NETWORK_WAIT_MS = 2 * 60 * 60 * 1_000;
 const DEFAULT_AUTH_REPROBE_DELAYS_MS = [5_000, 15_000] as const;
 const DEFAULT_AUTO_HEAL_BASE_MS = 10_000;
+const DEFAULT_RATE_LIMIT_WINDOW_MS = 2 * 60_000;
+const DEFAULT_RATE_LIMIT_FAILOVER_THRESHOLD = 2;
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 5 * 60_000;
+
+const RATE_LIMIT_PATTERNS: ReadonlyArray<RegExp> = [
+  /\b(?:http\s*)?429\b/i,
+  /too\s+many\s+requests/i,
+  /rate\s*limit(?:ed|\s+exceeded|\s+reached)?/i,
+];
+
+/** 判断错误消息是否属于 HTTP 429 / Rate Limit 限流 */
+export function isRateLimitError(errorMessage: string): boolean {
+  const msg = errorMessage.trim();
+  return RATE_LIMIT_PATTERNS.some((re) => re.test(msg));
+}
 
 const TERMINAL_PATTERNS: ReadonlyArray<RegExp> = [
   /is not registered/i,
@@ -225,6 +245,7 @@ export function createDefaultConnectivityProbe(
 /** Tracks transient network wait & auto-heal counters in memory without mutating SQLite enums. */
 export class RecoveryTracker {
   private readonly entries = new Map<string, InternalRecoveryState>();
+  private readonly rateLimitHits = new Map<string, number[]>();
 
   get(key: string): TicketRecoveryInfo | null {
     return this.entries.get(key)?.info ?? null;
@@ -240,6 +261,23 @@ export class RecoveryTracker {
 
   clear(key: string): void {
     this.entries.delete(key);
+  }
+
+  recordRateLimitHit(
+    bucketKey: string,
+    now: number = Date.now(),
+    windowMs: number = DEFAULT_RATE_LIMIT_WINDOW_MS,
+  ): number {
+    const cutoff = now - Math.max(1_000, windowMs);
+    const prev = this.rateLimitHits.get(bucketKey) ?? [];
+    const fresh = prev.filter((ts) => ts >= cutoff);
+    fresh.push(now);
+    this.rateLimitHits.set(bucketKey, fresh);
+    return fresh.length;
+  }
+
+  clearRateLimitHits(bucketKey: string): void {
+    this.rateLimitHits.delete(bucketKey);
   }
 }
 
@@ -321,6 +359,30 @@ export async function evaluateRecoveryDecision(
   }
 
   if (kind === "transient_network") {
+    if (
+      params.treatRepeatedRateLimitAsCooldown !== false &&
+      isRateLimitError(params.errorMessage)
+    ) {
+      const bucketKey = params.rateLimitKey?.trim() || params.key;
+      const windowMs = params.rateLimitWindowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS;
+      const threshold = Math.max(
+        1,
+        params.rateLimitFailoverThreshold ?? DEFAULT_RATE_LIMIT_FAILOVER_THRESHOLD,
+      );
+      const cooldownMs = params.rateLimitCooldownMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS;
+      const hitCount = params.tracker.recordRateLimitHit(bucketKey, now, windowMs);
+      if (hitCount >= threshold) {
+        params.tracker.clear(params.key);
+        params.tracker.clearRateLimitHits(bucketKey);
+        return {
+          action: "failover_quota",
+          reason: params.errorMessage,
+          resetHint: "rate_limit_429",
+          suggestedCooldownMs: cooldownMs,
+          userMessage: `连续触发 429 限流（${hitCount} 次），已标记池短冷却 ${Math.round(cooldownMs / 60_000)} 分钟并触发自动切换`,
+        };
+      }
+    }
     return deferForNetwork(
       params,
       now,

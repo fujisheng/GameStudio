@@ -3,14 +3,18 @@ import type {
   DependencyBarrierScope,
   DependencyCondition,
   DependencyFailurePolicy,
+  DispatchActivityId,
+  DispatchDecisionRecord,
   ExecutionModelSource,
   IntentLane,
   MandateFidelityMetadata,
   MergeConflictCategory,
   MergeEscalationDecision,
   MergeResolutionAttemptRecord,
+  ModelCapabilityId,
   SchedulingTaskType,
   SprintContract,
+  TaskDifficulty,
   TaskReportPayload,
   TicketDependencyBlockedState,
   TicketDependencyProgress,
@@ -114,6 +118,10 @@ export interface SchedulingTicket {
   mandateFidelity?: MandateFidelityMetadata | null;
   roleLabel: string;
   taskType?: SchedulingTaskType;
+  activityId?: DispatchActivityId;
+  taskDifficulty?: TaskDifficulty;
+  requiredCapabilities?: ModelCapabilityId[];
+  dispatchDecision?: DispatchDecisionRecord | null;
   status: TicketStatus;
   workspaceMode: WorkspaceMode;
   worktreePath: string | null;
@@ -212,6 +220,9 @@ export type RouteDecisionItem =
       mandate: string;
       roleLabel?: string;
       taskType?: SchedulingTaskType;
+      activity?: DispatchActivityId;
+      difficulty?: TaskDifficulty;
+      requiredCapabilities?: ModelCapabilityId[];
       workspaceMode?: WorkspaceMode;
       localKey?: string;
       dependsOn?: string[];
