@@ -534,6 +534,7 @@ export function syncToolPluginRightDockPanes(
   paneRegistry: RightDockPaneRegistry,
   renderUtilityPane: (props: {
     pluginId: string;
+    active?: boolean;
     payload: Record<string, unknown>;
     wide: boolean;
     closeTab: () => void;
@@ -557,6 +558,7 @@ export function syncToolPluginRightDockPanes(
       render: (ctx) =>
         renderUtilityPane({
           pluginId: plugin.id,
+          active: ctx.active,
           payload: ctx.payload,
           wide: ctx.wide,
           closeTab: ctx.closeTab,

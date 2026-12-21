@@ -14,12 +14,14 @@ import { StudioIcon } from "../icons";
  */
 export function PluginUtilityRightDockPane({
   pluginId,
+  active = true,
   payload,
   wide,
   closeTab,
   toggleWide,
 }: {
   pluginId: string;
+  active?: boolean;
   payload: Record<string, unknown>;
   wide: boolean;
   closeTab: () => void;
@@ -114,6 +116,7 @@ export function PluginUtilityRightDockPane({
         >
           {activeEntry.plugin.rightDockPanel.render({
             variant: wide ? "full" : "docked",
+            active,
             payload,
             record: activeEntry.record,
             onClose: closeTab,

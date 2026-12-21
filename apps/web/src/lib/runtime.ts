@@ -1400,3 +1400,139 @@ export async function sendNativeNotification(
     }
   }
 }
+
+export interface ElectronBrowserBridgeInfo {
+  url: string;
+  token: string;
+  bridgeId: string;
+  profileDir: string;
+  electronVersion: string;
+  chromiumVersion: string;
+}
+
+export interface ElectronBrowserSlotBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  borderRadius?: number;
+  visible: boolean;
+}
+
+export interface ElectronBrowserFreezeResult {
+  ok: boolean;
+  dataUrl: string | null;
+  width: number;
+  height: number;
+  seq: number;
+}
+
+export interface ElectronBrowserDirectActionArgs {
+  action: "stop" | "focus" | "inspect_element" | "set_zoom";
+  x?: number;
+  y?: number;
+  zoomFactor?: number;
+}
+
+export interface ElectronBrowserUiEvent {
+  kind: "tab_updated" | "devtools_changed" | "bridge_ready" | "stopped";
+  payload?: Record<string, unknown>;
+}
+
+export async function getElectronBrowserBridgeInfo(): Promise<ElectronBrowserBridgeInfo | null> {
+  if (!isElectronRuntime()) return null;
+  return invokeDesktopCommand<ElectronBrowserBridgeInfo>("ego_browser_get_bridge_info");
+}
+
+export async function setElectronBrowserSlotBounds(
+  bounds: ElectronBrowserSlotBounds,
+): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<boolean>("ego_browser_set_slot_bounds", {
+    bounds,
+  });
+  return Boolean(res);
+}
+
+export async function freezeElectronBrowserForOverlay(
+  seq: number,
+): Promise<ElectronBrowserFreezeResult | null> {
+  if (!isElectronRuntime()) return null;
+  return invokeDesktopCommand<ElectronBrowserFreezeResult>(
+    "ego_browser_freeze_for_overlay",
+    { seq },
+  );
+}
+
+export async function restoreElectronBrowserFromOverlay(
+  seq: number,
+  bounds?: ElectronBrowserSlotBounds,
+): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<boolean>("ego_browser_restore_from_overlay", {
+    seq,
+    ...(bounds ? { bounds } : {}),
+  });
+  return Boolean(res);
+}
+
+export async function setElectronBrowserDevTools(
+  open: boolean,
+  bounds?: ElectronBrowserSlotBounds,
+): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<boolean>("ego_browser_set_devtools", {
+    open,
+    ...(bounds ? { bounds } : {}),
+  });
+  return Boolean(res);
+}
+
+export async function sendElectronBrowserDirectAction(
+  args: ElectronBrowserDirectActionArgs,
+): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<{ ok?: boolean }>(
+    "ego_browser_direct_action",
+    args as unknown as Record<string, unknown>,
+  );
+  return Boolean(res?.ok);
+}
+
+export function listenElectronBrowserEvents(
+  handler: (event: ElectronBrowserUiEvent) => void,
+): () => void {
+  if (typeof window === "undefined" || !isElectronRuntime()) {
+    return () => undefined;
+  }
+  const bridge = (window as unknown as { gsDesktop?: GsDesktopBridge }).gsDesktop;
+  if (!bridge?.listen) {
+    return () => undefined;
+  }
+  let unlisten: (() => void) | null = null;
+  let disposed = false;
+  const result = bridge.listen<ElectronBrowserUiEvent>("ego-browser-event", (ev) => {
+    const payload =
+      ev && typeof ev === "object" && "payload" in ev
+        ? (ev as GsDesktopEventEnvelope<ElectronBrowserUiEvent>).payload
+        : (ev as ElectronBrowserUiEvent);
+    if (payload && typeof payload.kind === "string") {
+      handler(payload);
+    }
+  });
+  if (typeof result === "function") {
+    unlisten = result;
+  } else if (result && typeof result.then === "function") {
+    void result.then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+  }
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+}

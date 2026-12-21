@@ -22,12 +22,20 @@ import {
   type EgoBrowserViewportPreset,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
+import {
+  isConnectedToLocalDesktopServer,
+  isElectronRuntime,
+  listenElectronBrowserEvents,
+  sendElectronBrowserDirectAction,
+} from "../../runtime";
 import { setPluginUtilityBadge } from "../registry";
 import {
   egoBrowserApi,
   resolveEgoBrowserMcpEndpoint,
   resolveEgoBrowserWsUrl,
 } from "./api";
+import { syncElectronBrowserBridge } from "./electron-bridge";
+import { useElectronBrowserSlot } from "./useElectronBrowserSlot";
 
 type DevToolsTab = "console" | "snapshot" | "cdp" | "instance";
 
@@ -70,6 +78,7 @@ function formatBytes(bytes: number | null | undefined): string {
 
 export interface EgoBrowserWorkspaceProps {
   variant: "docked" | "full";
+  active?: boolean;
   initialUrl?: string | null;
   navigationNonce?: number;
   onClose?: () => void;
@@ -77,9 +86,10 @@ export interface EgoBrowserWorkspaceProps {
   onOpenPluginStore?: () => void;
 }
 
-/** Ego Light 插件自有独立浏览器表现层（完全独立隔离，零依赖本机已安装浏览器） */
+/** Ego Light 插件自有独立浏览器表现层（Electron 原生直渲 WebContentsView / Web 端 CDP 串流双模） */
 export function EgoBrowserWorkspace({
   variant,
+  active = true,
   initialUrl,
   navigationNonce,
   onClose,
@@ -100,6 +110,7 @@ export function EgoBrowserWorkspace({
   } | null>(null);
 
   const [devtoolsOpen, setDevtoolsOpen] = useState(false);
+  const [nativeDevToolsOpen, setNativeDevToolsOpen] = useState(false);
   const [devtoolsTab, setDevtoolsTab] = useState<DevToolsTab>("console");
   const [consoleEntries, setConsoleEntries] = useState<EgoBrowserConsoleEntry[]>([]);
   const [snapshot, setSnapshot] = useState<EgoBrowserSnapshot | null>(null);
@@ -111,6 +122,10 @@ export function EgoBrowserWorkspace({
   const [copiedMcp, setCopiedMcp] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const directSlotRef = useRef<HTMLDivElement | null>(null);
+  const nativeDevToolsSlotRef = useRef<HTMLDivElement | null>(null);
+  const urlInputFocusedRef = useRef(false);
+  const bridgeRetryAttemptedRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const lastMoveSentAtRef = useRef(0);
   const lastInitialUrlAppliedRef = useRef<string | null>(null);
@@ -176,6 +191,39 @@ export function EgoBrowserWorkspace({
       null,
     [status],
   );
+  const isElectronLocal =
+    isElectronRuntime() && isConnectedToLocalDesktopServer();
+  const isDirectRenderMode = isElectronLocal && status?.renderMode === "direct";
+  const isRunning = Boolean(status?.running);
+  const { overlayBlocked, frozenDataUrl } = useElectronBrowserSlot({
+    enabled: Boolean(isDirectRenderMode && status?.pluginEnabled && isRunning),
+    active,
+    slotRef: directSlotRef,
+    devToolsSlotRef: nativeDevToolsSlotRef,
+    devToolsOpen: nativeDevToolsOpen,
+    borderRadius: 10,
+  });
+
+  useEffect(() => {
+    if (!status?.pluginEnabled || !isRunning) {
+      setNativeDevToolsOpen(false);
+    }
+  }, [status?.pluginEnabled, isRunning]);
+
+  useEffect(() => {
+    if (!isElectronLocal) return;
+    return listenElectronBrowserEvents((ev) => {
+      if (ev.kind === "devtools_changed" && typeof ev.payload?.open === "boolean") {
+        setNativeDevToolsOpen(ev.payload.open);
+      }
+    });
+  }, [isElectronLocal]);
+
+  useEffect(() => {
+    if (activeTab?.url && !urlInputFocusedRef.current) {
+      setUrlInput(activeTab.url);
+    }
+  }, [activeTab?.id, activeTab?.url]);
 
   useEffect(() => {
     setPluginUtilityBadge(
@@ -193,7 +241,17 @@ export function EgoBrowserWorkspace({
   const refreshStatus = useCallback(async () => {
     setErrorMsg(null);
     try {
-      const next = await egoBrowserApi.getStatus();
+      if (isElectronLocal && !bridgeRetryAttemptedRef.current) {
+        bridgeRetryAttemptedRef.current = true;
+        await syncElectronBrowserBridge();
+      }
+      let next = await egoBrowserApi.getStatus();
+      if (isElectronLocal && next.engineMode !== "electron-native") {
+        const synced = await syncElectronBrowserBridge();
+        if (synced) {
+          next = await egoBrowserApi.getStatus();
+        }
+      }
       setStatus(next);
       const curTab =
         next.tabs.find((t) => t.id === next.activeTabId) ?? next.tabs[0];
@@ -209,7 +267,7 @@ export function EgoBrowserWorkspace({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isElectronLocal]);
 
   useEffect(() => {
     void refreshStatus();
@@ -285,7 +343,9 @@ export function EgoBrowserWorkspace({
     }
 
     let closed = false;
-    const ws = new WebSocket(resolveEgoBrowserWsUrl());
+    const ws = new WebSocket(
+      resolveEgoBrowserWsUrl({ eventsOnly: isDirectRenderMode }),
+    );
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -381,7 +441,7 @@ export function EgoBrowserWorkspace({
         // ignore
       }
     };
-  }, [status?.pluginEnabled]);
+  }, [status?.pluginEnabled, isDirectRenderMode]);
 
   useEffect(() => {
     if (!devtoolsOpen || devtoolsTab !== "console" || !status?.pluginEnabled) {
@@ -826,7 +886,6 @@ export function EgoBrowserWorkspace({
   const isRuntimeReady = Boolean(runtime?.ready);
   const isProvisioning =
     runtime?.status === "downloading" || runtime?.status === "extracting";
-  const isRunning = Boolean(status?.running);
   const isHeaded = isRunning && status?.mode === "headed";
   const isStarting =
     isProvisioning || status?.status === "starting" || busyAction === "launch";
@@ -844,9 +903,11 @@ export function EgoBrowserWorkspace({
   const statusPillLabel = isRunning
     ? isHeaded
       ? "登录窗口"
-      : wsConnected
-        ? "独立内核 · 在线"
-        : "独立内核 · 运行中"
+      : isDirectRenderMode
+        ? "原生直渲 · 在线"
+        : wsConnected
+          ? "独立内核 · 在线"
+          : "独立内核 · 运行中"
     : isProvisioning
       ? `${runtime?.status === "extracting" ? "解压中" : "下载内核"} ${Math.round(runtime?.progressPercent ?? 0)}%`
       : isStarting
@@ -896,6 +957,23 @@ export function EgoBrowserWorkspace({
             <StudioIcon name="external-link" size="xs" />
             <span className="hidden xl:inline">{isHeaded ? "返回后台" : "登录窗口"}</span>
           </button>
+          {isDirectRenderMode && isRunning && (
+            <button
+              type="button"
+              data-testid="ego-native-devtools-toggle"
+              title="切换内置 Chrome DevTools"
+              aria-pressed={nativeDevToolsOpen}
+              onClick={() => setNativeDevToolsOpen((v) => !v)}
+              className={`gs-icon-btn inline-flex h-7 items-center gap-1 rounded-lg border px-1.5 text-[10.5px] font-medium transition ${
+                nativeDevToolsOpen
+                  ? "border-[var(--gs-border-strong)] bg-[var(--gs-surface-subtle)] text-[var(--gs-text)]"
+                  : "border-transparent gs-text-muted"
+              }`}
+            >
+              <StudioIcon name="terminal" size="xs" />
+              <span className="hidden xl:inline">DevTools</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="ego-devtools-toggle"
@@ -1123,16 +1201,24 @@ export function EgoBrowserWorkspace({
           </button>
           <button
             type="button"
-            aria-label="刷新"
+            aria-label={isDirectRenderMode && activeTab?.loading ? "停止加载" : "刷新"}
             disabled={!isRunning || isReadOnlyWatch}
-            onClick={() =>
+            onClick={() => {
+              if (isDirectRenderMode && activeTab?.loading) {
+                void sendElectronBrowserDirectAction({ action: "stop" });
+                return;
+              }
               void egoBrowserApi
                 .reload(undefined, watchedSpaceId)
-                .then((next) => setStatus(next))
-            }
+                .then((next) => setStatus(next));
+            }}
             className="gs-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-lg gs-text-muted disabled:opacity-35"
           >
-            <StudioIcon name="refresh" size="xs" spin={busyAction === "navigate"} />
+            <StudioIcon
+              name={isDirectRenderMode && activeTab?.loading ? "close" : "refresh"}
+              size="xs"
+              spin={busyAction === "navigate"}
+            />
           </button>
         </div>
 
@@ -1144,6 +1230,12 @@ export function EgoBrowserWorkspace({
             disabled={isReadOnlyWatch}
             placeholder="输入 URL（如 http://127.0.0.1:3900 或 https://…）"
             value={urlInput}
+            onFocus={() => {
+              urlInputFocusedRef.current = true;
+            }}
+            onBlur={() => {
+              urlInputFocusedRef.current = false;
+            }}
             onChange={(e) => setUrlInput(e.target.value)}
             className="gs-input h-7.5 w-full rounded-full border px-3 pr-14 text-xs font-mono disabled:opacity-60"
           />
@@ -1443,6 +1535,33 @@ export function EgoBrowserWorkspace({
                 完全独立于本机已安装浏览器，运行数据保存在插件专属目录。
               </p>
             </div>
+          </div>
+        ) : isDirectRenderMode ? (
+          <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-[var(--gs-bg)]">
+            <div
+              ref={directSlotRef}
+              data-testid="ego-browser-direct-slot"
+              data-render-mode="direct"
+              data-readonly={isReadOnlyWatch ? "true" : "false"}
+              data-overlay-blocked={overlayBlocked ? "true" : "false"}
+              className="relative flex-1 min-h-0 overflow-hidden m-1.5 rounded-[10px] border border-[var(--gs-border)] bg-[var(--gs-surface)]"
+            >
+              {frozenDataUrl && (
+                <img
+                  src={frozenDataUrl}
+                  alt="浏览器暂停快照"
+                  data-testid="ego-browser-freeze-placeholder"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover object-top"
+                />
+              )}
+            </div>
+            {nativeDevToolsOpen && (
+              <div
+                ref={nativeDevToolsSlotRef}
+                data-testid="ego-browser-native-devtools-slot"
+                className="shrink-0 h-[260px] border-t border-[var(--gs-border)] bg-[var(--gs-surface)]"
+              />
+            )}
           </div>
         ) : (
           <div className="relative flex-1 min-h-0 flex items-center justify-center overflow-auto p-2">

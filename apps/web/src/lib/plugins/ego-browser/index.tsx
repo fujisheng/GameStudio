@@ -71,7 +71,7 @@ export const egoBrowserToolPlugin: StudioToolPlugin = {
     drawerTestId: "ego-browser-dock-drawer",
     resizeHandleTestId: "ego-browser-resize-handle",
     resizeAriaLabel: "调整独立内嵌浏览器宽度",
-    render: ({ variant, payload, onClose, onToggleExpand, onOpenPluginStore }) => {
+    render: ({ variant, active, payload, onClose, onToggleExpand, onOpenPluginStore }) => {
       const targetUrl =
         payload && typeof payload.url === "string" ? payload.url : null;
       const navigationNonce =
@@ -79,6 +79,7 @@ export const egoBrowserToolPlugin: StudioToolPlugin = {
       return (
         <LazyEgoBrowserWorkspace
           variant={variant}
+          active={active}
           initialUrl={targetUrl}
           navigationNonce={navigationNonce}
           onClose={onClose}

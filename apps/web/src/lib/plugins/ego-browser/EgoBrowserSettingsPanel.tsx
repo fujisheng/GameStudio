@@ -251,9 +251,11 @@ export function EgoBrowserSettingsPanel({
           <div className="flex items-center justify-between gap-2">
             <span className="gs-text-muted">内核引擎</span>
             <span className="font-mono text-[var(--gs-text)]">
-              {runtime?.ready
-                ? `Chrome for Testing ${runtime.version ?? ""}`
-                : "首次打开自动下载"}
+              {runtime?.engine === "electron" || status?.renderMode === "direct"
+                ? `Electron 原生 Chromium ${runtime?.version ?? ""}`.trim()
+                : runtime?.ready
+                  ? `Chrome for Testing ${runtime.version ?? ""}`
+                  : "首次打开自动下载"}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2">
