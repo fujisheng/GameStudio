@@ -1435,8 +1435,159 @@ export interface ElectronBrowserDirectActionArgs {
 }
 
 export interface ElectronBrowserUiEvent {
-  kind: "tab_updated" | "devtools_changed" | "bridge_ready" | "stopped";
+  kind:
+    | "tab_updated"
+    | "devtools_changed"
+    | "bridge_ready"
+    | "stopped"
+    | "http_auth_required"
+    | "http_auth_resolved"
+    | "vault_save_offer"
+    | "vault_origin_matches"
+    | "vault_state_changed";
   payload?: Record<string, unknown>;
+}
+
+export interface ElectronHttpAuthRequestPayload {
+  requestId: string;
+  tabId: string | null;
+  origin: string;
+  url: string;
+  realm: string;
+  isProxy: boolean;
+  scheme: string;
+  host: string;
+  port: number;
+  savedUsernames: string[];
+}
+
+export interface ElectronVaultStatusResult {
+  available: boolean;
+  initialized: boolean;
+  locked: boolean;
+  lockTimeoutMin: number;
+  credentialCount: number;
+  neverSaveCount: number;
+  bookmarkCount: number;
+  historyCount: number;
+  biometricAvailable: boolean;
+  unavailableReason: string | null;
+}
+
+export interface ElectronVaultCredentialSummary {
+  id: string;
+  origin: string;
+  host: string;
+  usernameHint: string;
+  source: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface ElectronVaultCredentialSecret {
+  id: string;
+  origin: string;
+  host: string;
+  username: string;
+  password: string;
+  note: string;
+  source: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ElectronVaultOriginHint {
+  id: string;
+  origin: string;
+  host: string;
+  usernameHint: string;
+  updatedAt: number;
+}
+
+export interface ElectronVaultSaveOfferPayload {
+  offerId: string;
+  tabId?: string;
+  origin?: string;
+  host?: string;
+  usernameHint?: string;
+  mode?: "save" | "update";
+  expired?: boolean;
+}
+
+export interface ElectronVaultListResult {
+  credentials: ElectronVaultCredentialSummary[];
+  neverSaveOrigins: Array<{ origin: string; createdAt: number }>;
+  status: ElectronVaultStatusResult;
+}
+
+export interface ElectronOmniboxSuggestionItem {
+  kind: "bookmark" | "history";
+  title: string;
+  url: string;
+  source: string;
+}
+
+export type ElectronImportBrowserId = "chrome" | "edge" | "arc";
+
+export interface ElectronDetectedChromiumProfile {
+  browserId: ElectronImportBrowserId;
+  browserName: string;
+  profileDirName: string;
+  displayName: string;
+  profilePath: string;
+  available: {
+    bookmarks: boolean;
+    history: boolean;
+    cookies: boolean;
+    passwords: boolean;
+  };
+}
+
+export interface ElectronDetectedChromiumBrowser {
+  browserId: ElectronImportBrowserId;
+  displayName: string;
+  installed: boolean;
+  rootPath: string | null;
+  profiles: ElectronDetectedChromiumProfile[];
+}
+
+export interface ElectronImportExecuteArgs {
+  browserId: ElectronImportBrowserId;
+  profileDirName: string;
+  includeBookmarks?: boolean;
+  includeHistory?: boolean;
+  includeCookies?: boolean;
+  includePasswords?: boolean;
+  domainFilter?: string[];
+}
+
+export interface ElectronImportExecuteResult {
+  ok: boolean;
+  browserId: ElectronImportBrowserId;
+  profileDirName: string;
+  bookmarksImported: number;
+  bookmarksSkipped: number;
+  historyImported: number;
+  historySkipped: number;
+  cookiesImported: number;
+  cookiesSkipped: number;
+  passwordsImported: number;
+  passwordsUpdated: number;
+  passwordsSkipped: number;
+  v20BlockedCount: number;
+  warnings: string[];
+  needsFallback: boolean;
+}
+
+export interface ElectronImportFilesResult {
+  ok: boolean;
+  bookmarksImported: number;
+  bookmarksSkipped: number;
+  passwordsImported: number;
+  passwordsUpdated: number;
+  passwordsSkipped: number;
+  warnings: string[];
 }
 
 export async function getElectronBrowserBridgeInfo(): Promise<ElectronBrowserBridgeInfo | null> {
@@ -1535,4 +1686,189 @@ export function listenElectronBrowserEvents(
     disposed = true;
     unlisten?.();
   };
+}
+
+export async function submitElectronHttpAuth(args: {
+  requestId: string;
+  action: "submit" | "cancel";
+  username?: string;
+  password?: string;
+  saveToVault?: boolean;
+}): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<{ ok?: boolean }>(
+    "browser_submit_http_auth",
+    args as unknown as Record<string, unknown>,
+  );
+  return Boolean(res?.ok);
+}
+
+export async function getElectronVaultStatus(): Promise<ElectronVaultStatusResult | null> {
+  if (!isElectronRuntime()) return null;
+  return invokeDesktopCommand<ElectronVaultStatusResult>("browser_vault_status");
+}
+
+export async function listElectronVault(
+  query?: string,
+): Promise<ElectronVaultListResult | null> {
+  if (!isElectronRuntime()) return null;
+  return invokeDesktopCommand<ElectronVaultListResult>(
+    "browser_vault_list",
+    query ? { query } : {},
+  );
+}
+
+export async function getElectronVaultOriginMatches(
+  tabId?: string | null,
+): Promise<{ origin: string | null; matches: ElectronVaultOriginHint[] }> {
+  if (!isElectronRuntime()) return { origin: null, matches: [] };
+  const res = await invokeDesktopCommand<{
+    origin: string | null;
+    matches: ElectronVaultOriginHint[];
+  }>("browser_vault_origin_matches", tabId ? { tabId } : {});
+  return res && Array.isArray(res.matches)
+    ? res
+    : { origin: res?.origin ?? null, matches: [] };
+}
+
+export async function respondElectronVaultSaveOffer(args: {
+  offerId: string;
+  decision: "save" | "dismiss" | "never";
+}): Promise<{ ok: boolean; action: string }> {
+  if (!isElectronRuntime()) return { ok: false, action: "unavailable" };
+  const res = await invokeDesktopCommand<{ ok: boolean; action: string }>(
+    "browser_vault_save_offer_respond",
+    args,
+  );
+  return res ?? { ok: false, action: "unavailable" };
+}
+
+export async function autofillElectronVaultCredential(args: {
+  credentialId: string;
+  tabId?: string | null;
+}): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<{ ok?: boolean }>(
+    "browser_vault_autofill",
+    args as unknown as Record<string, unknown>,
+  );
+  return Boolean(res?.ok);
+}
+
+export async function revealElectronVaultCredential(args: {
+  id: string;
+  fallbackConfirmed?: boolean;
+}): Promise<ElectronVaultCredentialSecret> {
+  const res = await invokeDesktopCommand<ElectronVaultCredentialSecret>(
+    "browser_vault_reveal",
+    args as unknown as Record<string, unknown>,
+  );
+  if (!res) {
+    throw new Error("加密密码库仅在 GameStudio 桌面端可用");
+  }
+  return res;
+}
+
+export async function upsertElectronVaultCredential(args: {
+  id?: string;
+  origin: string;
+  username: string;
+  password: string;
+  note?: string;
+}): Promise<{ summary: ElectronVaultCredentialSummary; action: "created" | "updated" | "unchanged" }> {
+  const res = await invokeDesktopCommand<{
+    summary: ElectronVaultCredentialSummary;
+    action: "created" | "updated" | "unchanged";
+  }>("browser_vault_upsert", args as unknown as Record<string, unknown>);
+  if (!res) {
+    throw new Error("加密密码库仅在 GameStudio 桌面端可用");
+  }
+  return res;
+}
+
+export async function deleteElectronVaultCredential(id: string): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<{ deleted?: boolean }>(
+    "browser_vault_delete",
+    { id },
+  );
+  return Boolean(res?.deleted);
+}
+
+export async function removeElectronVaultNeverSave(origin: string): Promise<boolean> {
+  if (!isElectronRuntime()) return false;
+  const res = await invokeDesktopCommand<{ removed?: boolean }>(
+    "browser_vault_remove_never_save",
+    { origin },
+  );
+  return Boolean(res?.removed);
+}
+
+export async function lockElectronVault(): Promise<ElectronVaultStatusResult | null> {
+  if (!isElectronRuntime()) return null;
+  return invokeDesktopCommand<ElectronVaultStatusResult>("browser_vault_lock");
+}
+
+export async function unlockElectronVault(): Promise<ElectronVaultStatusResult | null> {
+  if (!isElectronRuntime()) return null;
+  return invokeDesktopCommand<ElectronVaultStatusResult>("browser_vault_unlock");
+}
+
+export async function setElectronVaultLockTimeout(
+  minutes: number,
+): Promise<ElectronVaultStatusResult | null> {
+  if (!isElectronRuntime()) return null;
+  return invokeDesktopCommand<ElectronVaultStatusResult>(
+    "browser_vault_set_lock_timeout",
+    { minutes },
+  );
+}
+
+export async function queryElectronOmniboxSuggestions(
+  query: string,
+  limit = 8,
+): Promise<ElectronOmniboxSuggestionItem[]> {
+  if (!isElectronRuntime()) return [];
+  const res = await invokeDesktopCommand<{ suggestions?: ElectronOmniboxSuggestionItem[] }>(
+    "browser_omnibox_suggest",
+    { query, limit },
+  );
+  return Array.isArray(res?.suggestions) ? res.suggestions : [];
+}
+
+export async function detectElectronChromiumBrowsers(): Promise<
+  ElectronDetectedChromiumBrowser[]
+> {
+  if (!isElectronRuntime()) return [];
+  const res = await invokeDesktopCommand<{ browsers?: ElectronDetectedChromiumBrowser[] }>(
+    "browser_import_detect",
+  );
+  return Array.isArray(res?.browsers) ? res.browsers : [];
+}
+
+export async function executeElectronBrowserImport(
+  args: ElectronImportExecuteArgs,
+): Promise<ElectronImportExecuteResult> {
+  const res = await invokeDesktopCommand<ElectronImportExecuteResult>(
+    "browser_import_execute",
+    args as unknown as Record<string, unknown>,
+  );
+  if (!res) {
+    throw new Error("本机浏览器数据导入仅在 GameStudio 桌面端可用");
+  }
+  return res;
+}
+
+export async function executeElectronBrowserFileImport(args: {
+  passwordsCsv?: string;
+  bookmarksHtml?: string;
+}): Promise<ElectronImportFilesResult> {
+  const res = await invokeDesktopCommand<ElectronImportFilesResult>(
+    "browser_import_files",
+    args as unknown as Record<string, unknown>,
+  );
+  if (!res) {
+    throw new Error("文件导入仅在 GameStudio 桌面端可用");
+  }
+  return res;
 }

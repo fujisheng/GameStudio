@@ -39,6 +39,8 @@ export interface BrowserOverflowMenuProps {
   onWatchSpace: (spaceId: string) => void;
   onToggleNativeDevTools: () => void;
   onToggleDebugDrawer: () => void;
+  onOpenImport?: () => void;
+  onOpenPasswords?: () => void;
   onOpenSettings?: () => void;
   onStop?: () => void;
 }
@@ -63,6 +65,8 @@ export function BrowserOverflowMenu({
   onWatchSpace,
   onToggleNativeDevTools,
   onToggleDebugDrawer,
+  onOpenImport,
+  onOpenPasswords,
   onOpenSettings,
   onStop,
 }: BrowserOverflowMenuProps) {
@@ -213,20 +217,38 @@ export function BrowserOverflowMenu({
         </span>
       </button>
 
-      {onOpenSettings && (
+      {(onOpenImport || onOpenSettings) && (
         <button
           type="button"
           role="menuitem"
           data-testid="browser-menu-import"
           onClick={() => {
             setOpen(false);
-            onOpenSettings();
+            (onOpenImport ?? onOpenSettings)?.();
           }}
           className="gs-select-option text-[11.5px]"
         >
           <span className="inline-flex min-w-0 items-center gap-2">
             <StudioIcon name="download" size="xs" tone="muted" className="shrink-0" />
-            <span className="truncate">导入会话数据…</span>
+            <span className="truncate">导入其他浏览器数据…</span>
+          </span>
+        </button>
+      )}
+
+      {(onOpenPasswords || onOpenSettings) && (
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="browser-menu-passwords"
+          onClick={() => {
+            setOpen(false);
+            (onOpenPasswords ?? onOpenSettings)?.();
+          }}
+          className="gs-select-option text-[11.5px]"
+        >
+          <span className="inline-flex min-w-0 items-center gap-2">
+            <StudioIcon name="key" size="xs" tone="muted" className="shrink-0" />
+            <span className="truncate">已保存密码管理…</span>
           </span>
         </button>
       )}

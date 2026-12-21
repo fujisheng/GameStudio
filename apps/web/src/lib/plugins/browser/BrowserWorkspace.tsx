@@ -10,6 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   BUILTIN_BROWSER_PLUGIN_ID,
   BUILTIN_BROWSER_USER_SPACE_ID,
@@ -23,17 +24,30 @@ import {
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
 import {
+  autofillElectronVaultCredential,
+  getElectronVaultOriginMatches,
   isConnectedToLocalDesktopServer,
   isElectronRuntime,
   listenElectronBrowserEvents,
+  queryElectronOmniboxSuggestions,
+  respondElectronVaultSaveOffer,
   sendElectronBrowserDirectAction,
+  submitElectronHttpAuth,
+  type ElectronHttpAuthRequestPayload,
+  type ElectronOmniboxSuggestionItem,
+  type ElectronVaultOriginHint,
+  type ElectronVaultSaveOfferPayload,
 } from "../../runtime";
 import { setPluginUtilityBadge } from "../registry";
 import {
   builtinBrowserApi,
   resolveBuiltinBrowserWsUrl,
 } from "./api";
+import { BrowserHttpAuthDialog } from "./BrowserHttpAuthDialog";
+import { BrowserImportDialog } from "./BrowserImportDialog";
 import { BrowserOverflowMenu } from "./BrowserOverflowMenu";
+import { BrowserSavePasswordPrompt } from "./BrowserSavePasswordPrompt";
+import { BrowserVaultDialog } from "./BrowserVaultDialog";
 import { syncElectronBrowserBridge } from "./electron-bridge";
 import { useElectronBrowserSlot } from "./useElectronBrowserSlot";
 
@@ -136,9 +150,29 @@ export function BrowserWorkspace({
   const [cdpOutput, setCdpOutput] = useState<string | null>(null);
   const [copiedEndpoint, setCopiedEndpoint] = useState(false);
 
+  const [httpAuthRequest, setHttpAuthRequest] =
+    useState<ElectronHttpAuthRequestPayload | null>(null);
+  const [saveOffer, setSaveOffer] = useState<ElectronVaultSaveOfferPayload | null>(null);
+  const [originMatches, setOriginMatches] = useState<ElectronVaultOriginHint[]>([]);
+  const [autofillOpen, setAutofillOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [vaultOpen, setVaultOpen] = useState(false);
+  const [omniboxSuggestions, setOmniboxSuggestions] = useState<ElectronOmniboxSuggestionItem[]>([]);
+  const [suggestCoords, setSuggestCoords] = useState<{ top: number; left: number; width: number }>({
+    top: 40,
+    left: 8,
+    width: 260,
+  });
+  const [autofillCoords, setAutofillCoords] = useState<{ top: number; left: number }>({
+    top: 44,
+    left: 12,
+  });
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const directSlotRef = useRef<HTMLDivElement | null>(null);
   const nativeDevToolsSlotRef = useRef<HTMLDivElement | null>(null);
+  const omniboxWrapRef = useRef<HTMLDivElement | null>(null);
+  const keyBtnRef = useRef<HTMLButtonElement | null>(null);
   const urlInputFocusedRef = useRef(false);
   const bridgeRetryAttemptedRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
@@ -230,9 +264,86 @@ export function BrowserWorkspace({
     return listenElectronBrowserEvents((ev) => {
       if (ev.kind === "devtools_changed" && typeof ev.payload?.open === "boolean") {
         setNativeDevToolsOpen(ev.payload.open);
+        return;
+      }
+      if (ev.kind === "http_auth_required" && ev.payload) {
+        setHttpAuthRequest(ev.payload as unknown as ElectronHttpAuthRequestPayload);
+        return;
+      }
+      if (ev.kind === "http_auth_resolved" && ev.payload?.requestId) {
+        setHttpAuthRequest((prev) =>
+          prev?.requestId === ev.payload?.requestId ? null : prev,
+        );
+        return;
+      }
+      if (ev.kind === "vault_save_offer" && ev.payload) {
+        const offer = ev.payload as unknown as ElectronVaultSaveOfferPayload;
+        if (offer.expired) {
+          setSaveOffer((prev) => (prev?.offerId === offer.offerId ? null : prev));
+        } else {
+          setSaveOffer(offer);
+        }
+        return;
+      }
+      if (ev.kind === "vault_origin_matches" && ev.payload) {
+        const matches = Array.isArray(ev.payload.matches)
+          ? (ev.payload.matches as ElectronVaultOriginHint[])
+          : [];
+        setOriginMatches(matches);
+        return;
+      }
+      if (ev.kind === "vault_state_changed") {
+        void getElectronVaultOriginMatches(activeTab?.id)
+          .then((res) => setOriginMatches(Array.isArray(res?.matches) ? res.matches : []))
+          .catch(() => undefined);
       }
     });
-  }, [isElectronLocal]);
+  }, [isElectronLocal, activeTab?.id]);
+
+  useEffect(() => {
+    if (!isElectronLocal || isAgentSpace) {
+      setOriginMatches([]);
+      setAutofillOpen(false);
+      return;
+    }
+    void getElectronVaultOriginMatches(activeTab?.id)
+      .then((res) => setOriginMatches(Array.isArray(res?.matches) ? res.matches : []))
+      .catch(() => setOriginMatches([]));
+  }, [isElectronLocal, isAgentSpace, activeTab?.id, activeTab?.url, watchedSpaceId]);
+
+  useEffect(() => {
+    if (!urlFocused || !isElectronLocal || isAgentSpace) {
+      setOmniboxSuggestions([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void queryElectronOmniboxSuggestions(urlInput, 8)
+        .then((items) => setOmniboxSuggestions(items))
+        .catch(() => setOmniboxSuggestions([]));
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [urlFocused, urlInput, isElectronLocal, isAgentSpace]);
+
+  useEffect(() => {
+    if (!urlFocused || omniboxSuggestions.length === 0 || !omniboxWrapRef.current) return;
+    const rect = omniboxWrapRef.current.getBoundingClientRect();
+    setSuggestCoords({
+      top: rect.bottom + 4,
+      left: Math.max(8, rect.left),
+      width: Math.max(200, Math.min(rect.width, (window.innerWidth || 1024) - 16)),
+    });
+  }, [urlFocused, omniboxSuggestions.length]);
+
+  useEffect(() => {
+    if (!autofillOpen || !keyBtnRef.current) return;
+    const rect = keyBtnRef.current.getBoundingClientRect();
+    const vw = window.innerWidth || 1024;
+    const popW = Math.min(248, vw - 16);
+    setAutofillCoords({
+      top: Math.max(8, rect.bottom + 6),
+      left: Math.max(8, Math.min(rect.right - popW, vw - popW - 8)),
+    });
+  }, [autofillOpen]);
 
   useEffect(() => {
     if (activeTab?.url && !urlInputFocusedRef.current) {
@@ -730,12 +841,13 @@ export function BrowserWorkspace({
     }
   };
 
-  const handleNavigateSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  const navigateToUrl = async (rawUrl: string) => {
     if (isReadOnlyWatch) return;
-    const trimmed = urlInput.trim();
+    const trimmed = rawUrl.trim();
     if (!trimmed) return;
     stoppedByUserRef.current = false;
+    setOmniboxSuggestions([]);
+    setAutofillOpen(false);
     setBusyAction("navigate");
     setErrorMsg(null);
     try {
@@ -750,6 +862,11 @@ export function BrowserWorkspace({
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const handleNavigateSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    await navigateToUrl(urlInput);
   };
 
   const handleViewportPreset = async (preset: BuiltinBrowserViewportPreset) => {
@@ -992,7 +1109,7 @@ export function BrowserWorkspace({
           </button>
         </div>
 
-        <div className="relative flex flex-1 min-w-[120px] items-center">
+        <div ref={omniboxWrapRef} className="relative flex flex-1 min-w-[120px] items-center">
           <span
             className="pointer-events-none absolute left-2 flex items-center gs-text-muted"
             aria-hidden="true"
@@ -1025,8 +1142,25 @@ export function BrowserWorkspace({
               setUrlFocused(false);
             }}
             onChange={(e) => setUrlInput(e.target.value)}
-            className="gs-input h-[26px] w-full min-w-0 rounded-full border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] pl-7 pr-2.5 text-[11.5px] font-mono disabled:opacity-60"
+            className={`gs-input h-[26px] w-full min-w-0 rounded-full border border-[var(--gs-hairline)] bg-[var(--gs-surface-subtle)] pl-7 text-[11.5px] font-mono disabled:opacity-60 ${
+              !isAgentSpace && (originMatches.length > 0 || (saveOffer && !saveOffer.expired))
+                ? "pr-7"
+                : "pr-2.5"
+            }`}
           />
+          {!isAgentSpace && (originMatches.length > 0 || (saveOffer && !saveOffer.expired)) && (
+            <button
+              ref={keyBtnRef}
+              type="button"
+              data-testid="browser-omnibox-key-btn"
+              aria-label="已保存账号与自动填充"
+              title="点击选择已保存账号填充"
+              onClick={() => setAutofillOpen((v) => !v)}
+              className="absolute right-1 inline-flex h-[20px] w-[20px] items-center justify-center rounded-full text-[var(--gs-accent)] hover:bg-[var(--gs-surface)]"
+            >
+              <StudioIcon name="key" size="xs" />
+            </button>
+          )}
         </div>
 
         {transientStatusLabel && (
@@ -1071,6 +1205,8 @@ export function BrowserWorkspace({
             onWatchSpace={(spaceId) => void handleWatchSpace(spaceId)}
             onToggleNativeDevTools={() => setNativeDevToolsOpen((v) => !v)}
             onToggleDebugDrawer={() => setDevtoolsOpen((v) => !v)}
+            onOpenImport={() => setImportOpen(true)}
+            onOpenPasswords={() => setVaultOpen(true)}
             onOpenSettings={onOpenPluginStore}
             onStop={isRunning ? () => void handleStop() : undefined}
           />
@@ -1795,6 +1931,168 @@ export function BrowserWorkspace({
           </div>
         </div>
       )}
+
+      {urlFocused &&
+        omniboxSuggestions.length > 0 &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="listbox"
+            aria-label="书签与历史建议"
+            data-gs-overlay="true"
+            data-testid="browser-omnibox-suggestions"
+            style={{
+              top: `${suggestCoords.top}px`,
+              left: `${suggestCoords.left}px`,
+              width: `${suggestCoords.width}px`,
+            }}
+            className="gs-select-popover fixed z-[85] max-h-60 overflow-y-auto border border-[var(--gs-border-strong)] p-1 text-xs"
+          >
+            {omniboxSuggestions.map((item) => (
+              <button
+                key={`${item.kind}:${item.url}`}
+                type="button"
+                role="option"
+                aria-selected="false"
+                onMouseDown={(ev) => {
+                  ev.preventDefault();
+                  setUrlInput(item.url);
+                  void navigateToUrl(item.url);
+                }}
+                className="gs-select-option flex w-full items-center gap-2 text-left text-[11px]"
+              >
+                <StudioIcon
+                  name={item.kind === "bookmark" ? "bookmark-plus" : "history"}
+                  size="xs"
+                  tone="muted"
+                  className="shrink-0"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[var(--gs-text)]">{item.title}</span>
+                  <span className="block truncate font-mono text-[10px] gs-text-muted">
+                    {item.url}
+                  </span>
+                </span>
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
+
+      {autofillOpen &&
+        !isAgentSpace &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-label="选择已保存账号填充"
+            data-gs-overlay="true"
+            data-testid="browser-autofill-popover"
+            style={{ top: `${autofillCoords.top}px`, left: `${autofillCoords.left}px` }}
+            className="gs-select-popover fixed z-[89] w-[248px] max-w-[calc(100vw-16px)] border border-[var(--gs-border-strong)] p-1.5 text-xs space-y-1"
+          >
+            <div className="flex items-center justify-between px-2 py-0.5 text-[10.5px] gs-text-muted">
+              <span>选择账号自动填充</span>
+              <button
+                type="button"
+                aria-label="关闭填充菜单"
+                onClick={() => setAutofillOpen(false)}
+                className="hover:text-[var(--gs-text)]"
+              >
+                <StudioIcon name="close" size="xs" />
+              </button>
+            </div>
+            {originMatches.length === 0 ? (
+              <div className="px-2 py-2 text-[11px] gs-text-muted">当前站点暂无已保存账号</div>
+            ) : (
+              originMatches.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`browser-autofill-item-${item.id}`}
+                  onClick={() => {
+                    setAutofillOpen(false);
+                    void autofillElectronVaultCredential({
+                      credentialId: item.id,
+                      tabId: activeTab?.id,
+                    }).catch((err) =>
+                      setErrorMsg(
+                        err instanceof Error ? err.message : "自动填充失败",
+                      ),
+                    );
+                  }}
+                  className="gs-select-option text-[11.5px]"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-2">
+                    <StudioIcon name="key" size="xs" tone="primary" className="shrink-0" />
+                    <span className="truncate">{item.usernameHint}</span>
+                  </span>
+                </button>
+              ))
+            )}
+            <div className="border-t border-[var(--gs-hairline)] pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAutofillOpen(false);
+                  setVaultOpen(true);
+                }}
+                className="gs-select-option text-[11px] gs-text-muted"
+              >
+                管理已保存密码…
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      <BrowserHttpAuthDialog
+        request={httpAuthRequest}
+        onSubmit={(payload) => {
+          void submitElectronHttpAuth({ ...payload, action: "submit" }).finally(() =>
+            setHttpAuthRequest(null),
+          );
+        }}
+        onCancel={(requestId) => {
+          void submitElectronHttpAuth({ requestId, action: "cancel" }).finally(() =>
+            setHttpAuthRequest(null),
+          );
+        }}
+      />
+
+      <BrowserSavePasswordPrompt
+        offer={saveOffer}
+        anchorRef={keyBtnRef}
+        onDecision={(offerId, decision) => {
+          setSaveOffer(null);
+          void respondElectronVaultSaveOffer({ offerId, decision }).catch(() => undefined);
+        }}
+      />
+
+      <BrowserImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={() => {
+          void refreshStatus();
+          if (isElectronLocal && !isAgentSpace) {
+            void getElectronVaultOriginMatches(activeTab?.id)
+              .then((res) => setOriginMatches(Array.isArray(res?.matches) ? res.matches : []))
+              .catch(() => undefined);
+          }
+        }}
+      />
+
+      <BrowserVaultDialog
+        open={vaultOpen}
+        onClose={() => setVaultOpen(false)}
+        onChanged={() => {
+          if (isElectronLocal && !isAgentSpace) {
+            void getElectronVaultOriginMatches(activeTab?.id)
+              .then((res) => setOriginMatches(Array.isArray(res?.matches) ? res.matches : []))
+              .catch(() => undefined);
+          }
+        }}
+      />
     </div>
   );
 }

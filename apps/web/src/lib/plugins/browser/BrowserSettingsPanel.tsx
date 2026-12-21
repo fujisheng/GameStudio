@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import type {
-  BuiltinBrowserStatusResponse,
-  BuiltinBrowserStorageState,
+import {
+  BUILTIN_BROWSER_PLUGIN_ID,
+  type BuiltinBrowserStatusResponse,
+  type BuiltinBrowserStorageState,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
+import { api } from "../../api";
+import {
+  getElectronVaultStatus,
+  isElectronRuntime,
+  lockElectronVault,
+  unlockElectronVault,
+  type ElectronVaultStatusResult,
+} from "../../runtime";
 import type { PluginSettingsPanelProps } from "../types";
 import { builtinBrowserApi } from "./api";
+import { BrowserImportDialog } from "./BrowserImportDialog";
+import { BrowserVaultDialog } from "./BrowserVaultDialog";
 
 function formatBytes(bytes: number | null | undefined): string {
   if (!bytes || bytes <= 0) return "0 B";
@@ -40,19 +51,36 @@ function readFileAsText(file: File): Promise<string> {
   });
 }
 
-/** 内置浏览器插件扩展设置面板（登录窗口切换、storageState 导入导出、独立 Profile 状态与清空） */
+/** 内置浏览器插件扩展设置面板（AI 会话共享、本地浏览器导入、加密密码库、登录窗口与 storageState 导入导出） */
 export function BrowserSettingsPanel({
   record,
   canManage,
+  onRefreshPlugins,
 }: PluginSettingsPanelProps) {
   const pluginActive = record.installed && record.enabled;
   const [status, setStatus] = useState<BuiltinBrowserStatusResponse | null>(null);
+  const [vaultStatus, setVaultStatus] = useState<ElectronVaultStatusResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmExport, setConfirmExport] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [vaultOpen, setVaultOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const shareSessionDefault = record.config?.shareUserSessionByDefault !== false;
+  const electronReady = isElectronRuntime();
+
+  const loadVaultStatus = useCallback(async () => {
+    if (!electronReady) return;
+    try {
+      const next = await getElectronVaultStatus();
+      setVaultStatus(next);
+    } catch {
+      // ignore
+    }
+  }, [electronReady]);
 
   const loadStatus = useCallback(async () => {
     if (!pluginActive) return;
@@ -70,7 +98,8 @@ export function BrowserSettingsPanel({
 
   useEffect(() => {
     void loadStatus();
-  }, [loadStatus]);
+    void loadVaultStatus();
+  }, [loadStatus, loadVaultStatus]);
 
   if (!pluginActive) {
     return (
@@ -114,7 +143,50 @@ export function BrowserSettingsPanel({
     }
   };
 
+  const handleToggleShareSession = async () => {
+    const nextValue = !shareSessionDefault;
+    setBusyAction("share_session");
+    setError(null);
+    setNotice(null);
+    try {
+      await api.updateStudioPlugin(BUILTIN_BROWSER_PLUGIN_ID, {
+        config: {
+          ...(record.config ?? {}),
+          shareUserSessionByDefault: nextValue,
+        },
+      });
+      await onRefreshPlugins?.();
+      await loadStatus();
+      setNotice(
+        nextValue
+          ? "已开启：AI 后台空间默认共享你的登录态（仍禁止导出 Cookie 与访问密码库）。"
+          : "已关闭：AI 后台空间默认使用空白隔离会话，需手动登录。",
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "更新 AI 会话共享设置失败");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleToggleVaultLock = async () => {
+    if (!electronReady) return;
+    setBusyAction("vault_lock");
+    setError(null);
+    try {
+      const next = vaultStatus?.locked
+        ? await unlockElectronVault()
+        : await lockElectronVault();
+      if (next) setVaultStatus(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "切换密码库锁定状态失败");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleExportStorage = async () => {
+    setConfirmExport(false);
     setBusyAction("export");
     setError(null);
     setNotice(null);
@@ -279,6 +351,101 @@ export function BrowserSettingsPanel({
         </div>
       </div>
 
+      {/* 1.5 AI 会话共享开关（自动保存） */}
+      <div
+        data-testid="browser-settings-ai-session-section"
+        className="flex items-center justify-between gap-3 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5"
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="font-semibold text-[var(--gs-text)]">
+            AI 后台空间共享我的登录态
+          </div>
+          <div className="text-[10.5px] gs-text-muted">
+            默认开启，AI 可直接访问已登录站点但严禁导出 Cookie 或读取密码库；关闭后 AI 空间默认使用空白隔离会话。
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={shareSessionDefault}
+          data-testid="browser-settings-share-session-toggle"
+          disabled={!canManage || busyAction !== null}
+          onClick={() => void handleToggleShareSession()}
+          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition disabled:opacity-50 ${
+            shareSessionDefault ? "bg-[var(--gs-accent)]" : "bg-[var(--gs-border-strong)]"
+          }`}
+        >
+          <span
+            className={`inline-block h-3.5 w-3.5 rounded-full bg-[var(--gs-surface)] transition-transform ${
+              shareSessionDefault ? "translate-x-5" : "translate-x-0.5"
+            }`}
+          />
+        </button>
+      </div>
+
+      {/* 1.6 本地浏览器数据导入与加密密码库 */}
+      <div
+        data-testid="browser-settings-vault-import-section"
+        className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-2"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <div className="font-semibold text-[var(--gs-text)]">
+              数据导入与加密密码库
+            </div>
+            <div className="text-[10.5px] gs-text-muted">
+              支持从 Chrome / Edge / Arc（或 CSV / HTML）导入书签、历史、Cookies 与密码；密码仅存于本机桌面端 Keychain / AES-256-GCM 保险库。
+            </div>
+          </div>
+          {vaultStatus && (
+            <span
+              data-testid="browser-settings-vault-badge"
+              className="gs-badge gs-badge-neutral px-1.5 py-0 text-[10px]"
+            >
+              {!vaultStatus.available
+                ? "安全存储不可用"
+                : vaultStatus.locked
+                  ? `已锁定 · ${vaultStatus.credentialCount} 条`
+                  : `已解锁 · ${vaultStatus.credentialCount} 条`}
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-testid="browser-settings-open-import-wizard"
+            disabled={!canManage}
+            onClick={() => setImportOpen(true)}
+            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+          >
+            <StudioIcon name="download" size="xs" />
+            <span>导入其他浏览器数据…</span>
+          </button>
+          <button
+            type="button"
+            data-testid="browser-settings-open-vault"
+            disabled={!canManage}
+            onClick={() => setVaultOpen(true)}
+            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+          >
+            <StudioIcon name="key" size="xs" />
+            <span>已保存密码管理…</span>
+          </button>
+          {electronReady && vaultStatus?.available && (
+            <button
+              type="button"
+              data-testid="browser-settings-vault-lock-btn"
+              disabled={!canManage || busyAction === "vault_lock"}
+              onClick={() => void handleToggleVaultLock()}
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+            >
+              <StudioIcon name={vaultStatus.locked ? "unlock" : "lock"} size="xs" />
+              <span>{vaultStatus.locked ? "解锁密码库" : "锁定密码库"}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* 2. 可见登录窗口 */}
       <div
         data-testid="browser-settings-login-window-section"
@@ -327,16 +494,44 @@ export function BrowserSettingsPanel({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            data-testid="browser-settings-export-storage"
-            disabled={!canManage || busyAction !== null}
-            onClick={() => void handleExportStorage()}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
-          >
-            <StudioIcon name="download" size="xs" />
-            <span>导出 storageState.json</span>
-          </button>
+          {!confirmExport ? (
+            <button
+              type="button"
+              data-testid="browser-settings-export-storage"
+              disabled={!canManage || busyAction !== null}
+              onClick={() => setConfirmExport(true)}
+              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+            >
+              <StudioIcon name="download" size="xs" />
+              <span>导出 storageState.json</span>
+            </button>
+          ) : (
+            <div
+              data-testid="browser-settings-export-confirm-bar"
+              className="inline-flex flex-wrap items-center gap-1.5 rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1"
+            >
+              <span className="text-[10.5px] text-[var(--gs-warning)]">
+                导出不含密码库，但含明文登录态 Cookie，确认导出？
+              </span>
+              <button
+                type="button"
+                data-testid="browser-settings-export-confirm"
+                disabled={!canManage || busyAction !== null}
+                onClick={() => void handleExportStorage()}
+                className="gs-btn-primary rounded-md px-2 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
+              >
+                确认导出
+              </button>
+              <button
+                type="button"
+                data-testid="browser-settings-export-cancel"
+                onClick={() => setConfirmExport(false)}
+                className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px]"
+              >
+                取消
+              </button>
+            </div>
+          )}
           <button
             type="button"
             data-testid="browser-settings-import-storage"
@@ -391,6 +586,22 @@ export function BrowserSettingsPanel({
           )}
         </div>
       </div>
+
+      <BrowserImportDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={() => {
+          void loadStatus();
+          void loadVaultStatus();
+        }}
+      />
+      <BrowserVaultDialog
+        open={vaultOpen}
+        onClose={() => setVaultOpen(false)}
+        onChanged={() => {
+          void loadVaultStatus();
+        }}
+      />
     </div>
   );
 }
