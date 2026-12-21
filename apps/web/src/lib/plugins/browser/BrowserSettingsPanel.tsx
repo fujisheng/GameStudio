@@ -8,6 +8,7 @@ import { StudioIcon } from "../../../components/icons";
 import { api } from "../../api";
 import {
   getElectronVaultStatus,
+  isCapacitorRuntime,
   isElectronRuntime,
   lockElectronVault,
   unlockElectronVault,
@@ -71,6 +72,7 @@ export function BrowserSettingsPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const shareSessionDefault = record.config?.shareUserSessionByDefault !== false;
   const electronReady = isElectronRuntime();
+  const isMobileCapacitor = isCapacitorRuntime();
 
   const loadVaultStatus = useCallback(async () => {
     if (!electronReady) return;
@@ -279,6 +281,15 @@ export function BrowserSettingsPanel({
 
   return (
     <div data-testid="browser-settings-panel" className="space-y-3 text-[11px]">
+      {isMobileCapacitor && (
+        <div
+          data-testid="browser-settings-desktop-only-note"
+          className="gs-callout gs-callout-warning rounded-lg px-2.5 py-2 text-[11px] leading-snug"
+        >
+          内置浏览器仅桌面端可用：手机端仅保留服务端内核状态、AI 登录态共享开关与独立 Profile 清空；独立登录窗口、密码库、浏览器导入与文件导出请在桌面端操作。
+        </div>
+      )}
+
       {(error || notice) && (
         <div
           data-testid={error ? "browser-settings-error" : "browser-settings-notice"}
@@ -384,6 +395,7 @@ export function BrowserSettingsPanel({
       </div>
 
       {/* 1.6 本地浏览器数据导入与加密密码库 */}
+      {!isMobileCapacitor && (
       <div
         data-testid="browser-settings-vault-import-section"
         className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-2"
@@ -445,8 +457,10 @@ export function BrowserSettingsPanel({
           )}
         </div>
       </div>
+      )}
 
       {/* 2. 可见登录窗口 */}
+      {!isMobileCapacitor && (
       <div
         data-testid="browser-settings-login-window-section"
         className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5"
@@ -479,6 +493,7 @@ export function BrowserSettingsPanel({
           </button>
         </div>
       </div>
+      )}
 
       {/* 3. storageState.json 导入 / 导出 与 清空 Profile */}
       <div
@@ -487,69 +502,77 @@ export function BrowserSettingsPanel({
       >
         <div className="space-y-0.5">
           <div className="font-semibold text-[var(--gs-text)]">
-            会话数据导入 / 导出（storageState.json）
+            {isMobileCapacitor
+              ? "独立 Profile 维护"
+              : "会话数据导入 / 导出（storageState.json）"}
           </div>
           <div className="text-[10.5px] gs-text-muted">
-            仅限本机用户操作，不对 AI Worker 开放。导出文件含敏感登录态凭证，请妥善保管。
+            {isMobileCapacitor
+              ? "清空服务端内置浏览器的独立 Profile 与缓存；storageState.json 导入导出请在桌面端操作。"
+              : "仅限本机用户操作，不对 AI Worker 开放。导出文件含敏感登录态凭证，请妥善保管。"}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!confirmExport ? (
-            <button
-              type="button"
-              data-testid="browser-settings-export-storage"
-              disabled={!canManage || busyAction !== null}
-              onClick={() => setConfirmExport(true)}
-              className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
-            >
-              <StudioIcon name="download" size="xs" />
-              <span>导出 storageState.json</span>
-            </button>
-          ) : (
-            <div
-              data-testid="browser-settings-export-confirm-bar"
-              className="inline-flex flex-wrap items-center gap-1.5 rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1"
-            >
-              <span className="text-[10.5px] text-[var(--gs-warning)]">
-                导出不含密码库，但含明文登录态 Cookie，确认导出？
-              </span>
+          {!isMobileCapacitor && (
+            <>
+              {!confirmExport ? (
+                <button
+                  type="button"
+                  data-testid="browser-settings-export-storage"
+                  disabled={!canManage || busyAction !== null}
+                  onClick={() => setConfirmExport(true)}
+                  className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                >
+                  <StudioIcon name="download" size="xs" />
+                  <span>导出 storageState.json</span>
+                </button>
+              ) : (
+                <div
+                  data-testid="browser-settings-export-confirm-bar"
+                  className="inline-flex flex-wrap items-center gap-1.5 rounded-md bg-[var(--gs-surface-subtle)] px-2 py-1"
+                >
+                  <span className="text-[10.5px] text-[var(--gs-warning)]">
+                    导出不含密码库，但含明文登录态 Cookie，确认导出？
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="browser-settings-export-confirm"
+                    disabled={!canManage || busyAction !== null}
+                    onClick={() => void handleExportStorage()}
+                    className="gs-btn-primary rounded-md px-2 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
+                  >
+                    确认导出
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="browser-settings-export-cancel"
+                    onClick={() => setConfirmExport(false)}
+                    className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px]"
+                  >
+                    取消
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
-                data-testid="browser-settings-export-confirm"
+                data-testid="browser-settings-import-storage"
                 disabled={!canManage || busyAction !== null}
-                onClick={() => void handleExportStorage()}
-                className="gs-btn-primary rounded-md px-2 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
+                onClick={() => fileInputRef.current?.click()}
+                className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
               >
-                确认导出
+                <StudioIcon name="file-up" size="xs" />
+                <span>导入 storageState.json</span>
               </button>
-              <button
-                type="button"
-                data-testid="browser-settings-export-cancel"
-                onClick={() => setConfirmExport(false)}
-                className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px]"
-              >
-                取消
-              </button>
-            </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                data-testid="browser-settings-import-file-input"
+                onChange={(e) => void handleImportFile(e)}
+                className="hidden"
+              />
+            </>
           )}
-          <button
-            type="button"
-            data-testid="browser-settings-import-storage"
-            disabled={!canManage || busyAction !== null}
-            onClick={() => fileInputRef.current?.click()}
-            className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
-          >
-            <StudioIcon name="file-up" size="xs" />
-            <span>导入 storageState.json</span>
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            data-testid="browser-settings-import-file-input"
-            onChange={(e) => void handleImportFile(e)}
-            className="hidden"
-          />
 
           {!confirmReset ? (
             <button
@@ -587,21 +610,25 @@ export function BrowserSettingsPanel({
         </div>
       </div>
 
-      <BrowserImportDialog
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onImported={() => {
-          void loadStatus();
-          void loadVaultStatus();
-        }}
-      />
-      <BrowserVaultDialog
-        open={vaultOpen}
-        onClose={() => setVaultOpen(false)}
-        onChanged={() => {
-          void loadVaultStatus();
-        }}
-      />
+      {!isMobileCapacitor && (
+        <>
+          <BrowserImportDialog
+            open={importOpen}
+            onClose={() => setImportOpen(false)}
+            onImported={() => {
+              void loadStatus();
+              void loadVaultStatus();
+            }}
+          />
+          <BrowserVaultDialog
+            open={vaultOpen}
+            onClose={() => setVaultOpen(false)}
+            onChanged={() => {
+              void loadVaultStatus();
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }

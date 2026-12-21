@@ -622,7 +622,9 @@ export function RightDockHost() {
               )}
 
               {/* Mobile quick access to persistent utility tools */}
-              {activeUtilities.map(({ plugin, utility }) => {
+              {activeUtilities
+                .filter(({ plugin, utility }) => !utility.desktopOnly && !plugin.desktopOnly)
+                .map(({ plugin, utility }) => {
                 const badge = utilityBadges[plugin.id];
                 return (
                   <button

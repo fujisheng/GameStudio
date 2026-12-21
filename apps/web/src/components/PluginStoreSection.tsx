@@ -5,7 +5,7 @@ import {
   type StudioPluginKind,
   type StudioPluginRecord,
 } from "@gamestudio/protocol";
-import { isElectronRuntime } from "../lib/runtime";
+import { isCapacitorRuntime, isElectronRuntime } from "../lib/runtime";
 import { PluginErrorBoundary } from "../lib/markdown-plugins";
 import {
   defaultStudioToolPluginRegistry,
@@ -654,6 +654,8 @@ export function PluginStoreSection({
           const isBusy = busyPluginId === id;
           const isConfigOpen = expandedConfigId === id;
           const toolPlugin = defaultStudioToolPluginRegistry.getPlugin(id);
+          const isDesktopOnlyOnMobile =
+            Boolean(toolPlugin?.desktopOnly) && isCapacitorRuntime();
           const visibleSchema =
             id === BUILTIN_BROWSER_PLUGIN_ID && isElectronRuntime()
               ? rec.manifest.settingsSchema.filter(
@@ -704,10 +706,26 @@ export function PluginStoreSection({
                       <span className="font-mono text-[10px] gs-text-muted">
                         v{rec.manifest.version}
                       </span>
+                      {isDesktopOnlyOnMobile && (
+                        <span
+                          data-testid={`plugin-store-desktop-only-${id}`}
+                          className="gs-badge gs-badge-warning px-1.5 py-0 text-[10px]"
+                        >
+                          仅桌面端可用
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] gs-text-muted leading-snug">
                       {rec.manifest.description}
                     </p>
+                    {isDesktopOnlyOnMobile && (
+                      <p
+                        data-testid={`plugin-store-desktop-only-note-${id}`}
+                        className="text-[11px] text-[var(--gs-warning)] leading-snug"
+                      >
+                        仅桌面端可用：手机端仍可查看或启停服务端插件状态，外部链接将直接由手机系统浏览器打开。
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-1 pt-0.5">
                       <span className="font-mono text-[10px] gs-text-muted mr-1">
                         {id}
@@ -833,7 +851,7 @@ export function PluginStoreSection({
                                   updatePluginDraftField(id, field.key, val, "immediate")
                                 }
                                 options={field.options}
-                                className="w-[170px]"
+                                className="w-full sm:w-[170px]"
                               />
                             ) : field.type === "boolean" ? (
                               <SettingsSwitch
@@ -870,7 +888,7 @@ export function PluginStoreSection({
                                     flushPluginConfig(id);
                                   }
                                 }}
-                                className="gs-input h-8 w-full sm:w-[240px] rounded-lg border px-2.5 text-xs font-mono"
+                                className="gs-input h-9 sm:h-8 w-full sm:w-[240px] rounded-lg border px-2.5 text-base sm:text-xs font-mono"
                               />
                             )}
                           </div>

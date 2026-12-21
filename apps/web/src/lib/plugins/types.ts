@@ -100,6 +100,7 @@ export interface StudioPreviewToolbarActionContribution {
   label: string;
   icon: "globe" | "blocks" | "gamepad" | "code" | "wrench";
   title?: string;
+  desktopOnly?: boolean;
   buildPayload?: (context: { externalPreviewUrl: string | null }) => Record<string, unknown> | null;
 }
 
@@ -115,6 +116,7 @@ export interface StudioRightDockUtilityContribution {
   singletonKey?: string;
   keepAlive?: boolean;
   supportsWide?: boolean;
+  desktopOnly?: boolean;
   ariaLabel?: string;
   resolveTitle?: (tab: { kind: string; payload: Record<string, unknown> }) => string;
 }
@@ -123,6 +125,7 @@ export interface StudioLinkHandlerContribution {
   schemes: ReadonlyArray<string>;
   priority?: number;
   surfaces?: ReadonlyArray<PluginLinkSurface>;
+  desktopOnly?: boolean;
   buildOpenPaneInput: (url: string) => {
     kind: string;
     singletonKey?: string | null;
@@ -142,6 +145,7 @@ export interface StudioToolPlugin {
   name: string;
   description: string;
   priority?: number;
+  desktopOnly?: boolean;
   sidebarNav?: StudioSidebarNavContribution;
   previewToolbarAction?: StudioPreviewToolbarActionContribution;
   rightDockUtility?: StudioRightDockUtilityContribution;

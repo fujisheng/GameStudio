@@ -11,6 +11,7 @@ import type {
   StudioToolPlugin,
 } from "./types";
 import { createCustomGamePreviewPlugin } from "./builtin/CustomGamePreviewPlugin";
+import { isCapacitorRuntime } from "../runtime";
 import type {
   OpenRightDockPaneInput,
   RightDockPaneRegistry,
@@ -336,9 +337,12 @@ export function resolveActiveRightDockUtilities(
   const utilities: ResolvedRightDockUtility[] = [];
   for (const { plugin, record } of activeTools) {
     if (!plugin.rightDockUtility) continue;
+    const desktopOnly = Boolean(plugin.rightDockUtility.desktopOnly || plugin.desktopOnly);
+    if (desktopOnly && isCapacitorRuntime()) continue;
     const manifestUtil = record.manifest.contributes?.rightDockUtility;
     const merged: StudioRightDockUtilityContribution = {
       ...plugin.rightDockUtility,
+      desktopOnly,
       ...(manifestUtil
         ? {
             id: manifestUtil.id || plugin.rightDockUtility.id,
@@ -397,6 +401,7 @@ export function resolveActiveLinkHandler(
   for (const { plugin, record } of resolveActiveToolPlugins(registry, records)) {
     const handler = plugin.linkHandler;
     if (!handler) continue;
+    if ((handler.desktopOnly || plugin.desktopOnly) && isCapacitorRuntime()) continue;
     const manifestHandler = record.manifest.contributes?.linkHandler;
     const schemes = (manifestHandler?.schemes ?? handler.schemes).map((s) =>
       s.toLowerCase(),

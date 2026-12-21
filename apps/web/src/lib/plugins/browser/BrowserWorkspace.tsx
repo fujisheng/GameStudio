@@ -26,6 +26,7 @@ import { StudioIcon } from "../../../components/icons";
 import {
   autofillElectronVaultCredential,
   getElectronVaultOriginMatches,
+  isCapacitorRuntime,
   isConnectedToLocalDesktopServer,
   isElectronRuntime,
   listenElectronBrowserEvents,
@@ -116,8 +117,101 @@ export interface BrowserWorkspaceProps {
   onOpenPluginStore?: () => void;
 }
 
+function safeExternalHttpUrl(raw?: string | null): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function BrowserDesktopOnlyFallback({
+  initialUrl,
+  onClose,
+  onOpenPluginStore,
+}: Pick<BrowserWorkspaceProps, "initialUrl" | "onClose" | "onOpenPluginStore">) {
+  const safeUrl = safeExternalHttpUrl(initialUrl);
+  return (
+    <div
+      data-testid="browser-desktop-only-fallback"
+      className="flex flex-1 min-h-0 flex-col items-center justify-center p-6 text-center bg-[var(--gs-surface)] text-[var(--gs-text)]"
+    >
+      <div className="gs-wiki-paper max-w-sm w-full rounded-2xl p-6 space-y-3.5">
+        <span className="gs-empty-medallion mx-auto h-11 w-11">
+          <StudioIcon name="globe" size="lg" tone="warning" />
+        </span>
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold text-[var(--gs-text-strong)]">
+            内置浏览器仅支持桌面端
+          </h3>
+          <p className="text-xs gs-text-muted leading-relaxed">
+            内置独立 Chromium 与 CDP 实时画面流仅适用于桌面端工作台；在手机端点击链接将直接由系统浏览器打开。
+          </p>
+        </div>
+        {safeUrl && (
+          <div className="rounded-xl bg-[var(--gs-surface-subtle)] px-3 py-2 text-left text-[11px] font-mono text-[var(--gs-text-secondary)] break-all">
+            {safeUrl}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {safeUrl && (
+            <a
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="browser-fallback-open-external"
+              className="gs-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold"
+            >
+              <StudioIcon name="external-link" size="xs" />
+              <span>在外部浏览器打开</span>
+            </a>
+          )}
+          {onOpenPluginStore && (
+            <button
+              type="button"
+              onClick={onOpenPluginStore}
+              className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium"
+            >
+              <StudioIcon name="blocks" size="xs" />
+              <span>查看插件设置</span>
+            </button>
+          )}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="gs-btn-ghost rounded-xl border px-3 py-2 text-xs font-medium"
+            >
+              关闭
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** 内置独立浏览器工作区（单行极简工具栏 + 条件显隐多标签/AI 空间条 + Electron 原生直渲 / CDP 串流双模） */
-export function BrowserWorkspace({
+export function BrowserWorkspace(props: BrowserWorkspaceProps) {
+  if (isCapacitorRuntime()) {
+    return (
+      <BrowserDesktopOnlyFallback
+        initialUrl={props.initialUrl}
+        onClose={props.onClose}
+        onOpenPluginStore={props.onOpenPluginStore}
+      />
+    );
+  }
+  return <BrowserWorkspaceDesktop {...props} />;
+}
+
+function BrowserWorkspaceDesktop({
   variant,
   active = true,
   initialUrl,

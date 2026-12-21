@@ -7,7 +7,7 @@ import {
   getWorkerStatusTone,
   sortJobsNewestFirst,
 } from "../lib/inspector-ordering";
-import { resolveApiUrl, resolveMediaUrl } from "../lib/runtime";
+import { isCapacitorRuntime, resolveApiUrl, resolveMediaUrl } from "../lib/runtime";
 import type { MediaLightboxItem } from "../lib/media-viewer";
 import { getStatusBadgeClass } from "../lib/theme-tokens";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
@@ -568,9 +568,17 @@ export function ProjectPreviewView({
               defaultStudioToolPluginRegistry,
               studioPlugins,
             )
-              .filter((entry) => Boolean(entry.plugin.previewToolbarAction))
+              .filter((entry) => {
+                const action = entry.plugin.previewToolbarAction;
+                if (!action) return false;
+                if ((action.desktopOnly || entry.plugin.desktopOnly) && isCapacitorRuntime()) {
+                  return false;
+                }
+                return true;
+              })
               .map(({ plugin }) => {
                 const action = plugin.previewToolbarAction!;
+                const isDesktopOnly = Boolean(action.desktopOnly || plugin.desktopOnly);
                 return (
                   <button
                     key={plugin.id}
@@ -582,7 +590,7 @@ export function ProjectPreviewView({
                         : null;
                       studio.openPluginDock(plugin.id, payload);
                     }}
-                    className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+                    className={`${isDesktopOnly ? "hidden lg:inline-flex" : "inline-flex"} gs-btn-ghost items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium`}
                     title={action.title}
                   >
                     <StudioIcon name={action.icon} size="xs" />
