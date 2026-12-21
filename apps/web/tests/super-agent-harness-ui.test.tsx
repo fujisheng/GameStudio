@@ -575,8 +575,13 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
       "settings-failover-pre-merge-review-mode",
     );
     await selectStudioOption(user, modeSelect, "graded");
-    await user.click(within(settingsView).getByTestId("save-studio-settings-button"));
-    await waitFor(() => expect(settingsPatchCalls.length).toBeGreaterThanOrEqual(1));
+    await waitFor(() => {
+      expect(
+        settingsPatchCalls.some(
+          (p) => (p.modelFallbackPolicy as Record<string, unknown> | undefined)?.preMergeReviewMode === "graded",
+        ),
+      ).toBe(true);
+    });
     const savedPolicy = settingsPatchCalls[settingsPatchCalls.length - 1]!.modelFallbackPolicy as Record<string, unknown>;
     expect(savedPolicy.preMergeReviewMode).toBe("graded");
 

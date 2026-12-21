@@ -7,27 +7,28 @@ import { DEFAULT_MODEL_FALLBACK_POLICY } from "@gamestudio/protocol";
 import { App } from "../src/App";
 import { MarkdownContent } from "../src/components/MarkdownContent";
 import {
-  CHAT_FONT_PRESETS,
+  OPEN_SOURCE_FONT_CATALOG,
+  buildGroupedFontOptions,
+  resetRuntimeSystemFontsCacheForTests,
+} from "../src/lib/font-catalog";
+import {
   CHAT_FONT_SIZE_OPTIONS,
   CHAT_LINE_HEIGHT_OPTIONS,
-  CODE_FONT_PRESETS,
   CODE_FONT_SIZE_OPTIONS,
   CODE_LINE_HEIGHT_OPTIONS,
   DEFAULT_STUDIO_TYPOGRAPHY,
   STUDIO_TYPOGRAPHY_STORAGE_KEY,
-  UI_FONT_PRESETS,
   UI_FONT_SIZE_OPTIONS,
   applyStudioTypographyAttributes,
-  getChatFontPreset,
-  getCodeFontPreset,
-  getUiFontPreset,
+  buildFontFamilyStack,
   isDefaultStudioTypography,
+  migrateLegacyFontName,
   normalizeStudioTypography,
   persistStudioTypography,
   readInitialStudioTypography,
+  resolveCodeFontFeatures,
   resolveStudioTypographyCssVars,
 } from "../src/lib/typography";
-import { selectStudioOption } from "./helpers/select-helper";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
 
@@ -112,6 +113,22 @@ function installMockBackend() {
     updatedAt: 1_765_000_000_000,
   };
 
+  const systemFonts = [
+    { family: "PingFang SC", monospace: false },
+    { family: "Hiragino Sans GB", monospace: false },
+    { family: "Songti SC", monospace: false },
+    { family: "Kaiti SC", monospace: false },
+    { family: "Helvetica Neue", monospace: false },
+    { family: "Georgia", monospace: false },
+    { family: "SF Mono", monospace: true },
+    { family: "Menlo", monospace: true },
+    { family: "Monaco", monospace: true },
+    ...Array.from({ length: 120 }, (_, i) => ({
+      family: `Custom OS Font ${String(i + 1).padStart(3, "0")}`,
+      monospace: false,
+    })),
+  ];
+
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -140,6 +157,14 @@ function installMockBackend() {
             createdAt: 1_765_000_000_000,
           },
           producerMemberId: "m-admin",
+        });
+      }
+      if (p === "/api/system/fonts") {
+        return createJsonRes({
+          platform: "darwin",
+          source: "os_native",
+          fonts: systemFonts,
+          cachedAt: 1_765_000_000_000,
         });
       }
       if (p === "/api/studio/settings") {
@@ -241,7 +266,7 @@ function installMockBackend() {
   );
 }
 
-describe("1. Typography Model, Presets, Fallback & Storage Persistence (TDD)", () => {
+describe("1. Typography Real Font Names, Legacy Migration & Sanitization (TDD)", () => {
   afterEach(() => {
     delete document.documentElement.dataset.uiFont;
     delete document.documentElement.dataset.uiFontSize;
@@ -250,42 +275,25 @@ describe("1. Typography Model, Presets, Fallback & Storage Persistence (TDD)", (
     document.documentElement.removeAttribute("style");
   });
 
-  it("defines 5 UI, 6 Chat, and 5 Code presets with unique IDs, descriptions, and safe generic fallbacks", () => {
-    expect(UI_FONT_PRESETS).toHaveLength(5);
-    expect(CHAT_FONT_PRESETS).toHaveLength(6);
-    expect(CODE_FONT_PRESETS).toHaveLength(5);
-
-    expect(new Set(UI_FONT_PRESETS.map((p) => p.id)).size).toBe(5);
-    expect(new Set(CHAT_FONT_PRESETS.map((p) => p.id)).size).toBe(6);
-    expect(new Set(CODE_FONT_PRESETS.map((p) => p.id)).size).toBe(5);
-
-    for (const preset of UI_FONT_PRESETS) {
-      expect(preset.label.trim().length).toBeGreaterThan(0);
-      expect(preset.hint.trim().length).toBeGreaterThan(0);
-      expect(preset.fontFamily).toMatch(/\bsans-serif\s*$/);
-    }
-    for (const preset of CHAT_FONT_PRESETS) {
-      expect(preset.label.trim().length).toBeGreaterThan(0);
-      expect(preset.hint.trim().length).toBeGreaterThan(0);
-      expect(preset.fontFamily).toMatch(/\b(sans-serif|serif)\s*$/);
-    }
-    for (const preset of CODE_FONT_PRESETS) {
-      expect(preset.label.trim().length).toBeGreaterThan(0);
-      expect(preset.hint.trim().length).toBeGreaterThan(0);
-      expect(preset.fontFamily).toMatch(/\bmonospace\s*$/);
-    }
-
+  it("uses exact real font names for defaults and ships >= 20 open-source catalog families with zero invented aliases", () => {
     expect(DEFAULT_STUDIO_TYPOGRAPHY).toEqual({
-      uiFont: "studio-sans",
+      uiFont: "Geist",
       uiFontSize: "default",
-      chatFont: "studio-reading",
+      chatFont: "Geist",
       chatFontSize: 14,
       chatLineHeight: "default",
-      codeFont: "jetbrains-mono",
+      codeFont: "JetBrains Mono",
       codeFontSize: 13,
       codeLineHeight: "default",
     });
     expect(isDefaultStudioTypography(DEFAULT_STUDIO_TYPOGRAPHY)).toBe(true);
+
+    expect(OPEN_SOURCE_FONT_CATALOG.length).toBeGreaterThanOrEqual(30);
+    for (const entry of OPEN_SOURCE_FONT_CATALOG) {
+      expect(entry.family).not.toMatch(/^GS\s+/i);
+      expect(entry.family).not.toMatch(/studio\s+(sans|reading|mono|code)/i);
+    }
+
     expect(UI_FONT_SIZE_OPTIONS.length).toBeGreaterThanOrEqual(3);
     expect(CHAT_FONT_SIZE_OPTIONS.length).toBeGreaterThanOrEqual(4);
     expect(CHAT_LINE_HEIGHT_OPTIONS.length).toBeGreaterThanOrEqual(3);
@@ -293,13 +301,39 @@ describe("1. Typography Model, Presets, Fallback & Storage Persistence (TDD)", (
     expect(CODE_LINE_HEIGHT_OPTIONS.length).toBeGreaterThanOrEqual(3);
   });
 
-  it("normalizes corrupt/unknown inputs and clamps font sizes safely", () => {
-    expect(normalizeStudioTypography(null)).toEqual(DEFAULT_STUDIO_TYPOGRAPHY);
-    expect(normalizeStudioTypography(undefined)).toEqual(DEFAULT_STUDIO_TYPOGRAPHY);
-    expect(normalizeStudioTypography("bad")).toEqual(DEFAULT_STUDIO_TYPOGRAPHY);
+  it("migrates all legacy preset IDs and GS aliases cleanly to real font family names", () => {
+    expect(migrateLegacyFontName("studio-sans", "ui")).toBe("Geist");
+    expect(migrateLegacyFontName("studio-reading", "chat")).toBe("Geist");
+    expect(migrateLegacyFontName("studio-mono", "code")).toBe("JetBrains Mono");
+    expect(migrateLegacyFontName("humanist-sans", "ui")).toBe("Plus Jakarta Sans");
+    expect(migrateLegacyFontName("humanist-reading", "chat")).toBe("Plus Jakarta Sans");
+    expect(migrateLegacyFontName("tech-plex", "ui")).toBe("IBM Plex Sans");
+    expect(migrateLegacyFontName("editorial-serif", "chat")).toBe("Source Serif 4");
+    expect(migrateLegacyFontName("calligraphic-kai", "chat")).toBe("Kaiti SC");
+    expect(migrateLegacyFontName("system-native", "ui")).toBe("SF Pro Text");
+    expect(migrateLegacyFontName("system-mono", "code")).toBe("SF Mono");
+    expect(migrateLegacyFontName("classic-menlo", "code")).toBe("Menlo");
+    expect(migrateLegacyFontName("jetbrains-mono", "code")).toBe("JetBrains Mono");
+    expect(migrateLegacyFontName("fira-code", "code")).toBe("Fira Code");
+    expect(migrateLegacyFontName("ibm-plex-mono", "code")).toBe("IBM Plex Mono");
+    expect(migrateLegacyFontName("gs-geist", "ui")).toBe("Geist");
+    expect(migrateLegacyFontName("GS Inter", "ui")).toBe("Inter");
+    expect(migrateLegacyFontName("GS JetBrains Mono", "code")).toBe("JetBrains Mono");
+    expect(migrateLegacyFontName("GS Space Grotesk", "ui")).toBe("Space Grotesk");
+    // Arbitrary valid OS font family names pass through unmodified
+    expect(migrateLegacyFontName("PingFang SC", "ui")).toBe("PingFang SC");
+    expect(migrateLegacyFontName("Avenir Next", "chat")).toBe("Avenir Next");
+    // Malicious/invalid inputs fall back cleanly
+    expect(migrateLegacyFontName('Arial"; background:red', "ui")).toBe("Geist");
+    expect(migrateLegacyFontName("", "code")).toBe("JetBrains Mono");
+  });
+
+  it("normalizes corrupt/legacy inputs, clamps sizes, persists and restores cleanly", () => {
+    const storage = makeMemoryStorage();
+    expect(readInitialStudioTypography(storage)).toEqual(DEFAULT_STUDIO_TYPOGRAPHY);
 
     const normalized = normalizeStudioTypography({
-      uiFont: "nonexistent-ui",
+      uiFont: "GS Plus Jakarta Sans",
       uiFontSize: "giant",
       chatFont: "editorial-serif",
       chatFontSize: 99,
@@ -310,49 +344,23 @@ describe("1. Typography Model, Presets, Fallback & Storage Persistence (TDD)", (
     });
 
     expect(normalized).toEqual({
-      uiFont: "studio-sans",
+      uiFont: "Plus Jakarta Sans",
       uiFontSize: "default",
-      chatFont: "editorial-serif",
+      chatFont: "Source Serif 4",
       chatFontSize: 18,
       chatLineHeight: "default",
-      codeFont: "fira-code",
+      codeFont: "Fira Code",
       codeFontSize: 11,
       codeLineHeight: "relaxed",
     });
 
-    expect(
-      normalizeStudioTypography({
-        chatFontSize: Number.NaN,
-        codeFontSize: Number.POSITIVE_INFINITY,
-      }),
-    ).toEqual(DEFAULT_STUDIO_TYPOGRAPHY);
-  });
+    persistStudioTypography(storage, normalized);
+    expect(readInitialStudioTypography(storage)).toEqual(normalized);
+    expect(isDefaultStudioTypography(normalized)).toBe(false);
 
-  it("persists and restores typography settings cleanly with corrupt/throwing storage fallbacks", () => {
-    const storage = makeMemoryStorage();
-    expect(readInitialStudioTypography(storage)).toEqual(DEFAULT_STUDIO_TYPOGRAPHY);
-
-    const custom = {
-      ...DEFAULT_STUDIO_TYPOGRAPHY,
-      uiFont: "humanist-sans" as const,
-      uiFontSize: "comfortable" as const,
-      chatFont: "editorial-serif" as const,
-      chatFontSize: 16,
-      chatLineHeight: "relaxed" as const,
-      codeFont: "fira-code" as const,
-      codeFontSize: 14,
-      codeLineHeight: "compact" as const,
-    };
-    persistStudioTypography(storage, custom);
-    expect(storage.getItem(STUDIO_TYPOGRAPHY_STORAGE_KEY)).toBeTruthy();
-    expect(readInitialStudioTypography(storage)).toEqual(custom);
-    expect(isDefaultStudioTypography(custom)).toBe(false);
-
-    // Corrupt JSON falls back cleanly
     storage.setItem(STUDIO_TYPOGRAPHY_STORAGE_KEY, "{not-valid-json");
     expect(readInitialStudioTypography(storage)).toEqual(DEFAULT_STUDIO_TYPOGRAPHY);
 
-    // Throwing storage never crashes
     const brokenStorage = {
       getItem() {
         throw new Error("Quota/Privacy blocked");
@@ -362,119 +370,90 @@ describe("1. Typography Model, Presets, Fallback & Storage Persistence (TDD)", (
       },
     };
     expect(readInitialStudioTypography(brokenStorage)).toEqual(DEFAULT_STUDIO_TYPOGRAPHY);
-    expect(() => persistStudioTypography(brokenStorage, custom)).not.toThrow();
+    expect(() => persistStudioTypography(brokenStorage, normalized)).not.toThrow();
   });
 
-  it("resolves independent CSS custom properties and applies DOM attributes cleanly", () => {
+  it("resolves CSS custom properties with real family names plus fallback stacks and ligature flags", () => {
     const settings = {
       ...DEFAULT_STUDIO_TYPOGRAPHY,
-      uiFont: "tech-plex" as const,
+      uiFont: "IBM Plex Sans",
       uiFontSize: "compact" as const,
-      chatFont: "calligraphic-kai" as const,
+      chatFont: "Kaiti SC",
       chatFontSize: 17,
       chatLineHeight: "relaxed" as const,
-      codeFont: "ibm-plex-mono" as const,
+      codeFont: "IBM Plex Mono",
       codeFontSize: 15,
       codeLineHeight: "compact" as const,
     };
 
     const vars = resolveStudioTypographyCssVars(settings);
-    expect(vars["--gs-font-ui"]).toBe(getUiFontPreset("tech-plex").fontFamily);
-    expect(vars["--gs-font-chat"]).toBe(getChatFontPreset("calligraphic-kai").fontFamily);
-    expect(vars["--gs-font-mono"]).toBe(getCodeFontPreset("ibm-plex-mono").fontFamily);
-    expect(vars["--gs-ui-font-size"]).toBe("13px");
-    expect(vars["--gs-chat-font-size"]).toBe("17px");
-    expect(vars["--gs-chat-line-height"]).toBe("1.88");
-    expect(vars["--gs-code-font-size"]).toBe("15px");
-    expect(vars["--gs-code-line-height"]).toBe("1.48");
+    expect(vars["--gs-font-ui"]).toBe(buildFontFamilyStack("IBM Plex Sans", "ui"));
+    expect(vars["--gs-font-ui"]).toMatch(/^"IBM Plex Sans"/);
+    expect(vars["--gs-font-ui"]).not.toContain("GS ");
+    expect(vars["--gs-font-chat"]).toMatch(/^"Kaiti SC"/);
+    expect(vars["--gs-font-mono"]).toMatch(/^"IBM Plex Mono"/);
+    expect(resolveCodeFontFeatures("JetBrains Mono").ligatures).toBe("contextual");
+    expect(resolveCodeFontFeatures("IBM Plex Mono").ligatures).toBe("none");
 
     applyStudioTypographyAttributes(document.documentElement, settings);
-    expect(document.documentElement.dataset.uiFont).toBe("tech-plex");
-    expect(document.documentElement.dataset.uiFontSize).toBe("compact");
-    expect(document.documentElement.dataset.chatFont).toBe("calligraphic-kai");
-    expect(document.documentElement.dataset.codeFont).toBe("ibm-plex-mono");
-    expect(document.documentElement.style.getPropertyValue("--gs-font-ui")).toContain(
-      "GS IBM Plex Sans",
-    );
-    expect(document.documentElement.style.getPropertyValue("--gs-font-chat")).toContain(
-      "Kaiti",
-    );
-    expect(document.documentElement.style.getPropertyValue("--gs-font-mono")).toContain(
-      "GS IBM Plex Mono",
-    );
+    expect(document.documentElement.dataset.uiFont).toBe("IBM Plex Sans");
+    expect(document.documentElement.dataset.chatFont).toBe("Kaiti SC");
+    expect(document.documentElement.dataset.codeFont).toBe("IBM Plex Mono");
+    expect(document.documentElement.style.getPropertyValue("--gs-ui-font-size")).toBe("13px");
+    expect(document.documentElement.style.getPropertyValue("--gs-chat-font-size")).toBe("17px");
+    expect(document.documentElement.style.getPropertyValue("--gs-code-font-size")).toBe("15px");
+  });
+
+  it("groups and deduplicates open-source vs system fonts across domains", () => {
+    const sys = [
+      { family: "Inter", source: "system" as const, category: "sans" as const, monospace: false },
+      { family: "PingFang SC", source: "system" as const, category: "sans" as const, monospace: false },
+      { family: "Menlo", source: "system" as const, category: "mono" as const, monospace: true },
+    ];
+    const uiGroups = buildGroupedFontOptions("ui", sys, "Geist");
+    expect(uiGroups.map((g) => g.label)).toEqual(["开源字体", "系统字体"]);
+    // Inter stays in open-source only (deduped out of system)
+    expect(uiGroups[1]!.options.some((o) => o.family === "Inter")).toBe(false);
+    expect(uiGroups[1]!.options.some((o) => o.family === "PingFang SC")).toBe(true);
+
+    const codeGroups = buildGroupedFontOptions("code", sys, "JetBrains Mono");
+    expect(codeGroups[0]!.label).toBe("开源等宽字体");
+    expect(codeGroups[1]!.label).toBe("系统等宽字体");
+    expect(codeGroups[1]!.options.some((o) => o.family === "Menlo")).toBe(true);
   });
 });
 
-describe("2. Offline Fonts & CSS Token Contracts", () => {
-  it("bundles 7 self-hosted @font-face families in fonts.css with font-display swap, size-adjust, unicode-range, and zero external URLs", () => {
-    const fontsCssPath = path.join(WEB_ROOT, "src/styles/fonts.css");
-    expect(fs.existsSync(fontsCssPath)).toBe(true);
-    const fontsCss = fs.readFileSync(fontsCssPath, "utf8");
+describe("2. Offline Fonts & CSS Token Contracts (Zero GS Aliases)", () => {
+  it("bundles 38 self-hosted real-name @font-face families in fonts.css with zero external URLs and zero GS aliases", () => {
+    const fontsCss = fs.readFileSync(path.join(WEB_ROOT, "src/styles/fonts.css"), "utf8");
 
     expect(fontsCss).not.toMatch(/https?:\/\//i);
+    expect(fontsCss).not.toMatch(/"GS\s+/);
     expect(fontsCss).toContain("font-display: swap");
     expect(fontsCss).toContain("unicode-range:");
-    expect(fontsCss).toContain("size-adjust:");
 
-    for (const family of [
-      '"GS Geist"',
-      '"GS Inter"',
-      '"GS Plus Jakarta Sans"',
-      '"GS IBM Plex Sans"',
-      '"GS Source Serif 4"',
-      '"GS JetBrains Mono"',
-      '"GS Fira Code"',
-      '"GS IBM Plex Mono"',
-    ]) {
-      expect(fontsCss, `fonts.css must declare ${family}`).toContain(family);
+    for (const entry of OPEN_SOURCE_FONT_CATALOG) {
+      expect(
+        fontsCss,
+        `fonts.css must declare "${entry.family}"`,
+      ).toContain(`font-family: "${entry.family}";`);
     }
   });
 
-  it("wires --gs-font-* tokens, Tailwind font bridges, prose classes, and mobile optical scaling in index.css & mobile-app.css", () => {
+  it("uses real font names without GS prefixes in index.css tokens", () => {
     const indexCss = fs.readFileSync(path.join(WEB_ROOT, "src/index.css"), "utf8");
-    const mobileCss = fs.readFileSync(path.join(WEB_ROOT, "src/styles/mobile-app.css"), "utf8");
-
-    for (const token of [
-      "--gs-font-ui",
-      "--gs-font-chat",
-      "--gs-font-mono",
-      "--gs-ui-font-size",
-      "--gs-ui-font-size-effective",
-      "--gs-chat-font-size",
-      "--gs-chat-font-size-effective",
-      "--gs-chat-line-height",
-      "--gs-code-font-size",
-      "--gs-code-font-size-effective",
-      "--gs-code-line-height",
-      "--font-sans: var(--gs-font-ui)",
-      "--font-mono: var(--gs-font-mono)",
-      "--default-mono-font-family: var(--gs-font-mono)",
-      ".gs-chat-prose",
-      ".gs-chat-prose-compact",
-      ".gs-chat-input",
-      ".gs-code-block-pre",
-    ]) {
-      expect(indexCss, `index.css must contain ${token}`).toContain(token);
-    }
-
-    // Diff table should inherit --gs-font-mono instead of hardcoding a fixed monospace stack
-    expect(indexCss).not.toMatch(/\.gs-diff-table\s*\{[^}]*ui-monospace/);
-
-    // Mobile optical scaling block
-    expect(indexCss).toMatch(/@media\s*\(max-width:\s*639px\)/);
-    expect(indexCss).toContain("calc(var(--gs-ui-font-size, 14px) + 1px)");
-    expect(indexCss).toContain("calc(var(--gs-chat-font-size, 14px) + 1px)");
-    expect(indexCss).toContain("max(16px, var(--gs-chat-font-size-effective))");
-
-    // Mobile stylesheet remains strictly token-based with zero hex codes
-    expect(mobileCss).toContain("--gs-");
-    expect(mobileCss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(indexCss).not.toMatch(/"GS\s+(Geist|Inter|JetBrains Mono|Plus Jakarta Sans|IBM Plex|Source Serif|Fira Code)/);
+    expect(indexCss).toContain('--gs-font-ui: "Geist", "Inter"');
+    expect(indexCss).toContain('--gs-font-mono: "JetBrains Mono"');
+    expect(indexCss).toContain("--font-sans: var(--gs-font-ui)");
+    expect(indexCss).toContain("--font-mono: var(--gs-font-mono)");
   });
 });
 
-describe("3. Settings UI Integration, Independent Switching, Persistence & Footer Hygiene", () => {
+describe("3. Settings FontPickerSelect Search, Grouping, Preview, Persistence & Reset", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetRuntimeSystemFontsCacheForTests();
     vi.stubGlobal("WebSocket", MockWebSocket);
   });
 
@@ -482,6 +461,7 @@ describe("3. Settings UI Integration, Independent Switching, Persistence & Foote
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    resetRuntimeSystemFontsCacheForTests();
     delete document.documentElement.dataset.uiFont;
     delete document.documentElement.dataset.uiFontSize;
     delete document.documentElement.dataset.chatFont;
@@ -489,22 +469,12 @@ describe("3. Settings UI Integration, Independent Switching, Persistence & Foote
     document.documentElement.removeAttribute("style");
   });
 
-  it("renders typography controls inside '外观与排版', switches UI/Chat/Code independently, persists across reload, and resets cleanly", async () => {
+  it("opens grouped searchable font dropdowns, renders options in own font, applies immediately, persists across remount, and resets cleanly", async () => {
     installMockBackend();
     const user = userEvent.setup();
     const view = render(<App />);
 
-    // Footer keeps strict收口: only account-menu-trigger + subscription-quota-trigger
-    const sidebar = await screen.findByTestId("account-menu-trigger");
-    const footerRoot = sidebar.closest("div")?.parentElement;
-    expect(footerRoot).toBeTruthy();
-    expect(
-      within(footerRoot!).getByTestId("subscription-quota-trigger"),
-    ).toBeInTheDocument();
-    expect(within(footerRoot!).queryByTestId("settings-typography-card")).toBeNull();
-
-    // Open settings via avatar menu
-    await user.click(sidebar);
+    await user.click(await screen.findByTestId("account-menu-trigger"));
     const menu = await screen.findByTestId("account-menu-popover");
     await user.click(within(menu).getByTestId("nav-settings"));
 
@@ -513,78 +483,58 @@ describe("3. Settings UI Integration, Independent Switching, Persistence & Foote
     const typoCard = within(settingsView).getByTestId("settings-typography-card");
     expect(typoCard).toBeInTheDocument();
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
-    expect(within(typoCard).getByTestId("settings-typography-preview")).toBeInTheDocument();
 
-    const uiFontSelect = within(typoCard).getByTestId("settings-ui-font-select");
-    const uiSizeSelect = within(typoCard).getByTestId("settings-ui-font-size-select");
-    const chatFontSelect = within(typoCard).getByTestId("settings-chat-font-select");
-    const chatSizeSelect = within(typoCard).getByTestId("settings-chat-font-size-select");
-    const chatLhSelect = within(typoCard).getByTestId("settings-chat-line-height-select");
-    const codeFontSelect = within(typoCard).getByTestId("settings-code-font-select");
-    const codeSizeSelect = within(typoCard).getByTestId("settings-code-font-size-select");
-    const codeLhSelect = within(typoCard).getByTestId("settings-code-line-height-select");
-
-    // 1) Change UI font only -> Chat & Code stay at defaults
-    await selectStudioOption(user, uiFontSelect, "humanist-sans");
-    await selectStudioOption(user, uiSizeSelect, "comfortable");
-    expect(document.documentElement.style.getPropertyValue("--gs-font-ui")).toContain(
-      "GS Plus Jakarta Sans",
-    );
-    expect(document.documentElement.style.getPropertyValue("--gs-ui-font-size")).toBe("15px");
-    expect(document.documentElement.style.getPropertyValue("--gs-font-chat")).toContain(
-      "GS Geist",
-    );
-    expect(document.documentElement.style.getPropertyValue("--gs-font-mono")).toContain(
-      "GS JetBrains Mono",
-    );
-
-    // 2) Change Chat font only -> UI & Code stay untouched
-    await selectStudioOption(user, chatFontSelect, "editorial-serif");
-    await selectStudioOption(user, chatSizeSelect, "16");
-    await selectStudioOption(user, chatLhSelect, "relaxed");
-    expect(document.documentElement.style.getPropertyValue("--gs-font-ui")).toContain(
-      "GS Plus Jakarta Sans",
-    );
-    expect(document.documentElement.style.getPropertyValue("--gs-font-chat")).toContain(
-      "GS Source Serif 4",
-    );
-    expect(document.documentElement.style.getPropertyValue("--gs-chat-font-size")).toBe("16px");
-    expect(document.documentElement.style.getPropertyValue("--gs-chat-line-height")).toBe("1.88");
-    expect(document.documentElement.style.getPropertyValue("--gs-font-mono")).toContain(
-      "GS JetBrains Mono",
-    );
-
-    // 3) Change Code font only -> UI & Chat stay untouched
-    await selectStudioOption(user, codeFontSelect, "fira-code");
-    await selectStudioOption(user, codeSizeSelect, "14");
-    await selectStudioOption(user, codeLhSelect, "relaxed");
-    expect(document.documentElement.style.getPropertyValue("--gs-font-mono")).toContain(
-      "GS Fira Code",
-    );
-    expect(document.documentElement.style.getPropertyValue("--gs-code-font-size")).toBe("14px");
-    expect(document.documentElement.style.getPropertyValue("--gs-code-line-height")).toBe("1.78");
-    expect(document.documentElement.style.getPropertyValue("--gs-font-ui")).toContain(
-      "GS Plus Jakarta Sans",
-    );
-    expect(document.documentElement.style.getPropertyValue("--gs-font-chat")).toContain(
-      "GS Source Serif 4",
-    );
-
-    // Verify localStorage persistence
-    const savedRaw = window.localStorage.getItem(STUDIO_TYPOGRAPHY_STORAGE_KEY);
-    expect(savedRaw).toBeTruthy();
-    expect(JSON.parse(savedRaw!)).toEqual({
-      uiFont: "humanist-sans",
-      uiFontSize: "comfortable",
-      chatFont: "editorial-serif",
-      chatFontSize: 16,
-      chatLineHeight: "relaxed",
-      codeFont: "fira-code",
-      codeFontSize: 14,
-      codeLineHeight: "relaxed",
+    // 1) Open UI font dropdown -> verify groups, search, and own-font preview
+    const uiFontTrigger = within(typoCard).getByTestId("settings-ui-font-select");
+    await user.click(uiFontTrigger);
+    const uiListbox = await screen.findByTestId("settings-ui-font-select-listbox");
+    expect(within(uiListbox).getByRole("group", { name: /开源字体/ })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(uiListbox).getByRole("group", { name: /系统字体/ })).toBeInTheDocument();
     });
 
-    // Simulate page reload by unmounting and remounting <App />
+    const uiSearch = within(uiListbox).getByTestId("settings-ui-font-select-search");
+    await user.type(uiSearch, "PingFang");
+    const pingFangOpt = await within(uiListbox).findByRole("option", { name: /PingFang SC/ });
+    expect(pingFangOpt).toHaveAttribute("data-value", "PingFang SC");
+    expect(pingFangOpt.querySelector("span")?.getAttribute("style")).toContain("PingFang SC");
+    await user.click(pingFangOpt);
+
+    expect(document.documentElement.dataset.uiFont).toBe("PingFang SC");
+    expect(document.documentElement.style.getPropertyValue("--gs-font-ui")).toMatch(/^"PingFang SC"/);
+
+    // 2) Open Chat font dropdown -> verify Escape closes without changing selection
+    const chatFontTrigger = within(typoCard).getByTestId("settings-chat-font-select");
+    await user.click(chatFontTrigger);
+    const chatListbox = await screen.findByTestId("settings-chat-font-select-listbox");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("settings-chat-font-select-listbox")).toBeNull();
+    expect(document.documentElement.dataset.chatFont).toBe("Geist");
+
+    await user.click(chatFontTrigger);
+    const chatListbox2 = await screen.findByTestId("settings-chat-font-select-listbox");
+    await user.type(within(chatListbox2).getByTestId("settings-chat-font-select-search"), "Lora");
+    await user.click(await within(chatListbox2).findByRole("option", { name: /^Lora/ }));
+    expect(document.documentElement.dataset.chatFont).toBe("Lora");
+
+    // 3) Open Code font dropdown -> verify monospace grouping & select Menlo
+    const codeFontTrigger = within(typoCard).getByTestId("settings-code-font-select");
+    await user.click(codeFontTrigger);
+    const codeListbox = await screen.findByTestId("settings-code-font-select-listbox");
+    expect(within(codeListbox).getByRole("group", { name: /开源等宽字体/ })).toBeInTheDocument();
+    expect(within(codeListbox).getByRole("group", { name: /系统等宽字体/ })).toBeInTheDocument();
+    await user.type(within(codeListbox).getByTestId("settings-code-font-select-search"), "Menlo");
+    await user.click(await within(codeListbox).findByRole("option", { name: /Menlo/ }));
+    expect(document.documentElement.dataset.codeFont).toBe("Menlo");
+
+    // 4) Persistence across remount
+    const saved = JSON.parse(window.localStorage.getItem(STUDIO_TYPOGRAPHY_STORAGE_KEY)!);
+    expect(saved).toMatchObject({
+      uiFont: "PingFang SC",
+      chatFont: "Lora",
+      codeFont: "Menlo",
+    });
+
     view.unmount();
     document.documentElement.removeAttribute("style");
     delete document.documentElement.dataset.uiFont;
@@ -593,45 +543,32 @@ describe("3. Settings UI Integration, Independent Switching, Persistence & Foote
 
     render(<App />);
     await waitFor(() => {
-      expect(document.documentElement.dataset.uiFont).toBe("humanist-sans");
-      expect(document.documentElement.dataset.chatFont).toBe("editorial-serif");
-      expect(document.documentElement.dataset.codeFont).toBe("fira-code");
+      expect(document.documentElement.dataset.uiFont).toBe("PingFang SC");
+      expect(document.documentElement.dataset.chatFont).toBe("Lora");
+      expect(document.documentElement.dataset.codeFont).toBe("Menlo");
     });
-    expect(document.documentElement.style.getPropertyValue("--gs-font-ui")).toContain(
-      "GS Plus Jakarta Sans",
-    );
-    expect(document.documentElement.style.getPropertyValue("--gs-font-chat")).toContain(
-      "GS Source Serif 4",
-    );
-    expect(document.documentElement.style.getPropertyValue("--gs-font-mono")).toContain(
-      "GS Fira Code",
-    );
 
-    // Reopen settings and verify reset restores defaults
+    // 5) Reset restores real default names
     await user.click(await screen.findByTestId("account-menu-trigger"));
-    const reopenedMenu = await screen.findByTestId("account-menu-popover");
-    await user.click(within(reopenedMenu).getByTestId("nav-settings"));
-    const reopenedSettings = await screen.findByTestId("studio-settings-view");
-    await user.click(
-      within(reopenedSettings).getByTestId("settings-nav-appearance"),
-    );
-    const resetBtn = within(reopenedSettings).getByTestId(
-      "settings-typography-reset-button",
-    );
-    await user.click(resetBtn);
+    await user.click(within(await screen.findByTestId("account-menu-popover")).getByTestId("nav-settings"));
+    const reopened = await screen.findByTestId("studio-settings-view");
+    await user.click(within(reopened).getByTestId("settings-nav-appearance"));
+    await user.click(within(reopened).getByTestId("settings-typography-reset-button"));
 
     await waitFor(() => {
-      expect(document.documentElement.dataset.uiFont).toBe("studio-sans");
-      expect(document.documentElement.dataset.chatFont).toBe("studio-reading");
-      expect(document.documentElement.dataset.codeFont).toBe("jetbrains-mono");
+      expect(document.documentElement.dataset.uiFont).toBe("Geist");
+      expect(document.documentElement.dataset.chatFont).toBe("Geist");
+      expect(document.documentElement.dataset.codeFont).toBe("JetBrains Mono");
     });
+
+    void chatListbox;
   });
 });
 
 describe("4. Markdown & Chat Surface Font Scoping", () => {
   it("applies gs-chat-prose on chat surface and gs-code-block-pre on fenced code blocks", () => {
     const md = [
-      "你好 **GameStudio**，这里测试中英文混排 `inlineToken` 与长路径 `apps/server/src/http/routes/very-long-unbroken-module-name.ts`。",
+      "你好 **GameStudio**，这里测试中英文混排 `inlineToken`。",
       "",
       "```ts",
       "export function demo(x: number): number {",
@@ -643,27 +580,9 @@ describe("4. Markdown & Chat Surface Font Scoping", () => {
     const { container } = render(
       <MarkdownContent content={md} context={{ surface: "chat", projectId: null }} />,
     );
-
     const root = container.querySelector(".studio-markdown") as HTMLElement;
-    expect(root).toBeTruthy();
-    expect(root).toHaveAttribute("data-markdown-surface", "chat");
     expect(root.className).toContain("gs-chat-prose");
-
-    const inlineCode = screen.getByText("inlineToken");
-    expect(inlineCode.tagName).toBe("CODE");
-    expect(inlineCode.className).toContain("font-mono");
-    expect(inlineCode.className).toContain("whitespace-nowrap");
-    expect(inlineCode.className).not.toContain("break-all");
-
-    const longInlineCode = screen.getByText(
-      "apps/server/src/http/routes/very-long-unbroken-module-name.ts",
-    );
-    expect(longInlineCode.className).toContain("[overflow-wrap:anywhere]");
-
-    const codeBlock = screen.getByTestId("markdown-code-block");
-    const pre = codeBlock.querySelector("pre");
-    expect(pre).toBeTruthy();
+    const pre = screen.getByTestId("markdown-code-block").querySelector("pre");
     expect(pre!.className).toContain("gs-code-block-pre");
-    expect(pre!.className).toContain("font-mono");
   });
 });

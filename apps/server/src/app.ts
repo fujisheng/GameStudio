@@ -78,6 +78,7 @@ import { UnityPreviewService } from "./services/unity-preview-service.js";
 import { StudioPluginHost } from "./plugins/host.js";
 import { registerLocalServerPlugins } from "./plugins/index.js";
 import { UpdateDistributionService } from "./services/update-distribution-service.js";
+import { SystemFontsService } from "./services/system-fonts-service.js";
 import { WorkflowService } from "./services/workflow-service.js";
 
 const MAX_ARTIFACT_UPLOAD_BYTES = 256 * 1024 * 1024;
@@ -892,6 +893,7 @@ export async function buildServer(
       projectService,
       studioPluginService,
     );
+    const systemFontsService = new SystemFontsService();
     const pluginHost = new StudioPluginHost(config, studioPluginService);
     registerLocalServerPlugins(pluginHost, {
       config,
@@ -946,6 +948,7 @@ export async function buildServer(
       updateDistributionService,
       studioPluginService,
       unityPreviewService,
+      systemFontsService,
       pluginHost,
       serverStartedAt,
       serverRuntimeMode,

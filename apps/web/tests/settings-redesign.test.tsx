@@ -366,8 +366,9 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
     expect(within(settingsView).queryByText(/拒绝弱\/免费模型顶替主力研发工单/)).toBeNull();
     expect(within(settingsView).queryByText(/L0 零冲突且 gate\.json 验证全绿后/)).toBeNull();
 
-    await user.click(within(settingsView).getByTestId("save-studio-settings-button"));
-    await waitFor(() => expect(patchCalls.length).toBeGreaterThanOrEqual(1));
+    await waitFor(() => {
+      expect(patchCalls.some((p) => p.dispatcherModel === "opencode-go/qwen3.8-max" && p.maxConcurrentWorkers === 5)).toBe(true);
+    });
     expect(patchCalls[patchCalls.length - 1]).toMatchObject({
       dispatcherModel: "opencode-go/qwen3.8-max",
       maxConcurrentWorkers: 5,

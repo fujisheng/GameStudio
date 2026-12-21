@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   compareSemver,
   type UpdateChannel,
   type UpdateDistributionStatus,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "./icons";
+import {
+  SETTINGS_AUTOSAVE_DEBOUNCE_MS,
+  SETTINGS_AUTOSAVE_SAVED_CLEAR_MS,
+  type AutoSaveStatus,
+} from "../lib/settings-autosave";
 import {
   SettingsRow,
   SettingsSection,
@@ -101,6 +106,13 @@ export function UpdateDistributionSettingsCard({
   const [prefs, setPrefs] = useState<UpdatePreferences>(() =>
     loadUpdatePreferences(),
   );
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+  const prefsSaveTimerRef = useRef<number | null>(null);
+  const prefsSavedClearRef = useRef<number | null>(null);
+  const prefsPendingRef = useRef(false);
+  const [prefsAutoSaveStatus, setPrefsAutoSaveStatus] = useState<AutoSaveStatus>("idle");
+  const [prefsValidationError, setPrefsValidationError] = useState<string | null>(null);
   const [serverStatus, setServerStatus] =
     useState<UpdateDistributionStatus | null>(null);
   const [checkOutcome, setCheckOutcome] = useState<UpdateCheckOutcome | null>(
@@ -204,11 +216,105 @@ export function UpdateDistributionSettingsCard({
     githubRepo: prefs.githubRepo,
   });
 
-  const handleSavePrefs = () => {
-    const saved = saveUpdatePreferences(prefs);
-    setPrefs(saved);
-    onNotice?.("更新源与偏好设置已保存");
-  };
+  const validateUpdatePrefs = useCallback((candidate: UpdatePreferences): string | null => {
+    const mirror = candidate.mirrorBaseUrl.trim();
+    if (mirror && !/^https?:\/\/\S+$/i.test(mirror)) {
+      return "镜像地址需以 https:// 或 http:// 开头";
+    }
+    const repo = candidate.githubRepo
+      .trim()
+      .replace(/^https?:\/\/github\.com\//i, "")
+      .replace(/\/+$/, "");
+    if (repo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+      return "GitHub 仓库格式应为 owner/repo";
+    }
+    return null;
+  }, []);
+
+  const commitUpdatePrefsNow = useCallback(
+    (candidate: UpdatePreferences) => {
+      if (prefsSaveTimerRef.current !== null) {
+        window.clearTimeout(prefsSaveTimerRef.current);
+        prefsSaveTimerRef.current = null;
+      }
+      prefsPendingRef.current = false;
+      const err = validateUpdatePrefs(candidate);
+      if (err) {
+        setPrefsValidationError(err);
+        setPrefsAutoSaveStatus("error");
+        return false;
+      }
+      setPrefsValidationError(null);
+      const saved = saveUpdatePreferences(candidate);
+      prefsRef.current = saved;
+      setPrefs(saved);
+      setPrefsAutoSaveStatus("saved");
+      if (prefsSavedClearRef.current !== null) {
+        window.clearTimeout(prefsSavedClearRef.current);
+      }
+      prefsSavedClearRef.current = window.setTimeout(() => {
+        setPrefsAutoSaveStatus("idle");
+      }, SETTINGS_AUTOSAVE_SAVED_CLEAR_MS);
+      return true;
+    },
+    [validateUpdatePrefs],
+  );
+
+  const scheduleUpdatePrefsSave = useCallback(
+    (next: UpdatePreferences) => {
+      prefsRef.current = next;
+      setPrefs(next);
+      if (prefsSaveTimerRef.current !== null) {
+        window.clearTimeout(prefsSaveTimerRef.current);
+        prefsSaveTimerRef.current = null;
+      }
+      const err = validateUpdatePrefs(next);
+      if (err) {
+        prefsPendingRef.current = false;
+        setPrefsValidationError(err);
+        setPrefsAutoSaveStatus("error");
+        return;
+      }
+      setPrefsValidationError(null);
+      prefsPendingRef.current = true;
+      setPrefsAutoSaveStatus("saving");
+      prefsSaveTimerRef.current = window.setTimeout(() => {
+        prefsSaveTimerRef.current = null;
+        if (prefsPendingRef.current) {
+          commitUpdatePrefsNow(prefsRef.current);
+        }
+      }, SETTINGS_AUTOSAVE_DEBOUNCE_MS);
+    },
+    [commitUpdatePrefsNow, validateUpdatePrefs],
+  );
+
+  const flushUpdatePrefsSave = useCallback(() => {
+    if (prefsSaveTimerRef.current !== null) {
+      window.clearTimeout(prefsSaveTimerRef.current);
+      prefsSaveTimerRef.current = null;
+    }
+    if (prefsPendingRef.current) {
+      commitUpdatePrefsNow(prefsRef.current);
+    }
+  }, [commitUpdatePrefsNow]);
+
+  useEffect(() => {
+    return () => {
+      if (prefsSaveTimerRef.current !== null) {
+        window.clearTimeout(prefsSaveTimerRef.current);
+        prefsSaveTimerRef.current = null;
+      }
+      if (prefsPendingRef.current) {
+        const candidate = prefsRef.current;
+        if (!validateUpdatePrefs(candidate)) {
+          saveUpdatePreferences(candidate);
+        }
+      }
+      if (prefsSavedClearRef.current !== null) {
+        window.clearTimeout(prefsSavedClearRef.current);
+      }
+    };
+  }, [validateUpdatePrefs]);
 
   const handleCheckUpdates = async () => {
     setChecking(true);
@@ -786,6 +892,29 @@ export function UpdateDistributionSettingsCard({
         testId="settings-updates-sources-card"
         title="更新源与版本回滚"
         highlighted={highlighted}
+        right={
+          <span
+            data-testid="update-prefs-autosave-status"
+            aria-live="polite"
+            className="text-[11px] gs-text-muted inline-flex items-center gap-1"
+          >
+            {prefsAutoSaveStatus === "saving" && (
+              <>
+                <StudioIcon name="loader" size="xs" spin />
+                <span>保存中…</span>
+              </>
+            )}
+            {prefsAutoSaveStatus === "saved" && (
+              <>
+                <StudioIcon name="check" size="xs" />
+                <span>已自动保存</span>
+              </>
+            )}
+            {prefsAutoSaveStatus === "error" && prefsValidationError && (
+              <span className="text-[var(--gs-danger)]">输入有误</span>
+            )}
+          </span>
+        }
       >
         <SettingsRow
           label="自有 HTTPS 镜像地址"
@@ -797,8 +926,18 @@ export function UpdateDistributionSettingsCard({
             data-testid="update-mirror-url-input"
             value={prefs.mirrorBaseUrl}
             onChange={(e) =>
-              setPrefs((prev) => ({ ...prev, mirrorBaseUrl: e.target.value }))
+              scheduleUpdatePrefsSave({
+                ...prefsRef.current,
+                mirrorBaseUrl: e.target.value,
+              })
             }
+            onBlur={flushUpdatePrefsSave}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                flushUpdatePrefsSave();
+              }
+            }}
             placeholder="https://updates.your-domain.com"
             className="gs-input h-8 w-full sm:w-64 max-w-full rounded-lg border px-2.5 text-xs font-mono"
           />
@@ -825,24 +964,34 @@ export function UpdateDistributionSettingsCard({
             data-testid="update-github-repo-input"
             value={prefs.githubRepo}
             onChange={(e) =>
-              setPrefs((prev) => ({ ...prev, githubRepo: e.target.value }))
+              scheduleUpdatePrefsSave({
+                ...prefsRef.current,
+                githubRepo: e.target.value,
+              })
             }
+            onBlur={flushUpdatePrefsSave}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                flushUpdatePrefsSave();
+              }
+            }}
             placeholder="fujisheng/GameStudio"
             className="gs-input h-8 w-full sm:w-56 max-w-full rounded-lg border px-2.5 text-xs font-mono"
           />
         </SettingsRow>
 
+        {prefsValidationError && (
+          <div
+            data-testid="update-prefs-validation-error"
+            className="gs-callout-warning px-4 py-2 text-[11px] text-[var(--gs-warning)]"
+          >
+            {prefsValidationError}
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="update-save-prefs-button"
-              onClick={handleSavePrefs}
-              className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-semibold"
-            >
-              <StudioIcon name="save" size="xs" />
-              <span>保存更新源</span>
-            </button>
             {canManage && (
               <button
                 type="button"

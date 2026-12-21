@@ -258,12 +258,14 @@ describe("Phase A Web UI: Model Fallback Policy & Quota Cooldown Reset (TDD)", (
       ),
     ).toBeInTheDocument();
 
-    await user.click(
-      within(settingsView).getByTestId("save-studio-settings-button"),
-    );
-
     await waitFor(() => {
-      expect(patchCalls.length).toBeGreaterThanOrEqual(1);
+      expect(
+        patchCalls.some(
+          (p) =>
+            (p.taskRouting as Record<string, { fallbacks?: Array<{ modelId: string }> }>)
+              ?.coding?.fallbacks?.[0]?.modelId === "opencode-go/glm-5.3-flash",
+        ),
+      ).toBe(true);
     });
     const lastPatch = patchCalls[patchCalls.length - 1]!;
     expect(lastPatch).toHaveProperty("modelFallbackPolicy");

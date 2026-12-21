@@ -417,9 +417,18 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
     const fbEffort = within(settingsView).getByTestId("settings-task-routing-fallback-effort-design-0");
     await selectStudioOption(user, fbEffort, "low");
 
-    // 8) Save persists all effort fields cleanly
-    await user.click(within(settingsView).getByTestId("save-studio-settings-button"));
-    await waitFor(() => expect(patchCalls.length).toBeGreaterThanOrEqual(1));
+    // 8) Auto-save persists all effort fields cleanly
+    await waitFor(() => {
+      const last = patchCalls[patchCalls.length - 1];
+      expect(last).toMatchObject({
+        dispatcherAgent: "antigravity",
+        dispatcherModel: "gemini-pro-orchestrator-neon",
+        dispatcherEffort: "",
+        workerAgent: "opencode2",
+        workerModel: "opencode-go/qwen4-max",
+        workerEffort: "xhigh",
+      });
+    });
     const lastPatch = patchCalls[patchCalls.length - 1]!;
     expect(lastPatch).toMatchObject({
       dispatcherAgent: "antigravity",
@@ -477,8 +486,18 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
     const gEffort = within(settingsView).getByTestId("settings-global-fallback-effort-0");
     await selectStudioOption(user, gEffort, "max");
 
-    await user.click(within(settingsView).getByTestId("save-studio-settings-button"));
-    await waitFor(() => expect(patchCalls.length).toBeGreaterThanOrEqual(1));
+    await waitFor(() => {
+      const policy = patchCalls[patchCalls.length - 1]?.modelFallbackPolicy as {
+        globalFallbacks: Array<{ providerId: string; modelId: string; effort?: string }>;
+      } | undefined;
+      expect(policy?.globalFallbacks).toEqual([
+        {
+          providerId: "opencode2",
+          modelId: "opencode-go/glm-5.4",
+          effort: "max",
+        },
+      ]);
+    });
     const policy = patchCalls[patchCalls.length - 1]!.modelFallbackPolicy as {
       globalFallbacks: Array<{ providerId: string; modelId: string; effort?: string }>;
     };

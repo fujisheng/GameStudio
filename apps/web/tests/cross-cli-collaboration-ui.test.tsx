@@ -627,7 +627,6 @@ describe("Phase B Web UI: Cross-CLI Collaboration Cards, Trace Edges, Settings &
       "settings-failover-pre-merge-review-mode",
     );
     await selectStudioOption(user, reviewModeSelect, "all");
-    await user.click(within(settingsView).getByTestId("save-studio-settings-button"));
 
     await waitFor(() => {
       expect(patchCalls.length).toBeGreaterThanOrEqual(1);

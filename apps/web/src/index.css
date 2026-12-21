@@ -285,7 +285,7 @@ html[data-theme="dark"] {
   --gs-icon-duotone-opacity: 0.14;
 
   /* 三域排版字体系统令牌（界面 / 对话 / 代码独立可控） */
-  --gs-font-ui: "GS Geist", "GS Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+  --gs-font-ui: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
     "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "MiSans", "OPPO Sans",
     "vivo Sans", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC",
     "Microsoft YaHei UI", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif;
@@ -293,7 +293,7 @@ html[data-theme="dark"] {
   --gs-ui-font-size: 14px;
   --gs-ui-font-size-effective: var(--gs-ui-font-size);
 
-  --gs-font-chat: "GS Geist", "GS Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+  --gs-font-chat: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text",
     "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "MiSans", "OPPO Sans",
     "vivo Sans", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC",
     "Microsoft YaHei UI", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif;
@@ -302,7 +302,7 @@ html[data-theme="dark"] {
   --gs-chat-font-size-effective: var(--gs-chat-font-size);
   --gs-chat-line-height: 1.72;
 
-  --gs-font-mono: "GS JetBrains Mono", "JetBrains Mono", "SF Mono", Menlo, Consolas,
+  --gs-font-mono: "JetBrains Mono", "SF Mono", Menlo, Consolas,
     "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", monospace;
   --gs-font-mono-features: "liga" 1, "calt" 1;
   --gs-font-mono-ligatures: contextual;

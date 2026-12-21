@@ -430,9 +430,10 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("外观与排版");
     expect(within(settingsView).getByTestId("settings-appearance-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-typography-card")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-layout-card")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-left-sidebar-width")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-right-panel-width")).toBeInTheDocument();
+    expect(within(settingsView).queryByTestId("settings-layout-card")).toBeNull();
+    expect(within(settingsView).queryByTestId("settings-left-sidebar-width")).toBeNull();
+    expect(within(settingsView).queryByTestId("settings-right-panel-width")).toBeNull();
+    expect(searchSettingsCatalog("侧栏默认宽度")).toEqual([]);
     expect(within(settingsView).queryByTestId("settings-output-language")).toBeNull();
     expect(within(settingsView).queryByTestId("settings-plugin-store-card")).toBeNull();
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
@@ -562,31 +563,30 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     await user.click(within(settingsView).getByTestId("settings-search-clear"));
     expect(searchInput).toHaveValue("");
 
-    // Cross-tab dirty preservation across models -> dispatch -> appearance banner
+    // Auto-save persists immediately across models & dispatch without any manual Save button
     await user.click(within(settingsView).getByTestId("settings-nav-models"));
+    expect(within(settingsView).queryByTestId("save-studio-settings-button")).toBeNull();
     await selectStudioOption(
       user,
       within(settingsView).getByTestId("settings-worker-model"),
       "opencode-go/qwen3.8-max",
     );
+    await waitFor(() => {
+      expect(patchCalls.some((c) => c.workerModel === "opencode-go/qwen3.8-max")).toBe(true);
+    });
 
     await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
+    expect(within(settingsView).queryByTestId("save-studio-settings-button")).toBeNull();
     await user.click(within(settingsView).getByTestId("settings-merge-auto-l0"));
+    await waitFor(() => {
+      expect(
+        patchCalls.some(
+          (c) => c.workerModel === "opencode-go/qwen3.8-max" && c.mergeAutoL0 === false,
+        ),
+      ).toBe(true);
+    });
 
     await user.click(within(settingsView).getByTestId("settings-nav-appearance"));
-    const unsavedBanner = await within(settingsView).findByTestId(
-      "settings-unsaved-banner",
-    );
-    await user.click(
-      within(unsavedBanner).getByTestId("settings-unsaved-banner-save"),
-    );
-
-    await waitFor(() => {
-      expect(patchCalls.length).toBeGreaterThanOrEqual(1);
-    });
-    expect(patchCalls[patchCalls.length - 1]).toMatchObject({
-      workerModel: "opencode-go/qwen3.8-max",
-      mergeAutoL0: false,
-    });
+    expect(within(settingsView).queryByTestId("settings-unsaved-banner")).toBeNull();
   });
 });
