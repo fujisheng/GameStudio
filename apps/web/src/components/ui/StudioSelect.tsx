@@ -18,6 +18,7 @@ import {
   findTypeaheadOptionIndex,
   normalizeSelectOptions,
   resolveSelectedOptionLabel,
+  shouldAutoFocusSearchInput,
   type SelectPopoverPosition,
   type StudioSelectOption,
   type StudioSelectOptionOrGroup,
@@ -161,7 +162,7 @@ export function StudioSelect({
   );
 
   useEffect(() => {
-    if (!open || !searchable) return;
+    if (!open || !searchable || !shouldAutoFocusSearchInput()) return;
     const raf = window.requestAnimationFrame(() => {
       searchInputRef.current?.focus?.({ preventScroll: true });
     });

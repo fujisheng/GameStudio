@@ -1,3 +1,5 @@
+import { isCapacitorRuntime } from "./runtime";
+
 export interface StudioSelectOption {
   value: string;
   label: string;
@@ -19,6 +21,32 @@ export function isStudioSelectGroup(
   item: StudioSelectOptionOrGroup,
 ): item is StudioSelectGroup {
   return "options" in item && Array.isArray(item.options);
+}
+
+export function shouldAutoFocusSearchInput(): boolean {
+  if (typeof window === "undefined" || isCapacitorRuntime()) {
+    return false;
+  }
+  if (typeof window.matchMedia === "function") {
+    if (
+      window.matchMedia("(pointer: coarse)").matches ||
+      window.matchMedia("(hover: none)").matches
+    ) {
+      return false;
+    }
+    if (window.matchMedia("(pointer: fine)").matches) {
+      return !(window.innerWidth > 0 && window.innerWidth < 640);
+    }
+  }
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.maxTouchPoints > 0 &&
+    window.innerWidth > 0 &&
+    window.innerWidth < 1024
+  ) {
+    return false;
+  }
+  return !(window.innerWidth > 0 && window.innerWidth < 640);
 }
 
 export interface NormalizedSelectOptions {

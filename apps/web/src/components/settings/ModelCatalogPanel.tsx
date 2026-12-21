@@ -309,7 +309,7 @@ export function ModelCatalogPanel({
                   ) : (
                     <>
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <div className="relative min-w-[160px] flex-1 max-w-[260px]">
+                        <div className="relative min-w-0 w-full sm:min-w-[160px] sm:flex-1 sm:max-w-[260px]">
                           <StudioIcon
                             name="search"
                             size="xs"
@@ -328,7 +328,7 @@ export function ModelCatalogPanel({
                                 [prov.id]: e.target.value,
                               }))
                             }
-                            className="gs-input h-7 w-full rounded-lg border pl-6 pr-2 text-[11.5px]"
+                            className="gs-input h-8 sm:h-7 w-full rounded-lg border pl-6 pr-2 text-base sm:text-[11.5px]"
                           />
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
@@ -463,7 +463,7 @@ export function ModelCatalogPanel({
                                           </span>
                                         )}
                                       {showModelIdSub && (
-                                        <span className="font-mono text-[10px] gs-text-muted truncate max-w-[260px]">
+                                        <span className="font-mono text-[10px] gs-text-muted truncate max-w-full sm:max-w-[260px]">
                                           {entry.modelId}
                                         </span>
                                       )}

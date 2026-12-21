@@ -10,7 +10,11 @@ import {
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { computeSelectPopoverPosition, type SelectPopoverPosition } from "../../lib/select-controls";
+import {
+  computeSelectPopoverPosition,
+  shouldAutoFocusSearchInput,
+  type SelectPopoverPosition,
+} from "../../lib/select-controls";
 import {
   DEFAULT_STUDIO_THEME_ID,
   STUDIO_THEMES,
@@ -146,7 +150,7 @@ export function ThemePickerSection({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !shouldAutoFocusSearchInput()) return;
     const raf = window.requestAnimationFrame(() => {
       searchInputRef.current?.focus?.({ preventScroll: true });
     });

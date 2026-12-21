@@ -103,14 +103,14 @@ export function SettingsSection({
       data-testid={testId}
       className="space-y-2.5"
     >
-      <div className="flex items-center justify-between gap-3 px-0.5 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-0.5 min-w-0">
         <div className="flex min-w-0 items-center gap-1.5">
           <h2 className="min-w-0 truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--gs-text-strong)]">
             {title}
           </h2>
           {renderInlineHelp(help, helpTestId)}
         </div>
-        {right && <div className="flex items-center gap-2 shrink-0 max-w-full">{right}</div>}
+        {right && <div className="flex flex-wrap items-center justify-end gap-2 shrink-0 max-w-full ml-auto">{right}</div>}
       </div>
       {bare ? (
         children

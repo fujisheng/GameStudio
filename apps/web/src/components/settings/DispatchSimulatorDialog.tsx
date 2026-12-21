@@ -9,6 +9,7 @@ import {
   type TaskDifficulty,
 } from "@gamestudio/protocol";
 import { api, type ProviderCatalogSummary } from "../../lib/api";
+import { useBackOverlay } from "../../lib/back-overlay-registry";
 import {
   DISPATCH_SKIP_REASON_LABELS,
   DISPATCH_SOURCE_LABELS,
@@ -56,6 +57,8 @@ export default function DispatchSimulatorDialog({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
+
+  useBackOverlay(open, onClose, "dispatch-simulator-dialog");
 
   useEffect(() => {
     if (open) {
@@ -143,7 +146,7 @@ export default function DispatchSimulatorDialog({
 
   return (
     <div
-      className="gs-modal-scrim fixed inset-0 z-[100] flex items-center justify-center p-4"
+      className="gs-modal-scrim fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -153,7 +156,7 @@ export default function DispatchSimulatorDialog({
         aria-modal="true"
         aria-label="调度模拟器"
         data-testid="dispatch-simulator-dialog"
-        className="flex max-h-[88vh] w-full max-w-[700px] flex-col overflow-hidden rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] text-xs text-[var(--gs-text)]"
+        className="flex max-h-[88dvh] w-full max-w-[700px] flex-col overflow-hidden rounded-xl border border-[var(--gs-border-strong)] bg-[var(--gs-surface-elevated)] text-xs text-[var(--gs-text)]"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[var(--gs-hairline)] px-4 py-3 shrink-0">
           <div className="min-w-0">
@@ -175,7 +178,7 @@ export default function DispatchSimulatorDialog({
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto gs-scroll-pane p-4 space-y-4">
+        <div className="min-h-0 flex-1 overflow-y-auto gs-scroll-pane p-3.5 sm:p-4 pb-safe space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <div className="text-[11px] font-medium gs-text-muted">任务活动</div>
@@ -480,12 +483,12 @@ export default function DispatchSimulatorDialog({
                           key={`${item.providerId}-${item.modelId}-${item.reason}-${idx}`}
                           className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 text-[11px]"
                         >
-                          <div className="min-w-0 flex items-center gap-1.5">
-                            <span className="font-mono text-[10.5px] text-[var(--gs-text)] truncate max-w-[230px]">
+                          <div className="min-w-0 flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[10.5px] text-[var(--gs-text)] truncate max-w-full sm:max-w-[230px]">
                               {item.providerId}
                               {item.modelId ? ` / ${item.modelId}` : ""}
                             </span>
-                            <span className="gs-text-muted truncate max-w-[280px]">
+                            <span className="gs-text-muted truncate max-w-full sm:max-w-[280px]">
                               {item.detail}
                             </span>
                           </div>

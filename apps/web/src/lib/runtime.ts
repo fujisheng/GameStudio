@@ -171,6 +171,27 @@ export function isCapacitorRuntime(): boolean {
   return Boolean(cap.isNativePlatform?.());
 }
 
+export function getCapacitorPlatform(): "android" | "ios" | "web" | null {
+  if (!isCapacitorRuntime()) {
+    return null;
+  }
+  const cap = getCapacitorGlobal();
+  const raw = cap?.getPlatform?.()?.trim().toLowerCase();
+  if (raw === "android" || raw === "ios" || raw === "web") {
+    return raw;
+  }
+  if (typeof navigator !== "undefined") {
+    const ua = navigator.userAgent || "";
+    if (/iphone|ipad|ipod|ios/i.test(ua)) {
+      return "ios";
+    }
+    if (/android/i.test(ua)) {
+      return "android";
+    }
+  }
+  return "android";
+}
+
 export function isNativeAppRuntime(): boolean {
   return isDesktopRuntime() || isCapacitorRuntime();
 }

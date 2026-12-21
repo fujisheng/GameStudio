@@ -79,6 +79,7 @@ import {
   getRelayAccessToken,
   getRelayConnectionMeta,
   getServerBaseUrl,
+  isCapacitorRuntime,
   setRelayConnectionConfig,
   setServerBaseUrl,
 } from "../lib/runtime";
@@ -1905,12 +1906,22 @@ export function StudioSettingsView() {
                       </button>
                     </SettingsRow>
 
-                    <SettingsRow label="待我拍板桌面提醒">
+                    <SettingsRow
+                      label={
+                        isCapacitorRuntime()
+                          ? "待我拍板通知提醒"
+                          : "待我拍板桌面提醒"
+                      }
+                    >
                       <button
                         type="button"
                         role="switch"
                         aria-checked={notificationsEnabled}
-                        aria-label="待我拍板桌面提醒"
+                        aria-label={
+                          isCapacitorRuntime()
+                            ? "待我拍板通知提醒"
+                            : "待我拍板桌面提醒"
+                        }
                         data-testid="settings-notifications-toggle"
                         onClick={() =>
                           setNotificationsEnabled(!notificationsEnabled)

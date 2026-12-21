@@ -1,5 +1,6 @@
 import type { SystemFontEntry } from "@gamestudio/protocol";
 import { api } from "./api";
+import { getCapacitorPlatform, isCapacitorRuntime } from "./runtime";
 import type { FontDomain } from "./typography";
 
 export interface CatalogFontEntry {
@@ -151,11 +152,71 @@ export const CURATED_SYSTEM_FALLBACK_FONTS: ReadonlyArray<CatalogFontEntry> = [
     ].map((family) => classifySystemFont({ family, monospace: true })),
   );
 
+/** Curated iOS / iPadOS WKWebView built-in system fonts (non-overlapping with 38 bundled OFL fonts). */
+export const IOS_SYSTEM_FONTS: ReadonlyArray<CatalogFontEntry> = [
+  "PingFang SC",
+  "Hiragino Sans",
+  "Heiti SC",
+  "Songti SC",
+  "Kaiti SC",
+  "SF Pro Text",
+  "SF Pro Display",
+  "SF Pro Rounded",
+  "New York",
+  "Helvetica Neue",
+  "Helvetica",
+  "Avenir Next",
+  "Avenir",
+  "Georgia",
+  "Times New Roman",
+  "Baskerville",
+  "Palatino",
+  "Optima",
+  "Futura",
+  "Gill Sans",
+]
+  .map((family) => classifySystemFont({ family, monospace: false }))
+  .concat(
+    ["SF Mono", "Menlo", "Courier New", "Courier"].map((family) =>
+      classifySystemFont({ family, monospace: true }),
+    ),
+  );
+
+/** Curated Android WebView built-in system fonts (non-overlapping with 38 bundled OFL fonts). */
+export const ANDROID_SYSTEM_FONTS: ReadonlyArray<CatalogFontEntry> = [
+  "Noto Sans CJK SC",
+  "Noto Serif CJK SC",
+  "Noto Sans SC",
+  "Noto Serif SC",
+  "Source Han Sans SC",
+  "HarmonyOS Sans SC",
+  "MiSans",
+  "Droid Sans",
+  "Droid Serif",
+  "Roboto Condensed",
+  "Roboto Slab",
+]
+  .map((family) => classifySystemFont({ family, monospace: false }))
+  .concat(
+    ["Droid Sans Mono", "Cutive Mono", "Noto Sans Mono"].map((family) =>
+      classifySystemFont({ family, monospace: true }),
+    ),
+  );
+
+export function getMobilePlatformSystemFonts(
+  platform: "android" | "ios",
+): CatalogFontEntry[] {
+  return platform === "ios" ? [...IOS_SYSTEM_FONTS] : [...ANDROID_SYSTEM_FONTS];
+}
+
 const PINNED_SYSTEM_UI_ORDER = [
   "pingfang sc",
   "sf pro text",
   "sf pro display",
   "sf pro rounded",
+  "noto sans cjk sc",
+  "noto serif cjk sc",
+  "noto sans sc",
   "hiragino sans gb",
   "heiti sc",
   "songti sc",
@@ -182,6 +243,8 @@ const PINNED_SYSTEM_MONO_ORDER = [
   "sf mono",
   "menlo",
   "monaco",
+  "droid sans mono",
+  "noto sans mono",
   "consolas",
   "cascadia mono",
   "courier new",
@@ -218,6 +281,10 @@ export function resetRuntimeSystemFontsCacheForTests(): void {
 export async function loadRuntimeSystemFonts(
   forceRefresh = false,
 ): Promise<CatalogFontEntry[]> {
+  if (isCapacitorRuntime()) {
+    const platform = getCapacitorPlatform() === "ios" ? "ios" : "android";
+    return getMobilePlatformSystemFonts(platform);
+  }
   if (!forceRefresh && cachedSystemFonts) {
     return cachedSystemFonts;
   }

@@ -16,6 +16,7 @@ import {
 } from "../../lib/font-catalog";
 import {
   computeSelectPopoverPosition,
+  shouldAutoFocusSearchInput,
   type SelectPopoverPosition,
 } from "../../lib/select-controls";
 import {
@@ -177,7 +178,7 @@ export function FontPickerSelect({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !shouldAutoFocusSearchInput()) return;
     const raf = window.requestAnimationFrame(() => {
       searchInputRef.current?.focus?.({ preventScroll: true });
     });

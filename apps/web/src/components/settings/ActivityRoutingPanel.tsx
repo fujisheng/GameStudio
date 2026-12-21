@@ -165,7 +165,7 @@ export function ActivityRoutingPanel({
       help={UI_HELP_COPY.activityRouting}
       highlighted={highlighted}
       right={
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             data-testid="settings-activity-expand-all"
@@ -258,37 +258,45 @@ export function ActivityRoutingPanel({
                 )}
               </div>
 
-              <div className="w-[88px] shrink-0">
-                <StudioSelect
-                  testId={`settings-activity-difficulty-${actId}`}
-                  ariaLabel={`${profile.label} 默认难度`}
-                  value={rule.defaultDifficulty}
-                  disabled={!canManage}
-                  size="sm"
-                  onChange={(nextDiff) =>
-                    updateRule(actId, (prev) => ({
-                      ...prev,
-                      defaultDifficulty: nextDiff as TaskDifficulty,
-                    }))
-                  }
-                  options={DIFFICULTY_OPTIONS.map((o) => ({
-                    value: o.value,
-                    label: o.label,
-                  }))}
-                  className="w-full"
-                />
+              <div className="flex items-center justify-between gap-2 md:block md:w-[88px] md:shrink-0">
+                <span className="text-[11px] gs-text-muted shrink-0 md:hidden">
+                  默认难度
+                </span>
+                <div className="w-[104px] md:w-full shrink-0">
+                  <StudioSelect
+                    testId={`settings-activity-difficulty-${actId}`}
+                    ariaLabel={`${profile.label} 默认难度`}
+                    value={rule.defaultDifficulty}
+                    disabled={!canManage}
+                    size="sm"
+                    onChange={(nextDiff) =>
+                      updateRule(actId, (prev) => ({
+                        ...prev,
+                        defaultDifficulty: nextDiff as TaskDifficulty,
+                      }))
+                    }
+                    options={DIFFICULTY_OPTIONS.map((o) => ({
+                      value: o.value,
+                      label: o.label,
+                    }))}
+                    className="w-full"
+                  />
+                </div>
               </div>
 
               <div
                 data-testid={`settings-activity-preview-${actId}`}
                 className="min-w-0 text-[11px] leading-snug space-y-0.5"
               >
+                <div className="text-[10.5px] gs-text-muted md:hidden">
+                  当前生效链路
+                </div>
                 {preview.disabled ? (
                   <span className="gs-text-muted">已停用自定义路由（自动梯队）</span>
                 ) : preview.primary ? (
                   <>
                     <div className="flex flex-wrap items-center gap-1 min-w-0">
-                      <span className="font-medium text-[var(--gs-text)] truncate max-w-[180px]">
+                      <span className="font-medium text-[var(--gs-text)] truncate max-w-full sm:max-w-[180px]">
                         {preview.primary.providerShortLabel}/{preview.primary.modelDisplayName}
                         {preview.primary.effort ? ` (${preview.primary.effort})` : ""}
                       </span>
@@ -305,7 +313,7 @@ export function ActivityRoutingPanel({
                             tone="muted"
                             className="shrink-0"
                           />
-                          <span className="gs-text-muted truncate max-w-[140px]">
+                          <span className="gs-text-muted truncate max-w-full sm:max-w-[140px]">
                             {preview.fallback.providerShortLabel}/{preview.fallback.modelDisplayName}
                           </span>
                         </>

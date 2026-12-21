@@ -409,7 +409,7 @@ export function CapabilityLaddersPanel({
                         </div>
 
                         {canManage && (
-                          <div className="flex items-center gap-0.5 shrink-0 ml-auto">
+                          <div className="flex items-center gap-1 sm:gap-0.5 shrink-0 ml-auto">
                             <button
                               type="button"
                               data-testid={`settings-ladder-up-${poolKey}-${idx}`}
@@ -427,7 +427,7 @@ export function CapabilityLaddersPanel({
                                   nextRows[idx]!.modelId.trim() !== "";
                                 updateLadderRows(poolKey, nextRows, hasSaved);
                               }}
-                              className="gs-icon-btn rounded-md p-1 gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-30"
+                              className="gs-icon-btn inline-flex h-9 w-9 sm:h-6 sm:w-6 items-center justify-center rounded-md gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-30"
                             >
                               <StudioIcon name="arrow-up" size="xs" />
                             </button>
@@ -448,7 +448,7 @@ export function CapabilityLaddersPanel({
                                   nextRows[idx + 1]!.modelId.trim() !== "";
                                 updateLadderRows(poolKey, nextRows, hasSaved);
                               }}
-                              className="gs-icon-btn rounded-md p-1 gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-30"
+                              className="gs-icon-btn inline-flex h-9 w-9 sm:h-6 sm:w-6 items-center justify-center rounded-md gs-text-muted hover:text-[var(--gs-text)] disabled:opacity-30"
                             >
                               <StudioIcon name="arrow-down" size="xs" />
                             </button>
@@ -465,7 +465,7 @@ export function CapabilityLaddersPanel({
                                   removed.modelId.trim() !== "",
                                 );
                               }}
-                              className="gs-icon-btn rounded-md p-1 gs-text-muted hover:text-[var(--gs-text)]"
+                              className="gs-icon-btn inline-flex h-9 w-9 sm:h-6 sm:w-6 items-center justify-center rounded-md gs-text-muted hover:text-[var(--gs-text)]"
                             >
                               <StudioIcon name="close" size="xs" />
                             </button>
