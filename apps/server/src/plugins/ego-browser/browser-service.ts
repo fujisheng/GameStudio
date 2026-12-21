@@ -10,6 +10,7 @@ import {
   type EgoBrowserClientWsMessage,
   type EgoBrowserConsoleEntry,
   type EgoBrowserCreateTabBody,
+  type EgoBrowserElectronBridgeRegisterBody,
   type EgoBrowserEvaluateBody,
   type EgoBrowserInteractBody,
   type EgoBrowserLaunchBody,
@@ -47,17 +48,27 @@ import type {
   StudioPluginMcpCallerContext,
   StudioPluginUtilityBadgeUpdate,
 } from "../types.js";
-import { CdpClient, type CdpEventPayload } from "./cdp-client.js";
+import type {
+  BrowserEngineAdapter,
+  EngineEventCallbacks,
+  EngineTabState,
+} from "./engine-adapter.js";
+import {
+  formatCdpRemoteObject,
+  normalizeNavigateUrl,
+  tryParseHttpOrigin,
+} from "./engine-adapter.js";
+import { ElectronNativeBrowserAdapter } from "./electron-adapter.js";
 import {
   ManagedChromiumRuntimeManager,
   type LaunchedIsolatedBrowser,
 } from "./runtime-manager.js";
+import { StandaloneChromiumAdapter } from "./standalone-adapter.js";
 import {
   assertMcpCdpMethodAllowed,
   buildLocatorResolveExpression,
   buildSemanticSnapshotFromAxTree,
   normalizeCdpCookiesToStorageState,
-  normalizeStorageStateCookiesForCdp,
   parseEgoLocator,
 } from "./sdk-helpers.js";
 
@@ -107,7 +118,6 @@ export interface EgoBrowserPluginHooks {
 
 interface ManagedTabRuntime {
   targetId: string;
-  sessionId: string;
   spaceId: string;
   browserContextId: string | null;
   title: string;
@@ -381,48 +391,18 @@ const EGO_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   },
 ];
 
-function normalizeNavigateUrl(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return "about:blank";
-  if (/^(https?:|about:|data:|file:)/i.test(trimmed)) return trimmed;
-  if (/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(trimmed)) {
-    return `http://${trimmed}`;
-  }
-  return `https://${trimmed}`;
-}
-
-function formatCdpRemoteObject(arg: Record<string, unknown>): string {
-  if (arg.value !== undefined) {
-    return typeof arg.value === "string" ? arg.value : JSON.stringify(arg.value);
-  }
-  if (typeof arg.description === "string") return arg.description;
-  if (typeof arg.unserializableValue === "string") return arg.unserializableValue;
-  return String(arg.type ?? "unknown");
-}
-
-function tryParseHttpOrigin(rawUrl: string): string | null {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.origin;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/** 插件自有独立浏览器核心服务：仅管理插件私有 Chromium 实例、CDP 画面流与 Worker MCP */
+/** 插件自有独立浏览器核心服务：支持 Standalone Chromium 与 Electron 原生直渲双引擎适配器 */
 export class EgoBrowserPluginService {
   readonly runtimeManager: ManagedChromiumRuntimeManager;
   private readonly hooks: EgoBrowserPluginHooks;
+  private readonly standaloneAdapter: StandaloneChromiumAdapter;
+  private electronAdapter: ElectronNativeBrowserAdapter | null = null;
+  private activeAdapter: BrowserEngineAdapter;
 
   private runtimeStatus: "stopped" | "starting" | "running" | "error" = "stopped";
   private launchMode: EgoBrowserLaunchMode = "headless";
   private intentionalStop = false;
   private lastError: string | null = null;
-  private browserProcess: LaunchedIsolatedBrowser | null = null;
-  private cdp: CdpClient | null = null;
   private tabs = new Map<string, ManagedTabRuntime>();
   private spaces = new Map<string, ManagedSpaceRuntime>();
   private watchedSpaceId: string = USER_SPACE_ID;
@@ -435,7 +415,6 @@ export class EgoBrowserPluginService {
     ...VIEWPORT_PRESETS.desktop,
     preset: "desktop",
   };
-  private screencastTabId: string | null = null;
   private consoleEntries: EgoBrowserConsoleEntry[] = [];
   private subscriptions = new Set<ClientSubscription>();
   private badgeEmitter: ((badge: StudioPluginUtilityBadgeUpdate) => void) | null = null;
@@ -458,6 +437,206 @@ export class EgoBrowserPluginService {
         this.broadcastState();
       },
     });
+    const callbacks = this.createEngineCallbacks();
+    this.standaloneAdapter = new StandaloneChromiumAdapter(
+      this.runtimeManager,
+      hooks,
+      callbacks,
+    );
+    this.activeAdapter = this.standaloneAdapter;
+  }
+
+  private createEngineCallbacks(): EngineEventCallbacks {
+    return {
+      onStateDirty: () => {
+        this.broadcastState();
+      },
+      onTabUpdated: (patch) => {
+        const tab = this.tabs.get(patch.id);
+        if (!tab) return;
+        if (patch.title !== undefined) tab.title = patch.title;
+        if (patch.url !== undefined) tab.url = patch.url;
+        if (patch.loading !== undefined) tab.loading = patch.loading;
+        if (patch.canGoBack !== undefined) tab.canGoBack = patch.canGoBack;
+        if (patch.canGoForward !== undefined) tab.canGoForward = patch.canGoForward;
+        this.broadcastState();
+      },
+      onTabClosed: (tabId) => {
+        const tab = this.tabs.get(tabId);
+        if (!tab) return;
+        this.tabs.delete(tabId);
+        const space = this.spaces.get(tab.spaceId);
+        if (space && space.activeTabId === tabId) {
+          const remaining = this.getTabsInSpace(space.id);
+          space.activeTabId = remaining[0]?.targetId ?? null;
+        }
+        this.syncWatchedActiveTab();
+        this.broadcastState();
+      },
+      onConsoleEntry: (entry) => {
+        this.pushConsoleEntry(entry);
+      },
+      onFrame: (frame) => {
+        this.broadcast({
+          type: "frame",
+          tabId: frame.tabId,
+          format: frame.format,
+          dataBase64: frame.dataBase64,
+          width: frame.width,
+          height: frame.height,
+          timestamp: frame.timestamp,
+        });
+      },
+      onDevToolsStateChanged: () => {
+        this.broadcastState();
+      },
+      onLoginWindowClosed: () => {
+        this.launchMode = "headless";
+        this.broadcastState();
+      },
+      onUnexpectedDisconnect: ({ prevMode, wasIntentional }) => {
+        this.handleUnexpectedDisconnect(prevMode, wasIntentional);
+      },
+    };
+  }
+
+  async registerElectronBridge(
+    input: EgoBrowserElectronBridgeRegisterBody,
+  ): Promise<EgoBrowserStatusResponse> {
+    const adapter = new ElectronNativeBrowserAdapter(
+      input,
+      this.createEngineCallbacks(),
+      (bridgeId) => {
+        if (this.electronAdapter?.bridgeId === bridgeId) {
+          void this.detachElectronBridgeInternal();
+        }
+      },
+    );
+    const sync = await adapter.connect();
+
+    const prevElectron = this.electronAdapter;
+    if (prevElectron && prevElectron.bridgeId !== adapter.bridgeId) {
+      await prevElectron.close().catch(() => undefined);
+    }
+    if (this.standaloneAdapter.isRunning()) {
+      await this.standaloneAdapter.stop().catch(() => undefined);
+    }
+
+    this.clearIdleTimer();
+    this.electronAdapter = adapter;
+    this.activeAdapter = adapter;
+    this.tabs.clear();
+    this.spaces.clear();
+    this.ensureUserSpace();
+    this.watchedSpaceId = USER_SPACE_ID;
+    this.activeTabId = null;
+    this.launchMode = adapter.getLaunchMode();
+    this.lastError = null;
+
+    if (sync.running) {
+      this.runtimeStatus = "running";
+      if (sync.viewport) {
+        this.viewport = { ...sync.viewport };
+      }
+      for (const tabState of sync.tabs ?? []) {
+        this.registerTabRuntime(tabState);
+        if (tabState.spaceId !== USER_SPACE_ID && !this.spaces.has(tabState.spaceId)) {
+          const now = Date.now();
+          this.spaces.set(tabState.spaceId, {
+            id: tabState.spaceId,
+            name: tabState.spaceId,
+            kind: "agent",
+            ownership: "agent",
+            status: "active",
+            isolated: Boolean(tabState.browserContextId),
+            browserContextId: tabState.browserContextId,
+            activeTabId: tabState.id,
+            handoffReason: null,
+            userTakeoverActive: false,
+            callerKey: null,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
+      if (sync.watchedSpaceId && this.spaces.has(sync.watchedSpaceId)) {
+        this.watchedSpaceId = sync.watchedSpaceId;
+      }
+      this.syncWatchedActiveTab();
+    } else {
+      this.runtimeStatus = "stopped";
+    }
+
+    this.emitBadgeUpdate();
+    this.broadcastState();
+    return this.getStatus();
+  }
+
+  async unregisterElectronBridge(bridgeId?: string): Promise<EgoBrowserStatusResponse> {
+    if (!this.electronAdapter) {
+      return this.getStatus();
+    }
+    if (bridgeId && this.electronAdapter.bridgeId !== bridgeId) {
+      return this.getStatus();
+    }
+    await this.detachElectronBridgeInternal();
+    return this.getStatus();
+  }
+
+  private async detachElectronBridgeInternal(): Promise<void> {
+    const adapter = this.electronAdapter;
+    this.electronAdapter = null;
+    this.activeAdapter = this.standaloneAdapter;
+    if (adapter) {
+      await adapter.close().catch(() => undefined);
+    }
+    this.tabs.clear();
+    this.spaces.clear();
+    this.ensureUserSpace();
+    this.watchedSpaceId = USER_SPACE_ID;
+    this.activeTabId = null;
+    this.launchMode = "headless";
+    this.runtimeStatus = "stopped";
+    this.emitBadgeUpdate();
+    this.broadcastState();
+  }
+
+  private registerTabRuntime(state: EngineTabState): ManagedTabRuntime {
+    const tab: ManagedTabRuntime = {
+      targetId: state.id,
+      spaceId: state.spaceId,
+      browserContextId: state.browserContextId,
+      title: state.title,
+      url: state.url,
+      loading: state.loading,
+      canGoBack: state.canGoBack,
+      canGoForward: state.canGoForward,
+      snapshotNodes: new Map(),
+    };
+    this.tabs.set(state.id, tab);
+    const space = this.spaces.get(state.spaceId);
+    if (space && !space.activeTabId) {
+      space.activeTabId = state.id;
+    }
+    return tab;
+  }
+
+  private isSpaceReadOnlyForUser(space: ManagedSpaceRuntime): boolean {
+    if (space.kind === "user") return false;
+    return !(space.ownership === "agentDelegatedToUser" && space.userTakeoverActive);
+  }
+
+  private async syncWatchedTargetToAdapter(): Promise<void> {
+    if (!this.activeAdapter.setWatchedTarget) return;
+    const watched = this.spaces.get(this.watchedSpaceId) ?? this.ensureUserSpace();
+    const activeTab = this.syncWatchedActiveTab();
+    await this.activeAdapter
+      .setWatchedTarget({
+        spaceId: watched.id,
+        tabId: activeTab?.targetId ?? null,
+        readOnly: this.isSpaceReadOnlyForUser(watched),
+      })
+      .catch(() => undefined);
   }
 
   setUtilityBadgeEmitter(
@@ -692,9 +871,7 @@ export class EgoBrowserPluginService {
   }
 
   private getRuntimeInfo(): EgoBrowserRuntimeInfo {
-    return this.hooks.inspectRuntimeOverride
-      ? this.hooks.inspectRuntimeOverride()
-      : this.runtimeManager.inspect();
+    return this.activeAdapter.getRuntimeInfo();
   }
 
   private syncViewportFromConfig(): void {
@@ -745,14 +922,14 @@ export class EgoBrowserPluginService {
       pluginId: EGO_BROWSER_PLUGIN_ID,
       pluginInstalled: Boolean(rec?.installed),
       pluginEnabled: Boolean(rec?.installed && rec?.enabled),
-      running: this.runtimeStatus === "running" && Boolean(this.cdp?.isOpen()),
+      running: this.runtimeStatus === "running" && this.activeAdapter.isRunning(),
       status: this.runtimeStatus,
-      mode: this.launchMode,
+      mode: this.activeAdapter.getLaunchMode(),
       error: this.lastError,
-      instanceId: this.browserProcess?.instanceId ?? null,
-      cdpWsUrl: this.browserProcess?.wsUrl ?? null,
-      profileDir: this.runtimeManager.defaultProfileDir,
-      profileSizeBytes: this.runtimeManager.getProfileSizeBytes(),
+      instanceId: this.activeAdapter.getInstanceId(),
+      cdpWsUrl: this.activeAdapter.getCdpWsUrl(),
+      profileDir: this.activeAdapter.getProfileDir(),
+      profileSizeBytes: this.activeAdapter.getProfileSizeBytes(),
       runtime: this.getRuntimeInfo(),
       activeTabId: activeWatchedTab?.targetId ?? null,
       tabs,
@@ -760,9 +937,13 @@ export class EgoBrowserPluginService {
       watchedSpaceId: watchedSpace.id,
       pendingHandoffCount,
       viewport: this.viewport,
-      screencastActive: Boolean(this.screencastTabId),
+      screencastActive: this.activeAdapter.isScreencastActive(),
       connectedClients: this.subscriptions.size,
       consoleCount: this.consoleEntries.length,
+      renderMode: this.activeAdapter.renderMode,
+      engineMode: this.activeAdapter.mode,
+      devToolsOpen: this.activeAdapter.isDevToolsOpen(),
+      bridgeConnected: this.electronAdapter !== null,
       mcp: this.getMcpInfo(),
     };
   }
@@ -783,7 +964,7 @@ export class EgoBrowserPluginService {
     if (body.forceReinstall && this.runtimeStatus === "running") {
       await this.stop();
     }
-    await this.runtimeManager.provision({
+    await this.activeAdapter.provisionRuntime({
       mirror,
       customMirrorUrl,
       version: body.version,
@@ -796,7 +977,7 @@ export class EgoBrowserPluginService {
   async removeRuntime(): Promise<EgoBrowserStatusResponse> {
     this.assertPluginActive();
     await this.stop();
-    this.runtimeManager.removeRuntime();
+    await this.activeAdapter.removeRuntime();
     this.broadcastState();
     return this.getStatus();
   }
@@ -808,7 +989,7 @@ export class EgoBrowserPluginService {
   }> {
     this.assertPluginActive();
     await this.stop();
-    const profileDir = this.runtimeManager.resetProfile();
+    const profileDir = await this.activeAdapter.resetProfile();
     this.consoleEntries = [];
     this.broadcastState();
     return {
@@ -828,6 +1009,7 @@ export class EgoBrowserPluginService {
   private touchIdleTimer(): void {
     this.clearIdleTimer();
     if (
+      this.activeAdapter.mode === "electron-native" ||
       this.runtimeStatus !== "running" ||
       this.hasScreencastSubscribers() ||
       this.launchMode === "headed"
@@ -849,6 +1031,19 @@ export class EgoBrowserPluginService {
 
   async openLoginWindow(url?: string): Promise<EgoBrowserStatusResponse> {
     this.assertPluginActive();
+    if (this.activeAdapter.mode === "electron-native") {
+      if (!this.activeAdapter.isRunning()) {
+        await this.launch({ url: url?.trim() || undefined, autoProvision: true });
+      }
+      const res = await this.activeAdapter.openLoginWindow({
+        url: url?.trim() || undefined,
+        viewport: this.viewport,
+        allowAutoProvision: true,
+      });
+      this.launchMode = res.mode;
+      this.broadcastState();
+      return this.getStatus();
+    }
     return this.launch({
       url: url?.trim() || undefined,
       mode: "headed",
@@ -858,6 +1053,16 @@ export class EgoBrowserPluginService {
 
   async returnToHeadless(url?: string): Promise<EgoBrowserStatusResponse> {
     this.assertPluginActive();
+    if (this.activeAdapter.mode === "electron-native") {
+      const res = await this.activeAdapter.closeLoginWindow({
+        url: url?.trim() || undefined,
+        viewport: this.viewport,
+        allowAutoProvision: true,
+      });
+      this.launchMode = res.mode;
+      this.broadcastState();
+      return this.getStatus();
+    }
     return this.launch({
       url: url?.trim() || undefined,
       mode: "headless",
@@ -865,13 +1070,7 @@ export class EgoBrowserPluginService {
     });
   }
 
-  private handleUnexpectedDisconnect(cdpRef: CdpClient | null, procRef: LaunchedIsolatedBrowser | null): void {
-    const matchesCurrent =
-      (cdpRef && this.cdp === cdpRef) || (procRef && this.browserProcess === procRef);
-    if (!matchesCurrent) return;
-    const prevMode = this.launchMode;
-    const wasIntentional = this.intentionalStop;
-    const oldCdp = this.cdp;
+  private handleUnexpectedDisconnect(prevMode: EgoBrowserLaunchMode, wasIntentional: boolean): void {
     const watchedSpace = this.spaces.get(this.watchedSpaceId);
     if (
       !wasIntentional &&
@@ -891,20 +1090,14 @@ export class EgoBrowserPluginService {
       };
     }
     this.clearIdleTimer();
-    this.cdp = null;
-    this.browserProcess = null;
     this.tabs.clear();
     this.spaces.clear();
     this.ensureUserSpace();
     this.watchedSpaceId = USER_SPACE_ID;
     this.activeTabId = null;
-    this.screencastTabId = null;
     this.launchMode = "headless";
     if (this.runtimeStatus === "running") {
       this.runtimeStatus = "stopped";
-    }
-    if (oldCdp) {
-      void oldCdp.close().catch(() => undefined);
     }
     this.emitBadgeUpdate();
     this.broadcastState();
@@ -920,8 +1113,8 @@ export class EgoBrowserPluginService {
     if (this.launchingPromise) return this.launchingPromise;
 
     const targetMode: EgoBrowserLaunchMode = input.mode ?? this.launchMode ?? "headless";
-    if (this.runtimeStatus === "running" && this.cdp?.isOpen()) {
-      if (this.launchMode === targetMode) {
+    if (this.runtimeStatus === "running" && this.activeAdapter.isRunning()) {
+      if (this.launchMode === targetMode || this.activeAdapter.mode === "electron-native") {
         this.touchIdleTimer();
         if (input.url?.trim()) {
           return this.navigate({ url: input.url.trim(), spaceId: USER_SPACE_ID });
@@ -999,34 +1192,28 @@ export class EgoBrowserPluginService {
       };
     }
 
-    let runtimeInfo = this.getRuntimeInfo();
     const allowAutoProvision =
       input.autoProvision === true ||
       (input.autoProvision === undefined && cfg.autoProvisionOnLaunch !== false);
 
-    if (!runtimeInfo.ready || !runtimeInfo.executablePath) {
-      if (!allowAutoProvision) {
-        this.runtimeStatus = "error";
-        this.lastError = "独立完整版 Chromium 内核尚未准备，请等待自动准备或点击重试。";
-        this.broadcastState();
-        throw new ServiceError(this.lastError, 409, "RUNTIME_NOT_PROVISIONED");
+    if (this.activeAdapter.mode === "standalone-chromium") {
+      const runtimeInfo = this.getRuntimeInfo();
+      if (!runtimeInfo.ready || !runtimeInfo.executablePath) {
+        if (!allowAutoProvision) {
+          this.runtimeStatus = "error";
+          this.lastError = "独立完整版 Chromium 内核尚未准备，请等待自动准备或点击重试。";
+          this.broadcastState();
+          throw new ServiceError(this.lastError, 409, "RUNTIME_NOT_PROVISIONED");
+        }
+        try {
+          await this.provisionRuntime({ forceReinstall: false });
+        } catch (err) {
+          this.runtimeStatus = "error";
+          this.lastError = err instanceof Error ? err.message : String(err);
+          this.broadcastState();
+          throw new ServiceError(this.lastError, 502, "RUNTIME_PROVISION_FAILED");
+        }
       }
-      try {
-        await this.provisionRuntime({ forceReinstall: false });
-        runtimeInfo = this.getRuntimeInfo();
-      } catch (err) {
-        this.runtimeStatus = "error";
-        this.lastError = err instanceof Error ? err.message : String(err);
-        this.broadcastState();
-        throw new ServiceError(this.lastError, 502, "RUNTIME_PROVISION_FAILED");
-      }
-    }
-
-    if (!runtimeInfo.executablePath) {
-      this.runtimeStatus = "error";
-      this.lastError = "独立 Chromium 内核可执行文件路径缺失。";
-      this.broadcastState();
-      throw new ServiceError(this.lastError, 500, "RUNTIME_MISSING");
     }
 
     const defaultUrlRaw =
@@ -1037,44 +1224,30 @@ export class EgoBrowserPluginService {
     const initialUrl = normalizeNavigateUrl(defaultUrlRaw);
 
     try {
-      const launcher =
-        this.hooks.launchRuntime ??
-        ((opts) => this.runtimeManager.launchProcess(opts));
-      let procRef: LaunchedIsolatedBrowser | null = null;
-      const proc = await launcher({
-        executablePath: runtimeInfo.executablePath,
+      const launchRes = await this.activeAdapter.launch({
+        mode,
         initialUrl,
         viewport: this.viewport,
-        mode,
-        onExit: () => {
-          this.handleUnexpectedDisconnect(null, procRef);
-        },
-      });
-      procRef = proc;
-      this.browserProcess = proc;
-
-      const cdp = new CdpClient(proc.wsUrl);
-      cdp.on("event", (evt: CdpEventPayload) => this.handleCdpEvent(evt));
-      cdp.on("close", () => {
-        this.handleUnexpectedDisconnect(cdp, null);
+        allowAutoProvision,
       });
 
-      await cdp.connect();
-      this.cdp = cdp;
       this.tabs.clear();
       this.spaces.clear();
       this.ensureUserSpace();
       this.watchedSpaceId = USER_SPACE_ID;
       this.activeTabId = null;
 
-      await this.discoverAndAttachTargets();
+      for (const tabState of launchRes.discoveredTabs ?? []) {
+        this.registerTabRuntime(tabState);
+      }
+
       if (this.getTabsInSpace(USER_SPACE_ID).length === 0) {
-        await this.createTabInSpace(cdp, USER_SPACE_ID, {
+        await this.createTabInSpace(USER_SPACE_ID, {
           url: initialUrl,
           switchWatched: false,
         });
       } else if (initialUrl !== "about:blank") {
-        await this.navigateInternal(cdp, { url: initialUrl, spaceId: USER_SPACE_ID });
+        await this.navigateInternal({ url: initialUrl, spaceId: USER_SPACE_ID });
       }
 
       if (this.preservedModeSwitchSpace) {
@@ -1086,7 +1259,7 @@ export class EgoBrowserPluginService {
           browserContextId: null,
           updatedAt: Date.now(),
         });
-        await this.createTabInSpace(cdp, preserved.space.id, {
+        await this.createTabInSpace(preserved.space.id, {
           url: preserved.resumeUrl || "about:blank",
           switchWatched: false,
         });
@@ -1094,6 +1267,7 @@ export class EgoBrowserPluginService {
       }
 
       this.syncWatchedActiveTab();
+      await this.syncWatchedTargetToAdapter();
       this.runtimeStatus = "running";
       if (this.hasScreencastSubscribers()) {
         await this.ensureScreencastRunning().catch(() => undefined);
@@ -1114,11 +1288,6 @@ export class EgoBrowserPluginService {
   async stop(options?: { preserveModeSwitch?: boolean }): Promise<EgoBrowserStatusResponse> {
     this.intentionalStop = true;
     this.clearIdleTimer();
-    await this.stopScreencast().catch(() => undefined);
-    const cdp = this.cdp;
-    const proc = this.browserProcess;
-    this.cdp = null;
-    this.browserProcess = null;
     this.tabs.clear();
     if (!options?.preserveModeSwitch) {
       this.preservedModeSwitchSpace = null;
@@ -1127,13 +1296,11 @@ export class EgoBrowserPluginService {
     this.ensureUserSpace();
     this.watchedSpaceId = USER_SPACE_ID;
     this.activeTabId = null;
-    this.screencastTabId = null;
     this.launchMode = "headless";
     this.runtimeStatus = "stopped";
     this.lastError = null;
 
-    if (cdp) await cdp.close().catch(() => undefined);
-    if (proc) await proc.stop().catch(() => undefined);
+    await this.activeAdapter.stop(options).catch(() => undefined);
 
     this.emitBadgeUpdate();
     this.broadcastState();
@@ -1145,92 +1312,25 @@ export class EgoBrowserPluginService {
     this.clearIdleTimer();
     this.runtimeManager.cancelProvision();
     await this.stop();
+    if (this.electronAdapter) {
+      await this.electronAdapter.close().catch(() => undefined);
+      this.electronAdapter = null;
+    }
+    await this.standaloneAdapter.close().catch(() => undefined);
+    this.activeAdapter = this.standaloneAdapter;
     this.subscriptions.clear();
   }
 
-  private async ensureRunning(): Promise<CdpClient> {
+  private async ensureRunning(): Promise<BrowserEngineAdapter> {
     this.assertPluginActive();
-    if (!this.cdp?.isOpen()) {
+    if (!this.activeAdapter.isRunning()) {
       await this.launch({ autoProvision: true });
     }
-    if (!this.cdp?.isOpen()) {
+    if (!this.activeAdapter.isRunning()) {
       throw new ServiceError("独立浏览器内核未就绪", 503, "EGO_KERNEL_NOT_RUNNING");
     }
     this.touchIdleTimer();
-    return this.cdp;
-  }
-
-  private async discoverAndAttachTargets(): Promise<void> {
-    if (!this.cdp) return;
-    this.ensureUserSpace();
-    const res = await this.cdp.send("Target.getTargets");
-    const infos = Array.isArray(res.targetInfos)
-      ? (res.targetInfos as Array<Record<string, unknown>>)
-      : [];
-    for (const info of infos.filter((t) => t.type === "page")) {
-      const targetId = String(info.targetId ?? "");
-      if (!targetId || this.tabs.has(targetId)) continue;
-      await this.attachTarget(
-        targetId,
-        String(info.title ?? "新标签页"),
-        String(info.url ?? "about:blank"),
-        USER_SPACE_ID,
-        null,
-      );
-    }
-    this.syncWatchedActiveTab();
-  }
-
-  private async attachTarget(
-    targetId: string,
-    title = "新标签页",
-    url = "about:blank",
-    spaceId = USER_SPACE_ID,
-    browserContextId: string | null = null,
-  ): Promise<ManagedTabRuntime> {
-    const cdp = this.cdp!;
-    const attached = await cdp.send("Target.attachToTarget", {
-      targetId,
-      flatten: true,
-    });
-    const sessionId = String(attached.sessionId ?? "");
-    const tab: ManagedTabRuntime = {
-      targetId,
-      sessionId,
-      spaceId,
-      browserContextId,
-      title,
-      url,
-      loading: false,
-      canGoBack: false,
-      canGoForward: false,
-      snapshotNodes: new Map(),
-    };
-    this.tabs.set(targetId, tab);
-    const space = this.spaces.get(spaceId);
-    if (space && !space.activeTabId) {
-      space.activeTabId = targetId;
-    }
-
-    await Promise.allSettled([
-      cdp.send("Page.enable", {}, { sessionId, timeoutMs: 4_000 }),
-      cdp.send("Runtime.enable", {}, { sessionId, timeoutMs: 4_000 }),
-      cdp.send("Log.enable", {}, { sessionId, timeoutMs: 4_000 }),
-      cdp.send("DOM.enable", {}, { sessionId, timeoutMs: 4_000 }),
-      cdp.send("Accessibility.enable", {}, { sessionId, timeoutMs: 4_000 }),
-      cdp.send(
-        "Emulation.setDeviceMetricsOverride",
-        {
-          width: this.viewport.width,
-          height: this.viewport.height,
-          deviceScaleFactor: this.viewport.deviceScaleFactor,
-          mobile: this.viewport.preset === "mobile",
-        },
-        { sessionId, timeoutMs: 4_000 },
-      ),
-    ]);
-
-    return tab;
+    return this.activeAdapter;
   }
 
   private resolveTargetTab(tabId?: string, spaceId?: string): ManagedTabRuntime {
@@ -1265,38 +1365,30 @@ export class EgoBrowserPluginService {
   }
 
   private async createTabInSpace(
-    cdp: CdpClient,
     spaceId: string,
     opts: { url?: string; switchWatched?: boolean } = {},
   ): Promise<ManagedTabRuntime> {
+    const adapter = await this.ensureRunning();
     const space = this.resolveSpaceOrThrow(spaceId);
     const targetUrl = normalizeNavigateUrl(opts.url?.trim() || "about:blank");
-    const createParams: Record<string, unknown> = { url: targetUrl };
-    if (space.kind === "agent" && !opts.switchWatched) {
-      createParams.background = true;
-    }
-    if (space.isolated && space.browserContextId) {
-      createParams.browserContextId = space.browserContextId;
-    }
-    const created = await cdp.send("Target.createTarget", createParams);
-    const targetId = String(created.targetId ?? "");
-    if (!targetId) {
-      throw new ServiceError("创建新标签页失败", 500, "EGO_CREATE_TAB_FAILED");
-    }
-    const tab = await this.attachTarget(
-      targetId,
-      targetUrl === "about:blank" ? "新标签页" : targetUrl,
-      targetUrl,
-      space.id,
-      space.browserContextId,
-    );
-    space.activeTabId = targetId;
+    const tabState = await adapter.createTab({
+      spaceId: space.id,
+      spaceKind: space.kind,
+      browserContextId: space.browserContextId,
+      url: targetUrl,
+      viewport: this.viewport,
+      switchWatched: Boolean(opts.switchWatched),
+      readOnly: this.isSpaceReadOnlyForUser(space),
+    });
+    const tab = this.registerTabRuntime(tabState);
+    space.activeTabId = tab.targetId;
     space.updatedAt = Date.now();
     if (opts.switchWatched) {
       this.watchedSpaceId = space.id;
     }
     if (space.id === this.watchedSpaceId) {
-      this.activeTabId = targetId;
+      this.activeTabId = tab.targetId;
+      await this.syncWatchedTargetToAdapter();
       if (this.hasScreencastSubscribers()) {
         await this.restartScreencastForWatchedTab();
       }
@@ -1313,7 +1405,7 @@ export class EgoBrowserPluginService {
       createNew?: boolean;
     } = {},
   ): Promise<{ space: EgoBrowserSpace; tabId: string; status: EgoBrowserStatusResponse }> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const cleanName = opts.name?.trim() || null;
     const callerKey = opts.callerKey?.trim() || null;
 
@@ -1336,7 +1428,7 @@ export class EgoBrowserPluginService {
     if (space) {
       const existingTabs = this.getTabsInSpace(space.id);
       if (existingTabs.length === 0) {
-        tab = await this.createTabInSpace(cdp, space.id, {
+        tab = await this.createTabInSpace(space.id, {
           url: opts.url ?? "about:blank",
           switchWatched: false,
         });
@@ -1347,7 +1439,7 @@ export class EgoBrowserPluginService {
             : undefined) ?? existingTabs[0]!;
         if (opts.url?.trim()) {
           this.assertSpaceWritableByAgent(space);
-          await this.navigateInternal(cdp, {
+          await this.navigateInternal({
             url: opts.url.trim(),
             tabId: tab.targetId,
             spaceId: space.id,
@@ -1361,13 +1453,7 @@ export class EgoBrowserPluginService {
       let browserContextId: string | null = null;
       const isolated = Boolean(opts.isolated);
       if (isolated) {
-        const ctxRes = await cdp.send("Target.createBrowserContext", {
-          disposeOnDetach: true,
-        });
-        browserContextId =
-          typeof ctxRes.browserContextId === "string" && ctxRes.browserContextId
-            ? ctxRes.browserContextId
-            : null;
+        browserContextId = await adapter.createIsolatedContext(id);
       }
       const nextCount =
         Array.from(this.spaces.values()).filter((s) => s.kind === "agent").length + 1;
@@ -1387,8 +1473,8 @@ export class EgoBrowserPluginService {
         updatedAt: now,
       };
       this.spaces.set(id, space);
-      // 背景标签页不调用 Target.activateTarget，绝不修改 watchedSpaceId 或用户 screencast
-      tab = await this.createTabInSpace(cdp, id, {
+      // 背景标签页绝不调用 setWatchedTarget / Target.activateTarget，零焦点抢占
+      tab = await this.createTabInSpace(id, {
         url: opts.url ?? "about:blank",
         switchWatched: false,
       });
@@ -1410,6 +1496,7 @@ export class EgoBrowserPluginService {
     }
     this.watchedSpaceId = space.id;
     this.syncWatchedActiveTab();
+    await this.syncWatchedTargetToAdapter();
     if (this.hasScreencastSubscribers()) {
       await this.restartScreencastForWatchedTab().catch(() => undefined);
     }
@@ -1465,6 +1552,7 @@ export class EgoBrowserPluginService {
     space.updatedAt = Date.now();
     this.watchedSpaceId = space.id;
     this.syncWatchedActiveTab();
+    await this.syncWatchedTargetToAdapter();
     if (this.hasScreencastSubscribers()) {
       await this.restartScreencastForWatchedTab().catch(() => undefined);
     }
@@ -1487,6 +1575,14 @@ export class EgoBrowserPluginService {
     space.userTakeoverActive = false;
     space.handoffReason = null;
     space.updatedAt = Date.now();
+    if (this.activeAdapter.setTabReadOnly) {
+      for (const tab of this.getTabsInSpace(space.id)) {
+        await this.activeAdapter.setTabReadOnly(tab.targetId, true).catch(() => undefined);
+      }
+    }
+    if (this.watchedSpaceId === space.id) {
+      await this.syncWatchedTargetToAdapter();
+    }
     this.emitBadgeUpdate();
     this.broadcastState();
     return this.getStatus();
@@ -1507,22 +1603,15 @@ export class EgoBrowserPluginService {
     const spaceTabs = this.getTabsInSpace(space.id);
     let closedTabs = 0;
     for (const tab of spaceTabs) {
-      if (this.screencastTabId === tab.targetId) {
-        await this.stopScreencast().catch(() => undefined);
-      }
-      if (this.cdp?.isOpen()) {
-        await this.cdp
-          .send("Target.closeTarget", { targetId: tab.targetId })
-          .catch(() => undefined);
+      if (this.activeAdapter.isRunning()) {
+        await this.activeAdapter.closeTab(tab.targetId).catch(() => undefined);
       }
       this.tabs.delete(tab.targetId);
       closedTabs += 1;
     }
-    if (space.isolated && space.browserContextId && this.cdp?.isOpen()) {
-      await this.cdp
-        .send("Target.disposeBrowserContext", {
-          browserContextId: space.browserContextId,
-        })
+    if (space.isolated && space.browserContextId && this.activeAdapter.isRunning()) {
+      await this.activeAdapter
+        .disposeIsolatedContext(space.browserContextId)
         .catch(() => undefined);
     }
     space.status = "finished";
@@ -1537,6 +1626,7 @@ export class EgoBrowserPluginService {
     if (this.watchedSpaceId === space.id) {
       this.watchedSpaceId = USER_SPACE_ID;
       this.syncWatchedActiveTab();
+      await this.syncWatchedTargetToAdapter();
       if (this.hasScreencastSubscribers()) {
         await this.restartScreencastForWatchedTab().catch(() => undefined);
       }
@@ -1555,14 +1645,14 @@ export class EgoBrowserPluginService {
     input: EgoBrowserCreateTabBody = {},
     options?: { actor?: "user" | "agent" },
   ): Promise<EgoBrowserStatusResponse> {
-    const cdp = await this.ensureRunning();
+    await this.ensureRunning();
     const space = this.resolveSpaceOrThrow(input.spaceId);
     if (options?.actor === "agent") {
       this.assertSpaceWritableByAgent(space);
     } else {
       this.assertSpaceWritableByUser(space);
     }
-    await this.createTabInSpace(cdp, space.id, {
+    await this.createTabInSpace(space.id, {
       url: input.url,
       switchWatched: false,
     });
@@ -1574,7 +1664,7 @@ export class EgoBrowserPluginService {
     tabId: string,
     options?: { actor?: "user" | "agent"; spaceId?: string },
   ): Promise<EgoBrowserStatusResponse> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.tabs.get(tabId);
     if (!tab) {
       throw new ServiceError(`未找到标签页 '${tabId}'`, 404, "EGO_TAB_NOT_FOUND");
@@ -1593,10 +1683,11 @@ export class EgoBrowserPluginService {
     space.activeTabId = tabId;
     space.updatedAt = Date.now();
     await this.refreshTabHistory(tab).catch(() => undefined);
-    // 仅用户操作当前观摩空间时才激活底层 target 与重切 screencast，AI 后台绝不抢占
+    // 仅用户操作当前观摩空间时才激活底层 target / reparent 与重切 screencast，AI 后台绝不抢占
     if (options?.actor !== "agent" && space.id === this.watchedSpaceId) {
       this.activeTabId = tabId;
-      await cdp.send("Target.activateTarget", { targetId: tabId }).catch(() => undefined);
+      await adapter.activateTab(tabId, { activateTarget: true }).catch(() => undefined);
+      await this.syncWatchedTargetToAdapter();
       if (this.hasScreencastSubscribers()) {
         await this.restartScreencastForWatchedTab();
       }
@@ -1609,7 +1700,7 @@ export class EgoBrowserPluginService {
     tabId: string,
     options?: { actor?: "user" | "agent" },
   ): Promise<EgoBrowserStatusResponse> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.tabs.get(tabId);
     if (!tab) {
       throw new ServiceError(`未找到标签页 '${tabId}'`, 404, "EGO_TAB_NOT_FOUND");
@@ -1620,14 +1711,11 @@ export class EgoBrowserPluginService {
     } else {
       this.assertSpaceWritableByUser(space);
     }
-    if (this.screencastTabId === tabId) {
-      await this.stopScreencast().catch(() => undefined);
-    }
-    await cdp.send("Target.closeTarget", { targetId: tabId }).catch(() => undefined);
+    await adapter.closeTab(tabId).catch(() => undefined);
     this.tabs.delete(tabId);
     const remaining = this.getTabsInSpace(space.id);
     if (remaining.length === 0 && space.id === USER_SPACE_ID) {
-      await this.createTabInSpace(cdp, USER_SPACE_ID, {
+      await this.createTabInSpace(USER_SPACE_ID, {
         url: "about:blank",
         switchWatched: false,
       });
@@ -1636,6 +1724,7 @@ export class EgoBrowserPluginService {
       space.updatedAt = Date.now();
       if (space.id === this.watchedSpaceId) {
         this.activeTabId = space.activeTabId;
+        await this.syncWatchedTargetToAdapter();
         if (this.hasScreencastSubscribers()) {
           await this.restartScreencastForWatchedTab();
         }
@@ -1649,125 +1738,81 @@ export class EgoBrowserPluginService {
     input: EgoBrowserNavigateBody,
     options?: { actor?: "user" | "agent" },
   ): Promise<EgoBrowserStatusResponse> {
-    const cdp = await this.ensureRunning();
+    await this.ensureRunning();
     const space = this.resolveSpaceOrThrow(input.spaceId);
     if (options?.actor === "agent") {
       this.assertSpaceWritableByAgent(space);
     } else {
       this.assertSpaceWritableByUser(space);
     }
-    return this.navigateInternal(cdp, { ...input, spaceId: space.id });
+    return this.navigateInternal({ ...input, spaceId: space.id });
   }
 
   private async navigateInternal(
-    cdp: CdpClient,
     input: EgoBrowserNavigateBody,
   ): Promise<EgoBrowserStatusResponse> {
+    const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(input.tabId, input.spaceId);
     const normalizedUrl = normalizeNavigateUrl(input.url);
     tab.loading = true;
     tab.url = normalizedUrl;
     this.broadcastState();
 
-    await cdp.send(
-      "Page.navigate",
-      { url: normalizedUrl },
-      { sessionId: tab.sessionId, timeoutMs: 20_000 },
-    );
-
-    const titleRes = await cdp
-      .send(
-        "Runtime.evaluate",
-        { expression: "document.title", returnByValue: true },
-        { sessionId: tab.sessionId, timeoutMs: 3_000 },
-      )
-      .catch(() => null);
-    const titleVal = (titleRes?.result as { value?: unknown } | undefined)?.value;
-    if (typeof titleVal === "string" && titleVal.trim()) {
-      tab.title = titleVal.trim();
-    }
-    await this.refreshTabHistory(tab).catch(() => undefined);
+    const patch = await adapter.navigate(tab.targetId, normalizedUrl);
+    if (patch.url) tab.url = patch.url;
+    if (patch.title) tab.title = patch.title;
+    if (patch.canGoBack !== undefined) tab.canGoBack = patch.canGoBack;
+    if (patch.canGoForward !== undefined) tab.canGoForward = patch.canGoForward;
     tab.loading = false;
     this.broadcastState();
     return this.getStatus();
   }
 
   async reload(tabId?: string, spaceId?: string): Promise<EgoBrowserStatusResponse> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(tabId, spaceId);
     this.assertSpaceWritableByUser(this.resolveSpaceOrThrow(tab.spaceId));
     tab.loading = true;
     this.broadcastState();
-    await cdp.send("Page.reload", {}, { sessionId: tab.sessionId });
+    await adapter.reload(tab.targetId);
     tab.loading = false;
     this.broadcastState();
     return this.getStatus();
   }
 
   async goBack(tabId?: string, spaceId?: string): Promise<EgoBrowserStatusResponse> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(tabId, spaceId);
     this.assertSpaceWritableByUser(this.resolveSpaceOrThrow(tab.spaceId));
-    const hist = await cdp.send("Page.getNavigationHistory", {}, { sessionId: tab.sessionId });
-    const idx = Number(hist.currentIndex ?? 0);
-    const entries = Array.isArray(hist.entries)
-      ? (hist.entries as Array<{ id: number; url?: string; title?: string }>)
-      : [];
-    const targetEntry = entries[idx - 1];
-    if (targetEntry) {
-      await cdp.send(
-        "Page.navigateToHistoryEntry",
-        { entryId: targetEntry.id },
-        { sessionId: tab.sessionId },
-      );
-      if (targetEntry.url) tab.url = targetEntry.url;
-      if (targetEntry.title) tab.title = targetEntry.title;
-      await this.refreshTabHistory(tab).catch(() => undefined);
-      this.broadcastState();
-    }
+    const patch = await adapter.goBack(tab.targetId);
+    if (patch.url) tab.url = patch.url;
+    if (patch.title) tab.title = patch.title;
+    if (patch.canGoBack !== undefined) tab.canGoBack = patch.canGoBack;
+    if (patch.canGoForward !== undefined) tab.canGoForward = patch.canGoForward;
+    this.broadcastState();
     return this.getStatus();
   }
 
   async goForward(tabId?: string, spaceId?: string): Promise<EgoBrowserStatusResponse> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(tabId, spaceId);
     this.assertSpaceWritableByUser(this.resolveSpaceOrThrow(tab.spaceId));
-    const hist = await cdp.send("Page.getNavigationHistory", {}, { sessionId: tab.sessionId });
-    const idx = Number(hist.currentIndex ?? 0);
-    const entries = Array.isArray(hist.entries)
-      ? (hist.entries as Array<{ id: number; url?: string; title?: string }>)
-      : [];
-    const targetEntry = entries[idx + 1];
-    if (targetEntry) {
-      await cdp.send(
-        "Page.navigateToHistoryEntry",
-        { entryId: targetEntry.id },
-        { sessionId: tab.sessionId },
-      );
-      if (targetEntry.url) tab.url = targetEntry.url;
-      if (targetEntry.title) tab.title = targetEntry.title;
-      await this.refreshTabHistory(tab).catch(() => undefined);
-      this.broadcastState();
-    }
+    const patch = await adapter.goForward(tab.targetId);
+    if (patch.url) tab.url = patch.url;
+    if (patch.title) tab.title = patch.title;
+    if (patch.canGoBack !== undefined) tab.canGoBack = patch.canGoBack;
+    if (patch.canGoForward !== undefined) tab.canGoForward = patch.canGoForward;
+    this.broadcastState();
     return this.getStatus();
   }
 
   private async refreshTabHistory(tab: ManagedTabRuntime): Promise<void> {
-    if (!this.cdp?.isOpen()) return;
-    const hist = await this.cdp.send(
-      "Page.getNavigationHistory",
-      {},
-      { sessionId: tab.sessionId, timeoutMs: 3_000 },
-    );
-    const idx = Number(hist.currentIndex ?? 0);
-    const entries = Array.isArray(hist.entries)
-      ? (hist.entries as Array<{ url?: string; title?: string }>)
-      : [];
-    tab.canGoBack = idx > 0;
-    tab.canGoForward = idx >= 0 && idx < entries.length - 1;
-    const current = entries[idx];
-    if (current?.url) tab.url = current.url;
-    if (current?.title) tab.title = current.title;
+    if (!this.activeAdapter.isRunning()) return;
+    const patch = await this.activeAdapter.refreshTabHistory(tab.targetId);
+    if (patch.canGoBack !== undefined) tab.canGoBack = patch.canGoBack;
+    if (patch.canGoForward !== undefined) tab.canGoForward = patch.canGoForward;
+    if (patch.url) tab.url = patch.url;
+    if (patch.title) tab.title = patch.title;
   }
 
   async setViewport(opts: {
@@ -1778,7 +1823,7 @@ export class EgoBrowserPluginService {
     tabId?: string;
     spaceId?: string;
   }): Promise<EgoBrowserStatusResponse> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     this.viewport = {
       width: Math.max(320, Math.min(2560, Math.round(opts.width))),
       height: Math.max(240, Math.min(1600, Math.round(opts.height))),
@@ -1786,16 +1831,7 @@ export class EgoBrowserPluginService {
       preset: opts.preset ?? this.viewport.preset,
     };
     const tab = this.resolveTargetTab(opts.tabId, opts.spaceId);
-    await cdp.send(
-      "Emulation.setDeviceMetricsOverride",
-      {
-        width: this.viewport.width,
-        height: this.viewport.height,
-        deviceScaleFactor: this.viewport.deviceScaleFactor,
-        mobile: this.viewport.preset === "mobile",
-      },
-      { sessionId: tab.sessionId },
-    );
+    await adapter.setViewport(this.viewport, tab.targetId);
     if (this.hasScreencastSubscribers()) {
       await this.restartScreencastForWatchedTab();
     }
@@ -1811,12 +1847,13 @@ export class EgoBrowserPluginService {
       maxNodes?: number;
     },
   ): Promise<EgoBrowserSnapshot> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(tabId, opts?.spaceId);
-    const axRes = await cdp.send(
+    const axRes = await adapter.sendCdp(
+      tab.targetId,
       "Accessibility.getFullAXTree",
       { depth: 6 },
-      { sessionId: tab.sessionId, timeoutMs: 10_000 },
+      { timeoutMs: 10_000 },
     );
     const rawNodes = Array.isArray(axRes.nodes)
       ? (axRes.nodes as Array<Record<string, unknown>>)
@@ -1852,15 +1889,16 @@ export class EgoBrowserPluginService {
     savedPath: string | null;
     timestamp: number;
   }> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(opts.tabId, opts.spaceId);
-    const res = await cdp.send(
+    const res = await adapter.sendCdp(
+      tab.targetId,
       "Page.captureScreenshot",
       {
         format: "png",
         captureBeyondViewport: Boolean(opts.fullPage),
       },
-      { sessionId: tab.sessionId, timeoutMs: 15_000 },
+      { timeoutMs: 15_000 },
     );
     const dataBase64 = String(res.data ?? "");
     fs.mkdirSync(this.runtimeManager.screenshotsDir, { recursive: true });
@@ -1901,29 +1939,20 @@ export class EgoBrowserPluginService {
     value: unknown;
     exception: string | null;
   }> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(input.tabId, input.spaceId);
     if (options?.actor === "agent") {
       this.assertSpaceWritableByAgent(this.resolveSpaceOrThrow(tab.spaceId));
     }
-    const res = await cdp.send(
-      "Runtime.evaluate",
-      {
-        expression: input.expression,
-        returnByValue: true,
-        awaitPromise: input.awaitPromise ?? true,
-      },
-      { sessionId: tab.sessionId, timeoutMs: 15_000 },
-    );
-    const resultObj = (res.result ?? {}) as { type?: string; value?: unknown };
-    const excObj = res.exceptionDetails as
-      | { text?: string; exception?: { description?: string } }
-      | undefined;
+    const res = await adapter.evaluate(tab.targetId, input.expression, {
+      awaitPromise: input.awaitPromise ?? true,
+      timeoutMs: 15_000,
+    });
     return {
       tabId: tab.targetId,
-      type: String(resultObj.type ?? "undefined"),
-      value: resultObj.value,
-      exception: excObj ? (excObj.exception?.description ?? excObj.text ?? "Error") : null,
+      type: res.type,
+      value: res.value,
+      exception: res.exception,
     };
   }
 
@@ -1947,7 +1976,7 @@ export class EgoBrowserPluginService {
         targetSpace ? targetSpace.browserContextId : undefined,
       );
     }
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const isBrowserLevel =
       input.method.startsWith("Browser.") || input.method.startsWith("Target.");
     const tab = isBrowserLevel
@@ -1956,8 +1985,7 @@ export class EgoBrowserPluginService {
     if (options?.fromMcp && tab) {
       this.assertSpaceWritableByAgent(this.resolveSpaceOrThrow(tab.spaceId));
     }
-    const result = await cdp.send(input.method, input.params, {
-      sessionId: tab?.sessionId,
+    const result = await adapter.sendCdp(tab?.targetId ?? null, input.method, input.params, {
       timeoutMs: 15_000,
     });
     return {
@@ -1971,32 +1999,9 @@ export class EgoBrowserPluginService {
   async exportStorageState(
     input: EgoBrowserStorageExportBody = {},
   ): Promise<EgoBrowserStorageExportResponse> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(undefined, USER_SPACE_ID);
-    await cdp
-      .send("Network.enable", {}, { sessionId: tab.sessionId, timeoutMs: 4_000 })
-      .catch(() => undefined);
-
-    let rawCookies: Array<Record<string, unknown>> = [];
-    try {
-      const res = await cdp.send(
-        "Network.getAllCookies",
-        {},
-        { sessionId: tab.sessionId, timeoutMs: 8_000 },
-      );
-      if (Array.isArray(res.cookies)) {
-        rawCookies = res.cookies as Array<Record<string, unknown>>;
-      }
-    } catch {
-      const res = await cdp.send(
-        "Storage.getCookies",
-        {},
-        { sessionId: tab.sessionId, timeoutMs: 8_000 },
-      );
-      if (Array.isArray(res.cookies)) {
-        rawCookies = res.cookies as Array<Record<string, unknown>>;
-      }
-    }
+    const rawCookies = await adapter.getAllCookies(tab.targetId);
     const cookies = normalizeCdpCookiesToStorageState(rawCookies);
 
     const originFilter =
@@ -2012,26 +2017,23 @@ export class EgoBrowserPluginService {
       if (!origin || seenOrigins.has(origin)) continue;
       if (originFilter && !originFilter.has(origin)) continue;
       seenOrigins.add(origin);
-      const evalRes = await cdp
-        .send(
-          "Runtime.evaluate",
-          {
-            expression: `(() => {
-              const items = [];
-              for (let i = 0; i < window.localStorage.length; i += 1) {
-                const k = window.localStorage.key(i);
-                if (k !== null) {
-                  items.push({ name: k, value: String(window.localStorage.getItem(k) ?? "") });
-                }
+      const evalRes = await adapter
+        .evaluate(
+          openTab.targetId,
+          `(() => {
+            const items = [];
+            for (let i = 0; i < window.localStorage.length; i += 1) {
+              const k = window.localStorage.key(i);
+              if (k !== null) {
+                items.push({ name: k, value: String(window.localStorage.getItem(k) ?? "") });
               }
-              return items;
-            })()`,
-            returnByValue: true,
-          },
-          { sessionId: openTab.sessionId, timeoutMs: 5_000 },
+            }
+            return items;
+          })()`,
+          { awaitPromise: false, timeoutMs: 5_000 },
         )
         .catch(() => null);
-      const itemsRaw = (evalRes?.result as { value?: unknown } | undefined)?.value;
+      const itemsRaw = evalRes?.value;
       if (Array.isArray(itemsRaw) && itemsRaw.length > 0) {
         origins.push({
           origin,
@@ -2064,56 +2066,18 @@ export class EgoBrowserPluginService {
   async importStorageState(
     input: EgoBrowserStorageImportBody,
   ): Promise<EgoBrowserStorageImportResponse> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(undefined, USER_SPACE_ID);
-    await cdp
-      .send("Network.enable", {}, { sessionId: tab.sessionId, timeoutMs: 4_000 })
-      .catch(() => undefined);
 
     const warnings: string[] = [];
     if (input.clearExisting) {
-      await cdp
-        .send("Network.clearBrowserCookies", {}, { sessionId: tab.sessionId, timeoutMs: 8_000 })
-        .catch((err) => {
-          warnings.push(`清空旧 Cookie 失败: ${err instanceof Error ? err.message : String(err)}`);
-        });
+      await adapter.clearAllCookies(tab.targetId).catch((err) => {
+        warnings.push(`清空旧 Cookie 失败: ${err instanceof Error ? err.message : String(err)}`);
+      });
     }
 
-    const rawCookies = input.storageState.cookies ?? [];
-    const normalized = normalizeStorageStateCookiesForCdp(rawCookies);
-    let skippedCookies = rawCookies.length - normalized.length;
-    let importedCookies = 0;
-
-    if (normalized.length > 0) {
-      try {
-        await cdp.send(
-          "Network.setCookies",
-          { cookies: normalized },
-          { sessionId: tab.sessionId, timeoutMs: 12_000 },
-        );
-        importedCookies = normalized.length;
-      } catch {
-        for (const cookieParam of normalized) {
-          try {
-            const res = await cdp.send(
-              "Network.setCookie",
-              cookieParam,
-              { sessionId: tab.sessionId, timeoutMs: 5_000 },
-            );
-            if (res.success === false) {
-              skippedCookies += 1;
-            } else {
-              importedCookies += 1;
-            }
-          } catch (err) {
-            skippedCookies += 1;
-            warnings.push(
-              `Cookie '${String(cookieParam.name)}' 导入失败: ${err instanceof Error ? err.message : String(err)}`,
-            );
-          }
-        }
-      }
-    }
+    const cookieRes = await adapter.setCookies(tab.targetId, input.storageState.cookies ?? []);
+    warnings.push(...cookieRes.warnings);
 
     let importedOrigins = 0;
     for (const originEntry of input.storageState.origins ?? []) {
@@ -2123,75 +2087,25 @@ export class EgoBrowserPluginService {
       const existingTab = Array.from(this.tabs.values()).find(
         (t) => t.browserContextId === null && tryParseHttpOrigin(t.url) === origin,
       );
-      const injectExpression = `(() => {
-        const pairs = ${JSON.stringify(originEntry.localStorage)};
-        for (const item of pairs) {
-          window.localStorage.setItem(item.name, item.value);
-        }
-        return pairs.length;
-      })()`;
-
-      if (existingTab) {
-        try {
-          await cdp.send(
-            "Runtime.evaluate",
-            { expression: injectExpression, returnByValue: true },
-            { sessionId: existingTab.sessionId, timeoutMs: 6_000 },
-          );
-          importedOrigins += 1;
-        } catch (err) {
-          warnings.push(
-            `Origin '${origin}' localStorage 写入失败: ${err instanceof Error ? err.message : String(err)}`,
-          );
-        }
-        continue;
-      }
-
-      let tempTargetId: string | null = null;
       try {
-        const created = await cdp.send(
-          "Target.createTarget",
-          { url: origin },
-          { timeoutMs: 8_000 },
+        const ok = await adapter.importOriginLocalStorage(
+          origin,
+          originEntry.localStorage,
+          existingTab?.targetId ?? null,
         );
-        tempTargetId = String(created.targetId ?? "");
-        if (!tempTargetId) {
-          throw new Error("createTarget returned empty targetId");
-        }
-        const attached = await cdp.send(
-          "Target.attachToTarget",
-          { targetId: tempTargetId, flatten: true },
-          { timeoutMs: 6_000 },
-        );
-        const tempSessionId = String(attached.sessionId ?? "");
-        await cdp
-          .send("Page.navigate", { url: origin }, { sessionId: tempSessionId, timeoutMs: 10_000 })
-          .catch(() => undefined);
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        await cdp.send(
-          "Runtime.evaluate",
-          { expression: injectExpression, returnByValue: true },
-          { sessionId: tempSessionId, timeoutMs: 6_000 },
-        );
-        importedOrigins += 1;
+        if (ok) importedOrigins += 1;
       } catch (err) {
         warnings.push(
           `Origin '${origin}' localStorage 导入失败: ${err instanceof Error ? err.message : String(err)}`,
         );
-      } finally {
-        if (tempTargetId) {
-          await cdp
-            .send("Target.closeTarget", { targetId: tempTargetId }, { timeoutMs: 4_000 })
-            .catch(() => undefined);
-        }
       }
     }
 
     return {
       ok: true,
-      importedCookies,
+      importedCookies: cookieRes.imported,
       importedOrigins,
-      skippedCookies,
+      skippedCookies: cookieRes.skipped,
       warnings,
     };
   }
@@ -2200,7 +2114,7 @@ export class EgoBrowserPluginService {
     input: EgoBrowserInteractBody,
     options?: { actor?: "user" | "agent" },
   ): Promise<{ ok: true; detail: string }> {
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(input.tabId, input.spaceId);
     const space = this.resolveSpaceOrThrow(tab.spaceId);
     if (options?.actor === "agent") {
@@ -2211,32 +2125,24 @@ export class EgoBrowserPluginService {
 
     if (input.action === "press_key") {
       const key = input.key?.trim() || "Enter";
-      await cdp.send(
-        "Input.dispatchKeyEvent",
-        { type: "keyDown", key, text: key.length === 1 ? key : undefined },
-        { sessionId: tab.sessionId },
-      );
-      await cdp.send(
-        "Input.dispatchKeyEvent",
-        { type: "keyUp", key },
-        { sessionId: tab.sessionId },
-      );
+      await adapter.dispatchKeyEvent(tab.targetId, {
+        type: "keyDown",
+        key,
+        text: key.length === 1 ? key : undefined,
+      });
+      await adapter.dispatchKeyEvent(tab.targetId, { type: "keyUp", key });
       return { ok: true, detail: `已发送按键 ${key}` };
     }
 
     if (input.action === "scroll") {
       const deltaY = Number(input.deltaY ?? 400);
-      await cdp.send(
-        "Input.dispatchMouseEvent",
-        {
-          type: "mouseWheel",
-          x: Math.round(this.viewport.width / 2),
-          y: Math.round(this.viewport.height / 2),
-          deltaX: 0,
-          deltaY,
-        },
-        { sessionId: tab.sessionId },
-      );
+      await adapter.dispatchMouseEvent(tab.targetId, {
+        type: "mouseWheel",
+        x: Math.round(this.viewport.width / 2),
+        y: Math.round(this.viewport.height / 2),
+        deltaX: 0,
+        deltaY,
+      });
       return { ok: true, detail: `已滚动页面 deltaY=${deltaY}` };
     }
 
@@ -2246,22 +2152,26 @@ export class EgoBrowserPluginService {
     }
 
     if (input.action === "click") {
-      const coords = await this.resolveElementCenter(cdp, tab, target);
-      await cdp.send(
-        "Input.dispatchMouseEvent",
-        { type: "mouseMoved", x: coords.x, y: coords.y },
-        { sessionId: tab.sessionId },
-      );
-      await cdp.send(
-        "Input.dispatchMouseEvent",
-        { type: "mousePressed", x: coords.x, y: coords.y, button: "left", clickCount: 1 },
-        { sessionId: tab.sessionId },
-      );
-      await cdp.send(
-        "Input.dispatchMouseEvent",
-        { type: "mouseReleased", x: coords.x, y: coords.y, button: "left", clickCount: 1 },
-        { sessionId: tab.sessionId },
-      );
+      const coords = await this.resolveElementCenter(adapter, tab, target);
+      await adapter.dispatchMouseEvent(tab.targetId, {
+        type: "mouseMoved",
+        x: coords.x,
+        y: coords.y,
+      });
+      await adapter.dispatchMouseEvent(tab.targetId, {
+        type: "mousePressed",
+        x: coords.x,
+        y: coords.y,
+        button: "left",
+        clickCount: 1,
+      });
+      await adapter.dispatchMouseEvent(tab.targetId, {
+        type: "mouseReleased",
+        x: coords.x,
+        y: coords.y,
+        button: "left",
+        clickCount: 1,
+      });
       return {
         ok: true,
         detail: `已点击 ${target} (${Math.round(coords.x)}, ${Math.round(coords.y)})`,
@@ -2273,19 +2183,14 @@ export class EgoBrowserPluginService {
       const locator = parseEgoLocator(target);
       const refNode = locator.kind === "ref" ? tab.snapshotNodes.get(locator.ref) : undefined;
       if (refNode?.backendDOMNodeId) {
-        await cdp.send(
-          "DOM.focus",
-          { backendNodeId: refNode.backendDOMNodeId },
-          { sessionId: tab.sessionId },
-        );
+        await adapter.sendCdp(tab.targetId, "DOM.focus", {
+          backendNodeId: refNode.backendDOMNodeId,
+        });
       } else if (locator.kind !== "ref") {
-        await cdp.send(
-          "Runtime.evaluate",
-          {
-            expression: buildLocatorResolveExpression(locator, "focus"),
-            returnByValue: true,
-          },
-          { sessionId: tab.sessionId },
+        await adapter.evaluate(
+          tab.targetId,
+          buildLocatorResolveExpression(locator, "focus"),
+          { awaitPromise: false },
         );
       } else {
         throw new ServiceError(
@@ -2294,7 +2199,7 @@ export class EgoBrowserPluginService {
           "SNAPSHOT_REF_NOT_FOUND",
         );
       }
-      await cdp.send("Input.insertText", { text }, { sessionId: tab.sessionId });
+      await adapter.insertText(tab.targetId, text);
       return { ok: true, detail: `已向 ${target} 填入 ${text.length} 个字符` };
     }
 
@@ -2302,7 +2207,7 @@ export class EgoBrowserPluginService {
   }
 
   private async resolveElementCenter(
-    cdp: CdpClient,
+    adapter: BrowserEngineAdapter,
     tab: ManagedTabRuntime,
     target: string,
   ): Promise<{ x: number; y: number }> {
@@ -2316,11 +2221,9 @@ export class EgoBrowserPluginService {
           "SNAPSHOT_REF_NOT_FOUND",
         );
       }
-      const box = await cdp.send(
-        "DOM.getBoxModel",
-        { backendNodeId: node.backendDOMNodeId },
-        { sessionId: tab.sessionId },
-      );
+      const box = await adapter.sendCdp(tab.targetId, "DOM.getBoxModel", {
+        backendNodeId: node.backendDOMNodeId,
+      });
       const quad = (box.model as { content?: number[] } | undefined)?.content;
       if (!Array.isArray(quad) || quad.length < 8) {
         throw new ServiceError(`元素 '${target}' 当前不可见或无包围盒`, 400, "ELEMENT_NOT_VISIBLE");
@@ -2331,15 +2234,12 @@ export class EgoBrowserPluginService {
       };
     }
 
-    const evalRes = await cdp.send(
-      "Runtime.evaluate",
-      {
-        expression: buildLocatorResolveExpression(locator, "center"),
-        returnByValue: true,
-      },
-      { sessionId: tab.sessionId },
+    const evalRes = await adapter.evaluate(
+      tab.targetId,
+      buildLocatorResolveExpression(locator, "center"),
+      { awaitPromise: false },
     );
-    const val = (evalRes.result as { value?: { x: number; y: number } | null } | undefined)?.value;
+    const val = evalRes.value as { x: number; y: number } | null | undefined;
     if (!val || typeof val.x !== "number" || typeof val.y !== "number") {
       throw new ServiceError(`未找到匹配选择器 '${target}' 的可见元素`, 404, "ELEMENT_NOT_FOUND");
     }
@@ -2384,7 +2284,7 @@ export class EgoBrowserPluginService {
     }
     listener({ type: "state", status: this.getStatus() });
 
-    if (!sub.eventsOnly && this.runtimeStatus === "running" && this.cdp?.isOpen()) {
+    if (!sub.eventsOnly && this.runtimeStatus === "running" && this.activeAdapter.isRunning()) {
       void this.ensureScreencastRunning().catch(() => undefined);
     }
 
@@ -2418,190 +2318,60 @@ export class EgoBrowserPluginService {
     }
     // 严格门禁：观摩 AI 后台空间时默认只读，必须先「接管」才允许转发输入事件
     this.assertSpaceWritableByUser(watchedSpace);
-    if (!this.cdp?.isOpen()) return;
+    if (!this.activeAdapter.isRunning()) return;
     const tab = this.syncWatchedActiveTab();
     if (!tab) return;
 
     if (msg.type === "mouse") {
-      await this.cdp.send(
-        "Input.dispatchMouseEvent",
-        {
-          type: msg.eventType,
-          x: msg.x,
-          y: msg.y,
-          button: msg.button ?? "none",
-          buttons: msg.buttons ?? 0,
-          clickCount: msg.clickCount ?? 0,
-          deltaX: msg.deltaX ?? 0,
-          deltaY: msg.deltaY ?? 0,
-          modifiers: msg.modifiers ?? 0,
-        },
-        { sessionId: tab.sessionId, timeoutMs: 3_000 },
-      );
+      await this.activeAdapter.dispatchMouseEvent(tab.targetId, {
+        type: msg.eventType,
+        x: msg.x,
+        y: msg.y,
+        button: msg.button ?? "none",
+        buttons: msg.buttons ?? 0,
+        clickCount: msg.clickCount ?? 0,
+        deltaX: msg.deltaX ?? 0,
+        deltaY: msg.deltaY ?? 0,
+        modifiers: msg.modifiers ?? 0,
+      });
       return;
     }
 
     if (msg.type === "key") {
-      await this.cdp.send(
-        "Input.dispatchKeyEvent",
-        {
-          type: msg.eventType,
-          key: msg.key,
-          code: msg.code,
-          text: msg.text,
-          windowsVirtualKeyCode: msg.windowsVirtualKeyCode,
-          modifiers: msg.modifiers ?? 0,
-        },
-        { sessionId: tab.sessionId, timeoutMs: 3_000 },
-      );
+      await this.activeAdapter.dispatchKeyEvent(tab.targetId, {
+        type: msg.eventType,
+        key: msg.key,
+        code: msg.code,
+        text: msg.text,
+        windowsVirtualKeyCode: msg.windowsVirtualKeyCode,
+        modifiers: msg.modifiers ?? 0,
+      });
       return;
     }
 
     if (msg.type === "insert_text") {
-      await this.cdp.send(
-        "Input.insertText",
-        { text: msg.text },
-        { sessionId: tab.sessionId, timeoutMs: 3_000 },
-      );
+      await this.activeAdapter.insertText(tab.targetId, msg.text);
     }
   }
 
   private async ensureScreencastRunning(): Promise<void> {
-    if (!this.cdp?.isOpen() || !this.hasScreencastSubscribers()) return;
+    if (!this.activeAdapter.isRunning() || !this.hasScreencastSubscribers()) return;
     const watchedTab = this.syncWatchedActiveTab();
     if (!watchedTab) return;
-    if (this.screencastTabId === watchedTab.targetId) return;
+    if (this.activeAdapter.isScreencastActive()) return;
     await this.restartScreencastForWatchedTab();
   }
 
   private async restartScreencastForWatchedTab(): Promise<void> {
     await this.stopScreencast().catch(() => undefined);
-    if (!this.cdp?.isOpen() || !this.hasScreencastSubscribers()) return;
+    if (!this.activeAdapter.isRunning() || !this.hasScreencastSubscribers()) return;
     const tab = this.syncWatchedActiveTab();
     if (!tab) return;
-    this.screencastTabId = tab.targetId;
-    await this.cdp.send(
-      "Page.startScreencast",
-      {
-        format: "jpeg",
-        quality: 75,
-        maxWidth: this.viewport.width,
-        maxHeight: this.viewport.height,
-        everyNthFrame: 2,
-      },
-      { sessionId: tab.sessionId, timeoutMs: 5_000 },
-    );
-    this.broadcastState();
+    await this.activeAdapter.startScreencast(tab.targetId, this.viewport);
   }
 
   private async stopScreencast(): Promise<void> {
-    if (!this.screencastTabId) return;
-    const prevTab = this.tabs.get(this.screencastTabId);
-    this.screencastTabId = null;
-    if (prevTab && this.cdp?.isOpen()) {
-      await this.cdp
-        .send("Page.stopScreencast", {}, { sessionId: prevTab.sessionId, timeoutMs: 2_000 })
-        .catch(() => undefined);
-    }
-  }
-
-  private handleCdpEvent(evt: CdpEventPayload): void {
-    const tab = evt.sessionId
-      ? Array.from(this.tabs.values()).find((t) => t.sessionId === evt.sessionId)
-      : undefined;
-
-    if (evt.method === "Page.screencastFrame" && tab) {
-      const dataBase64 = String(evt.params.data ?? "");
-      const ackSessionId = Number(evt.params.sessionId ?? 0);
-      const metadata = (evt.params.metadata ?? {}) as {
-        deviceWidth?: number;
-        deviceHeight?: number;
-      };
-      if (ackSessionId && this.cdp?.isOpen()) {
-        void this.cdp
-          .send(
-            "Page.screencastFrameAck",
-            { sessionId: ackSessionId },
-            { sessionId: tab.sessionId, timeoutMs: 2_000 },
-          )
-          .catch(() => undefined);
-      }
-      if (dataBase64) {
-        this.broadcast({
-          type: "frame",
-          tabId: tab.targetId,
-          format: "jpeg",
-          dataBase64,
-          width: Math.round(metadata.deviceWidth ?? this.viewport.width),
-          height: Math.round(metadata.deviceHeight ?? this.viewport.height),
-          timestamp: Date.now(),
-        });
-      }
-      return;
-    }
-
-    if (evt.method === "Runtime.consoleAPICalled" && tab) {
-      const rawType = String(evt.params.type ?? "log");
-      const level: EgoBrowserConsoleEntry["level"] =
-        rawType === "warning"
-          ? "warn"
-          : rawType === "error" || rawType === "assert"
-            ? "error"
-            : rawType === "info"
-              ? "info"
-              : rawType === "debug"
-                ? "debug"
-                : "log";
-      const args = Array.isArray(evt.params.args)
-        ? (evt.params.args as Array<Record<string, unknown>>)
-        : [];
-      const text = args.map(formatCdpRemoteObject).join(" ").trim();
-      if (text) {
-        this.pushConsoleEntry({
-          id: `con-${crypto.randomUUID().slice(0, 8)}`,
-          tabId: tab.targetId,
-          level,
-          text: text.slice(0, 2000),
-          source: "console",
-          timestamp: Date.now(),
-        });
-      }
-      return;
-    }
-
-    if (evt.method === "Runtime.exceptionThrown" && tab) {
-      const details = (evt.params.exceptionDetails ?? {}) as {
-        text?: string;
-        exception?: { description?: string };
-      };
-      const text =
-        details.exception?.description ?? details.text ?? "Uncaught runtime exception";
-      this.pushConsoleEntry({
-        id: `con-${crypto.randomUUID().slice(0, 8)}`,
-        tabId: tab.targetId,
-        level: "error",
-        text: text.slice(0, 2000),
-        source: "exception",
-        timestamp: Date.now(),
-      });
-      return;
-    }
-
-    if (evt.method === "Page.frameNavigated" && tab) {
-      const frame = (evt.params.frame ?? {}) as { parentId?: string; url?: string };
-      if (!frame.parentId && typeof frame.url === "string") {
-        tab.url = frame.url;
-        this.broadcastState();
-      }
-      return;
-    }
-
-    if (evt.method === "Page.loadEventFired" && tab) {
-      tab.loading = false;
-      void this.refreshTabHistory(tab)
-        .catch(() => undefined)
-        .finally(() => this.broadcastState());
-    }
+    await this.activeAdapter.stopScreencast();
   }
 
   private pushConsoleEntry(entry: EgoBrowserConsoleEntry): void {
@@ -2739,25 +2509,23 @@ export class EgoBrowserPluginService {
   }
 
   private async waitForSelectorInTab(
-    cdp: CdpClient,
+    adapter: BrowserEngineAdapter,
     tab: ManagedTabRuntime,
     selector: string,
     timeoutMs = 5_000,
   ): Promise<{ x: number; y: number }> {
     const locator = parseEgoLocator(selector);
     if (locator.kind === "ref") {
-      return this.resolveElementCenter(cdp, tab, selector);
+      return this.resolveElementCenter(adapter, tab, selector);
     }
     const deadline = Date.now() + Math.max(100, Math.min(15_000, timeoutMs));
     const expr = buildLocatorResolveExpression(locator, "center");
     while (true) {
-      const evalRes = await cdp.send(
-        "Runtime.evaluate",
-        { expression: expr, returnByValue: true },
-        { sessionId: tab.sessionId, timeoutMs: 4_000 },
-      );
-      const val = (evalRes.result as { value?: { x: number; y: number } | null } | undefined)
-        ?.value;
+      const evalRes = await adapter.evaluate(tab.targetId, expr, {
+        awaitPromise: false,
+        timeoutMs: 4_000,
+      });
+      const val = evalRes.value as { x: number; y: number } | null | undefined;
       if (val && typeof val.x === "number" && typeof val.y === "number") {
         return val;
       }
@@ -2779,7 +2547,7 @@ export class EgoBrowserPluginService {
   ): Promise<EgoBrowserRunStepsResponse> {
     const parsed = EgoBrowserRunStepsBodySchema.parse(rawInput);
     const actor = options.actor ?? "agent";
-    const cdp = await this.ensureRunning();
+    const adapter = await this.ensureRunning();
 
     let targetSpace: ManagedSpaceRuntime;
     let initialTabId: string | undefined;
@@ -2822,7 +2590,7 @@ export class EgoBrowserPluginService {
           }
           case "waitForSelector": {
             const coords = await this.waitForSelectorInTab(
-              cdp,
+              adapter,
               tab,
               step.selector,
               step.timeoutMs ?? 5_000,
