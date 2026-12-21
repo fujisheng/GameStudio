@@ -1,7 +1,10 @@
 import {
+  DEFAULT_MODEL_FALLBACK_POLICY,
   compareCapabilityTiers,
   inferModelCapabilityTier,
+  modelTierToLegacyTier,
   normalizeTaskTypeRoutingConfig,
+  type DispatchDecisionRecord,
   type ModelFallbackPolicy,
   type ModelFallbackTarget,
 } from "@gamestudio/protocol";
@@ -13,6 +16,10 @@ import {
   resolveProviderFailoverProfile,
   type ProviderFailoverProfile,
 } from "./acp-provider-registry.js";
+import {
+  CapabilityDispatchResolver,
+  resolveEffectiveDispatchSettings,
+} from "./capability-dispatch.js";
 import { isDifferentModelFamily } from "./cross-cli-collaboration.js";
 import type { QuotaCooldownRegistry } from "./model-failover.js";
 import type { DiscoveredProviderInfo } from "./runtime-driver.js";
@@ -30,6 +37,7 @@ export interface IntegratorTargetSnapshot {
 export interface ResolvedIntegratorTarget extends IntegratorTargetSnapshot {
   escalated: boolean;
   escalationBasis: string | null;
+  dispatchDecision?: DispatchDecisionRecord | null;
 }
 
 export interface ResolveIntegratorTargetInput {
@@ -151,10 +159,62 @@ export function resolveIntegratorTarget(
   };
 
   if (!input.escalated) {
+    let decision: DispatchDecisionRecord | null = null;
+    if (input.providers.length > 0) {
+      const effectiveSettings = resolveEffectiveDispatchSettings(
+        {
+          dispatchSchemaVersion: input.settings.dispatchSchemaVersion,
+          dispatchPreset: input.settings.dispatchPreset,
+          modelCatalogOverrides: input.settings.modelCatalogOverrides,
+          capabilityPools: input.settings.capabilityPools,
+          activityRouting: input.settings.activityRouting,
+          dispatcherAgent: input.settings.dispatcherAgent ?? "opencode2",
+          dispatcherModel: input.settings.dispatcherModel ?? "",
+          dispatcherEffort: input.settings.dispatcherEffort ?? "",
+          workerAgent: input.settings.workerAgent,
+          workerModel: input.settings.workerModel,
+          workerEffort: input.settings.workerEffort,
+          tierT1Model: input.settings.tierT1Model,
+          tierT2Model: input.settings.tierT2Model,
+          tierT3Model: input.settings.tierT3Model,
+          taskRouting: normalizeTaskTypeRoutingConfig(input.settings.taskRouting),
+          modelFallbackPolicy:
+            input.settings.modelFallbackPolicy ?? DEFAULT_MODEL_FALLBACK_POLICY,
+        },
+        input.providers,
+      );
+      const resolver = new CapabilityDispatchResolver(input.cooldowns);
+      decision = resolver.resolve(
+        { activity: "merge_resolve", phase: "initial" },
+        {
+          providers: input.providers,
+          profilesByProvider: input.profilesByProvider,
+          cooldowns: input.cooldowns,
+          usageSummary: input.usageSummary,
+          policy:
+            input.settings.modelFallbackPolicy ?? DEFAULT_MODEL_FALLBACK_POLICY,
+          capabilityPools: effectiveSettings.capabilityPools,
+          activityRouting: effectiveSettings.activityRouting,
+          catalogOverrides: effectiveSettings.modelCatalogOverrides,
+        },
+      );
+      if (decision.resolved && decision.selected && input.settings.dispatchSchemaVersion === 2) {
+        return {
+          providerId: decision.selected.providerId,
+          modelId: decision.selected.modelId || null,
+          modelEffort: decision.selected.effort,
+          modelTier: modelTierToLegacyTier(decision.selected.effectiveTier),
+          escalated: false,
+          escalationBasis: null,
+          dispatchDecision: decision,
+        };
+      }
+    }
     return {
       ...baseline,
       escalated: false,
       escalationBasis: null,
+      dispatchDecision: decision,
     };
   }
 
@@ -215,6 +275,31 @@ export function resolveIntegratorTarget(
         modelTier: tier === "free" ? "t3" : tier,
         escalated: true,
         escalationBasis: `模型升档至 T3 旗舰 (${t3Owner.id}/${modelMeta?.id ?? configuredT3}${nextEffort ? ` · ${nextEffort}` : ""})`,
+      };
+    }
+  }
+
+  // 1b. v2 能力池中的 reasoning:high 候选项优先用于升档（当未配置 tierT3Model 或上一轮低于 T3）
+  if (input.settings.dispatchSchemaVersion === 2 && prevEffectiveTier !== "t3") {
+    const v2HighMembers = input.settings.capabilityPools?.["reasoning:high"] ?? [];
+    for (const member of v2HighMembers) {
+      if (member.providerId === baseline.providerId && member.modelId === prevModelId) {
+        continue;
+      }
+      if (!canUseCandidate(member.providerId, member.modelId)) continue;
+      const owner = providerMap.get(member.providerId);
+      const modelMeta = owner ? findModelMeta(owner, member.modelId) : undefined;
+      const nextEffort =
+        member.effort?.trim() ||
+        pickEscalatedEffort(modelMeta, baseline.modelEffort, true);
+      const tier = inferModelCapabilityTier(member.modelId);
+      return {
+        providerId: member.providerId,
+        modelId: modelMeta?.id ?? member.modelId,
+        modelEffort: nextEffort ?? baseline.modelEffort ?? null,
+        modelTier: tier === "free" ? "t3" : tier,
+        escalated: true,
+        escalationBasis: `能力档位升档至 T3 池 (${member.providerId}/${modelMeta?.id ?? member.modelId}${nextEffort ? ` · ${nextEffort}` : ""})`,
       };
     }
   }
@@ -291,11 +376,20 @@ export function resolveIntegratorTarget(
     }
   }
 
-  // 4. 检查用户显式配置的 integration.fallbacks / globalFallbacks
+  // 4. 检查用户显式配置的 integration.fallbacks / globalFallbacks（以及 v2 reasoning:high 池）
   const normalizedRules = normalizeTaskTypeRoutingConfig(input.settings.taskRouting);
+  const v2PoolFallbacks: ModelFallbackTarget[] =
+    input.settings.dispatchSchemaVersion === 2
+      ? (input.settings.capabilityPools?.["reasoning:high"] ?? []).map((m) => ({
+          providerId: m.providerId,
+          modelId: m.modelId,
+          ...(m.effort ? { effort: m.effort } : {}),
+        }))
+      : [];
   const explicitFallbacks: ModelFallbackTarget[] = [
     ...(normalizedRules.integration?.fallbacks ?? []),
     ...(input.settings.modelFallbackPolicy?.globalFallbacks ?? []),
+    ...v2PoolFallbacks,
   ];
   for (const fb of explicitFallbacks) {
     if (fb.providerId === baseline.providerId && fb.modelId === prevModelId) {

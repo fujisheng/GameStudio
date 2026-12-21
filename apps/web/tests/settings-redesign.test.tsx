@@ -331,13 +331,15 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
     expect(settingsView.querySelectorAll("datalist")).toHaveLength(0);
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
 
-    const dispModel = within(settingsView).getByTestId("settings-dispatcher-model");
-    const workerModel = within(settingsView).getByTestId("settings-worker-model");
-    const designModel = within(settingsView).getByTestId("settings-task-routing-model-design");
+    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-dispatch_coordinate"));
+    const dispModel = within(settingsView).getByTestId("settings-activity-preferred-model-dispatch_coordinate");
+    const presetSel = within(settingsView).getByTestId("settings-dispatch-preset-select");
+    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-explore_decide"));
+    const exploreModel = within(settingsView).getByTestId("settings-activity-preferred-model-explore_decide");
 
     expect(dispModel).toHaveAttribute("role", "combobox");
-    expect(workerModel).toHaveAttribute("role", "combobox");
-    expect(designModel).toHaveAttribute("role", "combobox");
+    expect(presetSel).toHaveAttribute("role", "combobox");
+    expect(exploreModel).toHaveAttribute("role", "combobox");
 
     // Saved offline model is preserved cleanly in select options & grouped pools exist
     expect(dispModel).toHaveAttribute("data-value", "offline-custom/my-saved-model");
@@ -346,11 +348,10 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
     expect(within(dispListbox).getAllByRole("group").length).toBeGreaterThanOrEqual(2);
     await user.keyboard("{Escape}");
 
-    // Expand coding fallbacks -> uses StudioSelect combobox, NOT <input>
-    await user.click(within(settingsView).getByTestId("settings-task-routing-fallbacks-toggle-coding"));
-    await user.click(within(settingsView).getByTestId("settings-task-routing-fallback-add-coding"));
-    const fbModel = within(settingsView).getByTestId("settings-task-routing-fallback-model-coding-0");
-    expect(fbModel).toHaveAttribute("role", "combobox");
+    // Add coding ladder row -> uses StudioSelect combobox, NOT <input>
+    await user.click(within(settingsView).getByTestId("settings-ladder-add-coding:medium"));
+    const ladderModel = within(settingsView).getByTestId("settings-ladder-model-coding:medium-0");
+    expect(ladderModel).toHaveAttribute("role", "combobox");
 
     // Select OpenCode Go model cleanly via dropdown without typing text
     await selectStudioOption(user, dispModel, "opencode-go/qwen3.8-max");
@@ -367,18 +368,21 @@ describe("StudioSettingsView minimalist Codex-style redesign (TDD)", () => {
     expect(within(settingsView).queryByText(/L0 零冲突且 gate\.json 验证全绿后/)).toBeNull();
 
     await waitFor(() => {
-      expect(patchCalls.some((p) => p.dispatcherModel === "opencode-go/qwen3.8-max" && p.maxConcurrentWorkers === 5)).toBe(true);
-    });
-    expect(patchCalls[patchCalls.length - 1]).toMatchObject({
-      dispatcherModel: "opencode-go/qwen3.8-max",
-      maxConcurrentWorkers: 5,
+      expect(
+        patchCalls.some((p) => {
+          const acts = p.activityRouting as
+            | Record<string, { preferredTarget?: { modelId?: string } }>
+            | undefined;
+          return acts?.dispatch_coordinate?.preferredTarget?.modelId === "opencode-go/qwen3.8-max";
+        }),
+      ).toBe(true);
+      expect(patchCalls.some((p) => p.maxConcurrentWorkers === 5)).toBe(true);
     });
 
-    // 3) Switch to quotas tab: global fallback uses StudioSelect, NO T1/T2/T3 manual tier inputs; live-metered quota row collapses manual override inputs until requested
+    // 3) Switch to quotas tab: old globalFallbacks editor removed, jump link to ladders present, NO T1/T2/T3 manual tier inputs; live-metered quota row collapses manual override inputs until requested
     await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
-    await user.click(within(settingsView).getByTestId("settings-global-fallback-add"));
-    const globalFbModel = within(settingsView).getByTestId("settings-global-fallback-model-0");
-    expect(globalFbModel).toHaveAttribute("role", "combobox");
+    expect(within(settingsView).queryByTestId("settings-global-fallback-add")).toBeNull();
+    expect(within(settingsView).getByTestId("settings-goto-capability-ladders")).toBeInTheDocument();
 
     expect(within(settingsView).queryByText(/T1 轻量\/文档模型/)).toBeNull();
     expect(within(settingsView).queryByText(/T2 主力编码模型/)).toBeNull();

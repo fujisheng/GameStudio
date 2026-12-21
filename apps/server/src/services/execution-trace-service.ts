@@ -1,9 +1,13 @@
 import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import {
+  DispatchActivityIdSchema,
+  DispatchDecisionRecordSchema,
   ExecutionModelSourceSchema,
   ExecutionTraceStepKindSchema,
   ProjectExecutionTraceSchema,
+  type DispatchActivityId,
+  type DispatchDecisionRecord,
   type ExecutionModelSource,
   type ExecutionTraceBatchSummary,
   type ExecutionTraceCoordinatorMeta,
@@ -533,10 +537,58 @@ export function buildProjectExecutionTrace(params: {
     },
   ];
 
+  const ticketMetaById = new Map<
+    string,
+    {
+      modelEffort: string | null;
+      activityId: DispatchActivityId | null;
+      dispatchDecision: DispatchDecisionRecord | null;
+    }
+  >();
+  try {
+    const ticketRows = db
+      .prepare(
+        `SELECT id, activity_id, model_effort, dispatch_decision_json
+         FROM scheduling_tickets
+         WHERE project_id = ?`,
+      )
+      .all(projectId) as Array<{
+      id: string;
+      activity_id?: string | null;
+      model_effort?: string | null;
+      dispatch_decision_json?: string | null;
+    }>;
+    for (const row of ticketRows) {
+      const actParsed = row.activity_id?.trim()
+        ? DispatchActivityIdSchema.safeParse(row.activity_id.trim())
+        : null;
+      let decision: DispatchDecisionRecord | null = null;
+      if (row.dispatch_decision_json) {
+        try {
+          const raw = JSON.parse(row.dispatch_decision_json) as unknown;
+          const decParsed = DispatchDecisionRecordSchema.safeParse(raw);
+          if (decParsed.success) {
+            decision = decParsed.data;
+          }
+        } catch {
+          // ignore malformed decision JSON
+        }
+      }
+      ticketMetaById.set(row.id, {
+        modelEffort: row.model_effort?.trim() || null,
+        activityId: actParsed?.success ? actParsed.data : null,
+        dispatchDecision: decision,
+      });
+    }
+  } catch {
+    // stripped unit-test schemas may not include scheduling_tickets v2 columns
+  }
+
   const workerRuntimeByJobId = new Map<string, ResolvedWorkerRuntime>();
   for (const job of scopedJobs) {
     const resolved = resolveWorkerRuntime(job);
     workerRuntimeByJobId.set(job.id, resolved);
+    const ticketMeta = ticketMetaById.get(job.id);
     const durationMs =
       job.startedAt && job.finishedAt && job.finishedAt >= job.startedAt
         ? job.finishedAt - job.startedAt
@@ -552,6 +604,11 @@ export function buildProjectExecutionTrace(params: {
       modelId: resolved.modelId,
       effectiveModelLabel: resolved.effectiveModelLabel,
       modelTier: job.modelTier ?? "t2",
+      ...(ticketMeta?.modelEffort ? { modelEffort: ticketMeta.modelEffort } : {}),
+      ...(ticketMeta?.activityId ? { activityId: ticketMeta.activityId } : {}),
+      ...(ticketMeta?.dispatchDecision
+        ? { dispatchDecision: ticketMeta.dispatchDecision }
+        : {}),
       modelSource: resolved.modelSource,
       worktreeMode: job.worktreeMode,
       status:

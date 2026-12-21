@@ -328,9 +328,22 @@ export interface AcpInitializeResult {
   supportsHttpMcp: boolean;
   supportsLoadSession: boolean;
   supportsImagePrompt: boolean;
+  supportsNativeImageGen?: boolean;
   agentInfo?: { name?: string; version?: string };
   modes?: string[];
   raw: Record<string, unknown>;
+}
+
+export interface AcpAvailableModelMeta {
+  id?: string;
+  modelId?: string;
+  name?: string;
+  capabilities?: string[];
+  modalities?: string[] | { input?: string[]; output?: string[] };
+  contextWindow?: number;
+  contextWindowK?: number;
+  supportsVision?: boolean;
+  supportsImageGeneration?: boolean;
 }
 
 export interface AcpConfigOptionEntry {
@@ -350,7 +363,7 @@ export interface AcpNewSessionResult {
   }>;
   models?: {
     currentModelId?: string;
-    availableModels?: Array<{ id?: string; modelId?: string; name?: string }>;
+    availableModels?: AcpAvailableModelMeta[];
   };
   raw: Record<string, unknown>;
 }
@@ -531,11 +544,16 @@ export class AcpClient {
     const mcpCaps = (caps.mcpCapabilities ?? {}) as Record<string, unknown>;
     const promptCaps = (caps.promptCapabilities ?? {}) as Record<string, unknown>;
     this.supportsImagePrompt = promptCaps.image === true;
+    const supportsNativeImageGen =
+      caps.imageGeneration === true ||
+      caps.nativeImageGen === true ||
+      promptCaps.imageGeneration === true;
     return {
       protocolVersion: Number(raw.protocolVersion ?? 1),
       supportsHttpMcp: mcpCaps.http === true,
       supportsLoadSession: caps.loadSession === true,
       supportsImagePrompt: this.supportsImagePrompt,
+      ...(supportsNativeImageGen ? { supportsNativeImageGen: true } : {}),
       agentInfo: raw.agentInfo as { name?: string; version?: string } | undefined,
       raw,
     };

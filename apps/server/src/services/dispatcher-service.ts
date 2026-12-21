@@ -7,17 +7,29 @@ import {
   compileReportAnnotationsForCoordinator,
   hasSendableChatQuoteContent,
   isMergeConflictBrief,
+  normalizeActivityRoutingConfig,
+  normalizeCapabilityPoolsConfig,
+  normalizeModelCatalogOverrides,
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
+  type ActivityRoutingConfig,
   type ApplyProjectStandardizationBody,
+  type CapabilityPoolsConfig,
   type ChatInteractionMode,
   type ChatQuote,
   type ConvertReportAnnotationsInput,
   type ConvertReportAnnotationsResponse,
   type CreateReportAnnotationInput,
   type DispatchAttachment,
+  type DispatchDecisionRecord,
+  type DispatchPreset,
+  type DispatchRequest,
   type ExecutionModelSource,
+  type ModelCatalogOverride,
+  type ModelCatalogOverrides,
+  type NormalizedActivityRoutingConfig,
+  type NormalizedCapabilityPoolsConfig,
   type ExploreOpenQuestion,
   type ExplorePlan,
   type ExplorePlanStatus,
@@ -70,6 +82,10 @@ import { formatDispatchAttachmentSummary } from "./dispatch-attachment-service.j
 import type { AuthService, AuthUser } from "../auth/auth-service.js";
 import type { ServerConfig } from "../config.js";
 import type { RuntimeStatus } from "../scheduling/runtime-driver.js";
+import {
+  resolveEffectiveDispatchSettings,
+  type EffectiveModelCatalogResult,
+} from "../scheduling/capability-dispatch.js";
 import { reconcileStaleDecisionCards } from "../scheduling/decision-card-lifecycle.js";
 import {
   ensureGlobalThreadRow,
@@ -191,6 +207,11 @@ export interface StudioSettings {
   mergeStrategy: "no_ff" | "squash";
   taskRouting: Record<SchedulingTaskType, TaskTypeRoutingRule>;
   modelFallbackPolicy: ModelFallbackPolicy;
+  dispatchSchemaVersion: 1 | 2;
+  dispatchPreset: DispatchPreset;
+  modelCatalogOverrides: ModelCatalogOverrides;
+  capabilityPools: NormalizedCapabilityPoolsConfig;
+  activityRouting: NormalizedActivityRoutingConfig;
   updatedAt: number;
 }
 
@@ -458,6 +479,11 @@ interface SettingsRow {
   merge_strategy?: string;
   task_routing_json?: string;
   model_fallback_policy_json?: string;
+  dispatch_schema_version?: number;
+  model_catalog_overrides_json?: string;
+  capability_pools_json?: string;
+  activity_routing_json?: string;
+  dispatch_preset?: string;
   updated_at: number;
 }
 
@@ -551,6 +577,51 @@ export interface DispatcherServiceDeps {
 }
 
 function mapSettingsRow(row: SettingsRow): StudioSettings {
+  const taskRouting = normalizeTaskTypeRoutingConfig(
+    row.task_routing_json
+      ? parseJson<Record<string, unknown>>(row.task_routing_json, {})
+      : {},
+  );
+  const modelFallbackPolicy = normalizeModelFallbackPolicy(
+    row.model_fallback_policy_json
+      ? parseJson<Record<string, unknown>>(row.model_fallback_policy_json, {})
+      : {},
+  );
+  const rawOverrides = row.model_catalog_overrides_json
+    ? parseJson<Record<string, unknown>>(row.model_catalog_overrides_json, {})
+    : {};
+  const rawPools = row.capability_pools_json
+    ? parseJson<Record<string, unknown>>(row.capability_pools_json, {})
+    : {};
+  const rawActivityRouting = row.activity_routing_json
+    ? parseJson<Record<string, unknown>>(row.activity_routing_json, {})
+    : {};
+  const preset: DispatchPreset =
+    row.dispatch_preset === "quality" ||
+    row.dispatch_preset === "economy" ||
+    row.dispatch_preset === "custom"
+      ? row.dispatch_preset
+      : "balanced";
+  const schemaVersion: 1 | 2 = row.dispatch_schema_version === 2 ? 2 : 1;
+  const effectiveV2 = resolveEffectiveDispatchSettings({
+    dispatchSchemaVersion: schemaVersion,
+    dispatchPreset: preset,
+    modelCatalogOverrides: normalizeModelCatalogOverrides(rawOverrides),
+    capabilityPools: normalizeCapabilityPoolsConfig(rawPools),
+    activityRouting: normalizeActivityRoutingConfig(rawActivityRouting, preset),
+    dispatcherAgent: row.dispatcher_agent,
+    dispatcherModel: row.dispatcher_model,
+    dispatcherEffort: row.dispatcher_effort ?? "",
+    workerAgent: row.worker_agent,
+    workerModel: row.worker_model,
+    workerEffort: row.worker_effort ?? "",
+    tierT1Model: row.tier_t1_model ?? "",
+    tierT2Model: row.tier_t2_model ?? "",
+    tierT3Model: row.tier_t3_model ?? "",
+    taskRouting,
+    modelFallbackPolicy,
+  });
+
   return {
     dispatcherAgent: row.dispatcher_agent,
     dispatcherModel: row.dispatcher_model,
@@ -576,16 +647,13 @@ function mapSettingsRow(row: SettingsRow): StudioSettings {
     maxConcurrentWorkers: Math.max(1, Number(row.max_concurrent_workers ?? 3) || 3),
     mergeAutoL0: row.merge_auto_l0 !== 0,
     mergeStrategy: row.merge_strategy === "squash" ? "squash" : "no_ff",
-    taskRouting: normalizeTaskTypeRoutingConfig(
-      row.task_routing_json
-        ? parseJson<Record<string, unknown>>(row.task_routing_json, {})
-        : {},
-    ),
-    modelFallbackPolicy: normalizeModelFallbackPolicy(
-      row.model_fallback_policy_json
-        ? parseJson<Record<string, unknown>>(row.model_fallback_policy_json, {})
-        : {},
-    ),
+    taskRouting,
+    modelFallbackPolicy,
+    dispatchSchemaVersion: effectiveV2.dispatchSchemaVersion,
+    dispatchPreset: effectiveV2.dispatchPreset,
+    modelCatalogOverrides: effectiveV2.modelCatalogOverrides,
+    capabilityPools: effectiveV2.capabilityPools,
+    activityRouting: effectiveV2.activityRouting,
     updatedAt: row.updated_at,
   };
 }
@@ -837,6 +905,11 @@ export class DispatcherService {
       mergeStrategy: "no_ff" | "squash";
       taskRouting: TaskTypeRoutingConfig;
       modelFallbackPolicy: Partial<ModelFallbackPolicy>;
+      dispatchSchemaVersion: 1 | 2;
+      dispatchPreset: DispatchPreset;
+      modelCatalogOverrides: ModelCatalogOverrides;
+      capabilityPools: CapabilityPoolsConfig;
+      activityRouting: ActivityRoutingConfig;
     }>,
   ): StudioSettings {
     const previous = this.getSettings();
@@ -862,25 +935,99 @@ export class DispatcherService {
               : {}),
           })
         : undefined;
+    const upgradingToV2 =
+      patch.dispatchSchemaVersion === 2 ||
+      patch.capabilityPools !== undefined ||
+      patch.activityRouting !== undefined ||
+      patch.dispatchPreset !== undefined;
+    const nextPreset: DispatchPreset | undefined =
+      patch.dispatchPreset !== undefined ? patch.dispatchPreset : undefined;
+    const effectivePreset = nextPreset ?? previous.dispatchPreset;
+    const mergedCatalogOverrides =
+      patch.modelCatalogOverrides !== undefined
+        ? normalizeModelCatalogOverrides({
+            ...previous.modelCatalogOverrides,
+            ...patch.modelCatalogOverrides,
+          })
+        : undefined;
+    const mergedCapabilityPools =
+      patch.capabilityPools !== undefined
+        ? normalizeCapabilityPoolsConfig({
+            ...previous.capabilityPools,
+            ...patch.capabilityPools,
+          })
+        : upgradingToV2 && previous.dispatchSchemaVersion === 1
+          ? previous.capabilityPools
+          : undefined;
+    const mergedActivityRouting =
+      patch.activityRouting !== undefined
+        ? normalizeActivityRoutingConfig(
+            {
+              ...previous.activityRouting,
+              ...patch.activityRouting,
+            },
+            effectivePreset,
+          )
+        : upgradingToV2 && previous.dispatchSchemaVersion === 1
+          ? previous.activityRouting
+          : undefined;
+    const nextSchemaVersion =
+      patch.dispatchSchemaVersion !== undefined
+        ? patch.dispatchSchemaVersion
+        : upgradingToV2
+          ? 2
+          : undefined;
+
+    const coordRule = patch.activityRouting?.dispatch_coordinate;
+    const coordPref = coordRule?.preferredTarget;
+    const derivedDispatcherAgent =
+      patch.dispatcherAgent?.trim() ??
+      (coordPref?.providerId?.trim() || undefined);
+    const derivedDispatcherModel =
+      patch.dispatcherModel !== undefined
+        ? patch.dispatcherModel.trim()
+        : coordPref
+          ? (coordPref.modelId ?? "").trim()
+          : coordPref === null
+            ? ""
+            : undefined;
+    const derivedDispatcherEffort =
+      patch.dispatcherEffort !== undefined
+        ? patch.dispatcherEffort.trim()
+        : coordPref && coordPref.effort !== undefined
+          ? coordPref.effort.trim()
+          : coordPref === null
+            ? ""
+            : undefined;
+
+    const codingPrimary = patch.capabilityPools?.["coding:medium"]?.[0];
+    const derivedWorkerAgent =
+      patch.workerAgent?.trim() ??
+      (patch.workerModel === undefined && codingPrimary?.providerId?.trim()
+        ? codingPrimary.providerId.trim()
+        : undefined);
+    const derivedWorkerModel =
+      patch.workerModel !== undefined
+        ? patch.workerModel.trim()
+        : patch.workerAgent === undefined && codingPrimary
+          ? codingPrimary.modelId.trim()
+          : undefined;
+    const derivedWorkerEffort =
+      patch.workerEffort !== undefined
+        ? patch.workerEffort.trim()
+        : patch.workerAgent === undefined &&
+            patch.workerModel === undefined &&
+            codingPrimary
+          ? (codingPrimary.effort ?? "").trim()
+          : undefined;
+
     const { clauses, values } = buildUpdateSet([
-      ["dispatcher_agent", patch.dispatcherAgent?.trim()],
-      [
-        "dispatcher_model",
-        patch.dispatcherModel !== undefined ? patch.dispatcherModel.trim() : undefined,
-      ],
-      [
-        "dispatcher_effort",
-        patch.dispatcherEffort !== undefined ? patch.dispatcherEffort.trim() : undefined,
-      ],
-      ["worker_agent", patch.workerAgent?.trim()],
-      [
-        "worker_model",
-        patch.workerModel !== undefined ? patch.workerModel.trim() : undefined,
-      ],
-      [
-        "worker_effort",
-        patch.workerEffort !== undefined ? patch.workerEffort.trim() : undefined,
-      ],
+      ["dispatcher_agent", derivedDispatcherAgent],
+      ["dispatcher_model", derivedDispatcherModel],
+      ["dispatcher_effort", derivedDispatcherEffort],
+      ["worker_agent", derivedWorkerAgent],
+      ["worker_model", derivedWorkerModel],
+      ["worker_effort", derivedWorkerEffort],
       [
         "output_language",
         patch.outputLanguage !== undefined
@@ -924,6 +1071,26 @@ export class DispatcherService {
           ? JSON.stringify(mergedFallbackPolicy)
           : undefined,
       ],
+      ["dispatch_schema_version", nextSchemaVersion],
+      ["dispatch_preset", nextPreset],
+      [
+        "model_catalog_overrides_json",
+        mergedCatalogOverrides !== undefined
+          ? JSON.stringify(mergedCatalogOverrides)
+          : undefined,
+      ],
+      [
+        "capability_pools_json",
+        mergedCapabilityPools !== undefined
+          ? JSON.stringify(mergedCapabilityPools)
+          : undefined,
+      ],
+      [
+        "activity_routing_json",
+        mergedActivityRouting !== undefined
+          ? JSON.stringify(mergedActivityRouting)
+          : undefined,
+      ],
       ["updated_at", Date.now()],
     ]);
     if (values.length > 1) {
@@ -933,8 +1100,8 @@ export class DispatcherService {
     }
     // 清理未显式覆写、仅沿用旧全局总控设置的线程快照，使全局总控 CLI/模型修改立即在所有项目生效
     if (
-      patch.dispatcherAgent !== undefined ||
-      patch.dispatcherModel !== undefined
+      derivedDispatcherAgent !== undefined ||
+      derivedDispatcherModel !== undefined
     ) {
       this.db
         .prepare(
@@ -975,6 +1142,65 @@ export class DispatcherService {
 
   async listRuntimeProviders(forceRefresh = false) {
     return this.schedulingOrchestrator.listProviders(forceRefresh);
+  }
+
+  async getModelCatalog(forceRefresh = false): Promise<
+    EffectiveModelCatalogResult & {
+      dispatchSchemaVersion: 1 | 2;
+      dispatchPreset: DispatchPreset;
+      capabilityPools: NormalizedCapabilityPoolsConfig;
+      activityRouting: NormalizedActivityRoutingConfig;
+    }
+  > {
+    const settings = this.getSettings();
+    const catalog = await this.schedulingOrchestrator.getModelCatalog(forceRefresh);
+    return {
+      ...catalog,
+      dispatchSchemaVersion: settings.dispatchSchemaVersion,
+      dispatchPreset: settings.dispatchPreset,
+      capabilityPools: settings.capabilityPools,
+      activityRouting: settings.activityRouting,
+    };
+  }
+
+  async updateModelCatalogOverrides(input: {
+    overrides?: Record<string, ModelCatalogOverride | null>;
+    replaceAll?: boolean;
+  }): Promise<
+    EffectiveModelCatalogResult & {
+      dispatchSchemaVersion: 1 | 2;
+      dispatchPreset: DispatchPreset;
+      capabilityPools: NormalizedCapabilityPoolsConfig;
+      activityRouting: NormalizedActivityRoutingConfig;
+    }
+  > {
+    const previous = this.getSettings();
+    const nextRaw: Record<string, unknown> = input.replaceAll
+      ? {}
+      : { ...previous.modelCatalogOverrides };
+    for (const [key, val] of Object.entries(input.overrides ?? {})) {
+      const cleanKey = key.trim();
+      if (!cleanKey || !cleanKey.includes("::")) continue;
+      if (val === null) {
+        delete nextRaw[cleanKey];
+      } else {
+        nextRaw[cleanKey] = val;
+      }
+    }
+    const normalized = normalizeModelCatalogOverrides(nextRaw);
+    this.db
+      .prepare(
+        "UPDATE studio_settings SET model_catalog_overrides_json = ?, updated_at = ? WHERE id = 'default'",
+      )
+      .run(JSON.stringify(normalized), Date.now());
+    return this.getModelCatalog(false);
+  }
+
+  async simulateDispatch(
+    request: DispatchRequest,
+    options?: { simulateCooledPools?: string[]; dailyBudgetExceeded?: boolean },
+  ): Promise<DispatchDecisionRecord> {
+    return this.schedulingOrchestrator.simulateDispatch(request, options);
   }
 
   listQuotaCooldowns(): QuotaPoolCooldown[] {

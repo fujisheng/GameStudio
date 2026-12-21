@@ -2,30 +2,39 @@ import crypto from "node:crypto";
 import type Database from "better-sqlite3";
 import {
   DEFAULT_TICKET_DEPENDENCY_SPEC,
+  DispatchActivityIdSchema,
+  DispatchDecisionRecordSchema,
   ExecutionModelSourceSchema,
   IntentLaneSchema,
   MAX_HOOK_CHAIN_DEPTH,
   MandateFidelityMetadataSchema,
+  ModelCapabilityIdSchema,
   SchedulingTaskTypeSchema,
   SprintContractSchema,
+  TaskDifficultySchema,
   TicketDependencySpecSchema,
   auditCoordinatorBoundary,
   auditDependencyIntent,
+  classifyDispatchActivity,
   composeFidelityAttachmentNote,
   composeFidelityMandate,
   formatCoordinatorBoundaryRejection,
   formatDependencyIntentRejection,
   formatProducerUtterancesVerbatim,
+  type DispatchActivityId,
+  type DispatchDecisionRecord,
   type ExecutionModelSource,
   type ExpandedTicketGroup,
   type ExplorePlan,
   type ExploreTodoTask,
   type IntentLane,
   type MandateFidelityMetadata,
+  type ModelCapabilityId,
   type ProducerUtterance,
   type ProjectHookRule,
   type SchedulingTaskType,
   type SprintContract,
+  type TaskDifficulty,
   type TicketDependencyProgress,
   type TicketDependencySpec,
   type UpdateTicketDependenciesRequest,
@@ -35,6 +44,9 @@ import {
   type ModelTier,
   type WorkerRoutingSettingsLike,
 } from "../services/routing-and-skills-service.js";
+import type { ProviderFailoverProfile } from "./acp-provider-registry.js";
+import type { QuotaCooldownRegistry } from "./model-failover.js";
+import type { DiscoveredProviderInfo } from "./runtime-driver.js";
 import { isParallelResearchTicket } from "./concurrency-policy.js";
 import {
   computeCriticalPathLaunchScore,
@@ -77,6 +89,10 @@ interface TicketRow {
   mandate_fidelity_json?: string | null;
   role_label: string;
   task_type?: string | null;
+  activity_id?: string | null;
+  task_difficulty?: string | null;
+  required_capabilities_json?: string | null;
+  dispatch_decision_json?: string | null;
   status: TicketStatus;
   workspace_mode: WorkspaceMode;
   worktree_path: string | null;
@@ -190,6 +206,20 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
   const parsedSprintContract = parsedSprintRaw
     ? SprintContractSchema.safeParse(parsedSprintRaw)
     : null;
+  const parsedActivity = row.activity_id
+    ? DispatchActivityIdSchema.safeParse(row.activity_id)
+    : null;
+  const parsedDifficulty = row.task_difficulty
+    ? TaskDifficultySchema.safeParse(row.task_difficulty)
+    : null;
+  const rawReqCaps = parseJsonSafe<unknown[]>(row.required_capabilities_json, []);
+  const requiredCapabilities: ModelCapabilityId[] = Array.isArray(rawReqCaps)
+    ? rawReqCaps.filter((c): c is ModelCapabilityId => ModelCapabilityIdSchema.safeParse(c).success)
+    : [];
+  const rawDecision = parseJsonSafe<unknown>(row.dispatch_decision_json, null);
+  const parsedDecision = rawDecision
+    ? DispatchDecisionRecordSchema.safeParse(rawDecision)
+    : null;
   return {
     id: row.id,
     projectId: row.project_id,
@@ -200,6 +230,10 @@ function mapTicketRow(row: TicketRow): SchedulingTicket {
     mandateFidelity: parsedFidelity?.success ? parsedFidelity.data : null,
     roleLabel: row.role_label,
     taskType: parsedTaskType?.success ? parsedTaskType.data : "coding",
+    ...(parsedActivity?.success ? { activityId: parsedActivity.data } : {}),
+    taskDifficulty: parsedDifficulty?.success ? parsedDifficulty.data : "medium",
+    requiredCapabilities,
+    dispatchDecision: parsedDecision?.success ? parsedDecision.data : null,
     status: row.status,
     workspaceMode: row.workspace_mode,
     worktreePath: row.worktree_path,
@@ -284,6 +318,11 @@ export interface SchedulingEngineDefaults {
   defaultProviderId?: string;
   defaultModelId?: string | null;
   resolveRoutingSettings?: () => WorkerRoutingSettingsLike;
+  resolveDispatchContext?: () => {
+    providers: ReadonlyArray<DiscoveredProviderInfo>;
+    profilesByProvider?: ReadonlyMap<string, ProviderFailoverProfile>;
+    cooldowns?: QuotaCooldownRegistry;
+  };
   shouldRunSerialPostReviewOrApproval?: (ticket: SchedulingTicket) => boolean;
   onTicketChanged?: (ticketId: string) => void;
   onDependencyActions?: (actions: DependencyEvalAction[]) => void;
@@ -297,6 +336,7 @@ export class SchedulingEngine {
   private defaultProviderId: string;
   private defaultModelId: string | null;
   private readonly resolveRoutingSettings?: () => WorkerRoutingSettingsLike;
+  private readonly resolveDispatchContext?: SchedulingEngineDefaults["resolveDispatchContext"];
   private readonly shouldRunSerialPostReviewOrApproval?: (
     ticket: SchedulingTicket,
   ) => boolean;
@@ -312,6 +352,7 @@ export class SchedulingEngine {
     this.defaultProviderId = defaults.defaultProviderId ?? "antigravity";
     this.defaultModelId = defaults.defaultModelId ?? null;
     this.resolveRoutingSettings = defaults.resolveRoutingSettings;
+    this.resolveDispatchContext = defaults.resolveDispatchContext;
     this.shouldRunSerialPostReviewOrApproval =
       defaults.shouldRunSerialPostReviewOrApproval;
     this.onTicketChanged = defaults.onTicketChanged;
@@ -1264,8 +1305,12 @@ export class SchedulingEngine {
           };
         }
 
+        const dispatchCtx = this.resolveDispatchContext?.();
         const liveRouting = resolveWorkerRouting({
           explicitTaskType: item.taskType,
+          explicitActivity: item.activity ?? null,
+          explicitDifficulty: item.difficulty ?? null,
+          requiredCapabilities: item.requiredCapabilities ?? null,
           roleLabel,
           taskTitle: item.title.trim(),
           goalMd: finalMandate,
@@ -1273,11 +1318,22 @@ export class SchedulingEngine {
           explicitProviderId: item.providerId,
           explicitModelId: item.modelId,
           settings: this.getLiveRoutingSettings(),
+          providers: dispatchCtx?.providers,
+          profilesByProvider: dispatchCtx?.profilesByProvider,
+          cooldowns: dispatchCtx?.cooldowns,
         });
         const providerId = liveRouting.providerId;
         const modelId = liveRouting.modelId;
         const modelEffort = liveRouting.modelEffort ?? "";
         const taskType: SchedulingTaskType = liveRouting.taskType;
+        const activityId = liveRouting.activityId ?? "";
+        const taskDifficulty = liveRouting.taskDifficulty ?? "medium";
+        const requiredCapabilitiesJson = JSON.stringify(
+          liveRouting.requiredCapabilities ?? item.requiredCapabilities ?? [],
+        );
+        const dispatchDecisionJson = liveRouting.dispatchDecision
+          ? JSON.stringify(liveRouting.dispatchDecision)
+          : null;
         const modelTier: ModelTier = liveRouting.modelTier;
         const modelSource: ExecutionModelSource = liveRouting.modelSource;
         const fidelityJson = composed.metadata
@@ -1345,13 +1401,14 @@ export class SchedulingEngine {
             .prepare(
               `INSERT INTO scheduling_tickets (
                  id, project_id, title, mandate, producer_verbatim, coordinator_summary, mandate_fidelity_json,
-                 role_label, task_type, status, workspace_mode,
+                 role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
+                 status, workspace_mode,
                  depends_on_json, dependency_spec_json, origin_message_id, origin_scope, origin_global_message_id,
                  active_assignment_id, provider_id, model_id, model_effort,
                  model_tier, model_source,
                  intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
                  created_at, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             )
             .run(
               ticketId,
@@ -1363,6 +1420,10 @@ export class SchedulingEngine {
               fidelityJson,
               roleLabel,
               taskType,
+              activityId,
+              taskDifficulty,
+              requiredCapabilitiesJson,
+              dispatchDecisionJson,
               initialStatus,
               workspaceMode,
               JSON.stringify(resolvedDependsOn),
@@ -1768,6 +1829,21 @@ export class SchedulingEngine {
     return row?.driver_session_id ?? null;
   }
 
+  /** 更新工单最近一次结构化调度决策回执 */
+  updateTicketDispatchDecision(
+    ticketId: string,
+    decision: DispatchDecisionRecord | null,
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE scheduling_tickets
+         SET dispatch_decision_json = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(decision ? JSON.stringify(decision) : null, Date.now(), ticketId);
+    this.onTicketChanged?.(ticketId);
+  }
+
   /** P1 同 CLI 会话内热切换模型：同步更新工单与当前活跃 Assignment 的 model_id（及可选 model_effort） */
   updateAssignmentModel(
     ticketId: string,
@@ -1818,6 +1894,7 @@ export class SchedulingEngine {
       modelEffort?: string | null;
       modelTier?: ModelTier;
       taskType?: SchedulingTaskType;
+      dispatchDecision?: DispatchDecisionRecord | null;
       reason: string;
       isCrossCliHandoff: boolean;
       handoffInteractionId?: string;
@@ -1902,6 +1979,7 @@ export class SchedulingEngine {
                provider_id = ?, model_id = ?, model_effort = ?,
                model_tier = COALESCE(?, model_tier),
                task_type = COALESCE(?, task_type),
+               dispatch_decision_json = COALESCE(?, dispatch_decision_json),
                retained_reason = ?,
                ended_at = NULL, human_action = NULL, updated_at = ?
            WHERE id = ?`,
@@ -1913,6 +1991,7 @@ export class SchedulingEngine {
           cleanEffort,
           input.modelTier ?? null,
           input.taskType ?? null,
+          input.dispatchDecision ? JSON.stringify(input.dispatchDecision) : null,
           input.retainedReason ?? "quota_failover",
           now,
           ticketId,
@@ -2180,21 +2259,35 @@ export class SchedulingEngine {
         .get(ticketId) as { max_attempt: number };
       const nextAttemptNo = maxRow.max_attempt + 1;
       const useRouting = ticket.modelSource !== "explicit" || Boolean(options.forceEscalateModel);
+      const dispatchCtx = this.resolveDispatchContext?.();
       const nextRouting = useRouting
         ? resolveWorkerRouting({
             explicitTaskType: ticket.taskType,
+            explicitActivity: ticket.activityId ?? null,
+            explicitDifficulty: ticket.taskDifficulty ?? null,
+            requiredCapabilities: ticket.requiredCapabilities ?? null,
             roleLabel: ticket.roleLabel,
             taskTitle: ticket.title,
             goalMd: ticket.mandate,
             attemptNo: nextAttemptNo,
             currentTier: ticket.modelTier ?? null,
+            currentProviderId: ticket.providerId,
+            currentModelId: ticket.modelId,
+            currentEffort: ticket.modelEffort ?? null,
             explicitProviderId: ticket.modelSource === "explicit" ? ticket.providerId : null,
             explicitModelId: ticket.modelSource === "explicit" ? ticket.modelId : null,
             forceEscalate: options.forceEscalateModel === true,
             settings: this.getLiveRoutingSettings(),
+            providers: dispatchCtx?.providers,
+            profilesByProvider: dispatchCtx?.profilesByProvider,
+            cooldowns: dispatchCtx?.cooldowns,
           })
         : {
             taskType: ticket.taskType ?? ("coding" as SchedulingTaskType),
+            activityId: ticket.activityId,
+            taskDifficulty: ticket.taskDifficulty,
+            requiredCapabilities: ticket.requiredCapabilities,
+            dispatchDecision: ticket.dispatchDecision ?? null,
             providerId: ticket.providerId,
             modelId: ticket.modelId,
             modelEffort: ticket.modelEffort ?? null,
@@ -2232,6 +2325,7 @@ export class SchedulingEngine {
                model_tier = ?,
                model_source = ?,
                task_type = ?,
+               dispatch_decision_json = COALESCE(?, dispatch_decision_json),
                retained_reason = ?,
                human_action = NULL,
                ended_at = NULL,
@@ -2246,6 +2340,9 @@ export class SchedulingEngine {
           nextRouting.modelTier,
           nextRouting.modelSource,
           nextRouting.taskType,
+          nextRouting.dispatchDecision
+            ? JSON.stringify(nextRouting.dispatchDecision)
+            : null,
           nextRetained,
           now,
           ticketId,
@@ -2826,18 +2923,32 @@ export class SchedulingEngine {
 
       const nextAttemptNo = maxRow.max_attempt + 1;
       const shouldReResolveRouting = ticket.modelSource !== "explicit";
+      const dispatchCtx = this.resolveDispatchContext?.();
       const nextRouting = shouldReResolveRouting
         ? resolveWorkerRouting({
             explicitTaskType: ticket.taskType,
+            explicitActivity: ticket.activityId ?? null,
+            explicitDifficulty: ticket.taskDifficulty ?? null,
+            requiredCapabilities: ticket.requiredCapabilities ?? null,
             roleLabel: ticket.roleLabel,
             taskTitle: ticket.title,
             goalMd: ticket.mandate,
             attemptNo: nextAttemptNo,
             currentTier: ticket.modelTier ?? null,
+            currentProviderId: ticket.providerId,
+            currentModelId: ticket.modelId,
+            currentEffort: ticket.modelEffort ?? null,
             settings: this.getLiveRoutingSettings(),
+            providers: dispatchCtx?.providers,
+            profilesByProvider: dispatchCtx?.profilesByProvider,
+            cooldowns: dispatchCtx?.cooldowns,
           })
         : {
             taskType: ticket.taskType ?? ("coding" as SchedulingTaskType),
+            activityId: ticket.activityId,
+            taskDifficulty: ticket.taskDifficulty,
+            requiredCapabilities: ticket.requiredCapabilities,
+            dispatchDecision: ticket.dispatchDecision ?? null,
             providerId: ticket.providerId,
             modelId: ticket.modelId,
             modelEffort: ticket.modelEffort ?? null,
@@ -2867,6 +2978,7 @@ export class SchedulingEngine {
           `UPDATE scheduling_tickets
            SET status = 'queued', active_assignment_id = ?,
                provider_id = ?, model_id = ?, model_effort = ?, model_tier = ?, model_source = ?, task_type = ?,
+               dispatch_decision_json = COALESCE(?, dispatch_decision_json),
                retained_reason = NULL, ended_at = NULL, human_action = NULL, updated_at = ?
            WHERE id = ?`,
         )
@@ -2878,6 +2990,9 @@ export class SchedulingEngine {
           nextRouting.modelTier,
           nextRouting.modelSource,
           nextRouting.taskType,
+          nextRouting.dispatchDecision
+            ? JSON.stringify(nextRouting.dispatchDecision)
+            : null,
           now,
           ticketId,
         );
@@ -3593,16 +3708,51 @@ export class SchedulingEngine {
           ...substepLines,
         ].join("\n");
 
+        const dispatchCtx = this.resolveDispatchContext?.();
         const routing = resolveTarget
           ? resolveTarget(t.taskType, t.roleLabel, t.title, mandate)
           : resolveWorkerRouting({
               explicitTaskType: t.taskType,
+              explicitActivity: t.activity ?? null,
+              explicitDifficulty: t.difficulty ?? null,
+              requiredCapabilities: t.requiredCapabilities ?? null,
               roleLabel: t.roleLabel,
               taskTitle: t.title,
               goalMd: mandate,
               attemptNo: 1,
               settings: this.getLiveRoutingSettings(),
+              providers: dispatchCtx?.providers,
+              profilesByProvider: dispatchCtx?.profilesByProvider,
+              cooldowns: dispatchCtx?.cooldowns,
             });
+        const expandedActivityId =
+          ("activityId" in routing && routing.activityId
+            ? routing.activityId
+            : null) ??
+          t.activity ??
+          classifyDispatchActivity({
+            explicitTaskType: t.taskType,
+            roleLabel: t.roleLabel,
+            title: t.title,
+            mandate,
+          });
+        const expandedDifficulty =
+          ("taskDifficulty" in routing && routing.taskDifficulty
+            ? routing.taskDifficulty
+            : null) ??
+          t.difficulty ??
+          "medium";
+        const expandedReqCapsJson = JSON.stringify(
+          ("requiredCapabilities" in routing && routing.requiredCapabilities
+            ? routing.requiredCapabilities
+            : null) ??
+            t.requiredCapabilities ??
+            [],
+        );
+        const expandedDecisionJson =
+          "dispatchDecision" in routing && routing.dispatchDecision
+            ? JSON.stringify(routing.dispatchDecision)
+            : null;
         const sprintContract = buildContract(group);
 
         const hasDeps = dependsOnIds.length > 0;
@@ -3632,13 +3782,14 @@ export class SchedulingEngine {
           .prepare(
             `INSERT INTO scheduling_tickets (
                id, project_id, title, mandate, producer_verbatim, coordinator_summary,
-               role_label, task_type, status, workspace_mode,
+               role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
+               status, workspace_mode,
                depends_on_json, origin_message_id, origin_scope,
                active_assignment_id, provider_id, model_id,
                model_tier, model_source,
                intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
                created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'isolated_worktree', ?, ?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'isolated_worktree', ?, ?, 'project', ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
           )
           .run(
             ticketId,
@@ -3649,6 +3800,10 @@ export class SchedulingEngine {
             plan.summary || t.title,
             t.roleLabel || "开发",
             t.taskType,
+            expandedActivityId,
+            expandedDifficulty,
+            expandedReqCapsJson,
+            expandedDecisionJson,
             initialStatus,
             JSON.stringify(dependsOnIds),
             plan.id,
@@ -3747,6 +3902,7 @@ export class SchedulingEngine {
       `[确定性项目钩子触发 | rule=${rule.id} | triggerTicket=${triggerTicket.id}（「${triggerTicket.title}」） | hookDepth=${hookDepth}]`,
     ].join("\n");
 
+    const dispatchCtx = this.resolveDispatchContext?.();
     const routing = resolveTarget
       ? resolveTarget(
           rule.action.taskType,
@@ -3761,20 +3917,47 @@ export class SchedulingEngine {
           goalMd: mandate,
           attemptNo: 1,
           settings: this.getLiveRoutingSettings(),
+          providers: dispatchCtx?.providers,
+          profilesByProvider: dispatchCtx?.profilesByProvider,
+          cooldowns: dispatchCtx?.cooldowns,
         });
+    const hookActivityId =
+      ("activityId" in routing && routing.activityId
+        ? routing.activityId
+        : null) ??
+      classifyDispatchActivity({
+        explicitTaskType: rule.action.taskType,
+        roleLabel: rule.action.roleLabel,
+        title: rule.action.title,
+        mandate,
+      });
+    const hookDifficulty =
+      ("taskDifficulty" in routing && routing.taskDifficulty
+        ? routing.taskDifficulty
+        : null) ?? "medium";
+    const hookReqCapsJson = JSON.stringify(
+      "requiredCapabilities" in routing && routing.requiredCapabilities
+        ? routing.requiredCapabilities
+        : [],
+    );
+    const hookDecisionJson =
+      "dispatchDecision" in routing && routing.dispatchDecision
+        ? JSON.stringify(routing.dispatchDecision)
+        : null;
 
     this.db.transaction(() => {
       this.db
         .prepare(
           `INSERT INTO scheduling_tickets (
              id, project_id, title, mandate, producer_verbatim, coordinator_summary,
-             role_label, task_type, status, workspace_mode,
+             role_label, task_type, activity_id, task_difficulty, required_capabilities_json, dispatch_decision_json,
+             status, workspace_mode,
              depends_on_json, origin_message_id, origin_scope,
              active_assignment_id, provider_id, model_id,
              model_tier, model_source,
              intent_lane, sprint_contract_json, explore_plan_id, hook_depth,
              created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'serial_shared', ?, ?, ?, ?, ?, ?, ?, ?, 'L1_fast', NULL, NULL, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'serial_shared', ?, ?, ?, ?, ?, ?, ?, ?, 'L1_fast', NULL, NULL, ?, ?, ?)`,
         )
         .run(
           ticketId,
@@ -3785,6 +3968,10 @@ export class SchedulingEngine {
           `由钩子 ${rule.name} 自动派发`,
           rule.action.roleLabel,
           rule.action.taskType,
+          hookActivityId,
+          hookDifficulty,
+          hookReqCapsJson,
+          hookDecisionJson,
           hookInitialStatus,
           JSON.stringify(dependsOn),
           `hook:${rule.id}:${triggerTicket.id}`,

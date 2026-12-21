@@ -28,7 +28,11 @@ import {
   groupTasksForExpansion,
   hasSendableChatQuoteContent,
   isExplorePlanConverted,
+  modelTierToLegacyTier,
+  normalizeActivityRoutingConfig,
+  normalizeCapabilityPoolsConfig,
   normalizeDispatchDecisionReply,
+  normalizeModelCatalogOverrides,
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
   normalizeProductDecisionCard,
@@ -39,6 +43,10 @@ import {
   type ChatQuote,
   type CreativeReportCardPayload,
   type DependencyBlockedUpstream,
+  type DispatchActivityId,
+  type DispatchDecisionRecord,
+  type DispatchPreset,
+  type DispatchRequest,
   type ExploreOpenQuestion,
   type ExplorePlan,
   type ForceReleaseDependenciesRequest,
@@ -49,8 +57,12 @@ import {
   type IntentClassificationResult,
   type IntentLane,
   type ManualHandoffRequest,
+  type ModelCapabilityId,
+  type ModelCatalogOverrides,
   type ModelFallbackPolicy,
   type ModelSwitchMode,
+  type NormalizedActivityRoutingConfig,
+  type NormalizedCapabilityPoolsConfig,
   type OutputLanguage,
   type PendingCoordinatorSwitch,
   type ProducerUtterance,
@@ -62,6 +74,7 @@ import {
   type SprintContract,
   type StandingRuleProposal,
   type SubscriptionUsageSummary,
+  type TaskDifficulty,
   type TaskTypeRoutingRule,
   type TrustLevel,
   type UpdateTicketDependenciesRequest,
@@ -135,6 +148,12 @@ import {
   recordSchedulingInteraction,
   type CoordinatorHandoffMessage,
 } from "./handoff-context.js";
+import {
+  CapabilityDispatchResolver,
+  buildEffectiveModelCatalog,
+  resolveEffectiveDispatchSettings,
+  type EffectiveModelCatalogResult,
+} from "./capability-dispatch.js";
 import {
   DEFAULT_MAX_HANDOFF_HOPS,
   ModelFailoverResolver,
@@ -237,6 +256,11 @@ interface StudioSettingsSnapshot {
   tierT3Model: string;
   taskRouting: Record<SchedulingTaskType, TaskTypeRoutingRule>;
   modelFallbackPolicy: ModelFallbackPolicy;
+  dispatchSchemaVersion: 1 | 2;
+  dispatchPreset: DispatchPreset;
+  modelCatalogOverrides: ModelCatalogOverrides;
+  capabilityPools: NormalizedCapabilityPoolsConfig;
+  activityRouting: NormalizedActivityRoutingConfig;
   maxConcurrentWorkers: number;
   maxAutoHealRounds: number;
   mergeAutoL0: boolean;
@@ -614,6 +638,8 @@ export class SchedulingOrchestrator {
   private readonly recoveryTracker = new RecoveryTracker();
   private readonly quotaCooldowns: QuotaCooldownRegistry;
   private readonly failoverResolver: ModelFailoverResolver;
+  private readonly capabilityDispatchResolver: CapabilityDispatchResolver;
+  private lastKnownProviders: DiscoveredProviderInfo[] | null = null;
   private usageSummaryProvider: (() => Promise<SubscriptionUsageSummary | null>) | null =
     null;
   private projectCreator:
@@ -647,6 +673,7 @@ export class SchedulingOrchestrator {
       deps.connectivityProbe ?? createDefaultConnectivityProbe();
     this.quotaCooldowns = new QuotaCooldownRegistry(deps.db);
     this.failoverResolver = new ModelFailoverResolver(this.quotaCooldowns);
+    this.capabilityDispatchResolver = new CapabilityDispatchResolver(this.quotaCooldowns);
     this.attachments = new DispatchAttachmentService(deps.db, deps.config);
     this.taskReports = new TaskReportService(deps.db);
     this.reportAnnotations = new ReportAnnotationService(deps.db);
@@ -682,6 +709,28 @@ export class SchedulingOrchestrator {
       defaultProviderId: initialSettings.workerAgent,
       defaultModelId: initialSettings.workerModel || null,
       resolveRoutingSettings: () => this.readSettingsSnapshot(),
+      resolveDispatchContext: () => {
+        const cached =
+          this.driver.getCachedProviders?.() ?? this.lastKnownProviders ?? [];
+        const profilesByProvider = new Map<
+          string,
+          ReturnType<typeof resolveProviderFailoverProfile>
+        >();
+        for (const p of cached) {
+          profilesByProvider.set(
+            p.id,
+            resolveProviderFailoverProfile(
+              this.driver.getProviderDescriptor?.(p.id) ?? null,
+              p.id,
+            ),
+          );
+        }
+        return {
+          providers: cached,
+          profilesByProvider,
+          cooldowns: this.quotaCooldowns,
+        };
+      },
       shouldRunSerialPostReviewOrApproval: (ticket) => {
         if ((ticket.hookDepth ?? 0) >= MAX_HOOK_CHAIN_DEPTH) {
           return false;
@@ -1852,36 +1901,97 @@ export class SchedulingOrchestrator {
         parsedFallbackPolicy = {};
       }
     }
+    const parseJsonCol = (col: unknown): Record<string, unknown> => {
+      if (typeof col === "string" && col.trim()) {
+        try {
+          const parsed = JSON.parse(col) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return parsed as Record<string, unknown>;
+          }
+        } catch {
+          return {};
+        }
+      }
+      return {};
+    };
+    const dispatcherAgent =
+      typeof row?.dispatcher_agent === "string" && row.dispatcher_agent.trim()
+        ? row.dispatcher_agent.trim()
+        : "opencode2";
+    const dispatcherModel =
+      typeof row?.dispatcher_model === "string" ? row.dispatcher_model.trim() : "";
+    const dispatcherEffort =
+      typeof row?.dispatcher_effort === "string" ? row.dispatcher_effort.trim() : "";
+    const workerAgent =
+      typeof row?.worker_agent === "string" && row.worker_agent.trim()
+        ? row.worker_agent.trim()
+        : "antigravity";
+    const workerModel =
+      typeof row?.worker_model === "string" ? row.worker_model.trim() : "";
+    const workerEffort =
+      typeof row?.worker_effort === "string" ? row.worker_effort.trim() : "";
+    const tierT1Model =
+      typeof row?.tier_t1_model === "string" ? row.tier_t1_model.trim() : "";
+    const tierT2Model =
+      typeof row?.tier_t2_model === "string" ? row.tier_t2_model.trim() : "";
+    const tierT3Model =
+      typeof row?.tier_t3_model === "string" ? row.tier_t3_model.trim() : "";
+    const taskRouting = normalizeTaskTypeRoutingConfig(parsedTaskRouting);
+    const modelFallbackPolicy = normalizeModelFallbackPolicy(parsedFallbackPolicy);
+    const dispatchPreset: DispatchPreset =
+      row?.dispatch_preset === "quality" ||
+      row?.dispatch_preset === "economy" ||
+      row?.dispatch_preset === "custom"
+        ? row.dispatch_preset
+        : "balanced";
+    const schemaVersion: 1 | 2 = row?.dispatch_schema_version === 2 ? 2 : 1;
+    const effectiveV2 = resolveEffectiveDispatchSettings({
+      dispatchSchemaVersion: schemaVersion,
+      dispatchPreset,
+      modelCatalogOverrides: normalizeModelCatalogOverrides(
+        parseJsonCol(row?.model_catalog_overrides_json),
+      ),
+      capabilityPools: normalizeCapabilityPoolsConfig(
+        parseJsonCol(row?.capability_pools_json),
+      ),
+      activityRouting: normalizeActivityRoutingConfig(
+        parseJsonCol(row?.activity_routing_json),
+        dispatchPreset,
+      ),
+      dispatcherAgent,
+      dispatcherModel,
+      dispatcherEffort,
+      workerAgent,
+      workerModel,
+      workerEffort,
+      tierT1Model,
+      tierT2Model,
+      tierT3Model,
+      taskRouting,
+      modelFallbackPolicy,
+    });
     return {
-      dispatcherAgent:
-        typeof row?.dispatcher_agent === "string" && row.dispatcher_agent.trim()
-          ? row.dispatcher_agent.trim()
-          : "opencode2",
-      dispatcherModel:
-        typeof row?.dispatcher_model === "string" ? row.dispatcher_model.trim() : "",
-      dispatcherEffort:
-        typeof row?.dispatcher_effort === "string" ? row.dispatcher_effort.trim() : "",
-      workerAgent:
-        typeof row?.worker_agent === "string" && row.worker_agent.trim()
-          ? row.worker_agent.trim()
-          : "antigravity",
-      workerModel:
-        typeof row?.worker_model === "string" ? row.worker_model.trim() : "",
-      workerEffort:
-        typeof row?.worker_effort === "string" ? row.worker_effort.trim() : "",
+      dispatcherAgent,
+      dispatcherModel,
+      dispatcherEffort,
+      workerAgent,
+      workerModel,
+      workerEffort,
       outputLanguage: normalizeOutputLanguage(row?.output_language),
       trustLevel: (() => {
         const parsed = TrustLevelSchema.safeParse(row?.trust_level);
         return parsed.success ? parsed.data : "key_decisions";
       })(),
-      tierT1Model:
-        typeof row?.tier_t1_model === "string" ? row.tier_t1_model.trim() : "",
-      tierT2Model:
-        typeof row?.tier_t2_model === "string" ? row.tier_t2_model.trim() : "",
-      tierT3Model:
-        typeof row?.tier_t3_model === "string" ? row.tier_t3_model.trim() : "",
-      taskRouting: normalizeTaskTypeRoutingConfig(parsedTaskRouting),
-      modelFallbackPolicy: normalizeModelFallbackPolicy(parsedFallbackPolicy),
+      tierT1Model,
+      tierT2Model,
+      tierT3Model,
+      taskRouting,
+      modelFallbackPolicy,
+      dispatchSchemaVersion: effectiveV2.dispatchSchemaVersion,
+      dispatchPreset: effectiveV2.dispatchPreset,
+      modelCatalogOverrides: effectiveV2.modelCatalogOverrides,
+      capabilityPools: effectiveV2.capabilityPools,
+      activityRouting: effectiveV2.activityRouting,
       maxConcurrentWorkers: Math.max(
         1,
         Number(row?.max_concurrent_workers ?? 3) || 3,
@@ -2408,29 +2518,34 @@ export class SchedulingOrchestrator {
     return { visitedPools, handoffCount: interactions.length };
   }
 
-  private async resolveFailoverForTarget(input: {
-    currentProviderId: string;
-    currentModelId: string | null;
-    taskType: SchedulingTaskType;
-    ticketModelTier?: "t1" | "t2" | "t3" | null;
-    settings: StudioSettingsSnapshot;
-    visitedPools?: ReadonlySet<string>;
-    handoffCount?: number;
-  }): Promise<FailoverResolutionResult> {
+  private async resolveCapabilityDispatch(input: {
+    request: DispatchRequest;
+    settings?: StudioSettingsSnapshot;
+    extraCooledPools?: ReadonlySet<string>;
+    dailyBudgetExceeded?: boolean;
+    forceRefreshProviders?: boolean;
+  }): Promise<DispatchDecisionRecord> {
+    const settings = input.settings ?? this.readSettingsSnapshot();
     const providers =
-      this.driver.getCachedProviders?.() ??
-      (await this.driver.listProviders(false).catch(() => []));
+      !input.forceRefreshProviders && this.driver.getCachedProviders
+        ? this.driver.getCachedProviders() ??
+          (await this.driver.listProviders(false).catch(() => []))
+        : await this.driver.listProviders(Boolean(input.forceRefreshProviders)).catch(() => []);
+    this.lastKnownProviders = providers;
     const profilesByProvider = new Map<
       string,
       ReturnType<typeof resolveProviderFailoverProfile>
     >();
-    profilesByProvider.set(
-      input.currentProviderId,
-      resolveProviderFailoverProfile(
-        this.driver.getProviderDescriptor?.(input.currentProviderId) ?? null,
-        input.currentProviderId,
-      ),
-    );
+    if (input.request.currentTarget?.providerId) {
+      const pid = input.request.currentTarget.providerId;
+      profilesByProvider.set(
+        pid,
+        resolveProviderFailoverProfile(
+          this.driver.getProviderDescriptor?.(pid) ?? null,
+          pid,
+        ),
+      );
+    }
     for (const prov of providers) {
       profilesByProvider.set(
         prov.id,
@@ -2443,20 +2558,147 @@ export class SchedulingOrchestrator {
     const usageSummary = this.usageSummaryProvider
       ? await this.usageSummaryProvider().catch(() => null)
       : null;
-
-    return this.failoverResolver.resolve({
-      currentProviderId: input.currentProviderId,
-      currentModelId: input.currentModelId,
-      taskType: input.taskType,
-      ticketModelTier: input.ticketModelTier,
-      policy: input.settings.modelFallbackPolicy,
-      taskRouting: input.settings.taskRouting,
+    const effectiveV2 = resolveEffectiveDispatchSettings(settings, providers);
+    return this.capabilityDispatchResolver.resolve(input.request, {
       providers,
       profilesByProvider,
+      cooldowns: this.quotaCooldowns,
+      extraCooledPools: input.extraCooledPools,
       usageSummary,
-      visitedPools: input.visitedPools,
-      handoffCount: input.handoffCount,
+      dailyBudgetExceeded: input.dailyBudgetExceeded,
+      policy: settings.modelFallbackPolicy,
+      capabilityPools: effectiveV2.capabilityPools,
+      activityRouting: effectiveV2.activityRouting,
+      catalogOverrides: effectiveV2.modelCatalogOverrides,
       maxHandoffHops: DEFAULT_MAX_HANDOFF_HOPS,
+    });
+  }
+
+  private async resolveFailoverForTarget(input: {
+    currentProviderId: string;
+    currentModelId: string | null;
+    currentEffort?: string | null;
+    activity?: DispatchActivityId;
+    difficulty?: TaskDifficulty;
+    requiredCapabilities?: ModelCapabilityId[];
+    hasImages?: boolean;
+    taskType: SchedulingTaskType;
+    ticketModelTier?: "t1" | "t2" | "t3" | null;
+    settings: StudioSettingsSnapshot;
+    visitedPools?: ReadonlySet<string>;
+    handoffCount?: number;
+  }): Promise<FailoverResolutionResult & { dispatchDecision?: DispatchDecisionRecord }> {
+    const activity: DispatchActivityId =
+      input.activity ??
+      (input.taskType === "design"
+        ? "explore_decide"
+        : input.taskType === "frontend_ui"
+          ? "ui_visual"
+          : input.taskType === "qa_verify"
+            ? "verify_review"
+            : input.taskType === "docs_ops"
+              ? "quick_assist"
+              : input.taskType === "integration"
+                ? "merge_resolve"
+                : input.taskType === "art_audio"
+                  ? "image_create"
+                  : "code_build");
+    const difficulty: TaskDifficulty =
+      input.difficulty ??
+      (input.ticketModelTier === "t3"
+        ? "high"
+        : input.ticketModelTier === "t1"
+          ? "low"
+          : "medium");
+    const decision = await this.resolveCapabilityDispatch({
+      settings: input.settings,
+      request: {
+        activity,
+        difficulty,
+        ...(input.requiredCapabilities && input.requiredCapabilities.length > 0
+          ? { requiredCapabilities: input.requiredCapabilities }
+          : {}),
+        phase: "quota_failover",
+        currentTarget: {
+          providerId: input.currentProviderId,
+          modelId: input.currentModelId,
+          effort: input.currentEffort ?? null,
+        },
+        visitedPools: input.visitedPools,
+        handoffCount: input.handoffCount,
+        contextHints: {
+          ...(input.hasImages ? { hasImages: true } : {}),
+        },
+      },
+    });
+    if (decision.resolved && decision.selected) {
+      return {
+        switched: true,
+        mode: decision.selected.switchMode ?? "cross_cli_handoff",
+        source:
+          decision.selectionSource === "same_cli_same_model_pool"
+            ? "same_cli_same_model"
+            : decision.selectionSource === "cross_cli_same_model"
+              ? "cross_cli_same_model"
+              : "global_fallback",
+        providerId: decision.selected.providerId,
+        modelId: decision.selected.modelId,
+        modelEffort: decision.selected.effort,
+        modelTier: modelTierToLegacyTier(decision.selected.effectiveTier),
+        poolKey: decision.selected.poolKey,
+        requiredTier: modelTierToLegacyTier(decision.effectiveRequirement.minTier),
+        skippedCandidates: [],
+        dispatchDecision: decision,
+      };
+    }
+    return {
+      switched: false,
+      stopReason: !input.settings.modelFallbackPolicy.enabled
+        ? "disabled"
+        : (input.handoffCount ?? 0) >= DEFAULT_MAX_HANDOFF_HOPS
+          ? "max_hops_reached"
+          : "no_qualified_candidate",
+      requiredTier: modelTierToLegacyTier(decision.effectiveRequirement.minTier),
+      skippedCandidates: [],
+      userMessage: decision.reasonSummary,
+      dispatchDecision: decision,
+    };
+  }
+
+  async getModelCatalog(forceRefresh = false): Promise<EffectiveModelCatalogResult> {
+    const settings = this.readSettingsSnapshot();
+    const providers = await this.driver.listProviders(forceRefresh).catch(() => []);
+    this.lastKnownProviders = providers;
+    const profilesByProvider = new Map<
+      string,
+      ReturnType<typeof resolveProviderFailoverProfile>
+    >();
+    for (const p of providers) {
+      profilesByProvider.set(
+        p.id,
+        resolveProviderFailoverProfile(
+          this.driver.getProviderDescriptor?.(p.id) ?? null,
+          p.id,
+        ),
+      );
+    }
+    return buildEffectiveModelCatalog({
+      providers,
+      profilesByProvider,
+      catalogOverrides: settings.modelCatalogOverrides,
+    });
+  }
+
+  async simulateDispatch(
+    request: DispatchRequest,
+    options?: { simulateCooledPools?: string[]; dailyBudgetExceeded?: boolean },
+  ): Promise<DispatchDecisionRecord> {
+    return this.resolveCapabilityDispatch({
+      request,
+      extraCooledPools: options?.simulateCooledPools
+        ? new Set(options.simulateCooledPools)
+        : undefined,
+      dailyBudgetExceeded: options?.dailyBudgetExceeded,
     });
   }
 
@@ -2470,6 +2712,7 @@ export class SchedulingOrchestrator {
     toTier: "t1" | "t2" | "t3";
     reason: string;
     detailText: string;
+    dispatchDecision?: DispatchDecisionRecord | null;
   }): SchedulingInteraction {
     const entries = this.workerStreams.listEntries(input.ticket.id, { limit: 1 });
     const latestEntry = this.deps.db
@@ -2514,6 +2757,9 @@ export class SchedulingOrchestrator {
       title: `额度上限自动交接：${input.ticket.title}`,
       detailMd: input.detailText.slice(0, 320),
       status: "queued",
+      ...(input.dispatchDecision
+        ? { payload: { dispatchDecision: input.dispatchDecision } }
+        : {}),
     });
     return inter;
   }
@@ -2523,6 +2769,7 @@ export class SchedulingOrchestrator {
     ticket: SchedulingTicket;
     providerId: string;
     modelId: string | null;
+    modelEffort?: string | null;
     prompt: string;
     cwd: string;
   }): Promise<string> {
@@ -2543,6 +2790,7 @@ export class SchedulingOrchestrator {
         role: "peer",
         providerId: input.providerId,
         modelId: input.modelId,
+        ...(input.modelEffort ? { modelEffort: input.modelEffort } : {}),
         cwd: input.cwd,
         ticketId: input.ticket.id,
         assignmentId: input.ticket.activeAssignmentId ?? undefined,
@@ -2612,6 +2860,8 @@ export class SchedulingOrchestrator {
     targetProviderId?: string;
     targetModelId?: string;
     targetTaskType?: SchedulingTaskType;
+    targetActivity?: DispatchActivityId;
+    requiredCapabilities?: ModelCapabilityId[];
     focusFiles?: string[];
   }): Promise<{
     interactionId: string;
@@ -2639,6 +2889,11 @@ export class SchedulingOrchestrator {
       ticketTaskType: ticket.taskType,
       ticketModelTier: ticket.modelTier,
       targetTaskType: input.targetTaskType,
+      targetActivity: input.targetActivity,
+      requiredCapabilities: input.requiredCapabilities,
+      catalogOverrides: ctx.settings.modelCatalogOverrides,
+      capabilityPools: ctx.settings.capabilityPools,
+      activityRouting: ctx.settings.activityRouting,
       explicitTargetProviderId: input.targetProviderId,
       explicitTargetModelId: input.targetModelId,
       policy: ctx.settings.modelFallbackPolicy,
@@ -2665,6 +2920,7 @@ export class SchedulingOrchestrator {
       ticket,
       providerId: picked.providerId,
       modelId: picked.modelId || null,
+      modelEffort: picked.modelEffort ?? null,
       prompt,
       cwd: ctx.cwd,
     });
@@ -2734,17 +2990,33 @@ export class SchedulingOrchestrator {
     focusAreas?: string[];
     targetProviderId?: string;
     targetModelId?: string;
+    requiredCapabilities?: ModelCapabilityId[];
+    visualReview?: boolean;
     automaticPreMerge?: boolean;
   }): Promise<BlindReviewResult> {
     const ticket = this.engine.getTicket(input.ticketId);
     if (!ticket) throw new Error(`Ticket '${input.ticketId}' not found`);
     const ctx = await this.buildCollaborationContext(ticket);
+    const isVisualReview =
+      Boolean(input.visualReview) ||
+      Boolean(input.requiredCapabilities?.includes("vision")) ||
+      ticket.sprintContract?.verificationDomain === "subjective_visual" ||
+      (ticket.activityId === "ui_visual" &&
+        this.attachments.listPromptImagesForTriggers(
+          ticket.projectId,
+          ticket.originMessageId ? [ticket.originMessageId] : [],
+        ).length > 0);
 
     const reviewer = selectHeterogeneousReviewer({
       authorProviderId: ticket.providerId,
       authorModelId: ticket.modelId,
       ticketTaskType: ticket.taskType,
       ticketModelTier: ticket.modelTier,
+      requiredCapabilities: input.requiredCapabilities,
+      visualReview: isVisualReview,
+      catalogOverrides: ctx.settings.modelCatalogOverrides,
+      capabilityPools: ctx.settings.capabilityPools,
+      activityRouting: ctx.settings.activityRouting,
       explicitTargetProviderId: input.targetProviderId,
       explicitTargetModelId: input.targetModelId,
       policy: ctx.settings.modelFallbackPolicy,
@@ -2755,7 +3027,11 @@ export class SchedulingOrchestrator {
       usageSummary: ctx.usageSummary,
     });
     if (!reviewer) {
-      throw new Error("当前没有可用的异构 CLI / 模型可用于独立盲审");
+      throw new Error(
+        isVisualReview
+          ? "当前没有具备视觉能力（vision）的可用异构 CLI / 模型可用于视觉盲审，未静默降级为纯文本评审"
+          : "当前没有可用的异构 CLI / 模型可用于独立盲审",
+      );
     }
 
     const prompt = buildBlindReviewPrompt({
@@ -2777,6 +3053,7 @@ export class SchedulingOrchestrator {
       ticket,
       providerId: reviewer.providerId,
       modelId: reviewer.modelId || null,
+      modelEffort: reviewer.modelEffort ?? null,
       prompt,
       cwd: ctx.cwd,
     });
@@ -2855,6 +3132,9 @@ export class SchedulingOrchestrator {
     handoffSummary: string;
     nextStageMandate: string;
     targetTaskType?: SchedulingTaskType;
+    targetActivity?: DispatchActivityId;
+    difficulty?: TaskDifficulty;
+    requiredCapabilities?: ModelCapabilityId[];
     targetProviderId?: string;
     targetModelId?: string;
   }): Promise<{
@@ -2880,6 +3160,12 @@ export class SchedulingOrchestrator {
       currentProviderId: ticket.providerId,
       currentModelId: ticket.modelId,
       targetTaskType: input.targetTaskType,
+      targetActivity: input.targetActivity,
+      difficulty: input.difficulty,
+      requiredCapabilities: input.requiredCapabilities,
+      catalogOverrides: ctx.settings.modelCatalogOverrides,
+      capabilityPools: ctx.settings.capabilityPools,
+      activityRouting: ctx.settings.activityRouting,
       ticketModelTier: ticket.modelTier,
       explicitTargetProviderId: input.targetProviderId,
       explicitTargetModelId: input.targetModelId,
@@ -3790,6 +4076,7 @@ export class SchedulingOrchestrator {
     providers: DiscoveredProviderInfo[];
   }> {
     const providers = await this.driver.listProviders(forceRefresh);
+    this.lastKnownProviders = providers;
     return { driverName: this.driver.driverName, providers };
   }
 
@@ -6281,11 +6568,65 @@ export class SchedulingOrchestrator {
           effectiveDispatcherAgent,
           effectiveDispatcherModel || null,
         );
+        if (!this.driver.getCachedProviders?.() && !this.lastKnownProviders) {
+          this.lastKnownProviders = await this.driver.listProviders(false).catch(() => []);
+        }
         const proactiveCooldown = await this.getPoolCooldownForTarget(
           effectiveDispatcherAgent,
           effectiveCheckModel,
           settings,
         );
+        const needsGlobalImageCheck = promptImages.length > 0 && coordHop === 0;
+        if (needsGlobalImageCheck) {
+          const imgCheck = await this.resolveCapabilityDispatch({
+            settings,
+            request: {
+              activity: "dispatch_coordinate",
+              phase: "initial",
+              contextHints: {
+                hasImages: true,
+                explicitOverride: {
+                  providerId: effectiveDispatcherAgent,
+                  modelId: effectiveCheckModel ?? "",
+                },
+              },
+              strictExplicitOverride: true,
+              visitedPools: coordVisitedPools,
+            },
+          });
+          if (!imgCheck.resolved) {
+            const fo = await this.resolveFailoverForTarget({
+              currentProviderId: effectiveDispatcherAgent,
+              currentModelId: effectiveCheckModel,
+              activity: "dispatch_coordinate",
+              hasImages: true,
+              taskType: "design",
+              ticketModelTier: "t2",
+              settings,
+              visitedPools: coordVisitedPools,
+              handoffCount: coordHop,
+            });
+            if (!fo.switched) {
+              this.deps.db
+                .prepare(
+                  "UPDATE studio_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE id = 'global'",
+                )
+                .run(fo.userMessage.slice(0, 500), Date.now());
+              insertGlobalDispatchMessage(this.deps.db, {
+                role: "system",
+                kind: "error",
+                contentMd: `通用总控调度异常：${fo.userMessage}`,
+                status: "sent",
+                payload: { category: "missing_vision_capability", dispatchDecision: fo.dispatchDecision ?? null },
+              });
+              return;
+            }
+            this.globalWarmInjectedProjectIds.clear();
+            await this.driver.invalidateCoordinator?.(STUDIO_GLOBAL_COORD_KEY).catch(() => undefined);
+            effectiveDispatcherAgent = fo.providerId;
+            effectiveDispatcherModel = fo.modelId;
+          }
+        }
         if (proactiveCooldown) {
           const curPoolKey = this.quotaCooldowns.buildPoolKey(
             effectiveDispatcherAgent,
@@ -6295,6 +6636,8 @@ export class SchedulingOrchestrator {
           const fo = await this.resolveFailoverForTarget({
             currentProviderId: effectiveDispatcherAgent,
             currentModelId: effectiveCheckModel,
+            activity: "dispatch_coordinate",
+            hasImages: promptImages.length > 0,
             taskType: "design",
             ticketModelTier: "t2",
             settings,
@@ -6444,10 +6787,20 @@ export class SchedulingOrchestrator {
           const msg = err instanceof Error ? err.message : String(err);
           const decision = await evaluateRecoveryDecision({
             key: coordRecoveryKey,
+            rateLimitKey: this.quotaCooldowns.buildPoolKey(
+              effectiveDispatcherAgent,
+              this.extractPoolIdForTarget(
+                effectiveDispatcherAgent,
+                effectiveDispatcherModel || null,
+                msg,
+              ),
+            ),
             errorMessage: msg,
             tracker: this.recoveryTracker,
             connectivityProbe: this.connectivityProbe,
             maxAutoHealRounds: 0,
+            treatRepeatedRateLimitAsCooldown:
+              settings.modelFallbackPolicy.treatRepeatedRateLimitAsCooldown,
             networkBackoffBaseMs: this.deps.networkBackoffBaseMs,
             networkBackoffMaxMs: this.deps.networkBackoffMaxMs,
             maxNetworkWaitMs: this.deps.maxNetworkWaitMs,
@@ -6491,6 +6844,8 @@ export class SchedulingOrchestrator {
             const fo = await this.resolveFailoverForTarget({
               currentProviderId: effectiveDispatcherAgent,
               currentModelId: failedModelId,
+              activity: "dispatch_coordinate",
+              hasImages: promptImages.length > 0,
               taskType: "design",
               ticketModelTier: "t2",
               settings,
@@ -6819,11 +7174,83 @@ export class SchedulingOrchestrator {
 
     try {
       for (let coordHop = 0; coordHop <= DEFAULT_MAX_HANDOFF_HOPS; coordHop++) {
-        // Proactive quota check on coordinator subscription pool before launching
+        // Proactive quota & capability check on coordinator subscription pool before launching
         const effectiveCheckModel = await this.resolveEffectiveModelId(
           effectiveDispatcherAgent,
           effectiveDispatcherModel || null,
         );
+        if (!this.driver.getCachedProviders?.() && !this.lastKnownProviders) {
+          this.lastKnownProviders = await this.driver.listProviders(false).catch(() => []);
+        }
+        if (promptImages.length > 0 && coordHop === 0) {
+          const imgCheck = await this.resolveCapabilityDispatch({
+            settings,
+            request: {
+              activity: "dispatch_coordinate",
+              phase: "initial",
+              contextHints: {
+                hasImages: true,
+                explicitOverride: {
+                  providerId: effectiveDispatcherAgent,
+                  modelId: effectiveCheckModel ?? "",
+                },
+              },
+              strictExplicitOverride: true,
+              visitedPools: coordVisitedPools,
+            },
+          });
+          if (!imgCheck.resolved) {
+            const fo = await this.resolveFailoverForTarget({
+              currentProviderId: effectiveDispatcherAgent,
+              currentModelId: effectiveCheckModel,
+              activity: "dispatch_coordinate",
+              hasImages: true,
+              taskType: "design",
+              ticketModelTier: "t2",
+              settings,
+              visitedPools: coordVisitedPools,
+              handoffCount: coordHop,
+            });
+            if (!fo.switched) {
+              this.deps.db
+                .prepare(
+                  "UPDATE project_dispatch_threads SET status = 'error', last_error = ?, updated_at = ? WHERE project_id = ?",
+                )
+                .run(fo.userMessage.slice(0, 500), Date.now(), payload.projectId);
+              this.insertDispatchMessage(payload.projectId, {
+                role: "system",
+                kind: "error",
+                contentMd: `总控调度异常：${fo.userMessage}`,
+                status: "sent",
+                payload: {
+                  category: "missing_vision_capability",
+                  dispatchDecision: fo.dispatchDecision ?? null,
+                },
+              });
+              return;
+            }
+            await this.driver.invalidateCoordinator?.(payload.projectId).catch(() => undefined);
+            recordExecutionEvent(this.deps.db, {
+              projectId: payload.projectId,
+              kind: "worker_retry",
+              fromNodeId: "coordinator",
+              toNodeId: "coordinator",
+              actorRole: "总控",
+              agentId: fo.providerId,
+              modelId: fo.modelId,
+              effectiveModelLabel: fo.modelId,
+              modelTier: fo.modelTier,
+              title: "总控附带图片自动切至视觉模型",
+              detailMd: `${effectiveDispatcherAgent}${effectiveCheckModel ? ` / ${effectiveCheckModel}` : ""} -> ${fo.providerId} / ${fo.modelId}`,
+              status: "running",
+              ...(fo.dispatchDecision
+                ? { payload: { dispatchDecision: fo.dispatchDecision } }
+                : {}),
+            });
+            effectiveDispatcherAgent = fo.providerId;
+            effectiveDispatcherModel = fo.modelId;
+          }
+        }
         const proactiveCoordCooldown = await this.getPoolCooldownForTarget(
           effectiveDispatcherAgent,
           effectiveCheckModel,
@@ -6841,6 +7268,8 @@ export class SchedulingOrchestrator {
           const fo = await this.resolveFailoverForTarget({
             currentProviderId: effectiveDispatcherAgent,
             currentModelId: effectiveCheckModel,
+            activity: "dispatch_coordinate",
+            hasImages: promptImages.length > 0,
             taskType: "design",
             ticketModelTier: "t2",
             settings,
@@ -7060,10 +7489,20 @@ export class SchedulingOrchestrator {
           const msg = err instanceof Error ? err.message : String(err);
           const decision = await evaluateRecoveryDecision({
             key: coordRecoveryKey,
+            rateLimitKey: this.quotaCooldowns.buildPoolKey(
+              effectiveDispatcherAgent,
+              this.extractPoolIdForTarget(
+                effectiveDispatcherAgent,
+                effectiveDispatcherModel || null,
+                msg,
+              ),
+            ),
             errorMessage: msg,
             tracker: this.recoveryTracker,
             connectivityProbe: this.connectivityProbe,
             maxAutoHealRounds: 0,
+            treatRepeatedRateLimitAsCooldown:
+              settings.modelFallbackPolicy.treatRepeatedRateLimitAsCooldown,
             networkBackoffBaseMs: this.deps.networkBackoffBaseMs,
             networkBackoffMaxMs: this.deps.networkBackoffMaxMs,
             maxNetworkWaitMs: this.deps.maxNetworkWaitMs,
@@ -7116,6 +7555,8 @@ export class SchedulingOrchestrator {
             const fo = await this.resolveFailoverForTarget({
               currentProviderId: effectiveDispatcherAgent,
               currentModelId: failedModelId,
+              activity: "dispatch_coordinate",
+              hasImages: promptImages.length > 0,
               taskType: "design",
               ticketModelTier: "t2",
               settings,
@@ -7423,7 +7864,30 @@ export class SchedulingOrchestrator {
       resolveUnboundProjectScratchDir(this.deps.config.dataDir, payload.projectId);
     const providers = await this.driver.listProviders(false).catch(() => []);
 
+    const promptImages = this.attachments.listPromptImagesForTriggers(
+      payload.projectId,
+      [payload.triggerId],
+      payload.attachmentIds,
+    );
+    const explorerTargetDecision = await this.resolveCapabilityDispatch({
+      settings,
+      request: {
+        activity: "explore_decide",
+        phase: "initial",
+        contextHints: {
+          ...(promptImages.length > 0 ? { hasImages: true } : {}),
+        },
+      },
+    });
     const t3Target = (() => {
+      if (settings.dispatchSchemaVersion === 2 && explorerTargetDecision.resolved && explorerTargetDecision.selected) {
+        return {
+          providerId: explorerTargetDecision.selected.providerId,
+          modelId: explorerTargetDecision.selected.modelId || null,
+          modelEffort: explorerTargetDecision.selected.effort,
+          decision: explorerTargetDecision,
+        };
+      }
       const requestedModel = settings.tierT3Model.trim();
       if (requestedModel) {
         const matchedProvider = providers.find(
@@ -7433,22 +7897,45 @@ export class SchedulingOrchestrator {
             p.models.some((m) => m.id === requestedModel),
         );
         if (matchedProvider) {
-          return { providerId: matchedProvider.id, modelId: requestedModel };
+          return {
+            providerId: matchedProvider.id,
+            modelId: requestedModel,
+            modelEffort: null as string | null,
+            decision: explorerTargetDecision,
+          };
         }
         return {
           providerId: settings.taskRouting.design?.providerId || settings.workerAgent,
           modelId: requestedModel,
+          modelEffort: settings.taskRouting.design?.effort?.trim() || null,
+          decision: explorerTargetDecision,
         };
       }
       if (settings.taskRouting.design?.enabled && settings.taskRouting.design.providerId) {
+        const designProvider = settings.taskRouting.design.providerId;
+        const designModel = settings.taskRouting.design.modelId.trim();
         return {
-          providerId: settings.taskRouting.design.providerId,
-          modelId: settings.taskRouting.design.modelId || settings.workerModel || null,
+          providerId: designProvider,
+          modelId:
+            designModel ||
+            (designProvider === settings.workerAgent
+              ? settings.workerModel || null
+              : null),
+          modelEffort: settings.taskRouting.design.effort?.trim() || null,
+          decision: explorerTargetDecision,
         };
       }
       return {
-        providerId: settings.workerAgent,
-        modelId: settings.workerModel || null,
+        providerId: explorerTargetDecision.resolved && explorerTargetDecision.selected
+          ? explorerTargetDecision.selected.providerId
+          : settings.workerAgent,
+        modelId: explorerTargetDecision.resolved && explorerTargetDecision.selected
+          ? explorerTargetDecision.selected.modelId || null
+          : settings.workerModel || null,
+        modelEffort: explorerTargetDecision.resolved && explorerTargetDecision.selected
+          ? explorerTargetDecision.selected.effort
+          : settings.workerEffort || null,
+        decision: explorerTargetDecision,
       };
     })();
 
@@ -7457,11 +7944,6 @@ export class SchedulingOrchestrator {
       projectId: payload.projectId,
     });
     const mcpHttpUrl = this.mcpGateway.getHttpMcpUrl(explorerToken);
-    const promptImages = this.attachments.listPromptImagesForTriggers(
-      payload.projectId,
-      [payload.triggerId],
-      payload.attachmentIds,
-    );
     const constraintsExcerpt = readLedgerExcerptReadOnly(projectRoot, "CONSTRAINTS.md", 2500);
     const stateDigestExcerpt = readLedgerExcerptReadOnly(projectRoot, "STATE_DIGEST.md", 2500);
     const repoMapExcerpt = (() => {
@@ -7554,33 +8036,154 @@ export class SchedulingOrchestrator {
     this.syncProjectThreadState(payload.projectId);
     this.deps.onBroadcastDispatchUpdated?.(payload.projectId);
 
+    const explorerRecoveryKey = `explorer:${payload.projectId}`;
+    const explorerVisitedPools = new Set<string>();
+    let expProviderId = t3Target.providerId;
+    let expModelId = t3Target.modelId;
+    let expEffort: string | null = t3Target.modelEffort ?? null;
+    let expDecision: DispatchDecisionRecord | null = t3Target.decision ?? null;
+
     try {
       const explorerInitialPrompt = appendPluginMcpPromptHints(
         initialPrompt,
         "explorer",
         this.mcpGateway.listAvailablePluginMcpServersForRole("explorer"),
       );
-      const handle = await this.driver.startSession({
-        projectId: payload.projectId,
-        role: "explorer",
-        providerId: t3Target.providerId,
-        modelId: t3Target.modelId,
-        cwd,
-        initialPrompt: explorerInitialPrompt,
-        ...(promptImages.length > 0 ? { images: promptImages } : {}),
-        mcpToken: explorerToken,
-        mcpHttpUrl,
-        sandboxPolicy: {
-          ...EXPLORER_SANDBOX_POLICY,
-          allowedWorkspaceRoot: cwd,
-          ...(promptImages.length > 0
-            ? { allowedReadOnlyPaths: promptImages.map((img) => img.absPath) }
-            : {}),
-        },
-        onSessionCreated: (sid) => {
-          explorerSessionId = sid;
-        },
-      });
+      let handle: { sessionId: string; text: string } | null = null;
+      for (let expHop = 0; expHop <= DEFAULT_MAX_HANDOFF_HOPS; expHop++) {
+        const effExpModel = await this.resolveEffectiveModelId(expProviderId, expModelId);
+        const proactiveExpCooldown = await this.getPoolCooldownForTarget(
+          expProviderId,
+          effExpModel,
+          settings,
+        );
+        if (proactiveExpCooldown) {
+          explorerVisitedPools.add(proactiveExpCooldown.quotaPoolKey);
+          const fo = await this.resolveFailoverForTarget({
+            currentProviderId: expProviderId,
+            currentModelId: effExpModel,
+            currentEffort: expEffort,
+            activity: "explore_decide",
+            difficulty: "high",
+            hasImages: promptImages.length > 0,
+            taskType: "design",
+            ticketModelTier: "t3",
+            settings,
+            visitedPools: explorerVisitedPools,
+            handoffCount: expHop,
+          });
+          if (!fo.switched) {
+            throw new Error(fo.userMessage);
+          }
+          expProviderId = fo.providerId;
+          expModelId = fo.modelId;
+          expEffort = fo.modelEffort ?? null;
+          expDecision = fo.dispatchDecision ?? null;
+        }
+
+        try {
+          recordExecutionEvent(this.deps.db, {
+            projectId: payload.projectId,
+            kind: "coordinator_plan_start",
+            fromNodeId: "user",
+            toNodeId: "explorer",
+            actorRole: "方案探索",
+            agentId: expProviderId,
+            modelId: expModelId,
+            effectiveModelLabel: expModelId || "默认模型",
+            title: "方案探索会话启动",
+            detailMd: payload.text.slice(0, 200),
+            status: "running",
+            ...(expDecision ? { payload: { dispatchDecision: expDecision } } : {}),
+          });
+          handle = await this.driver.startSession({
+            projectId: payload.projectId,
+            role: "explorer",
+            providerId: expProviderId,
+            modelId: expModelId,
+            ...(expEffort ? { modelEffort: expEffort } : {}),
+            cwd,
+            initialPrompt: explorerInitialPrompt,
+            ...(promptImages.length > 0 ? { images: promptImages } : {}),
+            mcpToken: explorerToken,
+            mcpHttpUrl,
+            sandboxPolicy: {
+              ...EXPLORER_SANDBOX_POLICY,
+              allowedWorkspaceRoot: cwd,
+              ...(promptImages.length > 0
+                ? { allowedReadOnlyPaths: promptImages.map((img) => img.absPath) }
+                : {}),
+            },
+            onSessionCreated: (sid) => {
+              explorerSessionId = sid;
+            },
+          });
+          this.recoveryTracker.clear(explorerRecoveryKey);
+          break;
+        } catch (expErr) {
+          if (expErr instanceof EffectShutdownAbortError || this.closed) {
+            throw expErr;
+          }
+          const msg = expErr instanceof Error ? expErr.message : String(expErr);
+          const poolId = this.extractPoolIdForTarget(expProviderId, effExpModel, msg);
+          const dec = await evaluateRecoveryDecision({
+            key: explorerRecoveryKey,
+            rateLimitKey: this.quotaCooldowns.buildPoolKey(expProviderId, poolId),
+            errorMessage: msg,
+            tracker: this.recoveryTracker,
+            connectivityProbe: this.connectivityProbe,
+            maxAutoHealRounds: 0,
+            treatRepeatedRateLimitAsCooldown:
+              settings.modelFallbackPolicy.treatRepeatedRateLimitAsCooldown,
+            networkBackoffBaseMs: this.deps.networkBackoffBaseMs,
+            networkBackoffMaxMs: this.deps.networkBackoffMaxMs,
+            maxNetworkWaitMs: this.deps.maxNetworkWaitMs,
+            authReprobeDelaysMs: this.deps.authReprobeDelaysMs,
+          });
+          if (dec.action === "wait_network") {
+            throw new EffectLaterError(dec.delayMs, dec.reason);
+          }
+          if (dec.action === "failover_quota") {
+            this.quotaCooldowns.markPoolExhausted({
+              providerId: expProviderId,
+              poolId,
+              lastError: msg,
+              resetHint: dec.resetHint,
+              cooldownMs: dec.suggestedCooldownMs,
+              source: "runtime_error",
+            });
+            explorerVisitedPools.add(this.quotaCooldowns.buildPoolKey(expProviderId, poolId));
+            const fo = await this.resolveFailoverForTarget({
+              currentProviderId: expProviderId,
+              currentModelId: effExpModel,
+              currentEffort: expEffort,
+              activity: "explore_decide",
+              difficulty: "high",
+              hasImages: promptImages.length > 0,
+              taskType: "design",
+              ticketModelTier: "t3",
+              settings,
+              visitedPools: explorerVisitedPools,
+              handoffCount: expHop,
+            });
+            if (fo.switched) {
+              if (explorerSessionId) {
+                await this.driver.stopSession(explorerSessionId).catch(() => undefined);
+                explorerSessionId = null;
+              }
+              expProviderId = fo.providerId;
+              expModelId = fo.modelId;
+              expEffort = fo.modelEffort ?? null;
+              expDecision = fo.dispatchDecision ?? null;
+              continue;
+            }
+          }
+          throw expErr;
+        }
+      }
+      if (!handle) {
+        throw new Error("方案探索未找到可用健康模型，已停止。");
+      }
       explorerSessionId = explorerSessionId ?? handle.sessionId;
       const revCtx = this.activeExploreRevisionContext.get(payload.projectId);
       const fallbackText = handle.text.trim();
@@ -7736,8 +8339,18 @@ export class SchedulingOrchestrator {
       return;
     }
 
-    // Proactive quota avoidance: skip cooled or below-buffer subscription pools before spawning a doomed CLI process
+    // Proactive quota & capability avoidance: skip cooled/below-buffer/incapable pools before spawning a doomed CLI process
     const preLaunchSettings = this.readSettingsSnapshot();
+    const prePendingInputs = this.engine.listPendingInputs(ticket.id);
+    const preLaunchTriggerIds = [
+      ...(ticket.originMessageId ? [ticket.originMessageId] : []),
+      ...prePendingInputs.map((inp) => inp.triggerId),
+    ];
+    const preLaunchImages = this.attachments.listPromptImagesForTriggers(
+      ticket.projectId,
+      preLaunchTriggerIds,
+    );
+    const hasPreLaunchImages = preLaunchImages.length > 0;
     const effectiveTicketModel = await this.resolveEffectiveModelId(
       ticket.providerId,
       ticket.modelId,
@@ -7747,12 +8360,39 @@ export class SchedulingOrchestrator {
       effectiveTicketModel,
       preLaunchSettings,
     );
-    if (proactiveCooldown) {
+    const preLaunchCapCheck =
+      hasPreLaunchImages || ticket.activityId === "image_create"
+        ? await this.resolveCapabilityDispatch({
+            settings: preLaunchSettings,
+            request: {
+              activity: ticket.activityId ?? "code_build",
+              difficulty: ticket.taskDifficulty ?? "medium",
+              requiredCapabilities: ticket.requiredCapabilities ?? [],
+              phase: "initial",
+              contextHints: {
+                ...(hasPreLaunchImages ? { hasImages: true } : {}),
+                explicitOverride: {
+                  providerId: ticket.providerId,
+                  modelId: effectiveTicketModel ?? "",
+                },
+              },
+              strictExplicitOverride: true,
+            },
+          })
+        : null;
+    if (proactiveCooldown || (preLaunchCapCheck && !preLaunchCapCheck.resolved)) {
       const { visitedPools, handoffCount } = this.collectTicketVisitedPools(ticket.id);
-      visitedPools.add(proactiveCooldown.quotaPoolKey);
+      if (proactiveCooldown) {
+        visitedPools.add(proactiveCooldown.quotaPoolKey);
+      }
       const fo = await this.resolveFailoverForTarget({
         currentProviderId: ticket.providerId,
         currentModelId: effectiveTicketModel,
+        currentEffort: ticket.modelEffort ?? null,
+        activity: ticket.activityId,
+        difficulty: ticket.taskDifficulty,
+        requiredCapabilities: ticket.requiredCapabilities,
+        hasImages: hasPreLaunchImages,
         taskType: ticket.taskType ?? "coding",
         ticketModelTier: ticket.modelTier,
         settings: preLaunchSettings,
@@ -7760,6 +8400,9 @@ export class SchedulingOrchestrator {
         handoffCount,
       });
       if (fo.switched) {
+        const reasonTag = proactiveCooldown
+          ? `proactive_cooldown:${proactiveCooldown.quotaPoolKey}`
+          : "capability_reroute";
         const inter = this.recordAndAnnounceWorkerHandoff({
           ticket,
           fromAssignmentId: assignment.id,
@@ -7768,14 +8411,21 @@ export class SchedulingOrchestrator {
           toProviderId: fo.providerId,
           toModelId: fo.modelId,
           toTier: fo.modelTier,
-          reason: `proactive_cooldown:${proactiveCooldown.quotaPoolKey}`,
-          detailText: `订阅池 ${proactiveCooldown.quotaPoolKey} 处于冷却/余量预警，启动前自动交接：${ticket.providerId}${effectiveTicketModel ? ` / ${effectiveTicketModel}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+          reason: reasonTag,
+          detailText: proactiveCooldown
+            ? `订阅池 ${proactiveCooldown.quotaPoolKey} 处于冷却/余量预警，启动前自动交接：${ticket.providerId}${effectiveTicketModel ? ` / ${effectiveTicketModel}` : ""} → ${fo.providerId} / ${fo.modelId}`
+            : `启动前能力校验自动路由：${ticket.providerId}${effectiveTicketModel ? ` / ${effectiveTicketModel}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+          dispatchDecision: fo.dispatchDecision ?? null,
         });
         this.engine.failoverTicket(ticket.id, {
           providerId: fo.providerId,
           modelId: fo.modelId,
+          modelEffort: fo.modelEffort ?? null,
           modelTier: fo.modelTier,
-          reason: proactiveCooldown.lastError || proactiveCooldown.quotaPoolKey,
+          dispatchDecision: fo.dispatchDecision ?? null,
+          reason: proactiveCooldown
+            ? proactiveCooldown.lastError || proactiveCooldown.quotaPoolKey
+            : fo.dispatchDecision?.reasonSummary || "capability_reroute",
           isCrossCliHandoff: fo.providerId !== ticket.providerId,
           handoffInteractionId: inter.id,
         });
@@ -7783,6 +8433,9 @@ export class SchedulingOrchestrator {
         return;
       }
 
+      if (fo.dispatchDecision) {
+        this.engine.updateTicketDispatchDecision(ticket.id, fo.dispatchDecision);
+      }
       const terminalTicket = this.engine.workerReport(ticket.id, {
         state: "failed",
         summary: fo.userMessage,
@@ -7793,7 +8446,7 @@ export class SchedulingOrchestrator {
         terminalTicket,
         "failed",
         fo.userMessage,
-        "quota_exhausted",
+        proactiveCooldown ? "quota_exhausted" : "terminal_failure",
       );
       this.projectTicketState(ticket.id);
       return;
@@ -8086,7 +8739,7 @@ export class SchedulingOrchestrator {
 
         const workerPrompt = [
           `你正在执行 GameStudio 工单 [${refreshedTicket.id}]：${refreshedTicket.title}`,
-          `- 岗位：${refreshedTicket.roleLabel}`,
+          `- 任务活动 / 聚焦方向：${refreshedTicket.roleLabel}`,
           `- 工作目录：${workerCwd}`,
           refreshedTicket.branchName
             ? `- 隔离分支：${refreshedTicket.branchName}（请完成改动与自测并 git commit 在当前分支，**禁止**直接修改主干分支）`
@@ -8780,24 +9433,42 @@ export class SchedulingOrchestrator {
         { settleRunningToolsAs: "failed" },
       );
 
-      if (classifyFailure(errMsg) === "quota_exhausted") {
-        const deliverSettings = this.readSettingsSnapshot();
-        const hint = parseQuotaResetHint(errMsg);
-        const effectiveWorkerModel = await this.resolveEffectiveModelId(
-          latest.providerId,
-          latest.modelId,
-        );
-        const poolId = this.extractPoolIdForTarget(
-          latest.providerId,
-          effectiveWorkerModel,
-          errMsg,
-        );
+      const deliverSettings = this.readSettingsSnapshot();
+      const effectiveWorkerModelForCheck = await this.resolveEffectiveModelId(
+        latest.providerId,
+        latest.modelId,
+      );
+      const deliverPoolId = this.extractPoolIdForTarget(
+        latest.providerId,
+        effectiveWorkerModelForCheck,
+        errMsg,
+      );
+      const deliverRecovery =
+        classifyFailure(errMsg) === "quota_exhausted"
+          ? {
+              action: "failover_quota" as const,
+              resetHint: parseQuotaResetHint(errMsg).resetHint,
+              suggestedCooldownMs: parseQuotaResetHint(errMsg).suggestedCooldownMs,
+            }
+          : await evaluateRecoveryDecision({
+              key: `deliver:${ticketId}`,
+              rateLimitKey: this.quotaCooldowns.buildPoolKey(latest.providerId, deliverPoolId),
+              errorMessage: errMsg,
+              tracker: this.recoveryTracker,
+              connectivityProbe: this.connectivityProbe,
+              maxAutoHealRounds: 0,
+              treatRepeatedRateLimitAsCooldown:
+                deliverSettings.modelFallbackPolicy.treatRepeatedRateLimitAsCooldown,
+            });
+      if (deliverRecovery.action === "failover_quota") {
+        const effectiveWorkerModel = effectiveWorkerModelForCheck;
+        const poolId = deliverPoolId;
         this.quotaCooldowns.markPoolExhausted({
           providerId: latest.providerId,
           poolId,
           lastError: errMsg,
-          resetHint: hint.resetHint,
-          cooldownMs: hint.suggestedCooldownMs,
+          resetHint: deliverRecovery.resetHint,
+          cooldownMs: deliverRecovery.suggestedCooldownMs,
           source: "runtime_error",
         });
         const { visitedPools, handoffCount } = this.collectTicketVisitedPools(ticketId);
@@ -8805,6 +9476,11 @@ export class SchedulingOrchestrator {
         const fo = await this.resolveFailoverForTarget({
           currentProviderId: latest.providerId,
           currentModelId: effectiveWorkerModel,
+          currentEffort: latest.modelEffort ?? null,
+          activity: latest.activityId,
+          difficulty: latest.taskDifficulty,
+          requiredCapabilities: latest.requiredCapabilities,
+          hasImages: followUpImages.length > 0,
           taskType: latest.taskType ?? "coding",
           ticketModelTier: latest.modelTier,
           settings: deliverSettings,
@@ -8814,10 +9490,19 @@ export class SchedulingOrchestrator {
 
         if (fo.switched && fo.mode === "same_cli_hot_switch" && this.driver.switchSessionModel) {
           const hotSwitched = await this.driver
-            .switchSessionModel(asg.driverSessionId, fo.modelId)
+            .switchSessionModel(asg.driverSessionId, fo.modelId, fo.modelEffort ?? null)
             .catch(() => false);
           if (hotSwitched) {
-            this.engine.updateAssignmentModel(ticketId, asg.id, fo.modelId, fo.modelTier);
+            this.engine.updateAssignmentModel(
+              ticketId,
+              asg.id,
+              fo.modelId,
+              fo.modelTier,
+              fo.modelEffort,
+            );
+            if (fo.dispatchDecision) {
+              this.engine.updateTicketDispatchDecision(ticketId, fo.dispatchDecision);
+            }
             const inter = this.recordAndAnnounceWorkerHandoff({
               ticket: latest,
               fromAssignmentId: asg.id,
@@ -8826,8 +9511,9 @@ export class SchedulingOrchestrator {
               toProviderId: fo.providerId,
               toModelId: fo.modelId,
               toTier: fo.modelTier,
-              reason: `quota_exhausted:${hint.resetHint ?? "limit"}`,
+              reason: `quota_exhausted:${deliverRecovery.resetHint ?? "limit"}`,
               detailText: `同 CLI 会话内无损热切换模型：${latest.providerId}${latest.modelId ? ` / ${latest.modelId}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+              dispatchDecision: fo.dispatchDecision ?? null,
             });
             attachTargetAssignmentToInteraction(this.deps.db, inter.id, {
               toAssignmentId: asg.id,
@@ -8885,13 +9571,16 @@ export class SchedulingOrchestrator {
             toProviderId: fo.providerId,
             toModelId: fo.modelId,
             toTier: fo.modelTier,
-            reason: `quota_exhausted:${hint.resetHint ?? "limit"}`,
+            reason: `quota_exhausted:${deliverRecovery.resetHint ?? "limit"}`,
             detailText: `订阅额度达上限，追单自动交接：${latest.providerId}${latest.modelId ? ` / ${latest.modelId}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+            dispatchDecision: fo.dispatchDecision ?? null,
           });
           this.engine.failoverTicket(ticketId, {
             providerId: fo.providerId,
             modelId: fo.modelId,
+            modelEffort: fo.modelEffort ?? null,
             modelTier: fo.modelTier,
+            dispatchDecision: fo.dispatchDecision ?? null,
             reason: errMsg,
             isCrossCliHandoff: fo.providerId !== latest.providerId,
             handoffInteractionId: inter.id,
@@ -9330,9 +10019,26 @@ export class SchedulingOrchestrator {
   private async runIntegratorSession(
     projectId: string,
     ctx: IntegratorContext,
+    quotaRetryUsed = false,
   ): Promise<IntegratorResult> {
     const settings = this.readSettingsSnapshot();
     const providers = await this.driver.listProviders(false).catch(() => []);
+    const usageSummary = this.usageSummaryProvider
+      ? await this.usageSummaryProvider().catch(() => null)
+      : null;
+    const profilesByProvider = new Map<
+      string,
+      ReturnType<typeof resolveProviderFailoverProfile>
+    >();
+    for (const p of providers) {
+      profilesByProvider.set(
+        p.id,
+        resolveProviderFailoverProfile(
+          this.driver.getProviderDescriptor?.(p.id) ?? null,
+          p.id,
+        ),
+      );
+    }
     const previousTarget = this.lastIntegratorTargetByTicket.get(ctx.ticket.id) ?? null;
     const isEscalated = Boolean(ctx.escalated);
     const resolvedTarget = resolveIntegratorTarget({
@@ -9342,7 +10048,15 @@ export class SchedulingOrchestrator {
       settings,
       providers,
       cooldowns: this.quotaCooldowns,
+      usageSummary,
+      profilesByProvider,
     });
+    if (resolvedTarget.dispatchDecision) {
+      this.engine.updateTicketDispatchDecision(
+        ctx.ticket.id,
+        resolvedTarget.dispatchDecision,
+      );
+    }
     const modelInfo: IntegratorModelInfo = {
       providerId: resolvedTarget.providerId,
       modelId: resolvedTarget.modelId,
@@ -9533,12 +10247,23 @@ export class SchedulingOrchestrator {
           : new EffectShutdownAbortError("Server shutting down");
       }
       const msg = err instanceof Error ? err.message : String(err);
+      const integPoolId = this.extractPoolIdForTarget(
+        resolvedTarget.providerId,
+        resolvedTarget.modelId,
+        msg,
+      );
       const decision = await evaluateRecoveryDecision({
         key: integRecoveryKey,
+        rateLimitKey: this.quotaCooldowns.buildPoolKey(
+          resolvedTarget.providerId,
+          integPoolId,
+        ),
         errorMessage: msg,
         tracker: this.recoveryTracker,
         connectivityProbe: this.connectivityProbe,
         maxAutoHealRounds: 0,
+        treatRepeatedRateLimitAsCooldown:
+          settings.modelFallbackPolicy.treatRepeatedRateLimitAsCooldown,
         networkBackoffBaseMs: this.deps.networkBackoffBaseMs,
         networkBackoffMaxMs: this.deps.networkBackoffMaxMs,
         maxNetworkWaitMs: this.deps.maxNetworkWaitMs,
@@ -9546,6 +10271,24 @@ export class SchedulingOrchestrator {
       });
       if (decision.action === "wait_network") {
         throw new EffectLaterError(decision.delayMs, decision.reason);
+      }
+      if (decision.action === "failover_quota") {
+        this.quotaCooldowns.markPoolExhausted({
+          providerId: resolvedTarget.providerId,
+          poolId: integPoolId,
+          lastError: msg,
+          resetHint: decision.resetHint,
+          cooldownMs: decision.suggestedCooldownMs,
+          source: "runtime_error",
+        });
+        if (!quotaRetryUsed && settings.modelFallbackPolicy.enabled) {
+          if (integratorSessionId) {
+            await this.driver.stopSession(integratorSessionId).catch(() => undefined);
+            integratorSessionId = null;
+          }
+          this.mcpGateway.revokeToken(integratorToken);
+          return this.runIntegratorSession(projectId, ctx, true);
+        }
       }
       return {
         resolved: false,
@@ -10329,12 +11072,20 @@ export class SchedulingOrchestrator {
 
     const errorMessage =
       rawErr instanceof Error ? rawErr.message : String(rawErr);
+    const workerPoolId = this.extractPoolIdForTarget(
+      ticket.providerId,
+      ticket.modelId,
+      errorMessage,
+    );
     const decision = await evaluateRecoveryDecision({
       key: ticketId,
+      rateLimitKey: this.quotaCooldowns.buildPoolKey(ticket.providerId, workerPoolId),
       errorMessage,
       tracker: this.recoveryTracker,
       connectivityProbe: this.connectivityProbe,
       maxAutoHealRounds: settings.maxAutoHealRounds,
+      treatRepeatedRateLimitAsCooldown:
+        settings.modelFallbackPolicy.treatRepeatedRateLimitAsCooldown,
       networkBackoffBaseMs: this.deps.networkBackoffBaseMs,
       networkBackoffMaxMs: this.deps.networkBackoffMaxMs,
       maxNetworkWaitMs: this.deps.maxNetworkWaitMs,
@@ -10364,9 +11115,20 @@ export class SchedulingOrchestrator {
 
       const { visitedPools, handoffCount } = this.collectTicketVisitedPools(ticketId);
       visitedPools.add(this.quotaCooldowns.buildPoolKey(ticket.providerId, poolId));
+      const hasTicketImages =
+        ticket.originMessageId
+          ? this.attachments.listPromptImagesForTriggers(ticket.projectId, [
+              ticket.originMessageId,
+            ]).length > 0
+          : false;
       const fo = await this.resolveFailoverForTarget({
         currentProviderId: ticket.providerId,
         currentModelId: effectiveWorkerModel,
+        currentEffort: ticket.modelEffort ?? null,
+        activity: ticket.activityId,
+        difficulty: ticket.taskDifficulty,
+        requiredCapabilities: ticket.requiredCapabilities,
+        hasImages: hasTicketImages,
         taskType: ticket.taskType ?? "coding",
         ticketModelTier: ticket.modelTier,
         settings,
@@ -10386,17 +11148,24 @@ export class SchedulingOrchestrator {
           toTier: fo.modelTier,
           reason: `quota_exhausted:${decision.resetHint ?? "limit"}`,
           detailText: `${isCrossCli ? "跨 CLI 同源上下文接力" : "同 CLI 备选池切换"}：${ticket.providerId}${ticket.modelId ? ` / ${ticket.modelId}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+          dispatchDecision: fo.dispatchDecision ?? null,
         });
         this.engine.failoverTicket(ticketId, {
           providerId: fo.providerId,
           modelId: fo.modelId,
+          modelEffort: fo.modelEffort ?? null,
           modelTier: fo.modelTier,
+          dispatchDecision: fo.dispatchDecision ?? null,
           reason: decision.userMessage,
           isCrossCliHandoff: isCrossCli,
           handoffInteractionId: inter.id,
         });
         this.projectTicketState(ticketId);
         return;
+      }
+
+      if (fo.dispatchDecision) {
+        this.engine.updateTicketDispatchDecision(ticketId, fo.dispatchDecision);
       }
 
       const latestAfter = this.engine.getTicket(ticketId);

@@ -3,11 +3,16 @@ import type { FastifyInstance } from "fastify";
 import { sendRangeAwareFile } from "../range-stream.js";
 import { z } from "zod";
 import {
+  ActivityRoutingConfigSchema,
   ArchiveBoardItemSchema,
   BatchCleanupBoardItemsSchema,
+  CapabilityPoolsConfigSchema,
   ConvertReportAnnotationsInputSchema,
   CreateReportAnnotationInputSchema,
   DISPATCH_IMAGE_MAX_BYTES,
+  DispatchActivityIdSchema,
+  DispatchPresetSchema,
+  DispatchRequestPhaseSchema,
   ExploreOpenQuestionSchema,
   ExplorePlanStatusSchema,
   ExploreTodoTaskSchema,
@@ -23,11 +28,14 @@ import {
   ListReportAnnotationsQuerySchema,
   ListTaskReportsQuerySchema,
   ManualHandoffRequestSchema,
+  ModelCapabilityIdSchema,
+  ModelCatalogOverrideSchema,
   ModelFallbackPolicySchema,
   OutputLanguageSchema,
   ProjectEngineTypeSchema,
   ProjectHookRuleSchema,
   ProjectHooksConfigSchema,
+  ProviderCapabilityIdSchema,
   ResolveDispatchDecisionSchema,
   RestoreBoardItemsSchema,
   SaveKnowledgeFileSchema,
@@ -35,6 +43,7 @@ import {
   SendGlobalDispatchMessageSchema,
   SendWorkerMessageSchema,
   StudioGlobalBoardQuerySchema,
+  TaskDifficultySchema,
   TaskTypeRoutingConfigSchema,
   TasteProfileCategorySchema,
   UpdateKnowledgeAdmissionSchema,
@@ -79,6 +88,56 @@ const UpdateStudioSettingsSchema = z.object({
   mergeStrategy: z.enum(["no_ff", "squash"]).optional(),
   taskRouting: TaskTypeRoutingConfigSchema.optional(),
   modelFallbackPolicy: ModelFallbackPolicySchema.partial().optional(),
+  dispatchSchemaVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+  dispatchPreset: DispatchPresetSchema.optional(),
+  modelCatalogOverrides: z.record(z.string(), ModelCatalogOverrideSchema).optional(),
+  capabilityPools: CapabilityPoolsConfigSchema.optional(),
+  activityRouting: ActivityRoutingConfigSchema.optional(),
+});
+
+const PatchModelCatalogBodySchema = z.object({
+  overrides: z
+    .record(z.string().trim().min(1).max(320), ModelCatalogOverrideSchema.nullable())
+    .optional(),
+  replaceAll: z.boolean().optional(),
+});
+
+const SimulateDispatchBodySchema = z.object({
+  activity: DispatchActivityIdSchema,
+  difficulty: TaskDifficultySchema.optional(),
+  requiredCapabilities: z.array(ModelCapabilityIdSchema).max(16).optional(),
+  preferredCapabilities: z.array(ModelCapabilityIdSchema).max(16).optional(),
+  requiredCliCapabilities: z.array(ProviderCapabilityIdSchema).max(8).optional(),
+  hasImages: z.boolean().optional(),
+  estimatedContextTokens: z.number().int().nonnegative().optional(),
+  phase: DispatchRequestPhaseSchema.optional().default("initial"),
+  currentTarget: z
+    .object({
+      providerId: z.string().trim().min(1).max(120),
+      modelId: z.string().nullable(),
+      effort: z.string().nullable().optional(),
+    })
+    .optional(),
+  explicitOverride: z
+    .object({
+      providerId: z.string().trim().min(1).max(120),
+      modelId: z.string().trim().max(200).optional(),
+      effort: z.string().trim().max(40).optional(),
+    })
+    .nullable()
+    .optional(),
+  heterogeneousFrom: z
+    .object({
+      providerId: z.string().trim().min(1).max(120),
+      modelId: z.string().nullable(),
+    })
+    .optional(),
+  simulateCooledPools: z.array(z.string().trim().min(1).max(200)).max(32).optional(),
+  visitedPools: z.array(z.string().trim().min(1).max(200)).max(32).optional(),
+  dailyBudgetExceeded: z.boolean().optional(),
+  allowTextFallbackForImages: z.boolean().optional(),
+  allowUpwardTierBorrow: z.boolean().optional(),
+  allowFreeTier: z.boolean().optional(),
 });
 
 const ReflectEvolutionSchema = z
@@ -226,6 +285,72 @@ export async function registerDispatchRoutes(
     return ctx.systemFontsService.listSystemFonts(forceRefresh);
   });
 
+  app.get("/api/runtime/model-catalog", { preHandler: userGuard }, async (req) => {
+    const query = (req.query ?? {}) as { refresh?: string };
+    const forceRefresh = query.refresh === "1" || query.refresh === "true";
+    return ctx.dispatcherService.getModelCatalog(forceRefresh);
+  });
+
+  app.patch(
+    "/api/runtime/model-catalog",
+    { preHandler: requirePermission(ctx, "governance_manage") },
+    async (req) => {
+      const body = validateInput(PatchModelCatalogBodySchema, req.body ?? {});
+      return ctx.dispatcherService.updateModelCatalogOverrides(body);
+    },
+  );
+
+  app.post(
+    "/api/studio/dispatch/simulate",
+    { preHandler: userGuard },
+    async (req) => {
+      const body = validateInput(SimulateDispatchBodySchema, req.body ?? {});
+      const decision = await ctx.dispatcherService.simulateDispatch(
+        {
+          activity: body.activity,
+          ...(body.difficulty ? { difficulty: body.difficulty } : {}),
+          ...(body.requiredCapabilities
+            ? { requiredCapabilities: body.requiredCapabilities }
+            : {}),
+          ...(body.preferredCapabilities
+            ? { preferredCapabilities: body.preferredCapabilities }
+            : {}),
+          ...(body.requiredCliCapabilities
+            ? { requiredCliCapabilities: body.requiredCliCapabilities }
+            : {}),
+          phase: body.phase,
+          ...(body.currentTarget ? { currentTarget: body.currentTarget } : {}),
+          ...(body.visitedPools ? { visitedPools: body.visitedPools } : {}),
+          ...(body.allowTextFallbackForImages !== undefined
+            ? { allowTextFallbackForImages: body.allowTextFallbackForImages }
+            : {}),
+          ...(body.allowUpwardTierBorrow !== undefined
+            ? { allowUpwardTierBorrow: body.allowUpwardTierBorrow }
+            : {}),
+          ...(body.allowFreeTier !== undefined
+            ? { allowFreeTier: body.allowFreeTier }
+            : {}),
+          contextHints: {
+            ...(body.hasImages !== undefined ? { hasImages: body.hasImages } : {}),
+            ...(body.estimatedContextTokens !== undefined
+              ? { estimatedContextTokens: body.estimatedContextTokens }
+              : {}),
+            ...(body.heterogeneousFrom
+              ? { heterogeneousFrom: body.heterogeneousFrom }
+              : {}),
+            ...(body.explicitOverride !== undefined
+              ? { explicitOverride: body.explicitOverride }
+              : {}),
+          },
+        },
+        {
+          simulateCooledPools: body.simulateCooledPools,
+          dailyBudgetExceeded: body.dailyBudgetExceeded,
+        },
+      );
+      return { decision };
+    },
+  );
   app.get("/api/runtime/usage", { preHandler: userGuard }, async (req) => {
     const query = validateInput(GetSubscriptionUsageQuerySchema, req.query ?? {});
     const forceRefresh = query.refresh === "1" || query.refresh === "true";

@@ -916,7 +916,7 @@ export function ProjectCapabilitiesView({
       : "能力库";
 
   const headerSubtitle = isStudioMode
-    ? "跨项目复用的工作室级能力资产、可执行工具清单与完整规范；各项目派单时按引擎与角色自动装载。"
+    ? "跨项目复用的工作室级能力资产、可执行工具清单与完整规范；各项目派单时按引擎与任务活动自动装载。"
     : isProjectMode
       ? "仅归属当前项目的专属约定与本地同步能力；工作室共享能力已收口至左侧「工作室通用 · 通用能力库」。"
       : "浏览能力包完整规范、可执行工具清单与运行就绪状态，支持一键运行校验与产物预览。";
@@ -2266,7 +2266,7 @@ export function ProjectCapabilitiesView({
                           <StudioHelpTip
                             testId="capabilities-layers-help"
                             title="分层装载 (L0 / L1 / L2)"
-                            content="L0 摘要用于派单检索匹配，L1 规范正文按岗位自动注入，L2 深度参考手册按需展开。"
+                            content="L0 摘要用于派单检索匹配，L1 规范正文按任务活动自动注入，L2 深度参考手册按需展开。"
                           />
                         </span>
                       )}

@@ -441,9 +441,12 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     // 3. models
     await user.click(within(settingsView).getByTestId("settings-nav-models"));
     expect(within(settingsView).getByTestId("settings-section-title")).toHaveTextContent("CLI 与模型");
+    expect(within(settingsView).getByTestId("settings-dispatch-preset-card")).toBeInTheDocument();
     expect(within(settingsView).getByTestId("settings-cli-providers-card")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-default-models-card")).toBeInTheDocument();
-    expect(within(settingsView).getByTestId("settings-task-routing-card")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-capability-ladders-card")).toBeInTheDocument();
+    expect(within(settingsView).getByTestId("settings-activity-routing-card")).toBeInTheDocument();
+    expect(within(settingsView).queryByTestId("settings-default-models-card")).toBeNull();
+    expect(within(settingsView).queryByTestId("settings-task-routing-card")).toBeNull();
     expect(within(settingsView).queryByTestId("settings-merge-card")).toBeNull();
     expect(within(settingsView).queryByTestId("settings-model-failover-card")).toBeNull();
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
@@ -566,24 +569,23 @@ describe("2. Settings Center IA Reachability, Non-Mixing, Search & Dirty Preserv
     // Auto-save persists immediately across models & dispatch without any manual Save button
     await user.click(within(settingsView).getByTestId("settings-nav-models"));
     expect(within(settingsView).queryByTestId("save-studio-settings-button")).toBeNull();
-    await selectStudioOption(
-      user,
-      within(settingsView).getByTestId("settings-worker-model"),
-      "opencode-go/qwen3.8-max",
-    );
+    await user.click(within(settingsView).getByTestId("settings-ladder-add-coding:medium"));
+    const codingModelSel = within(settingsView).getByTestId("settings-ladder-model-coding:medium-1");
+    await selectStudioOption(user, codingModelSel, "opencode-go/qwen3.8-max");
     await waitFor(() => {
-      expect(patchCalls.some((c) => c.workerModel === "opencode-go/qwen3.8-max")).toBe(true);
+      expect(
+        patchCalls.some((c) => {
+          const pools = c.capabilityPools as Record<string, Array<{ modelId: string }>> | undefined;
+          return pools?.["coding:medium"]?.some((item) => item.modelId === "opencode-go/qwen3.8-max");
+        }),
+      ).toBe(true);
     });
 
     await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
     expect(within(settingsView).queryByTestId("save-studio-settings-button")).toBeNull();
     await user.click(within(settingsView).getByTestId("settings-merge-auto-l0"));
     await waitFor(() => {
-      expect(
-        patchCalls.some(
-          (c) => c.workerModel === "opencode-go/qwen3.8-max" && c.mergeAutoL0 === false,
-        ),
-      ).toBe(true);
+      expect(patchCalls.some((c) => c.mergeAutoL0 === false)).toBe(true);
     });
 
     await user.click(within(settingsView).getByTestId("settings-nav-appearance"));

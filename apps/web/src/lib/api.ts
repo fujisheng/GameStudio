@@ -4,6 +4,8 @@ import type {
   Artifact,
   BlindReviewResult,
   Blocker,
+  ActivityRoutingConfig,
+  CapabilityPoolsConfig,
   CapabilityCategory,
   ChatInteractionMode,
   ChatQuote,
@@ -20,7 +22,12 @@ import type {
   DiscussionMessage,
   DiscussionMode,
   DiscussionStatus,
+  DispatchActivityId,
   DispatchAttachment,
+  DispatchDecisionRecord,
+  DispatchPreset,
+  DispatchRequestPhase,
+  EffectiveModelCatalogEntry,
   ExecutionModelSource,
   ExploreOpenQuestion,
   ExplorePlan,
@@ -112,12 +119,19 @@ import type {
   RunnerProjectBinding,
   SchedulingTaskType,
   ManualHandoffRequest,
+  ModelCapabilityId,
+  ModelCatalogOverride,
+  ModelCatalogOverrides,
   ModelFallbackPolicy,
   ModelFallbackTarget,
   ModelSwitchMode,
+  NormalizedActivityRoutingConfig,
+  NormalizedCapabilityPoolsConfig,
   PendingCoordinatorSwitch,
+  ProviderCapabilityId,
   QuotaPoolCooldown,
   SchedulingInteraction,
+  TaskDifficulty,
   SenderKind,
   CapabilityDoctorReport,
   CapabilityRunRequest,
@@ -571,12 +585,70 @@ export interface DiscoveredProviderInfo {
   version: string | null;
   supportsHttpMcp: boolean;
   supportsStdioMcp: boolean;
+  supportsImagePrompt?: boolean;
+  capabilities?: ProviderCapabilityId[];
   modes?: string[];
   defaultModelId?: string | null;
   thoughtConfigOptionId?: string | null;
   supportsEffort?: boolean;
   models?: DiscoveredProviderModel[];
   error?: string | null;
+}
+
+export interface ProviderCatalogSummary {
+  id: string;
+  displayName: string;
+  available: boolean;
+  version: string | null;
+  supportsHttpMcp: boolean;
+  supportsStdioMcp: boolean;
+  supportsImagePrompt: boolean;
+  supportsEffort: boolean;
+  defaultModelId: string | null;
+  capabilities: ProviderCapabilityId[];
+  modelCount: number;
+  error?: string | null;
+}
+
+export interface EffectiveModelCatalogResponse {
+  providers: ProviderCatalogSummary[];
+  models: EffectiveModelCatalogEntry[];
+  overrides: ModelCatalogOverrides;
+  dispatchSchemaVersion: 1 | 2;
+  dispatchPreset: DispatchPreset;
+  capabilityPools: NormalizedCapabilityPoolsConfig;
+  activityRouting: NormalizedActivityRoutingConfig;
+}
+
+export interface SimulateDispatchPayload {
+  activity: DispatchActivityId;
+  difficulty?: TaskDifficulty;
+  requiredCapabilities?: ModelCapabilityId[];
+  preferredCapabilities?: ModelCapabilityId[];
+  requiredCliCapabilities?: ProviderCapabilityId[];
+  hasImages?: boolean;
+  estimatedContextTokens?: number;
+  phase?: DispatchRequestPhase;
+  currentTarget?: {
+    providerId: string;
+    modelId: string | null;
+    effort?: string | null;
+  };
+  explicitOverride?: {
+    providerId: string;
+    modelId?: string;
+    effort?: string;
+  } | null;
+  heterogeneousFrom?: {
+    providerId: string;
+    modelId: string | null;
+  };
+  simulateCooledPools?: string[];
+  visitedPools?: string[];
+  dailyBudgetExceeded?: boolean;
+  allowTextFallbackForImages?: boolean;
+  allowUpwardTierBorrow?: boolean;
+  allowFreeTier?: boolean;
 }
 
 export interface RuntimeStatus {
@@ -824,6 +896,11 @@ export interface StudioSettings {
   mergeStrategy?: "no_ff" | "squash";
   taskRouting?: Record<SchedulingTaskType, TaskTypeRoutingRule>;
   modelFallbackPolicy?: ModelFallbackPolicy;
+  dispatchSchemaVersion?: 1 | 2;
+  dispatchPreset?: DispatchPreset;
+  modelCatalogOverrides?: ModelCatalogOverrides;
+  capabilityPools?: NormalizedCapabilityPoolsConfig;
+  activityRouting?: NormalizedActivityRoutingConfig;
   updatedAt: number;
 }
 
@@ -3107,6 +3184,36 @@ export const api = {
     }>(`/api/runtime/providers${query}`);
   },
 
+  getModelCatalog(refresh = false) {
+    const query = refresh ? "?refresh=1" : "";
+    return requestJson<EffectiveModelCatalogResponse>(
+      `/api/runtime/model-catalog${query}`,
+    );
+  },
+
+  patchModelCatalog(body: {
+    overrides?: Record<string, ModelCatalogOverride | null>;
+    replaceAll?: boolean;
+  }) {
+    return requestJson<EffectiveModelCatalogResponse>(
+      "/api/runtime/model-catalog",
+      {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
+  simulateDispatch(body: SimulateDispatchPayload) {
+    return requestJson<{ decision: DispatchDecisionRecord }>(
+      "/api/studio/dispatch/simulate",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    );
+  },
+
   getSystemFonts(refresh = false) {
     const query = refresh ? "?refresh=1" : "";
     return requestJson<import("@gamestudio/protocol").SystemFontsResponse>(
@@ -3264,6 +3371,11 @@ export const api = {
       mergeStrategy: "no_ff" | "squash";
       taskRouting: TaskTypeRoutingConfig;
       modelFallbackPolicy: Partial<ModelFallbackPolicy>;
+      dispatchSchemaVersion: 1 | 2;
+      dispatchPreset: DispatchPreset;
+      modelCatalogOverrides: ModelCatalogOverrides;
+      capabilityPools: CapabilityPoolsConfig;
+      activityRouting: ActivityRoutingConfig;
     }>,
   ) {
     return requestJson<{

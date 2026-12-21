@@ -3,10 +3,12 @@ import http from "node:http";
 import { z } from "zod";
 import {
   DEFAULT_OUTPUT_LANGUAGE,
+  DISPATCH_ACTIVITY_IDS,
   DependencyBarrierModeSchema,
   DependencyBarrierScopeSchema,
   DependencyConditionSchema,
   DependencyFailurePolicySchema,
+  DispatchActivityIdSchema,
   ExploreTodoTaskSchema,
   GlobalCoordCreateProjectArgsSchema,
   GlobalCoordGetTicketReportArgsSchema,
@@ -16,9 +18,11 @@ import {
   GlobalCoordRetryTicketArgsSchema,
   GlobalCoordUpdateProjectStatusArgsSchema,
   GlobalRouteDecisionItemSchema,
+  ModelCapabilityIdSchema,
   SCHEDULING_TASK_TYPES,
   SchedulingTaskTypeSchema,
   TASK_REPORT_TYPES,
+  TaskDifficultySchema,
   TaskReportPayloadSchema,
   TicketDependencySpecSchema,
   auditCoordinatorBoundary,
@@ -28,6 +32,7 @@ import {
   parseTaskReportPayloadLenient,
   resolveTaskReportType,
   type BlindReviewResult,
+  type DispatchActivityId,
   ExploreOpenQuestionSchema,
   type ExploreOpenQuestion,
   type ExplorePlan,
@@ -40,9 +45,11 @@ import {
   type GlobalCoordRetryTicketArgs,
   type GlobalCoordUpdateProjectStatusArgs,
   type GlobalRouteDecisionItem,
+  type ModelCapabilityId,
   type OutputLanguage,
   type ProducerUtterance,
   type SchedulingTaskType,
+  type TaskDifficulty,
   type TaskReportPayload,
 } from "@gamestudio/protocol";
 import type { SchedulingEngine } from "./scheduling-engine.js";
@@ -234,6 +241,8 @@ export interface SchedulingMcpCallbacks {
     targetProviderId?: string;
     targetModelId?: string;
     targetTaskType?: SchedulingTaskType;
+    targetActivity?: DispatchActivityId;
+    requiredCapabilities?: ModelCapabilityId[];
     focusFiles?: string[];
   }) => Promise<{
     interactionId: string;
@@ -249,6 +258,8 @@ export interface SchedulingMcpCallbacks {
     focusAreas?: string[];
     targetProviderId?: string;
     targetModelId?: string;
+    requiredCapabilities?: ModelCapabilityId[];
+    visualReview?: boolean;
   }) => Promise<BlindReviewResult>;
   onWorkerDelegateStage?: (input: {
     projectId: string;
@@ -257,6 +268,9 @@ export interface SchedulingMcpCallbacks {
     handoffSummary: string;
     nextStageMandate: string;
     targetTaskType?: SchedulingTaskType;
+    targetActivity?: DispatchActivityId;
+    difficulty?: TaskDifficulty;
+    requiredCapabilities?: ModelCapabilityId[];
     targetProviderId?: string;
     targetModelId?: string;
   }) => Promise<{
@@ -327,6 +341,9 @@ const CoordRouteItemSchema = z.discriminatedUnion("kind", [
     mandate: z.string().min(1),
     roleLabel: z.string().optional(),
     taskType: SchedulingTaskTypeSchema.optional(),
+    activity: DispatchActivityIdSchema.optional(),
+    difficulty: TaskDifficultySchema.optional(),
+    requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
     workspaceMode: z.enum(["isolated_worktree", "serial_shared"]).optional(),
     localKey: z.string().trim().min(1).max(80).optional(),
     dependsOn: z.array(z.string()).optional(),
@@ -574,6 +591,8 @@ function normalizeCoordRouteArgs(
         "mandate",
         "roleLabel",
         "taskType",
+        "activity",
+        "difficulty",
         "workspaceMode",
         "localKey",
         "providerId",
@@ -602,6 +621,8 @@ function normalizeGlobalCoordRouteArgs(
         "mandate",
         "roleLabel",
         "taskType",
+        "activity",
+        "difficulty",
         "workspaceMode",
         "localKey",
         "providerId",
@@ -805,6 +826,8 @@ const WorkerConsultPeerArgsSchema = z.object({
   targetProviderId: z.string().trim().max(120).optional(),
   targetModelId: z.string().trim().max(200).optional(),
   targetTaskType: SchedulingTaskTypeSchema.optional(),
+  targetActivity: DispatchActivityIdSchema.optional(),
+  requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
   focusFiles: z.array(z.string().trim().min(1)).max(12).optional(),
 });
 
@@ -813,12 +836,17 @@ const WorkerRequestReviewArgsSchema = z.object({
   focusAreas: z.array(z.string().trim().min(1)).max(8).optional(),
   targetProviderId: z.string().trim().max(120).optional(),
   targetModelId: z.string().trim().max(200).optional(),
+  requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
+  visualReview: z.boolean().optional(),
 });
 
 const WorkerDelegateStageArgsSchema = z.object({
   handoffSummary: z.string().trim().min(1).max(4000),
   nextStageMandate: z.string().trim().min(1).max(4000),
   targetTaskType: SchedulingTaskTypeSchema.optional(),
+  targetActivity: DispatchActivityIdSchema.optional(),
+  difficulty: TaskDifficultySchema.optional(),
+  requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
   targetProviderId: z.string().trim().max(120).optional(),
   targetModelId: z.string().trim().max(200).optional(),
 });
@@ -922,7 +950,22 @@ const COORDINATOR_TOOLS: McpToolDefinition[] = [
                 type: "string",
                 enum: [...SCHEDULING_TASK_TYPES],
                 description:
-                  "可选任务类型（design / coding / frontend_ui / art_audio / qa_verify / docs_ops / integration），用于按工作室路由规则自动匹配 CLI 与模型",
+                  "可选兼容任务类型（design / coding / frontend_ui / art_audio / qa_verify / docs_ops / integration）",
+              },
+              activity: {
+                type: "string",
+                enum: [...DISPATCH_ACTIVITY_IDS],
+                description: "可选任务活动（dispatch_coordinate / explore_decide / code_build / ui_visual / verify_review / merge_resolve / image_create / quick_assist）",
+              },
+              difficulty: {
+                type: "string",
+                enum: ["low", "medium", "high"],
+                description: "可选任务难度（low / medium / high）",
+              },
+              requiredCapabilities: {
+                type: "array",
+                items: { type: "string" },
+                description: "可选附加硬性模型能力需求（如 vision / image_generation / reasoning / long_context）",
               },
               workspaceMode: { type: "string", enum: ["isolated_worktree", "serial_shared"] },
               localKey: {
@@ -1183,6 +1226,9 @@ const GLOBAL_COORDINATOR_TOOLS: McpToolDefinition[] = [
               mandate: { type: "string" },
               roleLabel: { type: "string" },
               taskType: { type: "string", enum: [...SCHEDULING_TASK_TYPES] },
+              activity: { type: "string", enum: [...DISPATCH_ACTIVITY_IDS] },
+              difficulty: { type: "string", enum: ["low", "medium", "high"] },
+              requiredCapabilities: { type: "array", items: { type: "string" } },
               workspaceMode: { type: "string", enum: ["isolated_worktree", "serial_shared"] },
               localKey: { type: "string", description: "可选：同项目同批临时键，供 dependsOnKeys 引用" },
               dependsOn: {
@@ -1658,6 +1704,8 @@ const WORKER_TOOLS: McpToolDefinition[] = [
         targetProviderId: { type: "string" },
         targetModelId: { type: "string" },
         targetTaskType: { type: "string", enum: [...SCHEDULING_TASK_TYPES] },
+        targetActivity: { type: "string", enum: [...DISPATCH_ACTIVITY_IDS] },
+        requiredCapabilities: { type: "array", items: { type: "string" } },
         focusFiles: { type: "array", items: { type: "string" } },
       },
     },
@@ -1673,13 +1721,15 @@ const WORKER_TOOLS: McpToolDefinition[] = [
         focusAreas: { type: "array", items: { type: "string" } },
         targetProviderId: { type: "string" },
         targetModelId: { type: "string" },
+        requiredCapabilities: { type: "array", items: { type: "string" } },
+        visualReview: { type: "boolean" },
       },
     },
   },
   {
     name: "worker_delegate_stage",
     description:
-      "在当前阶段提交完毕后，把同一隔离 Worktree 单写者安全交棒给更擅长下一阶段（如前端 UI / 测试 / 美术）的目标 CLI/模型继续完成并合入。",
+      "在当前阶段提交完毕后，把同一隔离 Worktree 单写者安全交棒给更擅长下一阶段（如前端 UI / 测试 / 视觉资产）的目标 CLI/模型继续完成并合入。",
     inputSchema: {
       type: "object",
       required: ["handoffSummary", "nextStageMandate"],
@@ -1687,6 +1737,9 @@ const WORKER_TOOLS: McpToolDefinition[] = [
         handoffSummary: { type: "string" },
         nextStageMandate: { type: "string" },
         targetTaskType: { type: "string", enum: [...SCHEDULING_TASK_TYPES] },
+        targetActivity: { type: "string", enum: [...DISPATCH_ACTIVITY_IDS] },
+        difficulty: { type: "string", enum: ["low", "medium", "high"] },
+        requiredCapabilities: { type: "array", items: { type: "string" } },
         targetProviderId: { type: "string" },
         targetModelId: { type: "string" },
       },
@@ -1847,6 +1900,9 @@ const EXPLORER_TOOLS: McpToolDefinition[] = [
               goal: { type: "string" },
               roleLabel: { type: "string" },
               taskType: { type: "string", enum: [...SCHEDULING_TASK_TYPES] },
+              activity: { type: "string", enum: [...DISPATCH_ACTIVITY_IDS] },
+              difficulty: { type: "string", enum: ["low", "medium", "high"] },
+              requiredCapabilities: { type: "array", items: { type: "string" } },
               executionGranularity: { type: "string", enum: ["ticket", "substep"] },
               targetFiles: { type: "array", items: { type: "string" } },
               dependsOnKeys: { type: "array", items: { type: "string" } },
@@ -2998,6 +3054,9 @@ export class SchedulingMcpGateway {
                     mandate: item.mandate,
                     roleLabel: item.roleLabel,
                     taskType: item.taskType,
+                    activity: item.activity,
+                    difficulty: item.difficulty,
+                    requiredCapabilities: item.requiredCapabilities,
                     workspaceMode: item.workspaceMode,
                     localKey: item.localKey,
                     dependsOn: item.dependsOn,

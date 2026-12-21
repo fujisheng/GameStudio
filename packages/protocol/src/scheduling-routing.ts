@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ModelCapabilityId } from "./capability-dispatch.js";
 
 /** 调度任务类型枚举：决定默认匹配哪套 CLI（Provider）与模型 */
 export const SchedulingTaskTypeSchema = z.enum([
@@ -39,6 +40,20 @@ export type DiscoveredModelEffortOption = z.infer<
   typeof DiscoveredModelEffortOptionSchema
 >;
 
+const ProbedModelCapabilitySchema = z.union([
+  z.enum([
+    "text",
+    "reasoning",
+    "coding",
+    "vision",
+    "image_generation",
+    "tool_calling",
+    "long_context",
+    "fast_low_cost",
+  ]),
+  z.string().trim().regex(/^ext:[a-z0-9._-]+:[a-z0-9._-]+$/i).max(80),
+]) as z.ZodType<ModelCapabilityId>;
+
 /** ACP Provider 探测出的基础模型元信息（与推理档位严格分离） */
 export const DiscoveredProviderModelSchema = z.object({
   id: z.string().trim().min(1).max(200),
@@ -48,6 +63,8 @@ export const DiscoveredProviderModelSchema = z.object({
   effortConfigId: z.string().trim().min(1).max(80).nullable().optional(),
   defaultEffort: z.string().trim().min(1).max(60).nullable().optional(),
   supportedEfforts: z.array(DiscoveredModelEffortOptionSchema).optional(),
+  probedCapabilities: z.array(ProbedModelCapabilitySchema).optional(),
+  contextWindowK: z.number().int().min(1).max(10_000).nullable().optional(),
 });
 export type DiscoveredProviderModel = z.infer<
   typeof DiscoveredProviderModelSchema
@@ -68,6 +85,8 @@ export const ModelFallbackPolicySchema = z.object({
   autoSameModelCrossProvider: z.boolean().default(true),
   preferSameCli: z.boolean().default(true),
   strictCapabilityFloor: z.boolean().default(true),
+  allowUpwardTierBorrow: z.boolean().default(true),
+  treatRepeatedRateLimitAsCooldown: z.boolean().default(true),
   safetyBufferPercent: z.number().int().min(0).max(30).default(5),
   streamRetentionDays: z.number().int().min(1).max(365).default(14),
   globalFallbacks: z.array(ModelFallbackTargetSchema).max(8).default([]),
@@ -85,6 +104,8 @@ export const DEFAULT_MODEL_FALLBACK_POLICY: ModelFallbackPolicy = {
   autoSameModelCrossProvider: true,
   preferSameCli: true,
   strictCapabilityFloor: true,
+  allowUpwardTierBorrow: true,
+  treatRepeatedRateLimitAsCooldown: true,
   safetyBufferPercent: 5,
   streamRetentionDays: 14,
   globalFallbacks: [],
@@ -375,6 +396,9 @@ export function normalizeModelFallbackPolicy(raw: unknown): ModelFallbackPolicy 
     autoSameModelCrossProvider: source.autoSameModelCrossProvider !== false,
     preferSameCli: source.preferSameCli !== false,
     strictCapabilityFloor: source.strictCapabilityFloor !== false,
+    allowUpwardTierBorrow: source.allowUpwardTierBorrow !== false,
+    treatRepeatedRateLimitAsCooldown:
+      source.treatRepeatedRateLimitAsCooldown !== false,
     safetyBufferPercent: Number.isFinite(safetyRaw)
       ? Math.max(0, Math.min(30, Math.round(safetyRaw)))
       : DEFAULT_MODEL_FALLBACK_POLICY.safetyBufferPercent,
@@ -543,7 +567,7 @@ export function normalizeTaskTypeRoutingConfig(
 }
 
 /**
- * 根据显式 taskType 或工单岗位/标题/授权范围确定性识别任务类型。
+ * 根据显式 taskType 或工单任务活动/方向/标题/授权范围确定性识别任务类型。
  * 优先级：explicitTaskType > integration > art_audio > qa_verify > frontend_ui > design > docs_ops > coding。
  */
 export function classifySchedulingTaskType(input: {
@@ -571,7 +595,7 @@ export function classifySchedulingTaskType(input: {
     return "integration";
   }
 
-  // 2. 强岗位命中优先（避免标题中附带词造成误判）
+  // 2. 强任务活动/方向命中优先（避免标题中附带词造成误判）
   if (/美术|原画|音频|音效|音乐|动效师|视觉资产|\b(art|artist|audio|sound|vfx|shader|music)\b/i.test(role)) {
     return "art_audio";
   }
@@ -604,7 +628,7 @@ export function classifySchedulingTaskType(input: {
     return "coding";
   }
 
-  // 3. 无明确岗位时按标题与正文综合判定
+  // 3. 无明确任务活动/方向时按标题与正文综合判定
   if (/美术|原画|图标|贴图|立绘|特效|音效|BGM|音频|音乐|shader/i.test(roleAndTitle)) {
     return "art_audio";
   }

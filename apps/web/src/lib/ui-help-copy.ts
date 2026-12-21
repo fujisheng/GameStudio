@@ -11,8 +11,12 @@ export type HelpCopyKey =
   | "proViews"
   | "sendShortcut"
   | "outputLanguage"
-  | "defaultModels"
-  | "taskRouting"
+  | "dispatchPreset"
+  | "modelCatalog"
+  | "capabilityLadders"
+  | "activityRouting"
+  | "upwardTierBorrow"
+  | "repeated429Cooldown"
   | "modelTierFloor"
   | "trustMode"
   | "autoHeal"
@@ -26,7 +30,6 @@ export type HelpCopyKey =
   | "crossCliConsult"
   | "crossCliDelegate"
   | "crossCliReview"
-  | "globalFallbackChain"
   | "fastPath"
   | "evolutionMode"
   | "stallTimeout"
@@ -113,17 +116,33 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
     title: "Agent 输出语言",
     body: "统一约束总控、后台 Worker、跨 CLI 会诊/盲审与合并整合者的自然语言输出语言，防止长任务中途漂移为英文；代码标识符、文件路径与命令保持原样。修改后立即对后续所有轮次生效。",
   },
-  defaultModels: {
-    title: "默认 CLI 与模型",
-    body: "总控负责拆单与全局调度；默认 Worker 负责后台代码、文档与美术工单执行。",
+  dispatchPreset: {
+    title: "调度策略预设",
+    body: "均衡推荐按任务性质合理分档；质量优先将核心工程与审查提升至高阶档；省流快速压低常规开销并在失败重试时自动升档。修改梯队或活动规则后自动转为自定义。",
   },
-  taskRouting: {
-    title: "按岗位分配 CLI",
-    body: "按研发岗位（策划/程序/UI/美术/QA 等）指定首选 CLI 与模型；未指定时回退全局默认设置。",
+  modelCatalog: {
+    title: "CLI 与模型能力目录",
+    body: "合并内置家族规则、ACP 协议实时探测与用户手动覆写（手动覆写优先）。能力标签与主档位决定该模型能否承接视觉、生图或高难度任务，支持随时恢复自动识别。",
+  },
+  capabilityLadders: {
+    title: "能力档位梯队",
+    body: "首选即主力，顺位即自动回退。5 条核心梯队统一管理深度决策、主力编码、轻量快速、视觉理解与图像生成；留空时系统自动从健康可用模型中择优。",
+  },
+  activityRouting: {
+    title: "任务活动路由",
+    body: "按当前正在执行的任务行为声明必需能力与默认难度。展开覆写可设置首次派单首选偏置或限定允许的 CLI；失败升档与限额回退时会自动绕过固定首选以保能力推进。",
   },
   modelTierFloor: {
-    title: "能力底线与备选链",
-    body: "高优先级工单拒绝由低档位模型顶替；主池受限或额度告警时按预设备选链有序降级切换。",
+    title: "严格能力与档位保护",
+    body: "开启后严格校验硬能力（视觉/生图等）与最低档位底线，拒绝用纯文本模型顶替带图任务，也拒绝用免费或低档模型顶替主力任务。",
+  },
+  upwardTierBorrow: {
+    title: "同档耗尽时允许向上借档",
+    body: "当当前目标档位（如主力编码）健康池全部耗尽时，允许临时向更高档位（如高阶推理）借用满足硬能力的模型以保障推进；严禁向下降级。",
+  },
+  repeated429Cooldown: {
+    title: "连续 429 限流自动视同冷却",
+    body: "单次突发 429 仍按瞬时网络退避等待；若同一额度池 2 分钟内连续出现 ≥ 2 次 429 限流，自动升级为 5 分钟短冷却并触发回退切池。",
   },
   trustMode: {
     title: "信任模式",
@@ -154,8 +173,8 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
     body: "同一模型系列在不同 CLI 中额度未耗尽时，允许跨 CLI 自动接手同一隔离工单继续推进。",
   },
   strictTierFloor: {
-    title: "严格能力底线",
-    body: "开启后不允许为凑额度而降级使用弱/免费模型顶替 T2/T3 主力研发工单。",
+    title: "严格能力与档位保护",
+    body: "开启后不允许丢失视觉、生图等硬能力，也不允许为凑额度而降级使用免费/低档模型顶替主力或高阶任务。",
   },
   quotaAlertThreshold: {
     title: "余量预警阈值",
@@ -172,10 +191,6 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
   crossCliReview: {
     title: "合并前异构盲审",
     body: "合入主干前自动请求另一个 CLI/模型对 Diff 与需求做只读独立评审，拦截潜在回归。",
-  },
-  globalFallbackChain: {
-    title: "全局备选链",
-    body: "主模型限流、离线或不可用时，系统按此有序列表依次尝试备用 CLI 与模型，每行一项或逗号分隔。",
   },
   fastPath: {
     title: "快路径调度",
@@ -311,7 +326,7 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
   },
   structureStrategy: {
     title: "规范化策略（固化入 docs/ · 中间产物入 .gamestudio/）",
-    body: "无损规范化原位保留原项目文件不动，在 docs/ 补齐三账本与四域 Wiki，并将结构清单、门禁与运行态产物隔离在 .gamestudio/；标准目录整理会将核心文档归位至 docs/ 对应岗位目录，全程原子备份支持回滚。",
+    body: "无损规范化原位保留原项目文件不动，在 docs/ 补齐三账本与四域 Wiki，并将结构清单、门禁与运行态产物隔离在 .gamestudio/；标准目录整理会将核心文档归位至 docs/ 对应领域目录，全程原子备份支持回滚。",
   },
   mergeTiers: {
     title: "L0 / L1 / L2 合入分级",
@@ -319,7 +334,7 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
   },
   recoveryActions: {
     title: "异常恢复动作",
-    body: "增量续跑保留已有修改继续收尾；升档 T3 切换最强模型重攻；回滚重跑清理分支从头重做。",
+    body: "增量续跑保留已有修改继续收尾；升至高阶档重试自动突破固定首选并切换更强模型重攻；回滚重跑清理分支从头重做。",
   },
   compactContext: {
     title: "压缩会话记忆",
@@ -339,7 +354,7 @@ export const UI_HELP_COPY: Readonly<Record<HelpCopyKey, HelpTipContent>> = {
   },
   capabilityPureSpec: {
     title: "纯规范类能力资产",
-    body: "不依赖外部命令；派单时自动将该能力的完整方法论、检查清单与交付契约注入对应岗位 Agent。",
+    body: "不依赖外部命令；派单时自动将该能力的完整方法论、检查清单与交付契约注入对应任务活动执行 Agent。",
   },
   capabilityEnvironment: {
     title: "本机宿主机工具环境",

@@ -253,7 +253,7 @@ const SPLIT_STRATEGY_DIRECTIVES: Readonly<
   single:
     "制作人偏好合并处理：请将以下全部批注意见合并为 1 个独立任务（或单次返工工单）集中交付。",
   multiple:
-    "制作人偏好按事项拆分为多个独立并行任务：请总控根据批注主题拆分成多个独立工单分别派发给对应岗位 Worker。",
+    "制作人偏好按事项拆分为多个独立并行任务：请总控根据批注主题拆分成多个独立工单分别派发给对应任务活动 Worker。",
 };
 
 export interface CompileReportAnnotationsInput {

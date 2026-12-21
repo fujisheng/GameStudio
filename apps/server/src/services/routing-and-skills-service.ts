@@ -3,15 +3,35 @@ import fs from "node:fs";
 import path from "node:path";
 import type Database from "better-sqlite3";
 import {
+  activityToLegacyTaskType,
+  classifyDispatchActivity,
   classifySchedulingTaskType,
+  DEFAULT_MODEL_FALLBACK_POLICY,
+  modelTierToLegacyTier,
   normalizeTaskTypeRoutingConfig,
+  type DispatchActivityId,
+  type DispatchDecisionRecord,
+  type DispatchPreset,
   type ExecutionModelSource,
+  type ModelCapabilityId,
+  type ModelCatalogOverrides,
+  type ModelFallbackPolicy,
+  type NormalizedActivityRoutingConfig,
+  type NormalizedCapabilityPoolsConfig,
   type ProjectEngineType,
   type SchedulingTaskType,
   type Skill,
+  type TaskDifficulty,
   type TaskTypeRoutingConfig,
   type TaskTypeRoutingRule,
 } from "@gamestudio/protocol";
+import type { ProviderFailoverProfile } from "../scheduling/acp-provider-registry.js";
+import {
+  CapabilityDispatchResolver,
+  resolveEffectiveDispatchSettings,
+} from "../scheduling/capability-dispatch.js";
+import type { QuotaCooldownRegistry } from "../scheduling/model-failover.js";
+import type { DiscoveredProviderInfo } from "../scheduling/runtime-driver.js";
 import { ensureProjectGitExcludeEntries } from "./gamestudio-paths.js";
 
 export type ModelTier = "t1" | "t2" | "t3";
@@ -29,20 +49,33 @@ export interface WorkerRoutingSettingsLike {
   workerAgent: string;
   workerModel: string;
   workerEffort?: string;
+  dispatcherAgent?: string;
+  dispatcherModel?: string;
+  dispatcherEffort?: string;
   tierT1Model?: string;
   tierT2Model?: string;
   tierT3Model?: string;
   taskRouting?: TaskTypeRoutingConfig | Record<SchedulingTaskType, TaskTypeRoutingRule>;
+  modelFallbackPolicy?: ModelFallbackPolicy;
+  dispatchSchemaVersion?: number;
+  dispatchPreset?: DispatchPreset;
+  modelCatalogOverrides?: ModelCatalogOverrides;
+  capabilityPools?: NormalizedCapabilityPoolsConfig;
+  activityRouting?: NormalizedActivityRoutingConfig;
 }
 
 export interface ResolvedWorkerRouting {
   taskType: SchedulingTaskType;
+  activityId?: DispatchActivityId;
+  taskDifficulty?: TaskDifficulty;
+  requiredCapabilities?: ModelCapabilityId[];
   providerId: string;
   modelId: string | null;
   modelEffort: string | null;
   modelTier: ModelTier;
   modelSource: ExecutionModelSource;
   ruleMatched: boolean;
+  dispatchDecision?: DispatchDecisionRecord | null;
 }
 
 export interface DeterministicFastPathResult {
@@ -217,25 +250,81 @@ export function resolveJobTierAndModel(input: {
  * 优先级：显式指定 > 按任务类型路由规则 > T1/T2/T3 分级模型 > 默认 Worker 模型 > 执行器默认订阅模型。
  * 当任务类型规则切换了不同于全局默认 workerAgent 的 CLI 且留空模型时，不透传旧 CLI 的 workerModel/tierModel，避免跨 CLI 模型不兼容。
  */
+function mapDecisionSourceToModelSource(
+  source: DispatchDecisionRecord["selectionSource"],
+): ExecutionModelSource {
+  switch (source) {
+    case "explicit_override":
+      return "explicit";
+    case "activity_preferred":
+      return "activity_preferred";
+    case "capability_pool_ladder":
+      return "capability_pool_ladder";
+    case "tier_upward_borrow":
+      return "tier_upward_borrow";
+    case "auto_scored_catalog":
+    case "same_cli_same_model_pool":
+    case "cross_cli_same_model":
+      return "auto_scored_catalog";
+    case "stopped_no_qualified":
+    default:
+      return "executor_default";
+  }
+}
+
+function tierToDifficulty(tier: ModelTier): TaskDifficulty {
+  if (tier === "high" as string || tier === "t3") return "high";
+  if (tier === "t1") return "low";
+  return "medium";
+}
+
 export function resolveWorkerRouting(input: {
   explicitTaskType?: string | null;
+  explicitActivity?: DispatchActivityId | null;
+  explicitDifficulty?: TaskDifficulty | null;
+  requiredCapabilities?: ModelCapabilityId[] | null;
+  hasImages?: boolean;
   roleLabel: string;
   taskTitle: string;
   goalMd: string;
   attemptNo?: number;
   currentTier?: ModelTier | null;
+  currentProviderId?: string | null;
+  currentModelId?: string | null;
+  currentEffort?: string | null;
   explicitProviderId?: string | null;
   explicitModelId?: string | null;
   explicitEffort?: string | null;
   settings: WorkerRoutingSettingsLike;
   forceEscalate?: boolean;
+  providers?: ReadonlyArray<DiscoveredProviderInfo>;
+  profilesByProvider?: ReadonlyMap<string, ProviderFailoverProfile>;
+  cooldowns?: QuotaCooldownRegistry;
+  usageSummary?: import("@gamestudio/protocol").SubscriptionUsageSummary | null;
 }): ResolvedWorkerRouting {
-  const taskType = classifySchedulingTaskType({
-    explicitTaskType: input.explicitTaskType,
+  const activityId = classifyDispatchActivity({
+    explicitActivity: input.explicitActivity ?? null,
+    explicitTaskType: input.explicitTaskType ?? null,
     roleLabel: input.roleLabel,
     title: input.taskTitle,
     mandate: input.goalMd,
+    hasImages: input.hasImages,
   });
+  const taskType = input.explicitTaskType
+    ? classifySchedulingTaskType({
+        explicitTaskType: input.explicitTaskType,
+        roleLabel: input.roleLabel,
+        title: input.taskTitle,
+        mandate: input.goalMd,
+      })
+    : input.explicitActivity
+      ? activityToLegacyTaskType(activityId)
+      : classifySchedulingTaskType({
+          explicitTaskType: input.explicitTaskType,
+          roleLabel: input.roleLabel,
+          title: input.taskTitle,
+          mandate: input.goalMd,
+        });
 
   const normalizedRules = normalizeTaskTypeRoutingConfig(input.settings.taskRouting);
   const rule = normalizedRules[taskType];
@@ -247,14 +336,17 @@ export function resolveWorkerRouting(input: {
   const defaultProvider = input.settings.workerAgent.trim() || "antigravity";
   const defaultEffort = input.settings.workerEffort?.trim() || "";
   const explicitProvider = input.explicitProviderId?.trim() || "";
-  const providerId = explicitProvider || ruleProvider || defaultProvider;
-  const switchedProviderFromDefault = providerId !== defaultProvider;
+  const explicitModel = input.explicitModelId?.trim() || "";
   const explicitEffort = input.explicitEffort?.trim() || "";
-  const resolvedEffort =
-    explicitEffort ||
-    ruleEffort ||
-    (switchedProviderFromDefault ? "" : defaultEffort) ||
-    null;
+  const isRetryEscalate =
+    Boolean(input.forceEscalate) || (input.attemptNo ?? 1) >= 2;
+
+  const isV2 = input.settings.dispatchSchemaVersion === 2;
+  const hasV2RequestOverrides =
+    Boolean(input.explicitActivity) ||
+    Boolean(input.hasImages) ||
+    Boolean(input.requiredCapabilities && input.requiredCapabilities.length > 0) ||
+    activityId === "image_create";
 
   const tierResolution = resolveJobTierAndModel({
     roleLabel: input.roleLabel,
@@ -274,53 +366,214 @@ export function resolveWorkerRouting(input: {
     },
   });
 
-  const explicitModel = input.explicitModelId?.trim() || "";
+  const baseDifficulty: TaskDifficulty =
+    input.explicitDifficulty ??
+    (isV2
+      ? input.settings.activityRouting?.[activityId]?.defaultDifficulty
+      : undefined) ??
+    tierToDifficulty(
+      input.currentTier ?? (taskType === "docs_ops" ? "t1" : "t2"),
+    );
+
+  const shouldUseResolver =
+    (isV2 || hasV2RequestOverrides || isRetryEscalate) &&
+    Array.isArray(input.providers) &&
+    input.providers.length > 0;
+
+  if (shouldUseResolver && !explicitModel) {
+    const anyHasModels = input.providers!.some(
+      (p) => Array.isArray(p.models) && p.models.length > 0,
+    );
+    // 兼容旧版 v1 测试（无模型探测列表 + 重试前用户显式修改了 taskRouting 指向不同目标）
+    const curProv = input.currentProviderId?.trim() || "";
+    const curModel = input.currentModelId?.trim() || "";
+    const userRetargetedV1Rule =
+      !isV2 &&
+      !input.forceEscalate &&
+      !anyHasModels &&
+      !input.settings.tierT3Model?.trim() &&
+      Boolean(ruleProvider) &&
+      (ruleProvider !== curProv || ruleModel !== curModel);
+
+    if (!userRetargetedV1Rule && (anyHasModels || isV2 || activityId === "image_create" || input.hasImages)) {
+      const effectiveSettings = resolveEffectiveDispatchSettings(
+        {
+          dispatchSchemaVersion: input.settings.dispatchSchemaVersion,
+          dispatchPreset: input.settings.dispatchPreset,
+          modelCatalogOverrides: input.settings.modelCatalogOverrides,
+          capabilityPools: input.settings.capabilityPools,
+          activityRouting: input.settings.activityRouting,
+          dispatcherAgent: input.settings.dispatcherAgent ?? "opencode2",
+          dispatcherModel: input.settings.dispatcherModel ?? "",
+          dispatcherEffort: input.settings.dispatcherEffort ?? "",
+          workerAgent: input.settings.workerAgent,
+          workerModel: input.settings.workerModel,
+          workerEffort: input.settings.workerEffort,
+          tierT1Model: input.settings.tierT1Model,
+          tierT2Model: input.settings.tierT2Model,
+          tierT3Model: input.settings.tierT3Model,
+          taskRouting: normalizedRules,
+          modelFallbackPolicy:
+            input.settings.modelFallbackPolicy ?? DEFAULT_MODEL_FALLBACK_POLICY,
+        },
+        input.providers,
+      );
+      const resolver = new CapabilityDispatchResolver(input.cooldowns);
+      const decision = resolver.resolve(
+        {
+          activity: activityId,
+          difficulty: baseDifficulty,
+          ...(input.requiredCapabilities && input.requiredCapabilities.length > 0
+            ? { requiredCapabilities: [...input.requiredCapabilities] }
+            : {}),
+          contextHints: {
+            ...(input.hasImages ? { hasImages: true } : {}),
+            ...(explicitProvider
+              ? {
+                  explicitOverride: {
+                    providerId: explicitProvider,
+                    modelId: explicitModel,
+                    ...(explicitEffort ? { effort: explicitEffort } : {}),
+                  },
+                }
+              : {}),
+          },
+          phase: isRetryEscalate ? "retry_escalate" : "initial",
+          ...(curProv
+            ? {
+                currentTarget: {
+                  providerId: curProv,
+                  modelId: curModel || null,
+                  effort: input.currentEffort ?? null,
+                },
+              }
+            : {}),
+        },
+        {
+          providers: input.providers!,
+          profilesByProvider: input.profilesByProvider,
+          cooldowns: input.cooldowns,
+          usageSummary: input.usageSummary,
+          policy:
+            input.settings.modelFallbackPolicy ?? DEFAULT_MODEL_FALLBACK_POLICY,
+          capabilityPools: effectiveSettings.capabilityPools,
+          activityRouting: effectiveSettings.activityRouting,
+          catalogOverrides: effectiveSettings.modelCatalogOverrides,
+        },
+      );
+      if (decision.resolved && decision.selected) {
+        return {
+          taskType,
+          activityId,
+          taskDifficulty: decision.effectiveRequirement.difficulty,
+          requiredCapabilities: decision.effectiveRequirement.requiredCapabilities,
+          providerId: decision.selected.providerId,
+          modelId: decision.selected.modelId || null,
+          modelEffort: decision.selected.effort,
+          modelTier: modelTierToLegacyTier(decision.selected.effectiveTier),
+          modelSource: mapDecisionSourceToModelSource(decision.selectionSource),
+          ruleMatched: decision.selectionSource === "activity_preferred",
+          dispatchDecision: decision,
+        };
+      }
+      // Strict stop for capability-sensitive tasks (vision / image_generation) in v2 or explicit image tasks
+      if (
+        decision.effectiveRequirement.requiredCapabilities.includes("image_generation") ||
+        (input.hasImages && decision.effectiveRequirement.requiredCapabilities.includes("vision"))
+      ) {
+        return {
+          taskType,
+          activityId,
+          taskDifficulty: decision.effectiveRequirement.difficulty,
+          requiredCapabilities: decision.effectiveRequirement.requiredCapabilities,
+          providerId: explicitProvider || ruleProvider || defaultProvider,
+          modelId: null,
+          modelEffort: null,
+          modelTier: tierResolution.tier,
+          modelSource: "executor_default",
+          ruleMatched: false,
+          dispatchDecision: decision,
+        };
+      }
+    }
+  }
+
+  // Fallback legacy v1 deterministic priority (with retry_escalate bypassing fixed ruleModel when tierT3Model is configured!)
+  const providerId = explicitProvider || ruleProvider || defaultProvider;
+  const switchedProviderFromDefault = providerId !== defaultProvider;
+  const resolvedEffort =
+    explicitEffort ||
+    ruleEffort ||
+    (switchedProviderFromDefault ? "" : defaultEffort) ||
+    null;
+
   if (explicitModel) {
     return {
       taskType,
+      activityId,
+      taskDifficulty: baseDifficulty,
+      requiredCapabilities: input.requiredCapabilities ? [...input.requiredCapabilities] : [],
       providerId,
       modelId: explicitModel,
       modelEffort: resolvedEffort,
       modelTier: tierResolution.tier,
       modelSource: "explicit",
       ruleMatched: Boolean(ruleProvider && !explicitProvider),
+      dispatchDecision: null,
     };
   }
 
-  if (ruleModel) {
+  const bypassFixedRuleForEscalate =
+    isRetryEscalate &&
+    Boolean(input.settings.tierT3Model?.trim()) &&
+    ruleModel !== input.settings.tierT3Model?.trim();
+
+  if (ruleModel && !bypassFixedRuleForEscalate) {
     return {
       taskType,
+      activityId,
+      taskDifficulty: baseDifficulty,
+      requiredCapabilities: input.requiredCapabilities ? [...input.requiredCapabilities] : [],
       providerId,
       modelId: ruleModel,
       modelEffort: resolvedEffort,
       modelTier: tierResolution.tier,
       modelSource: "task_type_rule",
       ruleMatched: true,
+      dispatchDecision: null,
     };
   }
 
   // 若按任务类型/显式指定切换了不同于默认 workerAgent 的 CLI 且未填模型，
   // 交由目标 CLI 自身默认订阅模型，不错误复用默认 workerAgent 的模型配置。
-  if (switchedProviderFromDefault) {
+  if (switchedProviderFromDefault && !bypassFixedRuleForEscalate) {
     return {
       taskType,
+      activityId,
+      taskDifficulty: baseDifficulty,
+      requiredCapabilities: input.requiredCapabilities ? [...input.requiredCapabilities] : [],
       providerId,
       modelId: null,
       modelEffort: resolvedEffort,
       modelTier: tierResolution.tier,
       modelSource: "executor_default",
       ruleMatched: Boolean(ruleProvider && !explicitProvider),
+      dispatchDecision: null,
     };
   }
 
   return {
     taskType,
-    providerId,
+    activityId,
+    taskDifficulty: baseDifficulty,
+    requiredCapabilities: input.requiredCapabilities ? [...input.requiredCapabilities] : [],
+    providerId: bypassFixedRuleForEscalate ? defaultProvider : providerId,
     modelId: tierResolution.modelId,
     modelEffort: resolvedEffort,
     modelTier: tierResolution.tier,
     modelSource: tierResolution.modelSource,
     ruleMatched: false,
+    dispatchDecision: null,
   };
 }
 
@@ -618,6 +871,7 @@ export function selectSkillsForWorker(input: {
   skills: ReadonlyArray<Skill>;
   engineType: ProjectEngineType;
   taskType?: SchedulingTaskType | null;
+  activity?: DispatchActivityId | null;
   roleLabel?: string;
   taskTitle?: string;
   query: string;
@@ -626,6 +880,7 @@ export function selectSkillsForWorker(input: {
 }): { selected: Skill[]; taskType: SchedulingTaskType; totalActiveCount: number } {
   const resolvedTaskType =
     input.taskType ??
+    (input.activity ? activityToLegacyTaskType(input.activity) : null) ??
     classifySchedulingTaskType({
       roleLabel: input.roleLabel,
       title: input.taskTitle,
