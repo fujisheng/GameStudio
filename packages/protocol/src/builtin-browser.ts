@@ -104,6 +104,8 @@ export type BuiltinBrowserProvisionBody = z.infer<
 /** 内置浏览器标签页快照 */
 export const BuiltinBrowserTabSchema = z.object({
   id: z.string(),
+  label: z.string().optional(),
+  openerLabel: z.string().nullable().optional(),
   title: z.string(),
   url: z.string(),
   active: z.boolean(),
@@ -207,21 +209,47 @@ export type BuiltinBrowserViewport = z.infer<
   typeof BuiltinBrowserViewportSchema
 >;
 
-/** MCP 接入元数据（Phase B 将移除并由 gs-browser CLI 替代） */
-export const BuiltinBrowserMcpInfoSchema = z.object({
+/** gs-browser CLI 接入元数据 */
+export const BuiltinBrowserCliInfoSchema = z.object({
   enabled: z.boolean(),
-  autoMountWorkerMcp: z.boolean(),
-  serverName: z.string(),
-  httpEndpointPath: z.string(),
-  toolCount: z.number().int().nonnegative(),
-  tools: z.array(
+  autoInjectWorkerCli: z.boolean(),
+  commandName: z.string(),
+  agentEndpointPath: z.string(),
+  shareUserSessionByDefault: z.boolean(),
+});
+export type BuiltinBrowserCliInfo = z.infer<typeof BuiltinBrowserCliInfoSchema>;
+
+/** Agent Browser RPC 请求体 */
+export const BuiltinBrowserAgentRpcRequestSchema = z.object({
+  op: z.string().trim().min(1).max(64),
+  params: z.record(z.unknown()).optional(),
+});
+export type BuiltinBrowserAgentRpcRequest = z.infer<
+  typeof BuiltinBrowserAgentRpcRequestSchema
+>;
+
+/** CLI 末行空间摘要结构 */
+export const BuiltinBrowserSpaceSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  kind: BuiltinBrowserSpaceKindSchema,
+  status: BuiltinBrowserSpaceStatusSchema,
+  ownership: BuiltinBrowserSpaceOwnershipSchema,
+  isolated: z.boolean(),
+  pages: z.array(
     z.object({
-      name: z.string(),
-      description: z.string(),
+      label: z.string(),
+      tabId: z.string(),
+      title: z.string(),
+      url: z.string(),
+      active: z.boolean(),
+      openerLabel: z.string().nullable().optional(),
     }),
   ),
 });
-export type BuiltinBrowserMcpInfo = z.infer<typeof BuiltinBrowserMcpInfoSchema>;
+export type BuiltinBrowserSpaceSummary = z.infer<
+  typeof BuiltinBrowserSpaceSummarySchema
+>;
 
 /** 内置浏览器插件完整运行状态（严格自托管独立实例） */
 export const BuiltinBrowserStatusResponseSchema = z.object({
@@ -250,7 +278,7 @@ export const BuiltinBrowserStatusResponseSchema = z.object({
   engineMode: BuiltinBrowserEngineModeSchema.optional(),
   devToolsOpen: z.boolean().optional(),
   bridgeConnected: z.boolean().optional(),
-  mcp: BuiltinBrowserMcpInfoSchema,
+  cli: BuiltinBrowserCliInfoSchema.optional(),
 });
 export type BuiltinBrowserStatusResponse = z.infer<
   typeof BuiltinBrowserStatusResponseSchema

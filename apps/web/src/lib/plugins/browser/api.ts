@@ -23,17 +23,13 @@ import {
   type BuiltinBrowserViewportBody,
 } from "@gamestudio/protocol";
 import { requestJson } from "../../api";
-import { resolveApiUrl, resolveCustomWsUrl } from "../../runtime";
+import { resolveCustomWsUrl } from "../../runtime";
 
 export function resolveBuiltinBrowserWsUrl(options?: { eventsOnly?: boolean }): string {
   const path = options?.eventsOnly
     ? `${BUILTIN_BROWSER_WS_PATH}?eventsOnly=1`
     : BUILTIN_BROWSER_WS_PATH;
   return resolveCustomWsUrl(path);
-}
-
-export function resolveBuiltinBrowserMcpEndpoint(pathSuffix?: string): string {
-  return resolveApiUrl(pathSuffix ?? `${BUILTIN_BROWSER_API_PREFIX}/mcp`);
 }
 
 export const builtinBrowserApi = {

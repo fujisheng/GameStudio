@@ -53,6 +53,23 @@ export type BrowserBridgeEventPayload =
   | { type: "tab_updated"; tab: BrowserTabDescriptor }
   | { type: "tab_closed"; tabId: string; spaceId: string }
   | { type: "console"; entry: BrowserConsoleEvent }
+  | {
+      type: "dialog_opened";
+      tabId: string;
+      dialog: { type: string; message: string; defaultPrompt?: string; url?: string };
+    }
+  | { type: "dialog_closed"; tabId: string }
+  | { type: "popup_created"; openerTabId: string; tab: BrowserTabDescriptor }
+  | {
+      type: "download";
+      tabId: string | null;
+      download: {
+        url: string;
+        suggestedFilename: string;
+        savePath: string | null;
+        state: "started" | "completed" | "canceled" | "failed";
+      };
+    }
   | { type: "devtools_changed"; open: boolean; tabId: string | null }
   | { type: "login_window_closed" }
   | { type: "stopped" };
@@ -497,17 +514,47 @@ export class ElectronBrowserManager {
       }
       callback(USER_SAFE_PERMISSIONS.has(permission));
     });
-    sess.on?.("will-download", (_ev, itemRaw) => {
+    sess.on?.("will-download", (_ev, itemRaw, wcRaw) => {
       const item = itemRaw as {
         getFilename?: () => string;
+        getURL?: () => string;
         setSavePath?: (savePath: string) => void;
+        once?: (event: string, listener: (...args: unknown[]) => void) => void;
       } | null;
       if (!item || typeof item.setSavePath !== "function") return;
       try {
         fs.mkdirSync(this.downloadsDir, { recursive: true });
         const rawName = path.basename(item.getFilename?.() || `download-${Date.now()}`);
         const safeName = rawName.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_") || `download-${Date.now()}`;
-        item.setSavePath(path.join(this.downloadsDir, safeName));
+        const savePath = path.join(this.downloadsDir, safeName);
+        const downloadUrl = item.getURL?.() || "";
+        const sourceTab =
+          wcRaw && typeof wcRaw === "object" ? this.tabByWebContents.get(wcRaw) : undefined;
+        item.setSavePath(savePath);
+        this.emitBridgeEvent({
+          type: "download",
+          tabId: sourceTab?.id ?? null,
+          download: {
+            url: downloadUrl,
+            suggestedFilename: safeName,
+            savePath,
+            state: "started",
+          },
+        });
+        item.once?.("done", (_doneEv, stateRaw) => {
+          const doneState =
+            stateRaw === "completed" ? "completed" : stateRaw === "cancelled" ? "canceled" : "failed";
+          this.emitBridgeEvent({
+            type: "download",
+            tabId: sourceTab?.id ?? null,
+            download: {
+              url: downloadUrl,
+              suggestedFilename: safeName,
+              savePath,
+              state: doneState,
+            },
+          });
+        });
       } catch {
         // ignore download save path failures
       }
@@ -653,8 +700,26 @@ export class ElectronBrowserManager {
     });
 
     wc.setWindowOpenHandler((details) => {
-      const allowPopup = tab.spaceKind === "user" || !tab.readOnly;
-      if (!allowPopup) {
+      if (tab.spaceKind === "agent") {
+        // AI 后台空间弹窗收敛为同空间后台标签页，零 OS 弹窗与零焦点抢占
+        const popupUrl = typeof details.url === "string" && details.url.trim()
+          ? details.url.trim()
+          : "about:blank";
+        void this.createTab({
+          spaceId: tab.spaceId,
+          spaceKind: "agent",
+          browserContextId: tab.browserContextId,
+          url: popupUrl,
+          readOnly: tab.readOnly,
+        })
+          .then((createdTab) => {
+            this.emitBridgeEvent({
+              type: "popup_created",
+              openerTabId: tab.id,
+              tab: createdTab,
+            });
+          })
+          .catch(() => undefined);
         return { action: "deny" };
       }
       return {
@@ -801,6 +866,28 @@ export class ElectronBrowserManager {
               source: "exception",
               timestamp: Date.now(),
             },
+          });
+          return;
+        }
+        if (method === "Page.javascriptDialogOpening") {
+          this.emitBridgeEvent({
+            type: "dialog_opened",
+            tabId: tab.id,
+            dialog: {
+              type: String(params.type ?? "alert"),
+              message: String(params.message ?? ""),
+              ...(typeof params.defaultPrompt === "string"
+                ? { defaultPrompt: params.defaultPrompt }
+                : {}),
+              ...(typeof params.url === "string" ? { url: params.url } : {}),
+            },
+          });
+          return;
+        }
+        if (method === "Page.javascriptDialogClosed") {
+          this.emitBridgeEvent({
+            type: "dialog_closed",
+            tabId: tab.id,
           });
         }
       });
@@ -1421,7 +1508,9 @@ export class ElectronBrowserManager {
     const shouldTempAllowInput =
       resolvedTab.readOnly &&
       this.attachedTabId === resolvedTab.id &&
-      (method === "Input.dispatchMouseEvent" || method === "Input.dispatchKeyEvent");
+      (method === "Input.dispatchMouseEvent" ||
+        method === "Input.dispatchKeyEvent" ||
+        method === "Input.insertText");
     const runCommand = async () => {
       if (shouldTempAllowInput) {
         await resolvedTab.view.webContents.debugger

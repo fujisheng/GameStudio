@@ -32,6 +32,7 @@ import {
   type WarmCoordinatorInfo,
 } from "./runtime-driver.js";
 import {
+  appendPluginAgentPromptHints,
   appendPluginMcpPromptHints,
   type SchedulingMcpGateway,
 } from "./scheduling-mcp-gateway.js";
@@ -1015,7 +1016,14 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
       args: desc.args,
       cwd: coordDir,
       sandboxPolicy,
-      extraEnv: { ...desc.extraEnv, ...coordExtraEnv },
+      extraEnv: {
+        ...desc.extraEnv,
+        ...coordExtraEnv,
+        GS_BROWSER_ENDPOINT: undefined,
+        GS_BROWSER_TOKEN: undefined,
+        GS_BROWSER_SOCKET: undefined,
+        GS_BROWSER_SPACE: undefined,
+      },
     });
 
     let capturedEntry: WarmCoordinatorEntry | null = null;
@@ -1158,14 +1166,52 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         projectId: spec.projectId,
         ticketId: spec.ticketId,
         assignmentId: spec.assignmentId,
+        allowedWorkspaceRoot: spec.sandboxPolicy.allowedWorkspaceRoot ?? spec.cwd,
       });
+
+    const cliInjection = this.options.mcpGateway.buildAgentCliSessionInjection?.(
+      spec.role,
+      mcpToken,
+      {
+        projectId: spec.projectId,
+        ticketId: spec.ticketId,
+        assignmentId: spec.assignmentId,
+      },
+    ) ?? { extraEnv: {}, prependPathDirs: [], promptHints: [] };
+
+    const sessionExtraEnv: Record<string, string | undefined> = {
+      ...desc.extraEnv,
+    };
+    const hasCliEnv =
+      cliInjection.prependPathDirs.length > 0 ||
+      Object.keys(cliInjection.extraEnv).length > 0;
+    if (hasCliEnv) {
+      if (cliInjection.prependPathDirs.length > 0) {
+        const existingPath =
+          sessionExtraEnv.PATH ??
+          sessionExtraEnv.Path ??
+          process.env.PATH ??
+          process.env.Path ??
+          "";
+        sessionExtraEnv.PATH = [
+          ...cliInjection.prependPathDirs,
+          ...(existingPath ? [existingPath] : []),
+        ].join(path.delimiter);
+      }
+      Object.assign(sessionExtraEnv, cliInjection.extraEnv);
+    } else {
+      sessionExtraEnv.GS_BROWSER_ENDPOINT = undefined;
+      sessionExtraEnv.GS_BROWSER_TOKEN = undefined;
+      sessionExtraEnv.GS_BROWSER_SOCKET = undefined;
+      sessionExtraEnv.GS_BROWSER_SPACE = undefined;
+    }
 
     const client = new AcpClient({
       command: binPath,
       args: desc.args,
       cwd: spec.cwd,
       sandboxPolicy: spec.sandboxPolicy,
-      extraEnv: desc.extraEnv,
+      extraEnv: sessionExtraEnv,
     });
 
     let activeSessionId = "";
@@ -1211,10 +1257,14 @@ export class AcpRuntimeDriver implements AgentRuntimeDriver {
         usedResume && spec.resumePrompt?.trim()
           ? spec.resumePrompt
           : spec.initialPrompt;
-      const effectivePrompt = appendPluginMcpPromptHints(
-        rawEffectivePrompt,
+      const effectivePrompt = appendPluginAgentPromptHints(
+        appendPluginMcpPromptHints(
+          rawEffectivePrompt,
+          spec.role,
+          this.options.mcpGateway.listAvailablePluginMcpServersForRole?.(spec.role) ?? [],
+        ),
         spec.role,
-        this.options.mcpGateway.listAvailablePluginMcpServersForRole?.(spec.role) ?? [],
+        cliInjection.promptHints,
       );
 
       const extractedModels = extractSessionModels(sess);

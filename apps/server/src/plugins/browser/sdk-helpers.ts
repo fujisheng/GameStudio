@@ -1,10 +1,10 @@
 /**
  * Clean-room TypeScript helper utilities inspired by MIT-licensed browser SDK patterns:
- * - Semantic locator syntax (`@ref`, `role=`, `text=`, `href=`, `css=`, bare CSS fallback)
+ * - Semantic locator syntax (`@ref`, `role=`, `text=`, `href=`, `css=`, `xpath=`, bare CSS fallback)
  * - Accessibility tree `@e1..@eN` compact snapshot generation
  * - Playwright-compatible `storageState.json` cookie normalization for CDP
- * - MCP CDP security allow/deny guardrails preventing profile-wide destructive clears
- *   and raw cookie-jar exfiltration from AI agent tool calls.
+ * - Agent CDP security allow/deny guardrails preventing profile-wide destructive clears
+ *   and raw cookie-jar exfiltration from AI agent CLI calls.
  *
  * Notice: No proprietary browser binaries, Mach IPC services, or system CLI are used.
  * Copyright attribution for MIT SDK locator/snapshot concepts: Citro Labs (MIT).
@@ -36,9 +36,10 @@ export type ParsedBrowserLocator =
   | { kind: "role"; role: string; name?: string }
   | { kind: "text"; text: string }
   | { kind: "href"; href: string }
+  | { kind: "xpath"; expression: string }
   | { kind: "css"; selector: string };
 
-/** Parse `@ref` or `loc=` / `role=` / `text=` / `href=` / `css=` locator strings into structured form. */
+/** Parse `@ref` or `loc=` / `role=` / `text=` / `href=` / `xpath=` / `css=` locator strings into structured form. */
 export function parseBrowserLocator(rawTarget: string): ParsedBrowserLocator {
   let target = rawTarget.trim();
   if (target.startsWith("loc=")) {
@@ -49,6 +50,9 @@ export function parseBrowserLocator(rawTarget: string): ParsedBrowserLocator {
   }
   if (target.startsWith("css=")) {
     return { kind: "css", selector: target.slice(4).trim() };
+  }
+  if (target.startsWith("xpath=")) {
+    return { kind: "xpath", expression: target.slice(6).trim() };
   }
   if (target.startsWith("text=")) {
     const rawText = target.slice(5).trim();
@@ -94,9 +98,15 @@ function stripSurroundingQuotes(value: string): string {
 /** Build a compact semantic AXTree snapshot with stable `@e1..@eN` interactive refs. */
 export function buildSemanticSnapshotFromAxTree(
   nodesRaw: Array<Record<string, unknown>>,
-  options: { scope?: "full_page" | "interactive_only"; maxNodes?: number } = {},
+  options: {
+    scope?: "viewport" | "full_page" | "interactive" | "interactive_only" | "subtree";
+    maxNodes?: number;
+    visibleBackendNodeIds?: ReadonlySet<number>;
+  } = {},
 ): { text: string; nodes: BuiltinBrowserSnapshotNode[] } {
   const scope = options.scope ?? "full_page";
+  const interactiveOnly = scope === "interactive" || scope === "interactive_only";
+  const filterVisible = options.visibleBackendNodeIds;
   const maxNodes = options.maxNodes ?? 240;
   const nodes: BuiltinBrowserSnapshotNode[] = [];
   const lines: string[] = [];
@@ -115,7 +125,10 @@ export function buildSemanticSnapshotFromAxTree(
       continue;
     }
     const interactive = INTERACTIVE_AX_ROLES.has(role.toLowerCase());
-    if (scope === "interactive_only" && !interactive) continue;
+    if (interactiveOnly && !interactive) continue;
+    if (filterVisible && backendDOMNodeId !== undefined && !filterVisible.has(backendDOMNodeId)) {
+      continue;
+    }
     if (!interactive && !name && !value) continue;
     if (nodes.length >= maxNodes) break;
 
@@ -166,11 +179,80 @@ export function buildLocatorResolveExpression(
   })()`;
 }
 
+/** Generate a JS expression checking waitForSelector state (`visible` / `attached` / `hidden`). */
+export function buildWaitForSelectorStateExpression(
+  locator: Exclude<ParsedBrowserLocator, { kind: "ref" }>,
+  state: "visible" | "attached" | "hidden" = "visible",
+): string {
+  const finder = buildElementFinderSnippet(locator);
+  if (state === "hidden") {
+    return `(() => {
+      ${finder}
+      if (!el) return { matched: true };
+      const style = window.getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const hidden = style.display === "none" || style.visibility === "hidden" || r.width === 0 || r.height === 0;
+      return hidden ? { matched: true } : null;
+    })()`;
+  }
+  if (state === "attached") {
+    return `(() => {
+      ${finder}
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { matched: true, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    })()`;
+  }
+  return `(() => {
+    ${finder}
+    if (!el) return null;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return null;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    return { matched: true, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`;
+}
+
+/** Generate a JS expression selecting option(s) on a `<select>` element by value or label. */
+export function buildSelectOptionExpression(
+  locator: Exclude<ParsedBrowserLocator, { kind: "ref" }>,
+  values: ReadonlyArray<string>,
+): string {
+  const finder = buildElementFinderSnippet(locator);
+  return `(() => {
+    ${finder}
+    if (!el) return { ok: false, error: "Element not found" };
+    if (!(el instanceof HTMLSelectElement)) return { ok: false, error: "Target element is not a <select>" };
+    const wanted = ${JSON.stringify(values)};
+    const selected = [];
+    if (!el.multiple) {
+      const target = wanted[0];
+      const opt = Array.from(el.options).find((o) => o.value === target || (o.textContent || "").trim() === target);
+      if (!opt) return { ok: false, error: "Option not found: " + String(target) };
+      el.value = opt.value;
+      selected.push(opt.value);
+    } else {
+      for (const opt of Array.from(el.options)) {
+        const hit = wanted.includes(opt.value) || wanted.includes((opt.textContent || "").trim());
+        opt.selected = hit;
+        if (hit) selected.push(opt.value);
+      }
+    }
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return { ok: true, selected };
+  })()`;
+}
+
 function buildElementFinderSnippet(
   locator: Exclude<ParsedBrowserLocator, { kind: "ref" }>,
 ): string {
   if (locator.kind === "css") {
     return `const el = document.querySelector(${JSON.stringify(locator.selector)});`;
+  }
+  if (locator.kind === "xpath") {
+    return `const el = document.evaluate(${JSON.stringify(locator.expression)}, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue || null;`;
   }
   if (locator.kind === "href") {
     const needle = JSON.stringify(locator.href);
@@ -292,7 +374,7 @@ export function normalizeStorageStateCookiesForCdp(
   return out;
 }
 
-const MCP_BLOCKED_CDP_METHODS = new Set([
+const AGENT_BLOCKED_CDP_METHODS = new Set([
   "Network.clearBrowserCookies",
   "Network.clearBrowserCache",
   "Browser.close",
@@ -308,34 +390,34 @@ const MCP_BLOCKED_CDP_METHODS = new Set([
 ]);
 
 /**
- * Guardrail enforcing that AI Worker MCP calls cannot irreversibly clear the shared
+ * Guardrail enforcing that AI Agent CLI calls cannot irreversibly clear the shared
  * plugin profile cookie jar/cache, shut down the browser, bypass Space tab isolation,
  * or exfiltrate raw cookies.
  */
-export function assertMcpCdpMethodAllowed(
+export function assertAgentCdpMethodAllowed(
   method: string,
   params?: Record<string, unknown>,
   allowedBrowserContextId?: string | null,
 ): void {
   const trimmed = method.trim();
   if (
-    MCP_BLOCKED_CDP_METHODS.has(trimmed) ||
+    AGENT_BLOCKED_CDP_METHODS.has(trimmed) ||
     trimmed.startsWith("Target.") ||
     trimmed.startsWith("Browser.")
   ) {
     throw new ServiceError(
-      `CDP 方法 '${trimmed}' 在 AI Worker MCP 通道被禁止（防止清空整份登录态、绕过空间隔离或导出原始凭证）。如需清理单个站点请使用 Storage.clearDataForOrigin，如需登录/导出请提示用户在设置面板操作。`,
+      `CDP 方法 '${trimmed}' 在 AI Agent 通道被禁止（防止清空整份登录态、绕过空间隔离或导出原始凭证）。如需清理单个站点请使用 Storage.clearDataForOrigin，如需登录/导出请提示用户在设置面板操作。`,
       403,
-      "MCP_CDP_METHOD_BLOCKED",
+      "AGENT_CDP_METHOD_BLOCKED",
     );
   }
   if (trimmed === "Storage.clearCookies") {
     const contextId = params?.browserContextId;
     if (typeof contextId !== "string" || !contextId.trim()) {
       throw new ServiceError(
-        "MCP 禁止在不指定 browserContextId 的情况下调用 Storage.clearCookies（会清空整份独立 Profile 登录态）。",
+        "Agent 禁止在不指定 browserContextId 的情况下调用 Storage.clearCookies（会清空整份独立 Profile 登录态）。",
         403,
-        "MCP_CDP_METHOD_BLOCKED",
+        "AGENT_CDP_METHOD_BLOCKED",
       );
     }
     if (
@@ -343,9 +425,9 @@ export function assertMcpCdpMethodAllowed(
       (!allowedBrowserContextId || contextId.trim() !== allowedBrowserContextId)
     ) {
       throw new ServiceError(
-        "MCP 仅允许在当前 AI 隔离空间自身的 browserContextId 内调用 Storage.clearCookies。",
+        "Agent 仅允许在当前 AI 隔离空间自身的 browserContextId 内调用 Storage.clearCookies。",
         403,
-        "MCP_CDP_METHOD_BLOCKED",
+        "AGENT_CDP_METHOD_BLOCKED",
       );
     }
   }

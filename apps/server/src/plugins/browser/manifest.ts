@@ -22,7 +22,7 @@ const FALLBACK_MANIFEST_RAW = {
     "embedded_browser",
     "managed_isolated_runtime",
     "cdp_screencast",
-    "mcp_browser_tools",
+    "cli_browser_tools",
     "dom_snapshot",
   ],
   tags: ["内置浏览器", "独立内核", "CDP", "AI 空间"],
@@ -49,7 +49,6 @@ const FALLBACK_MANIFEST_RAW = {
     },
     previewToolbarAction: true,
     wsChannels: ["stream"],
-    mcpServerName: "gs-browser",
     managedRuntime: true,
   },
   settingsSchema: [
@@ -92,11 +91,19 @@ const FALLBACK_MANIFEST_RAW = {
       placeholder: "http://127.0.0.1:3900",
     },
     {
-      key: "autoMountWorkerMcp",
-      label: "自动为 AI Worker 提供浏览器工具",
+      key: "autoInjectWorkerCli",
+      label: "自动为 AI Worker 注入 gs-browser CLI",
       type: "boolean",
       description:
-        "启用后，启动开发/QA/调研 Worker 时自动提供 gs-browser 浏览器交互能力（严格不注入总控）。",
+        "启用后，启动开发/QA/集成 Worker 时自动注入 gs-browser CLI 与短期会话令牌（严禁注入总控与无 Shell 的方案探索角色）。",
+      defaultValue: true,
+    },
+    {
+      key: "shareUserSessionByDefault",
+      label: "AI 空间默认共享用户登录态",
+      type: "boolean",
+      description:
+        "开启后，AI 后台空间默认复用插件独立 Profile 登录态（禁止导出 Cookie 与访问密码库）；关闭则默认创建空白隔离会话。",
       defaultValue: true,
     },
     {

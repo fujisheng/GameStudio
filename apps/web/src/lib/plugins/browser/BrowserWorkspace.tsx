@@ -31,7 +31,6 @@ import {
 import { setPluginUtilityBadge } from "../registry";
 import {
   builtinBrowserApi,
-  resolveBuiltinBrowserMcpEndpoint,
   resolveBuiltinBrowserWsUrl,
 } from "./api";
 import { BrowserOverflowMenu } from "./BrowserOverflowMenu";
@@ -825,10 +824,9 @@ export function BrowserWorkspace({
     }
   };
 
-  const handleCopyEndpoint = async () => {
-    const endpoint = resolveBuiltinBrowserMcpEndpoint(status?.mcp.httpEndpointPath);
+  const handleCopyCliHint = async () => {
     try {
-      await navigator.clipboard?.writeText(endpoint);
+      await navigator.clipboard?.writeText("gs-browser skill");
       setCopiedEndpoint(true);
       window.setTimeout(() => setCopiedEndpoint(false), 1800);
     } catch {
@@ -1708,33 +1706,41 @@ export function BrowserWorkspace({
                   )}
                 </div>
 
-                <div className="gs-surface-subtle rounded-lg p-2.5 space-y-1.5">
+                <div
+                  data-testid="browser-cli-card"
+                  className="gs-surface-subtle rounded-lg p-2.5 space-y-1.5"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-[var(--gs-text)]">
-                      AI 接口 ({status?.mcp.serverName ?? "gs-browser"})
+                      {status?.cli?.commandName ?? "gs-browser"} CLI
                     </span>
                     <button
                       type="button"
-                      data-testid="browser-mcp-copy-btn"
-                      onClick={() => void handleCopyEndpoint()}
+                      data-testid="browser-cli-copy-btn"
+                      onClick={() => void handleCopyCliHint()}
                       className="gs-btn-ghost inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px]"
                     >
                       <StudioIcon name={copiedEndpoint ? "check" : "copy"} size="xs" />
-                      <span>{copiedEndpoint ? "已复制端点" : "复制端点"}</span>
+                      <span>{copiedEndpoint ? "已复制命令" : "复制手册命令"}</span>
                     </button>
                   </div>
                   <div className="text-[10.5px] gs-text-muted">
-                    已为 Worker/QA 提供 {status?.mcp.toolCount ?? 0} 个浏览器工具（总控角色隔离不注入；Phase B 将切换为 gs-browser CLI）。
+                    {status?.cli?.autoInjectWorkerCli === false
+                      ? "已关闭自动注入；Worker/Integrator 会话不会自动挂载 gs-browser。"
+                      : "仅向 Worker/Integrator 注入短期 gs-browser 令牌（总控与无 Shell 探索角色硬隔离，不提供浏览器访问）。"}
                   </div>
-                  <div className="flex flex-wrap gap-1 pt-0.5">
-                    {(status?.mcp.tools ?? []).slice(0, 8).map((tool) => (
-                      <span
-                        key={tool.name}
-                        className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] font-mono"
-                      >
-                        {tool.name.replace(/^browser_/, "")}
-                      </span>
-                    ))}
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10px] gs-text-muted">
+                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 font-mono">
+                      gs-browser run
+                    </span>
+                    <span className="gs-badge gs-badge-neutral px-1.5 py-0 font-mono">
+                      gs-browser skill
+                    </span>
+                    <span className="gs-badge gs-badge-neutral px-1.5 py-0">
+                      {status?.cli?.shareUserSessionByDefault === false
+                        ? "AI 默认空白隔离"
+                        : "AI 默认共享登录态"}
+                    </span>
                   </div>
                 </div>
               </div>

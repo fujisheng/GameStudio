@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { z } from "zod";
 import {
   DEFAULT_OUTPUT_LANGUAGE,
@@ -56,7 +58,11 @@ import type { SchedulingEngine } from "./scheduling-engine.js";
 import type { MergeQueueService } from "./merge-queue-service.js";
 import type { GlobalRouteDecisionResult, RouteDecisionItem } from "./types.js";
 import type { SessionRole } from "./runtime-driver.js";
-import type { StudioPluginMcpCallerContext } from "../plugins/types.js";
+import { ServiceError } from "../services/json-helpers.js";
+import type {
+  StudioPluginAgentCallerContext,
+  StudioPluginMcpCallerContext,
+} from "../plugins/types.js";
 import type { WorkerStreamStore } from "./worker-stream-store.js";
 
 export interface ScopedMcpTokenRecord {
@@ -66,10 +72,13 @@ export interface ScopedMcpTokenRecord {
   allowedProjectIds?: Set<string> | null;
   authorUserId?: string | null;
   canManageProjects?: boolean;
+  allowedWorkspaceRoot?: string | null;
+  isLocalCli?: boolean;
   ticketId?: string;
   assignmentId?: string;
   createdAt: number;
 }
+export type ScopedAgentTokenRecord = ScopedMcpTokenRecord;
 
 export interface SchedulingMcpCallbacks {
   onCoordAskUser?: (input: {
@@ -1975,10 +1984,65 @@ export interface PluginMcpProvider {
   getPromptHint?: (role: SessionRole) => string | null;
 }
 
+/** 通用插件 Agent CLI RPC 提供方（严格禁止向总控与无 Shell 探索角色暴露） */
+export interface PluginAgentCliProvider {
+  pluginId: string;
+  routeName: string;
+  commandName: string;
+  allowedRoles: ReadonlySet<SessionRole>;
+  isPluginActive: () => boolean;
+  isEnabled: () => boolean;
+  handleAgentRpc: (
+    body: Record<string, unknown>,
+    caller: StudioPluginAgentCallerContext,
+  ) => Promise<Record<string, unknown>>;
+  getPromptHint?: (role: SessionRole) => string | null;
+  resolveBinDir?: () => string | null;
+  buildEnv?: (params: {
+    endpoint: string;
+    socketPath: string | null;
+    token: string;
+    role: SessionRole;
+    projectId: string;
+    ticketId?: string;
+    assignmentId?: string;
+  }) => Record<string, string>;
+}
+
 const COORDINATOR_FORBIDDEN_ROLES = new Set<SessionRole>([
   "coordinator",
   "global_coordinator",
 ]);
+
+const AGENT_CLI_FORBIDDEN_ROLES = new Set<SessionRole>([
+  "coordinator",
+  "global_coordinator",
+  "explorer",
+  "peer",
+]);
+
+/**
+ * Idempotently append short CLI usage hints for plugin Agent CLIs mounted on
+ * worker/integrator roles. Coordinator, global_coordinator, explorer, and peer
+ * prompts are NEVER modified.
+ */
+export function appendPluginAgentPromptHints(
+  prompt: string,
+  role: SessionRole,
+  promptHints: ReadonlyArray<string>,
+): string {
+  if (AGENT_CLI_FORBIDDEN_ROLES.has(role)) return prompt;
+  const hints: string[] = [];
+  const seen = new Set<string>();
+  for (const h of promptHints) {
+    const raw = h.trim();
+    if (!raw || seen.has(raw) || prompt.includes(raw)) continue;
+    seen.add(raw);
+    hints.push(raw);
+  }
+  if (hints.length === 0) return prompt;
+  return `${prompt}\n\n${hints.join("\n\n")}`;
+}
 
 /**
  * Idempotently append short capability hints for plugin MCP servers mounted on
@@ -2008,11 +2072,12 @@ export interface SchedulingMcpGatewayDeps {
   streamStore?: WorkerStreamStore;
   callbacks?: SchedulingMcpCallbacks;
   getOutputLanguage?: () => OutputLanguage;
+  dataDir?: string;
 }
 
 /**
- * Loopback-only HTTP MCP server hosting strictly role-isolated tools for
- * coordinator, worker, and integrator ACP sessions.
+ * Loopback-only HTTP MCP & Agent CLI RPC server hosting strictly role-isolated
+ * tools for coordinator, worker, and integrator ACP sessions.
  */
 export class SchedulingMcpGateway {
   private readonly tokens = new Map<string, ScopedMcpTokenRecord>();
@@ -2024,7 +2089,13 @@ export class SchedulingMcpGateway {
   >();
   private readonly callbacks: SchedulingMcpCallbacks;
   private readonly pluginMcpProviders = new Map<string, PluginMcpProvider>();
+  private readonly agentCliProviders = new Map<string, PluginAgentCliProvider>();
+  private readonly agentCliByRoute = new Map<string, PluginAgentCliProvider>();
   private server: http.Server | null = null;
+  private unixServer: http.Server | null = null;
+  private unixSocketPath: string | null = null;
+  private localBrowserCliToken: string | null = null;
+  private localBrowserCliConfigPath: string | null = null;
   private boundPort: number | null = null;
 
   constructor(private readonly deps: SchedulingMcpGatewayDeps) {
@@ -2038,6 +2109,151 @@ export class SchedulingMcpGateway {
 
   unregisterPluginMcpProvider(pluginId: string): void {
     this.pluginMcpProviders.delete(pluginId);
+  }
+
+  /** 注册通用插件 Agent CLI RPC 提供方（路径：/agent/:routeName/rpc） */
+  registerAgentCliProvider(provider: PluginAgentCliProvider): void {
+    this.agentCliProviders.set(provider.pluginId, provider);
+    this.agentCliByRoute.set(provider.routeName, provider);
+    if (provider.routeName === "browser" && this.boundPort !== null) {
+      this.syncLocalBrowserCliConfig();
+    }
+  }
+
+  unregisterAgentCliProvider(pluginId: string): void {
+    const existing = this.agentCliProviders.get(pluginId);
+    if (existing) {
+      this.agentCliByRoute.delete(existing.routeName);
+    }
+    this.agentCliProviders.delete(pluginId);
+    if (existing?.routeName === "browser") {
+      this.cleanupLocalBrowserCliConfig();
+    }
+  }
+
+  private isAgentCliAllowedForRole(
+    provider: PluginAgentCliProvider,
+    role: SessionRole,
+  ): boolean {
+    if (AGENT_CLI_FORBIDDEN_ROLES.has(role)) return false;
+    return provider.allowedRoles.has(role);
+  }
+
+  listAvailableAgentCliForRole(role: SessionRole): PluginAgentCliProvider[] {
+    if (AGENT_CLI_FORBIDDEN_ROLES.has(role)) return [];
+    const out: PluginAgentCliProvider[] = [];
+    for (const provider of this.agentCliProviders.values()) {
+      if (!this.isAgentCliAllowedForRole(provider, role)) continue;
+      if (!provider.isEnabled()) continue;
+      out.push(provider);
+    }
+    return out;
+  }
+
+  getAgentCliEndpoint(routeName: string): string {
+    if (this.boundPort === null) {
+      throw new Error("SchedulingMcpGateway is not started");
+    }
+    return `http://127.0.0.1:${this.boundPort}/agent/${encodeURIComponent(routeName)}/rpc`;
+  }
+
+  getAgentSocketPath(): string | null {
+    return this.unixSocketPath;
+  }
+
+  buildAgentCliSessionInjection(
+    role: SessionRole,
+    token: string,
+    ctx: { projectId: string; ticketId?: string; assignmentId?: string },
+  ): {
+    extraEnv: Record<string, string>;
+    prependPathDirs: string[];
+    promptHints: string[];
+  } {
+    const providers = this.listAvailableAgentCliForRole(role);
+    if (providers.length === 0 || this.boundPort === null) {
+      return { extraEnv: {}, prependPathDirs: [], promptHints: [] };
+    }
+    const extraEnv: Record<string, string> = {};
+    const prependPathDirs: string[] = [];
+    const promptHints: string[] = [];
+    for (const provider of providers) {
+      const endpoint = this.getAgentCliEndpoint(provider.routeName);
+      const binDir = provider.resolveBinDir?.();
+      if (binDir) prependPathDirs.push(binDir);
+      if (provider.buildEnv) {
+        Object.assign(
+          extraEnv,
+          provider.buildEnv({
+            endpoint,
+            socketPath: this.unixSocketPath,
+            token,
+            role,
+            projectId: ctx.projectId,
+            ticketId: ctx.ticketId,
+            assignmentId: ctx.assignmentId,
+          }),
+        );
+      }
+      const hint = provider.getPromptHint?.(role)?.trim();
+      if (hint) promptHints.push(hint);
+    }
+    return { extraEnv, prependPathDirs, promptHints };
+  }
+
+  private syncLocalBrowserCliConfig(): void {
+    if (!this.deps.dataDir || this.boundPort === null) return;
+    if (!this.agentCliByRoute.has("browser")) return;
+    const runDir = path.join(this.deps.dataDir, "run");
+    fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
+    if (!this.localBrowserCliToken || !this.tokens.has(this.localBrowserCliToken)) {
+      this.localBrowserCliToken = this.issueToken({
+        role: "worker",
+        projectId: "local-cli",
+        isLocalCli: true,
+      });
+    }
+    const cfgPath = path.join(runDir, "browser-cli.json");
+    const payload = {
+      schemaVersion: 1,
+      pid: process.pid,
+      endpoint: this.getAgentCliEndpoint("browser"),
+      socketPath: this.unixSocketPath,
+      token: this.localBrowserCliToken,
+      updatedAt: Date.now(),
+    };
+    fs.writeFileSync(cfgPath, JSON.stringify(payload, null, 2), {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(cfgPath, 0o600);
+      } catch {
+        // ignore chmod errors on restricted filesystems
+      }
+    }
+    this.localBrowserCliConfigPath = cfgPath;
+  }
+
+  private cleanupLocalBrowserCliConfig(): void {
+    if (this.localBrowserCliToken) {
+      this.revokeToken(this.localBrowserCliToken);
+      this.localBrowserCliToken = null;
+    }
+    if (this.localBrowserCliConfigPath && fs.existsSync(this.localBrowserCliConfigPath)) {
+      try {
+        const raw = JSON.parse(
+          fs.readFileSync(this.localBrowserCliConfigPath, "utf8"),
+        ) as { pid?: number };
+        if (!raw.pid || raw.pid === process.pid) {
+          fs.rmSync(this.localBrowserCliConfigPath, { force: true });
+        }
+      } catch {
+        fs.rmSync(this.localBrowserCliConfigPath, { force: true });
+      }
+    }
+    this.localBrowserCliConfigPath = null;
   }
 
   private isPluginMcpAllowedForRole(
@@ -2103,10 +2319,69 @@ export class SchedulingMcpGateway {
     }
     this.server = srv;
     this.boundPort = addr.port;
+
+    if (this.deps.dataDir && process.platform !== "win32") {
+      const runDir = path.join(this.deps.dataDir, "run");
+      fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
+      const sockPath = path.join(runDir, "gs-browser-agent.sock");
+      if (Buffer.byteLength(sockPath, "utf8") < 100) {
+        try {
+          if (fs.existsSync(sockPath)) fs.rmSync(sockPath, { force: true });
+        } catch {
+          // ignore stale socket cleanup errors
+        }
+        try {
+          const unixSrv = http.createServer((req, res) => {
+            void this.handleHttpRequest(req, res);
+          });
+          await new Promise<void>((resolve, reject) => {
+            unixSrv.once("error", reject);
+            unixSrv.listen(sockPath, () => {
+              unixSrv.removeListener("error", reject);
+              resolve();
+            });
+          });
+          try {
+            fs.chmodSync(sockPath, 0o600);
+          } catch {
+            // ignore chmod errors
+          }
+          this.unixServer = unixSrv;
+          this.unixSocketPath = sockPath;
+        } catch {
+          this.unixServer = null;
+          this.unixSocketPath = null;
+        }
+      }
+    }
+
+    if (this.agentCliByRoute.has("browser")) {
+      this.syncLocalBrowserCliConfig();
+    }
+
     return { port: addr.port, baseUrl: `http://127.0.0.1:${addr.port}` };
   }
 
   async stop(): Promise<void> {
+    this.cleanupLocalBrowserCliConfig();
+    if (this.unixServer) {
+      const us = this.unixServer;
+      const sp = this.unixSocketPath;
+      this.unixServer = null;
+      this.unixSocketPath = null;
+      await new Promise<void>((resolve) => {
+        us.close(() => resolve());
+        us.closeIdleConnections?.();
+        us.closeAllConnections?.();
+      });
+      if (sp) {
+        try {
+          fs.rmSync(sp, { force: true });
+        } catch {
+          // ignore
+        }
+      }
+    }
     for (const sse of this.sseClients) {
       try {
         sse.end();
@@ -2229,6 +2504,15 @@ export class SchedulingMcpGateway {
     res: http.ServerResponse,
   ): Promise<void> {
     const reqUrl = (req.url ?? "").split("?")[0] ?? "";
+    const agentMatch = /^\/agent\/([a-z0-9._-]+)\/rpc$/.exec(reqUrl);
+    if (agentMatch) {
+      await this.handleAgentCliRpcRequest(
+        req,
+        res,
+        decodeURIComponent(agentMatch[1]!),
+      );
+      return;
+    }
     const pluginMatch = /^\/mcp\/plugins\/([a-z0-9._-]+)\/([a-zA-Z0-9._-]+)$/.exec(
       reqUrl,
     );
@@ -2328,6 +2612,139 @@ export class SchedulingMcpGateway {
     }
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(reply));
+  }
+
+  private async handleAgentCliRpcRequest(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    routeName: string,
+  ): Promise<void> {
+    if (req.method !== "POST") {
+      res.writeHead(405, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: { code: "METHOD_NOT_ALLOWED", message: "Only POST is allowed" },
+        }),
+      );
+      return;
+    }
+    const authHeader = String(req.headers.authorization ?? "").trim();
+    const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : String(req.headers["x-gs-browser-token"] ?? "").trim();
+    const tokenRecord = bearerToken ? this.tokens.get(bearerToken) : undefined;
+    if (!tokenRecord) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: { code: "UNAUTHORIZED", message: "Missing, invalid, or revoked agent session token" },
+        }),
+      );
+      return;
+    }
+    const provider = this.agentCliByRoute.get(routeName);
+    if (!provider) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: { code: "AGENT_CLI_PROVIDER_NOT_FOUND", message: `Agent CLI provider '${routeName}' not found` },
+        }),
+      );
+      return;
+    }
+    if (!this.isAgentCliAllowedForRole(provider, tokenRecord.role)) {
+      res.writeHead(403, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: {
+            code: "FORBIDDEN_ROLE",
+            message: `Role '${tokenRecord.role}' is not allowed to invoke '${provider.commandName}'`,
+          },
+        }),
+      );
+      return;
+    }
+    if (!provider.isPluginActive()) {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: {
+            code: "PLUGIN_DISABLED",
+            message: `Plugin '${provider.pluginId}' is not installed or is disabled`,
+          },
+        }),
+      );
+      return;
+    }
+
+    const bodyText = await new Promise<string>((resolve) => {
+      let acc = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk) => {
+        acc += chunk;
+      });
+      req.on("end", () => resolve(acc));
+    });
+
+    let parsed: Record<string, unknown>;
+    try {
+      const raw = JSON.parse(bodyText) as unknown;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        throw new Error("Body must be a JSON object");
+      }
+      parsed = raw as Record<string, unknown>;
+    } catch {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: { code: "INVALID_JSON", message: "Invalid JSON request body" },
+        }),
+      );
+      return;
+    }
+
+    const caller: StudioPluginAgentCallerContext = {
+      role: tokenRecord.role,
+      projectId: tokenRecord.projectId,
+      ...(tokenRecord.ticketId ? { ticketId: tokenRecord.ticketId } : {}),
+      ...(tokenRecord.assignmentId ? { assignmentId: tokenRecord.assignmentId } : {}),
+      ...(tokenRecord.allowedWorkspaceRoot !== undefined
+        ? { allowedWorkspaceRoot: tokenRecord.allowedWorkspaceRoot }
+        : {}),
+      ...(tokenRecord.isLocalCli ? { isLocalCli: true } : {}),
+      tokenKey: crypto.createHash("sha256").update(bearerToken).digest("hex").slice(0, 12),
+    };
+
+    try {
+      const result = await provider.handleAgentRpc(parsed, caller);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      if (err instanceof ServiceError) {
+        res.writeHead(err.statusCode, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            ok: false,
+            error: { code: err.code, message: err.message, status: err.statusCode },
+          }),
+        );
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: false,
+          error: { code: "AGENT_RPC_ERROR", message, status: 500 },
+        }),
+      );
+    }
   }
 
   private async handlePluginMcpRequest(

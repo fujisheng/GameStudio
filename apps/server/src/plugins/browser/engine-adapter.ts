@@ -38,6 +38,22 @@ export interface EngineEventCallbacks {
   onFrame?: (frame: EngineFrameEvent) => void;
   onDevToolsStateChanged?: (open: boolean) => void;
   onLoginWindowClosed?: () => void;
+  onDialogOpened?: (dialog: {
+    tabId: string;
+    type: string;
+    message: string;
+    defaultPrompt?: string;
+    url?: string;
+  }) => void;
+  onDialogClosed?: (info: { tabId: string }) => void;
+  onPopupCreated?: (info: { openerTabId: string; tab: EngineTabState }) => void;
+  onDownload?: (download: {
+    tabId: string | null;
+    url: string;
+    suggestedFilename: string;
+    savePath: string | null;
+    state: "started" | "completed" | "canceled" | "failed";
+  }) => void;
   onUnexpectedDisconnect?: (info: {
     prevMode: BuiltinBrowserLaunchMode;
     wasIntentional: boolean;

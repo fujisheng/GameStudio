@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import type {
   BuiltinBrowserConsoleEntry,
   BuiltinBrowserCookie,
@@ -45,6 +47,11 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
   private intentionalStop = false;
   private sessionByTabId = new Map<string, string>();
   private tabIdBySessionId = new Map<string, string>();
+  private tabMetaById = new Map<string, { spaceId: string; browserContextId: string | null }>();
+  private downloadMetaByGuid = new Map<
+    string,
+    { tabId: string | null; url: string; suggestedFilename: string; savePath: string | null }
+  >();
   private screencastTabId: string | null = null;
   private viewport: BuiltinBrowserViewport = {
     width: 1280,
@@ -181,6 +188,22 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     this.cdp = cdp;
     this.sessionByTabId.clear();
     this.tabIdBySessionId.clear();
+    this.tabMetaById.clear();
+    this.downloadMetaByGuid.clear();
+
+    fs.mkdirSync(this.runtimeManager.downloadsDir, { recursive: true });
+    await Promise.allSettled([
+      cdp.send("Target.setDiscoverTargets", { discover: true }, { timeoutMs: 4_000 }),
+      cdp.send(
+        "Browser.setDownloadBehavior",
+        {
+          behavior: "allowAndName",
+          downloadPath: this.runtimeManager.downloadsDir,
+          eventsEnabled: true,
+        },
+        { timeoutMs: 4_000 },
+      ),
+    ]);
 
     const discoveredTabs = await this.discoverAndAttachTargets();
     return { discoveredTabs, viewport: { ...this.viewport } };
@@ -200,6 +223,8 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     this.browserProcess = null;
     this.sessionByTabId.clear();
     this.tabIdBySessionId.clear();
+    this.tabMetaById.clear();
+    this.downloadMetaByGuid.clear();
     this.screencastTabId = null;
     this.launchMode = "headless";
     if (oldCdp) {
@@ -217,6 +242,8 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     this.browserProcess = null;
     this.sessionByTabId.clear();
     this.tabIdBySessionId.clear();
+    this.tabMetaById.clear();
+    this.downloadMetaByGuid.clear();
     this.screencastTabId = null;
     this.launchMode = "headless";
     if (cdp) await cdp.close().catch(() => undefined);
@@ -310,6 +337,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     });
     const sessionId = String(attached.sessionId ?? "");
     this.sessionByTabId.set(targetId, sessionId);
+    this.tabMetaById.set(targetId, { spaceId, browserContextId });
     if (sessionId) {
       this.tabIdBySessionId.set(sessionId, targetId);
     }
@@ -404,6 +432,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     }
     const sessionId = this.sessionByTabId.get(tabId);
     this.sessionByTabId.delete(tabId);
+    this.tabMetaById.delete(tabId);
     if (sessionId) this.tabIdBySessionId.delete(sessionId);
     if (this.cdp?.isOpen()) {
       await this.cdp.send("Target.closeTarget", { targetId: tabId }).catch(() => undefined);
@@ -715,8 +744,102 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
   }
 
   private handleCdpEvent(evt: CdpEventPayload): void {
+    if (evt.method === "Target.targetCreated") {
+      const targetInfo = (evt.params.targetInfo ?? {}) as {
+        targetId?: string;
+        type?: string;
+        openerId?: string;
+        title?: string;
+        url?: string;
+      };
+      const targetId = String(targetInfo.targetId ?? "");
+      const openerId = String(targetInfo.openerId ?? "");
+      if (
+        targetInfo.type === "page" &&
+        targetId &&
+        openerId &&
+        !this.sessionByTabId.has(targetId)
+      ) {
+        const openerMeta = this.tabMetaById.get(openerId);
+        if (openerMeta && this.cdp?.isOpen()) {
+          void this.attachTarget(
+            targetId,
+            String(targetInfo.title ?? "新窗口"),
+            String(targetInfo.url ?? "about:blank"),
+            openerMeta.spaceId,
+            openerMeta.browserContextId,
+          )
+            .then((tab) => {
+              this.callbacks.onPopupCreated?.({ openerTabId: openerId, tab });
+            })
+            .catch(() => undefined);
+        }
+      }
+      return;
+    }
+
+    if (evt.method === "Browser.downloadWillBegin" || evt.method === "Page.downloadWillBegin") {
+      const guid = String(evt.params.guid ?? "");
+      const suggestedFilename = String(evt.params.suggestedFilename ?? "download");
+      const url = String(evt.params.url ?? "");
+      const tabId = evt.sessionId
+        ? (this.tabIdBySessionId.get(evt.sessionId) ?? null)
+        : null;
+      const savePath = guid
+        ? path.join(this.runtimeManager.downloadsDir, guid)
+        : null;
+      if (guid) {
+        this.downloadMetaByGuid.set(guid, { tabId, url, suggestedFilename, savePath });
+      }
+      this.callbacks.onDownload?.({
+        tabId,
+        url,
+        suggestedFilename,
+        savePath,
+        state: "started",
+      });
+      return;
+    }
+
+    if (evt.method === "Browser.downloadProgress" || evt.method === "Page.downloadProgress") {
+      const guid = String(evt.params.guid ?? "");
+      const rawState = String(evt.params.state ?? "inProgress");
+      if (rawState === "inProgress") return;
+      const meta = guid ? this.downloadMetaByGuid.get(guid) : undefined;
+      if (guid) this.downloadMetaByGuid.delete(guid);
+      const tabId =
+        meta?.tabId ??
+        (evt.sessionId ? (this.tabIdBySessionId.get(evt.sessionId) ?? null) : null);
+      this.callbacks.onDownload?.({
+        tabId,
+        url: meta?.url ?? "",
+        suggestedFilename: meta?.suggestedFilename ?? guid,
+        savePath: meta?.savePath ?? null,
+        state: rawState === "completed" ? "completed" : "canceled",
+      });
+      return;
+    }
+
     const tabId = evt.sessionId ? this.tabIdBySessionId.get(evt.sessionId) : undefined;
     if (!tabId) return;
+
+    if (evt.method === "Page.javascriptDialogOpening") {
+      this.callbacks.onDialogOpened?.({
+        tabId,
+        type: String(evt.params.type ?? "alert"),
+        message: String(evt.params.message ?? ""),
+        ...(typeof evt.params.defaultPrompt === "string"
+          ? { defaultPrompt: evt.params.defaultPrompt }
+          : {}),
+        ...(typeof evt.params.url === "string" ? { url: evt.params.url } : {}),
+      });
+      return;
+    }
+
+    if (evt.method === "Page.javascriptDialogClosed") {
+      this.callbacks.onDialogClosed?.({ tabId });
+      return;
+    }
 
     if (evt.method === "Page.screencastFrame") {
       const dataBase64 = String(evt.params.data ?? "");

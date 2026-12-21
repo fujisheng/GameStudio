@@ -34,12 +34,12 @@ import {
   BuiltinBrowserPluginService,
   type BuiltinBrowserPluginHooks,
 } from "./browser-service.js";
+import { resolveBrowserCliBinDir } from "./cli-wrapper.js";
 import { migrateLegacyBrowserPluginDataDir } from "./data-migration.js";
 import { loadBuiltinBrowserManifest } from "./manifest.js";
 
-const BROWSER_MCP_ALLOWED_ROLES = new Set<SessionRole>([
+const BROWSER_AGENT_CLI_ALLOWED_ROLES = new Set<SessionRole>([
   "worker",
-  "explorer",
   "integrator",
 ]);
 
@@ -77,7 +77,7 @@ export function createBuiltinBrowserServerPlugin(deps: {
   return {
     id: BUILTIN_BROWSER_PLUGIN_ID,
     manifest,
-    deprecatedConfigKeys: ["mode", "executablePath", "cliPath"],
+    deprecatedConfigKeys: ["mode", "executablePath", "cliPath", "autoMountWorkerMcp"],
 
     registerRoutes(app, host) {
       const userGuard = requireUserSession(host.appCtx);
@@ -412,17 +412,6 @@ export function createBuiltinBrowserServerPlugin(deps: {
           ),
         };
       });
-
-      app.post(`${base}/mcp`, { preHandler: userGuard }, async (req, reply) => {
-        assertUserPermission(host.appCtx, req.authUser!, "view");
-        const res = await service.handleMcpRpcRequest(
-          (req.body ?? {}) as Record<string, unknown>,
-        );
-        if (res === null) {
-          return reply.status(202).send();
-        }
-        return res;
-      });
     },
 
     wsChannels: [
@@ -499,12 +488,19 @@ export function createBuiltinBrowserServerPlugin(deps: {
       service.setUtilityBadgeEmitter(emitUtilityBadge);
     },
 
-    mcpProvider: {
-      serverName: "gs-browser",
-      allowedRoles: BROWSER_MCP_ALLOWED_ROLES,
-      isEnabled: () => service.shouldAutoMountWorkerMcp(),
-      handleRpc: (body, caller) => service.handleMcpRpcRequest(body, caller),
-      getPromptHint: (role) => service.getMcpPromptHint(role),
+    agentCliProvider: {
+      routeName: "browser",
+      commandName: "gs-browser",
+      allowedRoles: BROWSER_AGENT_CLI_ALLOWED_ROLES,
+      isEnabled: () => service.shouldAutoInjectWorkerCli(),
+      handleAgentRpc: (body, caller) => service.handleAgentRpc(body, caller),
+      getPromptHint: (role) => service.getCliPromptHint(role),
+      resolveBinDir: () => resolveBrowserCliBinDir({ dataDir: deps.config.dataDir }),
+      buildEnv: ({ endpoint, socketPath, token }) => ({
+        GS_BROWSER_ENDPOINT: endpoint,
+        GS_BROWSER_TOKEN: token,
+        ...(socketPath ? { GS_BROWSER_SOCKET: socketPath } : {}),
+      }),
     },
 
     async onStateChanged(record) {

@@ -772,6 +772,7 @@ export class SchedulingOrchestrator {
       engine: this.engine,
       mergeQueue: this.mergeQueue,
       streamStore: this.workerStreams,
+      dataDir: deps.config.dataDir,
       getOutputLanguage: () => this.readSettingsSnapshot().outputLanguage,
       callbacks: {
         onCoordRoute: ({ projectId, decisions }) => {
@@ -8799,6 +8800,7 @@ export class SchedulingOrchestrator {
         projectId: refreshedTicket.projectId,
         ticketId: refreshedTicket.id,
         assignmentId: assignment.id,
+        allowedWorkspaceRoot: workerCwd,
       });
       const mcpHttpUrl = this.mcpGateway.getHttpMcpUrl(workerToken);
 
@@ -10070,6 +10072,7 @@ export class SchedulingOrchestrator {
       role: "integrator",
       projectId,
       ticketId: ctx.ticket.id,
+      allowedWorkspaceRoot: ctx.worktreePath,
     });
     const mcpHttpUrl = this.mcpGateway.getHttpMcpUrl(integratorToken);
 

@@ -2,11 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  BUILTIN_BROWSER_API_PREFIX,
   BUILTIN_BROWSER_PLUGIN_ID,
   BUILTIN_BROWSER_USER_SPACE_ID,
-  BuiltinBrowserRunStepsBodySchema,
+  BuiltinBrowserAgentRpcRequestSchema,
   type BuiltinBrowserCdpBody,
+  type BuiltinBrowserCliInfo,
   type BuiltinBrowserClientWsMessage,
   type BuiltinBrowserConsoleEntry,
   type BuiltinBrowserCreateTabBody,
@@ -15,7 +15,6 @@ import {
   type BuiltinBrowserInteractBody,
   type BuiltinBrowserLaunchBody,
   type BuiltinBrowserLaunchMode,
-  type BuiltinBrowserMcpInfo,
   type BuiltinBrowserMirrorSource,
   type BuiltinBrowserNavigateBody,
   type BuiltinBrowserOriginLocalStorage,
@@ -24,6 +23,7 @@ import {
   type BuiltinBrowserRunStepResult,
   type BuiltinBrowserRunStepsBody,
   type BuiltinBrowserRunStepsResponse,
+  BuiltinBrowserRunStepsBodySchema,
   type BuiltinBrowserRuntimeInfo,
   type BuiltinBrowserServerWsEvent,
   type BuiltinBrowserSnapshot,
@@ -32,6 +32,7 @@ import {
   type BuiltinBrowserSpaceKind,
   type BuiltinBrowserSpaceOwnership,
   type BuiltinBrowserSpaceStatus,
+  type BuiltinBrowserSpaceSummary,
   type BuiltinBrowserStatusResponse,
   type BuiltinBrowserStorageExportBody,
   type BuiltinBrowserStorageExportResponse,
@@ -45,7 +46,7 @@ import type { SessionRole } from "../../scheduling/runtime-driver.js";
 import { ServiceError } from "../../services/json-helpers.js";
 import type { StudioPluginService } from "../../services/studio-plugin-service.js";
 import type {
-  StudioPluginMcpCallerContext,
+  StudioPluginAgentCallerContext,
   StudioPluginUtilityBadgeUpdate,
 } from "../types.js";
 import type {
@@ -65,9 +66,11 @@ import {
 } from "./runtime-manager.js";
 import { StandaloneChromiumAdapter } from "./standalone-adapter.js";
 import {
-  assertMcpCdpMethodAllowed,
+  assertAgentCdpMethodAllowed,
   buildLocatorResolveExpression,
+  buildSelectOptionExpression,
   buildSemanticSnapshotFromAxTree,
+  buildWaitForSelectorStateExpression,
   normalizeCdpCookiesToStorageState,
   parseBrowserLocator,
   resolveCdpKeyEventParams,
@@ -90,19 +93,45 @@ const USER_SPACE_NAME = "我的空间";
 const STORAGE_EXPORT_WARNING =
   "该文件包含登录会话 Cookie 与本地存储凭证，请妥善保管，切勿上传到公开仓库或分享给他人。";
 
-const BROWSER_MCP_ALLOWED_PROMPT_ROLES = new Set<SessionRole>([
+const BROWSER_AGENT_CLI_ALLOWED_ROLES = new Set<SessionRole>([
   "worker",
-  "explorer",
   "integrator",
 ]);
 
-const BROWSER_MCP_PROMPT_HINT = [
-  "### 内置后台浏览器（gs-browser）",
-  "- 你拥有独立的后台浏览空间（与用户「我的空间」完全隔离，但默认共享插件隔离 Profile 中已导入的登录态/Cookie）；请不要尝试操作或关闭用户空间。",
-  "- 优先使用 `browser_run_steps` 在单次调用中批量完成 goto / waitForSelector / fill / click / evaluate / snapshot / screenshot；如需多任务并行可先调用 `browser_space_open`。",
-  "- 遇到登录墙、验证码（CAPTCHA）、2FA 或人工确认时，请立即调用 `browser_space_handoff`（说明原因）交由用户接管，切勿猜测或硬编码凭据。",
-  "- 验证完毕后调用 `browser_space_finish` 释放你创建的后台空间标签页。",
+const BROWSER_CLI_PROMPT_HINT = [
+  "### 内置浏览器 CLI（gs-browser）",
+  "- 需要操作网页时，请通过 shell 执行 `gs-browser run <<'EOF' ... EOF`（或 `gs-browser run -e '...'`），先运行 `gs-browser skill` 查看精简 API 手册。",
+  "- 你拥有独立的后台浏览空间（默认与用户「我的空间」隔离，严禁操作或关闭 `space-user`、导出 Cookie 或访问密码库）。",
+  "- 遇登录墙、验证码（CAPTCHA）、2FA 或人工确认时，立即调用 `await space.handOff(\"原因\")` 交由用户接管，再用 `await space.waitForControl()` 等待交回，切勿硬编码或猜测凭据。",
+  "- 验证完毕后调用 `await space.finish()` 释放后台空间标签页。",
 ].join("\n");
+
+const AGENT_FORBIDDEN_OPS = new Set([
+  "storage.export",
+  "storage.import",
+  "profile.reset",
+  "runtime.remove",
+  "runtime.provision",
+  "loginWindow.open",
+  "loginWindow.close",
+  "stop",
+  "launch",
+]);
+
+export interface BrowserDialogInfo {
+  type: string;
+  message: string;
+  defaultPrompt?: string;
+  url?: string;
+}
+
+export interface BrowserDownloadInfo {
+  tabId: string | null;
+  url: string;
+  suggestedFilename: string;
+  savePath: string | null;
+  state: "started" | "completed" | "canceled" | "failed";
+}
 
 export interface BuiltinBrowserPluginHooks {
   fetchFn?: typeof fetch;
@@ -119,6 +148,8 @@ export interface BuiltinBrowserPluginHooks {
 
 interface ManagedTabRuntime {
   targetId: string;
+  label: string;
+  openerLabel: string | null;
   spaceId: string;
   browserContextId: string | null;
   title: string;
@@ -126,6 +157,7 @@ interface ManagedTabRuntime {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
+  pendingDialog: BrowserDialogInfo | null;
   snapshotNodes: Map<string, BuiltinBrowserSnapshotNode>;
 }
 
@@ -138,6 +170,7 @@ interface ManagedSpaceRuntime {
   isolated: boolean;
   browserContextId: string | null;
   activeTabId: string | null;
+  nextPageSeq: number;
   handoffReason: string | null;
   userTakeoverActive: boolean;
   callerKey: string | null;
@@ -149,248 +182,6 @@ interface ClientSubscription {
   listener: (event: BuiltinBrowserServerWsEvent) => void;
   eventsOnly: boolean;
 }
-
-interface McpToolDefinition {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-}
-
-const BROWSER_SPACE_TARGET_PROPS = {
-  spaceId: { type: "string", description: "可选：目标 AI 后台空间 ID（禁止指定用户空间 space-user）" },
-  spaceName: { type: "string", description: "可选：目标 AI 后台空间名称（不存在时自动创建）" },
-  tabId: { type: "string", description: "可选：目标标签页 ID" },
-  pageId: { type: "string", description: "可选：tabId 别名" },
-};
-
-const BROWSER_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
-  {
-    name: "browser_status",
-    description:
-      "查询插件自有独立浏览器实例状态、当前空间列表、视口与隔离内核信息。",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
-    name: "browser_space_list",
-    description:
-      "列出所有浏览空间（包含我的空间与 AI 后台空间）、所有权、接管状态及标签页。",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-  {
-    name: "browser_space_open",
-    description:
-      "创建或复用一个 AI 后台浏览空间（默认共享插件隔离 Profile 登录态，不抢占用户焦点或标签页）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        name: { type: "string", description: "可选空间名称" },
-        url: { type: "string", description: "可选初始 URL" },
-        isolated: {
-          type: "boolean",
-          description: "可选：设为 true 时使用独立临时 BrowserContext（不共享已导入登录态）",
-        },
-        createNew: {
-          type: "boolean",
-          description: "可选：设为 true 时强制新建空间而不是复用同名/同调用方空间",
-        },
-      },
-    },
-  },
-  {
-    name: "browser_space_handoff",
-    description:
-      "遇到登录墙、CAPTCHA、2FA 或人工确认时，将当前 AI 空间移交用户接管，并发送实时提醒。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        spaceId: { type: "string", description: "可选：目标 AI 空间 ID" },
-        spaceName: { type: "string", description: "可选：目标 AI 空间名称" },
-        reason: { type: "string", description: "需要用户接管的具体原因" },
-      },
-      required: ["reason"],
-    },
-  },
-  {
-    name: "browser_space_finish",
-    description:
-      "结束并清理指定 AI 后台空间及其全部标签页（绝不会关闭用户「我的空间」标签页）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        spaceId: { type: "string", description: "可选：目标 AI 空间 ID" },
-        spaceName: { type: "string", description: "可选：目标 AI 空间名称" },
-      },
-    },
-  },
-  {
-    name: "browser_run_steps",
-    description:
-      "在单次 MCP 往返内按顺序执行一组声明式浏览器步骤（goto / waitForSelector / click / fill / pressKey / evaluate / snapshot / screenshot），零宿主文件系统或 Node 执行。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...BROWSER_SPACE_TARGET_PROPS,
-        stopOnError: { type: "boolean", description: "默认 true：某一步失败后立即停止" },
-        steps: {
-          type: "array",
-          description: "声明式步骤数组（1..25 步）",
-          items: {
-            type: "object",
-            properties: {
-              action: {
-                type: "string",
-                enum: [
-                  "goto",
-                  "waitForSelector",
-                  "click",
-                  "fill",
-                  "pressKey",
-                  "evaluate",
-                  "snapshot",
-                  "screenshot",
-                ],
-              },
-              url: { type: "string" },
-              selector: { type: "string" },
-              timeoutMs: { type: "number" },
-              target: { type: "string" },
-              value: { type: "string" },
-              key: { type: "string" },
-              expression: { type: "string" },
-              awaitPromise: { type: "boolean" },
-              scope: { type: "string", enum: ["full_page", "interactive_only"] },
-              maxNodes: { type: "number" },
-              fullPage: { type: "boolean" },
-            },
-            required: ["action"],
-          },
-        },
-      },
-      required: ["steps"],
-    },
-  },
-  {
-    name: "browser_navigate",
-    description:
-      "在 AI 后台浏览空间中导航至目标 URL（默认自动创建/复用调用方专属后台空间，绝不影响用户空间）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        url: { type: "string", description: "目标 URL（支持 http/https/about:blank）" },
-        ...BROWSER_SPACE_TARGET_PROPS,
-      },
-      required: ["url"],
-    },
-  },
-  {
-    name: "browser_tabs",
-    description: "管理 AI 后台空间内的标签页：list / create / activate / close（严禁关闭用户空间标签页）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ["list", "create", "activate", "close"] },
-        url: { type: "string", description: "action=create 时的初始 URL" },
-        ...BROWSER_SPACE_TARGET_PROPS,
-      },
-      required: ["action"],
-    },
-  },
-  {
-    name: "browser_snapshot",
-    description: "抓取 AI 后台空间页面的无障碍语义 DOM 快照，返回带 @ref 的可交互节点。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...BROWSER_SPACE_TARGET_PROPS,
-      },
-    },
-  },
-  {
-    name: "browser_click",
-    description: "在 AI 后台空间通过 @ref（例如 @e1）、role=/text=/href= 或 CSS 选择器点击页面元素。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        target: { type: "string", description: "@ref、语义定位器或 CSS 选择器" },
-        ...BROWSER_SPACE_TARGET_PROPS,
-      },
-      required: ["target"],
-    },
-  },
-  {
-    name: "browser_fill",
-    description: "在 AI 后台空间聚焦并向目标输入框（@ref、语义定位器或 CSS 选择器）填入文本。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        target: { type: "string", description: "@ref、语义定位器或 CSS 选择器" },
-        value: { type: "string", description: "输入文本" },
-        ...BROWSER_SPACE_TARGET_PROPS,
-      },
-      required: ["target", "value"],
-    },
-  },
-  {
-    name: "browser_press_key",
-    description: "向 AI 后台空间页面发送键盘按键（例如 Enter、Escape、Tab、Space）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        key: { type: "string", description: "按键名" },
-        ...BROWSER_SPACE_TARGET_PROPS,
-      },
-      required: ["key"],
-    },
-  },
-  {
-    name: "browser_screenshot",
-    description: "对 AI 后台空间页面执行 PNG 截图并返回保存路径（插件隔离目录）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...BROWSER_SPACE_TARGET_PROPS,
-        fullPage: { type: "boolean", description: "是否整页截图" },
-      },
-    },
-  },
-  {
-    name: "browser_evaluate",
-    description: "在 AI 后台空间页面上下文执行 JS 表达式并返回序列化结果。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        expression: { type: "string", description: "JavaScript 表达式" },
-        ...BROWSER_SPACE_TARGET_PROPS,
-      },
-      required: ["expression"],
-    },
-  },
-  {
-    name: "browser_cdp",
-    description: "向 AI 后台空间页面会话发送受控 Chrome DevTools Protocol 指令（禁止清空全库、导出 Cookie 或越权操控 Target/Screencast）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        method: { type: "string", description: "CDP 方法名" },
-        params: { type: "object", description: "可选参数" },
-        ...BROWSER_SPACE_TARGET_PROPS,
-      },
-      required: ["method"],
-    },
-  },
-  {
-    name: "browser_console",
-    description: "读取指定 AI 后台空间最近捕获的页面控制台日志（log / warn / error / exception）。",
-    inputSchema: {
-      type: "object",
-      properties: {
-        ...BROWSER_SPACE_TARGET_PROPS,
-        limit: { type: "number", description: "返回条数上限" },
-        clear: { type: "boolean", description: "读取后是否清空该空间日志" },
-      },
-    },
-  },
-];
 
 /** 插件自有独立浏览器核心服务：支持 Standalone Chromium 与 Electron 原生直渲双引擎适配器 */
 export class BuiltinBrowserPluginService {
@@ -422,6 +213,10 @@ export class BuiltinBrowserPluginService {
   private lastEmittedBadgeCount = -1;
   private launchingPromise: Promise<BuiltinBrowserStatusResponse> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private controlWaiters = new Map<string, Set<(outcome: "agent" | "finished") => void>>();
+  private popupWaiters = new Map<string, Set<(tab: ManagedTabRuntime) => void>>();
+  private dialogWaiters = new Map<string, Set<(dialog: BrowserDialogInfo) => void>>();
+  private downloadWaiters = new Map<string, Set<(download: BrowserDownloadInfo) => void>>();
 
   constructor(
     pluginDataDir: string,
@@ -495,6 +290,53 @@ export class BuiltinBrowserPluginService {
         this.launchMode = "headless";
         this.broadcastState();
       },
+      onDialogOpened: (dialog) => {
+        const tab = this.tabs.get(dialog.tabId);
+        const info: BrowserDialogInfo = {
+          type: dialog.type,
+          message: dialog.message,
+          ...(dialog.defaultPrompt !== undefined ? { defaultPrompt: dialog.defaultPrompt } : {}),
+          ...(dialog.url !== undefined ? { url: dialog.url } : {}),
+        };
+        if (tab) {
+          tab.pendingDialog = info;
+        }
+        const waiters = this.dialogWaiters.get(dialog.tabId);
+        if (waiters) {
+          this.dialogWaiters.delete(dialog.tabId);
+          for (const resolve of waiters) resolve(info);
+        }
+      },
+      onDialogClosed: ({ tabId }) => {
+        const tab = this.tabs.get(tabId);
+        if (tab) tab.pendingDialog = null;
+      },
+      onPopupCreated: ({ openerTabId, tab: engineTab }) => {
+        const openerTab = this.tabs.get(openerTabId);
+        const created = this.registerTabRuntime(engineTab, openerTab?.label ?? null);
+        const waiters = this.popupWaiters.get(openerTabId);
+        if (waiters) {
+          this.popupWaiters.delete(openerTabId);
+          for (const resolve of waiters) resolve(created);
+        }
+        this.broadcastState();
+      },
+      onDownload: (download) => {
+        if (!download.tabId) {
+          for (const waiters of this.downloadWaiters.values()) {
+            for (const resolve of waiters) resolve(download);
+          }
+          this.downloadWaiters.clear();
+          return;
+        }
+        const keys = [download.tabId, "*"];
+        for (const k of keys) {
+          const waiters = this.downloadWaiters.get(k);
+          if (!waiters) continue;
+          this.downloadWaiters.delete(k);
+          for (const resolve of waiters) resolve(download);
+        }
+      },
       onUnexpectedDisconnect: ({ prevMode, wasIntentional }) => {
         this.handleUnexpectedDisconnect(prevMode, wasIntentional);
       },
@@ -566,6 +408,7 @@ export class BuiltinBrowserPluginService {
               isolated: Boolean(tabState.browserContextId),
               browserContextId: tabState.browserContextId,
               activeTabId: tabState.id,
+              nextPageSeq: 1,
               handoffReason: null,
               userTakeoverActive: false,
               callerKey: null,
@@ -617,9 +460,20 @@ export class BuiltinBrowserPluginService {
     this.broadcastState();
   }
 
-  private registerTabRuntime(state: EngineTabState): ManagedTabRuntime {
+  private registerTabRuntime(
+    state: EngineTabState,
+    openerLabel: string | null = null,
+  ): ManagedTabRuntime {
+    const existing = this.tabs.get(state.id);
+    if (existing) {
+      return existing;
+    }
+    const space = this.spaces.get(state.spaceId);
+    const label = space ? `p${space.nextPageSeq++}` : `p${this.tabs.size + 1}`;
     const tab: ManagedTabRuntime = {
       targetId: state.id,
+      label,
+      openerLabel,
       spaceId: state.spaceId,
       browserContextId: state.browserContextId,
       title: state.title,
@@ -627,10 +481,10 @@ export class BuiltinBrowserPluginService {
       loading: state.loading,
       canGoBack: state.canGoBack,
       canGoForward: state.canGoForward,
+      pendingDialog: null,
       snapshotNodes: new Map(),
     };
     this.tabs.set(state.id, tab);
-    const space = this.spaces.get(state.spaceId);
     if (space && !space.activeTabId) {
       space.activeTabId = state.id;
     }
@@ -663,10 +517,10 @@ export class BuiltinBrowserPluginService {
     this.emitBadgeUpdate();
   }
 
-  getMcpPromptHint(role: SessionRole): string | null {
-    if (!this.shouldAutoMountWorkerMcp()) return null;
-    if (!BROWSER_MCP_ALLOWED_PROMPT_ROLES.has(role)) return null;
-    return BROWSER_MCP_PROMPT_HINT;
+  getCliPromptHint(role: SessionRole): string | null {
+    if (!this.shouldAutoInjectWorkerCli()) return null;
+    if (!BROWSER_AGENT_CLI_ALLOWED_ROLES.has(role)) return null;
+    return BROWSER_CLI_PROMPT_HINT;
   }
 
   private ensureUserSpace(): ManagedSpaceRuntime {
@@ -682,6 +536,7 @@ export class BuiltinBrowserPluginService {
       isolated: false,
       browserContextId: null,
       activeTabId: null,
+      nextPageSeq: 1,
       handoffReason: null,
       userTakeoverActive: false,
       callerKey: null,
@@ -724,6 +579,8 @@ export class BuiltinBrowserPluginService {
       activeTabId: activeId,
       tabs: spaceTabs.map((t) => ({
         id: t.targetId,
+        label: t.label,
+        openerLabel: t.openerLabel,
         title: t.title,
         url: t.url,
         active: t.targetId === activeId,
@@ -871,9 +728,32 @@ export class BuiltinBrowserPluginService {
     return this.studioPluginService.isPluginActive(BUILTIN_BROWSER_PLUGIN_ID);
   }
 
-  shouldAutoMountWorkerMcp(): boolean {
+  shouldAutoInjectWorkerCli(): boolean {
     if (!this.isPluginActive()) return false;
-    return this.getPluginConfig().autoMountWorkerMcp !== false;
+    return this.getPluginConfig().autoInjectWorkerCli !== false;
+  }
+
+  shouldShareUserSessionByDefault(): boolean {
+    return this.getPluginConfig().shareUserSessionByDefault !== false;
+  }
+
+  getSpacesSummary(): BuiltinBrowserSpaceSummary[] {
+    return this.listSpaces().map((space) => ({
+      id: space.id,
+      name: space.name,
+      kind: space.kind,
+      status: space.status,
+      ownership: space.ownership,
+      isolated: space.isolated,
+      pages: space.tabs.map((t) => ({
+        label: t.label ?? t.id,
+        tabId: t.id,
+        title: t.title,
+        url: t.url,
+        active: t.active,
+        ...(t.openerLabel ? { openerLabel: t.openerLabel } : {}),
+      })),
+    }));
   }
 
   assertPluginActive(): void {
@@ -904,16 +784,13 @@ export class BuiltinBrowserPluginService {
     }
   }
 
-  getMcpInfo(): BuiltinBrowserMcpInfo {
-    const active = this.isPluginActive();
-    const autoMount = this.shouldAutoMountWorkerMcp();
+  getCliInfo(): BuiltinBrowserCliInfo {
     return {
-      enabled: active,
-      autoMountWorkerMcp: autoMount,
-      serverName: "gs-browser",
-      httpEndpointPath: `${BUILTIN_BROWSER_API_PREFIX}/mcp`,
-      toolCount: BROWSER_MCP_TOOLS.length,
-      tools: BROWSER_MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
+      enabled: this.isPluginActive(),
+      autoInjectWorkerCli: this.shouldAutoInjectWorkerCli(),
+      commandName: "gs-browser",
+      agentEndpointPath: "/agent/browser/rpc",
+      shareUserSessionByDefault: this.shouldShareUserSessionByDefault(),
     };
   }
 
@@ -924,6 +801,8 @@ export class BuiltinBrowserPluginService {
     const watchedSpace = this.spaces.get(this.watchedSpaceId) ?? this.ensureUserSpace();
     const tabs: BuiltinBrowserTab[] = this.getTabsInSpace(watchedSpace.id).map((t) => ({
       id: t.targetId,
+      label: t.label,
+      openerLabel: t.openerLabel,
       title: t.title,
       url: t.url,
       active: t.targetId === activeWatchedTab?.targetId,
@@ -960,7 +839,7 @@ export class BuiltinBrowserPluginService {
       engineMode: this.activeAdapter.mode,
       devToolsOpen: this.activeAdapter.isDevToolsOpen(),
       bridgeConnected: this.electronAdapter !== null,
-      mcp: this.getMcpInfo(),
+      cli: this.getCliInfo(),
     };
   }
 
@@ -1308,6 +1187,9 @@ export class BuiltinBrowserPluginService {
     if (!options?.preserveModeSwitch) {
       this.preservedModeSwitchSpace = null;
     }
+    for (const spaceId of Array.from(this.controlWaiters.keys())) {
+      this.resolveControlWaiters(spaceId, "finished");
+    }
     this.spaces.clear();
     this.ensureUserSpace();
     this.watchedSpaceId = USER_SPACE_ID;
@@ -1352,17 +1234,25 @@ export class BuiltinBrowserPluginService {
   private resolveTargetTab(tabId?: string, spaceId?: string): ManagedTabRuntime {
     if (tabId) {
       const explicit = this.tabs.get(tabId);
-      if (!explicit) {
-        throw new ServiceError(`未找到标签页 '${tabId}'`, 404, "BROWSER_TAB_NOT_FOUND");
+      if (explicit) {
+        if (spaceId && explicit.spaceId !== spaceId) {
+          throw new ServiceError(
+            `标签页 '${tabId}' 不属于空间 '${spaceId}'`,
+            403,
+            "BROWSER_TAB_SPACE_MISMATCH",
+          );
+        }
+        return explicit;
       }
-      if (spaceId && explicit.spaceId !== spaceId) {
-        throw new ServiceError(
-          `标签页 '${tabId}' 不属于空间 '${spaceId}'`,
-          403,
-          "BROWSER_TAB_SPACE_MISMATCH",
-        );
+      if (spaceId) {
+        const byLabel = this.getTabsInSpace(spaceId).find((t) => t.label === tabId);
+        if (byLabel) return byLabel;
+      } else {
+        for (const t of this.tabs.values()) {
+          if (t.label === tabId && t.spaceId === this.watchedSpaceId) return t;
+        }
       }
-      return explicit;
+      throw new ServiceError(`未找到标签页 '${tabId}'`, 404, "BROWSER_TAB_NOT_FOUND");
     }
     const targetSpace = this.resolveSpaceOrThrow(spaceId);
     const spaceTabs = this.getTabsInSpace(targetSpace.id);
@@ -1467,7 +1357,10 @@ export class BuiltinBrowserPluginService {
       const id = `space-agent-${crypto.randomUUID().slice(0, 8)}`;
       const now = Date.now();
       let browserContextId: string | null = null;
-      const isolated = Boolean(opts.isolated);
+      const isolated =
+        opts.isolated !== undefined
+          ? Boolean(opts.isolated)
+          : !this.shouldShareUserSessionByDefault();
       if (isolated) {
         browserContextId = await adapter.createIsolatedContext(id);
       }
@@ -1482,6 +1375,7 @@ export class BuiltinBrowserPluginService {
         isolated,
         browserContextId,
         activeTabId: null,
+        nextPageSeq: 1,
         handoffReason: null,
         userTakeoverActive: false,
         callerKey,
@@ -1599,14 +1493,29 @@ export class BuiltinBrowserPluginService {
     if (this.watchedSpaceId === space.id) {
       await this.syncWatchedTargetToAdapter();
     }
+    this.resolveControlWaiters(space.id, "agent");
     this.emitBadgeUpdate();
     this.broadcastState();
     return this.getStatus();
   }
 
+  private resolveControlWaiters(spaceId: string, outcome: "agent" | "finished"): void {
+    const waiters = this.controlWaiters.get(spaceId);
+    if (!waiters) return;
+    this.controlWaiters.delete(spaceId);
+    for (const resolve of waiters) resolve(outcome);
+  }
+
   async finishAgentSpace(
     spaceId: string,
-  ): Promise<{ finished: true; spaceId: string; closedTabs: number; status: BuiltinBrowserStatusResponse }> {
+    opts?: { keep?: ReadonlyArray<string> },
+  ): Promise<{
+    finished: boolean;
+    spaceId: string;
+    closedTabs: number;
+    keptTabs: string[];
+    status: BuiltinBrowserStatusResponse;
+  }> {
     this.assertPluginActive();
     const space = this.resolveSpaceOrThrow(spaceId);
     if (space.kind === "user" || space.id === USER_SPACE_ID) {
@@ -1617,14 +1526,41 @@ export class BuiltinBrowserPluginService {
       );
     }
     const spaceTabs = this.getTabsInSpace(space.id);
-    let closedTabs = 0;
+    const keepSet = new Set(
+      (opts?.keep ?? []).map((item) => item.trim()).filter(Boolean),
+    );
+    const keptTabs: ManagedTabRuntime[] = [];
+    const tabsToClose: ManagedTabRuntime[] = [];
     for (const tab of spaceTabs) {
+      if (keepSet.size > 0 && (keepSet.has(tab.targetId) || keepSet.has(tab.label))) {
+        keptTabs.push(tab);
+      } else {
+        tabsToClose.push(tab);
+      }
+    }
+
+    let closedTabs = 0;
+    for (const tab of tabsToClose) {
       if (this.activeAdapter.isRunning()) {
         await this.activeAdapter.closeTab(tab.targetId).catch(() => undefined);
       }
       this.tabs.delete(tab.targetId);
       closedTabs += 1;
     }
+
+    if (keptTabs.length > 0) {
+      space.activeTabId = keptTabs[0]!.targetId;
+      space.updatedAt = Date.now();
+      this.broadcastState();
+      return {
+        finished: false,
+        spaceId: space.id,
+        closedTabs,
+        keptTabs: keptTabs.map((t) => t.label),
+        status: this.getStatus(),
+      };
+    }
+
     if (space.isolated && space.browserContextId && this.activeAdapter.isRunning()) {
       await this.activeAdapter
         .disposeIsolatedContext(space.browserContextId)
@@ -1638,6 +1574,7 @@ export class BuiltinBrowserPluginService {
     space.browserContextId = null;
     space.updatedAt = Date.now();
     this.pruneFinishedSpaces();
+    this.resolveControlWaiters(space.id, "finished");
 
     if (this.watchedSpaceId === space.id) {
       this.watchedSpaceId = USER_SPACE_ID;
@@ -1653,6 +1590,7 @@ export class BuiltinBrowserPluginService {
       finished: true,
       spaceId: space.id,
       closedTabs,
+      keptTabs: [],
       status: this.getStatus(),
     };
   }
@@ -1784,10 +1722,19 @@ export class BuiltinBrowserPluginService {
     return this.getStatus();
   }
 
-  async reload(tabId?: string, spaceId?: string): Promise<BuiltinBrowserStatusResponse> {
+  async reload(
+    tabId?: string,
+    spaceId?: string,
+    options?: { actor?: "user" | "agent" },
+  ): Promise<BuiltinBrowserStatusResponse> {
     const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(tabId, spaceId);
-    this.assertSpaceWritableByUser(this.resolveSpaceOrThrow(tab.spaceId));
+    const space = this.resolveSpaceOrThrow(tab.spaceId);
+    if (options?.actor === "agent") {
+      this.assertSpaceWritableByAgent(space);
+    } else {
+      this.assertSpaceWritableByUser(space);
+    }
     tab.loading = true;
     this.broadcastState();
     await adapter.reload(tab.targetId);
@@ -1859,23 +1806,64 @@ export class BuiltinBrowserPluginService {
     tabId?: string,
     opts?: {
       spaceId?: string;
-      scope?: "full_page" | "interactive_only";
+      scope?: "viewport" | "full_page" | "interactive" | "interactive_only" | "subtree";
+      root?: string;
       maxNodes?: number;
     },
   ): Promise<BuiltinBrowserSnapshot> {
     const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(tabId, opts?.spaceId);
-    const axRes = await adapter.sendCdp(
-      tab.targetId,
-      "Accessibility.getFullAXTree",
-      { depth: 6 },
-      { timeoutMs: 10_000 },
-    );
-    const rawNodes = Array.isArray(axRes.nodes)
-      ? (axRes.nodes as Array<Record<string, unknown>>)
-      : [];
+    const scope = opts?.scope ?? "full_page";
+    let rawNodes: Array<Record<string, unknown>> | null = null;
+    if (opts?.root?.trim()) {
+      const rootLocator = parseBrowserLocator(opts.root.trim());
+      let backendNodeId: number | undefined;
+      if (rootLocator.kind === "ref") {
+        backendNodeId = tab.snapshotNodes.get(rootLocator.ref)?.backendDOMNodeId;
+      } else {
+        const findExpr = buildLocatorResolveExpression(rootLocator, "center").replace(
+          "return { x: r.left + r.width / 2, y: r.top + r.height / 2 };",
+          "return el;",
+        );
+        const evalRes = await adapter
+          .sendCdp(tab.targetId, "Runtime.evaluate", { expression: findExpr, returnByValue: false }, { timeoutMs: 4_000 })
+          .catch(() => null);
+        const objectId = (evalRes?.result as { objectId?: string } | undefined)?.objectId;
+        if (objectId) {
+          const desc = await adapter
+            .sendCdp(tab.targetId, "DOM.describeNode", { objectId }, { timeoutMs: 4_000 })
+            .catch(() => null);
+          const id = (desc?.node as { backendNodeId?: number } | undefined)?.backendNodeId;
+          if (typeof id === "number") backendNodeId = id;
+        }
+      }
+      if (typeof backendNodeId === "number") {
+        const partial = await adapter
+          .sendCdp(
+            tab.targetId,
+            "Accessibility.getPartialAXTree",
+            { backendNodeId, fetchRelatives: false },
+            { timeoutMs: 6_000 },
+          )
+          .catch(() => null);
+        if (partial && Array.isArray(partial.nodes)) {
+          rawNodes = partial.nodes as Array<Record<string, unknown>>;
+        }
+      }
+    }
+    if (!rawNodes) {
+      const axRes = await adapter.sendCdp(
+        tab.targetId,
+        "Accessibility.getFullAXTree",
+        { depth: 6 },
+        { timeoutMs: 10_000 },
+      );
+      rawNodes = Array.isArray(axRes.nodes)
+        ? (axRes.nodes as Array<Record<string, unknown>>)
+        : [];
+    }
     const { text, nodes } = buildSemanticSnapshotFromAxTree(rawNodes, {
-      scope: opts?.scope,
+      scope,
       maxNodes: opts?.maxNodes,
     });
     tab.snapshotNodes.clear();
@@ -1892,12 +1880,63 @@ export class BuiltinBrowserPluginService {
     };
   }
 
+  private resolveSafeAgentScreenshotPath(
+    requestedPath: string,
+    allowedWorkspaceRoot?: string | null,
+  ): string {
+    const pluginRoot = path.resolve(this.runtimeManager.screenshotsDir);
+    const workspaceRoot = allowedWorkspaceRoot?.trim()
+      ? path.resolve(allowedWorkspaceRoot.trim())
+      : null;
+    const candidate = path.isAbsolute(requestedPath)
+      ? path.resolve(requestedPath)
+      : path.resolve(workspaceRoot ?? pluginRoot, requestedPath);
+
+    const resolveCanonicalForCheck = (p: string): string => {
+      let cur = p;
+      const tail: string[] = [];
+      while (true) {
+        if (fs.existsSync(cur)) {
+          try {
+            return path.join(fs.realpathSync(cur), ...tail.reverse());
+          } catch {
+            return p;
+          }
+        }
+        const parent = path.dirname(cur);
+        if (parent === cur) return p;
+        tail.push(path.basename(cur));
+        cur = parent;
+      }
+    };
+
+    const isInside = (root: string, target: string): boolean => {
+      const canonRoot = fs.existsSync(root) ? fs.realpathSync(root) : root;
+      const canonTarget = resolveCanonicalForCheck(target);
+      const normRoot = canonRoot.endsWith(path.sep) ? canonRoot : `${canonRoot}${path.sep}`;
+      return canonTarget === canonRoot || canonTarget.startsWith(normRoot);
+    };
+
+    if (isInside(pluginRoot, candidate)) {
+      return candidate;
+    }
+    if (workspaceRoot && isInside(workspaceRoot, candidate)) {
+      return candidate;
+    }
+    throw new ServiceError(
+      "Agent 截图仅允许保存在插件 screenshots 目录或当前 Worker 工作区内。",
+      403,
+      "SCREENSHOT_PATH_FORBIDDEN",
+    );
+  }
+
   async captureScreenshot(opts: {
     tabId?: string;
     spaceId?: string;
     fullPage?: boolean;
     savePath?: string;
     enforcePluginDir?: boolean;
+    allowedWorkspaceRoot?: string | null;
   } = {}): Promise<{
     tabId: string;
     format: "png";
@@ -1918,20 +1957,15 @@ export class BuiltinBrowserPluginService {
     );
     const dataBase64 = String(res.data ?? "");
     fs.mkdirSync(this.runtimeManager.screenshotsDir, { recursive: true });
-    let outPath = path.join(this.runtimeManager.screenshotsDir, `shot-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.png`);
+    let outPath = path.join(
+      this.runtimeManager.screenshotsDir,
+      `shot-${Date.now()}-${crypto.randomUUID().slice(0, 6)}.png`,
+    );
     if (opts.savePath?.trim()) {
-      const candidate = path.resolve(opts.savePath.trim());
-      if (opts.enforcePluginDir) {
-        const root = path.resolve(this.runtimeManager.screenshotsDir) + path.sep;
-        if (!candidate.startsWith(root)) {
-          throw new ServiceError(
-            "MCP 截图仅允许保存在插件隔离目录内。",
-            403,
-            "SCREENSHOT_PATH_FORBIDDEN",
-          );
-        }
-      }
-      outPath = candidate;
+      const requested = opts.savePath.trim();
+      outPath = opts.enforcePluginDir
+        ? this.resolveSafeAgentScreenshotPath(requested, opts.allowedWorkspaceRoot)
+        : path.resolve(requested);
     }
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     if (dataBase64) {
@@ -1974,19 +2008,19 @@ export class BuiltinBrowserPluginService {
 
   async sendCdp(
     input: BuiltinBrowserCdpBody,
-    options?: { fromMcp?: boolean },
+    options?: { fromAgent?: boolean },
   ): Promise<{
     tabId: string | null;
     method: string;
     result: Record<string, unknown>;
   }> {
     let targetSpace: ManagedSpaceRuntime | null = null;
-    if (options?.fromMcp) {
+    if (options?.fromAgent) {
       targetSpace = input.spaceId ? this.resolveSpaceOrThrow(input.spaceId) : null;
       if (targetSpace) {
         this.assertSpaceWritableByAgent(targetSpace);
       }
-      assertMcpCdpMethodAllowed(
+      assertAgentCdpMethodAllowed(
         input.method,
         input.params,
         targetSpace ? targetSpace.browserContextId : undefined,
@@ -1998,7 +2032,7 @@ export class BuiltinBrowserPluginService {
     const tab = isBrowserLevel
       ? null
       : this.resolveTargetTab(input.tabId, input.spaceId);
-    if (options?.fromMcp && tab) {
+    if (options?.fromAgent && tab) {
       this.assertSpaceWritableByAgent(this.resolveSpaceOrThrow(tab.spaceId));
     }
     const result = await adapter.sendCdp(tab?.targetId ?? null, input.method, input.params, {
@@ -2449,20 +2483,20 @@ export class BuiltinBrowserPluginService {
     this.broadcast({ type: "state", status: this.getStatus() });
   }
 
-  private deriveCallerKey(caller?: StudioPluginMcpCallerContext): string {
-    if (!caller) return "mcp:default";
+  private deriveCallerKey(caller?: StudioPluginAgentCallerContext): string {
+    if (!caller) return "cli:default";
     if (caller.ticketId) {
       return `ticket:${caller.ticketId}:${caller.assignmentId ?? caller.tokenKey}`;
     }
     return `${caller.role}:${caller.projectId}:${caller.tokenKey}`;
   }
 
-  private async resolveAgentSpaceForMcp(
+  private async resolveAgentSpace(
     args: { spaceId?: string; spaceName?: string; tabId?: string; pageId?: string },
-    caller?: StudioPluginMcpCallerContext,
+    caller?: StudioPluginAgentCallerContext,
     options: { requireWritable?: boolean; autoCreate?: boolean } = {},
   ): Promise<{ space: ManagedSpaceRuntime; tabId?: string }> {
-    const requestedTabId = (args.tabId ?? args.pageId)?.trim() || undefined;
+    const requestedTabOrLabel = (args.tabId ?? args.pageId)?.trim() || undefined;
     const requestedSpaceId = args.spaceId?.trim() || undefined;
     const requestedSpaceName = args.spaceName?.trim() || undefined;
 
@@ -2474,58 +2508,59 @@ export class BuiltinBrowserPluginService {
       );
     }
 
-    if (requestedTabId) {
-      const explicitTab = this.tabs.get(requestedTabId);
-      if (!explicitTab) {
-        throw new ServiceError(`未找到标签页 '${requestedTabId}'`, 404, "BROWSER_TAB_NOT_FOUND");
+    const findTabInSpace = (
+      space: ManagedSpaceRuntime,
+      idOrLabel: string,
+    ): ManagedTabRuntime | undefined => {
+      const direct = this.tabs.get(idOrLabel);
+      if (direct) return direct;
+      return this.getTabsInSpace(space.id).find((t) => t.label === idOrLabel);
+    };
+
+    if (requestedTabOrLabel) {
+      const directTab = this.tabs.get(requestedTabOrLabel);
+      if (directTab) {
+        const tabSpace = this.resolveSpaceOrThrow(directTab.spaceId);
+        if (tabSpace.kind === "user" || tabSpace.id === USER_SPACE_ID) {
+          throw new ServiceError(
+            "AI Agent 无权访问或操作用户「我的空间」的标签页。",
+            403,
+            "USER_SPACE_PROTECTED",
+          );
+        }
+        if (requestedSpaceId && tabSpace.id !== requestedSpaceId) {
+          throw new ServiceError(
+            `标签页 '${requestedTabOrLabel}' 不属于空间 '${requestedSpaceId}'`,
+            403,
+            "BROWSER_TAB_SPACE_MISMATCH",
+          );
+        }
+        if (options.requireWritable) {
+          this.assertSpaceWritableByAgent(tabSpace);
+        }
+        return { space: tabSpace, tabId: directTab.targetId };
       }
-      const tabSpace = this.resolveSpaceOrThrow(explicitTab.spaceId);
-      if (tabSpace.kind === "user" || tabSpace.id === USER_SPACE_ID) {
-        throw new ServiceError(
-          "AI Agent 无权访问或操作用户「我的空间」的标签页。",
-          403,
-          "USER_SPACE_PROTECTED",
-        );
-      }
-      if (requestedSpaceId && tabSpace.id !== requestedSpaceId) {
-        throw new ServiceError(
-          `标签页 '${requestedTabId}' 不属于空间 '${requestedSpaceId}'`,
-          403,
-          "BROWSER_TAB_SPACE_MISMATCH",
-        );
-      }
-      if (options.requireWritable) {
-        this.assertSpaceWritableByAgent(tabSpace);
-      }
-      return { space: tabSpace, tabId: requestedTabId };
     }
 
+    let resolvedSpace: ManagedSpaceRuntime | undefined;
     if (requestedSpaceId) {
-      const space = this.resolveSpaceOrThrow(requestedSpaceId);
-      if (space.kind === "user" || space.id === USER_SPACE_ID) {
+      resolvedSpace = this.resolveSpaceOrThrow(requestedSpaceId);
+      if (resolvedSpace.kind === "user" || resolvedSpace.id === USER_SPACE_ID) {
         throw new ServiceError(
           "AI Agent 无权访问或修改用户「我的空间」(space-user)。",
           403,
           "USER_SPACE_PROTECTED",
         );
       }
-      if (options.requireWritable) {
-        this.assertSpaceWritableByAgent(space);
-      }
-      return { space };
-    }
-
-    if (requestedSpaceName) {
+    } else if (requestedSpaceName) {
       for (const candidate of this.spaces.values()) {
         if (
           candidate.kind === "agent" &&
           candidate.status !== "finished" &&
-          candidate.name === requestedSpaceName
+          (candidate.name === requestedSpaceName || candidate.id === requestedSpaceName)
         ) {
-          if (options.requireWritable) {
-            this.assertSpaceWritableByAgent(candidate);
-          }
-          return { space: candidate };
+          resolvedSpace = candidate;
+          break;
         }
       }
     } else {
@@ -2536,16 +2571,36 @@ export class BuiltinBrowserPluginService {
           candidate.status !== "finished" &&
           candidate.callerKey === callerKey
         ) {
-          if (options.requireWritable) {
-            this.assertSpaceWritableByAgent(candidate);
-          }
-          return { space: candidate };
+          resolvedSpace = candidate;
+          break;
         }
       }
     }
 
+    if (resolvedSpace) {
+      if (options.requireWritable) {
+        this.assertSpaceWritableByAgent(resolvedSpace);
+      }
+      if (requestedTabOrLabel) {
+        const matched = findTabInSpace(resolvedSpace, requestedTabOrLabel);
+        if (!matched) {
+          throw new ServiceError(
+            `未在空间 '${resolvedSpace.name}' 中找到标签页 '${requestedTabOrLabel}'`,
+            404,
+            "BROWSER_TAB_NOT_FOUND",
+          );
+        }
+        return { space: resolvedSpace, tabId: matched.targetId };
+      }
+      return { space: resolvedSpace };
+    }
+
     if (options.autoCreate === false) {
-      throw new ServiceError("当前没有可用的 AI 后台浏览空间，请先调用 browser_space_open。", 404, "SPACE_NOT_FOUND");
+      throw new ServiceError(
+        "当前没有可用的 AI 后台浏览空间，请先调用 openSpace()。",
+        404,
+        "SPACE_NOT_FOUND",
+      );
     }
 
     const opened = await this.openAgentSpace({
@@ -2564,25 +2619,32 @@ export class BuiltinBrowserPluginService {
     tab: ManagedTabRuntime,
     selector: string,
     timeoutMs = 5_000,
-  ): Promise<{ x: number; y: number }> {
+    state: "visible" | "attached" | "hidden" = "visible",
+  ): Promise<{ matched: boolean; x?: number; y?: number }> {
     const locator = parseBrowserLocator(selector);
     if (locator.kind === "ref") {
-      return this.resolveElementCenter(adapter, tab, selector);
+      if (state === "hidden") {
+        const node = tab.snapshotNodes.get(locator.ref);
+        if (!node) return { matched: true };
+        throw new ServiceError(`引用 '${selector}' 仍存在于当前快照`, 504, "WAIT_SELECTOR_TIMEOUT");
+      }
+      const center = await this.resolveElementCenter(adapter, tab, selector);
+      return { matched: true, x: center.x, y: center.y };
     }
-    const deadline = Date.now() + Math.max(100, Math.min(15_000, timeoutMs));
-    const expr = buildLocatorResolveExpression(locator, "center");
+    const deadline = Date.now() + Math.max(100, Math.min(30_000, timeoutMs));
+    const expr = buildWaitForSelectorStateExpression(locator, state);
     while (true) {
       const evalRes = await adapter.evaluate(tab.targetId, expr, {
         awaitPromise: false,
         timeoutMs: 4_000,
       });
-      const val = evalRes.value as { x: number; y: number } | null | undefined;
-      if (val && typeof val.x === "number" && typeof val.y === "number") {
-        return val;
+      const val = evalRes.value as { matched?: boolean; x?: number; y?: number } | null | undefined;
+      if (val && val.matched) {
+        return { matched: true, ...(typeof val.x === "number" ? { x: val.x } : {}), ...(typeof val.y === "number" ? { y: val.y } : {}) };
       }
       if (Date.now() >= deadline) {
         throw new ServiceError(
-          `等待元素 '${selector}' 超时（${timeoutMs}ms）`,
+          `等待元素 '${selector}' (${state}) 超时（${timeoutMs}ms）`,
           504,
           "WAIT_SELECTOR_TIMEOUT",
         );
@@ -2593,7 +2655,7 @@ export class BuiltinBrowserPluginService {
 
   async runSteps(
     rawInput: BuiltinBrowserRunStepsBody,
-    caller?: StudioPluginMcpCallerContext,
+    caller?: StudioPluginAgentCallerContext,
     options: { actor?: "user" | "agent" } = { actor: "agent" },
   ): Promise<BuiltinBrowserRunStepsResponse> {
     const parsed = BuiltinBrowserRunStepsBodySchema.parse(rawInput);
@@ -2603,7 +2665,7 @@ export class BuiltinBrowserPluginService {
     let targetSpace: ManagedSpaceRuntime;
     let initialTabId: string | undefined;
     if (actor === "agent") {
-      const resolved = await this.resolveAgentSpaceForMcp(
+      const resolved = await this.resolveAgentSpace(
         {
           spaceId: parsed.spaceId,
           spaceName: parsed.spaceName,
@@ -2646,7 +2708,12 @@ export class BuiltinBrowserPluginService {
               step.selector,
               step.timeoutMs ?? 5_000,
             );
-            result = { selector: step.selector, found: true, x: Math.round(coords.x), y: Math.round(coords.y) };
+            result = {
+              selector: step.selector,
+              found: true,
+              x: Math.round(coords.x ?? 0),
+              y: Math.round(coords.y ?? 0),
+            };
             break;
           }
           case "click": {
@@ -2718,6 +2785,7 @@ export class BuiltinBrowserPluginService {
               spaceId: targetSpace.id,
               fullPage: step.fullPage,
               enforcePluginDir: actor === "agent",
+              allowedWorkspaceRoot: caller?.allowedWorkspaceRoot,
             });
             result = {
               tabId: shot.tabId,
@@ -2764,79 +2832,49 @@ export class BuiltinBrowserPluginService {
     };
   }
 
-  async handleMcpRpcRequest(
+  /** Agent CLI RPC 统一入口（仅供 `gs-browser` 经网关鉴权调用，严格隔离用户空间与敏感操作） */
+  async handleAgentRpc(
     body: Record<string, unknown>,
-    caller?: StudioPluginMcpCallerContext,
-  ): Promise<Record<string, unknown> | null> {
+    caller: StudioPluginAgentCallerContext,
+  ): Promise<Record<string, unknown>> {
     this.assertPluginActive();
+    const parsedReq = BuiltinBrowserAgentRpcRequestSchema.safeParse(body);
+    if (!parsedReq.success) {
+      throw new ServiceError(
+        `无效的 Agent Browser RPC 请求: ${parsedReq.error.issues.map((i) => i.message).join("; ")}`,
+        400,
+        "INVALID_AGENT_RPC_REQUEST",
+      );
+    }
+    const { op, params = {} } = parsedReq.data;
 
-    const id = body.id ?? null;
-    const method = typeof body.method === "string" ? body.method : "";
-    const params = (body.params as Record<string, unknown> | undefined) ?? {};
+    if (
+      AGENT_FORBIDDEN_OPS.has(op) ||
+      op.startsWith("vault.") ||
+      op.startsWith("storage.") ||
+      op.startsWith("profile.") ||
+      op.startsWith("runtime.") ||
+      op.startsWith("loginWindow.")
+    ) {
+      throw new ServiceError(
+        `操作 '${op}' 在 Agent CLI 通道被禁止（仅限用户在桌面设置面板操作）。`,
+        403,
+        "AGENT_OPERATION_FORBIDDEN",
+      );
+    }
 
-    if (method === "notifications/initialized" || method === "notifications/cancelled") {
-      return null;
-    }
-    if (method === "initialize") {
-      return {
-        jsonrpc: "2.0",
-        id,
-        result: {
-          protocolVersion:
-            typeof params.protocolVersion === "string"
-              ? params.protocolVersion
-              : "2024-11-05",
-          capabilities: { tools: {} },
-          serverInfo: { name: "gs-browser", version: "3.0.0" },
-        },
-      };
-    }
-    if (method === "ping") return { jsonrpc: "2.0", id, result: {} };
-    if (method === "tools/list") {
-      return { jsonrpc: "2.0", id, result: { tools: BROWSER_MCP_TOOLS } };
-    }
-    if (method === "tools/call") {
-      const toolName = typeof params.name === "string" ? params.name : "";
-      const args = (params.arguments as Record<string, unknown> | undefined) ?? {};
-      try {
-        const resultData = await this.executeMcpTool(toolName, args, caller);
-        return {
-          jsonrpc: "2.0",
-          id,
-          result: {
-            content: [
-              {
-                type: "text",
-                text:
-                  typeof resultData === "string"
-                    ? resultData
-                    : JSON.stringify(resultData, null, 2),
-              },
-            ],
-          },
-        };
-      } catch (err) {
-        return {
-          jsonrpc: "2.0",
-          id,
-          result: {
-            isError: true,
-            content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
-          },
-        };
-      }
-    }
+    const data = await this.executeAgentOp(op, params, caller);
     return {
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32601, message: `Method not found: ${method}` },
+      ok: true,
+      data,
+      spacesSummary: this.getSpacesSummary(),
     };
   }
 
-  private async executeMcpTool(
-    toolName: string,
+  private async executeAgentOp(
+    op: string,
     args: Record<string, unknown>,
-    caller?: StudioPluginMcpCallerContext,
+    caller: StudioPluginAgentCallerContext,
   ): Promise<unknown> {
     const targetArgs = {
       spaceId: typeof args.spaceId === "string" ? args.spaceId : undefined,
@@ -2845,33 +2883,74 @@ export class BuiltinBrowserPluginService {
       pageId: typeof args.pageId === "string" ? args.pageId : undefined,
     };
 
-    switch (toolName) {
-      case "browser_status":
+    switch (op) {
+      case "status":
         return this.getStatus();
-      case "browser_space_list":
+
+      case "spaces.list":
         return {
           spaces: this.listSpaces(),
           watchedSpaceId: this.watchedSpaceId,
           pendingHandoffCount: this.getPendingHandoffCount(),
         };
-      case "browser_space_open": {
+
+      case "spaces.open": {
+        const requestedName =
+          targetArgs.spaceName ?? (typeof args.name === "string" ? args.name : undefined);
+        if (targetArgs.spaceId === USER_SPACE_ID || requestedName === USER_SPACE_ID) {
+          throw new ServiceError(
+            "AI Agent 无权修改或接管用户「我的空间」(space-user)。",
+            403,
+            "USER_SPACE_PROTECTED",
+          );
+        }
+        const isolated =
+          typeof args.isolated === "boolean" ? args.isolated : undefined;
         const opened = await this.openAgentSpace({
-          name: targetArgs.spaceName ?? (typeof args.name === "string" ? args.name : undefined),
+          name: requestedName,
           url: typeof args.url === "string" ? args.url : undefined,
-          isolated: Boolean(args.isolated),
+          isolated,
           createNew: Boolean(args.createNew),
           callerKey: this.deriveCallerKey(caller),
         });
+        const firstTab = opened.space.tabs.find((t) => t.id === opened.tabId);
         return {
           spaceId: opened.space.id,
           tabId: opened.tabId,
+          pageLabel: firstTab?.label ?? "p1",
           space: opened.space,
         };
       }
-      case "browser_space_handoff": {
+
+      case "spaces.use": {
+        const nameOrId =
+          typeof args.nameOrId === "string" ? args.nameOrId.trim() : "";
+        const lookupArgs = nameOrId
+          ? {
+              spaceId:
+                nameOrId === USER_SPACE_ID || nameOrId.startsWith("space-")
+                  ? nameOrId
+                  : targetArgs.spaceId,
+              spaceName: !nameOrId.startsWith("space-") ? nameOrId : targetArgs.spaceName,
+            }
+          : targetArgs;
+        const resolved = await this.resolveAgentSpace(lookupArgs, caller, {
+          requireWritable: false,
+          autoCreate: false,
+        });
+        const serialized = this.serializeSpace(resolved.space);
+        return {
+          spaceId: serialized.id,
+          space: serialized,
+        };
+      }
+
+      case "spaces.handoff": {
         const reason = String(args.reason ?? "").trim();
-        if (!reason) throw new Error("Missing required argument 'reason'");
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
+        if (!reason) {
+          throw new ServiceError("缺少必填参数 'reason'", 400, "MISSING_HANDOFF_REASON");
+        }
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
           requireWritable: false,
           autoCreate: false,
         });
@@ -2883,189 +2962,271 @@ export class BuiltinBrowserPluginService {
           handoffReason: res.space.handoffReason,
         };
       }
-      case "browser_space_finish": {
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
+
+      case "spaces.waitForControl": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
           requireWritable: false,
           autoCreate: false,
         });
-        const res = await this.finishAgentSpace(resolved.space.id);
+        const space = resolved.space;
+        if (space.status === "finished") {
+          throw new ServiceError(`AI 空间 '${space.name}' 已结束。`, 409, "SPACE_FINISHED");
+        }
+        if (space.ownership === "agent") {
+          return { spaceId: space.id, ownership: "agent", status: space.status, space: this.serializeSpace(space) };
+        }
+        const timeoutMs = Math.max(
+          100,
+          Math.min(300_000, typeof args.timeoutMs === "number" ? args.timeoutMs : 60_000),
+        );
+        const outcome = await new Promise<"agent" | "finished" | "timeout">((resolve) => {
+          const done = (val: "agent" | "finished" | "timeout") => {
+            clearTimeout(timer);
+            const set = this.controlWaiters.get(space.id);
+            if (set) {
+              set.delete(listener);
+              if (set.size === 0) this.controlWaiters.delete(space.id);
+            }
+            resolve(val);
+          };
+          const listener = (res: "agent" | "finished") => done(res);
+          const existing = this.controlWaiters.get(space.id) ?? new Set();
+          existing.add(listener);
+          this.controlWaiters.set(space.id, existing);
+          const timer = setTimeout(() => done("timeout"), timeoutMs);
+          timer.unref?.();
+        });
+        if (outcome === "finished") {
+          throw new ServiceError(`AI 空间 '${space.name}' 已结束。`, 409, "SPACE_FINISHED");
+        }
+        if (outcome === "timeout") {
+          throw new ServiceError(
+            `AI 空间 '${space.name}' 仍处于用户接管状态（等待超时 ${timeoutMs}ms）。`,
+            409,
+            "SPACE_DELEGATED_TO_USER",
+          );
+        }
+        return {
+          spaceId: space.id,
+          ownership: "agent",
+          status: space.status,
+          space: this.serializeSpace(space),
+        };
+      }
+
+      case "spaces.finish": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: false,
+          autoCreate: false,
+        });
+        const keep = Array.isArray(args.keep)
+          ? args.keep.filter((v): v is string => typeof v === "string")
+          : undefined;
+        const res = await this.finishAgentSpace(resolved.space.id, keep ? { keep } : undefined);
         return {
           ok: true,
+          finished: res.finished,
           spaceId: res.spaceId,
           closedTabs: res.closedTabs,
+          keptTabs: res.keptTabs,
         };
       }
-      case "browser_run_steps": {
-        return this.runSteps(args as unknown as BuiltinBrowserRunStepsBody, caller, {
-          actor: "agent",
+
+      case "pages.list": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: false,
+          autoCreate: true,
         });
+        const serialized = this.serializeSpace(resolved.space);
+        return {
+          spaceId: serialized.id,
+          activeTabId: serialized.activeTabId,
+          tabs: serialized.tabs,
+        };
       }
-      case "browser_navigate": {
-        const url = String(args.url ?? "").trim();
-        if (!url) throw new Error("Missing required argument 'url'");
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
+
+      case "pages.create": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
           requireWritable: true,
           autoCreate: true,
         });
-        await this.navigate(
-          { url, tabId: resolved.tabId, spaceId: resolved.space.id },
-          { actor: "agent" },
-        );
+        const createdTab = await this.createTabInSpace(resolved.space.id, {
+          url: typeof args.url === "string" ? args.url : undefined,
+          switchWatched: false,
+        });
+        this.broadcastState();
         return {
           spaceId: resolved.space.id,
-          space: this.serializeSpace(resolved.space),
+          tabId: createdTab.targetId,
+          label: createdTab.label,
+          url: createdTab.url,
+          title: createdTab.title,
         };
       }
-      case "browser_tabs": {
-        const action = String(args.action ?? "list");
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
-          requireWritable: action !== "list",
-          autoCreate: true,
+
+      case "pages.activate": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: false,
         });
-        if (action === "list") {
-          const space = this.serializeSpace(resolved.space);
-          return { spaceId: space.id, tabs: space.tabs };
-        }
-        if (action === "create") {
-          await this.createTab(
-            {
-              url: typeof args.url === "string" ? args.url : undefined,
-              spaceId: resolved.space.id,
-            },
-            { actor: "agent" },
-          );
-          const space = this.serializeSpace(resolved.space);
-          return { spaceId: space.id, activeTabId: space.activeTabId, tabs: space.tabs };
-        }
-        const tabId = (targetArgs.tabId ?? targetArgs.pageId)?.trim() ?? "";
-        if (!tabId) throw new Error(`Action '${action}' requires 'tabId'`);
-        if (action === "activate") {
-          await this.activateTab(tabId, { actor: "agent", spaceId: resolved.space.id });
-          const space = this.serializeSpace(resolved.space);
-          return { spaceId: space.id, activeTabId: space.activeTabId, tabs: space.tabs };
-        }
-        if (action === "close") {
-          await this.closeTab(tabId, { actor: "agent" });
-          const space = this.serializeSpace(resolved.space);
-          return { spaceId: space.id, activeTabId: space.activeTabId, tabs: space.tabs };
-        }
-        throw new Error(`Unsupported tabs action '${action}'`);
-      }
-      case "browser_snapshot": {
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
-          requireWritable: false,
-          autoCreate: true,
-        });
-        const snap = await this.captureSnapshot(resolved.tabId, {
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        await this.activateTab(tab.targetId, { actor: "agent", spaceId: resolved.space.id });
+        return {
           spaceId: resolved.space.id,
-        });
-        return { spaceId: resolved.space.id, ...snap };
+          tabId: tab.targetId,
+          label: tab.label,
+        };
       }
-      case "browser_click": {
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
+
+      case "pages.close": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
           requireWritable: true,
-          autoCreate: true,
+          autoCreate: false,
         });
-        return this.interact(
-          {
-            action: "click",
-            target: String(args.target ?? ""),
-            tabId: resolved.tabId,
-            spaceId: resolved.space.id,
-          },
-          { actor: "agent" },
-        );
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        await this.closeTab(tab.targetId, { actor: "agent" });
+        return { ok: true, spaceId: resolved.space.id, tabId: tab.targetId, label: tab.label };
       }
-      case "browser_fill": {
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
-          requireWritable: true,
-          autoCreate: true,
-        });
-        return this.interact(
-          {
-            action: "fill",
-            target: String(args.target ?? ""),
-            value: String(args.value ?? ""),
-            tabId: resolved.tabId,
-            spaceId: resolved.space.id,
-          },
-          { actor: "agent" },
-        );
-      }
-      case "browser_press_key": {
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
-          requireWritable: true,
-          autoCreate: true,
-        });
-        return this.interact(
-          {
-            action: "press_key",
-            key: String(args.key ?? "Enter"),
-            tabId: resolved.tabId,
-            spaceId: resolved.space.id,
-          },
-          { actor: "agent" },
-        );
-      }
-      case "browser_screenshot": {
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
+
+      case "page.info": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
           requireWritable: false,
           autoCreate: true,
         });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        await this.refreshTabHistory(tab).catch(() => undefined);
+        return {
+          spaceId: resolved.space.id,
+          tabId: tab.targetId,
+          label: tab.label,
+          openerLabel: tab.openerLabel,
+          url: tab.url,
+          title: tab.title,
+          loading: tab.loading,
+          canGoBack: tab.canGoBack,
+          canGoForward: tab.canGoForward,
+        };
+      }
+
+      case "page.goto": {
+        const url = String(args.url ?? "").trim();
+        if (!url) throw new ServiceError("缺少必填参数 'url'", 400, "MISSING_URL");
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        await this.navigate(
+          { url, tabId: tab.targetId, spaceId: resolved.space.id },
+          { actor: "agent" },
+        );
+        const waitUntil =
+          typeof args.waitUntil === "string" ? args.waitUntil : "load";
+        const timeoutMs = Math.max(
+          500,
+          Math.min(30_000, typeof args.timeoutMs === "number" ? args.timeoutMs : 15_000),
+        );
+        if (waitUntil !== "commit") {
+          const targetState = waitUntil === "domcontentloaded" ? "interactive" : "complete";
+          const deadline = Date.now() + timeoutMs;
+          const adapter = await this.ensureRunning();
+          while (Date.now() < deadline) {
+            const check = await adapter
+              .evaluate(
+                tab.targetId,
+                targetState === "interactive"
+                  ? `document.readyState === "interactive" || document.readyState === "complete"`
+                  : `document.readyState === "complete"`,
+                { awaitPromise: false, timeoutMs: 3_000 },
+              )
+              .catch(() => null);
+            if (check?.value === true) break;
+            await new Promise((r) => setTimeout(r, 80));
+          }
+          await this.refreshTabHistory(tab).catch(() => undefined);
+        }
+        return {
+          spaceId: resolved.space.id,
+          tabId: tab.targetId,
+          label: tab.label,
+          url: tab.url,
+          title: tab.title,
+        };
+      }
+
+      case "page.reload": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: false,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        await this.reload(tab.targetId, resolved.space.id, { actor: "agent" });
+        return {
+          spaceId: resolved.space.id,
+          tabId: tab.targetId,
+          label: tab.label,
+          url: tab.url,
+          title: tab.title,
+        };
+      }
+
+      case "page.snapshot": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: false,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const scopeRaw = typeof args.scope === "string" ? args.scope : "full_page";
+        const scope =
+          scopeRaw === "viewport" ||
+          scopeRaw === "full_page" ||
+          scopeRaw === "interactive" ||
+          scopeRaw === "interactive_only" ||
+          scopeRaw === "subtree"
+            ? scopeRaw
+            : "full_page";
+        const snap = await this.captureSnapshot(tab.targetId, {
+          spaceId: resolved.space.id,
+          scope,
+          root: typeof args.root === "string" ? args.root : undefined,
+          maxNodes: typeof args.maxNodes === "number" ? args.maxNodes : undefined,
+        });
+        return { spaceId: resolved.space.id, label: tab.label, ...snap };
+      }
+
+      case "page.screenshot": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: false,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const requestedPath =
+          typeof args.path === "string" && args.path.trim()
+            ? args.path.trim()
+            : typeof args.savePath === "string" && args.savePath.trim()
+              ? args.savePath.trim()
+              : undefined;
         const shot = await this.captureScreenshot({
-          tabId: resolved.tabId,
+          tabId: tab.targetId,
           spaceId: resolved.space.id,
           fullPage: Boolean(args.fullPage),
+          savePath: requestedPath,
           enforcePluginDir: true,
+          allowedWorkspaceRoot: caller.allowedWorkspaceRoot,
         });
         return {
           spaceId: resolved.space.id,
           tabId: shot.tabId,
+          label: tab.label,
           format: shot.format,
           bytes: Buffer.from(shot.dataBase64, "base64").length,
           savedPath: shot.savedPath,
           timestamp: shot.timestamp,
         };
       }
-      case "browser_evaluate": {
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
-          requireWritable: true,
-          autoCreate: true,
-        });
-        return this.evaluate(
-          {
-            expression: String(args.expression ?? ""),
-            tabId: resolved.tabId,
-            spaceId: resolved.space.id,
-            awaitPromise: true,
-          },
-          { actor: "agent" },
-        );
-      }
-      case "browser_cdp": {
-        const method = String(args.method ?? "");
-        const params =
-          args.params && typeof args.params === "object"
-            ? (args.params as Record<string, unknown>)
-            : undefined;
-        // 先校验危险 CDP 方法，避免仅为了拒绝非法指令而无谓启动浏览器
-        assertMcpCdpMethodAllowed(method, params);
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
-          requireWritable: true,
-          autoCreate: true,
-        });
-        return this.sendCdp(
-          {
-            method,
-            params,
-            tabId: resolved.tabId,
-            spaceId: resolved.space.id,
-          },
-          { fromMcp: true },
-        );
-      }
-      case "browser_console": {
-        const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
+
+      case "page.console": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
           requireWritable: false,
           autoCreate: false,
         }).catch(() => null);
@@ -3080,8 +3241,508 @@ export class BuiltinBrowserPluginService {
             : [],
         };
       }
+
+      case "page.click": {
+        const target = String(args.target ?? "").trim();
+        if (!target) throw new ServiceError("缺少必填参数 'target'", 400, "MISSING_TARGET");
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        return this.interact(
+          { action: "click", target, tabId: tab.targetId, spaceId: resolved.space.id },
+          { actor: "agent" },
+        );
+      }
+
+      case "page.fill": {
+        const target = String(args.target ?? "").trim();
+        if (!target) throw new ServiceError("缺少必填参数 'target'", 400, "MISSING_TARGET");
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        return this.interact(
+          {
+            action: "fill",
+            target,
+            value: String(args.value ?? ""),
+            tabId: tab.targetId,
+            spaceId: resolved.space.id,
+          },
+          { actor: "agent" },
+        );
+      }
+
+      case "page.press": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        return this.interact(
+          {
+            action: "press_key",
+            key: String(args.key ?? "Enter"),
+            tabId: tab.targetId,
+            spaceId: resolved.space.id,
+          },
+          { actor: "agent" },
+        );
+      }
+
+      case "page.hover": {
+        const target = String(args.target ?? "").trim();
+        if (!target) throw new ServiceError("缺少必填参数 'target'", 400, "MISSING_TARGET");
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const adapter = await this.ensureRunning();
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const coords = await this.resolveElementCenter(adapter, tab, target);
+        await adapter.dispatchMouseEvent(tab.targetId, {
+          type: "mouseMoved",
+          x: coords.x,
+          y: coords.y,
+        });
+        return {
+          ok: true,
+          detail: `已悬停 ${target} (${Math.round(coords.x)}, ${Math.round(coords.y)})`,
+        };
+      }
+
+      case "page.selectOption": {
+        const target = String(args.target ?? "").trim();
+        if (!target) throw new ServiceError("缺少必填参数 'target'", 400, "MISSING_TARGET");
+        const rawVals = Array.isArray(args.values)
+          ? args.values.map((v) => String(v))
+          : args.value !== undefined
+            ? [String(args.value)]
+            : [];
+        if (rawVals.length === 0) {
+          throw new ServiceError("缺少必填参数 'value' 或 'values'", 400, "MISSING_VALUE");
+        }
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const adapter = await this.ensureRunning();
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const locator = parseBrowserLocator(target);
+        if (locator.kind === "ref") {
+          const node = tab.snapshotNodes.get(locator.ref);
+          if (!node?.backendDOMNodeId) {
+            throw new ServiceError(
+              `未在当前快照中找到引用 '${target}'，请先执行一次语义快照。`,
+              404,
+              "SNAPSHOT_REF_NOT_FOUND",
+            );
+          }
+          const resolvedObj = await adapter.sendCdp(tab.targetId, "DOM.resolveNode", {
+            backendNodeId: node.backendDOMNodeId,
+          });
+          const objectId = String((resolvedObj.object as { objectId?: string } | undefined)?.objectId ?? "");
+          if (!objectId) {
+            throw new ServiceError(`无法解析引用 '${target}'`, 404, "ELEMENT_NOT_FOUND");
+          }
+          const callRes = await adapter.sendCdp(tab.targetId, "Runtime.callFunctionOn", {
+            objectId,
+            functionDeclaration: `function(wanted) {
+              if (!(this instanceof HTMLSelectElement)) return { ok: false, error: "Target element is not a <select>" };
+              const selected = [];
+              if (!this.multiple) {
+                const target = wanted[0];
+                const opt = Array.from(this.options).find((o) => o.value === target || (o.textContent || "").trim() === target);
+                if (!opt) return { ok: false, error: "Option not found: " + String(target) };
+                this.value = opt.value;
+                selected.push(opt.value);
+              } else {
+                for (const opt of Array.from(this.options)) {
+                  const hit = wanted.includes(opt.value) || wanted.includes((opt.textContent || "").trim());
+                  opt.selected = hit;
+                  if (hit) selected.push(opt.value);
+                }
+              }
+              this.dispatchEvent(new Event("input", { bubbles: true }));
+              this.dispatchEvent(new Event("change", { bubbles: true }));
+              return { ok: true, selected };
+            }`,
+            arguments: [{ value: rawVals }],
+            returnByValue: true,
+          });
+          const val = (callRes.result as { value?: { ok?: boolean; selected?: string[]; error?: string } } | undefined)?.value;
+          if (!val?.ok) {
+            throw new ServiceError(val?.error ?? "selectOption 失败", 400, "SELECT_OPTION_FAILED");
+          }
+          return { ok: true, selected: val.selected ?? [] };
+        }
+        const evalRes = await adapter.evaluate(
+          tab.targetId,
+          buildSelectOptionExpression(locator, rawVals),
+          { awaitPromise: false },
+        );
+        const val = evalRes.value as { ok?: boolean; selected?: string[]; error?: string } | undefined;
+        if (!val?.ok) {
+          throw new ServiceError(val?.error ?? "selectOption 失败", 400, "SELECT_OPTION_FAILED");
+        }
+        return { ok: true, selected: val.selected ?? [] };
+      }
+
+      case "page.mouse": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const adapter = await this.ensureRunning();
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const action = String(args.action ?? "move");
+        const x = Number(args.x ?? 0);
+        const y = Number(args.y ?? 0);
+        const button =
+          args.button === "right" || args.button === "middle" ? args.button : "left";
+        const clickCount = typeof args.clickCount === "number" ? args.clickCount : 1;
+        if (action === "click") {
+          await adapter.dispatchMouseEvent(tab.targetId, { type: "mouseMoved", x, y });
+          await adapter.dispatchMouseEvent(tab.targetId, { type: "mousePressed", x, y, button, clickCount });
+          await adapter.dispatchMouseEvent(tab.targetId, { type: "mouseReleased", x, y, button, clickCount });
+        } else if (action === "move") {
+          await adapter.dispatchMouseEvent(tab.targetId, { type: "mouseMoved", x, y });
+        } else if (action === "down") {
+          await adapter.dispatchMouseEvent(tab.targetId, { type: "mousePressed", x, y, button, clickCount });
+        } else if (action === "up") {
+          await adapter.dispatchMouseEvent(tab.targetId, { type: "mouseReleased", x, y, button, clickCount });
+        } else if (action === "wheel") {
+          await adapter.dispatchMouseEvent(tab.targetId, {
+            type: "mouseWheel",
+            x,
+            y,
+            deltaX: Number(args.deltaX ?? 0),
+            deltaY: Number(args.deltaY ?? 0),
+          });
+        } else {
+          throw new ServiceError(`不支持的 mouse 动作 '${action}'`, 400, "INVALID_MOUSE_ACTION");
+        }
+        return { ok: true, action };
+      }
+
+      case "page.keyboard": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const adapter = await this.ensureRunning();
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const action = String(args.action ?? "press");
+        if (action === "press") {
+          const key = String(args.key ?? "Enter");
+          await adapter.dispatchKeyEvent(tab.targetId, resolveCdpKeyEventParams(key, "keyDown"));
+          await adapter.dispatchKeyEvent(tab.targetId, resolveCdpKeyEventParams(key, "keyUp"));
+        } else if (action === "down") {
+          await adapter.dispatchKeyEvent(tab.targetId, resolveCdpKeyEventParams(String(args.key ?? ""), "keyDown"));
+        } else if (action === "up") {
+          await adapter.dispatchKeyEvent(tab.targetId, resolveCdpKeyEventParams(String(args.key ?? ""), "keyUp"));
+        } else if (action === "type" || action === "insertText") {
+          await adapter.insertText(tab.targetId, String(args.text ?? ""));
+        } else {
+          throw new ServiceError(`不支持的 keyboard 动作 '${action}'`, 400, "INVALID_KEYBOARD_ACTION");
+        }
+        return { ok: true, action };
+      }
+
+      case "page.dialog": {
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: false,
+        });
+        const adapter = await this.ensureRunning();
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const accept = Boolean(args.accept);
+        const promptText =
+          typeof args.promptText === "string" ? args.promptText : undefined;
+        await adapter.sendCdp(tab.targetId, "Page.handleJavaScriptDialog", {
+          accept,
+          ...(promptText !== undefined ? { promptText } : {}),
+        });
+        tab.pendingDialog = null;
+        return { ok: true, accept };
+      }
+
+      case "page.evaluate": {
+        const rawExpr = String(args.expression ?? "");
+        if (!rawExpr.trim()) {
+          throw new ServiceError("缺少必填参数 'expression'", 400, "MISSING_EXPRESSION");
+        }
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const expression =
+          typeof args.argJson === "string"
+            ? `(${rawExpr})(${args.argJson})`
+            : rawExpr;
+        return this.evaluate(
+          {
+            expression,
+            tabId: tab.targetId,
+            spaceId: resolved.space.id,
+            awaitPromise: args.awaitPromise !== false,
+          },
+          { actor: "agent" },
+        );
+      }
+
+      case "page.fetch": {
+        const url = String(args.url ?? "").trim();
+        if (!url) throw new ServiceError("缺少必填参数 'url'", 400, "MISSING_URL");
+        const init =
+          args.init && typeof args.init === "object"
+            ? (args.init as Record<string, unknown>)
+            : {};
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const evalRes = await this.evaluate(
+          {
+            expression: `(async () => {
+              const res = await fetch(${JSON.stringify(url)}, ${JSON.stringify(init)});
+              const headers = {};
+              res.headers.forEach((v, k) => { headers[k] = v; });
+              const body = await res.text();
+              return { ok: res.ok, status: res.status, statusText: res.statusText, url: res.url, headers, body };
+            })()`,
+            tabId: tab.targetId,
+            spaceId: resolved.space.id,
+            awaitPromise: true,
+          },
+          { actor: "agent" },
+        );
+        if (evalRes.exception) {
+          throw new ServiceError(evalRes.exception, 502, "PAGE_FETCH_FAILED");
+        }
+        return evalRes.value;
+      }
+
+      case "page.cdp": {
+        const method = String(args.method ?? "");
+        const params =
+          args.params && typeof args.params === "object"
+            ? (args.params as Record<string, unknown>)
+            : undefined;
+        // 先校验危险 CDP 方法，避免仅为了拒绝非法指令而无谓启动浏览器
+        assertAgentCdpMethodAllowed(method, params);
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        return this.sendCdp(
+          {
+            method,
+            params,
+            tabId: tab.targetId,
+            spaceId: resolved.space.id,
+          },
+          { fromAgent: true },
+        );
+      }
+
+      case "page.waitForSelector": {
+        const target = String(args.target ?? args.selector ?? "").trim();
+        if (!target) throw new ServiceError("缺少必填参数 'target'", 400, "MISSING_TARGET");
+        const stateRaw = typeof args.state === "string" ? args.state : "visible";
+        const state =
+          stateRaw === "attached" || stateRaw === "hidden" ? stateRaw : "visible";
+        const timeoutMs =
+          typeof args.timeoutMs === "number" ? args.timeoutMs : 5_000;
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: false,
+          autoCreate: true,
+        });
+        const adapter = await this.ensureRunning();
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        return this.waitForSelectorInTab(adapter, tab, target, timeoutMs, state);
+      }
+
+      case "page.waitForURL": {
+        const pattern = String(args.pattern ?? "").trim();
+        if (!pattern) throw new ServiceError("缺少必填参数 'pattern'", 400, "MISSING_PATTERN");
+        const isRegex = Boolean(args.isRegex);
+        const regex = isRegex
+          ? new RegExp(pattern, typeof args.regexFlags === "string" ? args.regexFlags : "")
+          : null;
+        const timeoutMs = Math.max(
+          100,
+          Math.min(30_000, typeof args.timeoutMs === "number" ? args.timeoutMs : 10_000),
+        );
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: false,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const deadline = Date.now() + timeoutMs;
+        while (true) {
+          await this.refreshTabHistory(tab).catch(() => undefined);
+          const matched = regex ? regex.test(tab.url) : tab.url.includes(pattern);
+          if (matched) {
+            return { matched: true, url: tab.url, title: tab.title };
+          }
+          if (Date.now() >= deadline) {
+            throw new ServiceError(
+              `等待 URL 匹配 '${pattern}' 超时（当前 '${tab.url}'）`,
+              504,
+              "WAIT_URL_TIMEOUT",
+            );
+          }
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+
+      case "page.waitForFunction": {
+        const rawExpr = String(args.expression ?? "").trim();
+        if (!rawExpr) {
+          throw new ServiceError("缺少必填参数 'expression'", 400, "MISSING_EXPRESSION");
+        }
+        const timeoutMs = Math.max(
+          100,
+          Math.min(30_000, typeof args.timeoutMs === "number" ? args.timeoutMs : 10_000),
+        );
+        const pollingMs = Math.max(
+          40,
+          Math.min(2_000, typeof args.pollingMs === "number" ? args.pollingMs : 100),
+        );
+        const expr =
+          typeof args.argJson === "string"
+            ? `(${rawExpr})(${args.argJson})`
+            : rawExpr;
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: true,
+          autoCreate: true,
+        });
+        const adapter = await this.ensureRunning();
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        const deadline = Date.now() + timeoutMs;
+        while (true) {
+          const evalRes = await adapter.evaluate(tab.targetId, expr, {
+            awaitPromise: true,
+            timeoutMs: 4_000,
+          });
+          if (evalRes.exception) {
+            throw new ServiceError(evalRes.exception, 500, "WAIT_FUNCTION_ERROR");
+          }
+          if (Boolean(evalRes.value)) {
+            return { matched: true, value: evalRes.value };
+          }
+          if (Date.now() >= deadline) {
+            throw new ServiceError(
+              `waitForFunction 超时（${timeoutMs}ms）`,
+              504,
+              "WAIT_FUNCTION_TIMEOUT",
+            );
+          }
+          await new Promise((r) => setTimeout(r, pollingMs));
+        }
+      }
+
+      case "page.waitForEvent": {
+        const eventType = String(args.event ?? "");
+        const timeoutMs = Math.max(
+          100,
+          Math.min(30_000, typeof args.timeoutMs === "number" ? args.timeoutMs : 10_000),
+        );
+        const resolved = await this.resolveAgentSpace(targetArgs, caller, {
+          requireWritable: false,
+          autoCreate: true,
+        });
+        const tab = this.resolveTargetTab(resolved.tabId, resolved.space.id);
+        if (eventType === "dialog") {
+          if (tab.pendingDialog) {
+            return { event: "dialog", dialog: tab.pendingDialog };
+          }
+          const dialog = await new Promise<BrowserDialogInfo>((resolve, reject) => {
+            const set = this.dialogWaiters.get(tab.targetId) ?? new Set();
+            const listener = (info: BrowserDialogInfo) => {
+              clearTimeout(timer);
+              resolve(info);
+            };
+            set.add(listener);
+            this.dialogWaiters.set(tab.targetId, set);
+            const timer = setTimeout(() => {
+              const cur = this.dialogWaiters.get(tab.targetId);
+              if (cur) {
+                cur.delete(listener);
+                if (cur.size === 0) this.dialogWaiters.delete(tab.targetId);
+              }
+              reject(new ServiceError(`等待 dialog 事件超时（${timeoutMs}ms）`, 504, "WAIT_EVENT_TIMEOUT"));
+            }, timeoutMs);
+            timer.unref?.();
+          });
+          return { event: "dialog", dialog };
+        }
+        if (eventType === "popup") {
+          const popupTab = await new Promise<ManagedTabRuntime>((resolve, reject) => {
+            const set = this.popupWaiters.get(tab.targetId) ?? new Set();
+            const listener = (created: ManagedTabRuntime) => {
+              clearTimeout(timer);
+              resolve(created);
+            };
+            set.add(listener);
+            this.popupWaiters.set(tab.targetId, set);
+            const timer = setTimeout(() => {
+              const cur = this.popupWaiters.get(tab.targetId);
+              if (cur) {
+                cur.delete(listener);
+                if (cur.size === 0) this.popupWaiters.delete(tab.targetId);
+              }
+              reject(new ServiceError(`等待 popup 事件超时（${timeoutMs}ms）`, 504, "WAIT_EVENT_TIMEOUT"));
+            }, timeoutMs);
+            timer.unref?.();
+          });
+          return {
+            event: "popup",
+            spaceId: popupTab.spaceId,
+            tabId: popupTab.targetId,
+            label: popupTab.label,
+            openerLabel: popupTab.openerLabel,
+            url: popupTab.url,
+            title: popupTab.title,
+          };
+        }
+        if (eventType === "download") {
+          const download = await new Promise<BrowserDownloadInfo>((resolve, reject) => {
+            const set = this.downloadWaiters.get(tab.targetId) ?? new Set();
+            const listener = (info: BrowserDownloadInfo) => {
+              clearTimeout(timer);
+              resolve(info);
+            };
+            set.add(listener);
+            this.downloadWaiters.set(tab.targetId, set);
+            const timer = setTimeout(() => {
+              const cur = this.downloadWaiters.get(tab.targetId);
+              if (cur) {
+                cur.delete(listener);
+                if (cur.size === 0) this.downloadWaiters.delete(tab.targetId);
+              }
+              reject(new ServiceError(`等待 download 事件超时（${timeoutMs}ms）`, 504, "WAIT_EVENT_TIMEOUT"));
+            }, timeoutMs);
+            timer.unref?.();
+          });
+          return { event: "download", download };
+        }
+        throw new ServiceError(
+          `不支持的事件类型 '${eventType}'（仅支持 popup / download / dialog）`,
+          400,
+          "INVALID_EVENT_TYPE",
+        );
+      }
+
       default:
-        throw new Error(`Unknown browser tool '${toolName}'`);
+        throw new ServiceError(`未知的 Agent Browser RPC 操作 '${op}'`, 400, "UNKNOWN_AGENT_OP");
     }
   }
 }

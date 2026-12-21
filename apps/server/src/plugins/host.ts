@@ -113,6 +113,27 @@ export class StudioPluginHost {
     }
   }
 
+  attachAgentCliProviders(mcpGateway: SchedulingMcpGateway): void {
+    for (const plugin of this.listPlugins()) {
+      if (!plugin.agentCliProvider) continue;
+      const provider = plugin.agentCliProvider;
+      mcpGateway.registerAgentCliProvider({
+        pluginId: plugin.id,
+        routeName: provider.routeName,
+        commandName: provider.commandName,
+        allowedRoles: provider.allowedRoles,
+        isPluginActive: () => this.studioPluginService.isPluginActive(plugin.id),
+        isEnabled: () =>
+          this.studioPluginService.isPluginActive(plugin.id) &&
+          provider.isEnabled(),
+        handleAgentRpc: (body, caller) => provider.handleAgentRpc(body, caller),
+        ...(provider.getPromptHint ? { getPromptHint: provider.getPromptHint } : {}),
+        ...(provider.resolveBinDir ? { resolveBinDir: provider.resolveBinDir } : {}),
+        ...(provider.buildEnv ? { buildEnv: provider.buildEnv } : {}),
+      });
+    }
+  }
+
   async registerAllRoutes(
     app: FastifyInstance,
     appCtx: AppContext,

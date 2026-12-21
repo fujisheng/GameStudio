@@ -231,6 +231,41 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
         this.callbacks.onTabClosed?.(String(evt.tabId ?? ""), String(evt.spaceId ?? ""));
       } else if (evt.type === "console" && evt.entry && typeof evt.entry === "object") {
         this.callbacks.onConsoleEntry(evt.entry as BuiltinBrowserConsoleEntry);
+      } else if (evt.type === "dialog_opened" && evt.dialog && typeof evt.dialog === "object") {
+        const d = evt.dialog as {
+          type?: string;
+          message?: string;
+          defaultPrompt?: string;
+          url?: string;
+        };
+        this.callbacks.onDialogOpened?.({
+          tabId: String(evt.tabId ?? ""),
+          type: String(d.type ?? "alert"),
+          message: String(d.message ?? ""),
+          ...(typeof d.defaultPrompt === "string" ? { defaultPrompt: d.defaultPrompt } : {}),
+          ...(typeof d.url === "string" ? { url: d.url } : {}),
+        });
+      } else if (evt.type === "dialog_closed") {
+        this.callbacks.onDialogClosed?.({ tabId: String(evt.tabId ?? "") });
+      } else if (evt.type === "popup_created" && evt.tab && typeof evt.tab === "object") {
+        this.callbacks.onPopupCreated?.({
+          openerTabId: String(evt.openerTabId ?? ""),
+          tab: evt.tab as EngineTabState,
+        });
+      } else if (evt.type === "download" && evt.download && typeof evt.download === "object") {
+        const dl = evt.download as {
+          url?: string;
+          suggestedFilename?: string;
+          savePath?: string | null;
+          state?: "started" | "completed" | "canceled" | "failed";
+        };
+        this.callbacks.onDownload?.({
+          tabId: typeof evt.tabId === "string" ? evt.tabId : null,
+          url: String(dl.url ?? ""),
+          suggestedFilename: String(dl.suggestedFilename ?? "download"),
+          savePath: typeof dl.savePath === "string" ? dl.savePath : null,
+          state: dl.state ?? "started",
+        });
       } else if (evt.type === "devtools_changed") {
         this.devToolsOpen = Boolean(evt.open);
         this.callbacks.onDevToolsStateChanged?.(this.devToolsOpen);
