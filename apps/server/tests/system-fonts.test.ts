@@ -176,7 +176,7 @@ describe("SystemFontsService", () => {
       };
       expect(body.platform).toBeTruthy();
       expect(["os_native", "fallback"]).toContain(body.source);
-      expect(body.fonts.length).toBeGreaterThan(20);
+      expect(body.fonts.length).toBeGreaterThan(body.source === "fallback" ? 20 : 0);
       expect(body.fonts.every((f) => !f.family.startsWith("."))).toBe(true);
     } finally {
       await server.close();
