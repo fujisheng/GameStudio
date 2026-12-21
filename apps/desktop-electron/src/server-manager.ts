@@ -908,16 +908,18 @@ export class ServerManager {
       this.daemonPid ??
       readDaemonPidForPort(dataDir, port);
 
-    if (targetPid && targetPid > 0) {
+    if (targetPid && targetPid > 0 && targetPid !== process.pid) {
       if (process.platform === "win32") {
-        spawnSync("taskkill", ["/PID", String(targetPid), "/T"], {
+        const softKill = spawnSync("taskkill", ["/PID", String(targetPid), "/T"], {
           stdio: "ignore",
           windowsHide: true,
         });
-        const deadline = Date.now() + 4000;
-        while (Date.now() < deadline) {
-          if (!isPidAlive(targetPid) && (await this.probeFn(port)).probe !== "healthy") break;
-          await sleep(120);
+        if (softKill.status === 0) {
+          const deadline = Date.now() + 4000;
+          while (Date.now() < deadline) {
+            if (!isPidAlive(targetPid) && (await this.probeFn(port)).probe !== "healthy") break;
+            await sleep(120);
+          }
         }
         if (isPidAlive(targetPid) || (await this.probeFn(port)).probe === "healthy") {
           spawnSync("taskkill", ["/PID", String(targetPid), "/T", "/F"], {

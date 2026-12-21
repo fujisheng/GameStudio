@@ -21,7 +21,7 @@ const tempDirs: string[] = [];
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
   }
 });
 
@@ -418,5 +418,10 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     expect(normalizeHexBackgroundColor("dark", null)).toBe("#161616");
     expect(shouldHideInsteadOfClose(false)).toBe(true);
     expect(shouldHideInsteadOfClose(true)).toBe(false);
+  });
+
+  it("aliases electron to the unit-test mock so Vitest never triggers binary downloads", async () => {
+    const electronMod = await import("electron");
+    expect((electronMod as Record<string, unknown>).__GS_ELECTRON_TEST_MOCK__).toBe(true);
   });
 });

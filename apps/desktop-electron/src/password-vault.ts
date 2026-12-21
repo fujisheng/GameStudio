@@ -133,6 +133,7 @@ const requireFn = createRequire(import.meta.url);
 
 function createDefaultVaultPrimitives(): VaultSystemPrimitives {
   const getElectron = () => {
+    if (!process.versions.electron) return {};
     try {
       return requireFn("electron") as {
         safeStorage?: {

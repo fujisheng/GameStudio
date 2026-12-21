@@ -67,7 +67,7 @@ afterEach(async () => {
     await new Promise<void>((resolve) => srv.close(() => resolve()));
   }
   while (tempDirs.length > 0) {
-    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
   }
 });
 
@@ -132,7 +132,7 @@ describe("paths & environment helpers", () => {
       "/repo/apps/web/dist/index.html",
       "/app/Resources/server-runtime/apps/server/dist/index.js",
     ]);
-    const isFile = (p: string) => fakeFiles.has(p);
+    const isFile = (p: string) => fakeFiles.has(p.replace(/\\/g, "/"));
 
     expect(
       resolveStudioRootWith({
@@ -149,7 +149,7 @@ describe("paths & environment helpers", () => {
         resourceDir: "/app/Resources",
         isFile,
       }),
-    ).toEqual({ root: "/app/Resources/server-runtime", source: "bundled" });
+    ).toEqual({ root: path.join("/app/Resources", "server-runtime"), source: "bundled" });
 
     expect(
       findNodeBinaryForRootWith({
@@ -157,14 +157,14 @@ describe("paths & environment helpers", () => {
         isWindows: false,
         isFile,
       }),
-    ).toBe("/repo/bin/node");
+    ).toBe(path.join("/repo", "bin", "node"));
 
     expect(
       resolveWebDistDir({
         studioRoot: "/repo",
         isFile,
       }),
-    ).toBe("/repo/apps/web/dist");
+    ).toBe(path.join("/repo", "apps", "web", "dist"));
   });
 });
 
@@ -347,10 +347,16 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     const port = (probeSrv.address() as { port: number }).port;
     await new Promise<void>((r) => probeSrv.close(() => r()));
 
+    const winSysEnv: NodeJS.ProcessEnv = {};
+    for (const key of ["SystemRoot", "SYSTEMROOT", "WINDIR", "ComSpec", "TEMP", "TMP"]) {
+      if (process.env[key]) winSysEnv[key] = process.env[key];
+    }
+
     const mgr = new ServerManager({
       appVersion: "0.4.20",
       cwd: dir,
       env: {
+        ...winSysEnv,
         GAMESTUDIO_PORT: String(port),
         STUDIO_DATA_DIR: dataDir,
         GAMESTUDIO_ROOT: dir,
@@ -390,6 +396,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       appVersion: "0.4.20",
       cwd: crashDir,
       env: {
+        ...winSysEnv,
         GAMESTUDIO_PORT: String(port),
         STUDIO_DATA_DIR: path.join(crashDir, "data"),
         GAMESTUDIO_ROOT: crashDir,
@@ -402,5 +409,5 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     const crashRes = await crashMgr.ensureLocalServer();
     expect(crashRes.started).toBe(false);
     expect(crashRes.runtimeInfo.lastServerError).toContain("BOOM_EARLY_CRASH");
-  });
+  }, 20_000);
 });

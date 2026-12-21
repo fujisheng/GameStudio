@@ -60,7 +60,7 @@ describe("scripts/stage-desktop-server.mjs & bundled server runtime (TDD)", () =
     while (cleanupDirs.length > 0) {
       const dir = cleanupDirs.pop();
       if (dir) {
-        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
       }
     }
   });

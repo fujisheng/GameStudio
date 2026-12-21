@@ -139,4 +139,14 @@ describe("Unity native surface state machine, math & addon", () => {
     expect(results.aspectGravity.rc).toBe(0);
     expect(results.deviceOverlay.rc).toBe(0);
   });
+
+  it("loads compiled Windows N-API addon exports cleanly", () => {
+    if (process.platform !== "win32") return;
+    const addon = loadUnityNativeSurfaceAddon();
+    expect(addon).not.toBeNull();
+    expect(typeof addon!.attachSurface).toBe("function");
+    expect(typeof addon!.updateSurface).toBe("function");
+    expect(typeof addon!.updateRect).toBe("function");
+    expect(typeof addon!.detachSurface).toBe("function");
+  });
 });

@@ -56,7 +56,7 @@ afterEach(async () => {
     await new Promise<void>((r) => srv.close(() => r()));
   }
   while (tempDirs.length > 0) {
-    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
   }
 });
 

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,18 +8,28 @@ import { parseMinisignPrivateKey, signFileWithMinisign } from "../scripts/sign-m
 import { generateWindowsNsisScript } from "../scripts/package-win.mjs";
 import { verifyMinisignSignature } from "../src/updater.js";
 
+const require = createRequire(import.meta.url);
+const TEMP_BASE =
+  process.env.TMPDIR?.trim() ||
+  (fs.existsSync("/Volumes/FData/MacStorage/Temporary/gamestudio")
+    ? "/Volumes/FData/MacStorage/Temporary/gamestudio"
+    : os.tmpdir());
 const tempDirs: string[] = [];
 const DESKTOP_TAURI_DIR = path.resolve(import.meta.dirname, "../../desktop");
+const TAURI_CLI_ENTRY = require.resolve("@tauri-apps/cli/tauri.js", {
+  paths: [DESKTOP_TAURI_DIR],
+});
 
 function createTempDir(prefix: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  fs.mkdirSync(TEMP_BASE, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(TEMP_BASE, prefix));
   tempDirs.push(dir);
   return dir;
 }
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
   }
 });
 
@@ -29,11 +40,16 @@ describe("Minisign Ed25519 signer (scripts/sign-minisign.mjs)", () => {
     const payloadPath = path.join(dir, "GameStudio_0.4.20_aarch64.app.tar.gz");
     fs.writeFileSync(payloadPath, Buffer.from("gamestudio-electron-archive-payload-v1"));
 
-    execFileSync("npx", ["tauri", "signer", "generate", "-w", keyPath, "--ci", "--force"], {
-      cwd: DESKTOP_TAURI_DIR,
-      env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" },
-      stdio: "pipe",
-    });
+    execFileSync(
+      process.execPath,
+      [TAURI_CLI_ENTRY, "signer", "generate", "-w", keyPath, "--ci", "--force"],
+      {
+        cwd: DESKTOP_TAURI_DIR,
+        env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" },
+        stdio: "pipe",
+        windowsHide: true,
+      },
+    );
 
     const pubB64 = fs.readFileSync(`${keyPath}.pub`, "utf8").trim();
     const res = await signFileWithMinisign(payloadPath, {
@@ -62,11 +78,12 @@ describe("Minisign Ed25519 signer (scripts/sign-minisign.mjs)", () => {
     fs.writeFileSync(payloadPath, Buffer.from("MZ-fake-windows-installer"));
 
     execFileSync(
-      "npx",
-      ["tauri", "signer", "generate", "-w", keyPath, "-p", pw, "--ci", "--force"],
+      process.execPath,
+      [TAURI_CLI_ENTRY, "signer", "generate", "-w", keyPath, "-p", pw, "--ci", "--force"],
       {
         cwd: DESKTOP_TAURI_DIR,
         stdio: "pipe",
+        windowsHide: true,
       },
     );
 
