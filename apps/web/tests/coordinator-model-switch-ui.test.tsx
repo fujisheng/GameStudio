@@ -254,8 +254,6 @@ describe("Coordinator Mid-Turn Model Switch UI Feedback (TDD)", () => {
     const dispModel = within(settingsView).getByTestId("settings-dispatcher-model");
     await selectStudioOption(user, dispModel, "opencode-go/qwen3.8-max");
 
-    await user.click(within(settingsView).getByTestId("save-studio-settings-button"));
-
     await waitFor(() => {
       expect(
         within(settingsView).getByText(

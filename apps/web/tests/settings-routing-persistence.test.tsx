@@ -349,12 +349,13 @@ describe("StudioSettingsView CLI/Model Revert Fix & Task-Type Routing UI (TDD)",
 
     await user.click(docsToggle);
 
-    await user.click(
-      within(settingsView).getByTestId("save-studio-settings-button"),
-    );
-
     await waitFor(() => {
-      expect(mock.patchCalls.length).toBeGreaterThanOrEqual(1);
+      expect(
+        mock.patchCalls.some(
+          (p) =>
+            (p as { taskRouting?: { docs_ops?: { enabled?: boolean } } }).taskRouting?.docs_ops?.enabled === false,
+        ),
+      ).toBe(true);
     });
 
     const lastPatch = mock.patchCalls[mock.patchCalls.length - 1] as {

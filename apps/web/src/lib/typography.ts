@@ -1,29 +1,10 @@
-export type UiFontId =
-  | "studio-sans"
-  | "system-native"
-  | "humanist-sans"
-  | "tech-plex"
-  | "rounded-soft";
+export type FontDomain = "ui" | "chat" | "code";
 
+export type UiFontId = string;
 export type UiFontSizeId = "compact" | "default" | "comfortable";
-
-export type ChatFontId =
-  | "studio-reading"
-  | "system-native"
-  | "humanist-reading"
-  | "editorial-serif"
-  | "calligraphic-kai"
-  | "tech-plex";
-
+export type ChatFontId = string;
 export type ChatLineHeightId = "compact" | "default" | "relaxed";
-
-export type CodeFontId =
-  | "jetbrains-mono"
-  | "fira-code"
-  | "ibm-plex-mono"
-  | "system-mono"
-  | "classic-menlo";
-
+export type CodeFontId = string;
 export type CodeLineHeightId = "compact" | "default" | "relaxed";
 
 export interface StudioTypographySettings {
@@ -37,16 +18,11 @@ export interface StudioTypographySettings {
   codeLineHeight: CodeLineHeightId;
 }
 
-export interface FontPresetDefinition<TId extends string> {
-  id: TId;
-  label: string;
-  hint: string;
-  fontFamily: string;
-  fontFeatures: string;
-  ligatures?: "contextual" | "none";
-}
-
 export const STUDIO_TYPOGRAPHY_STORAGE_KEY = "gamestudio_typography_v1";
+
+export const DEFAULT_UI_FONT_FAMILY = "Geist";
+export const DEFAULT_CHAT_FONT_FAMILY = "Geist";
+export const DEFAULT_CODE_FONT_FAMILY = "JetBrains Mono";
 
 export const MIN_CHAT_FONT_SIZE = 13;
 export const MAX_CHAT_FONT_SIZE = 18;
@@ -59,134 +35,122 @@ export const DEFAULT_CODE_FONT_SIZE = 13;
 const CJK_SANS_FALLBACK =
   '"PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "MiSans", "OPPO Sans", "vivo Sans", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "WenQuanYi Micro Hei", sans-serif';
 
+const CJK_SERIF_FALLBACK =
+  '"Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", "NSimSun", Georgia, serif';
+
 const CJK_CODE_FALLBACK =
-  '"PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", monospace';
+  '"SF Mono", Menlo, Consolas, "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Microsoft YaHei UI", monospace';
 
-export const UI_FONT_PRESETS: ReadonlyArray<FontPresetDefinition<UiFontId>> = [
-  {
-    id: "studio-sans",
-    label: "Studio 默认",
-    hint: "GS Geist + 现代黑体（推荐）",
-    fontFamily: `"GS Geist", "GS Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", ${CJK_SANS_FALLBACK}`,
-    fontFeatures: "normal",
-  },
-  {
-    id: "system-native",
-    label: "系统原生",
-    hint: "SF Pro / 苹方 / 鸿蒙 / MiSans",
-    fontFamily: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, ${CJK_SANS_FALLBACK}`,
-    fontFeatures: "normal",
-  },
-  {
-    id: "humanist-sans",
-    label: "几何人文",
-    hint: "Plus Jakarta Sans + 冬青黑体",
-    fontFamily: `"GS Plus Jakarta Sans", "Hiragino Sans GB", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif`,
-    fontFeatures: "normal",
-  },
-  {
-    id: "tech-plex",
-    label: "精密工程",
-    hint: "IBM Plex Sans + 兰亭黑 / 思源黑体",
-    fontFamily: `"GS IBM Plex Sans", "Lantinghei SC", "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif`,
-    fontFeatures: "normal",
-  },
-  {
-    id: "rounded-soft",
-    label: "柔和圆体",
-    hint: "Jakarta + 圆体 / SF Rounded",
-    fontFamily: `"GS Plus Jakarta Sans", "SF Pro Rounded", "Yuanti SC", "Hiragino Maru Gothic ProN", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif`,
-    fontFeatures: "normal",
-  },
-];
+const LEGACY_FONT_ALIASES: Readonly<Record<string, string>> = {
+  "studio-sans": "Geist",
+  "studio-reading": "Geist",
+  "studio sans": "Geist",
+  "studio reading": "Geist",
+  "gs-geist": "Geist",
+  "gs geist": "Geist",
+  "gs-inter": "Inter",
+  "gs inter": "Inter",
+  "humanist-sans": "Plus Jakarta Sans",
+  "humanist-reading": "Plus Jakarta Sans",
+  "rounded-soft": "Plus Jakarta Sans",
+  "gs-plus-jakarta-sans": "Plus Jakarta Sans",
+  "gs plus jakarta sans": "Plus Jakarta Sans",
+  "tech-plex": "IBM Plex Sans",
+  "gs-ibm-plex-sans": "IBM Plex Sans",
+  "gs ibm plex sans": "IBM Plex Sans",
+  "editorial-serif": "Source Serif 4",
+  "gs-source-serif-4": "Source Serif 4",
+  "gs source serif 4": "Source Serif 4",
+  "calligraphic-kai": "Kaiti SC",
+  "system-native": "SF Pro Text",
+  "studio-mono": "JetBrains Mono",
+  "studio-code": "JetBrains Mono",
+  "studio mono": "JetBrains Mono",
+  "studio code": "JetBrains Mono",
+  "jetbrains-mono": "JetBrains Mono",
+  "gs-jetbrains-mono": "JetBrains Mono",
+  "gs jetbrains mono": "JetBrains Mono",
+  "fira-code": "Fira Code",
+  "gs-fira-code": "Fira Code",
+  "gs fira code": "Fira Code",
+  "ibm-plex-mono": "IBM Plex Mono",
+  "gs-ibm-plex-mono": "IBM Plex Mono",
+  "gs ibm plex mono": "IBM Plex Mono",
+  "system-mono": "SF Mono",
+  "classic-menlo": "Menlo",
+};
 
-export const CHAT_FONT_PRESETS: ReadonlyArray<FontPresetDefinition<ChatFontId>> = [
-  {
-    id: "studio-reading",
-    label: "现代清晰",
-    hint: "GS Geist + 现代黑体（推荐）",
-    fontFamily: `"GS Geist", "GS Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", ${CJK_SANS_FALLBACK}`,
-    fontFeatures: "normal",
-  },
-  {
-    id: "system-native",
-    label: "系统原生",
-    hint: "苹方 / 思源黑体 / 微软雅黑",
-    fontFamily: `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, ${CJK_SANS_FALLBACK}`,
-    fontFeatures: "normal",
-  },
-  {
-    id: "humanist-reading",
-    label: "温润人文",
-    hint: "Plus Jakarta Sans + 冬青黑体",
-    fontFamily: `"GS Plus Jakarta Sans", "Hiragino Sans GB", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif`,
-    fontFeatures: "normal",
-  },
-  {
-    id: "editorial-serif",
-    label: "书卷宋体",
-    hint: "Source Serif 4 + 宋体 / 思源宋体",
-    fontFamily: `"GS Source Serif 4", "Songti SC", "STSong", "Noto Serif CJK SC", "Noto Serif SC", "Source Han Serif SC", "SimSun", "NSimSun", Georgia, serif`,
-    fontFeatures: "normal",
-  },
-  {
-    id: "calligraphic-kai",
-    label: "文雅楷体",
-    hint: "Source Serif 4 + 楷体 / 霞鹜文楷",
-    fontFamily: `"GS Source Serif 4", "LXGW WenKai", "Kaiti SC", "STKaiti", "BiauKai", "KaiTi", "FangSong", "Songti SC", "Noto Serif CJK SC", serif`,
-    fontFeatures: "normal",
-  },
-  {
-    id: "tech-plex",
-    label: "精密工程",
-    hint: "IBM Plex Sans + 思源黑体",
-    fontFamily: `"GS IBM Plex Sans", "Lantinghei SC", "PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "MiSans", "Noto Sans CJK SC", "Microsoft YaHei UI", sans-serif`,
-    fontFeatures: "normal",
-  },
-];
+const SERIF_NAME_HINT_RE =
+  /serif|song|ming|kai|fangsong|baskerville|georgia|times|palatino|didot|cambria|garamond|lora|merriweather|playfair|crimson|bitter|mincho|new york/i;
 
-export const CODE_FONT_PRESETS: ReadonlyArray<FontPresetDefinition<CodeFontId>> = [
-  {
-    id: "jetbrains-mono",
-    label: "JetBrains Mono",
-    hint: "推荐等宽 · 易辨 0/O 与编程连字",
-    fontFamily: `"GS JetBrains Mono", "JetBrains Mono", "SF Mono", Menlo, Consolas, ${CJK_CODE_FALLBACK}`,
-    fontFeatures: '"liga" 1, "calt" 1',
-    ligatures: "contextual",
-  },
-  {
-    id: "fira-code",
-    label: "Fira Code",
-    hint: "清晰连字 · 箭头与运算符高亮流畅",
-    fontFamily: `"GS Fira Code", "Fira Code", "SF Mono", Menlo, Consolas, ${CJK_CODE_FALLBACK}`,
-    fontFeatures: '"liga" 1, "calt" 1',
-    ligatures: "contextual",
-  },
-  {
-    id: "ibm-plex-mono",
-    label: "IBM Plex Mono",
-    hint: "清爽工程感 · 无连字精确对齐",
-    fontFamily: `"GS IBM Plex Mono", "IBM Plex Mono", "SF Mono", Menlo, Consolas, ${CJK_CODE_FALLBACK}`,
+const LIGATURE_MONO_RE =
+  /jetbrains mono|fira code|cascadia code|victor mono|geist mono|iosevka|monaspace|hasklig/i;
+
+export function getDefaultFontForDomain(domain: FontDomain): string {
+  if (domain === "code") return DEFAULT_CODE_FONT_FAMILY;
+  if (domain === "chat") return DEFAULT_CHAT_FONT_FAMILY;
+  return DEFAULT_UI_FONT_FAMILY;
+}
+
+export function sanitizeFontFamilyName(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 120) return null;
+  if (/[\u0000-\u001f\u007f;{}\\"'<>]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+/**
+ * Migrates legacy preset IDs and "GS ..." aliases to exact real font family names.
+ * Any valid real family name (e.g. "PingFang SC", "Menlo", "Inter") passes through unchanged.
+ */
+export function migrateLegacyFontName(raw: unknown, domain: FontDomain): string {
+  const fallback = getDefaultFontForDomain(domain);
+  const cleaned = sanitizeFontFamilyName(raw);
+  if (!cleaned) return fallback;
+
+  const lower = cleaned.toLowerCase();
+  const mapped = LEGACY_FONT_ALIASES[lower];
+  if (mapped) {
+    return mapped;
+  }
+
+  // Generic strip for any historical "GS <Family>" alias
+  if (/^gs\s+.+/i.test(cleaned)) {
+    const stripped = sanitizeFontFamilyName(cleaned.slice(3));
+    if (stripped) return stripped;
+  }
+
+  return cleaned;
+}
+
+export function buildFontFamilyStack(familyName: string, domain: FontDomain): string {
+  const real = migrateLegacyFontName(familyName, domain);
+  const quoted = `"${real}"`;
+  if (domain === "code") {
+    return `${quoted}, ${CJK_CODE_FALLBACK}`;
+  }
+  if (SERIF_NAME_HINT_RE.test(real)) {
+    return `${quoted}, ${CJK_SERIF_FALLBACK}`;
+  }
+  return `${quoted}, ${CJK_SANS_FALLBACK}`;
+}
+
+export function resolveCodeFontFeatures(familyName: string): {
+  fontFeatures: string;
+  ligatures: "contextual" | "none";
+} {
+  if (LIGATURE_MONO_RE.test(familyName)) {
+    return {
+      fontFeatures: '"liga" 1, "calt" 1',
+      ligatures: "contextual",
+    };
+  }
+  return {
     fontFeatures: '"liga" 0, "calt" 0',
     ligatures: "none",
-  },
-  {
-    id: "system-mono",
-    label: "系统原生等宽",
-    hint: "SF Mono / Menlo / Consolas / Roboto Mono",
-    fontFamily: `ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, "HarmonyOS Sans Mono", "Roboto Mono", ${CJK_CODE_FALLBACK}`,
-    fontFeatures: '"liga" 0, "calt" 0',
-    ligatures: "none",
-  },
-  {
-    id: "classic-menlo",
-    label: "经典终端",
-    hint: "Menlo / Monaco / PT Mono / Courier",
-    fontFamily: `Menlo, Monaco, "PT Mono", Consolas, "Courier New", ${CJK_CODE_FALLBACK}`,
-    fontFeatures: '"liga" 0, "calt" 0',
-    ligatures: "none",
-  },
-];
+  };
+}
 
 export const UI_FONT_SIZE_OPTIONS: ReadonlyArray<{
   value: UiFontSizeId;
@@ -243,12 +207,12 @@ export const CODE_LINE_HEIGHT_OPTIONS: ReadonlyArray<{
 ];
 
 export const DEFAULT_STUDIO_TYPOGRAPHY: StudioTypographySettings = {
-  uiFont: "studio-sans",
+  uiFont: DEFAULT_UI_FONT_FAMILY,
   uiFontSize: "default",
-  chatFont: "studio-reading",
+  chatFont: DEFAULT_CHAT_FONT_FAMILY,
   chatFontSize: DEFAULT_CHAT_FONT_SIZE,
   chatLineHeight: "default",
-  codeFont: "jetbrains-mono",
+  codeFont: DEFAULT_CODE_FONT_FAMILY,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   codeLineHeight: "default",
 };
@@ -265,26 +229,6 @@ function clampInt(
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-export function getUiFontPreset(id: UiFontId): FontPresetDefinition<UiFontId> {
-  return UI_FONT_PRESETS.find((p) => p.id === id) ?? UI_FONT_PRESETS[0]!;
-}
-
-export function getChatFontPreset(
-  id: ChatFontId,
-): FontPresetDefinition<ChatFontId> {
-  return CHAT_FONT_PRESETS.find((p) => p.id === id) ?? CHAT_FONT_PRESETS[0]!;
-}
-
-export function getCodeFontPreset(
-  id: CodeFontId,
-): FontPresetDefinition<CodeFontId> {
-  return CODE_FONT_PRESETS.find((p) => p.id === id) ?? CODE_FONT_PRESETS[0]!;
-}
-
-export function isUiFontId(value: unknown): value is UiFontId {
-  return typeof value === "string" && UI_FONT_PRESETS.some((p) => p.id === value);
-}
-
 export function isUiFontSizeId(value: unknown): value is UiFontSizeId {
   return (
     typeof value === "string" &&
@@ -292,22 +236,10 @@ export function isUiFontSizeId(value: unknown): value is UiFontSizeId {
   );
 }
 
-export function isChatFontId(value: unknown): value is ChatFontId {
-  return (
-    typeof value === "string" && CHAT_FONT_PRESETS.some((p) => p.id === value)
-  );
-}
-
 export function isChatLineHeightId(value: unknown): value is ChatLineHeightId {
   return (
     typeof value === "string" &&
     CHAT_LINE_HEIGHT_OPTIONS.some((o) => o.value === value)
-  );
-}
-
-export function isCodeFontId(value: unknown): value is CodeFontId {
-  return (
-    typeof value === "string" && CODE_FONT_PRESETS.some((p) => p.id === value)
   );
 }
 
@@ -326,15 +258,11 @@ export function normalizeStudioTypography(
   }
   const obj = raw as Record<string, unknown>;
   return {
-    uiFont: isUiFontId(obj.uiFont)
-      ? obj.uiFont
-      : DEFAULT_STUDIO_TYPOGRAPHY.uiFont,
+    uiFont: migrateLegacyFontName(obj.uiFont, "ui"),
     uiFontSize: isUiFontSizeId(obj.uiFontSize)
       ? obj.uiFontSize
       : DEFAULT_STUDIO_TYPOGRAPHY.uiFontSize,
-    chatFont: isChatFontId(obj.chatFont)
-      ? obj.chatFont
-      : DEFAULT_STUDIO_TYPOGRAPHY.chatFont,
+    chatFont: migrateLegacyFontName(obj.chatFont, "chat"),
     chatFontSize: clampInt(
       obj.chatFontSize,
       MIN_CHAT_FONT_SIZE,
@@ -344,9 +272,7 @@ export function normalizeStudioTypography(
     chatLineHeight: isChatLineHeightId(obj.chatLineHeight)
       ? obj.chatLineHeight
       : DEFAULT_STUDIO_TYPOGRAPHY.chatLineHeight,
-    codeFont: isCodeFontId(obj.codeFont)
-      ? obj.codeFont
-      : DEFAULT_STUDIO_TYPOGRAPHY.codeFont,
+    codeFont: migrateLegacyFontName(obj.codeFont, "code"),
     codeFontSize: clampInt(
       obj.codeFontSize,
       MIN_CODE_FONT_SIZE,
@@ -362,15 +288,16 @@ export function normalizeStudioTypography(
 export function isDefaultStudioTypography(
   settings: StudioTypographySettings,
 ): boolean {
+  const normalized = normalizeStudioTypography(settings);
   return (
-    settings.uiFont === DEFAULT_STUDIO_TYPOGRAPHY.uiFont &&
-    settings.uiFontSize === DEFAULT_STUDIO_TYPOGRAPHY.uiFontSize &&
-    settings.chatFont === DEFAULT_STUDIO_TYPOGRAPHY.chatFont &&
-    settings.chatFontSize === DEFAULT_STUDIO_TYPOGRAPHY.chatFontSize &&
-    settings.chatLineHeight === DEFAULT_STUDIO_TYPOGRAPHY.chatLineHeight &&
-    settings.codeFont === DEFAULT_STUDIO_TYPOGRAPHY.codeFont &&
-    settings.codeFontSize === DEFAULT_STUDIO_TYPOGRAPHY.codeFontSize &&
-    settings.codeLineHeight === DEFAULT_STUDIO_TYPOGRAPHY.codeLineHeight
+    normalized.uiFont === DEFAULT_STUDIO_TYPOGRAPHY.uiFont &&
+    normalized.uiFontSize === DEFAULT_STUDIO_TYPOGRAPHY.uiFontSize &&
+    normalized.chatFont === DEFAULT_STUDIO_TYPOGRAPHY.chatFont &&
+    normalized.chatFontSize === DEFAULT_STUDIO_TYPOGRAPHY.chatFontSize &&
+    normalized.chatLineHeight === DEFAULT_STUDIO_TYPOGRAPHY.chatLineHeight &&
+    normalized.codeFont === DEFAULT_STUDIO_TYPOGRAPHY.codeFont &&
+    normalized.codeFontSize === DEFAULT_STUDIO_TYPOGRAPHY.codeFontSize &&
+    normalized.codeLineHeight === DEFAULT_STUDIO_TYPOGRAPHY.codeLineHeight
   );
 }
 
@@ -410,9 +337,7 @@ export function resolveStudioTypographyCssVars(
   settings: StudioTypographySettings,
 ): Record<string, string> {
   const normalized = normalizeStudioTypography(settings);
-  const uiPreset = getUiFontPreset(normalized.uiFont);
-  const chatPreset = getChatFontPreset(normalized.chatFont);
-  const codePreset = getCodeFontPreset(normalized.codeFont);
+  const codeFeatures = resolveCodeFontFeatures(normalized.codeFont);
 
   const uiSizePx =
     UI_FONT_SIZE_OPTIONS.find((o) => o.value === normalized.uiFontSize)?.px ??
@@ -425,16 +350,16 @@ export function resolveStudioTypographyCssVars(
       ?.ratio ?? 1.62;
 
   return {
-    "--gs-font-ui": uiPreset.fontFamily,
-    "--gs-font-ui-features": uiPreset.fontFeatures,
+    "--gs-font-ui": buildFontFamilyStack(normalized.uiFont, "ui"),
+    "--gs-font-ui-features": "normal",
     "--gs-ui-font-size": `${uiSizePx}px`,
-    "--gs-font-chat": chatPreset.fontFamily,
-    "--gs-font-chat-features": chatPreset.fontFeatures,
+    "--gs-font-chat": buildFontFamilyStack(normalized.chatFont, "chat"),
+    "--gs-font-chat-features": "normal",
     "--gs-chat-font-size": `${normalized.chatFontSize}px`,
     "--gs-chat-line-height": String(chatLineHeightRatio),
-    "--gs-font-mono": codePreset.fontFamily,
-    "--gs-font-mono-features": codePreset.fontFeatures,
-    "--gs-font-mono-ligatures": codePreset.ligatures ?? "none",
+    "--gs-font-mono": buildFontFamilyStack(normalized.codeFont, "code"),
+    "--gs-font-mono-features": codeFeatures.fontFeatures,
+    "--gs-font-mono-ligatures": codeFeatures.ligatures,
     "--gs-code-font-size": `${normalized.codeFontSize}px`,
     "--gs-code-line-height": String(codeLineHeightRatio),
   };

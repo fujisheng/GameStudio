@@ -220,6 +220,12 @@ export async function registerDispatchRoutes(
     return ctx.dispatcherService.listRuntimeProviders(forceRefresh);
   });
 
+  app.get("/api/system/fonts", { preHandler: userGuard }, async (req) => {
+    const query = (req.query ?? {}) as { refresh?: string };
+    const forceRefresh = query.refresh === "1" || query.refresh === "true";
+    return ctx.systemFontsService.listSystemFonts(forceRefresh);
+  });
+
   app.get("/api/runtime/usage", { preHandler: userGuard }, async (req) => {
     const query = validateInput(GetSubscriptionUsageQuerySchema, req.query ?? {});
     const forceRefresh = query.refresh === "1" || query.refresh === "true";

@@ -3107,6 +3107,13 @@ export const api = {
     }>(`/api/runtime/providers${query}`);
   },
 
+  getSystemFonts(refresh = false) {
+    const query = refresh ? "?refresh=1" : "";
+    return requestJson<import("@gamestudio/protocol").SystemFontsResponse>(
+      `/api/system/fonts${query}`,
+    );
+  },
+
   getSubscriptionUsage(refresh = false) {
     const query = refresh ? "?refresh=1" : "";
     return requestJson<{ usage: SubscriptionUsageSummary }>(
