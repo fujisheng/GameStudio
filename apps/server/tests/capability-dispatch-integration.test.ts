@@ -13,6 +13,8 @@ import { resolveProviderFailoverProfile } from "../src/scheduling/acp-provider-r
 import { selectHeterogeneousReviewer } from "../src/scheduling/cross-cli-collaboration.js";
 import { QuotaCooldownRegistry } from "../src/scheduling/model-failover.js";
 import type { DiscoveredProviderInfo } from "../src/scheduling/runtime-driver.js";
+import { buildProjectExecutionTrace } from "../src/services/execution-trace-service.js";
+import { renderTaskReportMarkdown } from "../src/services/task-report-service.js";
 import { callMcpTool, FakeAcpDriver } from "./helpers/fake-acp-driver.js";
 
 const TEMP_BASE =
@@ -646,5 +648,231 @@ describe("Capability Dispatch Phase 1+2 Integration (TDD)", () => {
       if (db.open) db.close();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it("forwards visitedPools in simulate API, syncs legacy fields from v2 settings, surfaces trace metadata, and removes 岗位 from report markdown", async () => {
+    const driver = new FakeAcpDriver();
+    driver.providersOverride = makeRichProviders();
+    const { server, httpBase, cookie, projectId } = await setupServer(driver);
+    const { db } = server;
+
+    // 1) Simulate with visitedPools skips visited pool with reason="visited_pool"
+    const simVisited = await fetch(`${httpBase}/api/studio/dispatch/simulate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        activity: "code_build",
+        visitedPools: ["opencode2:opencode-go", "opencode2:google-ai-plan"],
+      }),
+    });
+    expect(simVisited.status).toBe(200);
+    const simVisitedJson = (await simVisited.json()) as {
+      decision: {
+        resolved: boolean;
+        selected?: { providerId: string };
+        skippedCandidates: Array<{ providerId: string; reason: string }>;
+      };
+    };
+    expect(simVisitedJson.decision.resolved).toBe(true);
+    expect(simVisitedJson.decision.selected?.providerId).toBe("antigravity");
+    expect(
+      simVisitedJson.decision.skippedCandidates.some(
+        (s) => s.providerId === "opencode2" && s.reason === "visited_pool",
+      ),
+    ).toBe(true);
+
+    // 2) PATCH v2 activityRouting.dispatch_coordinate.preferredTarget & capabilityPools["coding:medium"][0] sync legacy columns
+    const patchV2 = await fetch(`${httpBase}/api/studio/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        dispatchSchemaVersion: 2,
+        capabilityPools: {
+          "coding:medium": [
+            { providerId: "antigravity", modelId: "gemini-4-neon", effort: "high" },
+          ],
+        },
+        activityRouting: {
+          dispatch_coordinate: {
+            enabled: true,
+            defaultDifficulty: "medium",
+            preferredTarget: {
+              providerId: "antigravity",
+              modelId: "gemini-4-neon",
+              effort: "medium",
+            },
+          },
+        },
+      }),
+    });
+    expect(patchV2.status).toBe(200);
+    const patchV2Json = (await patchV2.json()) as {
+      settings: {
+        dispatcherAgent: string;
+        dispatcherModel: string;
+        dispatcherEffort: string;
+        workerAgent: string;
+        workerModel: string;
+        workerEffort: string;
+      };
+    };
+    expect(patchV2Json.settings.dispatcherAgent).toBe("antigravity");
+    expect(patchV2Json.settings.dispatcherModel).toBe("gemini-4-neon");
+    expect(patchV2Json.settings.dispatcherEffort).toBe("medium");
+    expect(patchV2Json.settings.workerAgent).toBe("antigravity");
+    expect(patchV2Json.settings.workerModel).toBe("gemini-4-neon");
+    expect(patchV2Json.settings.workerEffort).toBe("high");
+
+    // Clearing dispatch_coordinate.preferredTarget to null clears dispatcherModel/Effort
+    const clearCoord = await fetch(`${httpBase}/api/studio/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        dispatchSchemaVersion: 2,
+        activityRouting: {
+          dispatch_coordinate: {
+            enabled: true,
+            defaultDifficulty: "medium",
+            preferredTarget: null,
+          },
+        },
+      }),
+    });
+    expect(clearCoord.status).toBe(200);
+    const clearCoordJson = (await clearCoord.json()) as {
+      settings: { dispatcherModel: string; dispatcherEffort: string };
+    };
+    expect(clearCoordJson.settings.dispatcherModel).toBe("");
+    expect(clearCoordJson.settings.dispatcherEffort).toBe("");
+
+    // 3) Execution trace surfaces modelEffort, activityId, and dispatchDecision from scheduling_tickets
+    const now = Date.now();
+    const fakeDecision = {
+      resolved: true,
+      selected: {
+        providerId: "antigravity",
+        modelId: "gemini-4-neon",
+        effort: "high",
+        effectiveTier: "high" as const,
+        poolKey: "antigravity:gemini",
+        matchedCapabilities: ["coding", "tool_calling"],
+      },
+      selectionSource: "capability_pool_ladder" as const,
+      reasonSummary: "已按能力梯队选中 antigravity / gemini-4-neon。",
+      effectiveRequirement: {
+        activity: "code_build" as const,
+        difficulty: "medium" as const,
+        minTier: "medium" as const,
+        requiredCapabilities: ["coding", "tool_calling"],
+        requiredCliCapabilities: ["workspace_edit", "mcp_tools"] as const,
+      },
+      fallbackPreview: [],
+      skippedCandidates: [],
+    };
+    db.prepare(
+      `INSERT INTO scheduling_tickets (
+        id, project_id, title, mandate, role_label, task_type, activity_id, task_difficulty,
+        required_capabilities_json, dispatch_decision_json, status, workspace_mode,
+        provider_id, model_id, model_effort, model_tier, model_source, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      "tkt-trace-1",
+      projectId,
+      "实现能力目录",
+      "完成设置页接口接入",
+      "后端实现",
+      "coding",
+      "code_build",
+      "high",
+      JSON.stringify(["coding", "tool_calling"]),
+      JSON.stringify(fakeDecision),
+      "running",
+      "isolated_worktree",
+      "antigravity",
+      "gemini-4-neon",
+      "high",
+      "t3",
+      "capability_pool_ladder",
+      now,
+      now,
+    );
+    const trace = buildProjectExecutionTrace({
+      db,
+      projectId,
+      thread: {
+        projectId,
+        dispatcherAgent: "antigravity",
+        dispatcherModel: "gemini-4-neon",
+        status: "working",
+        createdAt: now,
+        updatedAt: now,
+      },
+      settings: { dispatcherAgent: "antigravity", dispatcherModel: "gemini-4-neon" },
+      messages: [],
+      jobs: [
+        {
+          id: "tkt-trace-1",
+          dispatchMessageId: null,
+          orcaRunId: null,
+          orcaDispatchId: null,
+          taskTitle: "实现能力目录",
+          roleLabel: "后端实现",
+          agentId: "antigravity",
+          modelId: "gemini-4-neon",
+          modelSource: "capability_pool_ladder",
+          modelTier: "t3",
+          worktreeMode: "isolated_worktree",
+          status: "running",
+          attemptNo: 1,
+          dependsOnJobIds: [],
+          lastError: null,
+          resultSummary: null,
+          startedAt: now,
+          createdAt: now,
+          updatedAt: now,
+          finishedAt: null,
+        },
+      ],
+    });
+    const workerNode = trace.nodes.find((n) => n.id === "worker:tkt-trace-1");
+    expect(workerNode?.modelEffort).toBe("high");
+    expect(workerNode?.activityId).toBe("code_build");
+    expect(workerNode?.dispatchDecision?.selectionSource).toBe("capability_pool_ladder");
+    expect(workerNode?.dispatchDecision?.selected?.effectiveTier).toBe("high");
+
+    // 4) renderTaskReportMarkdown outputs 任务类型 instead of 岗位
+    const md = renderTaskReportMarkdown({
+      taskId: "tkt-trace-1",
+      projectId,
+      title: "实现能力目录",
+      roleLabel: "后端实现",
+      taskType: "coding",
+      reportType: "feature_architecture",
+      status: "done",
+      source: "structured",
+      agentId: "antigravity",
+      modelId: "gemini-4-neon",
+      modelTier: "t3",
+      attemptNo: 1,
+      branchName: "gs/tkt-trace-1",
+      mergeCommitSha: null,
+      durationMs: 1200,
+      executiveSummary: "完成接口",
+      decisions: [],
+      technicalChoices: [],
+      architecture: { overview: "", modules: [], dataFlow: "", boundaries: [] },
+      implementation: { approach: "", steps: [], changedFiles: [] },
+      outcome: { achieved: "", metrics: [], verification: "", risksOrFollowups: [] },
+      gateReport: null,
+      processArtifacts: [],
+      wikiDocsUpdated: [],
+      completeness: { score: 4, total: 4, missingSections: [] },
+      reportMdPath: ".gamestudio/task-reports/tkt-trace-1.md",
+      createdAt: now,
+      updatedAt: now,
+      finishedAt: now,
+    });
+    expect(md).toContain("- **任务类型**: 后端实现");
+    expect(md).not.toContain("- **岗位**:");
   });
 });

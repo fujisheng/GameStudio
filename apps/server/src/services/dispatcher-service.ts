@@ -978,8 +978,8 @@ export class DispatcherService {
           ? 2
           : undefined;
 
-    const coordPref =
-      patch.activityRouting?.dispatch_coordinate?.preferredTarget;
+    const coordRule = patch.activityRouting?.dispatch_coordinate;
+    const coordPref = coordRule?.preferredTarget;
     const derivedDispatcherAgent =
       patch.dispatcherAgent?.trim() ??
       (coordPref?.providerId?.trim() || undefined);
@@ -988,27 +988,46 @@ export class DispatcherService {
         ? patch.dispatcherModel.trim()
         : coordPref
           ? (coordPref.modelId ?? "").trim()
-          : undefined;
+          : coordPref === null
+            ? ""
+            : undefined;
     const derivedDispatcherEffort =
       patch.dispatcherEffort !== undefined
         ? patch.dispatcherEffort.trim()
         : coordPref && coordPref.effort !== undefined
           ? coordPref.effort.trim()
+          : coordPref === null
+            ? ""
+            : undefined;
+
+    const codingPrimary = patch.capabilityPools?.["coding:medium"]?.[0];
+    const derivedWorkerAgent =
+      patch.workerAgent?.trim() ??
+      (patch.workerModel === undefined && codingPrimary?.providerId?.trim()
+        ? codingPrimary.providerId.trim()
+        : undefined);
+    const derivedWorkerModel =
+      patch.workerModel !== undefined
+        ? patch.workerModel.trim()
+        : patch.workerAgent === undefined && codingPrimary
+          ? codingPrimary.modelId.trim()
+          : undefined;
+    const derivedWorkerEffort =
+      patch.workerEffort !== undefined
+        ? patch.workerEffort.trim()
+        : patch.workerAgent === undefined &&
+            patch.workerModel === undefined &&
+            codingPrimary
+          ? (codingPrimary.effort ?? "").trim()
           : undefined;
 
     const { clauses, values } = buildUpdateSet([
       ["dispatcher_agent", derivedDispatcherAgent],
       ["dispatcher_model", derivedDispatcherModel],
       ["dispatcher_effort", derivedDispatcherEffort],
-      ["worker_agent", patch.workerAgent?.trim()],
-      [
-        "worker_model",
-        patch.workerModel !== undefined ? patch.workerModel.trim() : undefined,
-      ],
-      [
-        "worker_effort",
-        patch.workerEffort !== undefined ? patch.workerEffort.trim() : undefined,
-      ],
+      ["worker_agent", derivedWorkerAgent],
+      ["worker_model", derivedWorkerModel],
+      ["worker_effort", derivedWorkerEffort],
       [
         "output_language",
         patch.outputLanguage !== undefined
@@ -1081,8 +1100,8 @@ export class DispatcherService {
     }
     // 清理未显式覆写、仅沿用旧全局总控设置的线程快照，使全局总控 CLI/模型修改立即在所有项目生效
     if (
-      patch.dispatcherAgent !== undefined ||
-      patch.dispatcherModel !== undefined
+      derivedDispatcherAgent !== undefined ||
+      derivedDispatcherModel !== undefined
     ) {
       this.db
         .prepare(

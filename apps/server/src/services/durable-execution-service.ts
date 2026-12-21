@@ -593,7 +593,7 @@ export function runDeterministicPostGate(input: {
     });
   }
 
-  // 4. 知识库岗位交付物存在性体检（仅作 advisory，避免阻塞纯代码小改）
+  // 4. 知识库交付物存在性体检（仅作 advisory，避免阻塞纯代码小改）
   if (/策划|技术|美术|qa|测试|验收/i.test(input.roleLabel)) {
     checks.push({
       name: "knowledge:deliverable_audit",
@@ -815,7 +815,7 @@ export async function runDeterministicPostGateAsync(
     });
   }
 
-  // 4. 知识库岗位交付物存在性体检
+  // 4. 知识库交付物存在性体检
   if (/策划|技术|美术|qa|测试|验收/i.test(input.roleLabel)) {
     checks.push({
       name: "knowledge:deliverable_audit",

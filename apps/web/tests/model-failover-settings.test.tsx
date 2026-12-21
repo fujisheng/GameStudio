@@ -233,46 +233,43 @@ describe("Phase A Web UI: Model Fallback Policy & Quota Cooldown Reset (TDD)", (
       "settings-model-failover-card",
     );
     expect(failoverCard).toBeInTheDocument();
+    expect(failoverCard).toHaveTextContent("回退与容灾策略");
 
-    // Add a weak model fallback to coding task row under CLI 与模型 and verify warning badge appears
+    // Add a weak model to coding:medium ladder under CLI 与模型 and verify warning badge appears
     await user.click(within(settingsView).getByTestId("settings-nav-models"));
-    const toggleCodingFallbacks = within(settingsView).getByTestId(
-      "settings-task-routing-fallbacks-toggle-coding",
-    );
-    await user.click(toggleCodingFallbacks);
     await user.click(
-      within(settingsView).getByTestId("settings-task-routing-fallback-add-coding"),
+      within(settingsView).getByTestId("settings-ladder-add-coding:medium"),
     );
-    const fbProviderSelect = within(settingsView).getByTestId(
-      "settings-task-routing-fallback-provider-coding-0",
+    const ladderProv = within(settingsView).getByTestId(
+      "settings-ladder-provider-coding:medium-1",
     );
-    await selectStudioOption(user, fbProviderSelect, "opencode2");
-    const fbModelSelect = within(settingsView).getByTestId(
-      "settings-task-routing-fallback-model-coding-0",
+    await selectStudioOption(user, ladderProv, "opencode2");
+    const ladderModel = within(settingsView).getByTestId(
+      "settings-ladder-model-coding:medium-1",
     );
-    await selectStudioOption(user, fbModelSelect, "opencode-go/glm-5.3-flash");
+    await selectStudioOption(user, ladderModel, "opencode-go/glm-5.3-flash");
 
     expect(
-      within(settingsView).getByTestId(
-        "settings-task-routing-fallback-weak-warn-coding-0",
+      await within(settingsView).findByTestId(
+        "settings-ladder-warn-coding:medium-1",
       ),
     ).toBeInTheDocument();
 
     await waitFor(() => {
       expect(
-        patchCalls.some(
-          (p) =>
-            (p.taskRouting as Record<string, { fallbacks?: Array<{ modelId: string }> }>)
-              ?.coding?.fallbacks?.[0]?.modelId === "opencode-go/glm-5.3-flash",
-        ),
+        patchCalls.some((p) => {
+          const pools = p.capabilityPools as Record<string, Array<{ modelId: string }>> | undefined;
+          return pools?.["coding:medium"]?.some((item) => item.modelId === "opencode-go/glm-5.3-flash");
+        }),
       ).toBe(true);
     });
     const lastPatch = patchCalls[patchCalls.length - 1]!;
-    expect(lastPatch).toHaveProperty("modelFallbackPolicy");
+    expect(lastPatch.dispatchSchemaVersion).toBe(2);
     expect(
-      (lastPatch.taskRouting as Record<string, { fallbacks?: Array<{ modelId: string }> }>)
-        ?.coding?.fallbacks?.[0]?.modelId,
-    ).toBe("opencode-go/glm-5.3-flash");
+      ((lastPatch.capabilityPools as Record<string, Array<{ modelId: string }>>)["coding:medium"] ?? []).some(
+        (item) => item.modelId === "opencode-go/glm-5.3-flash",
+      ),
+    ).toBe(true);
   });
 
   it("renders cooled subscription pools inside SubscriptionQuotaEntry popover and calls onClearCooldown", async () => {

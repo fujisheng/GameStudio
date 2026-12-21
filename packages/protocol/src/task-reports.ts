@@ -876,7 +876,7 @@ function detectTypedDataReportType(
 
 /**
  * 确定性识别任务报告类型。
- * 优先级：显式 reportType > typedData 非空领域子块 > taskType + 岗位/标题/授权文本启发式。
+ * 优先级：显式 reportType > typedData 非空领域子块 > taskType + 任务活动/标题/授权文本启发式。
  */
 export function resolveTaskReportType(input: {
   explicitReportType?: unknown;
@@ -964,7 +964,7 @@ export function resolveTaskReportType(input: {
     return { reportType: "release_ops", inferred: true };
   }
 
-  // coding 或未明确 taskType：结合岗位与标题精细识别
+  // coding 或未明确 taskType：结合任务活动与标题精细识别
   if (isArtLike && !/修复|bug|后端|接口/i.test(title)) {
     return { reportType: "art_asset", inferred: true };
   }

@@ -381,6 +381,14 @@ describe("Settings Auto-Save & Zero Save Buttons Contract", () => {
 
     for (const cat of categories) {
       await user.click(within(settingsView).getByTestId(`settings-nav-${cat}`));
+      if (cat === "models") {
+        await user.click(within(settingsView).getByTestId("catalog-provider-toggle-opencode2"));
+        const editBtn = within(settingsView).queryByTestId(
+          "catalog-model-edit-opencode2-google-ai-plan/gemini-4-neon",
+        );
+        if (editBtn) await user.click(editBtn);
+        await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-code_build"));
+      }
       if (cat === "plugins") {
         const toggle = await within(settingsView).findByTestId(
           "plugin-store-config-toggle-unity.game-preview",

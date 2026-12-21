@@ -24,6 +24,24 @@ import {
 import { filterTraceForFocusedJob } from "../lib/inspector-focus";
 import { resolveWorkerJobSignal } from "../lib/status-signals";
 import { getStatusBadgeClass } from "../lib/theme-tokens";
+import {
+  MODEL_TIER_LABELS,
+  getModelCapabilityShortLabel,
+} from "../lib/capability-dispatch-labels";
+
+function formatEffectiveTierLabel(node: ExecutionTraceNode): string | null {
+  const effTier = node.dispatchDecision?.selected?.effectiveTier;
+  if (effTier && effTier in MODEL_TIER_LABELS) {
+    return MODEL_TIER_LABELS[effTier];
+  }
+  const raw = node.modelTier?.trim().toLowerCase();
+  if (!raw) return null;
+  if (raw === "t3" || raw === "high") return MODEL_TIER_LABELS.high;
+  if (raw === "t2" || raw === "medium") return MODEL_TIER_LABELS.medium;
+  if (raw === "t1" || raw === "low") return MODEL_TIER_LABELS.low;
+  if (raw === "free") return MODEL_TIER_LABELS.free;
+  return raw.toUpperCase();
+}
 
 interface ExecutionTraceNetworkViewProps {
   trace: ProjectExecutionTrace | null;
@@ -1077,9 +1095,13 @@ export function ExecutionTraceNetworkView({
                     ? `${node.roleLabel} · ${node.taskTitle ?? ""}`
                     : node.label;
                 const runtimeLine = `${node.agentId} · ${node.effectiveModelLabel}`;
+                const effTierLabel =
+                  node.kind === "worker" ? formatEffectiveTierLabel(node) : null;
+                const effEffort =
+                  node.modelEffort ?? node.dispatchDecision?.selected?.effort ?? null;
                 const metaLine =
                   node.kind === "worker"
-                    ? `${getWorkerStatusLabel(node.status)}${node.modelTier ? ` · ${node.modelTier.toUpperCase()}` : ""}`
+                    ? `${getWorkerStatusLabel(node.status)}${effTierLabel ? ` · ${effTierLabel}` : ""}${effEffort ? ` · ${effEffort}` : ""}`
                     : node.kind === "coordinator"
                       ? `主代理 · ${getWorkerStatusLabel(node.status)}`
                       : "需求发起人";
@@ -1193,7 +1215,7 @@ export function ExecutionTraceNetworkView({
                 data-testid="trace-edges-search"
                 value={edgeSearch}
                 onChange={(e) => setEdgeSearch(e.target.value)}
-                placeholder="检索角色、协作动作或摘要…"
+                placeholder="检索执行体、协作动作或摘要…"
                 className="w-full bg-transparent px-2 py-1.5 text-xs text-[var(--gs-text)] placeholder:gs-text-muted focus:outline-none"
               />
             </div>
@@ -1326,6 +1348,12 @@ export function ExecutionTraceNetworkView({
               const selected = selectedNodeId === node.id;
               const durationLabel = formatDurationMs(node.durationMs);
               const tone = getWorkerStatusTone(node.status);
+              const effTierLabel = formatEffectiveTierLabel(node);
+              const effEffort =
+                node.modelEffort ?? node.dispatchDecision?.selected?.effort ?? null;
+              const matchedCaps =
+                node.dispatchDecision?.selected?.matchedCapabilities ?? [];
+              const decisionSummary = node.dispatchDecision?.reasonSummary ?? null;
               return (
                 <div
                   key={node.id}
@@ -1377,11 +1405,19 @@ export function ExecutionTraceNetworkView({
                       <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[var(--gs-text-secondary)]">
                         {node.effectiveModelLabel}
                       </span>
-                      {node.modelTier && (
-                        <span className="rounded-md bg-[var(--gs-surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] uppercase gs-text-muted">
-                          {node.modelTier}
+                      {effTierLabel && (
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                          {effTierLabel}
                         </span>
                       )}
+                      {effEffort && (
+                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                          推理: {effEffort}
+                        </span>
+                      )}
+                      <span className="text-[10px] gs-text-muted">
+                        {MODEL_SOURCE_LABELS[node.modelSource]}
+                      </span>
                       {durationLabel && (
                         <span className="gs-text-muted tabular-nums">
                           · {durationLabel}
@@ -1421,6 +1457,33 @@ export function ExecutionTraceNetworkView({
                       </div>
                     )}
                   </div>
+                  {(matchedCaps.length > 0 || decisionSummary) && (
+                    <div
+                      data-testid={`trace-worker-decision-${node.jobId ?? node.id}`}
+                      className="space-y-1 border-t border-[var(--gs-hairline)] pt-1.5 text-[10.5px]"
+                    >
+                      {matchedCaps.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          {matchedCaps.map((cap) => (
+                            <span
+                              key={cap}
+                              className="gs-badge gs-badge-neutral px-1.5 py-0 text-[9.5px] leading-4"
+                            >
+                              {getModelCapabilityShortLabel(cap)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {decisionSummary && (
+                        <p
+                          title={decisionSummary}
+                          className="gs-text-muted line-clamp-2 leading-snug"
+                        >
+                          {decisionSummary}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}

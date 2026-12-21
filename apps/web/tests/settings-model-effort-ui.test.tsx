@@ -341,13 +341,14 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
     expect(settingsView.querySelectorAll("select")).toHaveLength(0);
     expect(settingsView.querySelectorAll("datalist")).toHaveLength(0);
 
-    // 1) Legacy combined ID `gemini-4-neon-high` auto-normalizes into base model + High effort
-    const dispAgent = within(settingsView).getByTestId("settings-dispatcher-agent");
-    const dispModel = within(settingsView).getByTestId("settings-dispatcher-model");
-    const dispEffort = within(settingsView).getByTestId("settings-dispatcher-effort");
+    // 1) Legacy combined ID `gemini-4-neon-high` migrates into dispatch_coordinate override and normalizes into base model + High effort
+    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-dispatch_coordinate"));
+    const dispProvider = within(settingsView).getByTestId("settings-activity-preferred-provider-dispatch_coordinate");
+    const dispModel = within(settingsView).getByTestId("settings-activity-preferred-model-dispatch_coordinate");
+    const dispEffort = within(settingsView).getByTestId("settings-activity-preferred-effort-dispatch_coordinate");
 
     await waitFor(() => {
-      expect(dispAgent).toHaveAttribute("data-value", "antigravity");
+      expect(dispProvider).toHaveAttribute("data-value", "antigravity");
       expect(dispModel).toHaveAttribute("data-value", "gemini-4-neon");
       expect(dispEffort).toHaveAttribute("data-value", "high");
     });
@@ -371,15 +372,15 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
     await selectStudioOption(user, dispModel, "claude-opus-5-5");
     expect(dispEffort).toHaveAttribute("data-value", "");
 
-    // 5) Switching to unsupported model disables effort picker and shows "无档位"
+    // 5) Switching to unsupported model disables effort picker and shows "无强度"
     await selectStudioOption(user, dispModel, "gemini-pro-orchestrator-neon");
     expect(dispEffort).toBeDisabled();
-    expect(dispEffort.textContent).toContain("无档位");
+    expect(dispEffort.textContent).toContain("无强度");
 
-    // 6) Worker (OpenCode, 8 models) exposes searchable model dropdown using clean original names
-    const workerModel = within(settingsView).getByTestId("settings-worker-model");
-    await user.click(workerModel);
-    const searchInput = await screen.findByTestId("settings-worker-model-search");
+    // 6) Coding ladder row (OpenCode, 8 models) exposes searchable model dropdown using clean original names
+    const ladderModel = within(settingsView).getByTestId("settings-ladder-model-coding:medium-0");
+    await user.click(ladderModel);
+    const searchInput = await screen.findByTestId("settings-ladder-model-coding:medium-0-search");
     await user.type(searchInput, "qwen4");
     const listbox = await screen.findByRole("listbox");
     const filteredValues = within(listbox)
@@ -387,110 +388,100 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
       .map((el) => el.getAttribute("data-value"));
     expect(filteredValues).toEqual(["opencode-go/qwen4-max"]);
     await user.click(within(listbox).getByRole("option"));
-    expect(workerModel).toHaveAttribute("data-value", "opencode-go/qwen4-max");
+    expect(ladderModel).toHaveAttribute("data-value", "opencode-go/qwen4-max");
 
-    // Worker effort reconciles: high is supported by Qwen4 Max, switch to xhigh
-    const workerEffort = within(settingsView).getByTestId("settings-worker-effort");
-    expect(workerEffort).toHaveAttribute("data-value", "high");
-    await selectStudioOption(user, workerEffort, "xhigh");
+    // Ladder effort reconciles: high is supported by Qwen4 Max, switch to xhigh
+    const ladderEffort = within(settingsView).getByTestId("settings-ladder-effort-coding:medium-0");
+    expect(ladderEffort).toHaveAttribute("data-value", "high");
+    await selectStudioOption(user, ladderEffort, "xhigh");
 
-    // 7) Per-task-type routing row & fallback row both show friendly CLI names and effort picker
-    const designProvider = within(settingsView).getByTestId("settings-task-routing-provider-design");
-    const designModel = within(settingsView).getByTestId("settings-task-routing-model-design");
-    const designEffort = within(settingsView).getByTestId("settings-task-routing-effort-design");
-    await selectStudioOption(user, designProvider, "opencode2");
-    await selectStudioOption(user, designModel, "opencode-go/glm-5.4");
-    await selectStudioOption(user, designEffort, "max");
+    // 7) Explore activity override & ladder row both show friendly CLI names and effort picker
+    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-explore_decide"));
+    const exploreProv = within(settingsView).getByTestId("settings-activity-preferred-provider-explore_decide");
+    const exploreModel = within(settingsView).getByTestId("settings-activity-preferred-model-explore_decide");
+    const exploreEffort = within(settingsView).getByTestId("settings-activity-preferred-effort-explore_decide");
+    await selectStudioOption(user, exploreProv, "opencode2");
+    await selectStudioOption(user, exploreModel, "opencode-go/glm-5.4");
+    await selectStudioOption(user, exploreEffort, "max");
 
-    await user.click(within(settingsView).getByTestId("settings-task-routing-fallbacks-toggle-design"));
-    await user.click(within(settingsView).getByTestId("settings-task-routing-fallback-add-design"));
-    const fbProv = within(settingsView).getByTestId("settings-task-routing-fallback-provider-design-0");
-    await user.click(fbProv);
-    const fbProvListbox = await screen.findByRole("listbox");
-    expect(within(fbProvListbox).getByText("Antigravity ACP")).toBeInTheDocument();
-    expect(within(fbProvListbox).getByText("OpenCode ACP")).toBeInTheDocument();
+    await user.click(within(settingsView).getByTestId("settings-ladder-add-reasoning:high"));
+    const rProv = within(settingsView).getByTestId("settings-ladder-provider-reasoning:high-0");
+    await user.click(rProv);
+    const rProvListbox = await screen.findByRole("listbox");
+    expect(within(rProvListbox).getByText("Antigravity ACP")).toBeInTheDocument();
+    expect(within(rProvListbox).getByText("OpenCode ACP")).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
-    await selectStudioOption(user, fbProv, "antigravity");
-    const fbModel = within(settingsView).getByTestId("settings-task-routing-fallback-model-design-0");
-    await selectStudioOption(user, fbModel, "gemini-4-neon");
-    const fbEffort = within(settingsView).getByTestId("settings-task-routing-fallback-effort-design-0");
-    await selectStudioOption(user, fbEffort, "low");
+    await selectStudioOption(user, rProv, "antigravity");
+    const rModel = within(settingsView).getByTestId("settings-ladder-model-reasoning:high-0");
+    await selectStudioOption(user, rModel, "gemini-4-neon");
+    const rEffort = within(settingsView).getByTestId("settings-ladder-effort-reasoning:high-0");
+    await selectStudioOption(user, rEffort, "low");
 
-    // 8) Auto-save persists all effort fields cleanly
+    // 8) Auto-save persists all v2 effort fields cleanly
     await waitFor(() => {
       const last = patchCalls[patchCalls.length - 1];
-      expect(last).toMatchObject({
-        dispatcherAgent: "antigravity",
-        dispatcherModel: "gemini-pro-orchestrator-neon",
-        dispatcherEffort: "",
-        workerAgent: "opencode2",
-        workerModel: "opencode-go/qwen4-max",
-        workerEffort: "xhigh",
+      const pools = last?.capabilityPools as Record<string, Array<Record<string, unknown>>> | undefined;
+      const acts = last?.activityRouting as Record<string, { preferredTarget?: Record<string, unknown> }> | undefined;
+      expect(pools?.["coding:medium"]?.[0]).toMatchObject({
+        providerId: "opencode2",
+        modelId: "opencode-go/qwen4-max",
+        effort: "xhigh",
       });
-    });
-    const lastPatch = patchCalls[patchCalls.length - 1]!;
-    expect(lastPatch).toMatchObject({
-      dispatcherAgent: "antigravity",
-      dispatcherModel: "gemini-pro-orchestrator-neon",
-      dispatcherEffort: "",
-      workerAgent: "opencode2",
-      workerModel: "opencode-go/qwen4-max",
-      workerEffort: "xhigh",
-    });
-    expect((lastPatch.taskRouting as Record<string, Record<string, unknown>>).design).toMatchObject({
-      enabled: true,
-      providerId: "opencode2",
-      modelId: "opencode-go/glm-5.4",
-      effort: "max",
-      fallbacks: [
-        {
-          providerId: "antigravity",
-          modelId: "gemini-4-neon",
-          effort: "low",
-        },
-      ],
+      expect(pools?.["reasoning:high"]?.[0]).toMatchObject({
+        providerId: "antigravity",
+        modelId: "gemini-4-neon",
+        effort: "low",
+      });
+      expect(acts?.dispatch_coordinate?.preferredTarget).toMatchObject({
+        providerId: "antigravity",
+        modelId: "gemini-pro-orchestrator-neon",
+      });
+      expect(acts?.explore_decide?.preferredTarget).toMatchObject({
+        providerId: "opencode2",
+        modelId: "opencode-go/glm-5.4",
+        effort: "max",
+      });
     });
   });
 
-  it("supports searching '档位' in settings search box and renders support-effort badge on CLI card", async () => {
+  it("supports searching '档位' and '推理强度' in settings search box and renders effort capability badge on CLI card", async () => {
     installBackend();
     const user = userEvent.setup();
     render(<App />);
 
     const settingsView = await openModelSettings(user);
     const agyRow = await within(settingsView).findByTestId("acp-provider-antigravity");
-    expect(within(agyRow).getByText("支持档位")).toBeInTheDocument();
+    expect(within(agyRow).getByTestId("acp-provider-cap-antigravity-effort_control")).toHaveTextContent("推理强度");
 
     const searchInput = within(settingsView).getByTestId("settings-search-input");
     await user.type(searchInput, "档位");
     const results = await within(settingsView).findByTestId("settings-search-results");
-    expect(within(results).getByTestId("settings-search-result-default-models")).toBeInTheDocument();
+    expect(within(results).getByTestId("settings-search-result-capability-ladders")).toBeInTheDocument();
   });
 
-  it("global fallback chain shows friendly CLI display name and effort selector", async () => {
+  it("capability ladders show friendly CLI display name and persist effort selection", async () => {
     const { patchCalls } = installBackend();
     const user = userEvent.setup();
     render(<App />);
 
     const settingsView = await openModelSettings(user);
-    await user.click(within(settingsView).getByTestId("settings-nav-quotas"));
-    await user.click(within(settingsView).getByTestId("settings-global-fallback-add"));
+    await user.click(within(settingsView).getByTestId("settings-ladder-add-reasoning:high"));
 
-    const gProv = within(settingsView).getByTestId("settings-global-fallback-provider-0");
+    const gProv = within(settingsView).getByTestId("settings-ladder-provider-reasoning:high-0");
     await selectStudioOption(user, gProv, "opencode2");
     expect(gProv.textContent).toContain("OpenCode ACP");
 
-    const gModel = within(settingsView).getByTestId("settings-global-fallback-model-0");
+    const gModel = within(settingsView).getByTestId("settings-ladder-model-reasoning:high-0");
     await selectStudioOption(user, gModel, "opencode-go/glm-5.4");
-    const gEffort = within(settingsView).getByTestId("settings-global-fallback-effort-0");
+    const gEffort = within(settingsView).getByTestId("settings-ladder-effort-reasoning:high-0");
     await selectStudioOption(user, gEffort, "max");
 
     await waitFor(() => {
-      const policy = patchCalls[patchCalls.length - 1]?.modelFallbackPolicy as {
-        globalFallbacks: Array<{ providerId: string; modelId: string; effort?: string }>;
-      } | undefined;
-      expect(policy?.globalFallbacks).toEqual([
+      const pools = patchCalls[patchCalls.length - 1]?.capabilityPools as
+        | Record<string, Array<{ providerId: string; modelId: string; effort?: string }>>
+        | undefined;
+      expect(pools?.["reasoning:high"]).toEqual([
         {
           providerId: "opencode2",
           modelId: "opencode-go/glm-5.4",
@@ -498,16 +489,6 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
         },
       ]);
     });
-    const policy = patchCalls[patchCalls.length - 1]!.modelFallbackPolicy as {
-      globalFallbacks: Array<{ providerId: string; modelId: string; effort?: string }>;
-    };
-    expect(policy.globalFallbacks).toEqual([
-      {
-        providerId: "opencode2",
-        modelId: "opencode-go/glm-5.4",
-        effort: "max",
-      },
-    ]);
   });
 
   it("renders raw effort labels cleanly without signal bar glyphs or extra translated hints", async () => {
@@ -516,20 +497,21 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
     render(<App />);
 
     const settingsView = await openModelSettings(user);
-    const dispEffort = within(settingsView).getByTestId("settings-dispatcher-effort");
-    const workerEffort = within(settingsView).getByTestId("settings-worker-effort");
+    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-dispatch_coordinate"));
+    const dispEffort = within(settingsView).getByTestId("settings-activity-preferred-effort-dispatch_coordinate");
+    const ladderEffort = within(settingsView).getByTestId("settings-ladder-effort-coding:medium-0");
 
     await waitFor(() => {
       expect(dispEffort).toHaveAttribute("data-value", "high");
-      expect(workerEffort).toHaveAttribute("data-value", "high");
+      expect(ladderEffort).toHaveAttribute("data-value", "high");
     });
 
     // 设置视图中不得出现任何信号条元素
     expect(settingsView.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
 
-    // 展开总控档位下拉：无信号条、严格展示原始档位名，不附带额外中文译注
+    // 展开首选推理强度下拉：无信号条、严格展示原始档位名，不附带额外中文译注
     await user.click(dispEffort);
-    const dispListbox = await screen.findByRole("listbox", { name: "总控模型档位" });
+    const dispListbox = await screen.findByRole("listbox", { name: "指令统筹与调度 首选推理强度" });
     expect(dispListbox.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
     const dispOptions = within(dispListbox).getAllByRole("option");
     expect(
@@ -546,10 +528,10 @@ describe("StudioSettingsView Layered CLI / Model / Effort Picker (TDD)", () => {
     expect(dispEffort.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
 
     // 切换到 OpenCode 的 qwen4-max 并验证原始档位名如实展示
-    const workerModel = within(settingsView).getByTestId("settings-worker-model");
-    await selectStudioOption(user, workerModel, "opencode-go/qwen4-max");
-    await user.click(workerEffort);
-    const workerListbox = await screen.findByRole("listbox", { name: "默认 Worker 模型档位" });
+    const ladderModel = within(settingsView).getByTestId("settings-ladder-model-coding:medium-0");
+    await selectStudioOption(user, ladderModel, "opencode-go/qwen4-max");
+    await user.click(ladderEffort);
+    const workerListbox = await screen.findByRole("listbox", { name: "主力编码 顺位 1 推理强度" });
     expect(workerListbox.querySelectorAll(".gs-effort-bars, .gs-effort-bar")).toHaveLength(0);
     expect(
       within(workerListbox)

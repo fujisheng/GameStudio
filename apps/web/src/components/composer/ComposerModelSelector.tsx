@@ -13,6 +13,7 @@ import {
   type DiscoveredModelEffortOption,
   type ModelSwitchMode,
 } from "@gamestudio/protocol";
+import { hasVisionModelHint } from "../../lib/capability-dispatch-labels";
 import type {
   DiscoveredProviderInfo,
   DiscoveredProviderModel,
@@ -396,7 +397,7 @@ export function ComposerModelSelector({
     ? effortDisplayLabel || currentEffortTrimmed
     : effortDisplayLabel
       ? `默认 · ${effortDisplayLabel}`
-      : "默认档位";
+      : "默认强度";
 
   const isSameTabAsCurrent =
     (selectedTabProvider?.id ?? providerId) === providerId;
@@ -410,6 +411,7 @@ export function ComposerModelSelector({
       isSameTabAsCurrent &&
       model.id.trim().toLowerCase() === modelId.trim().toLowerCase();
     const effortCount = model.supportedEfforts?.length ?? 0;
+    const hasVision = hasVisionModelHint(model.id, model.probedCapabilities);
     return (
       <button
         key={model.id}
@@ -438,9 +440,12 @@ export function ComposerModelSelector({
       >
         <span className="min-w-0 truncate">{displayName}</span>
         <span className="flex shrink-0 items-center gap-1.5">
+          {hasVision && !selected && (
+            <span className="text-[10px] gs-text-muted">视觉</span>
+          )}
           {effortCount > 0 && !selected && (
             <span className="text-[10px] gs-text-muted tabular-nums">
-              {effortCount} 档
+              {effortCount} 级
             </span>
           )}
           {selected && (
@@ -519,7 +524,7 @@ export function ComposerModelSelector({
           aria-haspopup="listbox"
           aria-expanded={effortMenuOpen}
           disabled={triggerDisabled}
-          title="切换当前模型推理档位"
+          title="切换当前模型推理强度"
           onClick={() => {
             if (triggerDisabled) return;
             setModelMenuOpen(false);
@@ -678,7 +683,7 @@ export function ComposerModelSelector({
             ref={effortMenuRef}
             data-testid="worker-effort-switcher-menu"
             role="listbox"
-            aria-label="选择推理档位"
+            aria-label="选择推理强度"
             style={effortMenuStyle}
             className="gs-composer-popover flex flex-col gap-0.5 overflow-y-auto rounded-2xl border p-1.5 text-xs"
           >

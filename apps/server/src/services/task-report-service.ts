@@ -500,7 +500,7 @@ export function renderTaskReportMarkdown(
     "",
     `- **任务 ID**: \`${report.taskId}\``,
     `- **报告类型**: ${typeSpec.label} (\`${report.reportType}\`)`,
-    `- **岗位**: ${report.roleLabel}`,
+    `- **任务类型**: ${report.roleLabel}`,
     `- **状态**: ${report.status}`,
     `- **报告来源**: ${
       report.source === "structured"

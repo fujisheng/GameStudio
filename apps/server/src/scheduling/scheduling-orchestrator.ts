@@ -8739,7 +8739,7 @@ export class SchedulingOrchestrator {
 
         const workerPrompt = [
           `你正在执行 GameStudio 工单 [${refreshedTicket.id}]：${refreshedTicket.title}`,
-          `- 岗位：${refreshedTicket.roleLabel}`,
+          `- 任务活动 / 聚焦方向：${refreshedTicket.roleLabel}`,
           `- 工作目录：${workerCwd}`,
           refreshedTicket.branchName
             ? `- 隔离分支：${refreshedTicket.branchName}（请完成改动与自测并 git commit 在当前分支，**禁止**直接修改主干分支）`

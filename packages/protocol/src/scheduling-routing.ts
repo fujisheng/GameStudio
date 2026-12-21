@@ -567,7 +567,7 @@ export function normalizeTaskTypeRoutingConfig(
 }
 
 /**
- * 根据显式 taskType 或工单岗位/标题/授权范围确定性识别任务类型。
+ * 根据显式 taskType 或工单任务活动/方向/标题/授权范围确定性识别任务类型。
  * 优先级：explicitTaskType > integration > art_audio > qa_verify > frontend_ui > design > docs_ops > coding。
  */
 export function classifySchedulingTaskType(input: {
@@ -595,7 +595,7 @@ export function classifySchedulingTaskType(input: {
     return "integration";
   }
 
-  // 2. 强岗位命中优先（避免标题中附带词造成误判）
+  // 2. 强任务活动/方向命中优先（避免标题中附带词造成误判）
   if (/美术|原画|音频|音效|音乐|动效师|视觉资产|\b(art|artist|audio|sound|vfx|shader|music)\b/i.test(role)) {
     return "art_audio";
   }
@@ -628,7 +628,7 @@ export function classifySchedulingTaskType(input: {
     return "coding";
   }
 
-  // 3. 无明确岗位时按标题与正文综合判定
+  // 3. 无明确任务活动/方向时按标题与正文综合判定
   if (/美术|原画|图标|贴图|立绘|特效|音效|BGM|音频|音乐|shader/i.test(roleAndTitle)) {
     return "art_audio";
   }

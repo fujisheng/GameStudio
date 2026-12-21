@@ -259,7 +259,7 @@ export function ModelSelect({
         isFree && !nameAlreadyMarksFree
           ? "Free"
           : effortCount > 0
-            ? `${effortCount} 档`
+            ? `${effortCount} 级强度`
             : undefined;
       return {
         value: model.id,
@@ -313,14 +313,14 @@ function resolveRawEffortLabel(value: string, name?: string | null): string {
   return cleanName || value.trim();
 }
 
-/** 独立推理档位（effort / thought_level）选择器：随当前 CLI 与模型实时联动 */
+/** 独立推理强度（effort / thought_level）选择器：随当前 CLI 与模型实时联动 */
 export function ModelEffortSelect({
   value,
   onChange,
   supportedEfforts,
   defaultEffort,
   emptyLabel = "默认",
-  unsupportedLabel = "无档位",
+  unsupportedLabel = "无强度",
   isModelExplicitlyUnsupported = false,
   disabled = false,
   testId,
@@ -399,7 +399,7 @@ export function ModelEffortSelect({
       }
       title={
         isModelExplicitlyUnsupported && !hasEfforts
-          ? "当前模型不支持推理档位调节"
+          ? "当前模型不支持推理强度调节"
           : undefined
       }
       preferredMenuWidth={148}

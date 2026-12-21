@@ -64,13 +64,25 @@ updated_at: 2026-12-21
 - **全链路接入**：项目总控、全局总控、Explorer（补齐冷却预检/运行期切换/effort 透传）、Worker 建单/重试/升档/启动前校验/限额切换、追单交付（`handleDeliverInput`）、跨 CLI 会诊/视觉盲审/阶段接棒、`merge-escalation-router.ts`（含 `failover_quota` 重试一次）。
 - **MCP 兼容演进**：`coord_route`、`global_coord_route`、`explorer_update_plan`、`worker_consult_peer`、`worker_request_review`、`worker_delegate_stage` 新增可选 `activity` / `targetActivity`、`difficulty`、`requiredCapabilities`、`visualReview`，保留旧 `taskType` / `roleLabel` 兼容。
 
-## 5. Phase 3 / Phase 4 交接指引
+## 5. Phase 3 落地与 Phase 4 交接指引
 
-- **Phase 3（UI 与全站去「岗位」）**：
-  - `StudioSettingsView.tsx` 对接 `GET/PATCH /api/runtime/model-catalog`、`POST /api/studio/dispatch/simulate` 与 `PATCH /api/studio/settings` v2 字段，收敛为 CLI 能力目录 + 模型能力编辑抽屉 + 5 条能力梯队 + 8 类活动路由与实时模拟器。
-  - `ExecutionTraceNetworkView.tsx` 已补齐 `activity_preferred` / `capability_pool_ladder` / `tier_upward_borrow` / `auto_scored_catalog` 来源标签，可在节点详情进一步渲染 `dispatchDecision`（`reasonSummary` / `skippedCandidates`）。
-  - 清理提案表 1.2 中的全部用户可见「岗位」文案。
-- **Phase 4（生图与多模态深化）**：
-  - 将 Antigravity 原生生图、Google Flow / ComfyUI / 云端生图 MCP 注册为 `native_image_gen` 一等能力源并接入配额监控；
-  - 视觉盲审自动挂载运行截图附件并强制 `visualReview: true`；
-  - 稳定两个小版本后清理旧 `tier_t1..t3_model` 死代码。
+### Phase 3（设置中心 UI 重构与全站去「岗位」化，已完成）
+- **设置中心 `CLI 与模型`（`models`）**：
+  - 顶部一键策略预设（`均衡推荐 / 质量优先 / 省流快速 / 自定义`），变更即时自动保存 `dispatchSchemaVersion: 2` / `dispatchPreset` / `capabilityPools` / `activityRouting`（无手动保存按钮）。
+  - `ModelCatalogPanel.tsx`：展示 CLI 能力徽章（传图 / 工作区 / MCP / 推理强度 / 热切 / 生图工具 / 多池）、可展开模型列表、搜索与能力筛选、启停开关、内联能力标签与主档位编辑、手动覆写标识与「恢复自动识别」（调用 `PATCH /api/runtime/model-catalog`）。
+  - `CapabilityLaddersPanel.tsx`：5 条核心能力档位有序梯队（深度决策 / 主力编码 / 轻量快速 / 视觉理解 / 图像生成），支持添加、移除、上/下排序与弱模型/缺失能力风险提示，首选即主力、顺位即回退。
+  - `ActivityRoutingPanel.tsx`：8 类任务活动路由表（必需能力、默认难度、实时生效链路预览、展开覆写启用开关/首选偏置/允许 CLI）。
+  - `DispatchSimulatorDialog.tsx`（`React.lazy` 懒加载以控制主包 `< 1.6 MB`）：支持活动/难度/阶段/附带图片/模拟主池冷却/已访问池/超预算演练，调用 `POST /api/studio/dispatch/simulate`（已扩展透传 `visitedPools`）并展示选中结果、后续备选与跳过原因中文明细。
+- **设置中心 `额度与容灾`（`quotas`）**：
+  - 保留订阅额度与每日预算控制，新增「限额冷却池」卡片（展示剩余分钟与原因，支持手动「解除冷却」调用 `DELETE /api/runtime/quota-cooldowns/:poolKey`）。
+  - 「限额自动切换」更名为「回退与容灾策略」，完整暴露启用回退、跨 CLI 同款接力、严格能力与档位保护、同档耗尽允许向上借档、连续 429 自动视同冷却与余量预警阈值。
+  - 移除旧扁平「全局备选链」编辑器，提供「前往调整能力梯队」快捷跳转按钮直达 `models` 分区。
+- **全站去「岗位」化与协作网决策详情**：
+  - 清理 `StudioSettingsView.tsx`、`settings-catalog.ts`、`ui-help-copy.ts`、`ProjectCapabilitiesView.tsx`、`ProjectKnowledgeBaseView.tsx`、`execution-pane-shared.tsx`（「升档 T3」→「升至高阶档重试」）、`scheduling-orchestrator.ts` Worker Prompt、`task-report-service.ts` 导出 Markdown（`任务类型`）、`report-annotations.ts` 与 `docs/art/ui-design-system.md` 中的用户可见「岗位」文案，内部兼容字段与旧表列保持不变。
+  - `execution-trace.ts` / `execution-trace-service.ts` 透出 `modelEffort`、`activityId` 与 `dispatchDecision`；`ExecutionTraceNetworkView.tsx` 展示调度来源、有效档位（高阶/主力/轻量）、推理强度、命中能力与 `reasonSummary`。
+  - `PATCH /api/studio/settings` 同步 `activityRouting.dispatch_coordinate.preferredTarget`（含清空 `null`）与 `capabilityPools["coding:medium"][0]` 至旧列以保持历史回退路径兼容。
+
+### Phase 4（生图与多模态深化，待启动）
+- 将 Antigravity 原生生图、Google Flow / ComfyUI / 云端生图 MCP 注册为 `native_image_gen` 一等能力源并接入配额监控；
+- 视觉盲审自动挂载运行截图附件并强制 `visualReview: true`；
+- 稳定两个小版本后清理旧 `tier_t1..t3_model` 死代码。

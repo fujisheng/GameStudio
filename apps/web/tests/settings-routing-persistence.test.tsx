@@ -263,7 +263,7 @@ async function openDispatchSettings(user: ReturnType<typeof userEvent.setup>) {
   return settingsView;
 }
 
-describe("StudioSettingsView CLI/Model Revert Fix & Task-Type Routing UI (TDD)", () => {
+describe("StudioSettingsView Capability Dispatch Persistence & Refresh (TDD)", () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
@@ -273,29 +273,31 @@ describe("StudioSettingsView CLI/Model Revert Fix & Task-Type Routing UI (TDD)",
     vi.unstubAllGlobals();
   });
 
-  it("Bugfix: does NOT revert unsaved CLI/model edits when refreshRuntimeAndDispatch / refresh CLI runs", async () => {
+  it("Bugfix: does NOT revert ladder/activity edits when refreshRuntimeAndDispatch / refresh CLI runs", async () => {
     installSettingsFetchMock(createInitialSettings());
     const user = userEvent.setup();
     render(<App />);
 
     const settingsView = await openDispatchSettings(user);
-    const dispAgent = within(settingsView).getByTestId(
-      "settings-dispatcher-agent",
+    await user.click(within(settingsView).getByTestId("settings-activity-override-toggle-dispatch_coordinate"));
+    const dispProvider = within(settingsView).getByTestId(
+      "settings-activity-preferred-provider-dispatch_coordinate",
     );
     const dispModel = within(settingsView).getByTestId(
-      "settings-dispatcher-model",
+      "settings-activity-preferred-model-dispatch_coordinate",
     );
-    const workerAgent = within(settingsView).getByTestId(
-      "settings-worker-agent",
+    await user.click(within(settingsView).getByTestId("settings-ladder-add-coding:medium"));
+    const ladderProv = within(settingsView).getByTestId(
+      "settings-ladder-provider-coding:medium-0",
     );
-    const workerModel = within(settingsView).getByTestId(
-      "settings-worker-model",
+    const ladderModel = within(settingsView).getByTestId(
+      "settings-ladder-model-coding:medium-0",
     );
 
-    await selectStudioOption(user, dispAgent, "antigravity");
+    await selectStudioOption(user, dispProvider, "antigravity");
     await selectStudioOption(user, dispModel, "gemini-2.5-flash");
-    await selectStudioOption(user, workerAgent, "opencode2");
-    await selectStudioOption(user, workerModel, "opencode-go/qwen3.8-max");
+    await selectStudioOption(user, ladderProv, "opencode2");
+    await selectStudioOption(user, ladderModel, "opencode-go/qwen3.8-max");
 
     // Simulate background refresh (clicking Refresh CLI calls refreshRuntimeAndDispatch -> GET /api/studio/settings)
     await user.click(
@@ -308,37 +310,40 @@ describe("StudioSettingsView CLI/Model Revert Fix & Task-Type Routing UI (TDD)",
       ).not.toBeDisabled();
     });
 
-    // Unsaved edits MUST survive background refresh without reverting!
-    expect(dispAgent).toHaveAttribute("data-value", "antigravity");
+    // Edits MUST survive background refresh without reverting!
+    expect(dispProvider).toHaveAttribute("data-value", "antigravity");
     expect(dispModel).toHaveAttribute("data-value", "gemini-2.5-flash");
-    expect(workerAgent).toHaveAttribute("data-value", "opencode2");
-    expect(workerModel).toHaveAttribute("data-value", "opencode-go/qwen3.8-max");
+    expect(ladderProv).toHaveAttribute("data-value", "opencode2");
+    expect(ladderModel).toHaveAttribute("data-value", "opencode-go/qwen3.8-max");
   });
 
-  it("Feature: configures per-task-type CLI & model routing in StudioSettingsView, saves via PATCH, and retains values after refresh", async () => {
+  it("Feature: configures task activity routing overrides in StudioSettingsView, saves via PATCH v2, and retains values after refresh", async () => {
     const mock = installSettingsFetchMock(createInitialSettings());
     const user = userEvent.setup();
     render(<App />);
 
     const settingsView = await openDispatchSettings(user);
     const routingCard = within(settingsView).getByTestId(
-      "settings-task-routing-card",
+      "settings-activity-routing-card",
     );
 
+    await user.click(within(routingCard).getByTestId("settings-activity-override-toggle-explore_decide"));
     const designProvider = within(routingCard).getByTestId(
-      "settings-task-routing-provider-design",
+      "settings-activity-preferred-provider-explore_decide",
     );
     const designModel = within(routingCard).getByTestId(
-      "settings-task-routing-model-design",
+      "settings-activity-preferred-model-explore_decide",
     );
+    await user.click(within(routingCard).getByTestId("settings-activity-override-toggle-ui_visual"));
     const uiProvider = within(routingCard).getByTestId(
-      "settings-task-routing-provider-frontend_ui",
+      "settings-activity-preferred-provider-ui_visual",
     );
     const uiModel = within(routingCard).getByTestId(
-      "settings-task-routing-model-frontend_ui",
+      "settings-activity-preferred-model-ui_visual",
     );
+    await user.click(within(routingCard).getByTestId("settings-activity-override-toggle-quick_assist"));
     const docsToggle = within(routingCard).getByTestId(
-      "settings-task-routing-enabled-docs_ops",
+      "settings-activity-enabled-quick_assist",
     ) as HTMLInputElement;
 
     await selectStudioOption(user, designProvider, "opencode2");
@@ -353,30 +358,30 @@ describe("StudioSettingsView CLI/Model Revert Fix & Task-Type Routing UI (TDD)",
       expect(
         mock.patchCalls.some(
           (p) =>
-            (p as { taskRouting?: { docs_ops?: { enabled?: boolean } } }).taskRouting?.docs_ops?.enabled === false,
+            (p as { activityRouting?: { quick_assist?: { enabled?: boolean } } }).activityRouting?.quick_assist?.enabled === false,
         ),
       ).toBe(true);
     });
 
     const lastPatch = mock.patchCalls[mock.patchCalls.length - 1] as {
-      taskRouting?: Record<
+      dispatchSchemaVersion?: number;
+      activityRouting?: Record<
         string,
-        { enabled: boolean; providerId: string; modelId: string }
+        { enabled: boolean; preferredTarget?: { providerId: string; modelId: string } | null }
       >;
     };
-    expect(lastPatch.taskRouting?.design).toEqual({
-      enabled: true,
+    expect(lastPatch.dispatchSchemaVersion).toBe(2);
+    expect(lastPatch.activityRouting?.explore_decide?.preferredTarget).toMatchObject({
       providerId: "opencode2",
       modelId: "opencode-go/qwen3.8-max",
     });
-    expect(lastPatch.taskRouting?.frontend_ui).toEqual({
-      enabled: true,
+    expect(lastPatch.activityRouting?.ui_visual?.preferredTarget).toMatchObject({
       providerId: "antigravity",
       modelId: "gemini-3-pro",
     });
-    expect(lastPatch.taskRouting?.docs_ops?.enabled).toBe(false);
+    expect(lastPatch.activityRouting?.quick_assist?.enabled).toBe(false);
 
-    // Refresh CLI again -> saved taskRouting must remain intact
+    // Refresh CLI again -> saved activityRouting must remain intact
     await user.click(
       within(settingsView).getByTestId("settings-refresh-runtime-button"),
     );
@@ -389,7 +394,7 @@ describe("StudioSettingsView CLI/Model Revert Fix & Task-Type Routing UI (TDD)",
     });
   });
 
-  it("Guard: clears incompatible model ID when switching a CLI selector to another provider", async () => {
+  it("Guard: clears incompatible model ID when switching a CLI selector to another provider inside a capability ladder", async () => {
     installSettingsFetchMock({
       ...createInitialSettings(),
       workerAgent: "opencode2",
@@ -399,21 +404,21 @@ describe("StudioSettingsView CLI/Model Revert Fix & Task-Type Routing UI (TDD)",
     render(<App />);
 
     const settingsView = await openDispatchSettings(user);
-    const workerAgent = within(settingsView).getByTestId(
-      "settings-worker-agent",
+    const ladderProv = within(settingsView).getByTestId(
+      "settings-ladder-provider-coding:medium-0",
     );
-    const workerModel = within(settingsView).getByTestId(
-      "settings-worker-model",
+    const ladderModel = within(settingsView).getByTestId(
+      "settings-ladder-model-coding:medium-0",
     );
 
     await waitFor(() => {
-      expect(workerAgent).toHaveAttribute("data-value", "opencode2");
-      expect(workerModel).toHaveAttribute("data-value", "opencode-go/glm-5.3-flash");
+      expect(ladderProv).toHaveAttribute("data-value", "opencode2");
+      expect(ladderModel).toHaveAttribute("data-value", "opencode-go/glm-5.3-flash");
     });
 
     // Switch CLI from opencode2 -> antigravity; opencode-go/glm-5.3-flash belongs to opencode2 only, so clear it
-    await selectStudioOption(user, workerAgent, "antigravity");
-    expect(workerModel).toHaveAttribute("data-value", "");
+    await selectStudioOption(user, ladderProv, "antigravity");
+    expect(ladderModel).toHaveAttribute("data-value", "");
   });
 
   it("forces /api/runtime/status?refresh=1 on sidebar refresh and surfaces diagnostic tooltips on ACP provider badges", async () => {
@@ -460,8 +465,9 @@ describe("StudioSettingsView CLI/Model Revert Fix & Task-Type Routing UI (TDD)",
     expect(agyBadge).toHaveAttribute("title", "Executable 'agy' not found");
 
     const ocRow = within(settingsView).getByTestId("acp-provider-opencode2");
-    const ocBadge = within(ocRow).getByText("1 个模型");
-    expect(ocBadge).toHaveAttribute(
+    const ocToggle = within(ocRow).getByTestId("catalog-provider-toggle-opencode2");
+    expect(ocToggle).toHaveTextContent("1 个模型");
+    expect(ocToggle).toHaveAttribute(
       "title",
       "C:\\Users\\Dev\\AppData\\Roaming\\npm\\opencode.cmd",
     );

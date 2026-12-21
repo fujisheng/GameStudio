@@ -986,7 +986,7 @@ export function FocusedTaskHeaderBanner({
                   }
                   className="gs-btn-ghost rounded-lg border px-2 py-0.5 text-[10.5px] font-medium disabled:opacity-50"
                 >
-                  升档 T3
+                  升至高阶档重试
                 </button>
                 <button
                   type="button"

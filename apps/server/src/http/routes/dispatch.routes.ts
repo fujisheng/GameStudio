@@ -133,6 +133,7 @@ const SimulateDispatchBodySchema = z.object({
     })
     .optional(),
   simulateCooledPools: z.array(z.string().trim().min(1).max(200)).max(32).optional(),
+  visitedPools: z.array(z.string().trim().min(1).max(200)).max(32).optional(),
   dailyBudgetExceeded: z.boolean().optional(),
   allowTextFallbackForImages: z.boolean().optional(),
   allowUpwardTierBorrow: z.boolean().optional(),
@@ -319,6 +320,7 @@ export async function registerDispatchRoutes(
             : {}),
           phase: body.phase,
           ...(body.currentTarget ? { currentTarget: body.currentTarget } : {}),
+          ...(body.visitedPools ? { visitedPools: body.visitedPools } : {}),
           ...(body.allowTextFallbackForImages !== undefined
             ? { allowTextFallbackForImages: body.allowTextFallbackForImages }
             : {}),

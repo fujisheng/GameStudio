@@ -2049,7 +2049,7 @@ export function ProjectKnowledgeBaseView({
                 </div>
                 <p className="text-[11.5px] gs-text-muted leading-relaxed max-w-[240px]">
                   {items.length === 0
-                    ? "点击右上角「新建」沉淀规范，或等待各岗位 Agent 自动写入 docs/。"
+                    ? "点击右上角「新建」沉淀规范，或等待执行 Agent 自动写入 docs/。"
                     : "当前筛选条件已锁定保留，可移除单项标签或一键清空全部筛选。"}
                 </p>
               </div>

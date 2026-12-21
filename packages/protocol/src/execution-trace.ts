@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  DispatchActivityIdSchema,
+  DispatchDecisionRecordSchema,
+} from "./capability-dispatch.js";
 
 /** 模型来源分类 */
 export const ExecutionModelSourceSchema = z.enum([
@@ -96,6 +100,9 @@ export const ExecutionTraceNodeSchema = z.object({
   modelId: z.string().nullable().default(null),
   effectiveModelLabel: z.string().min(1),
   modelTier: z.string().nullable().default(null),
+  modelEffort: z.string().nullable().optional(),
+  activityId: DispatchActivityIdSchema.nullable().optional(),
+  dispatchDecision: DispatchDecisionRecordSchema.nullable().optional(),
   modelSource: ExecutionModelSourceSchema,
   worktreeMode: z.string().nullable().default(null),
   status: z.string().min(1),

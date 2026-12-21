@@ -3615,8 +3615,8 @@ describe("@gamestudio/web PWA & Workbench", () => {
 
     const settingsView = await openSettings(user, "models");
     expect(
-      within(settingsView).getByTestId("settings-dispatcher-agent"),
-    ).toHaveAttribute("data-value", "opencode2");
+      within(settingsView).getByTestId("settings-dispatch-preset-select"),
+    ).toHaveAttribute("data-value", "balanced");
     await user.click(within(settingsView).getByTestId("settings-nav-dispatch"));
     await selectStudioOption(
       user,
@@ -5700,8 +5700,13 @@ describe("@gamestudio/web PWA & Workbench", () => {
     render(<App />);
 
     const settingsView = await openSettings(user, "models");
+    await user.click(
+      within(settingsView).getByTestId(
+        "settings-activity-override-toggle-dispatch_coordinate",
+      ),
+    );
     const coordModelSelect = within(settingsView).getByTestId(
-      "settings-dispatcher-model",
+      "settings-activity-preferred-model-dispatch_coordinate",
     );
     expect(coordModelSelect).toHaveAttribute("role", "combobox");
     expect(coordModelSelect).not.toBeDisabled();
@@ -5709,8 +5714,11 @@ describe("@gamestudio/web PWA & Workbench", () => {
       "opencode-go/glm-5.3-flash",
     );
 
+    await user.click(
+      within(settingsView).getByTestId("settings-ladder-add-coding:medium"),
+    );
     const workerModelSelect = within(settingsView).getByTestId(
-      "settings-worker-model",
+      "settings-ladder-model-coding:medium-0",
     );
     expect(workerModelSelect).toHaveAttribute("role", "combobox");
 
@@ -5725,7 +5733,14 @@ describe("@gamestudio/web PWA & Workbench", () => {
         (c) => c.method === "PATCH" && c.path === "/api/studio/settings",
       );
       expect(patchCall?.body).toMatchObject({
-        dispatcherModel: "opencode-go/glm-5.3-flash",
+        activityRouting: {
+          dispatch_coordinate: {
+            preferredTarget: {
+              providerId: "opencode2",
+              modelId: "opencode-go/glm-5.3-flash",
+            },
+          },
+        },
       });
     });
   });

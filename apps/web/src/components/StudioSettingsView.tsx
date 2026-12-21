@@ -1,29 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StudioIcon } from "./icons";
 import { PluginStoreSection } from "./PluginStoreSection";
 import { UpdateDistributionSettingsCard } from "./UpdateDistributionSettingsCard";
 import { StatusSignalIndicator } from "./ui/StatusSignalIndicator";
-import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { resolveConnectionRuntimeSignal } from "../lib/status-signals";
 import {
   OUTPUT_LANGUAGE_META,
-  SCHEDULING_TASK_TYPE_META,
-  compareCapabilityTiers,
   getOutputLanguageMeta,
-  inferModelCapabilityTier,
-  normalizeLegacyModelSelection,
+  migrateV1ToV2DispatchConfig,
+  normalizeActivityRoutingConfig,
+  normalizeCapabilityPoolsConfig,
   normalizeModelFallbackPolicy,
   normalizeOutputLanguage,
   normalizeTaskTypeRoutingConfig,
-  parseModelDisplayMeta,
   parseRelayPairingString,
   validateRelayUrl,
+  type DispatchActivityId,
+  type DispatchPreset,
+  type ModelCatalogOverride,
   type ModelFallbackPolicy,
+  type NormalizedActivityRoutingConfig,
+  type NormalizedCapabilityPoolsConfig,
   type OutputLanguage,
   type PreMergeReviewMode,
-  type SchedulingTaskType,
-  type TaskTypeRoutingRule,
+  type QuotaPoolCooldown,
   type TasteProfile,
   type TasteProfileCategory,
 } from "@gamestudio/protocol";
@@ -31,6 +32,7 @@ import {
   api,
   type ClientConnectInfo,
   type DiscoveredProviderInfo,
+  type EffectiveModelCatalogResponse,
   type RelayPairingCodeResponse,
   type RelayPublicConfig,
   type TrustLevel,
@@ -95,15 +97,24 @@ import {
 } from "../lib/store";
 import { createDefaultBuiltinPluginRecords } from "../lib/plugins";
 import {
-  ModelEffortSelect,
-  ModelSelect,
   NumberOptionSelect,
   SettingsRow,
   SettingsSection,
   SettingsSwitch,
-  sanitizeCleanBaseModels,
 } from "./settings/SettingsControls";
+import { ModelCatalogPanel } from "./settings/ModelCatalogPanel";
+import { CapabilityLaddersPanel } from "./settings/CapabilityLaddersPanel";
+import { ActivityRoutingPanel } from "./settings/ActivityRoutingPanel";
+import {
+  DISPATCH_PRESET_OPTIONS,
+  applyPresetToActivityRouting,
+  buildFallbackCatalogFromProviders,
+} from "../lib/capability-dispatch-ui";
 import { StudioSelect } from "./ui/StudioSelect";
+
+const DispatchSimulatorDialog = lazy(
+  () => import("./settings/DispatchSimulatorDialog"),
+);
 
 const WORKER_CONCURRENCY_OPTIONS = [
   { value: 1, label: "1 并发" },
@@ -270,24 +281,6 @@ export function StudioSettingsView() {
     };
   }, [settingsAnchorId, localAnchorId, section, clearSettingsAnchorId]);
 
-  const [dispatcherAgent, setDispatcherAgent] = useState(
-    studioSettings?.dispatcherAgent ?? "opencode2",
-  );
-  const [dispatcherModel, setDispatcherModel] = useState(
-    studioSettings?.dispatcherModel ?? "",
-  );
-  const [dispatcherEffort, setDispatcherEffort] = useState(
-    studioSettings?.dispatcherEffort ?? "",
-  );
-  const [workerAgent, setWorkerAgent] = useState(
-    studioSettings?.workerAgent ?? "antigravity",
-  );
-  const [workerModel, setWorkerModel] = useState(
-    studioSettings?.workerModel ?? "",
-  );
-  const [workerEffort, setWorkerEffort] = useState(
-    studioSettings?.workerEffort ?? "",
-  );
   const [outputLanguage, setOutputLanguage] = useState<OutputLanguage>(() =>
     normalizeOutputLanguage(studioSettings?.outputLanguage),
   );
@@ -320,16 +313,34 @@ export function StudioSettingsView() {
   const [evolutionMode, setEvolutionMode] = useState<
     "off" | "approval_required" | "auto_project"
   >(studioSettings?.evolutionMode ?? "approval_required");
-  const [taskRouting, setTaskRouting] = useState<
-    Record<SchedulingTaskType, TaskTypeRoutingRule>
-  >(() => normalizeTaskTypeRoutingConfig(studioSettings?.taskRouting));
+  const [dispatchSchemaVersion, setDispatchSchemaVersion] = useState<1 | 2>(
+    studioSettings?.dispatchSchemaVersion === 2 ? 2 : 1,
+  );
+  const [dispatchPreset, setDispatchPreset] = useState<DispatchPreset>(
+    studioSettings?.dispatchPreset ?? "balanced",
+  );
+  const [capabilityPools, setCapabilityPools] = useState<NormalizedCapabilityPoolsConfig>(() =>
+    studioSettings?.capabilityPools
+      ? normalizeCapabilityPoolsConfig(studioSettings.capabilityPools)
+      : normalizeCapabilityPoolsConfig({}),
+  );
+  const [activityRouting, setActivityRouting] = useState<NormalizedActivityRoutingConfig>(() =>
+    studioSettings?.activityRouting
+      ? normalizeActivityRoutingConfig(
+          studioSettings.activityRouting,
+          studioSettings.dispatchPreset ?? "balanced",
+        )
+      : normalizeActivityRoutingConfig({}, studioSettings?.dispatchPreset ?? "balanced"),
+  );
+  const [modelCatalog, setModelCatalog] = useState<EffectiveModelCatalogResponse | null>(null);
+  const [simulatorOpen, setSimulatorOpen] = useState(false);
+  const [simulatorActivity, setSimulatorActivity] = useState<DispatchActivityId>("code_build");
+  const [cooldownsOverride, setCooldownsOverride] = useState<QuotaPoolCooldown[] | null>(null);
+  const [clearingCooldownPool, setClearingCooldownPool] = useState<string | null>(null);
   const [modelFallbackPolicy, setModelFallbackPolicy] =
     useState<ModelFallbackPolicy>(() =>
       normalizeModelFallbackPolicy(studioSettings?.modelFallbackPolicy),
     );
-  const [expandedTaskFallbacks, setExpandedTaskFallbacks] = useState<
-    Record<string, boolean>
-  >({});
   const [studioTasteProfile, setStudioTasteProfile] = useState<TasteProfile | null>(
     null,
   );
@@ -346,20 +357,65 @@ export function StudioSettingsView() {
   const serverSaveTimerRef = useRef<number | null>(null);
   const serverSavedClearTimerRef = useRef<number | null>(null);
   const serverSavePendingRef = useRef(false);
-  const lastFailedServerPayloadRef = useRef<Record<string, unknown> | null>(
-    null,
-  );
+  const pendingServerPatchRef = useRef<Record<string, unknown>>({});
+  const lastFailedServerActionRef = useRef<
+    | { kind: "settings"; payload: Record<string, unknown> }
+    | { kind: "catalog"; body: { overrides: Record<string, ModelCatalogOverride | null> } }
+    | null
+  >(null);
   const lastHydratedSettingsJsonRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const canManageRef = useRef(false);
 
+  const deriveV2FromSettings = useCallback(
+    (
+      source: NonNullable<typeof studioSettings>,
+      availProviders?: ReadonlyArray<DiscoveredProviderInfo>,
+    ) => {
+      const preset: DispatchPreset = source.dispatchPreset ?? "balanced";
+      if (
+        source.dispatchSchemaVersion === 2 ||
+        source.capabilityPools ||
+        source.activityRouting
+      ) {
+        return {
+          dispatchSchemaVersion: (source.dispatchSchemaVersion === 2 ? 2 : 1) as 1 | 2,
+          dispatchPreset: preset,
+          capabilityPools: normalizeCapabilityPoolsConfig(source.capabilityPools ?? {}),
+          activityRouting: normalizeActivityRoutingConfig(
+            source.activityRouting ?? {},
+            preset,
+          ),
+        };
+      }
+      const migrated = migrateV1ToV2DispatchConfig(
+        {
+          dispatcherAgent: source.dispatcherAgent,
+          dispatcherModel: source.dispatcherModel,
+          dispatcherEffort: source.dispatcherEffort,
+          workerAgent: source.workerAgent,
+          workerModel: source.workerModel,
+          workerEffort: source.workerEffort,
+          tierT1Model: source.tierT1Model,
+          tierT2Model: source.tierT2Model,
+          tierT3Model: source.tierT3Model,
+          taskRouting: normalizeTaskTypeRoutingConfig(source.taskRouting),
+          modelFallbackPolicy: normalizeModelFallbackPolicy(source.modelFallbackPolicy),
+          availableProviders: availProviders,
+        },
+        preset,
+      );
+      return {
+        dispatchSchemaVersion: 1 as 1 | 2,
+        dispatchPreset: preset,
+        capabilityPools: migrated.capabilityPools,
+        activityRouting: migrated.activityRouting,
+      };
+    },
+    [],
+  );
+
   const serverDraftRef = useRef({
-    dispatcherAgent: studioSettings?.dispatcherAgent ?? "opencode2",
-    dispatcherModel: studioSettings?.dispatcherModel ?? "",
-    dispatcherEffort: studioSettings?.dispatcherEffort ?? "",
-    workerAgent: studioSettings?.workerAgent ?? "antigravity",
-    workerModel: studioSettings?.workerModel ?? "",
-    workerEffort: studioSettings?.workerEffort ?? "",
     outputLanguage: normalizeOutputLanguage(studioSettings?.outputLanguage),
     trustLevel: (studioSettings?.trustLevel ?? "key_decisions") as TrustLevel,
     maxAutoHealRounds: studioSettings?.maxAutoHealRounds ?? 2,
@@ -369,30 +425,31 @@ export function StudioSettingsView() {
       | "no_ff"
       | "squash",
     fastPathEnabled: studioSettings?.fastPathEnabled ?? true,
-    tierT1Model: studioSettings?.tierT1Model ?? "",
-    tierT2Model: studioSettings?.tierT2Model ?? "",
-    tierT3Model: studioSettings?.tierT3Model ?? "",
     dailyBudgetUsd: studioSettings?.dailyBudgetUsd ?? 0,
     workerStallTimeoutSec: studioSettings?.workerStallTimeoutSec ?? 900,
     evolutionMode: (studioSettings?.evolutionMode ?? "approval_required") as
       | "off"
       | "approval_required"
       | "auto_project",
-    taskRouting: normalizeTaskTypeRoutingConfig(studioSettings?.taskRouting),
     modelFallbackPolicy: normalizeModelFallbackPolicy(
       studioSettings?.modelFallbackPolicy,
+    ),
+    dispatchSchemaVersion: (studioSettings?.dispatchSchemaVersion === 2 ? 2 : 1) as 1 | 2,
+    dispatchPreset: (studioSettings?.dispatchPreset ?? "balanced") as DispatchPreset,
+    capabilityPools: normalizeCapabilityPoolsConfig(studioSettings?.capabilityPools ?? {}),
+    activityRouting: normalizeActivityRoutingConfig(
+      studioSettings?.activityRouting ?? {},
+      studioSettings?.dispatchPreset ?? "balanced",
     ),
   });
 
   const hydrateFromStudioSettings = useCallback(
-    (source: NonNullable<typeof studioSettings>) => {
+    (
+      source: NonNullable<typeof studioSettings>,
+      availProviders?: ReadonlyArray<DiscoveredProviderInfo>,
+    ) => {
+      const v2 = deriveV2FromSettings(source, availProviders);
       const normalized = {
-        dispatcherAgent: source.dispatcherAgent,
-        dispatcherModel: source.dispatcherModel,
-        dispatcherEffort: source.dispatcherEffort ?? "",
-        workerAgent: source.workerAgent,
-        workerModel: source.workerModel,
-        workerEffort: source.workerEffort ?? "",
         outputLanguage: normalizeOutputLanguage(source.outputLanguage),
         trustLevel: source.trustLevel,
         maxAutoHealRounds: source.maxAutoHealRounds,
@@ -400,24 +457,18 @@ export function StudioSettingsView() {
         mergeAutoL0: source.mergeAutoL0 ?? true,
         mergeStrategy: source.mergeStrategy ?? "no_ff",
         fastPathEnabled: source.fastPathEnabled ?? true,
-        tierT1Model: source.tierT1Model ?? "",
-        tierT2Model: source.tierT2Model ?? "",
-        tierT3Model: source.tierT3Model ?? "",
         dailyBudgetUsd: source.dailyBudgetUsd ?? 0,
         workerStallTimeoutSec: source.workerStallTimeoutSec ?? 900,
         evolutionMode: source.evolutionMode ?? "approval_required",
-        taskRouting: normalizeTaskTypeRoutingConfig(source.taskRouting),
         modelFallbackPolicy: normalizeModelFallbackPolicy(
           source.modelFallbackPolicy,
         ),
+        dispatchSchemaVersion: v2.dispatchSchemaVersion,
+        dispatchPreset: v2.dispatchPreset,
+        capabilityPools: v2.capabilityPools,
+        activityRouting: v2.activityRouting,
       };
       serverDraftRef.current = normalized;
-      setDispatcherAgent(normalized.dispatcherAgent);
-      setDispatcherModel(normalized.dispatcherModel);
-      setDispatcherEffort(normalized.dispatcherEffort);
-      setWorkerAgent(normalized.workerAgent);
-      setWorkerModel(normalized.workerModel);
-      setWorkerEffort(normalized.workerEffort);
       setOutputLanguage(normalized.outputLanguage);
       setTrustLevel(normalized.trustLevel);
       setMaxAutoHealRounds(normalized.maxAutoHealRounds);
@@ -429,11 +480,14 @@ export function StudioSettingsView() {
       setDailyBudgetError(null);
       setWorkerStallTimeoutSec(normalized.workerStallTimeoutSec);
       setEvolutionMode(normalized.evolutionMode);
-      setTaskRouting(normalized.taskRouting);
       setModelFallbackPolicy(normalized.modelFallbackPolicy);
+      setDispatchSchemaVersion(normalized.dispatchSchemaVersion);
+      setDispatchPreset(normalized.dispatchPreset);
+      setCapabilityPools(normalized.capabilityPools);
+      setActivityRouting(normalized.activityRouting);
       lastHydratedSettingsJsonRef.current = JSON.stringify(source);
     },
-    [],
+    [deriveV2FromSettings],
   );
 
   const [providers, setProviders] = useState<DiscoveredProviderInfo[]>(
@@ -825,12 +879,44 @@ export function StudioSettingsView() {
           res?.settings &&
           serverSaveInFlightRef.current === 0 &&
           !serverSavePendingRef.current &&
-          !lastFailedServerPayloadRef.current
+          !lastFailedServerActionRef.current
         ) {
           setStudioSettingsSnapshot(res.settings);
         }
       })
       .catch(() => undefined);
+    if (typeof api.getModelCatalog === "function") {
+      void api
+        .getModelCatalog()
+        .then((res) => {
+          if (res && Array.isArray(res.providers)) {
+            setModelCatalog(res);
+            if (
+              serverSaveInFlightRef.current === 0 &&
+              !serverSavePendingRef.current &&
+              !lastFailedServerActionRef.current
+            ) {
+              setDispatchSchemaVersion(res.dispatchSchemaVersion);
+              setDispatchPreset(res.dispatchPreset);
+              setCapabilityPools(normalizeCapabilityPoolsConfig(res.capabilityPools));
+              setActivityRouting(
+                normalizeActivityRoutingConfig(res.activityRouting, res.dispatchPreset),
+              );
+              serverDraftRef.current = {
+                ...serverDraftRef.current,
+                dispatchSchemaVersion: res.dispatchSchemaVersion,
+                dispatchPreset: res.dispatchPreset,
+                capabilityPools: normalizeCapabilityPoolsConfig(res.capabilityPools),
+                activityRouting: normalizeActivityRoutingConfig(
+                  res.activityRouting,
+                  res.dispatchPreset,
+                ),
+              };
+            }
+          }
+        })
+        .catch(() => undefined);
+    }
     if (typeof api.getStudioTasteProfile === "function") {
       void api
         .getStudioTasteProfile()
@@ -849,183 +935,56 @@ export function StudioSettingsView() {
     if (
       serverSaveInFlightRef.current > 0 ||
       serverSavePendingRef.current ||
-      lastFailedServerPayloadRef.current ||
+      lastFailedServerActionRef.current ||
       lastHydratedSettingsJsonRef.current === serialized
     ) {
       return;
     }
-    hydrateFromStudioSettings(studioSettings);
-  }, [studioSettings, hydrateFromStudioSettings]);
+    hydrateFromStudioSettings(studioSettings, providers);
+  }, [studioSettings, providers, hydrateFromStudioSettings]);
 
-  const getModelsForProvider = useCallback(
-    (providerId: string) =>
-      providers.find((p) => p.id === providerId)?.models ?? [],
-    [providers],
-  );
-
-  const getDefaultModelForProvider = useCallback(
-    (providerId: string) => {
-      const provider = providers.find((p) => p.id === providerId);
-      if (!provider) return null;
-      const defaultId = provider.defaultModelId?.trim();
-      if (!defaultId) return null;
-      return provider.models?.find((m) => m.id === defaultId) ?? null;
-    },
-    [providers],
-  );
-
-  const resolveModelAndEffortView = useCallback(
-    (
-      providerId: string,
-      rawModelId: string,
-      rawEffort: string | undefined,
-      fallbackProviderId?: string,
-      fallbackModelId?: string,
-    ) => {
-      const provider = providers.find((p) => p.id === providerId);
-      const models = sanitizeCleanBaseModels(provider?.models ?? []);
-      const normalized = normalizeLegacyModelSelection(
-        rawModelId,
-        rawEffort ?? "",
-        models,
-      );
-      const defaultModel = getDefaultModelForProvider(providerId);
-      const defaultModelHint = defaultModel
-        ? (defaultModel.displayName?.trim() ||
-          parseModelDisplayMeta(defaultModel.id, defaultModel.name).displayName)
-        : null;
-
-      let effectiveModel = normalized.matchedModel;
-      if (!effectiveModel && !normalized.modelId) {
-        if (fallbackProviderId && fallbackProviderId === providerId && fallbackModelId) {
-          effectiveModel =
-            models.find((m) => m.id === fallbackModelId.trim()) ?? defaultModel;
-        } else {
-          effectiveModel = defaultModel;
+  useEffect(() => {
+    if (section !== "quotas") return;
+    if (typeof api.getQuotaCooldowns !== "function") return;
+    void api
+      .getQuotaCooldowns()
+      .then((res) => {
+        if (res && Array.isArray(res.cooldowns)) {
+          setCooldownsOverride(res.cooldowns);
         }
-      }
+      })
+      .catch(() => undefined);
+  }, [section]);
 
-      const supportedEfforts = effectiveModel?.supportedEfforts;
-      const hasSupportedEfforts = Boolean(
-        supportedEfforts && supportedEfforts.length > 0,
-      );
-      const hasAnyEffortMetadata = Boolean(
-        provider?.supportsEffort ||
-          provider?.thoughtConfigOptionId ||
-          models.some((m) => (m.supportedEfforts?.length ?? 0) > 0),
-      );
-      const isModelExplicitlyUnsupported = Boolean(
-        effectiveModel && hasAnyEffortMetadata && !hasSupportedEfforts,
-      );
-
+  const effectiveCatalog = useMemo<EffectiveModelCatalogResponse>(() => {
+    const fallback = buildFallbackCatalogFromProviders(providers, studioSettings);
+    if (modelCatalog) {
       return {
-        displayModelId: normalized.modelId,
-        displayEffort: normalized.effort,
-        matchedModel: normalized.matchedModel,
-        effectiveModel,
-        defaultModelHint,
-        supportedEfforts,
-        defaultEffort: effectiveModel?.defaultEffort ?? null,
-        isModelExplicitlyUnsupported,
+        ...modelCatalog,
+        dispatchSchemaVersion,
+        dispatchPreset,
+        capabilityPools,
+        activityRouting,
       };
-    },
-    [providers, getDefaultModelForProvider],
-  );
+    }
+    return {
+      ...fallback,
+      dispatchSchemaVersion,
+      dispatchPreset,
+      capabilityPools,
+      activityRouting,
+    };
+  }, [
+    modelCatalog,
+    providers,
+    studioSettings,
+    dispatchSchemaVersion,
+    dispatchPreset,
+    capabilityPools,
+    activityRouting,
+  ]);
 
-  const reconcileEffortForModel = useCallback(
-    (
-      currentEffort: string | undefined,
-      providerId: string,
-      nextModelId: string,
-    ): string => {
-      const cleanEffort = (currentEffort ?? "").trim();
-      if (!cleanEffort) return "";
-      const models = sanitizeCleanBaseModels(getModelsForProvider(providerId));
-      const targetModelId =
-        nextModelId.trim() ||
-        getDefaultModelForProvider(providerId)?.id ||
-        "";
-      const targetModel = targetModelId
-        ? models.find((m) => m.id === targetModelId)
-        : null;
-      if (!targetModel) return cleanEffort;
-      const efforts = targetModel.supportedEfforts;
-      if (!efforts || efforts.length === 0) return "";
-      const matched = efforts.find(
-        (opt) => opt.value.toLowerCase() === cleanEffort.toLowerCase(),
-      );
-      return matched ? matched.value : "";
-    },
-    [getModelsForProvider, getDefaultModelForProvider],
-  );
-
-  const shouldClearIncompatibleModel = useCallback(
-    (currentModel: string, prevProviderId: string, nextProviderId: string) => {
-      const trimmed = currentModel.trim();
-      if (!trimmed || prevProviderId === nextProviderId) return false;
-      const prevModels = getModelsForProvider(prevProviderId);
-      const nextModels = getModelsForProvider(nextProviderId);
-      const belongsToPrev = prevModels.some((m) => m.id === trimmed);
-      const supportedByNext = nextModels.some((m) => m.id === trimmed);
-      return belongsToPrev && !supportedByNext;
-    },
-    [getModelsForProvider],
-  );
-
-  const knownAgentIds = Array.from(
-    new Set([
-      "opencode2",
-      "antigravity",
-      ...providers.map((p) => p.id),
-      ...(runtimeStatus?.agents.map((a) => a.id) ?? []),
-      ...(dispatcherAgent ? [dispatcherAgent] : []),
-      ...(workerAgent ? [workerAgent] : []),
-      ...Object.values(taskRouting)
-        .map((r) => r.providerId)
-        .filter(Boolean),
-    ]),
-  );
-  const providerDisplayLabel = useCallback(
-    (id: string) => {
-      const found = providers.find((p) => p.id === id);
-      if (!found) return id;
-      return found.available
-        ? found.displayName
-        : `${found.displayName} (未就绪)`;
-    },
-    [providers],
-  );
-  const dispatcherModelOptions = getModelsForProvider(dispatcherAgent);
-  const workerModelOptions = getModelsForProvider(workerAgent);
-
-  const buildServerSettingsPayload = useCallback(
-    (draft: typeof serverDraftRef.current) => ({
-      dispatcherAgent: draft.dispatcherAgent,
-      dispatcherModel: draft.dispatcherModel,
-      dispatcherEffort: draft.dispatcherEffort,
-      workerAgent: draft.workerAgent,
-      workerModel: draft.workerModel,
-      workerEffort: draft.workerEffort,
-      outputLanguage: draft.outputLanguage,
-      trustLevel: draft.trustLevel,
-      maxAutoHealRounds: draft.maxAutoHealRounds,
-      maxConcurrentWorkers: draft.maxConcurrentWorkers,
-      mergeAutoL0: draft.mergeAutoL0,
-      mergeStrategy: draft.mergeStrategy,
-      fastPathEnabled: draft.fastPathEnabled,
-      tierT1Model: draft.tierT1Model,
-      tierT2Model: draft.tierT2Model,
-      tierT3Model: draft.tierT3Model,
-      dailyBudgetUsd: draft.dailyBudgetUsd,
-      workerStallTimeoutSec: draft.workerStallTimeoutSec,
-      evolutionMode: draft.evolutionMode,
-      taskRouting: normalizeTaskTypeRoutingConfig(draft.taskRouting),
-      modelFallbackPolicy: normalizeModelFallbackPolicy(
-        draft.modelFallbackPolicy,
-      ),
-    }),
-    [],
-  );
+  const effectiveCooldowns = cooldownsOverride ?? subscriptionUsage?.quotaCooldowns ?? [];
 
   const commitServerSettingsPayload = useCallback(
     async (
@@ -1036,6 +995,7 @@ export function StudioSettingsView() {
       const seq = ++serverSaveSeqRef.current;
       serverSaveInFlightRef.current += 1;
       serverSavePendingRef.current = false;
+      pendingServerPatchRef.current = {};
       if (serverSavedClearTimerRef.current !== null) {
         window.clearTimeout(serverSavedClearTimerRef.current);
         serverSavedClearTimerRef.current = null;
@@ -1046,50 +1006,12 @@ export function StudioSettingsView() {
       try {
         const res = await api.updateStudioSettings(payload);
         if (seq === serverSaveSeqRef.current) {
-          lastFailedServerPayloadRef.current = null;
+          lastFailedServerActionRef.current = null;
           if (res?.settings) {
             setStudioSettingsSnapshot(res.settings);
             lastHydratedSettingsJsonRef.current = JSON.stringify(res.settings);
-            const prevDraft = serverDraftRef.current;
-            const mergedTaskRouting = normalizeTaskTypeRoutingConfig(
-              res.settings.taskRouting,
-            );
-            for (const key of Object.keys(
-              mergedTaskRouting,
-            ) as SchedulingTaskType[]) {
-              const localDraftFallbacks = (
-                prevDraft.taskRouting[key]?.fallbacks ?? []
-              ).filter((entry) => !entry.modelId.trim());
-              if (localDraftFallbacks.length > 0) {
-                mergedTaskRouting[key] = {
-                  ...mergedTaskRouting[key],
-                  fallbacks: [
-                    ...(mergedTaskRouting[key].fallbacks ?? []),
-                    ...localDraftFallbacks,
-                  ],
-                };
-              }
-            }
-            const mergedFallbackPolicy = normalizeModelFallbackPolicy(
-              res.settings.modelFallbackPolicy,
-            );
-            const localGlobalDraftFallbacks =
-              prevDraft.modelFallbackPolicy.globalFallbacks.filter(
-                (entry) => !entry.modelId.trim(),
-              );
-            if (localGlobalDraftFallbacks.length > 0) {
-              mergedFallbackPolicy.globalFallbacks = [
-                ...mergedFallbackPolicy.globalFallbacks,
-                ...localGlobalDraftFallbacks,
-              ];
-            }
+            const v2 = deriveV2FromSettings(res.settings, providers);
             serverDraftRef.current = {
-              dispatcherAgent: res.settings.dispatcherAgent,
-              dispatcherModel: res.settings.dispatcherModel,
-              dispatcherEffort: res.settings.dispatcherEffort ?? "",
-              workerAgent: res.settings.workerAgent,
-              workerModel: res.settings.workerModel,
-              workerEffort: res.settings.workerEffort ?? "",
               outputLanguage: normalizeOutputLanguage(res.settings.outputLanguage),
               trustLevel: res.settings.trustLevel,
               maxAutoHealRounds: res.settings.maxAutoHealRounds,
@@ -1097,14 +1019,16 @@ export function StudioSettingsView() {
               mergeAutoL0: res.settings.mergeAutoL0 ?? true,
               mergeStrategy: res.settings.mergeStrategy ?? "no_ff",
               fastPathEnabled: res.settings.fastPathEnabled ?? true,
-              tierT1Model: res.settings.tierT1Model ?? "",
-              tierT2Model: res.settings.tierT2Model ?? "",
-              tierT3Model: res.settings.tierT3Model ?? "",
               dailyBudgetUsd: res.settings.dailyBudgetUsd ?? 0,
               workerStallTimeoutSec: res.settings.workerStallTimeoutSec ?? 900,
               evolutionMode: res.settings.evolutionMode ?? "approval_required",
-              taskRouting: mergedTaskRouting,
-              modelFallbackPolicy: mergedFallbackPolicy,
+              modelFallbackPolicy: normalizeModelFallbackPolicy(
+                res.settings.modelFallbackPolicy,
+              ),
+              dispatchSchemaVersion: v2.dispatchSchemaVersion,
+              dispatchPreset: v2.dispatchPreset,
+              capabilityPools: v2.capabilityPools,
+              activityRouting: v2.activityRouting,
             };
           }
           if (mountedRef.current) {
@@ -1127,7 +1051,7 @@ export function StudioSettingsView() {
         void refreshRuntimeAndDispatch();
       } catch (err) {
         if (seq === serverSaveSeqRef.current) {
-          lastFailedServerPayloadRef.current = payload;
+          lastFailedServerActionRef.current = { kind: "settings", payload };
           const msg = err instanceof Error ? err.message : "保存设置失败";
           if (mountedRef.current) {
             setServerAutoSave({ status: "error", error: msg });
@@ -1140,7 +1064,56 @@ export function StudioSettingsView() {
         );
       }
     },
-    [refreshRuntimeAndDispatch, setStudioSettingsSnapshot],
+    [deriveV2FromSettings, providers, refreshRuntimeAndDispatch, setStudioSettingsSnapshot],
+  );
+
+  const commitModelCatalogPatch = useCallback(
+    async (overrides: Record<string, ModelCatalogOverride | null>) => {
+      if (!canManageRef.current || typeof api.patchModelCatalog !== "function") return;
+      const seq = ++serverSaveSeqRef.current;
+      serverSaveInFlightRef.current += 1;
+      if (serverSavedClearTimerRef.current !== null) {
+        window.clearTimeout(serverSavedClearTimerRef.current);
+        serverSavedClearTimerRef.current = null;
+      }
+      if (mountedRef.current) {
+        setServerAutoSave({ status: "saving", error: null });
+      }
+      try {
+        const res = await api.patchModelCatalog({ overrides });
+        if (seq === serverSaveSeqRef.current) {
+          lastFailedServerActionRef.current = null;
+          setModelCatalog(res);
+          if (mountedRef.current) {
+            setError(null);
+            setServerAutoSave({ status: "saved", error: null });
+            serverSavedClearTimerRef.current = window.setTimeout(() => {
+              if (mountedRef.current && seq === serverSaveSeqRef.current) {
+                setServerAutoSave({ status: "idle", error: null });
+              }
+            }, SETTINGS_AUTOSAVE_SAVED_CLEAR_MS);
+          }
+        }
+        void refreshRuntimeAndDispatch();
+      } catch (err) {
+        if (seq === serverSaveSeqRef.current) {
+          lastFailedServerActionRef.current = {
+            kind: "catalog",
+            body: { overrides },
+          };
+          const msg = err instanceof Error ? err.message : "保存模型能力覆写失败";
+          if (mountedRef.current) {
+            setServerAutoSave({ status: "error", error: msg });
+          }
+        }
+      } finally {
+        serverSaveInFlightRef.current = Math.max(
+          0,
+          serverSaveInFlightRef.current - 1,
+        );
+      }
+    },
+    [refreshRuntimeAndDispatch],
   );
 
   const commitServerDraftPatch = useCallback(
@@ -1155,26 +1128,31 @@ export function StudioSettingsView() {
       };
       serverDraftRef.current = nextDraft;
 
+      // Never send modelCatalogOverrides or legacy v1 routing fields via PATCH /api/studio/settings
+      const accumulated: Record<string, unknown> = {
+        ...pendingServerPatchRef.current,
+        ...patch,
+      };
+      pendingServerPatchRef.current = accumulated;
+
       if (serverSaveTimerRef.current !== null) {
         window.clearTimeout(serverSaveTimerRef.current);
         serverSaveTimerRef.current = null;
       }
 
       if (mode === "immediate") {
-        void commitServerSettingsPayload(buildServerSettingsPayload(nextDraft));
+        void commitServerSettingsPayload(accumulated);
       } else {
         serverSavePendingRef.current = true;
         serverSaveTimerRef.current = window.setTimeout(() => {
           serverSaveTimerRef.current = null;
           if (serverSavePendingRef.current) {
-            void commitServerSettingsPayload(
-              buildServerSettingsPayload(serverDraftRef.current),
-            );
+            void commitServerSettingsPayload({ ...pendingServerPatchRef.current });
           }
         }, SETTINGS_AUTOSAVE_DEBOUNCE_MS);
       }
     },
-    [buildServerSettingsPayload, commitServerSettingsPayload],
+    [commitServerSettingsPayload],
   );
 
   const flushPendingServerSave = useCallback(() => {
@@ -1183,11 +1161,9 @@ export function StudioSettingsView() {
       serverSaveTimerRef.current = null;
     }
     if (serverSavePendingRef.current) {
-      void commitServerSettingsPayload(
-        buildServerSettingsPayload(serverDraftRef.current),
-      );
+      void commitServerSettingsPayload({ ...pendingServerPatchRef.current });
     }
-  }, [buildServerSettingsPayload, commitServerSettingsPayload]);
+  }, [commitServerSettingsPayload]);
 
   const handleQuickSaveOutputLanguage = async (nextLanguage: OutputLanguage) => {
     if (!can("governance_manage") || nextLanguage === outputLanguage) {
@@ -1222,6 +1198,16 @@ export function StudioSettingsView() {
     try {
       const res = await api.getRuntimeProviders(true);
       setProviders(res.providers);
+      if (typeof api.getModelCatalog === "function") {
+        try {
+          const cat = await api.getModelCatalog(true);
+          if (cat && Array.isArray(cat.providers)) {
+            setModelCatalog(cat);
+          }
+        } catch {
+          // ignore catalog refresh failure when providers endpoint already succeeded
+        }
+      }
       await refreshRuntimeAndDispatch();
       const onlineCount = res.providers.filter((p) => p.available).length;
       setNotice(`已重新扫描自研 ACP 订阅 CLI，共发现 ${onlineCount} 个可用执行器。`);
@@ -1419,9 +1405,11 @@ export function StudioSettingsView() {
       }
       if (serverSavePendingRef.current && canManageRef.current) {
         serverSavePendingRef.current = false;
-        void api
-          .updateStudioSettings(buildServerSettingsPayload(serverDraftRef.current))
-          .catch(() => undefined);
+        const payload = { ...pendingServerPatchRef.current };
+        pendingServerPatchRef.current = {};
+        if (Object.keys(payload).length > 0) {
+          void api.updateStudioSettings(payload).catch(() => undefined);
+        }
       }
       if (serverSavedClearTimerRef.current !== null) {
         window.clearTimeout(serverSavedClearTimerRef.current);
@@ -1460,7 +1448,7 @@ export function StudioSettingsView() {
       }
       mountedRef.current = false;
     };
-  }, [buildServerSettingsPayload, buildValidRelayPayload]);
+  }, [buildValidRelayPayload]);
 
   const handleReconnectRelay = async () => {
     setReconnectingRelay(true);
@@ -1600,10 +1588,11 @@ export function StudioSettingsView() {
               type="button"
               data-testid="settings-autosave-retry-button"
               onClick={() => {
-                if (lastFailedServerPayloadRef.current) {
-                  void commitServerSettingsPayload(
-                    lastFailedServerPayloadRef.current,
-                  );
+                const failed = lastFailedServerActionRef.current;
+                if (failed?.kind === "settings") {
+                  void commitServerSettingsPayload(failed.payload);
+                } else if (failed?.kind === "catalog") {
+                  void commitModelCatalogPatch(failed.body.overrides);
                 }
               }}
               className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
@@ -2186,940 +2175,141 @@ export function StudioSettingsView() {
               )}
 
               {section === "models" && (
-                <>
+                <div className="space-y-6">
                   <SettingsSection
-                    id="settings-cli-providers-section"
-                    testId="settings-cli-providers-card"
-                    title="订阅 CLI"
+                    id="settings-dispatch-preset-section"
+                    testId="settings-dispatch-preset-card"
+                    title="调度策略预设"
+                    help={UI_HELP_COPY.dispatchPreset}
+                    highlighted={
+                      highlightedAnchor === "settings-dispatch-preset-section"
+                    }
+                    right={
+                      <StudioSelect
+                        testId="settings-dispatch-preset-select"
+                        ariaLabel="调度策略预设"
+                        value={dispatchPreset}
+                        disabled={!canManage}
+                        size="sm"
+                        onChange={(val) => {
+                          const nextPreset = val as DispatchPreset;
+                          const nextActivities =
+                            nextPreset === "custom"
+                              ? serverDraftRef.current.activityRouting
+                              : applyPresetToActivityRouting(
+                                  serverDraftRef.current.activityRouting,
+                                  nextPreset,
+                                );
+                          setDispatchSchemaVersion(2);
+                          setDispatchPreset(nextPreset);
+                          setActivityRouting(nextActivities);
+                          commitServerDraftPatch({
+                            dispatchSchemaVersion: 2,
+                            dispatchPreset: nextPreset,
+                            capabilityPools: serverDraftRef.current.capabilityPools,
+                            activityRouting: nextActivities,
+                          });
+                        }}
+                        options={DISPATCH_PRESET_OPTIONS.map((opt) => ({
+                          value: opt.value,
+                          label: opt.label,
+                          hint: opt.description,
+                        }))}
+                        preferredMenuWidth={280}
+                        className="w-40"
+                      />
+                    }
+                  >
+                    <div className="px-4 py-2.5 text-[11.5px] gs-text-muted leading-snug">
+                      {DISPATCH_PRESET_OPTIONS.find((p) => p.value === dispatchPreset)
+                        ?.description ?? DISPATCH_PRESET_OPTIONS[0]!.description}
+                    </div>
+                  </SettingsSection>
+
+                  <ModelCatalogPanel
+                    providers={effectiveCatalog.providers}
+                    resolvedPaths={Object.fromEntries(
+                      providers.map((p) => [p.id, p.resolvedPath]),
+                    )}
+                    models={effectiveCatalog.models}
+                    overrides={effectiveCatalog.overrides}
+                    canManage={canManage}
+                    refreshing={refreshingProviders}
                     highlighted={
                       highlightedAnchor === "settings-cli-providers-section"
                     }
-                    right={
-                      <button
-                        type="button"
-                        data-testid="settings-refresh-runtime-button"
-                        disabled={refreshingProviders}
-                        onClick={() => void handleRefreshProviders()}
-                        className="gs-btn-ghost inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium disabled:opacity-50"
-                      >
-                        {refreshingProviders ? (
-                          <StudioIcon name="loader" size="xs" spin />
-                        ) : (
-                          <StudioIcon name="refresh" size="xs" />
-                        )}
-                        <span>刷新</span>
-                      </button>
+                    onRefresh={() => void handleRefreshProviders()}
+                    onPatchOverride={(key, next) =>
+                      commitModelCatalogPatch({ [key]: next })
                     }
-                  >
-                    {providers.length === 0 ? (
-                      <div className="px-4 py-3 text-xs gs-text-muted">
-                        {runtimeStatus?.reachable
-                          ? "未检测到已配置的 CLI"
-                          : "正在探测可用 CLI…"}
-                      </div>
-                    ) : (
-                      providers.map((p) => (
-                        <div
-                          key={p.id}
-                          data-testid={`acp-provider-${p.id}`}
-                          className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            {p.available ? (
-                              <StudioIcon name="check" size="xs" tone="muted" />
-                            ) : (
-                              <span className="h-1.5 w-1.5 rounded-full shrink-0 gs-dot gs-dot-warning" />
-                            )}
-                            <span className="font-medium text-[var(--gs-text)] truncate">
-                              {p.displayName}
-                            </span>
-                            {p.version && (
-                              <span className="font-mono text-[11px] gs-text-muted">
-                                v{p.version}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            {p.available &&
-                              (p.supportsEffort ||
-                                p.models?.some(
-                                  (m) => (m.supportedEfforts?.length ?? 0) > 0,
-                                )) && (
-                                <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] leading-none shrink-0">
-                                  支持档位
-                                </span>
-                              )}
-                            <span
-                              title={
-                                p.available
-                                  ? (p.resolvedPath ?? undefined)
-                                  : (p.error ?? undefined)
-                              }
-                              className="text-[11px] gs-text-muted shrink-0 tabular-nums"
-                            >
-                              {p.available
-                                ? `${p.models?.length ?? 0} 个模型`
-                                : "未就绪"}
-                            </span>
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </SettingsSection>
+                    onResetOverride={(key) =>
+                      commitModelCatalogPatch({ [key]: null })
+                    }
+                  />
 
-                  <div className="space-y-6">
-                    <SettingsSection
-                      id="settings-default-models-section"
-                      testId="settings-default-models-card"
-                      title="默认模型"
-                      help={UI_HELP_COPY.defaultModels}
-                      highlighted={
-                        highlightedAnchor === "settings-default-models-section"
-                      }
-                    >
-                      <div className="gs-model-matrix-head gs-model-matrix-row-default">
-                        <span>角色</span>
-                        <div className="gs-model-matrix-fields gs-model-matrix-fields-default">
-                          <span>CLI</span>
-                          <span>模型</span>
-                          <span>档位</span>
-                        </div>
-                      </div>
+                  <CapabilityLaddersPanel
+                    providers={providers}
+                    providerSummaries={effectiveCatalog.providers}
+                    catalogModels={effectiveCatalog.models}
+                    capabilityPools={capabilityPools}
+                    canManage={canManage}
+                    highlighted={
+                      highlightedAnchor === "settings-capability-ladders-section"
+                    }
+                    onChangePools={(nextPools) => {
+                      setDispatchSchemaVersion(2);
+                      setDispatchPreset("custom");
+                      setCapabilityPools(nextPools);
+                      commitServerDraftPatch({
+                        dispatchSchemaVersion: 2,
+                        dispatchPreset: "custom",
+                        capabilityPools: nextPools,
+                        activityRouting: serverDraftRef.current.activityRouting,
+                      });
+                    }}
+                  />
 
-                      {(() => {
-                        const dispView = resolveModelAndEffortView(
-                          dispatcherAgent,
-                          dispatcherModel,
-                          dispatcherEffort,
-                        );
-                        const workerView = resolveModelAndEffortView(
-                          workerAgent,
-                          workerModel,
-                          workerEffort,
-                        );
-                        return (
-                          <>
-                            <div className="gs-model-matrix-row gs-model-matrix-row-default">
-                              <div className="gs-model-row-title">
-                                <span className="font-medium text-[var(--gs-text)]">
-                                  总控
-                                </span>
-                                <span className="text-[11px] gs-text-muted">
-                                  全局调度
-                                </span>
-                              </div>
-                              <div className="gs-model-matrix-fields gs-model-matrix-fields-default">
-                                <div className="gs-model-field gs-model-field-cli">
-                                  <span className="gs-model-field-label">CLI</span>
-                                  <StudioSelect
-                                    ariaLabel="总控 CLI"
-                                    testId="settings-dispatcher-agent"
-                                    value={dispatcherAgent}
-                                    disabled={!canManage}
-                                    onChange={(nextProvider) => {
-                                      const nextModel = shouldClearIncompatibleModel(
-                                        dispView.displayModelId,
-                                        dispatcherAgent,
-                                        nextProvider,
-                                      )
-                                        ? ""
-                                        : dispView.displayModelId;
-                                      const nextEffort =
-                                        nextModel === ""
-                                          ? ""
-                                          : reconcileEffortForModel(
-                                              dispView.displayEffort,
-                                              nextProvider,
-                                              nextModel,
-                                            );
-                                      setDispatcherAgent(nextProvider);
-                                      setDispatcherModel(nextModel);
-                                      setDispatcherEffort(nextEffort);
-                                      commitServerDraftPatch({
-                                        dispatcherAgent: nextProvider,
-                                        dispatcherModel: nextModel,
-                                        dispatcherEffort: nextEffort,
-                                      });
-                                    }}
-                                    options={knownAgentIds.map((id) => ({
-                                      value: id,
-                                      label: providerDisplayLabel(id),
-                                    }))}
-                                    className="w-full min-w-0"
-                                  />
-                                </div>
-                                <div className="gs-model-field gs-model-field-model">
-                                  <span className="gs-model-field-label">模型</span>
-                                  <ModelSelect
-                                    testId="settings-dispatcher-model"
-                                    ariaLabel="总控模型"
-                                    value={dispView.displayModelId}
-                                    models={dispatcherModelOptions}
-                                    emptyLabel="CLI 默认"
-                                    defaultModelHint={dispView.defaultModelHint}
-                                    disabled={!canManage}
-                                    onChange={(nextModel) => {
-                                      const nextEffort = reconcileEffortForModel(
-                                        dispView.displayEffort,
-                                        dispatcherAgent,
-                                        nextModel,
-                                      );
-                                      setDispatcherModel(nextModel);
-                                      setDispatcherEffort(nextEffort);
-                                      commitServerDraftPatch({
-                                        dispatcherModel: nextModel,
-                                        dispatcherEffort: nextEffort,
-                                      });
-                                    }}
-                                    className="w-full min-w-0"
-                                  />
-                                </div>
-                                <div className="gs-model-field gs-model-field-effort">
-                                  <span className="gs-model-field-label">档位</span>
-                                  <ModelEffortSelect
-                                    testId="settings-dispatcher-effort"
-                                    ariaLabel="总控模型档位"
-                                    value={dispView.displayEffort}
-                                    supportedEfforts={dispView.supportedEfforts}
-                                    defaultEffort={dispView.defaultEffort}
-                                    isModelExplicitlyUnsupported={
-                                      dispView.isModelExplicitlyUnsupported
-                                    }
-                                    emptyLabel="默认"
-                                    disabled={!canManage}
-                                    onChange={(nextEffort) => {
-                                      const nextModel =
-                                        dispatcherModel !== dispView.displayModelId
-                                          ? dispView.displayModelId
-                                          : dispatcherModel;
-                                      if (nextModel !== dispatcherModel) {
-                                        setDispatcherModel(nextModel);
-                                      }
-                                      setDispatcherEffort(nextEffort);
-                                      commitServerDraftPatch({
-                                        dispatcherModel: nextModel,
-                                        dispatcherEffort: nextEffort,
-                                      });
-                                    }}
-                                    className="w-full min-w-0"
-                                  />
-                                </div>
-                              </div>
-                            </div>
+                  <ActivityRoutingPanel
+                    providers={providers}
+                    providerSummaries={effectiveCatalog.providers}
+                    catalogModels={effectiveCatalog.models}
+                    capabilityPools={capabilityPools}
+                    activityRouting={activityRouting}
+                    modelFallbackPolicy={modelFallbackPolicy}
+                    quotaCooldowns={effectiveCooldowns}
+                    canManage={canManage}
+                    highlighted={
+                      highlightedAnchor === "settings-activity-routing-section"
+                    }
+                    onChangeActivityRouting={(nextActivities) => {
+                      setDispatchSchemaVersion(2);
+                      setDispatchPreset("custom");
+                      setActivityRouting(nextActivities);
+                      commitServerDraftPatch({
+                        dispatchSchemaVersion: 2,
+                        dispatchPreset: "custom",
+                        capabilityPools: serverDraftRef.current.capabilityPools,
+                        activityRouting: nextActivities,
+                      });
+                    }}
+                    onOpenSimulator={(act) => {
+                      setSimulatorActivity(act ?? "code_build");
+                      setSimulatorOpen(true);
+                    }}
+                  />
 
-                            <div className="gs-model-matrix-row gs-model-matrix-row-default">
-                              <div className="gs-model-row-title">
-                                <span className="font-medium text-[var(--gs-text)]">
-                                  默认 Worker
-                                </span>
-                                <span className="text-[11px] gs-text-muted">
-                                  后台执行
-                                </span>
-                              </div>
-                              <div className="gs-model-matrix-fields gs-model-matrix-fields-default">
-                                <div className="gs-model-field gs-model-field-cli">
-                                  <span className="gs-model-field-label">CLI</span>
-                                  <StudioSelect
-                                    ariaLabel="默认 Worker CLI"
-                                    testId="settings-worker-agent"
-                                    value={workerAgent}
-                                    disabled={!canManage}
-                                    onChange={(nextProvider) => {
-                                      const nextModel = shouldClearIncompatibleModel(
-                                        workerView.displayModelId,
-                                        workerAgent,
-                                        nextProvider,
-                                      )
-                                        ? ""
-                                        : workerView.displayModelId;
-                                      const nextEffort =
-                                        nextModel === ""
-                                          ? ""
-                                          : reconcileEffortForModel(
-                                              workerView.displayEffort,
-                                              nextProvider,
-                                              nextModel,
-                                            );
-                                      setWorkerAgent(nextProvider);
-                                      setWorkerModel(nextModel);
-                                      setWorkerEffort(nextEffort);
-                                      commitServerDraftPatch({
-                                        workerAgent: nextProvider,
-                                        workerModel: nextModel,
-                                        workerEffort: nextEffort,
-                                      });
-                                    }}
-                                    options={knownAgentIds.map((id) => ({
-                                      value: id,
-                                      label: providerDisplayLabel(id),
-                                    }))}
-                                    className="w-full min-w-0"
-                                  />
-                                </div>
-                                <div className="gs-model-field gs-model-field-model">
-                                  <span className="gs-model-field-label">模型</span>
-                                  <ModelSelect
-                                    testId="settings-worker-model"
-                                    ariaLabel="默认 Worker 模型"
-                                    value={workerView.displayModelId}
-                                    models={workerModelOptions}
-                                    emptyLabel="CLI 默认"
-                                    defaultModelHint={workerView.defaultModelHint}
-                                    disabled={!canManage}
-                                    onChange={(nextModel) => {
-                                      const nextEffort = reconcileEffortForModel(
-                                        workerView.displayEffort,
-                                        workerAgent,
-                                        nextModel,
-                                      );
-                                      setWorkerModel(nextModel);
-                                      setWorkerEffort(nextEffort);
-                                      commitServerDraftPatch({
-                                        workerModel: nextModel,
-                                        workerEffort: nextEffort,
-                                      });
-                                    }}
-                                    className="w-full min-w-0"
-                                  />
-                                </div>
-                                <div className="gs-model-field gs-model-field-effort">
-                                  <span className="gs-model-field-label">档位</span>
-                                  <ModelEffortSelect
-                                    testId="settings-worker-effort"
-                                    ariaLabel="默认 Worker 模型档位"
-                                    value={workerView.displayEffort}
-                                    supportedEfforts={workerView.supportedEfforts}
-                                    defaultEffort={workerView.defaultEffort}
-                                    isModelExplicitlyUnsupported={
-                                      workerView.isModelExplicitlyUnsupported
-                                    }
-                                    emptyLabel="默认"
-                                    disabled={!canManage}
-                                    onChange={(nextEffort) => {
-                                      const nextModel =
-                                        workerModel !== workerView.displayModelId
-                                          ? workerView.displayModelId
-                                          : workerModel;
-                                      if (nextModel !== workerModel) {
-                                        setWorkerModel(nextModel);
-                                      }
-                                      setWorkerEffort(nextEffort);
-                                      commitServerDraftPatch({
-                                        workerModel: nextModel,
-                                        workerEffort: nextEffort,
-                                      });
-                                    }}
-                                    className="w-full min-w-0"
-                                  />
-                                </div>
-                              </div>
-                            </div>
-                          </>
-                        );
-                      })()}
-                    </SettingsSection>
-
-                    <SettingsSection
-                      id="settings-task-routing-section"
-                      testId="settings-task-routing-card"
-                      title="按岗位分配"
-                      help={UI_HELP_COPY.taskRouting}
-                      highlighted={
-                        highlightedAnchor === "settings-task-routing-section"
-                      }
-                    >
-                      <div className="gs-model-matrix-head gs-model-matrix-row-routing">
-                        <span>研发岗位</span>
-                        <div className="gs-model-matrix-fields gs-model-matrix-fields-routing">
-                          <span>CLI</span>
-                          <span>模型</span>
-                          <span>档位</span>
-                        </div>
-                        <span className="text-right pr-2">备选</span>
-                      </div>
-
-                      {SCHEDULING_TASK_TYPE_META.map((meta) => {
-                        const rule = taskRouting[meta.id] ?? {
-                          enabled: true,
-                          providerId: "",
-                          modelId: "",
-                        };
-                        const effectiveProviderForRow =
-                          rule.providerId.trim() || workerAgent;
-                        const rowModelOptions = getModelsForProvider(
-                          effectiveProviderForRow,
-                        );
-                        const rowView = resolveModelAndEffortView(
-                          effectiveProviderForRow,
-                          rule.modelId,
-                          rule.effort,
-                          workerAgent,
-                          workerModel,
-                        );
-                        const rowFallbacks = rule.fallbacks ?? [];
-                        const isExpanded =
-                          Boolean(expandedTaskFallbacks[meta.id]) ||
-                          rowFallbacks.length > 0;
-                        return (
-                          <div
-                            key={meta.id}
-                            data-testid={`settings-task-routing-row-${meta.id}`}
-                            className="px-3.5 py-2.5 sm:px-4 space-y-2 text-xs"
-                          >
-                            <div className="gs-model-matrix-row gs-model-matrix-row-routing gs-model-matrix-row-inner">
-                              <div className="flex items-center justify-between gap-2 min-w-0 gs-model-routing-head-cell">
-                                <div className="flex items-center gap-2.5 min-w-0 shrink-0">
-                                  <SettingsSwitch
-                                    testId={`settings-task-routing-enabled-${meta.id}`}
-                                    ariaLabel={`启用${meta.label}路由`}
-                                    checked={rule.enabled}
-                                    disabled={!canManage}
-                                    onChange={(checked) => {
-                                      const next = {
-                                        ...serverDraftRef.current.taskRouting,
-                                        [meta.id]: {
-                                          ...serverDraftRef.current.taskRouting[meta.id],
-                                          enabled: checked,
-                                        },
-                                      };
-                                      setTaskRouting(next);
-                                      commitServerDraftPatch({ taskRouting: next });
-                                    }}
-                                  />
-                                  <span
-                                    title={`${meta.label} — ${meta.description}`}
-                                    className="font-medium text-[var(--gs-text)] whitespace-nowrap"
-                                  >
-                                    {meta.shortLabel}
-                                  </span>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedTaskFallbacks((prev) => ({
-                                      ...prev,
-                                      [meta.id]: !isExpanded,
-                                    }))
-                                  }
-                                  className="gs-model-fallback-btn-inline inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)] transition shrink-0"
-                                >
-                                  <StudioIcon
-                                    name={
-                                      isExpanded
-                                        ? "chevron-down"
-                                        : "chevron-right"
-                                    }
-                                    size="xs"
-                                  />
-                                  <span>
-                                    备选
-                                    {rowFallbacks.length > 0
-                                      ? ` · ${rowFallbacks.length}`
-                                      : ""}
-                                  </span>
-                                </button>
-                              </div>
-
-                              <div className="gs-model-matrix-fields gs-model-matrix-fields-routing">
-                                <div className="gs-model-field gs-model-field-cli">
-                                  <span className="gs-model-field-label">CLI</span>
-                                  <StudioSelect
-                                    testId={`settings-task-routing-provider-${meta.id}`}
-                                    ariaLabel={`${meta.label} CLI`}
-                                    value={rule.providerId}
-                                    disabled={!canManage || !rule.enabled}
-                                    onChange={(nextProvider) => {
-                                      const prevEffective =
-                                        rule.providerId.trim() || workerAgent;
-                                      const nextEffective =
-                                        nextProvider.trim() || workerAgent;
-                                      const incompatible =
-                                        shouldClearIncompatibleModel(
-                                          rowView.displayModelId,
-                                          prevEffective,
-                                          nextEffective,
-                                        );
-                                      const nextModel = incompatible
-                                        ? ""
-                                        : rowView.displayModelId;
-                                      const nextEffort = incompatible
-                                        ? ""
-                                        : reconcileEffortForModel(
-                                            rowView.displayEffort,
-                                            nextEffective,
-                                            nextModel,
-                                          );
-                                      const cur = {
-                                        ...serverDraftRef.current.taskRouting[meta.id],
-                                        providerId: nextProvider,
-                                        modelId: nextModel,
-                                      };
-                                      if (nextEffort) {
-                                        cur.effort = nextEffort;
-                                      } else {
-                                        delete cur.effort;
-                                      }
-                                      const next = {
-                                        ...serverDraftRef.current.taskRouting,
-                                        [meta.id]: cur,
-                                      };
-                                      setTaskRouting(next);
-                                      commitServerDraftPatch({ taskRouting: next });
-                                    }}
-                                    options={[
-                                      { value: "", label: "跟随默认" },
-                                      ...knownAgentIds.map((id) => ({
-                                        value: id,
-                                        label: providerDisplayLabel(id),
-                                      })),
-                                    ]}
-                                    className="w-full min-w-0"
-                                  />
-                                </div>
-
-                                <div className="gs-model-field gs-model-field-model">
-                                  <span className="gs-model-field-label">模型</span>
-                                  <ModelSelect
-                                    testId={`settings-task-routing-model-${meta.id}`}
-                                    ariaLabel={`${meta.label} 模型`}
-                                    value={rowView.displayModelId}
-                                    models={rowModelOptions}
-                                    emptyLabel="跟随默认"
-                                    defaultModelHint={rowView.defaultModelHint}
-                                    disabled={!canManage || !rule.enabled}
-                                    onChange={(val) => {
-                                      const nextEffort = reconcileEffortForModel(
-                                        rowView.displayEffort,
-                                        effectiveProviderForRow,
-                                        val,
-                                      );
-                                      const cur = {
-                                        ...serverDraftRef.current.taskRouting[meta.id],
-                                        modelId: val,
-                                      };
-                                      if (nextEffort) {
-                                        cur.effort = nextEffort;
-                                      } else {
-                                        delete cur.effort;
-                                      }
-                                      const next = {
-                                        ...serverDraftRef.current.taskRouting,
-                                        [meta.id]: cur,
-                                      };
-                                      setTaskRouting(next);
-                                      commitServerDraftPatch({ taskRouting: next });
-                                    }}
-                                    className="w-full min-w-0"
-                                  />
-                                </div>
-
-                                <div className="gs-model-field gs-model-field-effort">
-                                  <span className="gs-model-field-label">档位</span>
-                                  <ModelEffortSelect
-                                    testId={`settings-task-routing-effort-${meta.id}`}
-                                    ariaLabel={`${meta.label} 模型档位`}
-                                    value={rowView.displayEffort}
-                                    supportedEfforts={rowView.supportedEfforts}
-                                    defaultEffort={rowView.defaultEffort}
-                                    isModelExplicitlyUnsupported={
-                                      rowView.isModelExplicitlyUnsupported
-                                    }
-                                    emptyLabel="跟随默认"
-                                    disabled={!canManage || !rule.enabled}
-                                    onChange={(nextEffort) => {
-                                      const cur = {
-                                        ...serverDraftRef.current.taskRouting[meta.id],
-                                        modelId: rowView.displayModelId,
-                                      };
-                                      if (nextEffort) {
-                                        cur.effort = nextEffort;
-                                      } else {
-                                        delete cur.effort;
-                                      }
-                                      const next = {
-                                        ...serverDraftRef.current.taskRouting,
-                                        [meta.id]: cur,
-                                      };
-                                      setTaskRouting(next);
-                                      commitServerDraftPatch({ taskRouting: next });
-                                    }}
-                                    className="w-full min-w-0"
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="gs-model-fallback-btn-col flex items-center justify-end">
-                                <button
-                                  type="button"
-                                  data-testid={`settings-task-routing-fallbacks-toggle-${meta.id}`}
-                                  onClick={() =>
-                                    setExpandedTaskFallbacks((prev) => ({
-                                      ...prev,
-                                      [meta.id]: !isExpanded,
-                                    }))
-                                  }
-                                  className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)] transition whitespace-nowrap"
-                                >
-                                  <StudioIcon
-                                    name={
-                                      isExpanded
-                                        ? "chevron-down"
-                                        : "chevron-right"
-                                    }
-                                    size="xs"
-                                  />
-                                  <span>
-                                    备选
-                                    {rowFallbacks.length > 0
-                                      ? ` · ${rowFallbacks.length}`
-                                      : ""}
-                                  </span>
-                                </button>
-                              </div>
-                            </div>
-
-                            {isExpanded && (
-                              <div className="gs-model-fallback-panel space-y-1.5 pt-1">
-                                {rowFallbacks.map((fb, idx) => {
-                                  const fbModels = getModelsForProvider(
-                                    fb.providerId,
-                                  );
-                                  const fbView = resolveModelAndEffortView(
-                                    fb.providerId,
-                                    fb.modelId,
-                                    fb.effort,
-                                  );
-                                  const fbTier = fbView.displayModelId
-                                    ? inferModelCapabilityTier(
-                                        fbView.displayModelId,
-                                      )
-                                    : null;
-                                  const isWeakForTask = Boolean(
-                                    fbTier &&
-                                      (fbTier === "free" ||
-                                        compareCapabilityTiers(
-                                          fbTier,
-                                          meta.recommendedTier,
-                                        ) < 0),
-                                  );
-                                  return (
-                                    <div
-                                      key={`${meta.id}-fb-${idx}`}
-                                      className="gs-model-fallback-row"
-                                    >
-                                      <span className="text-[10.5px] gs-text-muted w-5 shrink-0 tabular-nums">
-                                        #{idx + 1}
-                                      </span>
-                                      <div className="gs-model-matrix-fields gs-model-matrix-fields-fallback">
-                                        <div className="gs-model-field gs-model-field-cli">
-                                          <span className="gs-model-field-label">
-                                            CLI
-                                          </span>
-                                          <StudioSelect
-                                            testId={`settings-task-routing-fallback-provider-${meta.id}-${idx}`}
-                                            ariaLabel={`${meta.label} 备选 ${idx + 1} CLI`}
-                                            value={fb.providerId}
-                                            disabled={!canManage || !rule.enabled}
-                                            size="sm"
-                                            onChange={(nextProv) => {
-                                              const incompatible =
-                                                shouldClearIncompatibleModel(
-                                                  fbView.displayModelId,
-                                                  fb.providerId,
-                                                  nextProv,
-                                                );
-                                              const nextModel = incompatible
-                                                ? ""
-                                                : fbView.displayModelId;
-                                              const nextEffort = incompatible
-                                                ? ""
-                                                : reconcileEffortForModel(
-                                                    fbView.displayEffort,
-                                                    nextProv,
-                                                    nextModel,
-                                                  );
-                                              const list = [
-                                                ...(serverDraftRef.current
-                                                  .taskRouting[meta.id]
-                                                  ?.fallbacks ??
-                                                  rule.fallbacks ??
-                                                  []),
-                                              ];
-                                              const base = list[idx] ?? fb;
-                                              const entry = {
-                                                ...base,
-                                                providerId: nextProv,
-                                                modelId: nextModel,
-                                              };
-                                              if (nextEffort) {
-                                                entry.effort = nextEffort;
-                                              } else {
-                                                delete entry.effort;
-                                              }
-                                              list[idx] = entry;
-                                              const next = {
-                                                ...serverDraftRef.current.taskRouting,
-                                                [meta.id]: {
-                                                  ...serverDraftRef.current.taskRouting[meta.id],
-                                                  fallbacks: list,
-                                                },
-                                              };
-                                              serverDraftRef.current = {
-                                                ...serverDraftRef.current,
-                                                taskRouting: next,
-                                              };
-                                              setTaskRouting(next);
-                                              if (
-                                                nextModel.trim() !== "" ||
-                                                fb.modelId.trim() !== ""
-                                              ) {
-                                                commitServerDraftPatch({
-                                                  taskRouting: next,
-                                                });
-                                              }
-                                            }}
-                                            options={knownAgentIds.map((id) => ({
-                                              value: id,
-                                              label: providerDisplayLabel(id),
-                                            }))}
-                                            className="w-full min-w-0"
-                                          />
-                                        </div>
-                                        <div className="gs-model-field gs-model-field-model">
-                                          <span className="gs-model-field-label">
-                                            模型
-                                          </span>
-                                          <ModelSelect
-                                            testId={`settings-task-routing-fallback-model-${meta.id}-${idx}`}
-                                            ariaLabel={`${meta.label} 备选 ${idx + 1} 模型`}
-                                            value={fbView.displayModelId}
-                                            models={fbModels}
-                                            emptyLabel="选择备选模型"
-                                            defaultModelHint={
-                                              fbView.defaultModelHint
-                                            }
-                                            disabled={!canManage || !rule.enabled}
-                                            size="sm"
-                                            onChange={(val) => {
-                                              const nextEffort =
-                                                reconcileEffortForModel(
-                                                  fbView.displayEffort,
-                                                  fb.providerId,
-                                                  val,
-                                                );
-                                              const list = [
-                                                ...(serverDraftRef.current
-                                                  .taskRouting[meta.id]
-                                                  ?.fallbacks ??
-                                                  rule.fallbacks ??
-                                                  []),
-                                              ];
-                                              const base = list[idx] ?? fb;
-                                              const entry = {
-                                                ...base,
-                                                providerId:
-                                                  base.providerId ||
-                                                  fb.providerId,
-                                                modelId: val,
-                                              };
-                                              if (nextEffort) {
-                                                entry.effort = nextEffort;
-                                              } else {
-                                                delete entry.effort;
-                                              }
-                                              list[idx] = entry;
-                                              const next = {
-                                                ...serverDraftRef.current.taskRouting,
-                                                [meta.id]: {
-                                                  ...serverDraftRef.current.taskRouting[meta.id],
-                                                  fallbacks: list,
-                                                },
-                                              };
-                                              serverDraftRef.current = {
-                                                ...serverDraftRef.current,
-                                                taskRouting: next,
-                                              };
-                                              setTaskRouting(next);
-                                              if (
-                                                val.trim() !== "" ||
-                                                fb.modelId.trim() !== ""
-                                              ) {
-                                                commitServerDraftPatch({
-                                                  taskRouting: next,
-                                                });
-                                              }
-                                            }}
-                                            className="w-full min-w-0"
-                                          />
-                                        </div>
-                                        <div className="gs-model-field gs-model-field-effort">
-                                          <span className="gs-model-field-label">
-                                            档位
-                                          </span>
-                                          <ModelEffortSelect
-                                            testId={`settings-task-routing-fallback-effort-${meta.id}-${idx}`}
-                                            ariaLabel={`${meta.label} 备选 ${idx + 1} 模型档位`}
-                                            value={fbView.displayEffort}
-                                            supportedEfforts={
-                                              fbView.supportedEfforts
-                                            }
-                                            defaultEffort={fbView.defaultEffort}
-                                            isModelExplicitlyUnsupported={
-                                              fbView.isModelExplicitlyUnsupported
-                                            }
-                                            emptyLabel="默认"
-                                            disabled={!canManage || !rule.enabled}
-                                            size="sm"
-                                            onChange={(nextEffort) => {
-                                              const list = [
-                                                ...(serverDraftRef.current
-                                                  .taskRouting[meta.id]
-                                                  ?.fallbacks ??
-                                                  rule.fallbacks ??
-                                                  []),
-                                              ];
-                                              const base = list[idx] ?? fb;
-                                              const entry = {
-                                                ...base,
-                                                providerId:
-                                                  base.providerId ||
-                                                  fb.providerId,
-                                                modelId: fbView.displayModelId,
-                                              };
-                                              if (nextEffort) {
-                                                entry.effort = nextEffort;
-                                              } else {
-                                                delete entry.effort;
-                                              }
-                                              list[idx] = entry;
-                                              const next = {
-                                                ...serverDraftRef.current.taskRouting,
-                                                [meta.id]: {
-                                                  ...serverDraftRef.current.taskRouting[meta.id],
-                                                  fallbacks: list,
-                                                },
-                                              };
-                                              serverDraftRef.current = {
-                                                ...serverDraftRef.current,
-                                                taskRouting: next,
-                                              };
-                                              setTaskRouting(next);
-                                              if (
-                                                fbView.displayModelId.trim() !==
-                                                ""
-                                              ) {
-                                                commitServerDraftPatch({
-                                                  taskRouting: next,
-                                                });
-                                              }
-                                            }}
-                                            className="w-full min-w-0"
-                                          />
-                                        </div>
-                                      </div>
-                                      <div className="flex items-center justify-end gap-1.5 shrink-0">
-                                        {isWeakForTask && (
-                                          <span
-                                            data-testid={`settings-task-routing-fallback-weak-warn-${meta.id}-${idx}`}
-                                            className="gs-badge gs-badge-warning text-[10px] shrink-0"
-                                          >
-                                            低于底线
-                                          </span>
-                                        )}
-                                        {canManage && (
-                                          <button
-                                            type="button"
-                                            aria-label="删除备选模型"
-                                            onClick={() => {
-                                              const nextList = (
-                                                serverDraftRef.current
-                                                  .taskRouting[meta.id]
-                                                  ?.fallbacks ??
-                                                rule.fallbacks ??
-                                                []
-                                              ).filter((_, j) => j !== idx);
-                                              const next = {
-                                                ...serverDraftRef.current.taskRouting,
-                                                [meta.id]: {
-                                                  ...serverDraftRef.current.taskRouting[meta.id],
-                                                  fallbacks:
-                                                    nextList.length > 0
-                                                      ? nextList
-                                                      : undefined,
-                                                },
-                                              };
-                                              serverDraftRef.current = {
-                                                ...serverDraftRef.current,
-                                                taskRouting: next,
-                                              };
-                                              setTaskRouting(next);
-                                              if (fb.modelId.trim() !== "") {
-                                                commitServerDraftPatch({
-                                                  taskRouting: next,
-                                                });
-                                              }
-                                            }}
-                                            className="gs-icon-btn rounded-md p-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
-                                          >
-                                            <StudioIcon name="close" size="xs" />
-                                          </button>
-                                        )}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                                {canManage && (
-                                  <button
-                                    type="button"
-                                    data-testid={`settings-task-routing-fallback-add-${meta.id}`}
-                                    disabled={
-                                      !rule.enabled || rowFallbacks.length >= 6
-                                    }
-                                    onClick={() => {
-                                      const defaultProv =
-                                        knownAgentIds.find(
-                                          (id) =>
-                                            id !== effectiveProviderForRow,
-                                        ) ?? effectiveProviderForRow;
-                                      const cur =
-                                        serverDraftRef.current.taskRouting[meta.id] ?? {
-                                          enabled: true,
-                                          providerId: "",
-                                          modelId: "",
-                                        };
-                                      const existing = cur.fallbacks ?? [];
-                                      const next = {
-                                        ...serverDraftRef.current.taskRouting,
-                                        [meta.id]: {
-                                          ...cur,
-                                          fallbacks: [
-                                            ...existing,
-                                            {
-                                              providerId: defaultProv,
-                                              modelId: "",
-                                            },
-                                          ],
-                                        },
-                                      };
-                                      serverDraftRef.current = {
-                                        ...serverDraftRef.current,
-                                        taskRouting: next,
-                                      };
-                                      setTaskRouting(next);
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-medium gs-text-muted hover:text-[var(--gs-text)] hover:bg-[var(--gs-surface-subtle)] disabled:opacity-40 transition"
-                                  >
-                                    + 添加备选
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </SettingsSection>
-                  </div>
-                </>
+                  {simulatorOpen && (
+                    <Suspense fallback={null}>
+                      <DispatchSimulatorDialog
+                        open={simulatorOpen}
+                        initialActivity={simulatorActivity}
+                        providers={effectiveCatalog.providers}
+                        models={effectiveCatalog.models}
+                        onClose={() => setSimulatorOpen(false)}
+                      />
+                    </Suspense>
+                  )}
+                </div>
               )}
 
               {section === "dispatch" && (
@@ -3656,7 +2846,7 @@ export function StudioSettingsView() {
                                       flushProviderQuota(item.providerId);
                                     }
                                   }}
-                                  className="gs-input h-7 w-28 rounded-lg border px-2 text-xs"
+                                  className="gs-input h-7 w-36 rounded-lg border px-2 text-xs"
                                 />
                                 <input
                                   type="number"
@@ -3820,6 +3010,92 @@ export function StudioSettingsView() {
                     )}
                   </SettingsSection>
 
+                  <SettingsSection
+                    id="settings-quota-cooldowns-section"
+                    testId="settings-quota-cooldowns-card"
+                    title="限额冷却池"
+                    help={UI_HELP_COPY.quotaCooldownPool}
+                    highlighted={
+                      highlightedAnchor === "settings-quota-cooldowns-section"
+                    }
+                  >
+                    {effectiveCooldowns.length === 0 ? (
+                      <div className="px-4 py-3 text-xs gs-text-muted">
+                        当前无处于冷却期的订阅池
+                      </div>
+                    ) : (
+                      effectiveCooldowns.map((cd) => {
+                        const remainMin = Math.max(
+                          1,
+                          Math.ceil((cd.cooldownUntil - Date.now()) / 60_000),
+                        );
+                        return (
+                          <div
+                            key={cd.quotaPoolKey}
+                            data-testid={`settings-cooldown-row-${cd.quotaPoolKey}`}
+                            className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
+                          >
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <span className="font-mono font-medium text-[var(--gs-text-strong)] truncate">
+                                  {cd.quotaPoolKey}
+                                </span>
+                                <span className="gs-badge gs-badge-warning px-1.5 py-0 text-[10px]">
+                                  约 {remainMin} 分钟
+                                </span>
+                                {cd.resetHint && (
+                                  <span className="text-[10.5px] gs-text-muted">
+                                    {cd.resetHint}
+                                  </span>
+                                )}
+                              </div>
+                              {cd.lastError && (
+                                <div className="text-[11px] gs-text-muted truncate max-w-[520px]">
+                                  {cd.lastError}
+                                </div>
+                              )}
+                            </div>
+                            {canManage && (
+                              <button
+                                type="button"
+                                data-testid={`settings-quota-cooldown-reset-${cd.quotaPoolKey}`}
+                                disabled={clearingCooldownPool === cd.quotaPoolKey}
+                                onClick={async () => {
+                                  if (typeof api.clearQuotaCooldown !== "function") return;
+                                  setClearingCooldownPool(cd.quotaPoolKey);
+                                  try {
+                                    const res = await api.clearQuotaCooldown(
+                                      cd.quotaPoolKey,
+                                    );
+                                    setCooldownsOverride(res.cooldowns);
+                                    if (typeof api.getSubscriptionUsage === "function") {
+                                      const usageRes = await api.getSubscriptionUsage();
+                                      if (usageRes?.usage) {
+                                        setSubscriptionUsageSnapshot(usageRes.usage);
+                                      }
+                                    }
+                                    setNotice(`已解除订阅池「${cd.quotaPoolKey}」冷却。`);
+                                  } catch (err) {
+                                    setError(
+                                      err instanceof Error ? err.message : "解除冷却失败",
+                                    );
+                                  } finally {
+                                    setClearingCooldownPool(null);
+                                  }
+                                }}
+                                className="gs-btn-ghost shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
+                              >
+                                {clearingCooldownPool === cd.quotaPoolKey
+                                  ? "解除中…"
+                                  : "解除冷却"}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </SettingsSection>
+
                   <div className="space-y-6">
                     <SettingsSection
                       id="settings-budget-section"
@@ -3895,19 +3171,19 @@ export function StudioSettingsView() {
                     <SettingsSection
                       id="settings-model-failover-section"
                       testId="settings-model-failover-card"
-                      title="限额自动切换"
+                      title="回退与容灾策略"
                       highlighted={
                         highlightedAnchor === "settings-model-failover-section"
                       }
                     >
                       <SettingsRow
-                        label="额度上限自动切换"
+                        label="启用限额自动回退"
                         help={UI_HELP_COPY.quotaFailover}
                         helpTestId="settings-help-quota-failover"
                       >
                         <SettingsSwitch
                           testId="settings-failover-enabled"
-                          ariaLabel="额度上限自动切换"
+                          ariaLabel="启用限额自动回退"
                           checked={modelFallbackPolicy.enabled}
                           disabled={!canManage}
                           onChange={(checked) => {
@@ -3922,12 +3198,12 @@ export function StudioSettingsView() {
                       </SettingsRow>
 
                       <SettingsRow
-                        label="跨 CLI 同款接力"
+                        label="同款模型跨 CLI 接力"
                         help={UI_HELP_COPY.crossCliRelay}
                       >
                         <SettingsSwitch
                           testId="settings-failover-cross-cli"
-                          ariaLabel="跨 CLI 同款接力"
+                          ariaLabel="同款模型跨 CLI 接力"
                           checked={
                             modelFallbackPolicy.autoSameModelCrossProvider
                           }
@@ -3944,18 +3220,60 @@ export function StudioSettingsView() {
                       </SettingsRow>
 
                       <SettingsRow
-                        label="严格能力底线"
+                        label="严格能力与档位保护"
                         help={UI_HELP_COPY.strictTierFloor}
                       >
                         <SettingsSwitch
                           testId="settings-failover-strict-floor"
-                          ariaLabel="严格能力底线"
+                          ariaLabel="严格能力与档位保护"
                           checked={modelFallbackPolicy.strictCapabilityFloor}
                           disabled={!canManage || !modelFallbackPolicy.enabled}
                           onChange={(checked) => {
                             const next = {
                               ...serverDraftRef.current.modelFallbackPolicy,
                               strictCapabilityFloor: checked,
+                            };
+                            setModelFallbackPolicy(next);
+                            commitServerDraftPatch({ modelFallbackPolicy: next });
+                          }}
+                        />
+                      </SettingsRow>
+
+                      <SettingsRow
+                        label="同档耗尽时允许向上借档"
+                        help={UI_HELP_COPY.upwardTierBorrow}
+                      >
+                        <SettingsSwitch
+                          testId="settings-failover-upward-borrow"
+                          ariaLabel="同档耗尽时允许向上借档"
+                          checked={modelFallbackPolicy.allowUpwardTierBorrow}
+                          disabled={!canManage || !modelFallbackPolicy.enabled}
+                          onChange={(checked) => {
+                            const next = {
+                              ...serverDraftRef.current.modelFallbackPolicy,
+                              allowUpwardTierBorrow: checked,
+                            };
+                            setModelFallbackPolicy(next);
+                            commitServerDraftPatch({ modelFallbackPolicy: next });
+                          }}
+                        />
+                      </SettingsRow>
+
+                      <SettingsRow
+                        label="连续 429 限流自动视同冷却"
+                        help={UI_HELP_COPY.repeated429Cooldown}
+                      >
+                        <SettingsSwitch
+                          testId="settings-failover-429-cooldown"
+                          ariaLabel="连续 429 限流自动视同冷却"
+                          checked={
+                            modelFallbackPolicy.treatRepeatedRateLimitAsCooldown
+                          }
+                          disabled={!canManage || !modelFallbackPolicy.enabled}
+                          onChange={(checked) => {
+                            const next = {
+                              ...serverDraftRef.current.modelFallbackPolicy,
+                              treatRepeatedRateLimitAsCooldown: checked,
                             };
                             setModelFallbackPolicy(next);
                             commitServerDraftPatch({ modelFallbackPolicy: next });
@@ -3993,315 +3311,23 @@ export function StudioSettingsView() {
                         />
                       </SettingsRow>
 
-                      <div className="px-4 py-3 space-y-2 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--gs-text)]">
-                            <span>全局备选链</span>
-                            <StudioHelpTip
-                              title={UI_HELP_COPY.globalFallbackChain.title}
-                              content={UI_HELP_COPY.globalFallbackChain.body}
-                            />
-                          </span>
-                          {canManage && (
-                            <button
-                              type="button"
-                              data-testid="settings-global-fallback-add"
-                              disabled={
-                                !modelFallbackPolicy.enabled ||
-                                modelFallbackPolicy.globalFallbacks.length >= 8
-                              }
-                              onClick={() => {
-                                const next = {
-                                  ...serverDraftRef.current.modelFallbackPolicy,
-                                  globalFallbacks: [
-                                    ...serverDraftRef.current.modelFallbackPolicy.globalFallbacks,
-                                    {
-                                      providerId:
-                                        knownAgentIds[0] ?? "antigravity",
-                                      modelId: "",
-                                    },
-                                  ],
-                                };
-                                serverDraftRef.current = {
-                                  ...serverDraftRef.current,
-                                  modelFallbackPolicy: next,
-                                };
-                                setModelFallbackPolicy(next);
-                              }}
-                              className="gs-btn-ghost rounded-lg px-2.5 py-0.5 text-[11px] font-medium disabled:opacity-40"
-                            >
-                              + 添加
-                            </button>
-                          )}
-                        </div>
-
-                        {modelFallbackPolicy.globalFallbacks.length > 0 && (
-                          <div className="space-y-1.5 pt-0.5">
-                            {modelFallbackPolicy.globalFallbacks.map(
-                              (fb, idx) => {
-                                const fbModels = getModelsForProvider(
-                                  fb.providerId,
-                                );
-                                const fbView = resolveModelAndEffortView(
-                                  fb.providerId,
-                                  fb.modelId,
-                                  fb.effort,
-                                );
-                                return (
-                                  <div
-                                    key={`global-fb-${idx}`}
-                                    className="gs-model-fallback-row"
-                                  >
-                                    <span className="text-[10.5px] gs-text-muted w-5 shrink-0 tabular-nums">
-                                      #{idx + 1}
-                                    </span>
-                                    <div className="gs-model-matrix-fields gs-model-matrix-fields-fallback">
-                                      <div className="gs-model-field gs-model-field-cli">
-                                        <span className="gs-model-field-label">
-                                          CLI
-                                        </span>
-                                        <StudioSelect
-                                          testId={`settings-global-fallback-provider-${idx}`}
-                                          ariaLabel={`全局备选 ${idx + 1} CLI`}
-                                          value={fb.providerId}
-                                          disabled={
-                                            !canManage ||
-                                            !modelFallbackPolicy.enabled
-                                          }
-                                          size="sm"
-                                          onChange={(nextProv) => {
-                                            const incompatible =
-                                              shouldClearIncompatibleModel(
-                                                fbView.displayModelId,
-                                                fb.providerId,
-                                                nextProv,
-                                              );
-                                            const nextModel = incompatible
-                                              ? ""
-                                              : fbView.displayModelId;
-                                            const nextEffort = incompatible
-                                              ? ""
-                                              : reconcileEffortForModel(
-                                                  fbView.displayEffort,
-                                                  nextProv,
-                                                  nextModel,
-                                                );
-                                            const list = [
-                                              ...(serverDraftRef.current
-                                                .modelFallbackPolicy
-                                                .globalFallbacks ??
-                                                modelFallbackPolicy.globalFallbacks ??
-                                                []),
-                                            ];
-                                            const base = list[idx] ?? fb;
-                                            const entry = {
-                                              ...base,
-                                              providerId: nextProv,
-                                              modelId: nextModel,
-                                            };
-                                            if (nextEffort) {
-                                              entry.effort = nextEffort;
-                                            } else {
-                                              delete entry.effort;
-                                            }
-                                            list[idx] = entry;
-                                            const nextPolicy = {
-                                              ...serverDraftRef.current.modelFallbackPolicy,
-                                              globalFallbacks: list,
-                                            };
-                                            serverDraftRef.current = {
-                                              ...serverDraftRef.current,
-                                              modelFallbackPolicy: nextPolicy,
-                                            };
-                                            setModelFallbackPolicy(nextPolicy);
-                                            if (
-                                              nextModel.trim() !== "" ||
-                                              fb.modelId.trim() !== ""
-                                            ) {
-                                              commitServerDraftPatch({
-                                                modelFallbackPolicy: nextPolicy,
-                                              });
-                                            }
-                                          }}
-                                          options={knownAgentIds.map((id) => ({
-                                            value: id,
-                                            label: providerDisplayLabel(id),
-                                          }))}
-                                          className="w-full min-w-0"
-                                        />
-                                      </div>
-                                      <div className="gs-model-field gs-model-field-model">
-                                        <span className="gs-model-field-label">
-                                          模型
-                                        </span>
-                                        <ModelSelect
-                                          testId={`settings-global-fallback-model-${idx}`}
-                                          ariaLabel={`全局备选 ${idx + 1} 模型`}
-                                          value={fbView.displayModelId}
-                                          models={fbModels}
-                                          emptyLabel="选择备选模型"
-                                          defaultModelHint={
-                                            fbView.defaultModelHint
-                                          }
-                                          disabled={
-                                            !canManage ||
-                                            !modelFallbackPolicy.enabled
-                                          }
-                                          size="sm"
-                                          onChange={(val) => {
-                                            const nextEffort =
-                                              reconcileEffortForModel(
-                                                fbView.displayEffort,
-                                                fb.providerId,
-                                                val,
-                                              );
-                                            const list = [
-                                              ...(serverDraftRef.current
-                                                .modelFallbackPolicy
-                                                .globalFallbacks ??
-                                                modelFallbackPolicy.globalFallbacks ??
-                                                []),
-                                            ];
-                                            const base = list[idx] ?? fb;
-                                            const entry = {
-                                              ...base,
-                                              providerId:
-                                                base.providerId ||
-                                                fb.providerId,
-                                              modelId: val,
-                                            };
-                                            if (nextEffort) {
-                                              entry.effort = nextEffort;
-                                            } else {
-                                              delete entry.effort;
-                                            }
-                                            list[idx] = entry;
-                                            const nextPolicy = {
-                                              ...serverDraftRef.current.modelFallbackPolicy,
-                                              globalFallbacks: list,
-                                            };
-                                            serverDraftRef.current = {
-                                              ...serverDraftRef.current,
-                                              modelFallbackPolicy: nextPolicy,
-                                            };
-                                            setModelFallbackPolicy(nextPolicy);
-                                            if (
-                                              val.trim() !== "" ||
-                                              fb.modelId.trim() !== ""
-                                            ) {
-                                              commitServerDraftPatch({
-                                                modelFallbackPolicy: nextPolicy,
-                                              });
-                                            }
-                                          }}
-                                          className="w-full min-w-0"
-                                        />
-                                      </div>
-                                      <div className="gs-model-field gs-model-field-effort">
-                                        <span className="gs-model-field-label">
-                                          档位
-                                        </span>
-                                        <ModelEffortSelect
-                                          testId={`settings-global-fallback-effort-${idx}`}
-                                          ariaLabel={`全局备选 ${idx + 1} 模型档位`}
-                                          value={fbView.displayEffort}
-                                          supportedEfforts={
-                                            fbView.supportedEfforts
-                                          }
-                                          defaultEffort={fbView.defaultEffort}
-                                          isModelExplicitlyUnsupported={
-                                            fbView.isModelExplicitlyUnsupported
-                                          }
-                                          emptyLabel="默认"
-                                          disabled={
-                                            !canManage ||
-                                            !modelFallbackPolicy.enabled
-                                          }
-                                          size="sm"
-                                          onChange={(nextEffort) => {
-                                            const list = [
-                                              ...(serverDraftRef.current
-                                                .modelFallbackPolicy
-                                                .globalFallbacks ??
-                                                modelFallbackPolicy.globalFallbacks ??
-                                                []),
-                                            ];
-                                            const base = list[idx] ?? fb;
-                                            const entry = {
-                                              ...base,
-                                              providerId:
-                                                base.providerId ||
-                                                fb.providerId,
-                                              modelId: fbView.displayModelId,
-                                            };
-                                            if (nextEffort) {
-                                              entry.effort = nextEffort;
-                                            } else {
-                                              delete entry.effort;
-                                            }
-                                            list[idx] = entry;
-                                            const nextPolicy = {
-                                              ...serverDraftRef.current.modelFallbackPolicy,
-                                              globalFallbacks: list,
-                                            };
-                                            serverDraftRef.current = {
-                                              ...serverDraftRef.current,
-                                              modelFallbackPolicy: nextPolicy,
-                                            };
-                                            setModelFallbackPolicy(nextPolicy);
-                                            if (
-                                              fbView.displayModelId.trim() !==
-                                              ""
-                                            ) {
-                                              commitServerDraftPatch({
-                                                modelFallbackPolicy: nextPolicy,
-                                              });
-                                            }
-                                          }}
-                                          className="w-full min-w-0"
-                                        />
-                                      </div>
-                                    </div>
-                                    <div className="flex items-center justify-end shrink-0">
-                                      {canManage && (
-                                        <button
-                                          type="button"
-                                          aria-label="移除全局备选"
-                                          onClick={() => {
-                                            const nextPolicy = {
-                                              ...serverDraftRef.current.modelFallbackPolicy,
-                                              globalFallbacks: (
-                                                serverDraftRef.current
-                                                  .modelFallbackPolicy
-                                                  .globalFallbacks ??
-                                                modelFallbackPolicy.globalFallbacks ??
-                                                []
-                                              ).filter((_, j) => j !== idx),
-                                            };
-                                            serverDraftRef.current = {
-                                              ...serverDraftRef.current,
-                                              modelFallbackPolicy: nextPolicy,
-                                            };
-                                            setModelFallbackPolicy(nextPolicy);
-                                            if (fb.modelId.trim() !== "") {
-                                              commitServerDraftPatch({
-                                                modelFallbackPolicy: nextPolicy,
-                                              });
-                                            }
-                                          }}
-                                          className="gs-icon-btn rounded-md p-1 text-[11px] gs-text-muted hover:text-[var(--gs-text)]"
-                                        >
-                                          <StudioIcon name="close" size="xs" />
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              },
-                            )}
-                          </div>
-                        )}
-                      </div>
+                      <SettingsRow
+                        label="能力档位梯队"
+                        hint="首选模型与有序回退链已统一收口至「CLI 与模型」的 5 条能力档位梯队"
+                      >
+                        <button
+                          type="button"
+                          data-testid="settings-goto-capability-ladders"
+                          onClick={() => {
+                            setSection("models");
+                            setLocalAnchorId("settings-capability-ladders-section");
+                          }}
+                          className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11.5px] font-medium"
+                        >
+                          <span>前往调整能力梯队</span>
+                          <StudioIcon name="arrow-right" size="xs" />
+                        </button>
+                      </SettingsRow>
                     </SettingsSection>
                   </div>
                 </>

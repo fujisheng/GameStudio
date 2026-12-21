@@ -152,6 +152,9 @@ export default defineConfig({
           if (/\/node_modules\/lucide-react\//.test(norm)) {
             return "vendor-icons";
           }
+          if (/\/node_modules\/zod\//.test(norm)) {
+            return "vendor-zod";
+          }
           return undefined;
         },
       },

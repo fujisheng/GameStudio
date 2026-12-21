@@ -251,7 +251,14 @@ describe("Coordinator Mid-Turn Model Switch UI Feedback (TDD)", () => {
     const settingsView = await screen.findByTestId("studio-settings-view");
     await user.click(within(settingsView).getByTestId("settings-nav-models"));
 
-    const dispModel = within(settingsView).getByTestId("settings-dispatcher-model");
+    await user.click(
+      within(settingsView).getByTestId(
+        "settings-activity-override-toggle-dispatch_coordinate",
+      ),
+    );
+    const dispModel = within(settingsView).getByTestId(
+      "settings-activity-preferred-model-dispatch_coordinate",
+    );
     await selectStudioOption(user, dispModel, "opencode-go/qwen3.8-max");
 
     await waitFor(() => {

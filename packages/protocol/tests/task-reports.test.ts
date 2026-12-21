@@ -453,7 +453,7 @@ describe("Wiki admission & structured task report protocol schemas", () => {
     expect(normalizeTaskReportType("调研评估")).toBe("research_evaluation");
     expect(normalizeTaskReportType("unknown_type")).toBeNull();
 
-    // 1. 分类优先级：显式 reportType > typedData 领域命中 > taskType + 岗位/标题启发式
+    // 1. 分类优先级：显式 reportType > typedData 领域命中 > taskType + 任务活动/标题启发式
     expect(
       resolveTaskReportType({
         explicitReportType: "qa_verification",
