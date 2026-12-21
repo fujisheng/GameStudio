@@ -85,6 +85,12 @@ import { StudioHelpTip } from "./ui/StudioHelpTip";
 import { MobileActionOverflowMenu } from "./ui/MobileActionOverflowMenu";
 import { UI_HELP_COPY } from "../lib/ui-help-copy";
 import { useScrollFeather } from "../lib/use-scroll-feather";
+import {
+  getCachedReportAnnotationCounts,
+  getCachedTaskReports,
+  setCachedReportAnnotationCounts,
+  setCachedTaskReports,
+} from "../lib/view-cache";
 
 interface ProjectTaskReportsViewProps {
   projectId: string;
@@ -244,10 +250,15 @@ export function ProjectTaskReportsView({
   const selectedTaskReportIdRef = useRef(selectedTaskReportId);
   selectedTaskReportIdRef.current = selectedTaskReportId;
 
-  const [data, setData] = useState<ProjectTaskReportsResponse | null>(null);
+  const initialCachedReports = getCachedTaskReports(projectId);
+  const [data, setData] = useState<ProjectTaskReportsResponse | null>(
+    () => initialCachedReports,
+  );
   const dataRef = useRef<ProjectTaskReportsResponse | null>(null);
   dataRef.current = data;
-  const loadedReportsProjectRef = useRef<string | null>(null);
+  const loadedReportsProjectRef = useRef<string | null>(
+    initialCachedReports ? projectId : null,
+  );
   const reportsReqSeqRef = useRef(0);
   const countsReqSeqRef = useRef(0);
   const [loading, setLoading] = useState(false);
@@ -344,7 +355,7 @@ export function ProjectTaskReportsView({
   >(null);
   const [annotationCountsMap, setAnnotationCountsMap] = useState<
     Record<string, ReportAnnotationCountEntry>
-  >({});
+  >(() => getCachedReportAnnotationCounts(projectId) ?? {});
   const [flashedSectionKey, setFlashedSectionKey] = useState<string | null>(
     null,
   );
@@ -399,6 +410,7 @@ export function ProjectTaskReportsView({
           return;
         }
         loadedReportsProjectRef.current = pid;
+        setCachedTaskReports(pid, res);
         setData((prev) => preserveIfUnchanged(prev, res));
         setError(null);
         reportProjectSubviewSignals?.(pid, {
@@ -472,6 +484,7 @@ export function ProjectTaskReportsView({
       for (const entry of res?.counts ?? []) {
         map[makeAnnotationCountKey(entry.targetKind, entry.targetKey)] = entry;
       }
+      setCachedReportAnnotationCounts(pid, map);
       setAnnotationCountsMap((prev) => preserveIfUnchanged(prev, map));
     } catch {
       // 忽略批注计数加载失败以保证主报告流不受阻
@@ -501,10 +514,12 @@ export function ProjectTaskReportsView({
   useEffect(() => {
     if (prevProjectIdRef.current !== projectId) {
       prevProjectIdRef.current = projectId;
-      loadedReportsProjectRef.current = null;
+      const cachedNext = getCachedTaskReports(projectId);
+      loadedReportsProjectRef.current = cachedNext ? projectId : null;
       reportsReqSeqRef.current += 1;
       countsReqSeqRef.current += 1;
-      setData(null);
+      setData(cachedNext);
+      setAnnotationCountsMap(getCachedReportAnnotationCounts(projectId) ?? {});
       setEditing(false);
       setPreviewArtifactPath(null);
       setAnnotatingArtifactPath(null);

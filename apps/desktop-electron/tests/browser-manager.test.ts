@@ -456,6 +456,28 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
     expect(h.manager.isRunning()).toBe(true);
   });
 
+  it("prefers fast toJPEG(82) capture when available in freezeForOverlay and falls back to toPNG()", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    const userTab = await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", readOnly: false });
+    await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, visible: true });
+
+    const toJPEG = vi.fn(() => Buffer.from("JPEG_DATA"));
+    const toPNG = vi.fn(() => Buffer.from("PNG_DATA"));
+    (h.views[0]!.webContents.capturePage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      toJPEG,
+      toPNG,
+      getSize: () => ({ width: 400, height: 300 }),
+    });
+
+    const frozen = await h.manager.freezeForOverlay(20);
+    expect(frozen.ok).toBe(true);
+    expect(toJPEG).toHaveBeenCalledWith(82);
+    expect(toPNG).not.toHaveBeenCalled();
+    expect(frozen.dataUrl).toBe(`data:image/jpeg;base64,${Buffer.from("JPEG_DATA").toString("base64")}`);
+  });
+
   it("authenticates loopback bridge requests and streams SSE events", async () => {
     const h = createHarness();
     const bridge = new ElectronBrowserBridgeServer(h.manager);

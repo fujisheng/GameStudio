@@ -6,13 +6,21 @@ import type {
   ProjectDispatchThread,
 } from "./api";
 import { getServerBaseUrl } from "./runtime";
+import { clearAllViewCaches } from "./view-cache";
 
 const SELECTED_PROJECT_KEY = "gamestudio_selected_project_id";
 const WORKSPACE_SNAPSHOT_KEY = "gamestudio_workspace_snapshot_v1";
 const DISPATCH_CACHE_KEY = "gamestudio_dispatch_cache_v1";
+const DISPATCH_CACHE_SENTINEL_KEY = "gamestudio_dispatch_cache_rev_v1";
 const SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_MEMORY_CACHED_PROJECTS = 16;
 const MAX_CACHED_PROJECTS = 3;
 const MAX_CACHED_MESSAGES_PER_PROJECT = 30;
+const MAX_CACHED_JOBS_PER_PROJECT = 25;
+const MAX_CACHED_OUTLINE_ITEMS = 60;
+const MAX_MESSAGE_CONTENT_CHARS = 16_000;
+const MAX_JOB_TEXT_CHARS = 1_000;
+const MAX_STORAGE_CACHE_CHARS = 450_000;
 
 export interface PersistedWorkspaceSnapshot {
   version: 1;
@@ -38,6 +46,74 @@ interface PersistedDispatchCacheMap {
 }
 
 const memoryDispatchCache = new Map<string, ProjectDispatchState>();
+let lastSerializedDispatchCache: string | null = null;
+let dispatchCacheRevision = 0;
+
+function truncateText(value: unknown, maxChars: number): unknown {
+  if (typeof value !== "string" || value.length <= maxChars) return value;
+  return value.slice(0, maxChars);
+}
+
+function compactProjectDispatchForStorage(
+  state: ProjectDispatchState,
+): ProjectDispatchState {
+  const messages = state.messages
+    .slice(-MAX_CACHED_MESSAGES_PER_PROJECT)
+    .map((m) =>
+      typeof m.contentMd === "string" && m.contentMd.length > MAX_MESSAGE_CONTENT_CHARS
+        ? { ...m, contentMd: m.contentMd.slice(0, MAX_MESSAGE_CONTENT_CHARS) }
+        : m,
+    );
+
+  const rawJobs = Array.isArray(state.jobs) ? state.jobs : [];
+  const activeStatuses = new Set(["queued", "starting", "running", "needs_input"]);
+  const activeJobs = rawJobs.filter((j) => activeStatuses.has(j.status));
+  const otherJobs = rawJobs
+    .filter((j) => !activeStatuses.has(j.status))
+    .slice(-Math.max(0, MAX_CACHED_JOBS_PER_PROJECT - activeJobs.length));
+  const compactJobs = [...activeJobs, ...otherJobs]
+    .slice(0, MAX_CACHED_JOBS_PER_PROJECT)
+    .map((j) => {
+      const rec = j as unknown as Record<string, unknown>;
+      const slim: Record<string, unknown> = { ...rec };
+      if (typeof slim.mandate === "string") slim.mandate = truncateText(slim.mandate, MAX_JOB_TEXT_CHARS);
+      if (typeof slim.summary === "string") slim.summary = truncateText(slim.summary, MAX_JOB_TEXT_CHARS);
+      if (typeof slim.lastError === "string") slim.lastError = truncateText(slim.lastError, MAX_JOB_TEXT_CHARS);
+      if (typeof slim.stdout === "string") delete slim.stdout;
+      if (typeof slim.stderr === "string") delete slim.stderr;
+      if (typeof slim.diff === "string") delete slim.diff;
+      return slim as unknown as typeof j;
+    });
+
+  const outline = Array.isArray(state.userMessageOutline)
+    ? state.userMessageOutline.slice(-MAX_CACHED_OUTLINE_ITEMS).map((o) => {
+        const rec = o as unknown as Record<string, unknown>;
+        return typeof rec.preview === "string" && rec.preview.length > 200
+          ? ({ ...rec, preview: rec.preview.slice(0, 200) } as typeof o)
+          : o;
+      })
+    : undefined;
+
+  return {
+    ...state,
+    messages,
+    jobs: compactJobs,
+    skills: [],
+    ...(outline !== undefined ? { userMessageOutline: outline } : {}),
+  };
+}
+
+function setMemoryDispatchCache(key: string, state: ProjectDispatchState): void {
+  if (memoryDispatchCache.has(key)) {
+    memoryDispatchCache.delete(key);
+  }
+  while (memoryDispatchCache.size >= MAX_MEMORY_CACHED_PROJECTS) {
+    const oldest = memoryDispatchCache.keys().next().value;
+    if (!oldest) break;
+    memoryDispatchCache.delete(oldest);
+  }
+  memoryDispatchCache.set(key, state);
+}
 
 function normalizeScopeServerUrl(): string {
   return getServerBaseUrl().trim().replace(/\/+$/, "");
@@ -158,19 +234,20 @@ export function readCachedProjectDispatch(
   const serverUrl = normalizeScopeServerUrl();
   if (typeof window !== "undefined") {
     try {
-      const rawCheck = window.localStorage.getItem(DISPATCH_CACHE_KEY);
-      if (!rawCheck) {
+      const sentinel = window.localStorage.getItem(DISPATCH_CACHE_SENTINEL_KEY);
+      if (!sentinel) {
         memoryDispatchCache.clear();
+        lastSerializedDispatchCache = null;
         return null;
       }
     } catch {
       // fall through to memory cache if storage is unavailable
     }
   }
-  const memHit = memoryDispatchCache.get(
-    getDispatchMemoryKey(serverUrl, projectId),
-  );
+  const memKey = getDispatchMemoryKey(serverUrl, projectId);
+  const memHit = memoryDispatchCache.get(memKey);
   if (memHit) {
+    setMemoryDispatchCache(memKey, memHit);
     return memHit;
   }
   if (typeof window === "undefined") {
@@ -218,13 +295,13 @@ export function writeCachedProjectDispatch(
     return;
   }
   const serverUrl = normalizeScopeServerUrl();
-  const compactState: ProjectDispatchState = {
+  const compactMemoryState: ProjectDispatchState = {
     ...state,
     messages: state.messages.slice(-MAX_CACHED_MESSAGES_PER_PROJECT),
   };
-  memoryDispatchCache.set(
+  setMemoryDispatchCache(
     getDispatchMemoryKey(serverUrl, projectId),
-    compactState,
+    compactMemoryState,
   );
   if (typeof window === "undefined") {
     return;
@@ -251,24 +328,70 @@ export function writeCachedProjectDispatch(
     }
     entries[projectId] = {
       savedAt: Date.now(),
-      state: compactState,
+      state: compactProjectDispatchForStorage(compactMemoryState),
     };
     const sortedIds = Object.keys(entries).sort(
       (a, b) => (entries[b]?.savedAt ?? 0) - (entries[a]?.savedAt ?? 0),
     );
-    const trimmedEntries: PersistedDispatchCacheMap["entries"] = {};
-    for (const id of sortedIds.slice(0, MAX_CACHED_PROJECTS)) {
-      const item = entries[id];
-      if (item) {
-        trimmedEntries[id] = item;
+    const keptIds = sortedIds.slice(0, MAX_CACHED_PROJECTS);
+    let serialized = "";
+    while (keptIds.length > 0) {
+      const trimmedEntries: PersistedDispatchCacheMap["entries"] = {};
+      for (const id of keptIds) {
+        const item = entries[id];
+        if (item) {
+          trimmedEntries[id] = item;
+        }
+      }
+      const payload: PersistedDispatchCacheMap = {
+        version: 1,
+        serverUrl,
+        entries: trimmedEntries,
+      };
+      serialized = JSON.stringify(payload);
+      if (serialized.length <= MAX_STORAGE_CACHE_CHARS || keptIds.length === 1) {
+        break;
+      }
+      keptIds.pop();
+    }
+    if (serialized.length > MAX_STORAGE_CACHE_CHARS) {
+      // Single-project emergency compaction: trim messages/jobs harder to stay well within quota
+      const single = entries[keptIds[0]!]?.state;
+      if (single) {
+        const emergencyPayload: PersistedDispatchCacheMap = {
+          version: 1,
+          serverUrl,
+          entries: {
+            [keptIds[0]!]: {
+              savedAt: Date.now(),
+              state: {
+                ...single,
+                messages: single.messages.slice(-10).map((m) => ({
+                  ...m,
+                  contentMd:
+                    typeof m.contentMd === "string" && m.contentMd.length > 4000
+                      ? m.contentMd.slice(0, 4000)
+                      : m.contentMd,
+                })),
+                jobs: single.jobs.slice(0, 10),
+                userMessageOutline: [],
+                skills: [],
+              },
+            },
+          },
+        };
+        serialized = JSON.stringify(emergencyPayload);
       }
     }
-    const payload: PersistedDispatchCacheMap = {
-      version: 1,
-      serverUrl,
-      entries: trimmedEntries,
-    };
-    window.localStorage.setItem(DISPATCH_CACHE_KEY, JSON.stringify(payload));
+    if (serialized && serialized !== lastSerializedDispatchCache) {
+      window.localStorage.setItem(DISPATCH_CACHE_KEY, serialized);
+      lastSerializedDispatchCache = serialized;
+    }
+    dispatchCacheRevision += 1;
+    window.localStorage.setItem(
+      DISPATCH_CACHE_SENTINEL_KEY,
+      String(dispatchCacheRevision),
+    );
   } catch {
     // ignore storage quota errors
   }
@@ -315,12 +438,15 @@ export function patchCachedProjectDispatchDecision(
 
 export function clearWorkspaceSnapshots(): void {
   memoryDispatchCache.clear();
+  lastSerializedDispatchCache = null;
+  clearAllViewCaches();
   if (typeof window === "undefined") {
     return;
   }
   try {
     window.localStorage.removeItem(WORKSPACE_SNAPSHOT_KEY);
     window.localStorage.removeItem(DISPATCH_CACHE_KEY);
+    window.localStorage.removeItem(DISPATCH_CACHE_SENTINEL_KEY);
     window.localStorage.removeItem(SELECTED_PROJECT_KEY);
   } catch {
     // ignore

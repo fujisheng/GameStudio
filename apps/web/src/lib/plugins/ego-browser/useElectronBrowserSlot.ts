@@ -182,11 +182,29 @@ export function useElectronBrowserSlot({
       rafId = null;
     };
 
+    let overlayCheckPending = false;
     const handleOverlayCheck = () => {
-      const blocked = hasBlockingOverlay();
-      if (blocked !== lastBlockedRef.current) {
-        cancelSync();
-        pushBoundsNow();
+      if (overlayCheckPending || disposed) return;
+      overlayCheckPending = true;
+      queueMicrotask(() => {
+        overlayCheckPending = false;
+        if (disposed) return;
+        const blocked = hasBlockingOverlay();
+        if (blocked !== lastBlockedRef.current) {
+          cancelSync();
+          pushBoundsNow();
+        }
+      });
+    };
+
+    const handleScroll = (ev: Event) => {
+      const target = ev.target;
+      if (
+        target === document ||
+        target === window ||
+        (target instanceof Node && slotRef.current && target.contains(slotRef.current))
+      ) {
+        scheduleSync();
       }
     };
 
@@ -225,7 +243,7 @@ export function useElectronBrowserSlot({
 
     if (typeof window !== "undefined") {
       window.addEventListener("resize", scheduleSync);
-      window.addEventListener("scroll", scheduleSync, true);
+      window.addEventListener("scroll", handleScroll, true);
     }
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleOverlayCheck);
@@ -238,7 +256,7 @@ export function useElectronBrowserSlot({
       mutationObserver?.disconnect();
       if (typeof window !== "undefined") {
         window.removeEventListener("resize", scheduleSync);
-        window.removeEventListener("scroll", scheduleSync, true);
+        window.removeEventListener("scroll", handleScroll, true);
       }
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleOverlayCheck);

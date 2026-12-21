@@ -93,6 +93,10 @@ import {
 import { resolveProjectDispatchSignal, resolveWorkerJobSignal } from "../lib/status-signals";
 import { resolveMediaUrl, triggerHapticFeedback } from "../lib/runtime";
 import { useStudio } from "../lib/store";
+import {
+  getCachedGlobalDispatch,
+  setCachedGlobalDispatch,
+} from "../lib/view-cache";
 import { getStatusBadgeClass } from "../lib/theme-tokens";
 import { ComposerAttachMenu } from "./composer/ComposerAttachMenu";
 import { ComposerPendingLinksBar } from "./composer/ComposerPendingLinksBar";
@@ -175,13 +179,24 @@ export function StudioGlobalDispatcherChatView({
     markDecisionResolved,
   } = useStudio();
 
-  const [thread, setThread] = useState<StudioGlobalThread | null>(null);
-  const [messages, setMessages] = useState<StudioGlobalDispatchMessage[]>([]);
-  const [pagination, setPagination] = useState<DispatchMessagePagination | null>(
-    null,
+  const initialGlobalDispatch = getCachedGlobalDispatch();
+  const [thread, setThread] = useState<StudioGlobalThread | null>(
+    () => initialGlobalDispatch?.thread ?? null,
   );
-  const [outlineItems, setOutlineItems] = useState<DispatchOutlineItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [messages, setMessages] = useState<StudioGlobalDispatchMessage[]>(() =>
+    Array.isArray(initialGlobalDispatch?.messages)
+      ? initialGlobalDispatch.messages
+      : [],
+  );
+  const [pagination, setPagination] = useState<DispatchMessagePagination | null>(
+    () => initialGlobalDispatch?.messagePagination ?? null,
+  );
+  const [outlineItems, setOutlineItems] = useState<DispatchOutlineItem[]>(() =>
+    Array.isArray(initialGlobalDispatch?.userMessageOutline)
+      ? initialGlobalDispatch.userMessageOutline
+      : [],
+  );
+  const [loading, setLoading] = useState(() => !initialGlobalDispatch);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -271,6 +286,7 @@ export function StudioGlobalDispatcherChatView({
   const loadState = useCallback(async () => {
     try {
       const res = await api.getGlobalDispatch({ messageLimit: 40 });
+      setCachedGlobalDispatch(res);
       setThread(res.thread);
       setMessages(Array.isArray(res.messages) ? res.messages : []);
       setPagination(res.messagePagination ?? null);

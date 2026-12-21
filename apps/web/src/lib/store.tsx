@@ -2576,6 +2576,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const markOutcomeKeySeenRef = useRef<(key: string) => void>(() => {});
   const chatsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatsInFlightRef = useRef<Promise<void> | null>(null);
+  const subscriptionUsageInFlightRef = useRef<Promise<void> | null>(null);
   const chatsDirtyRef = useRef(false);
   const inboxTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dispatchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2699,21 +2700,42 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const refreshSubscriptionUsage = useCallback(async (forceRefresh = false) => {
-    setSubscriptionUsageLoading(true);
-    try {
-      const res = await api.getSubscriptionUsage(forceRefresh);
-      if (res?.usage) {
-        setSubscriptionUsage(res.usage);
-        setSubscriptionUsageError(null);
-      }
-    } catch (err) {
-      setSubscriptionUsageError(
-        err instanceof Error ? err.message : "订阅额度拉取失败",
-      );
-    } finally {
-      setSubscriptionUsageLoading(false);
+  const refreshSubscriptionUsage = useCallback((forceRefresh = false) => {
+    if (!forceRefresh && subscriptionUsageInFlightRef.current) {
+      return subscriptionUsageInFlightRef.current;
     }
+    setSubscriptionUsageLoading(true);
+    let run!: Promise<void>;
+    run = (async () => {
+      try {
+        const res = await api.getSubscriptionUsage(forceRefresh);
+        if (res?.usage) {
+          const nextUsage = res.usage;
+          setSubscriptionUsage((prev) => {
+            try {
+              if (prev && JSON.stringify(prev) === JSON.stringify(nextUsage)) {
+                return prev;
+              }
+            } catch {}
+            return nextUsage;
+          });
+          setSubscriptionUsageError((prev) => (prev === null ? prev : null));
+        }
+      } catch (err) {
+        setSubscriptionUsageError(
+          err instanceof Error ? err.message : "订阅额度拉取失败",
+        );
+      } finally {
+        setSubscriptionUsageLoading(false);
+        if (subscriptionUsageInFlightRef.current === run) {
+          subscriptionUsageInFlightRef.current = null;
+        }
+      }
+    })();
+    if (!forceRefresh) {
+      subscriptionUsageInFlightRef.current = run;
+    }
+    return run;
   }, []);
 
   const setSubscriptionUsageSnapshot = useCallback(
@@ -2831,12 +2853,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const refreshRuntimeAndDispatch = useCallback(
     async (options?: { forceRefreshRuntime?: boolean }) => {
-      const [runtimeRes, settingsRes, overviewRes, usageRes] =
+      // Never block fast runtime/settings/overview updates on slow external CLI quota probes.
+      void refreshSubscriptionUsage(false);
+      const [runtimeRes, settingsRes, overviewRes] =
         await Promise.allSettled([
           api.getRuntimeStatus(Boolean(options?.forceRefreshRuntime)),
           api.getStudioSettings(),
           api.getDispatchOverview(),
-          api.getSubscriptionUsage(false),
         ]);
     if (runtimeRes.status === "fulfilled" && runtimeRes.value?.status) {
       const nextRuntime = runtimeRes.value.status;
@@ -2852,24 +2875,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (settingsRes.status === "fulfilled" && settingsRes.value?.settings) {
       applyStudioSettingsIfChanged(settingsRes.value.settings);
     }
-    if (usageRes.status === "fulfilled" && usageRes.value?.usage) {
-      const nextUsage = usageRes.value.usage;
-      setSubscriptionUsage((prev) => {
-        try {
-          if (prev && JSON.stringify(prev) === JSON.stringify(nextUsage)) {
-            return prev;
-          }
-        } catch {}
-        return nextUsage;
-      });
-      setSubscriptionUsageError((prev) => (prev === null ? prev : null));
-    } else if (usageRes.status === "rejected") {
-      setSubscriptionUsageError(
-        usageRes.reason instanceof Error
-          ? usageRes.reason.message
-          : "订阅额度拉取失败",
-      );
-    }
     if (
       overviewRes.status === "fulfilled" &&
       overviewRes.value &&
@@ -2879,7 +2884,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     ) {
       applyDispatchOverview(overviewRes.value);
     }
-  }, [applyDispatchOverview, applyStudioSettingsIfChanged]);
+  }, [applyDispatchOverview, applyStudioSettingsIfChanged, refreshSubscriptionUsage]);
 
   const scheduleRefreshDispatch = useCallback(() => {
     if (dispatchTimerRef.current) {
@@ -3128,6 +3133,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
       setLoadingData(true);
       setSyncStatus("syncing");
+      // Kick off subscription usage probe concurrently without blocking workspace hydration.
+      void refreshSubscriptionUsage(false);
       try {
         const [
           projectsRes,
@@ -3146,7 +3153,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           runtimeRes,
           settingsRes,
           overviewRes,
-          usageRes,
           pluginsRes,
         ] = await Promise.allSettled([
           api.listProjects(),
@@ -3169,7 +3175,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           api.getRuntimeStatus(),
           api.getStudioSettings(),
           api.getDispatchOverview(),
-          api.getSubscriptionUsage(false),
           api.listStudioPlugins(),
         ]);
 
@@ -3288,16 +3293,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         if (settingsRes.status === "fulfilled" && settingsRes.value?.settings) {
           applyStudioSettingsIfChanged(settingsRes.value.settings);
         }
-        if (usageRes.status === "fulfilled" && usageRes.value?.usage) {
-          setSubscriptionUsage(usageRes.value.usage);
-          setSubscriptionUsageError(null);
-        } else if (usageRes.status === "rejected") {
-          setSubscriptionUsageError(
-            usageRes.reason instanceof Error
-              ? usageRes.reason.message
-              : "订阅额度拉取失败",
-          );
-        }
         if (
           pluginsRes.status === "fulfilled" &&
           Array.isArray(pluginsRes.value?.plugins)
@@ -3392,7 +3387,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setLoadingData(false);
       }
     },
-    [handleUnauthorizedSession, setSelectedProjectId],
+    [handleUnauthorizedSession, refreshSubscriptionUsage, setSelectedProjectId],
   );
 
   const refreshAll = useCallback(

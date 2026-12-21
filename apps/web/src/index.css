@@ -1539,8 +1539,8 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
 
 @keyframes gsViewEnter {
   from {
-    opacity: 0;
-    transform: translateY(5px);
+    opacity: 0.92;
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
@@ -1549,13 +1549,13 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
 }
 
 .gs-view-enter {
-  animation: gsViewEnter var(--gs-dur-base) var(--gs-ease-standard);
+  animation: gsViewEnter 110ms var(--gs-ease-standard);
 }
 
 @keyframes gsMsgEnter {
   from {
-    opacity: 0;
-    transform: translateY(6px);
+    opacity: 0.85;
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
@@ -1564,7 +1564,7 @@ html[data-theme="dark"] .gs-switch-track[data-checked="false"] .gs-switch-thumb 
 }
 
 .gs-msg-enter {
-  animation: gsMsgEnter 190ms var(--gs-ease-standard);
+  animation: gsMsgEnter 120ms var(--gs-ease-standard);
 }
 
 @keyframes gsPopIn {

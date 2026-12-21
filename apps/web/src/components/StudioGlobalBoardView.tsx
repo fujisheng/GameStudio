@@ -17,6 +17,11 @@ import {
 } from "../lib/status-signals";
 import { getTaskReportTypeSpec } from "../lib/task-report-presentation";
 import { useStudio } from "../lib/store";
+import {
+  getCachedGlobalBoard,
+  setCachedGlobalBoard,
+} from "../lib/view-cache";
+import { preserveIfUnchanged } from "../lib/stable-refresh";
 
 type BoardViewMode = "by_project" | "kanban" | "reports";
 type BoardStatusFilter = "all" | "active" | "attention" | "done";
@@ -64,8 +69,11 @@ export function StudioGlobalBoardView() {
   const [mobileKanbanLane, setMobileKanbanLane] =
     useState<MobileKanbanLaneFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [board, setBoard] = useState<StudioGlobalBoardResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const boardCacheKey = `${projectFilter}:${statusFilter}:${searchQuery.trim()}`;
+  const [board, setBoard] = useState<StudioGlobalBoardResponse | null>(() =>
+    getCachedGlobalBoard("all:all:"),
+  );
+  const [loading, setLoading] = useState(() => !getCachedGlobalBoard("all:all:"));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,7 +90,8 @@ export function StudioGlobalBoardView() {
           status: statusFilter,
           ...(searchQuery.trim() ? { q: searchQuery.trim() } : {}),
         });
-        setBoard(res);
+        setCachedGlobalBoard(boardCacheKey, res);
+        setBoard((prev) => preserveIfUnchanged(prev, res));
         setError(null);
       } catch (err) {
         setError(err instanceof Error ? err.message : "加载全工作室总览失败");
@@ -91,11 +100,16 @@ export function StudioGlobalBoardView() {
         setRefreshing(false);
       }
     },
-    [projectFilter, statusFilter, searchQuery, board],
+    [boardCacheKey, projectFilter, statusFilter, searchQuery, board],
   );
 
   useEffect(() => {
     let cancelled = false;
+    const cached = getCachedGlobalBoard(boardCacheKey);
+    if (cached) {
+      setBoard((prev) => preserveIfUnchanged(prev, cached));
+      setLoading(false);
+    }
     const run = async () => {
       try {
         const res = await api.getGlobalDispatchBoard({
@@ -104,7 +118,8 @@ export function StudioGlobalBoardView() {
           ...(searchQuery.trim() ? { q: searchQuery.trim() } : {}),
         });
         if (!cancelled) {
-          setBoard(res);
+          setCachedGlobalBoard(boardCacheKey, res);
+          setBoard((prev) => preserveIfUnchanged(prev, res));
           setError(null);
           setLoading(false);
         }
@@ -121,7 +136,7 @@ export function StudioGlobalBoardView() {
     return () => {
       cancelled = true;
     };
-  }, [projectFilter, statusFilter, searchQuery, globalBoardVersion]);
+  }, [boardCacheKey, projectFilter, statusFilter, searchQuery, globalBoardVersion]);
 
   const pulses = board?.projects ?? [];
   const tasks = board?.tasks ?? [];

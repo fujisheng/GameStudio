@@ -725,6 +725,7 @@ export async function buildServer(
           "Access-Control-Allow-Methods",
           "GET, POST, PATCH, PUT, DELETE, OPTIONS",
         );
+        reply.header("Access-Control-Max-Age", "7200");
         if (req.method === "OPTIONS") {
           return reply.status(204).send();
         }

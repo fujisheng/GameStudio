@@ -228,6 +228,44 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     expect(traversal.status).toBe(404);
   });
 
+  it("caches immutable assets/* reads asynchronously while keeping index.html uncached", async () => {
+    fs.mkdirSync(TEMP_BASE, { recursive: true });
+    const dist = fs.mkdtempSync(path.join(TEMP_BASE, "gs-proto-cache-"));
+    tempDirs.push(dist);
+    fs.mkdirSync(path.join(dist, "assets"), { recursive: true });
+    const indexPath = path.join(dist, "index.html");
+    const assetPath = path.join(dist, "assets", "chunk.xyz123.js");
+    fs.writeFileSync(indexPath, "<html>v1</html>", "utf8");
+    fs.writeFileSync(assetPath, "export const v = 1;", "utf8");
+
+    const readSpy = vi.spyOn(fs.promises, "readFile");
+    try {
+      const a1 = await handleGameStudioProtocolRequest(dist, "gamestudio://localhost/assets/chunk.xyz123.js");
+      expect(a1.status).toBe(200);
+      expect(await a1.text()).toBe("export const v = 1;");
+      expect(a1.headers.get("Cache-Control")).toContain("immutable");
+
+      const callsAfterFirst = readSpy.mock.calls.length;
+      expect(callsAfterFirst).toBeGreaterThan(0);
+
+      // Second read of immutable asset hits in-memory cache (no disk read)
+      const a2 = await handleGameStudioProtocolRequest(dist, "gamestudio://localhost/assets/chunk.xyz123.js");
+      expect(a2.status).toBe(200);
+      expect(await a2.text()).toBe("export const v = 1;");
+      expect(readSpy.mock.calls.length).toBe(callsAfterFirst);
+
+      // index.html stays uncached and reflects disk updates immediately
+      const i1 = await handleGameStudioProtocolRequest(dist, "gamestudio://localhost/");
+      expect(await i1.text()).toBe("<html>v1</html>");
+      expect(i1.headers.get("Cache-Control")).toContain("no-store");
+      fs.writeFileSync(indexPath, "<html>v2</html>", "utf8");
+      const i2 = await handleGameStudioProtocolRequest(dist, "gamestudio://localhost/");
+      expect(await i2.text()).toBe("<html>v2</html>");
+    } finally {
+      readSpy.mockRestore();
+    }
+  });
+
   it("formats tray badge, hex colors, and close behavior", () => {
     expect(formatTrayBadgeTitle(0)).toBe("");
     expect(formatTrayBadgeTitle(5)).toBe(" ⚡5");

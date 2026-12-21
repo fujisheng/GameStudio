@@ -405,7 +405,7 @@ namespace GameStudio.Preview.Live
             return false;
         }
 
-        internal static void FitWithinBoxPreservingAspect(int w, int h, int maxW, int maxH, out int outW, out int outH)
+        public static void FitWithinBoxPreservingAspect(int w, int h, int maxW, int maxH, out int outW, out int outH)
         {
             int safeMaxW = Mathf.Max(160, (maxW / 2) * 2);
             int safeMaxH = Mathf.Max(120, (maxH / 2) * 2);
@@ -422,7 +422,7 @@ namespace GameStudio.Preview.Live
             outH = Mathf.Clamp(sh, 120, safeMaxH);
         }
 
-        internal static void FitStreamResolution(int w, int h, string mode, out int outW, out int outH)
+        public static void FitStreamResolution(int w, int h, string mode, out int outW, out int outH)
         {
             if (mode == "mjpeg_binary" || mode == "native_and_mjpeg")
             {

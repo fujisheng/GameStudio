@@ -84,9 +84,16 @@ ensureBuiltinRightDockPanesRegistered();
 import { resolveWorkerBreadcrumbTarget } from "../lib/worker-session-breadcrumb";
 import { lazyWithRetry } from "../lib/lazy-with-retry";
 
-const BoardView = lazyWithRetry(() =>
-  import("./BoardView").then((m) => ({ default: m.BoardView })),
-);
+const importBoardView = () =>
+  import("./BoardView").then((m) => ({ default: m.BoardView }));
+const importQuickTriageView = () =>
+  import("./QuickTriageView").then((m) => ({ default: m.QuickTriageView }));
+const importStudioSettingsView = () =>
+  import("./StudioSettingsView").then((m) => ({
+    default: m.StudioSettingsView,
+  }));
+
+const BoardView = lazyWithRetry(importBoardView);
 const CapabilitiesView = lazyWithRetry(() =>
   import("./CapabilitiesView").then((m) => ({ default: m.CapabilitiesView })),
 );
@@ -106,14 +113,8 @@ const NodesAndGovernanceView = lazyWithRetry(() =>
     default: m.NodesAndGovernanceView,
   })),
 );
-const QuickTriageView = lazyWithRetry(() =>
-  import("./QuickTriageView").then((m) => ({ default: m.QuickTriageView })),
-);
-const StudioSettingsView = lazyWithRetry(() =>
-  import("./StudioSettingsView").then((m) => ({
-    default: m.StudioSettingsView,
-  })),
-);
+const QuickTriageView = lazyWithRetry(importQuickTriageView);
+const StudioSettingsView = lazyWithRetry(importStudioSettingsView);
 const UsersRbacView = lazyWithRetry(() =>
   import("./UsersRbacView").then((m) => ({ default: m.UsersRbacView })),
 );
@@ -480,6 +481,33 @@ export function AppShell() {
     return () => {
       active = false;
       unlistenRecovered?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const preload = () => {
+      void importStudioSettingsView().catch(() => undefined);
+      void importQuickTriageView().catch(() => undefined);
+      void importBoardView().catch(() => undefined);
+      void import("./ProjectTaskKanbanBoard").catch(() => undefined);
+      void import("./ProjectTaskReportsView").catch(() => undefined);
+      void import("./ProjectKnowledgeBaseView").catch(() => undefined);
+      void import("./ProjectPreviewView").catch(() => undefined);
+    };
+    if (typeof window === "undefined") return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const idleId = win.requestIdleCallback(preload, { timeout: 1500 });
+      return () => {
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(preload, 600);
+    return () => {
+      window.clearTimeout(timer);
     };
   }, []);
   const accountMenuPresence = useAnimatedPresence(

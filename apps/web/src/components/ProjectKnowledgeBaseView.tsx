@@ -95,6 +95,14 @@ import type { MediaLightboxItem } from "../lib/media-viewer";
 import { InlineMediaThumbnail, MediaLightbox } from "./media";
 import { MarkdownContent } from "./MarkdownContent";
 import { ProjectStructureStandardizationPanel } from "./ProjectStructureStandardizationPanel";
+import {
+  getCachedKnowledgeFile,
+  getCachedKnowledgeListing,
+  getCachedReportAnnotationCounts,
+  setCachedKnowledgeFile,
+  setCachedKnowledgeListing,
+  setCachedReportAnnotationCounts,
+} from "../lib/view-cache";
 
 interface ProjectKnowledgeBaseViewProps {
   projectId: string;
@@ -388,8 +396,13 @@ export function ProjectKnowledgeBaseView({
     closeContextMenu,
   } = useQuoteContextMenu();
 
-  const [listing, setListing] = useState<ProjectKnowledgeListing | null>(null);
-  const [listingProjectId, setListingProjectId] = useState<string | null>(null);
+  const initialCachedListing = getCachedKnowledgeListing(projectId);
+  const [listing, setListing] = useState<ProjectKnowledgeListing | null>(
+    () => initialCachedListing,
+  );
+  const [listingProjectId, setListingProjectId] = useState<string | null>(
+    () => (initialCachedListing ? projectId : null),
+  );
   const activeProjectIdRef = useRef(projectId);
   activeProjectIdRef.current = projectId;
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -453,7 +466,10 @@ export function ProjectKnowledgeBaseView({
   const lastHandledStorePathRef = useRef<string | null>(selectedKnowledgePath);
   const prevProjectIdRef = useRef(projectId);
 
-  const [fileContent, setFileContent] = useState<string | null>(null);
+  const [fileContent, setFileContent] = useState<string | null>(() => {
+    const initialPath = selectedKnowledgePath ?? readPersistedWikiActivePath(projectId);
+    return initialPath ? getCachedKnowledgeFile(projectId, initialPath) : null;
+  });
   const [loadingFile, setLoadingFile] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
@@ -508,7 +524,7 @@ export function ProjectKnowledgeBaseView({
   >(null);
   const [annotationCountsMap, setAnnotationCountsMap] = useState<
     Record<string, ReportAnnotationCountEntry>
-  >({});
+  >(() => getCachedReportAnnotationCounts(projectId) ?? {});
 
   const loadAnnotationCounts = useCallback(async () => {
     if (typeof api.getProjectReportAnnotationCounts !== "function") {
@@ -521,6 +537,7 @@ export function ProjectKnowledgeBaseView({
       for (const entry of res?.counts ?? []) {
         map[makeAnnotationCountKey(entry.targetKind, entry.targetKey)] = entry;
       }
+      setCachedReportAnnotationCounts(projectId, map);
       setAnnotationCountsMap((prev) => preserveIfUnchanged(prev, map));
     } catch {
       // 忽略批注计数拉取异常以保障 Wiki 阅读体验
@@ -580,7 +597,9 @@ export function ProjectKnowledgeBaseView({
     }
   }, [projectId]);
 
-  const loadedKnowledgeProjectRef = useRef<string | null>(null);
+  const loadedKnowledgeProjectRef = useRef<string | null>(
+    initialCachedListing ? projectId : null,
+  );
   const knowledgeReqSeqRef = useRef(0);
   const listingRef = useRef<ProjectKnowledgeListing | null>(null);
   listingRef.current = listing;
@@ -608,6 +627,7 @@ export function ProjectKnowledgeBaseView({
           return;
         }
         loadedKnowledgeProjectRef.current = targetProjectId;
+        setCachedKnowledgeListing(targetProjectId, next);
         setListing((prev) => preserveIfUnchanged(prev, next));
         setListingProjectId(targetProjectId);
         setListError(null);
@@ -673,16 +693,18 @@ export function ProjectKnowledgeBaseView({
     );
 
     if (switchedProject) {
-      loadedKnowledgeProjectRef.current = null;
+      const cachedNext = getCachedKnowledgeListing(projectId);
+      const restoredPath = readPersistedWikiActivePath(projectId);
+      loadedKnowledgeProjectRef.current = cachedNext ? projectId : null;
       knowledgeReqSeqRef.current += 1;
       pendingFilterAutoPickRef.current = false;
-      setListingProjectId(null);
-      setListing(null);
-      setFileContent(null);
+      setListingProjectId(cachedNext ? projectId : null);
+      setListing(cachedNext);
+      setAnnotationCountsMap(getCachedReportAnnotationCounts(projectId) ?? {});
+      setFileContent(restoredPath ? getCachedKnowledgeFile(projectId, restoredPath) : null);
       setFileError(null);
       setCreateOpen(false);
       setMobilePane("list");
-      const restoredPath = readPersistedWikiActivePath(projectId);
       setActivePath(restoredPath);
     }
   }, [projectId, setMobilePane]);
@@ -960,17 +982,24 @@ export function ProjectKnowledgeBaseView({
       return;
     }
     let cancelled = false;
-    setLoadingFile(true);
+    const cachedFile = getCachedKnowledgeFile(projectId, activeItem.path);
+    if (cachedFile !== null) {
+      setFileContent(cachedFile);
+      setLoadingFile(false);
+    } else {
+      setLoadingFile(true);
+    }
     setFileError(null);
     void api
       .getProjectKnowledgeFile(projectId, activeItem.path)
       .then((res) => {
         if (!cancelled) {
-          setFileContent(res.content);
+          setCachedKnowledgeFile(projectId, activeItem.path, res.content);
+          setFileContent((prev) => (prev === res.content ? prev : res.content));
         }
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!cancelled && cachedFile === null) {
           setFileError(
             err instanceof Error ? err.message : "读取文档内容失败",
           );

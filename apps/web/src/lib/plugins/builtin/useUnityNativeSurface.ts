@@ -303,11 +303,30 @@ export function useUnityNativeSurface({
       rafId = null;
     };
 
+    let overlayCheckPending = false;
+    let disposed = false;
     const handleOverlayCheck = () => {
-      const blocked = hasBlockingOverlay();
-      if (blocked !== lastBlockedRef.current) {
-        cancelScheduledSync();
-        pushRectNow();
+      if (overlayCheckPending || disposed) return;
+      overlayCheckPending = true;
+      queueMicrotask(() => {
+        overlayCheckPending = false;
+        if (disposed) return;
+        const blocked = hasBlockingOverlay();
+        if (blocked !== lastBlockedRef.current) {
+          cancelScheduledSync();
+          pushRectNow();
+        }
+      });
+    };
+
+    const handleScroll = (ev: Event) => {
+      const target = ev.target;
+      if (
+        target === document ||
+        target === window ||
+        (target instanceof Node && slotRef.current && target.contains(slotRef.current))
+      ) {
+        scheduleRectSync();
       }
     };
 
@@ -332,19 +351,20 @@ export function useUnityNativeSurface({
 
     if (typeof window !== "undefined") {
       window.addEventListener("resize", scheduleRectSync);
-      window.addEventListener("scroll", scheduleRectSync, true);
+      window.addEventListener("scroll", handleScroll, true);
     }
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleOverlayCheck);
     }
 
     return () => {
+      disposed = true;
       cancelScheduledSync();
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
       if (typeof window !== "undefined") {
         window.removeEventListener("resize", scheduleRectSync);
-        window.removeEventListener("scroll", scheduleRectSync, true);
+        window.removeEventListener("scroll", handleScroll, true);
       }
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleOverlayCheck);

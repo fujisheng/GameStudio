@@ -78,6 +78,7 @@ export interface BrowserCookieInput {
 
 export interface BrowserNativeImageLike {
   toPNG: () => Buffer;
+  toJPEG?: (quality: number) => Buffer;
   getSize: () => { width: number; height: number };
 }
 
@@ -1110,9 +1111,16 @@ export class ElectronBrowserManager {
         const size = img.getSize();
         width = size.width;
         height = size.height;
-        const png = img.toPNG();
-        if (png.length > 0) {
-          dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+        if (typeof img.toJPEG === "function") {
+          const jpg = img.toJPEG(82);
+          if (jpg.length > 0) {
+            dataUrl = `data:image/jpeg;base64,${jpg.toString("base64")}`;
+          }
+        } else {
+          const png = img.toPNG();
+          if (png.length > 0) {
+            dataUrl = `data:image/png;base64,${png.toString("base64")}`;
+          }
         }
       } catch {
         // still hide native view to prevent z-order penetration

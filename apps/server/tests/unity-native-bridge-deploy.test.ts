@@ -511,4 +511,31 @@ int main(int argc, char** argv) {
     },
     60_000,
   );
+
+  it("4. exposes every GameStudioLiveBridge static member referenced by Editor/Standalone scripts as public static", () => {
+    const referencedMembers = new Set<string>();
+    const refRegex = /\bGameStudioLiveBridge\.([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|$|\b)/g;
+    for (const src of [UNITY_EDITOR_LIVE_BRIDGE_CS, UNITY_STANDALONE_BUILDER_CS]) {
+      const codeOnly = src
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/\/\/[^\n]*/g, "");
+      for (const match of codeOnly.matchAll(refRegex)) {
+        if (match[1]) referencedMembers.add(match[1]);
+      }
+    }
+
+    expect(referencedMembers.size).toBeGreaterThanOrEqual(4);
+    expect(referencedMembers.has("FitStreamResolution")).toBe(true);
+    expect(referencedMembers.has("FitWithinBoxPreservingAspect")).toBe(true);
+
+    for (const member of referencedMembers) {
+      const publicDecl = new RegExp(
+        `\\bpublic\\s+static\\s+(?:[\\w<>\\[\\],?]+\\s+)+${member}\\b`,
+      );
+      expect(
+        UNITY_LIVE_BRIDGE_RUNTIME_CS,
+        `GameStudioLiveBridge.${member} must be declared public static for cross-assembly access from Assembly-CSharp-Editor`,
+      ).toMatch(publicDecl);
+    }
+  });
 });
