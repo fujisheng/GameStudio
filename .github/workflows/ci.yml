@@ -52,6 +52,8 @@ jobs:
       - run: npm run typecheck
       - name: Stage Windows bundled server runtime
         run: node scripts/stage-desktop-server.mjs --target x86_64-pc-windows-msvc --output apps/desktop-electron/resources/server-runtime
+      - name: Build Windows Unity native bridge DLL
+        run: node scripts/build-unity-native-bridge.mjs --arch x64
       - name: Smoke test staged Windows bundled server (node.exe + healthz + login)
         env:
           TMPDIR: ${{ runner.temp }}
@@ -61,10 +63,13 @@ jobs:
       - name: Run Windows cross-platform Vitest suites
         env:
           TMPDIR: ${{ runner.temp }}
-        run: npx vitest run apps/server/tests/windows-startup-resilience.test.ts apps/server/tests/windows-acp-detection.test.ts apps/server/tests/desktop-server-staging.test.ts apps/desktop-electron/tests/
+        run: npx vitest run --maxWorkers=2 apps/server/tests/windows-startup-resilience.test.ts apps/server/tests/windows-acp-detection.test.ts apps/server/tests/desktop-server-staging.test.ts apps/desktop-electron/tests/
       - name: Clean staged desktop runtime
         if: always()
-        run: rm -rf apps/desktop-electron/resources/server-runtime
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue apps/desktop-electron/resources/server-runtime
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue artifacts/ci-win-nsi
 
   verify-macos-electron-native:
     name: macOS Electron Native Addon & Package Sanity

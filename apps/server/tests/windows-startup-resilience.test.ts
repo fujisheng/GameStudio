@@ -134,6 +134,14 @@ describe("Windows desktop server startup resilience & CI verification closure (T
     expect(ciYml).toContain("verify-desktop-server-smoke.mjs");
     expect(ciYml).toContain("package-win.mjs --dry-run-nsi");
 
+    const winSectionStart = ciYml.indexOf("verify-windows:");
+    const macSectionStart = ciYml.indexOf("verify-macos-electron-native:");
+    expect(winSectionStart).toBeGreaterThan(-1);
+    expect(macSectionStart).toBeGreaterThan(winSectionStart);
+    const verifyWinSection = ciYml.slice(winSectionStart, macSectionStart);
+    expect(verifyWinSection).not.toContain("rm -rf");
+    expect(verifyWinSection).toContain("scripts/build-unity-native-bridge.mjs");
+
     // Release build-desktop-windows must run Electron build and bundled server smoke BEFORE package-win.mjs
     const winJobIdx = releaseYml.indexOf("build-desktop-windows:");
     expect(winJobIdx).toBeGreaterThan(-1);

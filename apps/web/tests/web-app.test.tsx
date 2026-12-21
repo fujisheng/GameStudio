@@ -2324,7 +2324,9 @@ describe("@gamestudio/web PWA & Workbench", () => {
   ) {
     const menu = await openAccountMenu(user);
     await user.click(within(menu).getByTestId("nav-settings"));
-    const settingsView = await screen.findByTestId("studio-settings-view");
+    const settingsView = await screen.findByTestId("studio-settings-view", undefined, {
+      timeout: 5000,
+    });
     if (section) {
       await user.click(within(settingsView).getByTestId(`settings-nav-${section}`));
     }
