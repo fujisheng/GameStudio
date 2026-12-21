@@ -707,6 +707,7 @@ export interface InstallDesktopUpdateDeps {
   writeUpgradeMarker?: (version: string) => void;
   clearUpgradeMarker?: () => void;
   stopLocalServerBeforeInstall?: () => Promise<void>;
+  quitForExternalInstaller?: () => void;
   relaunch?: () => void;
   timeoutMs?: number;
 }
@@ -864,7 +865,11 @@ export async function installDesktopUpdate(
     });
 
     if (args.relaunch !== false) {
-      deps.relaunch?.();
+      if (platform === "win32" && deps.quitForExternalInstaller) {
+        deps.quitForExternalInstaller();
+      } else {
+        deps.relaunch?.();
+      }
     } else {
       deps.setUpdating?.(false);
     }

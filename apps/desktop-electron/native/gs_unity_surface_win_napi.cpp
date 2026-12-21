@@ -6,6 +6,10 @@
 
 #define NAPI_VERSION 8
 #include <node_api.h>
+#include <windows.h>
+#if defined(_MSC_VER)
+#include <delayimp.h>
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -247,8 +251,25 @@ napi_value Init(napi_env env, napi_value exports) {
     return exports;
 }
 
-NAPI_MODULE(NODE_GYP_MODULE_NAME, Init)
-
 } // namespace
+
+// Redirect delay-loaded node.exe / iojs.exe N-API imports to the current host
+// executable (node.exe, electron.exe, or renamed GameStudio.exe).
+#if defined(_MSC_VER)
+static FARPROC WINAPI GsWinDelayLoadHook(unsigned int event, DelayLoadInfo* info) {
+    if (event != dliNotePreLoadLibrary || !info || !info->szDll) {
+        return nullptr;
+    }
+    if (_stricmp(info->szDll, "node.exe") == 0 ||
+        _stricmp(info->szDll, "iojs.exe") == 0) {
+        return reinterpret_cast<FARPROC>(GetModuleHandleW(nullptr));
+    }
+    return nullptr;
+}
+
+extern "C" const PfnDliHook __pfnDliNotifyHook2 = GsWinDelayLoadHook;
+#endif
+
+NAPI_MODULE(gs_unity_surface, Init)
 
 #endif // defined(_WIN32)

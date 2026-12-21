@@ -11,6 +11,7 @@ import { ElectronBrowserBridgeServer } from "./browser-bridge-server.js";
 import { ElectronBrowserManager } from "./browser-manager.js";
 import { IPC_INVOKE_CHANNEL } from "./contracts.js";
 import { createDesktopCommandDispatcher } from "./ipc-handlers.js";
+import { createGracefulQuitCoordinator } from "./lifecycle.js";
 import {
   resolveCurrentAppBundlePath,
   resolveDataDir,
@@ -170,15 +171,29 @@ async function bootstrap(): Promise<void> {
     if (g) await g.release();
   };
 
+  const quitCoordinator = createGracefulQuitCoordinator({
+    timeoutMs: 4000,
+    onBeforeCleanup: () => {
+      windowController.setExiting(true);
+      serverManager.stopWatchdog();
+      unitySurface.detach();
+      trayController.destroy();
+    },
+    stopBrowserManager: () => browserManager.stopAll(),
+    flushMainCookies: () => windowController.flushCookies(),
+    stopBrowserBridge: () => browserBridgeServer.stop(),
+    releaseInstanceLock: releaseLock,
+    exitApp: (code) => app.exit(code),
+  });
+
   const singleInstance = await acquireOrHandoffSingleInstance({
     dataDir: DATA_DIR,
     appVersion,
     forceReplace,
     onFocus: () => windowController.focus(),
     onQuitForUpdate: () => {
-      windowController.setExiting(true);
       windowController.hide();
-      void releaseLock().finally(() => app.exit(0));
+      void quitCoordinator.shutdownAndExit(0);
     },
   });
   if (singleInstance.outcome === "handed_off") {
@@ -242,11 +257,13 @@ async function bootstrap(): Promise<void> {
       return res.runtimeInfo;
     },
     restartLocalServer: triggerRestartServer,
-    relaunchClientOnly: () =>
-      windowController.relaunchInPlace({
+    relaunchClientOnly: async () => {
+      await browserManager.flushCookies();
+      await windowController.relaunchInPlace({
         dataDir: DATA_DIR,
         releaseInstanceLock: releaseLock,
-      }),
+      });
+    },
     checkDesktopUpdate: (endpoints) =>
       checkDesktopUpdate(endpoints, { currentVersion: appVersion }),
     installDesktopUpdate: (args) =>
@@ -259,11 +276,18 @@ async function bootstrap(): Promise<void> {
         writeUpgradeMarker: (ver) => writePendingServerUpgradeMarker(DATA_DIR, ver),
         clearUpgradeMarker: () => clearPendingServerUpgradeMarker(DATA_DIR),
         stopLocalServerBeforeInstall: () => serverManager.stopDaemonServerGracefully(),
+        quitForExternalInstaller: () => {
+          void quitCoordinator.shutdownAndExit(0);
+        },
         relaunch: () => {
-          void windowController.relaunchInPlace({
-            dataDir: DATA_DIR,
-            releaseInstanceLock: releaseLock,
-          });
+          void browserManager
+            .flushCookies()
+            .then(() =>
+              windowController.relaunchInPlace({
+                dataDir: DATA_DIR,
+                releaseInstanceLock: releaseLock,
+              }),
+            );
         },
       }),
     setTrayBadge: (count) => trayController.setBadge(count),
@@ -342,15 +366,14 @@ async function bootstrap(): Promise<void> {
     windowController.focus();
   });
 
-  app.on("before-quit", () => {
-    windowController.setExiting(true);
-    serverManager.stopWatchdog();
-    unitySurface.detach();
-    trayController.destroy();
-    void browserManager.stopAll().finally(() => browserBridgeServer.stop());
-    void windowController.flushCookies();
-    void releaseLock();
+  app.on("before-quit", (ev) => {
+    quitCoordinator.handleBeforeQuit(ev);
   });
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.on(sig, () => {
+      void quitCoordinator.shutdownAndExit(0);
+    });
+  }
 }
 
 void bootstrap().catch((err) => {
