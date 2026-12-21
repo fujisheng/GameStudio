@@ -22,6 +22,8 @@ import {
   type DispatchSelectionSource,
   type DispatchSkipReason,
   type EffectiveModelCatalogEntry,
+  type ImageGenerationVia,
+  type ImageGenSourceSummary,
   type ModelCapabilityId,
   type ModelCatalogOverrides,
   type ModelFallbackPolicy,
@@ -47,6 +49,7 @@ import {
   resolveModelSwitchMode,
   type QuotaCooldownRegistry,
 } from "./model-failover.js";
+import type { ImageGenCapabilityRegistry } from "./image-gen-providers.js";
 import type { DiscoveredProviderInfo } from "./runtime-driver.js";
 
 const EFFORT_LADDER = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -63,6 +66,7 @@ export interface ProviderCatalogSummary {
   defaultModelId: string | null;
   capabilities: ProviderCapabilityId[];
   modelCount: number;
+  imageGenSources?: ImageGenSourceSummary[];
   error?: string | null;
 }
 
@@ -70,6 +74,7 @@ export interface EffectiveModelCatalogResult {
   providers: ProviderCatalogSummary[];
   models: EffectiveModelCatalogEntry[];
   overrides: ModelCatalogOverrides;
+  imageGenSources?: ImageGenSourceSummary[];
 }
 
 export interface DispatchSettingsV2Like {
@@ -110,6 +115,8 @@ export interface CapabilityDispatchEnv {
   capabilityPools: NormalizedCapabilityPoolsConfig;
   activityRouting: NormalizedActivityRoutingConfig;
   catalogOverrides: ModelCatalogOverrides;
+  imageGenRegistry?: ImageGenCapabilityRegistry;
+  imageGenSources?: ReadonlyArray<ImageGenSourceSummary>;
   maxHandoffHops?: number;
 }
 
@@ -281,20 +288,83 @@ function getQuotaRemainingPercent(
   return minPct;
 }
 
+function resolveMatchingImageGenSources(
+  allSources: ReadonlyArray<ImageGenSourceSummary>,
+  prov: Pick<DiscoveredProviderInfo, "id" | "available">,
+  cliCapabilities: ReadonlyArray<ProviderCapabilityId>,
+): ImageGenSourceSummary[] {
+  return allSources.filter((src) => {
+    if (src.providerIds && src.providerIds.length > 0) {
+      return src.providerIds.includes(prov.id);
+    }
+    if (!prov.available) return false;
+    if (src.kind === "plugin_mcp") return cliCapabilities.includes("mcp_tools");
+    if (src.kind === "plugin_cli") return cliCapabilities.includes("workspace_edit");
+    return true;
+  });
+}
+
+function collectFallbackImageGenSummaries(
+  providers: ReadonlyArray<DiscoveredProviderInfo>,
+  profilesByProvider?: ReadonlyMap<string, ProviderFailoverProfile>,
+  extraSources?: ReadonlyArray<ImageGenSourceSummary>,
+): ImageGenSourceSummary[] {
+  const out: ImageGenSourceSummary[] = [...(extraSources ?? [])];
+  for (const prov of providers) {
+    const profile = getProfile(profilesByProvider, prov.id);
+    const caps = getProviderEffectiveCapabilities(prov, profile);
+    if (!caps.includes("native_image_gen")) continue;
+    const alreadyCovered = out.some(
+      (s) =>
+        s.kind === "acp_builtin_tool" &&
+        s.providerIds?.includes(prov.id),
+    );
+    if (alreadyCovered) continue;
+    out.push({
+      id: `acp:${prov.id}:native_image_gen`,
+      label:
+        prov.id === "antigravity"
+          ? "Antigravity 内置生图工具"
+          : `${prov.displayName} 内置生图工具`,
+      kind: "acp_builtin_tool",
+      providerIds: [prov.id],
+      available: prov.available,
+    });
+  }
+  return out;
+}
+
 /** 构造合并三层优先级（builtin < acp_probe < manual）后的统一 CLI + 模型有效能力目录 */
 export function buildEffectiveModelCatalog(input: {
   providers: ReadonlyArray<DiscoveredProviderInfo>;
   profilesByProvider?: ReadonlyMap<string, ProviderFailoverProfile>;
   catalogOverrides?: ModelCatalogOverrides;
+  imageGenRegistry?: ImageGenCapabilityRegistry;
+  imageGenSources?: ReadonlyArray<ImageGenSourceSummary>;
 }): EffectiveModelCatalogResult {
   const overrides = normalizeModelCatalogOverrides(input.catalogOverrides ?? {});
+  const effectiveProviders = input.imageGenRegistry
+    ? input.imageGenRegistry.augmentProviders(input.providers)
+    : input.providers;
+  const allImageGenSources = input.imageGenRegistry
+    ? input.imageGenRegistry.listSummaries(effectiveProviders)
+    : collectFallbackImageGenSummaries(
+        effectiveProviders,
+        input.profilesByProvider,
+        input.imageGenSources,
+      );
   const providers: ProviderCatalogSummary[] = [];
   const models: EffectiveModelCatalogEntry[] = [];
 
-  for (const prov of input.providers) {
+  for (const prov of effectiveProviders) {
     const profile = getProfile(input.profilesByProvider, prov.id);
     const cliCapabilities = getProviderEffectiveCapabilities(prov, profile);
     const provModels = Array.isArray(prov.models) ? prov.models : [];
+    const matchingImageGenSources = resolveMatchingImageGenSources(
+      allImageGenSources,
+      prov,
+      cliCapabilities,
+    );
 
     providers.push({
       id: prov.id,
@@ -310,6 +380,9 @@ export function buildEffectiveModelCatalog(input: {
       defaultModelId: prov.defaultModelId ?? null,
       capabilities: cliCapabilities,
       modelCount: provModels.length,
+      ...(matchingImageGenSources.length > 0
+        ? { imageGenSources: matchingImageGenSources }
+        : {}),
       ...(prov.error !== undefined ? { error: prov.error } : {}),
     });
 
@@ -328,7 +401,14 @@ export function buildEffectiveModelCatalog(input: {
     }
   }
 
-  return { providers, models, overrides };
+  return {
+    providers,
+    models,
+    overrides,
+    ...(allImageGenSources.length > 0
+      ? { imageGenSources: allImageGenSources }
+      : {}),
+  };
 }
 
 /** 读取或懒迁移（v1 -> v2）生效的能力梯队与活动路由配置，不直接写库 */
@@ -562,7 +642,18 @@ export class CapabilityDispatchResolver {
       };
     }
 
-    const anyProviderHasModels = env.providers.some(
+    const effectiveProviders = env.imageGenRegistry
+      ? env.imageGenRegistry.augmentProviders(env.providers)
+      : env.providers;
+    const effectiveImageGenSources = env.imageGenRegistry
+      ? env.imageGenRegistry.listSummaries(effectiveProviders)
+      : collectFallbackImageGenSummaries(
+          effectiveProviders,
+          env.profilesByProvider,
+          env.imageGenSources,
+        );
+
+    const anyProviderHasModels = effectiveProviders.some(
       (p) => Array.isArray(p.models) && p.models.length > 0,
     );
     const allowedProviders =
@@ -594,9 +685,10 @@ export class CapabilityDispatchResolver {
 
     // Build full catalog list (including synthetic default entry for unprobed mock providers)
     const catalog = buildEffectiveModelCatalog({
-      providers: env.providers,
+      providers: effectiveProviders,
       profilesByProvider: env.profilesByProvider,
       catalogOverrides: env.catalogOverrides,
+      imageGenSources: effectiveImageGenSources,
     });
     const catalogByKey = new Map<string, EffectiveModelCatalogEntry>();
     for (const entry of catalog.models) {
@@ -612,7 +704,7 @@ export class CapabilityDispatchResolver {
       ? getProfile(env.profilesByProvider, heteroRef.providerId)
       : undefined;
 
-    for (const prov of env.providers) {
+    for (const prov of effectiveProviders) {
       const profile = getProfile(env.profilesByProvider, prov.id);
       const provCaps = getProviderEffectiveCapabilities(prov, profile);
 
@@ -845,9 +937,14 @@ export class CapabilityDispatchResolver {
           isSyntheticDefault,
         };
 
+        const isDedicatedNativeImageModel =
+          primaryCap === "image_generation" &&
+          entry.effectiveImageGen === "native_model" &&
+          effectiveTier !== "free";
         const tierBelowFloor =
           policy.strictCapabilityFloor &&
           !allowUnprobedPassThrough &&
+          !isDedicatedNativeImageModel &&
           modelTierRank(effectiveTier) < modelTierRank(minTier);
         if (tierBelowFloor) {
           if (isSameModelFailoverMatch) {
@@ -1047,10 +1144,31 @@ export class CapabilityDispatchResolver {
       }
 
       const label = `${picked.provider.id}${picked.entry.modelId ? ` / ${picked.entry.modelId}` : ""}`;
-      const viaImageTool =
+      const imageGenVia: ImageGenerationVia | undefined =
         requiredCaps.has("image_generation")
           ? picked.imageGenMode === "cli_tool"
+            ? "cli_tool"
+            : "native_model"
           : undefined;
+      const viaImageTool =
+        imageGenVia !== undefined ? imageGenVia === "cli_tool" : undefined;
+      const activeCliImageSources =
+        imageGenVia === "cli_tool"
+          ? resolveMatchingImageGenSources(
+              effectiveImageGenSources,
+              picked.provider,
+              picked.providerCaps,
+            ).filter((s) => s.available)
+          : [];
+      const imageGenSource: string | undefined =
+        imageGenVia === "native_model"
+          ? "原生生图模型"
+          : imageGenVia === "cli_tool"
+            ? activeCliImageSources[0]?.label ||
+              (picked.provider.id === "antigravity"
+                ? "Antigravity 内置生图工具"
+                : `${picked.provider.displayName} 内置生图工具`)
+            : undefined;
       const matchedCapabilities = Array.from(requiredCaps).filter((cap) => {
         if (cap === "vision") return picked.visionMode !== "none";
         if (cap === "image_generation") return picked.imageGenMode !== "none";
@@ -1068,9 +1186,16 @@ export class CapabilityDispatchResolver {
         stopped_no_qualified: "无合格候选",
       };
 
+      const imageGenSuffix =
+        imageGenVia === "cli_tool"
+          ? `（经 CLI 生图工具：${imageGenSource}）`
+          : imageGenVia === "native_model"
+            ? "（原生生图模型）"
+            : "";
+
       const reasonSummary =
         reasonDetail ??
-        `已按「${activityProfile.label} · ${difficulty}」通过${sourceLabelMap[source]}选中 ${label}${resolvedEffort ? `（推理强度 ${resolvedEffort}）` : ""}${viaImageTool ? "（经 CLI 生图工具）" : ""}。`;
+        `已按「${activityProfile.label} · ${difficulty}」通过${sourceLabelMap[source]}选中 ${label}${resolvedEffort ? `（推理强度 ${resolvedEffort}）` : ""}${imageGenSuffix}。`;
 
       return {
         resolved: true,
@@ -1083,6 +1208,8 @@ export class CapabilityDispatchResolver {
           ...(switchMode ? { switchMode } : {}),
           matchedCapabilities,
           ...(viaImageTool !== undefined ? { viaImageTool } : {}),
+          ...(imageGenVia !== undefined ? { imageGenVia } : {}),
+          ...(imageGenSource !== undefined ? { imageGenSource } : {}),
         },
         selectionSource: source,
         reasonSummary,
@@ -1328,10 +1455,22 @@ export class CapabilityDispatchResolver {
     const missingCapCount = skippedCandidates.filter(
       (s) => s.reason === "missing_model_capability",
     ).length;
+    const disabledCount = skippedCandidates.filter(
+      (s) => s.reason === "model_disabled",
+    ).length;
+    const unavailableCount = skippedCandidates.filter(
+      (s) => s.reason === "provider_unavailable",
+    ).length;
 
     let reasonSummary: string;
     if (requiredCaps.has("image_generation")) {
-      reasonSummary = `当前任务「${activityProfile.label}」需要 image_generation 生图能力；未找到可用的原生生图模型或具备 native_image_gen 工具的 CLI（已跳过 ${missingCapCount} 个非生图模型、${cooledCount} 个冷却/已试池），未静默回退到纯文本模型。请等待额度恢复、在能力目录标记生图模型，或手动降级为程序化 SVG/Canvas 占位。`;
+      const detailParts: string[] = [
+        `${missingCapCount} 个非生图模型`,
+        `${cooledCount} 个冷却/已试池`,
+      ];
+      if (disabledCount > 0) detailParts.push(`${disabledCount} 个已禁用模型`);
+      if (unavailableCount > 0) detailParts.push(`${unavailableCount} 个不可用 CLI`);
+      reasonSummary = `当前任务「${activityProfile.label}」需要 image_generation 生图能力；未找到可用的原生生图模型或具备 native_image_gen 工具的 CLI（已跳过 ${detailParts.join("、")}），未静默回退到纯文本模型。请等待额度恢复、在能力目录标记生图模型或启用生图工具，或手动降级为程序化 SVG/Canvas 占位。`;
     } else if (requiredCaps.has("vision")) {
       reasonSummary = `当前任务包含视觉需求，需要 vision 视觉理解能力；已跳过 ${cooledCount} 个冷却/已试池与 ${missingCapCount} 个纯文本模型，未静默丢图降级。请等待池冷却重置、解除冷却，或手动放行纯文本回退。`;
     } else if (env.dailyBudgetExceeded) {

@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import type {
+  ImageGenSourceKind,
   StudioPluginManifest,
   StudioPluginRecord,
 } from "@gamestudio/protocol";
@@ -96,6 +97,19 @@ export interface StudioPluginHostContext {
   getPluginDataDir: (pluginId: string) => string;
 }
 
+/** 插件声明的生图能力提供方（挂载后参与能力目录与 image_create 调度） */
+export interface StudioPluginImageGenProvider {
+  id?: string;
+  label: string;
+  kind?: ImageGenSourceKind;
+  providerIds?: ReadonlyArray<string>;
+  isAvailable: () => boolean;
+  getExecutionHint?: (ctx: {
+    providerId: string;
+    modelId: string | null;
+  }) => string | null;
+}
+
 /** GameStudio 通用服务端插件契约（与具体业务插件零耦合） */
 export interface StudioServerPlugin {
   id: string;
@@ -111,6 +125,7 @@ export interface StudioServerPlugin {
   ) => void;
   mcpProvider?: StudioPluginMcpProvider;
   agentCliProvider?: StudioPluginAgentCliProvider;
+  imageGenProvider?: StudioPluginImageGenProvider;
   onStateChanged?: (record: StudioPluginRecord) => Promise<void> | void;
   close?: () => Promise<void> | void;
 }

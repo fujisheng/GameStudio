@@ -305,6 +305,11 @@ export function ActivityRoutingPanel({
                           CLI生图
                         </span>
                       )}
+                      {actId === "image_create" && !preview.primary.viaImageTool && (
+                        <span className="gs-badge gs-badge-neutral px-1 py-0 text-[9.5px] leading-4">
+                          原生生图
+                        </span>
+                      )}
                       {preview.fallback && (
                         <>
                           <StudioIcon

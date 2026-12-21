@@ -451,7 +451,7 @@ const BUILTIN_MODEL_FAMILY_RULES: ReadonlyArray<BuiltinModelFamilyRule> = [
     contextWindowK: 128,
   },
   {
-    match: /(?:gpt-image|dall-e|imagen|flux|sdxl|ideogram|midjourney|wanx|cogview)/i,
+    match: /(?:gpt-image|dall-e|imagen|flux|sdxl|ideogram|midjourney|wanx|cogview|qwen[-_.]?image|seedream|recraft)/i,
     defaultTier: "medium",
     capabilities: ["image_generation", "vision"],
     contextWindowK: null,
@@ -721,6 +721,30 @@ export type EffectiveVisionMode = z.infer<typeof EffectiveVisionModeSchema>;
 
 export const EffectiveImageGenModeSchema = z.enum(["native_model", "cli_tool", "none"]);
 export type EffectiveImageGenMode = z.infer<typeof EffectiveImageGenModeSchema>;
+
+/** 图像生成执行来源（原生生图模型 vs CLI/托管生图工具） */
+export const ImageGenerationViaSchema = z.enum(["native_model", "cli_tool"]);
+export type ImageGenerationVia = z.infer<typeof ImageGenerationViaSchema>;
+
+/** 一等生图能力源分类 */
+export const ImageGenSourceKindSchema = z.enum([
+  "acp_builtin_tool",
+  "plugin_mcp",
+  "plugin_cli",
+  "custom_provider",
+]);
+export type ImageGenSourceKind = z.infer<typeof ImageGenSourceKindSchema>;
+
+/** 暴露给能力目录与调度模拟的生图能力源摘要 */
+export const ImageGenSourceSummarySchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  label: z.string().trim().min(1).max(160),
+  kind: ImageGenSourceKindSchema,
+  providerIds: z.array(z.string().trim().min(1).max(120)).optional(),
+  available: z.boolean(),
+  toolHint: z.string().trim().max(400).optional(),
+});
+export type ImageGenSourceSummary = z.infer<typeof ImageGenSourceSummarySchema>;
 
 export interface EffectiveModelCatalogEntry {
   providerId: string;
@@ -1085,6 +1109,8 @@ export const DispatchDecisionRecordSchema = z.object({
         .optional(),
       matchedCapabilities: z.array(ModelCapabilityIdSchema),
       viaImageTool: z.boolean().optional(),
+      imageGenVia: ImageGenerationViaSchema.optional(),
+      imageGenSource: z.string().trim().max(160).optional(),
     })
     .optional(),
   selectionSource: DispatchSelectionSourceSchema,

@@ -35,6 +35,7 @@ import type {
   ExplorePlanStatus,
   ExploreTodoTask,
   CreativeReportCardPayload,
+  ImageGenSourceSummary,
   IntentLane,
   PreMergeReviewMode,
   ProjectHookRule,
@@ -607,6 +608,7 @@ export interface ProviderCatalogSummary {
   defaultModelId: string | null;
   capabilities: ProviderCapabilityId[];
   modelCount: number;
+  imageGenSources?: ImageGenSourceSummary[];
   error?: string | null;
 }
 
@@ -614,6 +616,7 @@ export interface EffectiveModelCatalogResponse {
   providers: ProviderCatalogSummary[];
   models: EffectiveModelCatalogEntry[];
   overrides: ModelCatalogOverrides;
+  imageGenSources?: ImageGenSourceSummary[];
   dispatchSchemaVersion: 1 | 2;
   dispatchPreset: DispatchPreset;
   capabilityPools: NormalizedCapabilityPoolsConfig;

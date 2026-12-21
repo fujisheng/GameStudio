@@ -4,6 +4,7 @@ import type { StudioPluginRecord } from "@gamestudio/protocol";
 import type { ServerConfig } from "../config.js";
 import type { AppContext } from "../http/middleware.js";
 import type { WsHub } from "../realtime/ws-hub.js";
+import type { ImageGenCapabilityProvider } from "../scheduling/image-gen-providers.js";
 import type { SchedulingMcpGateway } from "../scheduling/scheduling-mcp-gateway.js";
 import { ServiceError } from "../services/json-helpers.js";
 import type { StudioPluginService } from "../services/studio-plugin-service.js";
@@ -130,6 +131,37 @@ export class StudioPluginHost {
         ...(provider.getPromptHint ? { getPromptHint: provider.getPromptHint } : {}),
         ...(provider.resolveBinDir ? { resolveBinDir: provider.resolveBinDir } : {}),
         ...(provider.buildEnv ? { buildEnv: provider.buildEnv } : {}),
+      });
+    }
+  }
+
+  attachCapabilityProviders(target: {
+    registerImageGenProvider: (provider: ImageGenCapabilityProvider) => () => void;
+  }): void {
+    for (const plugin of this.listPlugins()) {
+      const ig = plugin.imageGenProvider;
+      if (!ig) continue;
+      const defaultKind = plugin.agentCliProvider
+        ? "plugin_cli"
+        : plugin.mcpProvider
+          ? "plugin_mcp"
+          : "custom_provider";
+      target.registerImageGenProvider({
+        id: ig.id?.trim() || `plugin:${plugin.id}:image_gen`,
+        label: ig.label,
+        kind: ig.kind ?? defaultKind,
+        ...(ig.providerIds ? { providerIds: ig.providerIds } : {}),
+        isAvailable: () => {
+          if (!this.studioPluginService.isPluginActive(plugin.id)) {
+            return false;
+          }
+          try {
+            return Boolean(ig.isAvailable());
+          } catch {
+            return false;
+          }
+        },
+        ...(ig.getExecutionHint ? { getExecutionHint: ig.getExecutionHint } : {}),
       });
     }
   }

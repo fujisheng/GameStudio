@@ -399,9 +399,21 @@ export default function DispatchSimulatorDialog({
                           推理 {decision.selected.effort}
                         </span>
                       )}
-                      {decision.selected.viaImageTool && (
-                        <span className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]">
+                      {(decision.selected.imageGenVia === "cli_tool" ||
+                        decision.selected.viaImageTool) && (
+                        <span
+                          title={decision.selected.imageGenSource ?? undefined}
+                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                        >
                           CLI 生图工具
+                        </span>
+                      )}
+                      {decision.selected.imageGenVia === "native_model" && (
+                        <span
+                          title={decision.selected.imageGenSource ?? undefined}
+                          className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px]"
+                        >
+                          原生生图模型
                         </span>
                       )}
                     </div>

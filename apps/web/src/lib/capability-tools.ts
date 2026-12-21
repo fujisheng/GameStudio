@@ -81,8 +81,8 @@ const KNOWN_DECLARED_TOOL_PURPOSE: Readonly<
   imagegen: {
     label: "AI 生图与视觉参考工具",
     purpose:
-      "用于生成游戏原画、UI 概念图、图标或精灵关键帧，供切图与视觉定调拍板使用。",
-    fallbackHint: "未配置外部生图 API 时可先使用程序化 Canvas/SVG 原型或 CC0 开源资产占位。",
+      "用于生成游戏原画、UI 概念图、图标或精灵关键帧；在工作台中可通过 image_create 活动自动调度原生生图模型或具备 native_image_gen 能力的 CLI/插件生图源。",
+    fallbackHint: "当前无可用原生生图模型或 CLI/插件生图工具时，调度器会显式止损并建议降级为程序化 Canvas/SVG 原型或 CC0 开源资产占位。",
   },
   blender: {
     label: "Blender 3D 无头建模/减面工具",

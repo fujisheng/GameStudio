@@ -20,6 +20,8 @@ import {
   type BlindReviewVerdict,
   type DispatchActivityId,
   type DispatchDecisionRecord,
+  type EffectiveImageGenMode,
+  type EffectiveVisionMode,
   type ModelCapabilityId,
   type ModelCatalogOverrides,
   type ModelFallbackPolicy,
@@ -92,8 +94,20 @@ function listEligibleCandidates(input: {
   requiredCapabilities?: ReadonlyArray<ModelCapabilityId>;
   catalogOverrides?: ModelCatalogOverrides;
   enforceFloor?: boolean;
-}): Array<SelectedPeerTarget & { canonical: string }> {
-  const out: Array<SelectedPeerTarget & { canonical: string }> = [];
+}): Array<
+  SelectedPeerTarget & {
+    canonical: string;
+    visionMode: EffectiveVisionMode;
+    imageGenMode: EffectiveImageGenMode;
+  }
+> {
+  const out: Array<
+    SelectedPeerTarget & {
+      canonical: string;
+      visionMode: EffectiveVisionMode;
+      imageGenMode: EffectiveImageGenMode;
+    }
+  > = [];
   const reqCaps = input.requiredCapabilities ?? [];
   const anyProviderHasModels = input.providers.some(
     (p) => Array.isArray(p.models) && p.models.length > 0,
@@ -175,6 +189,8 @@ function listEligibleCandidates(input: {
         modelTier: safeTier,
         poolKey: input.cooldowns.buildPoolKey(prov.id, poolId),
         canonical: m.id ? profile.extractCanonicalModelId(m.id) : "",
+        visionMode: catalogEntry?.effectiveVision ?? (cliCaps.includes("acp_image_input") ? "native" : cliCaps.includes("workspace_edit") ? "file_fallback" : "none"),
+        imageGenMode: catalogEntry?.effectiveImageGen ?? (cliCaps.includes("native_image_gen") ? "cli_tool" : "none"),
       });
     }
   }
@@ -207,16 +223,78 @@ export function selectConsultPeer(input: {
   cooldowns: QuotaCooldownRegistry;
   usageSummary?: SubscriptionUsageSummary | null;
 }): SelectedPeerTarget | null {
-  const requiredCaps: ModelCapabilityId[] = [
-    ...(input.requiredCapabilities ?? []),
-    ...(input.hasImages ? (["vision"] as ModelCapabilityId[]) : []),
-  ];
+  const needsVision = Boolean(
+    input.hasImages ||
+      input.requiredCapabilities?.includes("vision") ||
+      input.targetActivity === "ui_visual",
+  );
+  const needsImageGen = Boolean(
+    input.requiredCapabilities?.includes("image_generation") ||
+      input.targetActivity === "image_create",
+  );
+  const requiredCaps: ModelCapabilityId[] = Array.from(
+    new Set<ModelCapabilityId>([
+      ...(input.requiredCapabilities ?? []),
+      ...(needsVision ? (["vision"] as ModelCapabilityId[]) : []),
+      ...(needsImageGen ? (["image_generation"] as ModelCapabilityId[]) : []),
+    ]),
+  );
   const requiredTier = resolveTaskRequiredCapabilityTier({
     taskType: input.targetTaskType ?? input.ticketTaskType ?? "coding",
     primaryModelId: input.authorModelId,
     ticketModelTier: input.ticketModelTier,
   });
-  const eligible = listEligibleCandidates({
+  const expProv = input.explicitTargetProviderId?.trim();
+  const expModel = input.explicitTargetModelId?.trim();
+  if (
+    input.capabilityPools &&
+    input.activityRouting &&
+    !expProv &&
+    (needsVision || needsImageGen || input.targetActivity)
+  ) {
+    const resolver = new CapabilityDispatchResolver(input.cooldowns);
+    const dec = resolver.resolve(
+      {
+        activity: input.targetActivity ?? (needsImageGen ? "image_create" : "verify_review"),
+        difficulty:
+          requiredTier === "t3" ? "high" : requiredTier === "t1" ? "low" : "medium",
+        ...(requiredCaps.length > 0 ? { requiredCapabilities: requiredCaps } : {}),
+        phase: "initial",
+        contextHints: {
+          ...(needsVision ? { hasImages: true } : {}),
+          heterogeneousFrom: {
+            providerId: input.authorProviderId,
+            modelId: input.authorModelId,
+          },
+        },
+      },
+      {
+        providers: input.providers,
+        profilesByProvider: input.profilesByProvider,
+        cooldowns: input.cooldowns,
+        usageSummary: input.usageSummary,
+        policy: input.policy,
+        capabilityPools: input.capabilityPools,
+        activityRouting: input.activityRouting,
+        catalogOverrides: input.catalogOverrides ?? {},
+      },
+    );
+    if (dec.resolved && dec.selected) {
+      return {
+        providerId: dec.selected.providerId,
+        modelId: dec.selected.modelId,
+        modelEffort: dec.selected.effort,
+        modelTier: modelTierToLegacyTier(dec.selected.effectiveTier),
+        poolKey: dec.selected.poolKey,
+        decision: dec,
+      };
+    }
+    if (needsVision || needsImageGen) {
+      return null;
+    }
+  }
+
+  const rawEligible = listEligibleCandidates({
     providers: input.providers,
     profilesByProvider: input.profilesByProvider,
     cooldowns: input.cooldowns,
@@ -226,9 +304,14 @@ export function selectConsultPeer(input: {
     requiredCapabilities: requiredCaps,
     catalogOverrides: input.catalogOverrides,
   });
+  const eligible = needsVision
+    ? [...rawEligible].sort((a, b) => {
+        const aNative = a.visionMode === "native" ? 1 : 0;
+        const bNative = b.visionMode === "native" ? 1 : 0;
+        return bNative - aNative;
+      })
+    : rawEligible;
 
-  const expProv = input.explicitTargetProviderId?.trim();
-  const expModel = input.explicitTargetModelId?.trim();
   if (expProv) {
     const exact = eligible.find(
       (c) =>
@@ -293,6 +376,7 @@ export function selectHeterogeneousReviewer(input: {
   authorModelId: string | null;
   ticketTaskType?: SchedulingTaskType | null;
   ticketModelTier?: "t1" | "t2" | "t3" | null;
+  difficulty?: TaskDifficulty;
   requiredCapabilities?: ModelCapabilityId[] | null;
   visualReview?: boolean;
   hasImages?: boolean;
@@ -310,15 +394,78 @@ export function selectHeterogeneousReviewer(input: {
   cooldowns: QuotaCooldownRegistry;
   usageSummary?: SubscriptionUsageSummary | null;
 }): SelectedPeerTarget | null {
-  const requiredCaps: ModelCapabilityId[] = [
-    ...(input.requiredCapabilities ?? []),
-    ...(input.visualReview || input.hasImages ? (["vision"] as ModelCapabilityId[]) : []),
-  ];
+  const needsVision = Boolean(
+    input.visualReview ||
+      input.hasImages ||
+      input.requiredCapabilities?.includes("vision"),
+  );
+  const requiredCaps: ModelCapabilityId[] = Array.from(
+    new Set<ModelCapabilityId>([
+      ...(input.requiredCapabilities ?? []),
+      ...(needsVision ? (["vision"] as ModelCapabilityId[]) : []),
+    ]),
+  );
   const requiredTier = resolveTaskRequiredCapabilityTier({
     taskType: input.ticketTaskType ?? "qa_verify",
     primaryModelId: input.authorModelId,
     ticketModelTier: input.ticketModelTier,
   });
+  const expProv = input.explicitTargetProviderId?.trim();
+  const expModel = input.explicitTargetModelId?.trim();
+
+  if (input.capabilityPools && input.activityRouting) {
+    const resolver = new CapabilityDispatchResolver(input.cooldowns);
+    const dec = resolver.resolve(
+      {
+        activity: "verify_review",
+        difficulty:
+          input.difficulty ??
+          (requiredTier === "t3" ? "high" : requiredTier === "t1" ? "low" : "medium"),
+        ...(requiredCaps.length > 0 ? { requiredCapabilities: requiredCaps } : {}),
+        phase: "initial",
+        contextHints: {
+          ...(needsVision ? { hasImages: true } : {}),
+          heterogeneousFrom: {
+            providerId: input.authorProviderId,
+            modelId: input.authorModelId,
+          },
+          ...(expProv
+            ? {
+                explicitOverride: {
+                  providerId: expProv,
+                  modelId: expModel || "",
+                },
+              }
+            : {}),
+        },
+        ...(expProv ? { strictExplicitOverride: true } : {}),
+      },
+      {
+        providers: input.providers,
+        profilesByProvider: input.profilesByProvider,
+        cooldowns: input.cooldowns,
+        usageSummary: input.usageSummary,
+        policy: input.policy,
+        capabilityPools: input.capabilityPools,
+        activityRouting: input.activityRouting,
+        catalogOverrides: input.catalogOverrides ?? {},
+      },
+    );
+    if (dec.resolved && dec.selected) {
+      return {
+        providerId: dec.selected.providerId,
+        modelId: dec.selected.modelId,
+        modelEffort: dec.selected.effort,
+        modelTier: modelTierToLegacyTier(dec.selected.effectiveTier),
+        poolKey: dec.selected.poolKey,
+        decision: dec,
+      };
+    }
+    if (needsVision || expProv) {
+      return null;
+    }
+  }
+
   const eligible = listEligibleCandidates({
     providers: input.providers,
     profilesByProvider: input.profilesByProvider,
@@ -330,13 +477,16 @@ export function selectHeterogeneousReviewer(input: {
     catalogOverrides: input.catalogOverrides,
   });
 
-  // Sort eligible highest-tier first so T3 reviewers win over T2 when multiple heterogeneous options exist
-  const ranked = [...eligible].sort(
-    (a, b) => compareCapabilityTiers(b.modelTier, a.modelTier),
-  );
+  // Sort eligible: when visual review requires vision, prefer acp_image_input (native) over file_fallback, then highest tier
+  const ranked = [...eligible].sort((a, b) => {
+    if (needsVision) {
+      const aNative = a.visionMode === "native" ? 1 : 0;
+      const bNative = b.visionMode === "native" ? 1 : 0;
+      if (bNative !== aNative) return bNative - aNative;
+    }
+    return compareCapabilityTiers(b.modelTier, a.modelTier);
+  });
 
-  const expProv = input.explicitTargetProviderId?.trim();
-  const expModel = input.explicitTargetModelId?.trim();
   if (expProv) {
     const exact = ranked.find(
       (c) =>
@@ -416,13 +566,22 @@ export function selectDelegateTarget(input: {
   const effectiveTaskType: SchedulingTaskType = input.targetTaskType ?? "coding";
   const effectiveActivity: DispatchActivityId =
     input.targetActivity ?? legacyTaskTypeToActivity(effectiveTaskType);
-  const requiredCaps: ModelCapabilityId[] = [
-    ...(input.requiredCapabilities ?? []),
-    ...(input.hasImages ? (["vision"] as ModelCapabilityId[]) : []),
-    ...(effectiveActivity === "image_create"
-      ? (["image_generation"] as ModelCapabilityId[])
-      : []),
-  ];
+  const needsVision = Boolean(
+    input.hasImages ||
+      effectiveActivity === "ui_visual" ||
+      input.requiredCapabilities?.includes("vision"),
+  );
+  const needsImageGen = Boolean(
+    effectiveActivity === "image_create" ||
+      input.requiredCapabilities?.includes("image_generation"),
+  );
+  const requiredCaps: ModelCapabilityId[] = Array.from(
+    new Set<ModelCapabilityId>([
+      ...(input.requiredCapabilities ?? []),
+      ...(needsVision ? (["vision"] as ModelCapabilityId[]) : []),
+      ...(needsImageGen ? (["image_generation"] as ModelCapabilityId[]) : []),
+    ]),
+  );
   const requiredTier = input.difficulty === "high"
     ? "t3"
     : resolveTaskRequiredCapabilityTier({
@@ -454,7 +613,7 @@ export function selectDelegateTarget(input: {
           modelId: input.currentModelId,
         },
         contextHints: {
-          ...(input.hasImages ? { hasImages: true } : {}),
+          ...(needsVision ? { hasImages: true } : {}),
         },
       },
       {
@@ -480,7 +639,7 @@ export function selectDelegateTarget(input: {
     }
     if (
       dec.effectiveRequirement.requiredCapabilities.includes("image_generation") ||
-      (input.hasImages && dec.effectiveRequirement.requiredCapabilities.includes("vision"))
+      (needsVision && dec.effectiveRequirement.requiredCapabilities.includes("vision"))
     ) {
       return null;
     }
@@ -523,6 +682,12 @@ export function buildConsultPrompt(input: {
   mandate: string;
   question: string;
   focusFiles?: string[];
+  attachedImages?: ReadonlyArray<{
+    name: string;
+    mimeType: string;
+    sizeBytes: number;
+    absPath: string;
+  }>;
   outputLanguage?: OutputLanguage;
 }): string {
   const outputLanguage = normalizeOutputLanguage(input.outputLanguage);
@@ -541,6 +706,16 @@ export function buildConsultPrompt(input: {
   ];
   if (input.focusFiles && input.focusFiles.length > 0) {
     lines.push("", "## 重点关注文件（建议先只读检查）", ...input.focusFiles.map((f) => `- ${f}`));
+  }
+  if (input.attachedImages && input.attachedImages.length > 0) {
+    lines.push(
+      "",
+      "## 附带视觉截图与参考图（只读路径，已随消息传入）",
+      ...input.attachedImages.map(
+        (img) =>
+          `- ${img.name} (${img.mimeType}, ${Math.max(1, Math.round(img.sizeBytes / 1024))} KB): ${img.absPath}`,
+      ),
+    );
   }
   lines.push(
     "",
@@ -597,6 +772,13 @@ export function buildBlindReviewPrompt(input: {
   sprintContract?: SprintContract | null;
   tasteProfileMd?: string;
   workspaceMode?: WorkspaceMode;
+  attachedImages?: ReadonlyArray<{
+    name: string;
+    mimeType: string;
+    sizeBytes: number;
+    absPath: string;
+  }>;
+  isVisualReview?: boolean;
   outputLanguage?: OutputLanguage;
 }): string {
   const outputLanguage = normalizeOutputLanguage(input.outputLanguage);
@@ -609,6 +791,11 @@ export function buildBlindReviewPrompt(input: {
     `你正在独立只读盲审沙箱（role=peer, workspaceMode=${input.workspaceMode ?? "isolated_worktree"}）中审查当前工单产出。`,
     "- 你与原编码者属于不同 CLI/模型家族，请保持完全客观、零客套、严格依据代码事实、Sprint Contract 与原始需求审计，**严禁修改任何文件**。",
     "- 关注硬缺陷：`hard_fail`（核心需求未实现/越界修改受保护路径或 Non-Goals/构建或逻辑明显破坏/安全漏洞/Mock 假实现）、`p1`（边界漏处理/测试缺失/状态机漏洞）、`p2`（轻量可改进项）。",
+    ...(input.isVisualReview
+      ? [
+          "- 本次为**视觉盲审**：请直接审阅附带的截图/视觉参考图（检查布局重叠、安全区遮挡、对比度、排版一致性与视觉瑕疵），若图片与代码声称效果不符须标记 `p1` 或 `hard_fail`。",
+        ]
+      : []),
     "",
     buildOutputLanguageDirective(outputLanguage, "peer_review"),
     "",
@@ -623,6 +810,16 @@ export function buildBlindReviewPrompt(input: {
   }
   if (input.focusAreas && input.focusAreas.length > 0) {
     sections.push("", "## 重点审查维度", ...input.focusAreas.map((a) => `- ${a}`));
+  }
+  if (input.attachedImages && input.attachedImages.length > 0) {
+    sections.push(
+      "",
+      "## 附带视觉截图与参考图（只读路径，已随消息传入）",
+      ...input.attachedImages.map(
+        (img) =>
+          `- ${img.name} (${img.mimeType}, ${Math.max(1, Math.round(img.sizeBytes / 1024))} KB): ${img.absPath}`,
+      ),
+    );
   }
   if (gitInfo.commitLog) {
     sections.push("", "## 分支提交记录", "```", gitInfo.commitLog, "```");

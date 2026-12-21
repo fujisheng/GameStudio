@@ -252,6 +252,16 @@ export function ModelCatalogPanel({
                         <span
                           key={capId}
                           data-testid={`acp-provider-cap-${prov.id}-${capId}`}
+                          title={
+                            capId === "native_image_gen" &&
+                            prov.imageGenSources &&
+                            prov.imageGenSources.length > 0
+                              ? prov.imageGenSources
+                                  .filter((s) => s.available)
+                                  .map((s) => s.label)
+                                  .join("、") || undefined
+                              : undefined
+                          }
                           className="gs-badge gs-badge-neutral px-1.5 py-0.5 text-[10px] leading-none"
                         >
                           {PROVIDER_CAPABILITY_LABELS[capId] ?? capId}

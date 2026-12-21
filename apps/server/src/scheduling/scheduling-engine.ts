@@ -359,6 +359,58 @@ export class SchedulingEngine {
     this.onDependencyActions = defaults.onDependencyActions;
   }
 
+  private hasImageAttachmentsForTriggers(
+    projectId: string,
+    triggerIds: ReadonlyArray<string | null | undefined>,
+  ): boolean {
+    const clean = Array.from(
+      new Set(
+        triggerIds
+          .map((t) => (typeof t === "string" ? t.trim() : ""))
+          .filter(Boolean),
+      ),
+    );
+    if (clean.length === 0) return false;
+    try {
+      const placeholders = clean.map(() => "?").join(", ");
+      const row = this.db
+        .prepare(
+          `SELECT 1 AS hit FROM dispatch_attachments
+           WHERE project_id = ?
+             AND is_image = 1
+             AND (message_id IN (${placeholders}) OR worker_trigger_id IN (${placeholders}))
+           LIMIT 1`,
+        )
+        .get(projectId, ...clean, ...clean);
+      return Boolean(row);
+    } catch {
+      return false;
+    }
+  }
+
+  private listTicketTriggerIds(
+    ticketId: string,
+    originMessageId?: string | null,
+    extraTriggerIds?: ReadonlyArray<string | null | undefined>,
+  ): string[] {
+    const ids = new Set<string>();
+    if (originMessageId?.trim()) ids.add(originMessageId.trim());
+    for (const extra of extraTriggerIds ?? []) {
+      if (extra?.trim()) ids.add(extra.trim());
+    }
+    try {
+      const rows = this.db
+        .prepare("SELECT trigger_id FROM scheduling_inputs WHERE ticket_id = ?")
+        .all(ticketId) as Array<{ trigger_id: string }>;
+      for (const row of rows) {
+        if (row.trigger_id?.trim()) ids.add(row.trigger_id.trim());
+      }
+    } catch {
+      // ignore
+    }
+    return Array.from(ids);
+  }
+
   private getLiveRoutingSettings(): WorkerRoutingSettingsLike {
     if (this.resolveRoutingSettings) {
       return this.resolveRoutingSettings();
@@ -1306,11 +1358,15 @@ export class SchedulingEngine {
         }
 
         const dispatchCtx = this.resolveDispatchContext?.();
+        const triggerHasImages = this.hasImageAttachmentsForTriggers(projectId, [
+          item.triggerId,
+        ]);
         const liveRouting = resolveWorkerRouting({
           explicitTaskType: item.taskType,
           explicitActivity: item.activity ?? null,
           explicitDifficulty: item.difficulty ?? null,
           requiredCapabilities: item.requiredCapabilities ?? null,
+          hasImages: triggerHasImages,
           roleLabel,
           taskTitle: item.title.trim(),
           goalMd: finalMandate,
@@ -1894,6 +1950,9 @@ export class SchedulingEngine {
       modelEffort?: string | null;
       modelTier?: ModelTier;
       taskType?: SchedulingTaskType;
+      activityId?: DispatchActivityId;
+      taskDifficulty?: TaskDifficulty;
+      requiredCapabilities?: ModelCapabilityId[];
       dispatchDecision?: DispatchDecisionRecord | null;
       reason: string;
       isCrossCliHandoff: boolean;
@@ -1979,6 +2038,9 @@ export class SchedulingEngine {
                provider_id = ?, model_id = ?, model_effort = ?,
                model_tier = COALESCE(?, model_tier),
                task_type = COALESCE(?, task_type),
+               activity_id = COALESCE(?, activity_id),
+               task_difficulty = COALESCE(?, task_difficulty),
+               required_capabilities_json = COALESCE(?, required_capabilities_json),
                dispatch_decision_json = COALESCE(?, dispatch_decision_json),
                retained_reason = ?,
                ended_at = NULL, human_action = NULL, updated_at = ?
@@ -1991,6 +2053,11 @@ export class SchedulingEngine {
           cleanEffort,
           input.modelTier ?? null,
           input.taskType ?? null,
+          input.activityId ?? null,
+          input.taskDifficulty ?? null,
+          input.requiredCapabilities
+            ? JSON.stringify(input.requiredCapabilities)
+            : null,
           input.dispatchDecision ? JSON.stringify(input.dispatchDecision) : null,
           input.retainedReason ?? "quota_failover",
           now,
@@ -2260,12 +2327,17 @@ export class SchedulingEngine {
       const nextAttemptNo = maxRow.max_attempt + 1;
       const useRouting = ticket.modelSource !== "explicit" || Boolean(options.forceEscalateModel);
       const dispatchCtx = this.resolveDispatchContext?.();
+      const reopenHasImages = this.hasImageAttachmentsForTriggers(
+        ticket.projectId,
+        this.listTicketTriggerIds(ticketId, ticket.originMessageId, [triggerId]),
+      );
       const nextRouting = useRouting
         ? resolveWorkerRouting({
             explicitTaskType: ticket.taskType,
             explicitActivity: ticket.activityId ?? null,
             explicitDifficulty: ticket.taskDifficulty ?? null,
             requiredCapabilities: ticket.requiredCapabilities ?? null,
+            hasImages: reopenHasImages,
             roleLabel: ticket.roleLabel,
             taskTitle: ticket.title,
             goalMd: ticket.mandate,
@@ -2924,12 +2996,17 @@ export class SchedulingEngine {
       const nextAttemptNo = maxRow.max_attempt + 1;
       const shouldReResolveRouting = ticket.modelSource !== "explicit";
       const dispatchCtx = this.resolveDispatchContext?.();
+      const retryHasImages = this.hasImageAttachmentsForTriggers(
+        ticket.projectId,
+        this.listTicketTriggerIds(ticketId, ticket.originMessageId),
+      );
       const nextRouting = shouldReResolveRouting
         ? resolveWorkerRouting({
             explicitTaskType: ticket.taskType,
             explicitActivity: ticket.activityId ?? null,
             explicitDifficulty: ticket.taskDifficulty ?? null,
             requiredCapabilities: ticket.requiredCapabilities ?? null,
+            hasImages: retryHasImages,
             roleLabel: ticket.roleLabel,
             taskTitle: ticket.title,
             goalMd: ticket.mandate,

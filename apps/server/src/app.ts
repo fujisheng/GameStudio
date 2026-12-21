@@ -908,6 +908,7 @@ export async function buildServer(
     pluginHost.attachWsChannels(wsHub);
     pluginHost.attachMcpProviders(schedulingOrchestrator.mcpGateway);
     pluginHost.attachAgentCliProviders(schedulingOrchestrator.mcpGateway);
+    pluginHost.attachCapabilityProviders(schedulingOrchestrator);
 
     const serverStartedAt = Date.now();
     const serverModulePath = fileURLToPath(import.meta.url);

@@ -155,6 +155,15 @@ import {
   type EffectiveModelCatalogResult,
 } from "./capability-dispatch.js";
 import {
+  ImageGenCapabilityRegistry,
+  buildImageGenExecutionContractPrompt,
+  type ImageGenCapabilityProvider,
+} from "./image-gen-providers.js";
+import {
+  collectConsultVisualAttachments,
+  collectReviewVisualAttachments,
+} from "./visual-review-attachments.js";
+import {
   DEFAULT_MAX_HANDOFF_HOPS,
   ModelFailoverResolver,
   QuotaCooldownRegistry,
@@ -180,6 +189,7 @@ import {
   type AgentRuntimeDriver,
   type DiscoveredProviderInfo,
   type DriverUpdateEvent,
+  type PromptImageInput,
   type RuntimeStatus,
 } from "./runtime-driver.js";
 import {
@@ -639,6 +649,7 @@ export class SchedulingOrchestrator {
   private readonly quotaCooldowns: QuotaCooldownRegistry;
   private readonly failoverResolver: ModelFailoverResolver;
   private readonly capabilityDispatchResolver: CapabilityDispatchResolver;
+  readonly imageGenRegistry = new ImageGenCapabilityRegistry();
   private lastKnownProviders: DiscoveredProviderInfo[] | null = null;
   private usageSummaryProvider: (() => Promise<SubscriptionUsageSummary | null>) | null =
     null;
@@ -710,8 +721,9 @@ export class SchedulingOrchestrator {
       defaultModelId: initialSettings.workerModel || null,
       resolveRoutingSettings: () => this.readSettingsSnapshot(),
       resolveDispatchContext: () => {
-        const cached =
+        const rawCached =
           this.driver.getCachedProviders?.() ?? this.lastKnownProviders ?? [];
+        const cached = this.augmentProvidersWithCapabilities(rawCached);
         const profilesByProvider = new Map<
           string,
           ReturnType<typeof resolveProviderFailoverProfile>
@@ -2519,6 +2531,40 @@ export class SchedulingOrchestrator {
     return { visitedPools, handoffCount: interactions.length };
   }
 
+  registerImageGenProvider(provider: ImageGenCapabilityProvider): () => void {
+    return this.imageGenRegistry.register(provider);
+  }
+
+  private augmentProvidersWithCapabilities(
+    providers: ReadonlyArray<DiscoveredProviderInfo>,
+  ): DiscoveredProviderInfo[] {
+    return this.imageGenRegistry.augmentProviders(providers);
+  }
+
+  private collectTicketTriggerIds(
+    ticket: Pick<SchedulingTicket, "id" | "originMessageId">,
+    extraTriggerIds?: ReadonlyArray<string | null | undefined>,
+  ): string[] {
+    const ids = new Set<string>();
+    if (ticket.originMessageId?.trim()) {
+      ids.add(ticket.originMessageId.trim());
+    }
+    for (const extra of extraTriggerIds ?? []) {
+      if (extra?.trim()) ids.add(extra.trim());
+    }
+    try {
+      const rows = this.deps.db
+        .prepare("SELECT trigger_id FROM scheduling_inputs WHERE ticket_id = ?")
+        .all(ticket.id) as Array<{ trigger_id: string }>;
+      for (const row of rows) {
+        if (row.trigger_id?.trim()) ids.add(row.trigger_id.trim());
+      }
+    } catch {
+      // ignore if table unavailable in minimal test fixtures
+    }
+    return Array.from(ids);
+  }
+
   private async resolveCapabilityDispatch(input: {
     request: DispatchRequest;
     settings?: StudioSettingsSnapshot;
@@ -2527,12 +2573,13 @@ export class SchedulingOrchestrator {
     forceRefreshProviders?: boolean;
   }): Promise<DispatchDecisionRecord> {
     const settings = input.settings ?? this.readSettingsSnapshot();
-    const providers =
+    const rawProviders =
       !input.forceRefreshProviders && this.driver.getCachedProviders
         ? this.driver.getCachedProviders() ??
           (await this.driver.listProviders(false).catch(() => []))
         : await this.driver.listProviders(Boolean(input.forceRefreshProviders)).catch(() => []);
-    this.lastKnownProviders = providers;
+    this.lastKnownProviders = rawProviders;
+    const providers = this.augmentProvidersWithCapabilities(rawProviders);
     const profilesByProvider = new Map<
       string,
       ReturnType<typeof resolveProviderFailoverProfile>
@@ -2571,6 +2618,7 @@ export class SchedulingOrchestrator {
       capabilityPools: effectiveV2.capabilityPools,
       activityRouting: effectiveV2.activityRouting,
       catalogOverrides: effectiveV2.modelCatalogOverrides,
+      imageGenRegistry: this.imageGenRegistry,
       maxHandoffHops: DEFAULT_MAX_HANDOFF_HOPS,
     });
   }
@@ -2668,8 +2716,9 @@ export class SchedulingOrchestrator {
 
   async getModelCatalog(forceRefresh = false): Promise<EffectiveModelCatalogResult> {
     const settings = this.readSettingsSnapshot();
-    const providers = await this.driver.listProviders(forceRefresh).catch(() => []);
-    this.lastKnownProviders = providers;
+    const rawProviders = await this.driver.listProviders(forceRefresh).catch(() => []);
+    this.lastKnownProviders = rawProviders;
+    const providers = this.augmentProvidersWithCapabilities(rawProviders);
     const profilesByProvider = new Map<
       string,
       ReturnType<typeof resolveProviderFailoverProfile>
@@ -2684,9 +2733,10 @@ export class SchedulingOrchestrator {
       );
     }
     return buildEffectiveModelCatalog({
-      providers,
+      providers: rawProviders,
       profilesByProvider,
       catalogOverrides: settings.modelCatalogOverrides,
+      imageGenRegistry: this.imageGenRegistry,
     });
   }
 
@@ -2772,6 +2822,7 @@ export class SchedulingOrchestrator {
     modelId: string | null;
     modelEffort?: string | null;
     prompt: string;
+    images?: PromptImageInput[];
     cwd: string;
   }): Promise<string> {
     const peerToken = this.mcpGateway.issueToken({
@@ -2796,11 +2847,15 @@ export class SchedulingOrchestrator {
         ticketId: input.ticket.id,
         assignmentId: input.ticket.activeAssignmentId ?? undefined,
         initialPrompt: input.prompt,
+        ...(input.images && input.images.length > 0 ? { images: input.images } : {}),
         mcpToken: peerToken,
         mcpHttpUrl,
         sandboxPolicy: {
           ...PEER_READONLY_SANDBOX_POLICY,
           allowedWorkspaceRoot: input.cwd,
+          ...(input.images && input.images.length > 0
+            ? { allowedReadOnlyPaths: input.images.map((img) => img.absPath) }
+            : {}),
         },
         onSessionCreated: (sid) => {
           peerSessionId = sid;
@@ -2828,7 +2883,9 @@ export class SchedulingOrchestrator {
 
   private async buildCollaborationContext(ticket: SchedulingTicket) {
     const settings = this.readSettingsSnapshot();
-    const providers = await this.driver.listProviders(false).catch(() => []);
+    const rawProviders = await this.driver.listProviders(false).catch(() => []);
+    this.lastKnownProviders = rawProviders;
+    const providers = this.augmentProvidersWithCapabilities(rawProviders);
     const profilesByProvider = new Map<
       string,
       ReturnType<typeof resolveProviderFailoverProfile>
@@ -2864,6 +2921,8 @@ export class SchedulingOrchestrator {
     targetActivity?: DispatchActivityId;
     requiredCapabilities?: ModelCapabilityId[];
     focusFiles?: string[];
+    screenshotPaths?: string[];
+    includeTicketImages?: boolean;
   }): Promise<{
     interactionId: string;
     providerId: string;
@@ -2884,6 +2943,21 @@ export class SchedulingOrchestrator {
       throw new Error(`工单专家会诊次数已达上限（${maxConsults} 次）`);
     }
 
+    const consultVisual = collectConsultVisualAttachments({
+      db: this.deps.db,
+      attachments: this.attachments,
+      ticket,
+      ticketTriggerIds: this.collectTicketTriggerIds(ticket),
+      worktreeCwd: ctx.cwd,
+      projectRoot: this.resolveProjectRoot(ticket.projectId),
+      artifactsDir: path.resolve(this.deps.config.dataDir, "artifacts"),
+      explicitScreenshotPaths: input.screenshotPaths,
+      focusFiles: input.focusFiles,
+      includeTicketImages: input.includeTicketImages,
+      targetActivity: input.targetActivity,
+      requiredCapabilities: input.requiredCapabilities,
+    });
+
     const picked = selectConsultPeer({
       authorProviderId: ticket.providerId,
       authorModelId: ticket.modelId,
@@ -2892,6 +2966,7 @@ export class SchedulingOrchestrator {
       targetTaskType: input.targetTaskType,
       targetActivity: input.targetActivity,
       requiredCapabilities: input.requiredCapabilities,
+      hasImages: consultVisual.hasImages,
       catalogOverrides: ctx.settings.modelCatalogOverrides,
       capabilityPools: ctx.settings.capabilityPools,
       activityRouting: ctx.settings.activityRouting,
@@ -2905,7 +2980,11 @@ export class SchedulingOrchestrator {
       usageSummary: ctx.usageSummary,
     });
     if (!picked) {
-      throw new Error("当前没有可用的健康跨 CLI 专家节点可用于会诊");
+      throw new Error(
+        consultVisual.hasImages || input.requiredCapabilities?.includes("vision")
+          ? "当前没有具备视觉能力（vision）的可用跨 CLI 专家节点可用于会诊，未静默降级为纯文本模型"
+          : "当前没有可用的健康跨 CLI 专家节点可用于会诊",
+      );
     }
 
     const prompt = buildConsultPrompt({
@@ -2914,6 +2993,7 @@ export class SchedulingOrchestrator {
       mandate: ticket.mandate,
       question: input.question,
       focusFiles: input.focusFiles,
+      attachedImages: consultVisual.images,
       outputLanguage: ctx.settings.outputLanguage,
     });
     const advice = await this.runPeerReadOnlyTurn({
@@ -2923,6 +3003,7 @@ export class SchedulingOrchestrator {
       modelId: picked.modelId || null,
       modelEffort: picked.modelEffort ?? null,
       prompt,
+      images: consultVisual.images,
       cwd: ctx.cwd,
     });
 
@@ -2993,20 +3074,25 @@ export class SchedulingOrchestrator {
     targetModelId?: string;
     requiredCapabilities?: ModelCapabilityId[];
     visualReview?: boolean;
+    screenshotPaths?: string[];
     automaticPreMerge?: boolean;
   }): Promise<BlindReviewResult> {
     const ticket = this.engine.getTicket(input.ticketId);
     if (!ticket) throw new Error(`Ticket '${input.ticketId}' not found`);
     const ctx = await this.buildCollaborationContext(ticket);
-    const isVisualReview =
-      Boolean(input.visualReview) ||
-      Boolean(input.requiredCapabilities?.includes("vision")) ||
-      ticket.sprintContract?.verificationDomain === "subjective_visual" ||
-      (ticket.activityId === "ui_visual" &&
-        this.attachments.listPromptImagesForTriggers(
-          ticket.projectId,
-          ticket.originMessageId ? [ticket.originMessageId] : [],
-        ).length > 0);
+    const visualCtx = collectReviewVisualAttachments({
+      db: this.deps.db,
+      attachments: this.attachments,
+      ticket,
+      ticketTriggerIds: this.collectTicketTriggerIds(ticket),
+      worktreeCwd: ctx.cwd,
+      projectRoot: this.resolveProjectRoot(ticket.projectId),
+      artifactsDir: path.resolve(this.deps.config.dataDir, "artifacts"),
+      explicitScreenshotPaths: input.screenshotPaths,
+      explicitVisualReview: input.visualReview,
+      explicitRequiredCapabilities: input.requiredCapabilities,
+    });
+    const isVisualReview = visualCtx.isVisualReview;
 
     const reviewer = selectHeterogeneousReviewer({
       authorProviderId: ticket.providerId,
@@ -3015,6 +3101,7 @@ export class SchedulingOrchestrator {
       ticketModelTier: ticket.modelTier,
       requiredCapabilities: input.requiredCapabilities,
       visualReview: isVisualReview,
+      hasImages: visualCtx.hasImages,
       catalogOverrides: ctx.settings.modelCatalogOverrides,
       capabilityPools: ctx.settings.capabilityPools,
       activityRouting: ctx.settings.activityRouting,
@@ -3047,6 +3134,8 @@ export class SchedulingOrchestrator {
         this.resolveProjectRoot(ticket.projectId),
       ),
       workspaceMode: ticket.workspaceMode,
+      attachedImages: visualCtx.images,
+      isVisualReview,
       outputLanguage: ctx.settings.outputLanguage,
     });
     const rawReviewText = await this.runPeerReadOnlyTurn({
@@ -3056,6 +3145,7 @@ export class SchedulingOrchestrator {
       modelId: reviewer.modelId || null,
       modelEffort: reviewer.modelEffort ?? null,
       prompt,
+      images: visualCtx.images,
       cwd: ctx.cwd,
     });
 
@@ -3092,6 +3182,9 @@ export class SchedulingOrchestrator {
         summary: provisional.summary,
         findings: provisional.findings,
         automaticPreMerge: Boolean(input.automaticPreMerge),
+        visualReview: isVisualReview,
+        attachedImageCount: visualCtx.images.length,
+        ...(reviewer.decision ? { dispatchDecision: reviewer.decision } : {}),
       },
     });
     const result: BlindReviewResult = {
@@ -3121,6 +3214,15 @@ export class SchedulingOrchestrator {
       title: `异构独立盲审 (${result.verdict})`,
       detailMd: result.summary.slice(0, 320),
       status: result.verdict === "approve" ? "passed" : "warning",
+      ...(reviewer.decision || isVisualReview || visualCtx.images.length > 0
+        ? {
+            payload: {
+              ...(reviewer.decision ? { dispatchDecision: reviewer.decision } : {}),
+              visualReview: isVisualReview,
+              attachedImageCount: visualCtx.images.length,
+            },
+          }
+        : {}),
     });
     this.deps.onBroadcastDispatchUpdated?.(input.projectId);
     return result;
@@ -3157,6 +3259,11 @@ export class SchedulingOrchestrator {
       throw new Error(`工单跨 CLI 阶段交棒次数已达上限（${maxDelegates} 次）`);
     }
 
+    const hasTicketImages =
+      this.attachments.listPromptImagesForTriggers(
+        ticket.projectId,
+        this.collectTicketTriggerIds(ticket),
+      ).length > 0;
     const picked = selectDelegateTarget({
       currentProviderId: ticket.providerId,
       currentModelId: ticket.modelId,
@@ -3164,6 +3271,7 @@ export class SchedulingOrchestrator {
       targetActivity: input.targetActivity,
       difficulty: input.difficulty,
       requiredCapabilities: input.requiredCapabilities,
+      hasImages: hasTicketImages,
       catalogOverrides: ctx.settings.modelCatalogOverrides,
       capabilityPools: ctx.settings.capabilityPools,
       activityRouting: ctx.settings.activityRouting,
@@ -3244,8 +3352,13 @@ export class SchedulingOrchestrator {
     this.engine.failoverTicket(ticket.id, {
       providerId: picked.providerId,
       modelId: picked.modelId,
+      modelEffort: picked.modelEffort ?? null,
       modelTier: picked.modelTier,
       taskType: input.targetTaskType,
+      activityId: input.targetActivity,
+      taskDifficulty: input.difficulty,
+      requiredCapabilities: input.requiredCapabilities,
+      dispatchDecision: picked.decision ?? null,
       reason: `stage_delegate:${input.handoffSummary.slice(0, 120)}`,
       isCrossCliHandoff: picked.providerId !== ticket.providerId,
       handoffInteractionId: inter.id,
@@ -8343,10 +8456,10 @@ export class SchedulingOrchestrator {
     // Proactive quota & capability avoidance: skip cooled/below-buffer/incapable pools before spawning a doomed CLI process
     const preLaunchSettings = this.readSettingsSnapshot();
     const prePendingInputs = this.engine.listPendingInputs(ticket.id);
-    const preLaunchTriggerIds = [
-      ...(ticket.originMessageId ? [ticket.originMessageId] : []),
-      ...prePendingInputs.map((inp) => inp.triggerId),
-    ];
+    const preLaunchTriggerIds = this.collectTicketTriggerIds(
+      ticket,
+      prePendingInputs.map((inp) => inp.triggerId),
+    );
     const preLaunchImages = this.attachments.listPromptImagesForTriggers(
       ticket.projectId,
       preLaunchTriggerIds,
@@ -8361,26 +8474,44 @@ export class SchedulingOrchestrator {
       effectiveTicketModel,
       preLaunchSettings,
     );
-    const preLaunchCapCheck =
-      hasPreLaunchImages || ticket.activityId === "image_create"
-        ? await this.resolveCapabilityDispatch({
-            settings: preLaunchSettings,
-            request: {
-              activity: ticket.activityId ?? "code_build",
-              difficulty: ticket.taskDifficulty ?? "medium",
-              requiredCapabilities: ticket.requiredCapabilities ?? [],
-              phase: "initial",
-              contextHints: {
-                ...(hasPreLaunchImages ? { hasImages: true } : {}),
-                explicitOverride: {
-                  providerId: ticket.providerId,
-                  modelId: effectiveTicketModel ?? "",
-                },
+    const rawPreLaunchProviders =
+      this.driver.getCachedProviders?.() ??
+      this.lastKnownProviders ??
+      (await this.driver.listProviders(false).catch(() => []));
+    if (rawPreLaunchProviders.length > 0) {
+      this.lastKnownProviders = rawPreLaunchProviders;
+    }
+    const hasProbedModels = rawPreLaunchProviders.some(
+      (p) => Array.isArray(p.models) && p.models.length > 0,
+    );
+    const needsPreLaunchCapCheck =
+      hasProbedModels &&
+      (hasPreLaunchImages ||
+        Boolean(ticket.requiredCapabilities?.includes("vision")) ||
+        Boolean(ticket.requiredCapabilities?.includes("image_generation"))) ||
+      (rawPreLaunchProviders.length > 0 && ticket.activityId === "image_create");
+    const preLaunchCapCheck = needsPreLaunchCapCheck
+      ? await this.resolveCapabilityDispatch({
+          settings: preLaunchSettings,
+          request: {
+            activity: ticket.activityId ?? "code_build",
+            difficulty: ticket.taskDifficulty ?? "medium",
+            requiredCapabilities: ticket.requiredCapabilities ?? [],
+            phase: "initial",
+            contextHints: {
+              ...(hasPreLaunchImages ? { hasImages: true } : {}),
+              explicitOverride: {
+                providerId: ticket.providerId,
+                modelId: effectiveTicketModel ?? "",
               },
-              strictExplicitOverride: true,
             },
-          })
-        : null;
+            strictExplicitOverride: true,
+          },
+        })
+      : null;
+    if (preLaunchCapCheck?.resolved && !ticket.dispatchDecision) {
+      this.engine.updateTicketDispatchDecision(ticket.id, preLaunchCapCheck);
+    }
     if (proactiveCooldown || (preLaunchCapCheck && !preLaunchCapCheck.resolved)) {
       const { visitedPools, handoffCount } = this.collectTicketVisitedPools(ticket.id);
       if (proactiveCooldown) {
@@ -8430,6 +8561,7 @@ export class SchedulingOrchestrator {
           isCrossCliHandoff: fo.providerId !== ticket.providerId,
           handoffInteractionId: inter.id,
         });
+        this.effects.kick();
         this.projectTicketState(ticket.id);
         return;
       }
@@ -8572,10 +8704,10 @@ export class SchedulingOrchestrator {
         const pendingIds = pendingInputs.map((i) => i.id);
         const constraintsExcerpt = readConstraintsReadOnly(workerCwd);
         const refreshedTicket = this.engine.getTicket(ticket.id)!;
-        const workerTriggerIds = [
-          ...(refreshedTicket.originMessageId ? [refreshedTicket.originMessageId] : []),
-          ...pendingInputs.map((inp) => inp.triggerId),
-        ];
+        const workerTriggerIds = this.collectTicketTriggerIds(
+          refreshedTicket,
+          pendingInputs.map((inp) => inp.triggerId),
+        );
         const workerImages = this.attachments.listPromptImagesForTriggers(
           refreshedTicket.projectId,
           workerTriggerIds,
@@ -8591,6 +8723,39 @@ export class SchedulingOrchestrator {
                 ),
               ]
             : [];
+        const rawWorkerProvList =
+          this.driver.getCachedProviders?.() ?? this.lastKnownProviders ?? [];
+        const workerProvInfo = this.augmentProvidersWithCapabilities(rawWorkerProvList).find(
+          (p) => p.id === refreshedTicket.providerId,
+        );
+        const activeImageGenSources =
+          refreshedTicket.activityId === "image_create" ||
+          refreshedTicket.requiredCapabilities?.includes("image_generation")
+            ? this.imageGenRegistry.listActiveSourcesForProvider(
+                refreshedTicket.providerId,
+                workerProvInfo,
+              )
+            : [];
+        const imageGenHints =
+          activeImageGenSources.length > 0
+            ? this.imageGenRegistry.getExecutionHintsForProvider(
+                refreshedTicket.providerId,
+                effectiveTicketModel ?? refreshedTicket.modelId,
+                workerProvInfo,
+              )
+            : [];
+        const imageGenContractSection = buildImageGenExecutionContractPrompt({
+          activityId: refreshedTicket.activityId,
+          requiredCapabilities: refreshedTicket.requiredCapabilities,
+          providerId: refreshedTicket.providerId,
+          providerDisplayName: workerProvInfo?.displayName,
+          modelId: effectiveTicketModel ?? refreshedTicket.modelId,
+          decision: preLaunchCapCheck?.resolved
+            ? preLaunchCapCheck
+            : refreshedTicket.dispatchDecision ?? null,
+          activeSources: activeImageGenSources,
+          executionHints: imageGenHints,
+        });
 
         let progressiveSkillsSection = "";
         if (this.deps.skillService) {
@@ -8756,6 +8921,7 @@ export class SchedulingOrchestrator {
           "## 授权范围（Mandate）",
           refreshedTicket.mandate,
           ...(sprintContractSection ? ["", sprintContractSection] : []),
+          ...(imageGenContractSection ? ["", imageGenContractSection] : []),
           ...(tastePromptBlock ? ["", tastePromptBlock] : []),
           ...(mergeResumeSection ? [mergeResumeSection] : []),
           "",
@@ -8849,6 +9015,9 @@ export class SchedulingOrchestrator {
       if (mergeResumeSection) {
         resumeLines.push(mergeResumeSection);
       }
+      if (imageGenContractSection) {
+        resumeLines.push("", imageGenContractSection);
+      }
       if (pendingInputs.length > 0) {
         resumeLines.push(
           "",
@@ -8857,6 +9026,9 @@ export class SchedulingOrchestrator {
             (inp) => `- [triggerId=${inp.triggerId}] (${inp.kind}) ${inp.text}`,
           ),
         );
+      }
+      if (workerAttachmentLines.length > 0) {
+        resumeLines.push(...workerAttachmentLines);
       }
       resumeLines.push("", buildOutputLanguageReminder(settings.outputLanguage));
       const resumePrompt = resumeLines.join("\n");
@@ -9121,6 +9293,24 @@ export class SchedulingOrchestrator {
           .run(handle.modelId.trim(), Date.now(), ticket.id);
       }
 
+      const currentAfterTurn = this.engine.getTicket(ticket.id);
+      if (
+        currentAfterTurn &&
+        currentAfterTurn.activeAssignmentId !== assignment.id
+      ) {
+        if (effectiveSessionId) {
+          this.activeSessionTokens.delete(effectiveSessionId);
+          await this.driver
+            .stopSession(effectiveSessionId)
+            .catch(() => undefined);
+        }
+        if (workerToken) {
+          this.mcpGateway.revokeToken(workerToken);
+          workerToken = "";
+        }
+        return;
+      }
+
       let after = this.engine.getTicket(ticket.id);
       const hasPendingHumanFollowUp =
         this.interruptedForSteerTickets.has(ticket.id) ||
@@ -9231,6 +9421,17 @@ export class SchedulingOrchestrator {
         return;
       }
       const afterErr = this.engine.getTicket(ticket.id);
+      if (afterErr && afterErr.activeAssignmentId !== assignment.id) {
+        if (sessionId) {
+          this.activeSessionTokens.delete(sessionId);
+          await this.driver.stopSession(sessionId).catch(() => undefined);
+        }
+        if (workerToken) {
+          this.mcpGateway.revokeToken(workerToken);
+          workerToken = "";
+        }
+        return;
+      }
       const interruptedForSteer =
         sessionId &&
         afterErr &&
@@ -9301,6 +9502,114 @@ export class SchedulingOrchestrator {
       ticket.projectId,
       triggerIds,
     );
+    if (followUpImages.length > 0) {
+      const deliverSettings = this.readSettingsSnapshot();
+      const rawProvList =
+        this.driver.getCachedProviders?.() ??
+        this.lastKnownProviders ??
+        (await this.driver.listProviders(false).catch(() => []));
+      const anyHasModels = rawProvList.some(
+        (p) => Array.isArray(p.models) && p.models.length > 0,
+      );
+      if (anyHasModels) {
+        const effModelForVision = await this.resolveEffectiveModelId(
+          ticket.providerId,
+          ticket.modelId,
+        );
+        const visionCheck = await this.resolveCapabilityDispatch({
+          settings: deliverSettings,
+          request: {
+            activity: ticket.activityId ?? "code_build",
+            difficulty: ticket.taskDifficulty ?? "medium",
+            requiredCapabilities: ticket.requiredCapabilities ?? [],
+            phase: "initial",
+            contextHints: {
+              hasImages: true,
+              explicitOverride: {
+                providerId: ticket.providerId,
+                modelId: effModelForVision ?? "",
+              },
+            },
+            strictExplicitOverride: true,
+          },
+        });
+        if (!visionCheck.resolved) {
+          const { visitedPools, handoffCount } = this.collectTicketVisitedPools(ticketId);
+          const fo = await this.resolveFailoverForTarget({
+            currentProviderId: ticket.providerId,
+            currentModelId: effModelForVision,
+            currentEffort: ticket.modelEffort ?? null,
+            activity: ticket.activityId,
+            difficulty: ticket.taskDifficulty,
+            requiredCapabilities: ticket.requiredCapabilities,
+            hasImages: true,
+            taskType: ticket.taskType ?? "coding",
+            ticketModelTier: ticket.modelTier,
+            settings: deliverSettings,
+            visitedPools,
+            handoffCount,
+          });
+          this.clearWaitingHumanTimer(ticketId);
+          this.activityTracker.clear(ticketId);
+          if (asg.driverSessionId) {
+            this.activeSessionTokens.delete(asg.driverSessionId);
+            await this.driver.stopSession(asg.driverSessionId).catch(() => undefined);
+          }
+          if (fo.switched) {
+            const inter = this.recordAndAnnounceWorkerHandoff({
+              ticket,
+              fromAssignmentId: asg.id,
+              fromProviderId: ticket.providerId,
+              fromModelId: effModelForVision,
+              toProviderId: fo.providerId,
+              toModelId: fo.modelId,
+              toTier: fo.modelTier,
+              reason: "capability_reroute:vision",
+              detailText: `追单附带图片，当前模型不支持视觉能力，自动交接至视觉模型：${ticket.providerId}${effModelForVision ? ` / ${effModelForVision}` : ""} → ${fo.providerId} / ${fo.modelId}`,
+              dispatchDecision: fo.dispatchDecision ?? null,
+            });
+            const nextReqCaps = Array.from(
+              new Set<ModelCapabilityId>([
+                ...(ticket.requiredCapabilities ?? []),
+                "vision",
+              ]),
+            );
+            this.engine.failoverTicket(ticketId, {
+              providerId: fo.providerId,
+              modelId: fo.modelId,
+              modelEffort: fo.modelEffort ?? null,
+              modelTier: fo.modelTier,
+              requiredCapabilities: nextReqCaps,
+              dispatchDecision: fo.dispatchDecision ?? null,
+              reason: "追单附带图片需要 vision 视觉能力，已切换至视觉模型继续处理",
+              isCrossCliHandoff: fo.providerId !== ticket.providerId,
+              handoffInteractionId: inter.id,
+            });
+            this.effects.kick();
+            this.projectTicketState(ticketId);
+            return;
+          }
+          if (fo.dispatchDecision) {
+            this.engine.updateTicketDispatchDecision(ticketId, fo.dispatchDecision);
+          }
+          this.slots.release(ticketId);
+          this.engine.workerReport(ticketId, {
+            state: "failed",
+            summary: fo.userMessage,
+          });
+          this.recordTerminalFailureArtifacts(
+            ticket.projectId,
+            ticketId,
+            ticket,
+            "failed",
+            fo.userMessage,
+            "terminal_failure",
+          );
+          this.projectTicketState(ticketId);
+          return;
+        }
+      }
+    }
     const formattedLines = pending.map(
       (inp) => `[triggerId=${inp.triggerId}] (${inp.kind}): ${inp.text}`,
     );
@@ -9729,7 +10038,16 @@ export class SchedulingOrchestrator {
             this.projectTicketState(ticketId);
             return;
           }
-        } catch {
+        } catch (reviewErr) {
+          const skipReason =
+            reviewErr instanceof Error ? reviewErr.message : String(reviewErr);
+          this.workerStreams.recordSystemEvent({
+            projectId,
+            ticketId,
+            assignmentId: existingTicket.activeAssignmentId,
+            subject: "review_skipped",
+            body: `合入前异构盲审已跳过（未静默降级）：${skipReason}`,
+          });
           // Non-fatal if no heterogeneous reviewer is available online; proceed to deterministic gate
         }
       }
@@ -11119,11 +11437,10 @@ export class SchedulingOrchestrator {
       const { visitedPools, handoffCount } = this.collectTicketVisitedPools(ticketId);
       visitedPools.add(this.quotaCooldowns.buildPoolKey(ticket.providerId, poolId));
       const hasTicketImages =
-        ticket.originMessageId
-          ? this.attachments.listPromptImagesForTriggers(ticket.projectId, [
-              ticket.originMessageId,
-            ]).length > 0
-          : false;
+        this.attachments.listPromptImagesForTriggers(
+          ticket.projectId,
+          this.collectTicketTriggerIds(ticket),
+        ).length > 0;
       const fo = await this.resolveFailoverForTarget({
         currentProviderId: ticket.providerId,
         currentModelId: effectiveWorkerModel,

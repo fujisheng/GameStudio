@@ -543,11 +543,24 @@ export class AcpClient {
     const caps = (raw.agentCapabilities ?? {}) as Record<string, unknown>;
     const mcpCaps = (caps.mcpCapabilities ?? {}) as Record<string, unknown>;
     const promptCaps = (caps.promptCapabilities ?? {}) as Record<string, unknown>;
+    const toolsCaps = (caps.tools ?? {}) as Record<string, unknown>;
+    const rawCapsList = Array.isArray(caps.capabilities) ? caps.capabilities : [];
+    const hasNativeImageGenCapToken = rawCapsList.some(
+      (tok) =>
+        typeof tok === "string" &&
+        ["image_generation", "native_image_gen", "imagegen"].includes(
+          tok.trim().toLowerCase(),
+        ),
+    );
     this.supportsImagePrompt = promptCaps.image === true;
     const supportsNativeImageGen =
       caps.imageGeneration === true ||
       caps.nativeImageGen === true ||
-      promptCaps.imageGeneration === true;
+      caps.image_generation === true ||
+      promptCaps.imageGeneration === true ||
+      toolsCaps.imageGeneration === true ||
+      toolsCaps.generateImage === true ||
+      hasNativeImageGenCapToken;
     return {
       protocolVersion: Number(raw.protocolVersion ?? 1),
       supportsHttpMcp: mcpCaps.http === true,

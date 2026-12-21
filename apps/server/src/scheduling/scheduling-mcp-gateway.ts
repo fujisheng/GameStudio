@@ -253,6 +253,8 @@ export interface SchedulingMcpCallbacks {
     targetActivity?: DispatchActivityId;
     requiredCapabilities?: ModelCapabilityId[];
     focusFiles?: string[];
+    screenshotPaths?: string[];
+    includeTicketImages?: boolean;
   }) => Promise<{
     interactionId: string;
     providerId: string;
@@ -269,6 +271,7 @@ export interface SchedulingMcpCallbacks {
     targetModelId?: string;
     requiredCapabilities?: ModelCapabilityId[];
     visualReview?: boolean;
+    screenshotPaths?: string[];
   }) => Promise<BlindReviewResult>;
   onWorkerDelegateStage?: (input: {
     projectId: string;
@@ -838,6 +841,8 @@ const WorkerConsultPeerArgsSchema = z.object({
   targetActivity: DispatchActivityIdSchema.optional(),
   requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
   focusFiles: z.array(z.string().trim().min(1)).max(12).optional(),
+  screenshotPaths: z.array(z.string().trim().min(1).max(400)).max(6).optional(),
+  includeTicketImages: z.boolean().optional(),
 });
 
 const WorkerRequestReviewArgsSchema = z.object({
@@ -847,6 +852,7 @@ const WorkerRequestReviewArgsSchema = z.object({
   targetModelId: z.string().trim().max(200).optional(),
   requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
   visualReview: z.boolean().optional(),
+  screenshotPaths: z.array(z.string().trim().min(1).max(400)).max(6).optional(),
 });
 
 const WorkerDelegateStageArgsSchema = z.object({
@@ -1716,6 +1722,8 @@ const WORKER_TOOLS: McpToolDefinition[] = [
         targetActivity: { type: "string", enum: [...DISPATCH_ACTIVITY_IDS] },
         requiredCapabilities: { type: "array", items: { type: "string" } },
         focusFiles: { type: "array", items: { type: "string" } },
+        screenshotPaths: { type: "array", items: { type: "string" } },
+        includeTicketImages: { type: "boolean" },
       },
     },
   },
@@ -1732,6 +1740,7 @@ const WORKER_TOOLS: McpToolDefinition[] = [
         targetModelId: { type: "string" },
         requiredCapabilities: { type: "array", items: { type: "string" } },
         visualReview: { type: "boolean" },
+        screenshotPaths: { type: "array", items: { type: "string" } },
       },
     },
   },

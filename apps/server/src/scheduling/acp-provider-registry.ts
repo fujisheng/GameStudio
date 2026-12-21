@@ -57,6 +57,18 @@ export interface AcpProviderDescriptor {
   ) => void | { extraEnv?: Record<string, string> };
 }
 
+/** 运行时扩展的 CLI 能力发现钩子（由插件或外部探测器动态补充 ProviderCapabilityId） */
+export type ProviderCapabilityDiscoveryHook = (ctx: {
+  descriptor: AcpProviderDescriptor;
+  resolvedPath: string;
+  init?: {
+    supportsImagePrompt?: boolean;
+    supportsNativeImageGen?: boolean;
+    raw?: Record<string, unknown>;
+  };
+  models?: ReadonlyArray<DiscoveredProviderModel>;
+}) => ProviderCapabilityId[] | void;
+
 const OPENCODE_FAILOVER_PROFILE: ProviderFailoverProfile = {
   supportsInSessionModelSwitch: true,
   extractPoolId: (modelId, errorText) => {
@@ -757,6 +769,7 @@ function defaultBuiltinProviders(
       args: ["acp"],
       candidatePaths: getBuiltinProviderCandidatePaths("agy", options),
       preferredMcpTransport: "stdio",
+      supportsNativeImageGen: true,
       failoverProfile: ANTIGRAVITY_FAILOVER_PROFILE,
     },
   ];
@@ -1044,6 +1057,7 @@ export interface AcpProviderRegistryOptions {
  */
 export class AcpProviderRegistry {
   private readonly descriptors = new Map<string, AcpProviderDescriptor>();
+  private readonly capabilityDiscoveryHooks = new Set<ProviderCapabilityDiscoveryHook>();
   private readonly cacheTtlMs: number;
   private readonly failureCacheTtlMs: number;
   private readonly maxFailureBackoffMs: number;
@@ -1092,6 +1106,50 @@ export class AcpProviderRegistry {
       this.degradedModelProbeIds.delete(id);
     }
     return removed;
+  }
+
+  /** 注册运行时 Provider 能力探测钩子（注册/注销会自动失效探测缓存） */
+  registerCapabilityDiscoveryHook(
+    hook: ProviderCapabilityDiscoveryHook,
+  ): () => void {
+    this.capabilityDiscoveryHooks.add(hook);
+    this.cachedList = null;
+    this.cachedAt = 0;
+    this.cacheExpiresAt = 0;
+    return () => {
+      if (this.capabilityDiscoveryHooks.delete(hook)) {
+        this.cachedList = null;
+        this.cachedAt = 0;
+        this.cacheExpiresAt = 0;
+      }
+    };
+  }
+
+  private runCapabilityDiscoveryHooks(ctx: {
+    descriptor: AcpProviderDescriptor;
+    resolvedPath: string;
+    init?: {
+      supportsImagePrompt?: boolean;
+      supportsNativeImageGen?: boolean;
+      raw?: Record<string, unknown>;
+    };
+    models?: ReadonlyArray<DiscoveredProviderModel>;
+  }): ProviderCapabilityId[] {
+    if (this.capabilityDiscoveryHooks.size === 0) return [];
+    const extra = new Set<ProviderCapabilityId>();
+    for (const hook of this.capabilityDiscoveryHooks) {
+      try {
+        const res = hook(ctx);
+        if (Array.isArray(res)) {
+          for (const cap of res) {
+            extra.add(cap);
+          }
+        }
+      } catch {
+        // 单个探测钩子异常不得阻断其他 CLI 能力探测
+      }
+    }
+    return Array.from(extra);
   }
 
   resolveProviderBinary(desc: AcpProviderDescriptor): string | null {
@@ -1223,6 +1281,10 @@ export class AcpProviderRegistry {
 
     if (opts.skipLiveProbe) {
       const supportsHttpMcp = desc.preferredMcpTransport === "http";
+      const hookCaps = this.runCapabilityDiscoveryHooks({
+        descriptor: desc,
+        resolvedPath,
+      });
       return {
         id: desc.id,
         displayName: desc.displayName,
@@ -1235,7 +1297,16 @@ export class AcpProviderRegistry {
           id: desc.id,
           supportsHttpMcp,
           supportsStdioMcp: true,
-          descriptor: desc,
+          descriptor:
+            hookCaps.length > 0
+              ? {
+                  ...desc,
+                  extraCapabilities: [
+                    ...(desc.extraCapabilities ?? []),
+                    ...hookCaps,
+                  ],
+                }
+              : desc,
         }),
       };
     }
@@ -1384,6 +1455,16 @@ export class AcpProviderRegistry {
         }
       }
 
+      const hookCaps = this.runCapabilityDiscoveryHooks({
+        descriptor: desc,
+        resolvedPath,
+        init: {
+          supportsImagePrompt: init.supportsImagePrompt,
+          supportsNativeImageGen: init.supportsNativeImageGen,
+          raw: init.raw,
+        },
+        models,
+      });
       return {
         id: desc.id,
         displayName: desc.displayName,
@@ -1401,7 +1482,16 @@ export class AcpProviderRegistry {
           supportsEffort,
           supportsNativeImageGen: init.supportsNativeImageGen,
           models,
-          descriptor: desc,
+          descriptor:
+            hookCaps.length > 0
+              ? {
+                  ...desc,
+                  extraCapabilities: [
+                    ...(desc.extraCapabilities ?? []),
+                    ...hookCaps,
+                  ],
+                }
+              : desc,
         }),
         modes,
         defaultModelId,
