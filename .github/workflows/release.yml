@@ -217,7 +217,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run desktop:electron:install
-      - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/server && npm run build -w @gamestudio/web
+      - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/browser-cli && npm run build -w @gamestudio/server && npm run build -w @gamestudio/web
       - name: Build Electron macOS app (${{ matrix.arch }} / ${{ matrix.target }}) with Minisign signature
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -276,7 +276,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run desktop:electron:install
-      - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/server && npm run build -w @gamestudio/web
+      - run: npm run build -w @gamestudio/protocol && npm run build -w @gamestudio/browser-cli && npm run build -w @gamestudio/server && npm run build -w @gamestudio/web
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64

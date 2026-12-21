@@ -360,6 +360,7 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
       "utf8",
     );
     expect(releaseYml).toContain("npm run build -w @gamestudio/protocol");
+    expect(releaseYml).toContain("npm run build -w @gamestudio/browser-cli");
     expect(releaseYml).toContain("scripts/assemble-github-release.mjs");
     expect(releaseYml).toContain("MIN_NATIVE_VERSION");
     expect(releaseYml).toContain("MIN_SERVER_API_VERSION");
