@@ -24,13 +24,30 @@ export const DESKTOP_COMMAND_NAMES = [
   "unity_native_surface_attach",
   "unity_native_surface_update_rect",
   "unity_native_surface_detach",
-  // Electron native built-in browser (6)
-  "ego_browser_get_bridge_info",
-  "ego_browser_set_slot_bounds",
-  "ego_browser_freeze_for_overlay",
-  "ego_browser_restore_from_overlay",
-  "ego_browser_set_devtools",
-  "ego_browser_direct_action",
+  // Electron native built-in browser (6 + 17 Phase C)
+  "browser_get_bridge_info",
+  "browser_set_slot_bounds",
+  "browser_freeze_for_overlay",
+  "browser_restore_from_overlay",
+  "browser_set_devtools",
+  "browser_direct_action",
+  "browser_submit_http_auth",
+  "browser_vault_status",
+  "browser_vault_list",
+  "browser_vault_origin_matches",
+  "browser_vault_save_offer_respond",
+  "browser_vault_autofill",
+  "browser_vault_reveal",
+  "browser_vault_upsert",
+  "browser_vault_delete",
+  "browser_vault_remove_never_save",
+  "browser_vault_lock",
+  "browser_vault_unlock",
+  "browser_vault_set_lock_timeout",
+  "browser_omnibox_suggest",
+  "browser_import_detect",
+  "browser_import_execute",
+  "browser_import_files",
 ] as const;
 
 export type DesktopCommandName = (typeof DESKTOP_COMMAND_NAMES)[number];
@@ -39,7 +56,7 @@ export const ALLOWED_DESKTOP_COMMANDS: ReadonlySet<string> = new Set(DESKTOP_COM
 export const DESKTOP_EVENT_NAMES = [
   "desktop-update-progress",
   "local-server-recovered",
-  "ego-browser-event",
+  "browser-event",
 ] as const;
 
 export type DesktopEventName = (typeof DESKTOP_EVENT_NAMES)[number];
@@ -182,6 +199,155 @@ export interface ElectronBrowserDirectActionArgs {
 }
 
 export interface ElectronBrowserUiEvent {
-  kind: "tab_updated" | "devtools_changed" | "bridge_ready" | "stopped";
+  kind:
+    | "tab_updated"
+    | "devtools_changed"
+    | "bridge_ready"
+    | "stopped"
+    | "http_auth_required"
+    | "http_auth_resolved"
+    | "vault_save_offer"
+    | "vault_origin_matches"
+    | "vault_state_changed";
   payload?: Record<string, unknown>;
+}
+
+export interface ElectronHttpAuthSubmitArgs {
+  requestId: string;
+  action: "submit" | "cancel";
+  username?: string;
+  password?: string;
+  saveToVault?: boolean;
+}
+
+export interface ElectronVaultStatusResult {
+  available: boolean;
+  initialized: boolean;
+  locked: boolean;
+  lockTimeoutMin: number;
+  credentialCount: number;
+  neverSaveCount: number;
+  bookmarkCount: number;
+  historyCount: number;
+  biometricAvailable: boolean;
+  unavailableReason: string | null;
+}
+
+export interface ElectronVaultCredentialSummary {
+  id: string;
+  origin: string;
+  host: string;
+  usernameHint: string;
+  source: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface ElectronVaultCredentialSecret {
+  id: string;
+  origin: string;
+  host: string;
+  username: string;
+  password: string;
+  note: string;
+  source: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ElectronVaultOriginHint {
+  id: string;
+  origin: string;
+  host: string;
+  usernameHint: string;
+  updatedAt: number;
+}
+
+export interface ElectronVaultListResult {
+  credentials: ElectronVaultCredentialSummary[];
+  neverSaveOrigins: Array<{ origin: string; createdAt: number }>;
+  status: ElectronVaultStatusResult;
+}
+
+export interface ElectronVaultUpsertArgs {
+  id?: string;
+  origin: string;
+  username: string;
+  password: string;
+  note?: string;
+}
+
+export interface ElectronOmniboxSuggestionItem {
+  kind: "bookmark" | "history";
+  title: string;
+  url: string;
+  source: string;
+}
+
+export type ElectronImportBrowserId = "chrome" | "edge" | "arc";
+
+export interface ElectronDetectedChromiumProfile {
+  browserId: ElectronImportBrowserId;
+  browserName: string;
+  profileDirName: string;
+  displayName: string;
+  profilePath: string;
+  available: {
+    bookmarks: boolean;
+    history: boolean;
+    cookies: boolean;
+    passwords: boolean;
+  };
+}
+
+export interface ElectronDetectedChromiumBrowser {
+  browserId: ElectronImportBrowserId;
+  displayName: string;
+  installed: boolean;
+  rootPath: string | null;
+  profiles: ElectronDetectedChromiumProfile[];
+}
+
+export interface ElectronImportExecuteArgs {
+  browserId: ElectronImportBrowserId;
+  profileDirName: string;
+  includeBookmarks?: boolean;
+  includeHistory?: boolean;
+  includeCookies?: boolean;
+  includePasswords?: boolean;
+  domainFilter?: string[];
+}
+
+export interface ElectronImportExecuteResult {
+  ok: boolean;
+  browserId: ElectronImportBrowserId;
+  profileDirName: string;
+  bookmarksImported: number;
+  bookmarksSkipped: number;
+  historyImported: number;
+  historySkipped: number;
+  cookiesImported: number;
+  cookiesSkipped: number;
+  passwordsImported: number;
+  passwordsUpdated: number;
+  passwordsSkipped: number;
+  v20BlockedCount: number;
+  warnings: string[];
+  needsFallback: boolean;
+}
+
+export interface ElectronImportFilesArgs {
+  passwordsCsv?: string;
+  bookmarksHtml?: string;
+}
+
+export interface ElectronImportFilesResult {
+  ok: boolean;
+  bookmarksImported: number;
+  bookmarksSkipped: number;
+  passwordsImported: number;
+  passwordsUpdated: number;
+  passwordsSkipped: number;
+  warnings: string[];
 }

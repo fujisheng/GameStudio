@@ -1,9 +1,11 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type Ref } from "react";
-import type {
-  ProjectEngineType,
-  StudioPluginKind,
-  StudioPluginRecord,
+import {
+  BUILTIN_BROWSER_PLUGIN_ID,
+  type ProjectEngineType,
+  type StudioPluginKind,
+  type StudioPluginRecord,
 } from "@gamestudio/protocol";
+import { isElectronRuntime } from "../lib/runtime";
 import { PluginErrorBoundary } from "../lib/markdown-plugins";
 import {
   defaultStudioToolPluginRegistry,
@@ -652,7 +654,16 @@ export function PluginStoreSection({
           const isBusy = busyPluginId === id;
           const isConfigOpen = expandedConfigId === id;
           const toolPlugin = defaultStudioToolPluginRegistry.getPlugin(id);
-          const hasSchemaSettings = rec.manifest.settingsSchema.length > 0;
+          const visibleSchema =
+            id === BUILTIN_BROWSER_PLUGIN_ID && isElectronRuntime()
+              ? rec.manifest.settingsSchema.filter(
+                  (f) =>
+                    f.key !== "runtimeMirror" &&
+                    f.key !== "customMirrorUrl" &&
+                    f.key !== "autoProvisionOnLaunch",
+                )
+              : rec.manifest.settingsSchema;
+          const hasSchemaSettings = visibleSchema.length > 0;
           const hasCustomPanel = Boolean(toolPlugin?.settingsPanel);
           const hasSettings = hasSchemaSettings || hasCustomPanel;
           const draft = configDrafts[id] ?? rec.config;
@@ -793,7 +804,7 @@ export function PluginStoreSection({
                     const saveState = configSaveStates[id] ?? { status: "idle", error: null };
                     return (
                     <div className="space-y-2.5">
-                      {rec.manifest.settingsSchema.map((field) => {
+                      {visibleSchema.map((field) => {
                         const currentVal = draft[field.key];
                         return (
                           <div

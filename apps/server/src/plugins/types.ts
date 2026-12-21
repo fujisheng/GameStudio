@@ -53,6 +53,40 @@ export interface StudioPluginMcpProvider {
   getPromptHint?: (role: SessionRole) => string | null;
 }
 
+/** 插件 Agent CLI 调用方会话上下文（用于角色隔离与工作区/空间归属校验） */
+export interface StudioPluginAgentCallerContext {
+  role: SessionRole;
+  projectId: string;
+  ticketId?: string;
+  assignmentId?: string;
+  allowedWorkspaceRoot?: string | null;
+  tokenKey: string;
+  isLocalCli?: boolean;
+}
+
+/** 插件声明的本地 Agent CLI RPC 提供方（挂载于 /agent/:routeName/rpc） */
+export interface StudioPluginAgentCliProvider {
+  routeName: string;
+  commandName: string;
+  allowedRoles: ReadonlySet<SessionRole>;
+  isEnabled: () => boolean;
+  handleAgentRpc: (
+    body: Record<string, unknown>,
+    caller: StudioPluginAgentCallerContext,
+  ) => Promise<Record<string, unknown>>;
+  getPromptHint?: (role: SessionRole) => string | null;
+  resolveBinDir?: () => string | null;
+  buildEnv?: (params: {
+    endpoint: string;
+    socketPath: string | null;
+    token: string;
+    role: SessionRole;
+    projectId: string;
+    ticketId?: string;
+    assignmentId?: string;
+  }) => Record<string, string>;
+}
+
 /** 宿主向服务端插件注入的统一受控上下文 */
 export interface StudioPluginHostContext {
   config: ServerConfig;
@@ -76,6 +110,7 @@ export interface StudioServerPlugin {
     emitUtilityBadge: (badge: StudioPluginUtilityBadgeUpdate) => void,
   ) => void;
   mcpProvider?: StudioPluginMcpProvider;
+  agentCliProvider?: StudioPluginAgentCliProvider;
   onStateChanged?: (record: StudioPluginRecord) => Promise<void> | void;
   close?: () => Promise<void> | void;
 }

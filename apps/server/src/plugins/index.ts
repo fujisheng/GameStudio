@@ -1,5 +1,5 @@
 import {
-  EGO_BROWSER_PLUGIN_ID,
+  BUILTIN_BROWSER_PLUGIN_ID,
   UNITY_GAME_PREVIEW_PLUGIN_ID,
 } from "@gamestudio/protocol";
 import type { AuthService } from "../auth/auth-service.js";
@@ -7,8 +7,8 @@ import type { ServerConfig } from "../config.js";
 import type { ProjectService } from "../services/project-service.js";
 import type { StudioPluginService } from "../services/studio-plugin-service.js";
 import type { UnityPreviewService } from "../services/unity-preview-service.js";
-import type { EgoBrowserPluginHooks } from "./ego-browser/browser-service.js";
-import { createEgoBrowserServerPlugin } from "./ego-browser/plugin.js";
+import type { BuiltinBrowserPluginHooks } from "./browser/browser-service.js";
+import { createBuiltinBrowserServerPlugin } from "./browser/plugin.js";
 import type { StudioPluginHost } from "./host.js";
 import type { UnityLiveHooks } from "./unity-preview/live-stream-service.js";
 import { createUnityPreviewServerPlugin } from "./unity-preview/plugin.js";
@@ -25,14 +25,14 @@ export function registerLocalServerPlugins(
     pluginOptions?: Record<string, unknown>;
   },
 ): void {
-  const egoHooks = deps.pluginOptions?.[EGO_BROWSER_PLUGIN_ID] as
-    | EgoBrowserPluginHooks
+  const browserHooks = deps.pluginOptions?.[BUILTIN_BROWSER_PLUGIN_ID] as
+    | BuiltinBrowserPluginHooks
     | undefined;
   host.register(
-    createEgoBrowserServerPlugin({
+    createBuiltinBrowserServerPlugin({
       config: deps.config,
       studioPluginService: deps.studioPluginService,
-      hooks: egoHooks,
+      hooks: browserHooks,
     }),
   );
 

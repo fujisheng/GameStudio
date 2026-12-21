@@ -52,5 +52,5 @@ expected_outputs:
 5. **手感对齐核验**：通过可玩原型与 QA 盲审验证核心循环体验达标。
 
 ## 5. 外部采集工具与平滑降级
-- **优先工具**：若环境已启用 `ego-browser` / `webfetch` / `websearch` 或 `reverse-engineer-anything`，优先执行真实页面浏览、截图留证与公开资料检索。
+- **优先工具**：若环境已启用 `gs-browser` / `webfetch` / `websearch` 或 `reverse-engineer-anything`，优先执行真实页面浏览、截图留证与公开资料检索。
 - **平滑降级**：若处于离线或无浏览器采集环境，基于制作人提供的附件图片、本地文档与仓库现状完成结构化合约沉淀，并将所有外部未核实项显式标为 `[待验证]`，绝不凭空编造。

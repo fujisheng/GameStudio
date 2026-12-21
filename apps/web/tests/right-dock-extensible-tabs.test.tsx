@@ -9,8 +9,8 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
-  EGO_BROWSER_API_PREFIX,
-  EGO_BROWSER_PLUGIN_ID,
+  BUILTIN_BROWSER_API_PREFIX,
+  BUILTIN_BROWSER_PLUGIN_ID,
   StudioPluginManifestSchema,
   UNITY_GAME_PREVIEW_PLUGIN_ID,
   type Project,
@@ -130,11 +130,11 @@ function makeProjects(): Project[] {
   ];
 }
 
-function makeEgoPluginRecord(enabled: boolean): StudioPluginRecord {
+function makeBrowserPluginRecord(enabled: boolean): StudioPluginRecord {
   return {
     manifest: StudioPluginManifestSchema.parse({
-      id: EGO_BROWSER_PLUGIN_ID,
-      name: "Ego Light 内嵌浏览器",
+      id: BUILTIN_BROWSER_PLUGIN_ID,
+      name: "内置浏览器",
       description: "独立隔离 Chromium 内核",
       version: "2.0.0",
       author: "GameStudio",
@@ -142,7 +142,7 @@ function makeEgoPluginRecord(enabled: boolean): StudioPluginRecord {
       kind: "tool",
       source: "local",
       engineTypes: [],
-      capabilities: ["embedded_browser", "mcp_browser_tools"],
+      capabilities: ["embedded_browser", "cli_browser_tools"],
       tags: ["浏览器"],
       priority: 220,
       defaultInstalled: false,
@@ -167,7 +167,6 @@ function makeEgoPluginRecord(enabled: boolean): StudioPluginRecord {
         },
         previewToolbarAction: true,
         wsChannels: ["stream"],
-        mcpServerName: "gs-ego-browser",
         managedRuntime: true,
       },
       settingsSchema: [],
@@ -219,8 +218,8 @@ function makeUnityPluginRecord(): StudioPluginRecord {
 }
 
 interface MockBackendOptions {
-  egoEnabled?: boolean;
-  egoRuntimeReady?: boolean;
+  browserEnabled?: boolean;
+  browserRuntimeReady?: boolean;
   pluginsEmpty?: boolean;
   providersEmpty?: boolean;
   relayFail?: boolean;
@@ -232,15 +231,15 @@ function installMockBackend(opts: MockBackendOptions = {}) {
   const user = makeUser();
   const projects = makeProjects();
   const now = 1_765_400_000_000;
-  const egoEnabled = opts.egoEnabled ?? true;
-  const egoRuntimeReady = opts.egoRuntimeReady ?? true;
+  const browserEnabled = opts.browserEnabled ?? true;
+  const browserRuntimeReady = opts.browserRuntimeReady ?? true;
   const navUrls = opts.browserNavUrls ?? [];
-  let egoCurrentUrl = "about:blank";
-  let egoRunning = false;
+  let browserCurrentUrl = "about:blank";
+  let browserRunning = false;
 
   const plugins = opts.pluginsEmpty
     ? []
-    : [makeEgoPluginRecord(egoEnabled), makeUnityPluginRecord()];
+    : [makeBrowserPluginRecord(browserEnabled), makeUnityPluginRecord()];
 
   const capabilitySkills = [
     {
@@ -482,11 +481,11 @@ function installMockBackend(opts: MockBackendOptions = {}) {
       if (p === "/api/plugins") {
         return jsonResponse({ plugins });
       }
-      if (p === `/api/plugins/${EGO_BROWSER_PLUGIN_ID}` && method === "PATCH") {
+      if (p === `/api/plugins/${BUILTIN_BROWSER_PLUGIN_ID}` && method === "PATCH") {
         const body = init?.body
           ? (JSON.parse(String(init.body)) as { installed?: boolean; enabled?: boolean })
           : {};
-        const idx = plugins.findIndex((pl) => pl.manifest.id === EGO_BROWSER_PLUGIN_ID);
+        const idx = plugins.findIndex((pl) => pl.manifest.id === BUILTIN_BROWSER_PLUGIN_ID);
         if (idx >= 0) {
           const prev = plugins[idx]!;
           const nextInstalled = body.installed ?? prev.installed;
@@ -559,39 +558,39 @@ function installMockBackend(opts: MockBackendOptions = {}) {
           buildJob: { status: "idle", progress: 0, error: null },
         });
       }
-      if (p === `${EGO_BROWSER_API_PREFIX}/status`) {
+      if (p === `${BUILTIN_BROWSER_API_PREFIX}/status`) {
         return jsonResponse({
-          pluginId: EGO_BROWSER_PLUGIN_ID,
-          pluginInstalled: egoEnabled,
-          pluginEnabled: egoEnabled,
-          running: egoRunning,
-          status: egoRunning ? "running" : "stopped",
+          pluginId: BUILTIN_BROWSER_PLUGIN_ID,
+          pluginInstalled: browserEnabled,
+          pluginEnabled: browserEnabled,
+          running: browserRunning,
+          status: browserRunning ? "running" : "stopped",
           error: null,
-          instanceId: egoRunning ? "iso-1" : null,
+          instanceId: browserRunning ? "iso-1" : null,
           cdpWsUrl: null,
-          profileDir: "/tmp/ego-profile",
+          profileDir: "/tmp/browser-profile",
           runtime: {
-            status: egoRuntimeReady ? "ready" : "not_installed",
-            ready: egoRuntimeReady,
-            managedDir: "/tmp/ego-runtime",
-            executablePath: egoRuntimeReady ? "/tmp/chrome" : null,
-            version: egoRuntimeReady ? "130.0.0.2" : null,
+            status: browserRuntimeReady ? "ready" : "not_installed",
+            ready: browserRuntimeReady,
+            managedDir: "/tmp/browser-runtime",
+            executablePath: browserRuntimeReady ? "/tmp/chrome" : null,
+            version: browserRuntimeReady ? "130.0.0.2" : null,
             platform: "mac-arm64",
             channel: "Stable",
-            source: egoRuntimeReady ? "npmmirror" : null,
-            progressPercent: egoRuntimeReady ? 100 : 0,
+            source: browserRuntimeReady ? "npmmirror" : null,
+            progressPercent: browserRuntimeReady ? 100 : 0,
             downloadedBytes: 0,
             totalBytes: null,
             error: null,
             isolationNote: "完全隔离",
           },
-          activeTabId: egoRunning ? "tab-1" : null,
-          tabs: egoRunning
+          activeTabId: browserRunning ? "tab-1" : null,
+          tabs: browserRunning
             ? [
                 {
                   id: "tab-1",
                   title: "Loaded Page",
-                  url: egoCurrentUrl,
+                  url: browserCurrentUrl,
                   active: true,
                   loading: false,
                   canGoBack: false,
@@ -608,27 +607,26 @@ function installMockBackend(opts: MockBackendOptions = {}) {
           screencastActive: false,
           connectedClients: 1,
           consoleCount: 0,
-          mcp: {
+          cli: {
             enabled: true,
-            autoMountWorkerMcp: true,
-            serverName: "gs-ego-browser",
-            httpEndpointPath: `${EGO_BROWSER_API_PREFIX}/mcp`,
-            toolCount: 11,
-            tools: [],
+            autoInjectWorkerCli: true,
+            commandName: "gs-browser",
+            agentEndpointPath: "/agent/browser/rpc",
+            shareUserSessionByDefault: true,
           },
         });
       }
       if (
-        (p === `${EGO_BROWSER_API_PREFIX}/launch` ||
-          p === `${EGO_BROWSER_API_PREFIX}/navigate`) &&
+        (p === `${BUILTIN_BROWSER_API_PREFIX}/launch` ||
+          p === `${BUILTIN_BROWSER_API_PREFIX}/navigate`) &&
         method === "POST"
       ) {
         const body = init?.body ? (JSON.parse(String(init.body)) as { url?: string }) : {};
-        egoRunning = true;
-        egoCurrentUrl = body.url || "https://example.com";
-        navUrls.push(egoCurrentUrl);
+        browserRunning = true;
+        browserCurrentUrl = body.url || "https://example.com";
+        navUrls.push(browserCurrentUrl);
         return jsonResponse({
-          pluginId: EGO_BROWSER_PLUGIN_ID,
+          pluginId: BUILTIN_BROWSER_PLUGIN_ID,
           pluginInstalled: true,
           pluginEnabled: true,
           running: true,
@@ -636,11 +634,11 @@ function installMockBackend(opts: MockBackendOptions = {}) {
           error: null,
           instanceId: "iso-1",
           cdpWsUrl: null,
-          profileDir: "/tmp/ego-profile",
+          profileDir: "/tmp/browser-profile",
           runtime: {
             status: "ready",
             ready: true,
-            managedDir: "/tmp/ego-runtime",
+            managedDir: "/tmp/browser-runtime",
             executablePath: "/tmp/chrome",
             version: "130.0.0.2",
             platform: "mac-arm64",
@@ -656,8 +654,8 @@ function installMockBackend(opts: MockBackendOptions = {}) {
           tabs: [
             {
               id: "tab-1",
-              title: egoCurrentUrl,
-              url: egoCurrentUrl,
+              title: browserCurrentUrl,
+              url: browserCurrentUrl,
               active: true,
               loading: false,
               canGoBack: false,
@@ -673,13 +671,12 @@ function installMockBackend(opts: MockBackendOptions = {}) {
           screencastActive: false,
           connectedClients: 1,
           consoleCount: 0,
-          mcp: {
+          cli: {
             enabled: true,
-            autoMountWorkerMcp: true,
-            serverName: "gs-ego-browser",
-            httpEndpointPath: `${EGO_BROWSER_API_PREFIX}/mcp`,
-            toolCount: 11,
-            tools: [],
+            autoInjectWorkerCli: true,
+            commandName: "gs-browser",
+            agentEndpointPath: "/agent/browser/rpc",
+            shareUserSessionByDefault: true,
           },
         });
       }
@@ -1439,14 +1436,14 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
   });
 
   it("exposes ONLY browser and connectors on the right utility rail, removes browser from left sidebar, and keeps preview in left/center", async () => {
-    installMockBackend({ egoEnabled: true });
+    installMockBackend({ browserEnabled: true });
     const user = userEvent.setup();
     render(<App />);
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    expect(within(sidebar).queryByTestId("nav-ego-browser")).toBeNull();
+    expect(within(sidebar).queryByTestId("nav-builtin-browser")).toBeNull();
     expect(
-      defaultStudioToolPluginRegistry.getPlugin(EGO_BROWSER_PLUGIN_ID)?.sidebarNav,
+      defaultStudioToolPluginRegistry.getPlugin(BUILTIN_BROWSER_PLUGIN_ID)?.sidebarNav,
     ).toBeUndefined();
     expect(
       within(sidebar).getByTestId("project-view-tab-preview"),
@@ -1466,7 +1463,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
   });
 
   it("intercepts chat markdown links & bare URLs into a singleton keep-alive browser tab, preserves WS across tab switches, and supports custom registered panes", async () => {
-    const { navUrls } = installMockBackend({ egoEnabled: true, egoRuntimeReady: true });
+    const { navUrls } = installMockBackend({ browserEnabled: true, browserRuntimeReady: true });
     const unregisterExt = registerRightDockPane<{ label: string }>({
       kind: "test.ext_pane",
       defaultTitle: "扩展测试",
@@ -1487,16 +1484,16 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       await user.click(mdLink);
 
       const drawer = await screen.findByTestId("execution-inspector-drawer");
-      await within(drawer).findByTestId("ego-browser-workspace");
+      await within(drawer).findByTestId("browser-workspace");
       await waitFor(() => {
         expect(navUrls).toContain("https://docs.example.com/guide");
       });
 
-      const egoWs = MockWebSocket.instances.find((ws) =>
-        ws.url.includes("ego-browser") || ws.url.includes("stream"),
+      const browserWs = MockWebSocket.instances.find((ws) =>
+        ws.url.includes("gs.browser") || ws.url.includes("stream"),
       );
-      expect(egoWs).toBeDefined();
-      expect(egoWs?.closed).toBe(false);
+      expect(browserWs).toBeDefined();
+      expect(browserWs?.closed).toBe(false);
 
       // 2. Click bare autolink in user bubble -> focuses same singleton browser tab & navigates
       const bareLink = screen.getByRole("link", {
@@ -1522,7 +1519,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       // Center chat remains intact
       expect(screen.getByTestId("project-dispatcher-chat-view")).toBeInTheDocument();
       // Browser WS is still alive (keepAlive)
-      expect(egoWs?.closed).toBe(false);
+      expect(browserWs?.closed).toBe(false);
 
       // 4. Open two image viewer tabs (attachment + markdown image) & verify zoom/fit/1:1
       const attImg = await screen.findByAltText("shot-one.png");
@@ -1568,7 +1565,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       });
       await user.click(closeBrowserBtn);
       await waitFor(() => {
-        expect(egoWs?.closed).toBe(true);
+        expect(browserWs?.closed).toBe(true);
       });
 
       // 8. Middle-click closes a tab
@@ -1586,8 +1583,8 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     }
   });
 
-  it("hides browser rail utility and falls back links to native anchors when gs.ego-browser is disabled, and cleans up open tab live on toggle", async () => {
-    installMockBackend({ egoEnabled: false });
+  it("hides browser rail utility and falls back links to native anchors when gs.browser is disabled, and cleans up open tab live on toggle", async () => {
+    installMockBackend({ browserEnabled: false });
     render(<App />);
 
     const rail = await screen.findByTestId("right-dock-utility-rail");
@@ -1612,7 +1609,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
   });
 
   it("closes open browser tab, closes WS, hides rail icon and restores everything on live plugin disable -> re-enable without reload", async () => {
-    installMockBackend({ egoEnabled: true, egoRuntimeReady: true });
+    installMockBackend({ browserEnabled: true, browserRuntimeReady: true });
     const user = userEvent.setup();
     render(<App />);
 
@@ -1621,24 +1618,24 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     await user.click(browserRailBtn);
 
     const drawer = await screen.findByTestId("execution-inspector-drawer");
-    await within(drawer).findByTestId("ego-browser-workspace");
+    await within(drawer).findByTestId("browser-workspace");
     await waitFor(() => {
       expect(
         MockWebSocket.instances.some(
-          (ws) => ws.url.includes("ego-browser") || ws.url.includes("stream"),
+          (ws) => ws.url.includes("gs.browser") || ws.url.includes("stream"),
         ),
       ).toBe(true);
     });
-    const egoWs = MockWebSocket.instances.find(
-      (ws) => ws.url.includes("ego-browser") || ws.url.includes("stream"),
+    const browserWs = MockWebSocket.instances.find(
+      (ws) => ws.url.includes("gs.browser") || ws.url.includes("stream"),
     )!;
-    expect(egoWs.closed).toBe(false);
+    expect(browserWs.closed).toBe(false);
 
     // 打开设置中心 -> 插件与扩展，禁用浏览器插件
     await user.click(screen.getByTestId("account-menu-trigger"));
     await user.click(await screen.findByTestId("nav-settings"));
     await user.click(await screen.findByTestId("settings-nav-plugins"));
-    const toggle = await screen.findByTestId(`plugin-store-toggle-${EGO_BROWSER_PLUGIN_ID}`);
+    const toggle = await screen.findByTestId(`plugin-store-toggle-${BUILTIN_BROWSER_PLUGIN_ID}`);
     await user.click(toggle);
 
     // 禁用后：浏览器标签页自动关闭、WS 关闭、工具栏入口消失
@@ -1646,12 +1643,12 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
       expect(screen.queryByTestId("right-dock-rail-browser")).toBeNull();
     });
     await waitFor(() => {
-      expect(egoWs.closed).toBe(true);
+      expect(browserWs.closed).toBe(true);
     });
-    expect(screen.queryByTestId("ego-browser-workspace")).toBeNull();
+    expect(screen.queryByTestId("browser-workspace")).toBeNull();
 
     // 重新启用后：工具栏入口立即恢复，无需刷新页面
-    await user.click(await screen.findByTestId(`plugin-store-toggle-${EGO_BROWSER_PLUGIN_ID}`));
+    await user.click(await screen.findByTestId(`plugin-store-toggle-${BUILTIN_BROWSER_PLUGIN_ID}`));
     await waitFor(() => {
       expect(screen.getByTestId("right-dock-rail-browser")).toBeInTheDocument();
     });
@@ -1659,7 +1656,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     // 工具栏徽标：插件存在待接管空间时显示，清零或禁用时消失
     const { act } = await import("@testing-library/react");
     act(() => {
-      setPluginUtilityBadge(EGO_BROWSER_PLUGIN_ID, {
+      setPluginUtilityBadge(BUILTIN_BROWSER_PLUGIN_ID, {
         count: 1,
         tone: "warning",
         label: "1 个 AI 浏览空间待接管",
@@ -1678,7 +1675,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
   });
 
   it("opens multiple worker_session tabs keeping center intact, opens report from ProjectTaskReportsView, and renders Connectors states", async () => {
-    installMockBackend({ egoEnabled: true });
+    installMockBackend({ browserEnabled: true });
     const user = userEvent.setup();
     render(<App />);
 
@@ -1686,7 +1683,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
     await user.click(await screen.findByTestId("right-dock-rail-connectors"));
     const connPane = await screen.findByTestId("right-dock-connectors-pane");
     expect(within(connPane).getByTestId("connectors-section-plugins")).toHaveTextContent(
-      "gs-ego-browser",
+      "内置浏览器",
     );
     expect(within(connPane).getByTestId("connectors-section-acp")).toHaveTextContent(
       "OpenCode ACP",
@@ -1715,7 +1712,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
   });
 
   it("keeps master-detail list selection center-only without creative-plan snap-back", async () => {
-    installMockBackend({ egoEnabled: true });
+    installMockBackend({ browserEnabled: true });
     const user = userEvent.setup();
     render(<App />);
 
@@ -1751,7 +1748,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
   });
 
   it("opens embedded report references (rollup links, derived tickets, annotation report/worker links, file diff back) in right dock keeping center intact", async () => {
-    installMockBackend({ egoEnabled: true });
+    installMockBackend({ browserEnabled: true });
     const user = userEvent.setup();
     render(<App />);
 
@@ -1826,7 +1823,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
   });
 
   it("routes report worker buttons distinctly (右侧栏对比 -> right dock, 会话回看 -> center) and opens capability_run (not task_report) from Worker live session", async () => {
-    installMockBackend({ egoEnabled: true });
+    installMockBackend({ browserEnabled: true });
     const user = userEvent.setup();
     render(<App />);
 
@@ -1866,7 +1863,7 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
   });
 
   it("keeps Wiki doc tree, Capabilities list, and left sidebar nav center-only while opening Wiki report and http(s) links in right dock", async () => {
-    const { navUrls } = installMockBackend({ egoEnabled: true, egoRuntimeReady: true });
+    const { navUrls } = installMockBackend({ browserEnabled: true, browserRuntimeReady: true });
     const user = userEvent.setup();
     render(<App />);
 
@@ -1948,12 +1945,12 @@ describe("2. Adaptive Multi-Tab Right Dock Integration in <App />", () => {
   });
 
   it("reconciles RightDockHost and RightDockUtilityRail with Orca companion Shell Card geometry, 36px tab bar, seamless rail, and non-duotone active icons", async () => {
-    installMockBackend({ egoEnabled: true });
+    installMockBackend({ browserEnabled: true });
     const user = userEvent.setup();
     render(<App />);
 
     const sidebar = await screen.findByTestId("desktop-sidebar");
-    expect(within(sidebar).queryByTestId("nav-ego-browser")).toBeNull();
+    expect(within(sidebar).queryByTestId("nav-builtin-browser")).toBeNull();
 
     const rail = screen.getByTestId("right-dock-utility-rail");
     expect(rail.className).not.toMatch(/\bborder-l\b/);

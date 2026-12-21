@@ -935,7 +935,7 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
     expect(screen.queryByTestId("open-active-explore-plan-btn")).toBeNull();
   });
 
-  it("closes Ego Browser dock mutually exclusively when opening creative report in drawer or fullpage mode", () => {
+  it("closes 内置浏览器 dock mutually exclusively when opening creative report in drawer or fullpage mode", () => {
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <StudioProvider>{children}</StudioProvider>
     );
@@ -944,12 +944,12 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
     act(() => {
       result.current.setStudioPluginsSnapshot([
         ...result.current.studioPlugins.filter(
-          (plugin) => plugin.manifest.id !== "gs.ego-browser",
+          (plugin) => plugin.manifest.id !== "gs.browser",
         ),
         {
           manifest: StudioPluginManifestSchema.parse({
-            id: "gs.ego-browser",
-            name: "Ego Light 内嵌浏览器",
+            id: "gs.browser",
+            name: "内置浏览器",
             description: "独立隔离内核浏览器插件",
             version: "2.0.0",
             author: "GameStudio",
@@ -977,9 +977,9 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
     });
 
     act(() => {
-      result.current.openPluginDock("gs.ego-browser", { url: "https://example.com" });
+      result.current.openPluginDock("gs.browser", { url: "https://example.com" });
     });
-    expect(result.current.activePluginDock?.pluginId).toBe("gs.ego-browser");
+    expect(result.current.activePluginDock?.pluginId).toBe("gs.browser");
 
     act(() => {
       result.current.openCreativeReport("plan-mutex-1", "proj-1", {
@@ -991,9 +991,9 @@ describe("Super Agent Harness v2 UI (TDD)", () => {
     expect(result.current.selectedExecutionPlanId).toBe("plan-mutex-1");
 
     act(() => {
-      result.current.openPluginDock("gs.ego-browser", { url: "https://example.com/2" });
+      result.current.openPluginDock("gs.browser", { url: "https://example.com/2" });
     });
-    expect(result.current.activePluginDock?.pluginId).toBe("gs.ego-browser");
+    expect(result.current.activePluginDock?.pluginId).toBe("gs.browser");
 
     act(() => {
       result.current.openCreativeReport("plan-mutex-2", "proj-1", {

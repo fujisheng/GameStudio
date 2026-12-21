@@ -165,7 +165,7 @@ describe("Decision card lifecycle & stale dismissal", () => {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
         body: JSON.stringify({
-          text: "直接用本地 Ego Light 浏览器已登录的 GitHub 账号看就行",
+          text: "直接用本地内置浏览器已登录的 GitHub 账号看就行",
         }),
       },
     );

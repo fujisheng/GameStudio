@@ -386,7 +386,7 @@ gs-cap preview artifacts/vfx/fire_slash/filmstrip.png
 | | 14 | `gs-design-systems-and-monetization` | 双引擎通用 | **全新商业化深化** | **内置无头经济水龙头/回收槽 + 抽卡保底蒙特卡洛 + 战令/IAP 回本仿真 CLI** + `excel-mcp-server`（479 公式/Goal Seek） | `/monetize` / `economy_charts` | **L0–L2** |
 | | 15 | `gs-design-config-luban` | **Unity + Web** | 升级替代 `game-config-balance` | **Luban + `Luban.Agent` CLI**（强类型导出 C#/TS/JSON + 外键/范围校验）+ 数值 Diff 报告 | `/config` / 数值对比表 | **L1–L2** |
 | | 16 | `gs-design-narrative-dialogue` | 双引擎通用 | **全新** | **`inklecate`（Ink）+ Yarn Spinner 编译器** + 分支死路/不可达节点检测 + 本地化 CSV 导出 CLI | `/narrative` / `narrative_graph` | **L0–L2** |
-| **四、产品调研角色**（2 包） | 17 | `gs-research-market-and-competitor` | 双引擎通用 | 升级 `gs-product-research-and-ref-contract` | `ego-browser`/网页采集 + 竞品拆解模板 + 参考图转 `DESIGN.md` + 四轴去换皮复刻 + 证据账本校验 | `/research` / `decision_room` | **L0 开箱** |
+| **四、产品调研角色**（2 包） | 17 | `gs-research-market-and-competitor` | 双引擎通用 | 升级 `gs-product-research-and-ref-contract` | `gs-browser`/网页采集 + 竞品拆解模板 + 参考图转 `DESIGN.md` + 四轴去换皮复刻 + 证据账本校验 | `/research` / `decision_room` | **L0 开箱** |
 | | 18 | `gs-research-direction-evaluation` | 双引擎通用 | **全新** | 5 维方向加权评估器 + RICE/Kill-Criteria 模型 + **单文件交互 HTML 决策室生成 CLI** | `/eval-dir` / `decision_room` | **L0 开箱** |
 | **五、玩法设计角色**（2 包） | 19 | `gs-gameplay-mechanics-and-flow` | 双引擎通用 | 深化升级 `gs-gameplay-systems-and-balance` | MDA/9 品类锚点/3C 手感表 + **心流（Flow）通道与 DDA 曲线仿真 CLI** + 千局无头战斗模拟 | `/flow` / `economy_charts` | **L0 开箱** |
 | | 20 | `gs-gameplay-level-whitebox` | **Unity + Web** | **全新** | **LDtk/Tiled JSON 生成与 BFS/A* 可达性校验 CLI** + **Unity ProBuilder 白盒编排与 NavMesh 连通校验** | `/level` / 关卡热力预览 | **L0–L1** |
@@ -531,7 +531,7 @@ gs-cap preview artifacts/vfx/fire_slash/filmstrip.png
       2. **竞品四层深度拆解**：核心循环与前 15 分钟体验拆解 → 美术/UI 视觉语言提取 → 商业化架构与留存钩子 → 玩家公开差评/痛点聚类（提炼“竞品没做好但玩家强需求”的切入点）；
       3. **参考转设计合约（`DESIGN.md`）与四轴去换皮洁净室复刻**：保留 P0 已验证的 `DESIGN.md` 合约与 `PROVENANCE.md` 原创差异化蓝图；
       4. **铁律级证据账本**：每条事实必须带来源链接/截图/实测编号，强制标注 `[已实证]` / `[推断]` / `[待验证]`，严禁 AI 编造销量或留存数字。
-    - **实操工具**：串联 `ego-browser` / `webfetch` / `websearch` / 本机已装 `rea`（取证分析）+ `gs-cap run gs-research-market-and-competitor:audit-ledger`（核查证据编号闭合率与未证实声明占比）。
+    - **实操工具**：串联 `gs-browser` / `webfetch` / `websearch` / 本机已装 `rea`（取证分析）+ `gs-cap run gs-research-market-and-competitor:audit-ledger`（核查证据编号闭合率与未证实声明占比）。
 
 18. **`gs-research-direction-evaluation`（产品方向评估与立项裁决体系 · 双引擎通用）** *(回应 `msg-44cc1111-3` 产品调研诉求 2)*
     - **核心能力**：解决“调研了一堆资料，到底该选哪个方向立项”的决策痛点，引入商业游戏立项与精益验证框架：

@@ -20,7 +20,7 @@ version: 1.0
 ### 2.1 进程与目录拓扑
 
 - **Main 进程**（`apps/desktop-electron/src/main.ts`）：
-  - 在 `app.whenReady()` 之前设定隔离 `userData` 与插件浏览器配置目录 `<USER_DATA_DIR>/plugins/gs.ego-browser/profiles/default`（满足 Electron 45 / Chromium macOS NetworkService Seatbelt 约束）。
+  - 在 `app.whenReady()` 之前设定隔离 `userData` 与插件浏览器配置目录 `<USER_DATA_DIR>/plugins/gs.browser/profiles/default`（满足 Electron 45 / Chromium macOS NetworkService Seatbelt 约束），并自动无损迁移历史目录。
   - 追加防节流 Chromium 开关：`disable-background-timer-throttling`、`disable-renderer-backgrounding`、`disable-features=CalculateNativeWinOcclusion`。
   - 注册特权协议 `gamestudio://localhost/`（生产模式加载打包内 `Resources/web-dist`）。
   - 启动单实例锁与跨进程交接（`single-instance.ts`）、本地服务端看门狗（`server-manager.ts`）、托盘与菜单（`tray-and-menu.ts`）、Unity 原生表面控制器（`unity-surface.ts`）、原生浏览器管理器（`browser-manager.ts`）、回环鉴权桥（`browser-bridge-server.ts`）。
@@ -28,9 +28,9 @@ version: 1.0
 - **Preload 桥**（`apps/desktop-electron/src/preload.cts` → `dist/preload.cjs`）：
   - 向渲染层暴露 `window.gsDesktop`，兼容 Tauri 14 命令与更新进度/服务端恢复/浏览器事件。
   - `apps/web/src/lib/runtime.ts` 自动识别 Electron 与 Tauri 运行时，纯 Web/移动端无影响。
-- **服务端适配器层**（`apps/server/src/plugins/ego-browser/`）：
+- **服务端适配器层**（`apps/server/src/plugins/browser/`）：
   - `BrowserEngineAdapter` 抽象解耦 `ElectronNativeBrowserAdapter`（桌面端回环鉴权 `127.0.0.1:ephemeral` + 随机 Token）与 `StandaloneChromiumAdapter`（Web/移动/Linux CI/桌面端退出自动回退）。
-  - 保留全部 16 个 `ego_browser_*` MCP 工具、User Space 保护、`coordinator`/`global_coordinator` `403 FORBIDDEN_ROLE` 守卫、CDP 危险命令 deny-list、用户态 `storageState` 导入/导出与插件热开关。
+  - 保留全部 16 个 `browser_*` 工具（Phase B 将切换为 `gs-browser` CLI 并完全移除 MCP）、User Space 保护、`coordinator`/`global_coordinator` `403 FORBIDDEN_ROLE` 守卫、CDP 危险命令 deny-list、用户态 `storageState` 导入/导出与插件热开关。
 - **Unity 零拷贝原生表面 N-API 封装**（`apps/desktop-electron/native/`）：
   - 复用未修改的 `apps/desktop/src-tauri/native/macos_surface_host.mm` 与 `windows_surface_host.cpp`。
   - macOS 使用 `clang++` 编译为 `gs_unity_surface.node`（`addSubview:NSWindowAbove` 主路径 + 同进程 `addChildWindow` 兜底）。

@@ -8,6 +8,20 @@ import {
   type ElectronBrowserDirectActionArgs,
   type ElectronBrowserFreezeResult,
   type ElectronBrowserSlotBounds,
+  type ElectronDetectedChromiumBrowser,
+  type ElectronHttpAuthSubmitArgs,
+  type ElectronImportBrowserId,
+  type ElectronImportExecuteArgs,
+  type ElectronImportExecuteResult,
+  type ElectronImportFilesArgs,
+  type ElectronImportFilesResult,
+  type ElectronOmniboxSuggestionItem,
+  type ElectronVaultCredentialSecret,
+  type ElectronVaultCredentialSummary,
+  type ElectronVaultListResult,
+  type ElectronVaultOriginHint,
+  type ElectronVaultStatusResult,
+  type ElectronVaultUpsertArgs,
   type NativeSurfaceAttachResult,
   type NativeSurfaceCapabilities,
   type NativeSurfaceRect,
@@ -33,17 +47,52 @@ export interface DesktopCommandHandlers {
   unityAttach: (params: AttachNativeSurfaceParams) => NativeSurfaceAttachResult;
   unityUpdateRect: (rect: NativeSurfaceRect) => boolean;
   unityDetach: () => boolean;
-  egoBrowserGetBridgeInfo?: () => ElectronBrowserBridgeInfo | null;
-  egoBrowserSetSlotBounds?: (bounds: ElectronBrowserSlotBounds) => boolean;
-  egoBrowserFreezeForOverlay?: (seq: number) => Promise<ElectronBrowserFreezeResult>;
-  egoBrowserRestoreFromOverlay?: (
+  browserGetBridgeInfo?: () => ElectronBrowserBridgeInfo | null;
+  browserSetSlotBounds?: (bounds: ElectronBrowserSlotBounds) => boolean;
+  browserFreezeForOverlay?: (seq: number) => Promise<ElectronBrowserFreezeResult>;
+  browserRestoreFromOverlay?: (
     seq: number,
     bounds?: ElectronBrowserSlotBounds,
   ) => boolean;
-  egoBrowserSetDevTools?: (args: ElectronBrowserDevToolsArgs) => boolean;
-  egoBrowserDirectAction?: (
+  browserSetDevTools?: (args: ElectronBrowserDevToolsArgs) => boolean;
+  browserDirectAction?: (
     args: ElectronBrowserDirectActionArgs,
   ) => Promise<{ ok: boolean }>;
+  browserSubmitHttpAuth?: (args: ElectronHttpAuthSubmitArgs) => { ok: boolean };
+  browserVaultStatus?: () => ElectronVaultStatusResult;
+  browserVaultList?: (query?: string) => ElectronVaultListResult;
+  browserVaultOriginMatches?: (tabId?: string | null) => {
+    origin: string | null;
+    matches: ElectronVaultOriginHint[];
+  };
+  browserVaultSaveOfferRespond?: (args: {
+    offerId: string;
+    decision: "save" | "dismiss" | "never";
+  }) => { ok: boolean; action: string };
+  browserVaultAutofill?: (args: {
+    credentialId: string;
+    tabId?: string | null;
+  }) => { ok: boolean };
+  browserVaultReveal?: (args: {
+    id: string;
+    fallbackConfirmed?: boolean;
+  }) => Promise<ElectronVaultCredentialSecret>;
+  browserVaultUpsert?: (
+    args: ElectronVaultUpsertArgs,
+  ) => { summary: ElectronVaultCredentialSummary; action: "created" | "updated" | "unchanged" };
+  browserVaultDelete?: (id: string) => { deleted: boolean };
+  browserVaultRemoveNeverSave?: (origin: string) => { removed: boolean };
+  browserVaultLock?: () => ElectronVaultStatusResult;
+  browserVaultUnlock?: () => ElectronVaultStatusResult;
+  browserVaultSetLockTimeout?: (minutes: number) => ElectronVaultStatusResult;
+  browserOmniboxSuggest?: (args: { query: string; limit?: number }) => {
+    suggestions: ElectronOmniboxSuggestionItem[];
+  };
+  browserImportDetect?: () => { browsers: ElectronDetectedChromiumBrowser[] };
+  browserImportExecute?: (
+    args: ElectronImportExecuteArgs,
+  ) => Promise<ElectronImportExecuteResult>;
+  browserImportFiles?: (args: ElectronImportFilesArgs) => ElectronImportFilesResult;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -150,53 +199,53 @@ export function createDesktopCommandDispatcher(
       case "unity_native_surface_detach":
         return handlers.unityDetach();
 
-      case "ego_browser_get_bridge_info":
-        return handlers.egoBrowserGetBridgeInfo ? handlers.egoBrowserGetBridgeInfo() : null;
+      case "browser_get_bridge_info":
+        return handlers.browserGetBridgeInfo ? handlers.browserGetBridgeInfo() : null;
 
-      case "ego_browser_set_slot_bounds": {
+      case "browser_set_slot_bounds": {
         const bounds =
           args.bounds && typeof args.bounds === "object"
             ? (args.bounds as ElectronBrowserSlotBounds)
             : (rawArgs as ElectronBrowserSlotBounds);
         if (!bounds || typeof bounds.x !== "number" || typeof bounds.y !== "number") {
-          throw new Error("ego_browser_set_slot_bounds requires valid bounds");
+          throw new Error("browser_set_slot_bounds requires valid bounds");
         }
-        return handlers.egoBrowserSetSlotBounds
-          ? handlers.egoBrowserSetSlotBounds(bounds)
+        return handlers.browserSetSlotBounds
+          ? handlers.browserSetSlotBounds(bounds)
           : false;
       }
 
-      case "ego_browser_freeze_for_overlay": {
+      case "browser_freeze_for_overlay": {
         const seq = typeof args.seq === "number" && Number.isFinite(args.seq) ? args.seq : 0;
-        return handlers.egoBrowserFreezeForOverlay
-          ? handlers.egoBrowserFreezeForOverlay(seq)
+        return handlers.browserFreezeForOverlay
+          ? handlers.browserFreezeForOverlay(seq)
           : { ok: false, dataUrl: null, width: 0, height: 0, seq };
       }
 
-      case "ego_browser_restore_from_overlay": {
+      case "browser_restore_from_overlay": {
         const seq = typeof args.seq === "number" && Number.isFinite(args.seq) ? args.seq : 0;
         const bounds =
           args.bounds && typeof args.bounds === "object"
             ? (args.bounds as ElectronBrowserSlotBounds)
             : undefined;
-        return handlers.egoBrowserRestoreFromOverlay
-          ? handlers.egoBrowserRestoreFromOverlay(seq, bounds)
+        return handlers.browserRestoreFromOverlay
+          ? handlers.browserRestoreFromOverlay(seq, bounds)
           : false;
       }
 
-      case "ego_browser_set_devtools": {
+      case "browser_set_devtools": {
         const dtArgs: ElectronBrowserDevToolsArgs = {
           open: Boolean(args.open),
           ...(args.bounds && typeof args.bounds === "object"
             ? { bounds: args.bounds as ElectronBrowserSlotBounds }
             : {}),
         };
-        return handlers.egoBrowserSetDevTools
-          ? handlers.egoBrowserSetDevTools(dtArgs)
+        return handlers.browserSetDevTools
+          ? handlers.browserSetDevTools(dtArgs)
           : false;
       }
 
-      case "ego_browser_direct_action": {
+      case "browser_direct_action": {
         const actionRaw = String(args.action ?? "");
         if (
           actionRaw !== "stop" &&
@@ -204,7 +253,7 @@ export function createDesktopCommandDispatcher(
           actionRaw !== "inspect_element" &&
           actionRaw !== "set_zoom"
         ) {
-          throw new Error(`Invalid ego_browser_direct_action: ${actionRaw}`);
+          throw new Error(`Invalid browser_direct_action: ${actionRaw}`);
         }
         const actionArgs: ElectronBrowserDirectActionArgs = {
           action: actionRaw,
@@ -212,9 +261,165 @@ export function createDesktopCommandDispatcher(
           ...(typeof args.y === "number" ? { y: args.y } : {}),
           ...(typeof args.zoomFactor === "number" ? { zoomFactor: args.zoomFactor } : {}),
         };
-        return handlers.egoBrowserDirectAction
-          ? handlers.egoBrowserDirectAction(actionArgs)
+        return handlers.browserDirectAction
+          ? handlers.browserDirectAction(actionArgs)
           : { ok: false };
+      }
+
+      case "browser_submit_http_auth": {
+        const requestId = String(args.requestId ?? "");
+        const action = args.action === "submit" ? "submit" : "cancel";
+        if (!requestId) throw new Error("browser_submit_http_auth requires requestId");
+        return handlers.browserSubmitHttpAuth
+          ? handlers.browserSubmitHttpAuth({
+              requestId,
+              action,
+              ...(typeof args.username === "string" ? { username: args.username } : {}),
+              ...(typeof args.password === "string" ? { password: args.password } : {}),
+              ...(typeof args.saveToVault === "boolean" ? { saveToVault: args.saveToVault } : {}),
+            })
+          : { ok: false };
+      }
+
+      case "browser_vault_status":
+        return handlers.browserVaultStatus ? handlers.browserVaultStatus() : null;
+
+      case "browser_vault_list":
+        return handlers.browserVaultList
+          ? handlers.browserVaultList(typeof args.query === "string" ? args.query : undefined)
+          : null;
+
+      case "browser_vault_origin_matches":
+        return handlers.browserVaultOriginMatches
+          ? handlers.browserVaultOriginMatches(typeof args.tabId === "string" ? args.tabId : null)
+          : { origin: null, matches: [] };
+
+      case "browser_vault_save_offer_respond": {
+        const offerId = String(args.offerId ?? "");
+        const decisionRaw = String(args.decision ?? "dismiss");
+        const decision =
+          decisionRaw === "save" || decisionRaw === "never" ? decisionRaw : "dismiss";
+        if (!offerId) throw new Error("browser_vault_save_offer_respond requires offerId");
+        return handlers.browserVaultSaveOfferRespond
+          ? handlers.browserVaultSaveOfferRespond({ offerId, decision })
+          : { ok: false, action: "unavailable" };
+      }
+
+      case "browser_vault_autofill": {
+        const credentialId = String(args.credentialId ?? "");
+        if (!credentialId) throw new Error("browser_vault_autofill requires credentialId");
+        return handlers.browserVaultAutofill
+          ? handlers.browserVaultAutofill({
+              credentialId,
+              ...(typeof args.tabId === "string" ? { tabId: args.tabId } : {}),
+            })
+          : { ok: false };
+      }
+
+      case "browser_vault_reveal": {
+        const id = String(args.id ?? "");
+        if (!id) throw new Error("browser_vault_reveal requires id");
+        if (!handlers.browserVaultReveal) {
+          throw new Error("Vault service unavailable");
+        }
+        return handlers.browserVaultReveal({
+          id,
+          ...(typeof args.fallbackConfirmed === "boolean"
+            ? { fallbackConfirmed: args.fallbackConfirmed }
+            : {}),
+        });
+      }
+
+      case "browser_vault_upsert": {
+        const origin = String(args.origin ?? "");
+        const password = String(args.password ?? "");
+        if (!origin || !password) {
+          throw new Error("browser_vault_upsert requires origin and password");
+        }
+        if (!handlers.browserVaultUpsert) {
+          throw new Error("Vault service unavailable");
+        }
+        return handlers.browserVaultUpsert({
+          ...(typeof args.id === "string" ? { id: args.id } : {}),
+          origin,
+          username: typeof args.username === "string" ? args.username : "",
+          password,
+          ...(typeof args.note === "string" ? { note: args.note } : {}),
+        });
+      }
+
+      case "browser_vault_delete": {
+        const id = String(args.id ?? "");
+        if (!id) throw new Error("browser_vault_delete requires id");
+        return handlers.browserVaultDelete ? handlers.browserVaultDelete(id) : { deleted: false };
+      }
+
+      case "browser_vault_remove_never_save": {
+        const origin = String(args.origin ?? "");
+        if (!origin) throw new Error("browser_vault_remove_never_save requires origin");
+        return handlers.browserVaultRemoveNeverSave
+          ? handlers.browserVaultRemoveNeverSave(origin)
+          : { removed: false };
+      }
+
+      case "browser_vault_lock":
+        return handlers.browserVaultLock ? handlers.browserVaultLock() : null;
+
+      case "browser_vault_unlock":
+        return handlers.browserVaultUnlock ? handlers.browserVaultUnlock() : null;
+
+      case "browser_vault_set_lock_timeout": {
+        const minutes =
+          typeof args.minutes === "number" && Number.isFinite(args.minutes) ? args.minutes : 30;
+        return handlers.browserVaultSetLockTimeout
+          ? handlers.browserVaultSetLockTimeout(minutes)
+          : null;
+      }
+
+      case "browser_omnibox_suggest":
+        return handlers.browserOmniboxSuggest
+          ? handlers.browserOmniboxSuggest({
+              query: typeof args.query === "string" ? args.query : "",
+              ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
+            })
+          : { suggestions: [] };
+
+      case "browser_import_detect":
+        return handlers.browserImportDetect ? handlers.browserImportDetect() : { browsers: [] };
+
+      case "browser_import_execute": {
+        const bid = String(args.browserId ?? "") as ElectronImportBrowserId;
+        if (bid !== "chrome" && bid !== "edge" && bid !== "arc") {
+          throw new Error(`Unsupported browserId: ${bid}`);
+        }
+        const profileDirName = String(args.profileDirName ?? "");
+        if (!profileDirName) {
+          throw new Error("browser_import_execute requires profileDirName");
+        }
+        if (!handlers.browserImportExecute) {
+          throw new Error("Browser importer unavailable");
+        }
+        return handlers.browserImportExecute({
+          browserId: bid,
+          profileDirName,
+          includeBookmarks: Boolean(args.includeBookmarks),
+          includeHistory: Boolean(args.includeHistory),
+          includeCookies: Boolean(args.includeCookies),
+          includePasswords: Boolean(args.includePasswords),
+          ...(Array.isArray(args.domainFilter)
+            ? { domainFilter: args.domainFilter.map((d) => String(d)) }
+            : {}),
+        });
+      }
+
+      case "browser_import_files": {
+        if (!handlers.browserImportFiles) {
+          throw new Error("Browser importer unavailable");
+        }
+        return handlers.browserImportFiles({
+          ...(typeof args.passwordsCsv === "string" ? { passwordsCsv: args.passwordsCsv } : {}),
+          ...(typeof args.bookmarksHtml === "string" ? { bookmarksHtml: args.bookmarksHtml } : {}),
+        });
       }
 
       default:

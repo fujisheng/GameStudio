@@ -41,7 +41,7 @@ import {
   triggerHapticFeedback,
   type GsDesktopBridge,
 } from "../lib/runtime";
-import { syncElectronBrowserBridge } from "../lib/plugins/ego-browser/electron-bridge";
+import { syncElectronBrowserBridge } from "../lib/plugins/browser/electron-bridge";
 import { compareSemver } from "@gamestudio/protocol";
 import {
   defaultStudioToolPluginRegistry,

@@ -12,6 +12,7 @@ import {
   type ElectronBrowserRuntimeFactory,
 } from "../src/browser-manager.js";
 import { ElectronBrowserBridgeServer } from "../src/browser-bridge-server.js";
+import { PasswordVaultService } from "../src/password-vault.js";
 
 const TEMP_BASE =
   process.env.TMPDIR?.trim() ||
@@ -124,22 +125,28 @@ function createMockView() {
   let bounds = { x: 0, y: 0, width: 0, height: 0 };
   let radius = 0;
   let captureResolver: ((val: { toPNG: () => Buffer; getSize: () => { width: number; height: number } }) => void) | null = null;
-  let windowOpenHandler: ((details: { url: string }) => unknown) | null = null;
+  let windowOpenHandler: ((details: { url: string; frameName?: string; features?: string; disposition?: string }) => unknown) | null = null;
   const sentCommands: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const ipcSent: Array<{ channel: string; args: unknown[] }> = [];
 
   const view: BrowserViewLike & {
     order: string[];
     sentCommands: typeof sentCommands;
+    ipcSent: typeof ipcSent;
     isVisible: () => boolean;
     getBorderRadius: () => number;
     simulateDetach: () => void;
     emitWcEvent: (event: string, ...args: unknown[]) => void;
     resolveCapture: (png: Buffer) => void;
-    invokeWindowOpen: (u: string) => unknown;
+    invokeWindowOpen: (
+      details: string | { url: string; frameName?: string; features?: string; disposition?: string },
+    ) => unknown;
+    emitWc: (event: string, ...args: unknown[]) => void;
     setDevToolsOpenSpy: ReturnType<typeof vi.fn>;
   } = {
     order,
     sentCommands,
+    ipcSent,
     isVisible: () => visible,
     getBorderRadius: () => radius,
     simulateDetach: () => {
@@ -153,12 +160,19 @@ function createMockView() {
       captureResolver?.({ toPNG: () => png, getSize: () => ({ width: 400, height: 300 }) });
       captureResolver = null;
     },
-    invokeWindowOpen: (u) => windowOpenHandler?.({ url: u }),
+    invokeWindowOpen: (d) =>
+      windowOpenHandler?.(typeof d === "string" ? { url: d } : d),
+    emitWc: (event, ...args) => {
+      wcEmitter.emit(event, ...args);
+    },
     setDevToolsOpenSpy: vi.fn(),
     webContents: {
       loadURL: vi.fn(async (nextUrl: string) => {
         order.push(`loadURL:${nextUrl}`);
         url = nextUrl;
+      }),
+      send: vi.fn((channel: string, ...args: unknown[]) => {
+        ipcSent.push({ channel, args });
       }),
       getURL: () => url,
       getTitle: () => (url ? `Title(${url})` : ""),
@@ -233,7 +247,7 @@ function createMockView() {
   return view;
 }
 
-function createHarness() {
+function createHarness(opts?: { withVault?: boolean; userPreloadPath?: string }) {
   fs.mkdirSync(TEMP_BASE, { recursive: true });
   const userDataDir = fs.mkdtempSync(path.join(TEMP_BASE, "gs-ebm-"));
   tempDirs.push(userDataDir);
@@ -244,8 +258,19 @@ function createHarness() {
   const hostOptsList: Array<Record<string, unknown>> = [];
   const loginWindows: ReturnType<typeof createMockWindow>[] = [];
   const views: ReturnType<typeof createMockView>[] = [];
+  const viewOptsList: Array<Record<string, unknown>> = [];
   const bringUnitySurfaceToFront = vi.fn(() => true);
-  const uiEvents: unknown[] = [];
+  const uiEvents: Array<{ kind: string; payload?: Record<string, unknown> }> = [];
+  const vault = opts?.withVault
+    ? new PasswordVaultService({
+        userDataDir,
+        primitives: {
+          isEncryptionAvailable: () => true,
+          encryptString: (s) => Buffer.from(`W:${s}`, "utf8"),
+          decryptString: (b) => b.toString("utf8").slice(2),
+        },
+      })
+    : undefined;
 
   const factory: ElectronBrowserRuntimeFactory = {
     sessionFromPath: vi.fn((p: string) => {
@@ -267,7 +292,8 @@ function createHarness() {
       loginWindows.push(w);
       return w;
     }),
-    createWebContentsView: vi.fn(() => {
+    createWebContentsView: vi.fn((viewOpts) => {
+      viewOptsList.push(viewOpts as unknown as Record<string, unknown>);
       const v = createMockView();
       views.push(v);
       return v;
@@ -278,6 +304,8 @@ function createHarness() {
   const manager = new ElectronBrowserManager({
     userDataDir,
     factory,
+    ...(vault ? { vault } : {}),
+    ...(opts?.userPreloadPath ? { userPreloadPath: opts.userPreloadPath } : {}),
     host: {
       getMainWindow: () => mainWindow,
       getNativeWindowHandle: () => Buffer.alloc(8, 1),
@@ -289,6 +317,7 @@ function createHarness() {
   return {
     userDataDir,
     manager,
+    vault,
     factory,
     mainWindow,
     sessions,
@@ -296,6 +325,7 @@ function createHarness() {
     hostOptsList,
     loginWindows,
     views,
+    viewOptsList,
     bringUnitySurfaceToFront,
     uiEvents,
   };
@@ -316,7 +346,7 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
     await h.manager.launch();
 
     expect(h.manager.profileDir).toBe(
-      path.join(h.userDataDir, "plugins", "gs.ego-browser", "profiles", "default"),
+      path.join(h.userDataDir, "plugins", "gs.browser", "profiles", "default"),
     );
     const defaultSess = h.sessions.get(h.manager.profileDir)!;
     expect(defaultSess.setUserAgent).toHaveBeenCalledTimes(1);
@@ -339,12 +369,8 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
       readOnly: false,
     });
     const userView = h.views[0]!;
-    const idxBlank = userView.order.indexOf("loadURL:about:blank");
-    const idxAttach = userView.order.indexOf("debugger.attach");
-    const idxPageEnable = userView.order.indexOf("cdp:Page.enable");
-    expect(idxBlank).toBeGreaterThanOrEqual(0);
-    expect(idxAttach).toBeGreaterThan(idxBlank);
-    expect(idxPageEnable).toBeGreaterThan(idxAttach);
+    expect(userView.order.indexOf("debugger.attach")).toBe(-1);
+    expect(userView.webContents.debugger.isAttached()).toBe(false);
     expect(userView.invokeWindowOpen("https://accounts.example.com/oauth")).toMatchObject({
       action: "allow",
     });
@@ -358,6 +384,12 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
       readOnly: true,
     });
     const isoView = h.views[1]!;
+    const idxBlank = isoView.order.indexOf("loadURL:about:blank");
+    const idxAttach = isoView.order.indexOf("debugger.attach");
+    const idxPageEnable = isoView.order.indexOf("cdp:Page.enable");
+    expect(idxBlank).toBeGreaterThanOrEqual(0);
+    expect(idxAttach).toBeGreaterThan(idxBlank);
+    expect(idxPageEnable).toBeGreaterThan(idxAttach);
     expect(isoView.invokeWindowOpen("https://popup.example.com")).toEqual({ action: "deny" });
     expect(isoTab.readOnly).toBe(true);
     await h.manager.disposeIsolatedContext(iso.browserContextId);
@@ -610,6 +642,151 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
       expect(rpcJson.data.instanceId).toMatch(/^electron-/);
     } finally {
       await bridge.stop();
+    }
+  });
+
+  it("Phase C: enforces lazy debugger detach on User Space, smart tab vs recursive OAuth popup, HTTP Basic Auth, preload isolation, vault save/autofill gating, and bridge denial", async () => {
+    const h = createHarness({ withVault: true, userPreloadPath: "/mock/browser-user-preload.cjs" });
+    try {
+      const bridgeEvents: Array<Record<string, unknown>> = [];
+      h.manager.onEvent((ev) => bridgeEvents.push(ev as unknown as Record<string, unknown>));
+
+      const userTab = await h.manager.createTab({
+        spaceId: "space-user",
+        spaceKind: "user",
+        url: "https://login.example.com",
+        readOnly: false,
+      });
+      const agentTab = await h.manager.createTab({
+        spaceId: "space-agent-1",
+        spaceKind: "agent",
+        url: "https://agent.example.com",
+        readOnly: true,
+      });
+
+      expect(h.viewOptsList[0]?.preload).toBe("/mock/browser-user-preload.cjs");
+      expect(h.viewOptsList[1]?.preload).toBeUndefined();
+
+      await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+      expect(h.views[0]!.webContents.debugger.isAttached()).toBe(false);
+      await h.manager.sendCdp(userTab.id, "Runtime.evaluate", { expression: "1" });
+      expect(h.views[0]!.webContents.debugger.isAttached()).toBe(true);
+      h.manager.setDevTools({ open: true, bounds: { x: 0, y: 0, width: 300, height: 200, visible: true } });
+      h.manager.setDevTools({ open: false });
+      expect(h.views[0]!.webContents.debugger.isAttached()).toBe(false);
+
+      const tabRes = h.views[0]!.invokeWindowOpen({
+        url: "https://docs.example.com",
+        disposition: "foreground-tab",
+        features: "",
+      });
+      expect(tabRes).toEqual({ action: "deny" });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(
+        bridgeEvents.some(
+          (e) => e.type === "popup_created" && e.openerTabId === userTab.id && e.activate === true,
+        ),
+      ).toBe(true);
+
+      const oauthRes = h.views[0]!.invokeWindowOpen({
+        url: "https://oauth.example.com/step1",
+        disposition: "new-window",
+        features: "width=600,height=700",
+      }) as { action: string; overrideBrowserWindowOptions?: { width: number; height: number } };
+      expect(oauthRes.action).toBe("allow");
+      expect(oauthRes.overrideBrowserWindowOptions?.width).toBe(600);
+      const childView = createMockView();
+      const childWin = Object.assign(createMockWindow("oauth-popup"), {
+        setTitle: vi.fn(),
+        webContents: childView.webContents,
+      });
+      h.views[0]!.emitWc("did-create-window", childWin);
+      childView.emitWc("page-title-updated", {}, "OAuth Step 2");
+      expect(childWin.setTitle).toHaveBeenCalledWith("OAuth Step 2");
+      expect(
+        childView.invokeWindowOpen({
+          url: "https://oauth.example.com/step2",
+          disposition: "new-window",
+          features: "width=500,height=600",
+        }),
+      ).toMatchObject({ action: "allow" });
+
+      const agentCb = vi.fn();
+      h.views[1]!.emitWc(
+        "login",
+        { preventDefault: vi.fn() },
+        { url: "https://agent.example.com/private" },
+        { host: "agent.example.com", port: 443, scheme: "basic", realm: "Restricted", isProxy: false },
+        agentCb,
+      );
+      expect(agentCb).toHaveBeenCalledWith();
+
+      const userCb = vi.fn();
+      h.views[0]!.emitWc(
+        "login",
+        { preventDefault: vi.fn() },
+        { url: "https://login.example.com/basic" },
+        { host: "login.example.com", port: 443, scheme: "basic", realm: "Admin", isProxy: false },
+        userCb,
+      );
+      const authEvt = h.uiEvents.find((e) => e.kind === "http_auth_required");
+      expect(authEvt?.payload?.origin).toBe("https://login.example.com");
+      h.manager.submitHttpAuth({
+        requestId: String(authEvt!.payload!.requestId),
+        action: "submit",
+        username: "admin",
+        password: "basic-password",
+        saveToVault: true,
+      });
+      expect(userCb).toHaveBeenCalledWith("admin", "basic-password");
+      expect(h.vault!.listOriginHints("https://login.example.com")[0]?.usernameHint).toBe("admin");
+
+      expect(
+        h.manager.handlePreloadFormSubmitted(h.views[1]!.webContents, {
+          origin: "https://agent.example.com",
+          username: "x",
+          password: "y",
+        }),
+      ).toEqual({ offered: false, reason: "not_user_space" });
+      expect(
+        h.manager.handlePreloadFormSubmitted(h.views[0]!.webContents, {
+          origin: "https://evil.example.com",
+          username: "x",
+          password: "y",
+        }),
+      ).toEqual({ offered: false, reason: "origin_mismatch" });
+
+      const offered = h.manager.handlePreloadFormSubmitted(h.views[0]!.webContents, {
+        origin: "https://login.example.com",
+        username: "alice",
+        password: "FormSecret!1",
+      });
+      expect(offered.offered).toBe(true);
+      const offerEvt = h.uiEvents.find(
+        (e) => e.kind === "vault_save_offer" && e.payload?.offerId === offered.offerId,
+      );
+      expect(JSON.stringify(offerEvt)).not.toContain("FormSecret!1");
+      h.manager.respondToSaveOffer({ offerId: offered.offerId!, decision: "save" });
+      const aliceHint = h.vault!.listOriginHints("https://login.example.com").find((x) => x.usernameHint === "alice")!;
+      h.manager.autofillCredential({ credentialId: aliceHint.id, tabId: userTab.id });
+      expect(h.views[0]!.ipcSent).toContainEqual({
+        channel: "gs:browser-vault:fill",
+        args: [
+          {
+            expectedOrigin: "https://login.example.com",
+            username: "alice",
+            password: "FormSecret!1",
+          },
+        ],
+      });
+      expect(() =>
+        h.manager.autofillCredential({ credentialId: aliceHint.id, tabId: agentTab.id }),
+      ).toThrow(/用户空间/);
+
+      await expect(h.manager.handleRpc("vault.list", {})).rejects.toThrow(/Unknown Electron browser RPC/);
+      await expect(h.manager.handleRpc("import.execute", {})).rejects.toThrow(/Unknown Electron browser RPC/);
+    } finally {
+      h.vault?.close();
     }
   });
 });

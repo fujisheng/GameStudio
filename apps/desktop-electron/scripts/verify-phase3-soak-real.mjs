@@ -459,18 +459,24 @@ async function main() {
       return { status: r.status, json, text };
     };
 
-    const callMcp = async (name, args = {}) => {
-      const res = await apiJson("/api/plugins/gs.ego-browser/mcp", "POST", {
-        jsonrpc: "2.0",
-        id: Math.floor(Math.random() * 100000),
-        method: "tools/call",
-        params: { name, arguments: args },
+    const callAgentRpc = async (op, params = {}) => {
+      const cfgPath = path.join(dataDir, "run", "browser-cli.json");
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
+      const r = await fetch(cfg.endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cfg.token}`,
+        },
+        body: JSON.stringify({ op, params }),
       });
-      const result = res.json?.result;
-      const text = result?.content?.[0]?.text ?? "";
-      let parsed = null;
-      try { parsed = text ? JSON.parse(text) : null; } catch {}
-      return { status: res.status, isError: Boolean(result?.isError), text, parsed };
+      const json = await r.json().catch(() => null);
+      return {
+        status: r.status,
+        isError: !json?.ok || r.status >= 400,
+        text: json?.error?.message ?? "",
+        parsed: json?.data ?? null,
+      };
     };
 
     // 2. Launch Electron #1
@@ -573,10 +579,10 @@ async function main() {
     await uiConn1.evalJson(`document.querySelector('[data-testid="right-dock-rail-browser"]').click()`);
     await waitForEval(
       uiConn1,
-      `Boolean(document.querySelector('[data-testid="ego-browser-direct-slot"]'))`,
+      `Boolean(document.querySelector('[data-testid="browser-direct-slot"]'))`,
       15000,
     );
-    await apiJson("/api/plugins/gs.ego-browser/navigate", "POST", {
+    await apiJson("/api/plugins/gs.browser/navigate", "POST", {
       url: fixture.baseUrl,
       spaceId: "space-user",
     });
@@ -630,7 +636,7 @@ async function main() {
     const frontBeforeAi = getFrontmostApp();
     const spaceResults = await Promise.all(
       [1, 2, 3, 4].map(async (idx) => {
-        const opened = await callMcp("ego_browser_space_open", {
+        const opened = await callAgentRpc("spaces.open", {
           name: `Soak AI ${idx}`,
           url: fixture.baseUrl,
         });
@@ -638,19 +644,16 @@ async function main() {
         if (opened.isError || !spaceId) {
           return { idx, ok: false, error: opened.text || "open failed" };
         }
-        const batch = await callMcp("ego_browser_run_steps", {
-          spaceId,
-          steps: [
-            { action: "waitForSelector", selector: "#action-btn", timeoutMs: 6000 },
-            { action: "fill", target: "#note-input", value: `SOAK_${idx}` },
-            { action: "click", target: "#action-btn" },
-            { action: "evaluate", expression: "({ cookie: document.cookie, input: document.getElementById('note-input').value, clicks: window.__clicks })" },
-          ],
-        });
-        const evalVal = batch.parsed?.steps?.[3]?.result?.value ?? {};
+        const waitRes = await callAgentRpc("page.waitForSelector", { spaceId, target: "#action-btn", timeoutMs: 6000 });
+        const fillRes = await callAgentRpc("page.fill", { spaceId, target: "#note-input", value: `SOAK_${idx}` });
+        const clickRes = await callAgentRpc("page.click", { spaceId, target: "#action-btn" });
+        const evalRes = await callAgentRpc("page.evaluate", { spaceId, expression: "({ cookie: document.cookie, input: document.getElementById('note-input').value, clicks: window.__clicks })" });
+        const evalVal = evalRes.parsed?.value ?? {};
         const ok =
-          !batch.isError &&
-          batch.parsed?.ok === true &&
+          !waitRes.isError &&
+          !fillRes.isError &&
+          !clickRes.isError &&
+          !evalRes.isError &&
           String(evalVal.cookie || "").includes("gs_phase3_persist=soak_ok") &&
           evalVal.input === `SOAK_${idx}` &&
           evalVal.clicks === 1;
@@ -699,7 +702,7 @@ async function main() {
     // Allow AppShell's local-server-recovered listener to invoke syncElectronBrowserBridge()
     await sleep(1000);
     const wsAfter = await verifyWsConnects(serverPort, sessionToken);
-    const statusAfterRestart = await apiJson("/api/plugins/gs.ego-browser/status");
+    const statusAfterRestart = await apiJson("/api/plugins/gs.browser/status");
     summary.checks.serverRestartAndReconnect = {
       ok:
         wsBefore.ok &&
@@ -718,15 +721,15 @@ async function main() {
     };
 
     // Check 4: Plugin disable destroys all views/spaces; re-enable restores cleanly
-    const disableRes = await apiJson("/api/plugins/gs.ego-browser", "PATCH", { enabled: false });
+    const disableRes = await apiJson("/api/plugins/gs.browser", "PATCH", { enabled: false });
     await sleep(400);
-    const statusDisabled = await apiJson("/api/plugins/gs.ego-browser/status");
+    const statusDisabled = await apiJson("/api/plugins/gs.browser/status");
     const targetsWhileDisabled = (await listCdpTargets(cdpPort1)).filter(
       (t) => t.type === "page" && String(t.url).startsWith(fixture.baseUrl),
     );
-    const enableRes = await apiJson("/api/plugins/gs.ego-browser", "PATCH", { enabled: true });
+    const enableRes = await apiJson("/api/plugins/gs.browser", "PATCH", { enabled: true });
     await sleep(250);
-    const relaunchRes = await apiJson("/api/plugins/gs.ego-browser/launch", "POST", {
+    const relaunchRes = await apiJson("/api/plugins/gs.browser/launch", "POST", {
       url: fixture.baseUrl,
     });
     summary.checks.pluginDisableReenable = {
@@ -802,10 +805,10 @@ async function main() {
     await uiConn2.evalJson(`document.querySelector('[data-testid="right-dock-rail-browser"]').click()`);
     await waitForEval(
       uiConn2,
-      `Boolean(document.querySelector('[data-testid="ego-browser-direct-slot"]'))`,
+      `Boolean(document.querySelector('[data-testid="browser-direct-slot"]'))`,
       15000,
     );
-    await apiJson("/api/plugins/gs.ego-browser/navigate", "POST", {
+    await apiJson("/api/plugins/gs.browser/navigate", "POST", {
       url: fixture.baseUrl,
       spaceId: "space-user",
     });
