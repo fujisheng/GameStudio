@@ -8,6 +8,11 @@ artifacts/
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/resources/server-runtime/*
 !apps/desktop/src-tauri/resources/server-runtime/.gitkeep
+apps/desktop-electron/native/*.node
+apps/desktop-electron/native/build/
+apps/desktop-electron/resources/server-runtime/*
+!apps/desktop-electron/resources/server-runtime/.gitkeep
+apps/desktop-electron/release/
 apps/mobile/android/build/
 apps/mobile/android/app/build/
 apps/mobile/android/.gradle/

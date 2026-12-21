@@ -1,0 +1,23 @@
+{
+  "name": "@gamestudio/desktop-electron",
+  "version": "0.4.20",
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.js",
+  "scripts": {
+    "ensure:electron": "node scripts/ensure-electron-binary.mjs",
+    "build": "tsc -b",
+    "build:native": "node native/build-addon.mjs",
+    "build:all": "tsc -b && node native/build-addon.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "node scripts/run-dev.mjs",
+    "stage:server": "node ../../scripts/stage-desktop-server.mjs --output resources/server-runtime",
+    "package:mac": "node scripts/package-mac.mjs",
+    "verify:real": "node scripts/verify-electron-real.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

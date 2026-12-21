@@ -1,0 +1,51 @@
+# Reference configuration for Phase 3 release CI migration.
+# Phase 1 packages macOS arm64 locally via `scripts/package-mac.mjs` to avoid
+# Squirrel.Mac / Apple Developer ID hard requirements. Updates are verified
+# strictly by our pure-Node Minisign Ed25519 updater (`src/updater.ts`).
+
+appId: com.gamestudio.workbench
+productName: GameStudio
+directories:
+  output: release
+  buildResources: ../desktop/src-tauri/icons
+
+files:
+  - dist/**/*
+  - native/gs_unity_surface.node
+  - package.json
+
+extraResources:
+  - from: ../web/dist
+    to: web-dist
+  - from: resources/server-runtime
+    to: server-runtime
+  - from: ../desktop/src-tauri/icons/32x32.png
+    to: tray.png
+  - from: ../desktop/src-tauri/icons/icon.icns
+    to: icon.icns
+
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+    - zip
+  identity: null # Unsigned allowed; Minisign Ed25519 updater handles verification
+  icon: ../desktop/src-tauri/icons/icon.icns
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: ../desktop/src-tauri/icons/icon.ico
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+
+linux:
+  target:
+    - AppImage
+  icon: ../desktop/src-tauri/icons/icon.png
+
+publish: null # Disabled: custom Minisign Ed25519 updater uses LAN / Mirror / GitHub Releases
