@@ -59,10 +59,14 @@ describe("Drain-mode restart, repo-dev self-rebuild, and POSIX process-group cle
     if (process.platform === "win32") return;
     const tmp = makeTmp("gs-pgid-");
     const childPidFile = path.join(tmp, "grandchild.pid");
+    const childPidTmp = `${childPidFile}.tmp`;
 
     const parent = spawn(
       "/bin/sh",
-      ["-c", `sleep 30 & echo $! > "${childPidFile}"; wait`],
+      [
+        "-c",
+        `sleep 30 & echo $! > "${childPidTmp}" && mv "${childPidTmp}" "${childPidFile}"; wait`,
+      ],
       { detached: true, stdio: "ignore" },
     );
     cleanups.push(() => {
@@ -74,13 +78,20 @@ describe("Drain-mode restart, repo-dev self-rebuild, and POSIX process-group cle
     });
 
     const deadline = Date.now() + 3000;
-    while (!fs.existsSync(childPidFile) && Date.now() < deadline) {
+    let grandChildPid = Number.NaN;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(childPidFile)) {
+        const parsed = Number.parseInt(
+          fs.readFileSync(childPidFile, "utf8").trim(),
+          10,
+        );
+        if (Number.isInteger(parsed) && parsed > 0) {
+          grandChildPid = parsed;
+          break;
+        }
+      }
       await new Promise((r) => setTimeout(r, 30));
     }
-    const grandChildPid = Number.parseInt(
-      fs.readFileSync(childPidFile, "utf8").trim(),
-      10,
-    );
     expect(Number.isInteger(grandChildPid) && grandChildPid > 0).toBe(true);
     expect(isPidAlive(grandChildPid)).toBe(true);
 

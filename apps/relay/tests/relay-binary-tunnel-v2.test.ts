@@ -685,9 +685,12 @@ describe("Relay Binary Tunnel v2 (GSRB) & GOP-Aware Backpressure", () => {
       }
     });
 
-    const totalDeltas = 80;
-    const deltaPayload = Buffer.alloc(32 * 1024, 0x33);
+    const totalDeltas = 160;
+    const deltaPayload = Buffer.alloc(128 * 1024, 0x33);
     const deltaPacket = buildGsufPacket({ keyframe: false, payload: deltaPayload });
+
+    // Pause downstream reader so loopback TCP deterministically fills past maxVideoBufferedBytes
+    remoteWs.pause();
 
     // Kick off concurrent relay /healthz AND proxied /r/bp-node/healthz requests during the flood
     const directHealthPromise = fetch(`${baseUrl}/healthz`);
@@ -698,7 +701,6 @@ describe("Relay Binary Tunnel v2 (GSRB) & GOP-Aware Backpressure", () => {
     for (let i = 0; i < totalDeltas; i += 1) {
       localWs.send(deltaPacket, { binary: true });
     }
-    localWs.send(idrPacket, { binary: true });
 
     const [directHealth, proxiedHealth] = await Promise.all([
       directHealthPromise,
@@ -710,6 +712,11 @@ describe("Relay Binary Tunnel v2 (GSRB) & GOP-Aware Backpressure", () => {
       ok: true,
       source: "local-upstream",
     });
+
+    await waitUntil(() => localWs.bufferedAmount === 0, 5000);
+    await new Promise((r) => setTimeout(r, 80));
+    localWs.send(idrPacket, { binary: true });
+    remoteWs.resume();
 
     await waitUntil(() => receivedIdr !== null, 5000);
     expect(receivedIdr!.equals(idrPacket)).toBe(true);
@@ -779,16 +786,19 @@ describe("Relay Binary Tunnel v2 (GSRB) & GOP-Aware Backpressure", () => {
 
     const encodedDelta = encodeRelayBinaryFrame(openedConnId, deltaPacket);
     const encodedIdr = encodeRelayBinaryFrame(openedConnId, idrPacket);
-    const directBurst = 120;
+    const directBurst = 160;
+    slowClient.pause();
     const healthDuringBurst = fetch(`${baseUrl}/healthz`);
     for (let i = 0; i < directBurst; i += 1) {
       directNodeWs.send(encodedDelta, { binary: true });
     }
-    directNodeWs.send(encodedIdr, { binary: true });
     directNodeWs.send(JSON.stringify({ type: "tunnel.ping", ts: Date.now() }));
 
     expect((await healthDuringBurst).status).toBe(200);
-    await waitUntil(() => relayIdrDelivered !== null && pongReceived, 5000);
+    await waitUntil(() => pongReceived, 5000);
+    directNodeWs.send(encodedIdr, { binary: true });
+    slowClient.resume();
+    await waitUntil(() => relayIdrDelivered !== null, 5000);
     expect(relayIdrDelivered!.equals(idrPacket)).toBe(true);
     await new Promise((r) => setTimeout(r, 80));
     expect(relayDeltasDelivered).toBeLessThan(directBurst);
@@ -816,12 +826,15 @@ describe("Relay Binary Tunnel v2 (GSRB) & GOP-Aware Backpressure", () => {
     await nextWsMessage(nodeWs);
 
     let openedConnId = "";
+    let pongReceived = false;
     nodeWs.on("message", (raw, isBinary) => {
       if (isBinary) return;
       const msg = JSON.parse(raw.toString("utf8")) as RelayTunnelMessage;
       if (msg.type === "ws.open") {
         openedConnId = msg.connId;
         nodeWs.send(JSON.stringify({ type: "ws.opened", connId: msg.connId }));
+      } else if (msg.type === "tunnel.pong") {
+        pongReceived = true;
       }
     });
 
@@ -857,14 +870,22 @@ describe("Relay Binary Tunnel v2 (GSRB) & GOP-Aware Backpressure", () => {
       );
     };
 
-    // Burst large P-frames to guarantee downstream bufferedAmount > 128 and trigger awaitingKeyframe = true
-    for (let i = 0; i < 60; i += 1) {
-      nodeWs.send(makeMarkedDelta(0x10, 32 * 1024), { binary: true });
+    // Pause clientWs and burst large P-frames to guarantee downstream bufferedAmount > 128 and awaitingKeyframe = true
+    clientWs.pause();
+    const burstFrame = makeMarkedDelta(0x10, 128 * 1024);
+    for (let i = 0; i < 160; i += 1) {
+      nodeWs.send(burstFrame, { binary: true });
     }
     nodeWs.send(makeMarkedDelta(0x20, 64), { binary: true });
+    nodeWs.send(JSON.stringify({ type: "tunnel.ping", ts: Date.now() }));
 
-    // Wait for TCP loopback socket to drain completely so bufferedAmount is back to 0
-    await new Promise((r) => setTimeout(r, 150));
+    // Guarantee TCP FIFO processing of all 0x10 + 0x20 while clientWs is paused
+    await waitUntil(() => pongReceived, 5000);
+
+    // Resume clientWs and let queued frames drain so bufferedAmount drops back to 0
+    clientWs.resume();
+    await waitUntil(() => receivedMarkers.length > 0, 5000);
+    await new Promise((r) => setTimeout(r, 200));
 
     // Orphaned P-frame after drain MUST still be suppressed while awaitingKeyframe === true
     nodeWs.send(makeMarkedDelta(0x30, 64), { binary: true });
