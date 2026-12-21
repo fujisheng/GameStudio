@@ -875,4 +875,369 @@ describe("Capability Dispatch Phase 1+2 Integration (TDD)", () => {
     expect(md).toContain("- **任务类型**: 后端实现");
     expect(md).not.toContain("- **岗位**:");
   });
+
+  it("Phase 4: exposes plugin imageGenProvider in catalog/simulate, injects image_create Worker execution contract, and fails over native_model -> cli_tool", async () => {
+    const driver = new FakeAcpDriver();
+    const rich = makeRichProviders();
+    rich[0]!.models!.push({ id: "opencode-go/gpt-image-1", name: "GPT Image 1" });
+    driver.providersOverride = rich;
+    const { server, httpBase, cookie, projectId } = await setupServer(driver);
+
+    let flowAvailable = true;
+    server.schedulingOrchestrator.registerImageGenProvider({
+      id: "plugin:google-flow:image_gen",
+      label: "Flow 生图工作流",
+      kind: "plugin_mcp",
+      providerIds: ["antigravity"],
+      isAvailable: () => flowAvailable,
+      getExecutionHint: () => "调用 flow_generate_image 工具产出 PNG 并保存到 assets/。",
+    });
+
+    const catRes = await fetch(`${httpBase}/api/runtime/model-catalog`, {
+      headers: { Cookie: cookie },
+    });
+    const catJson = (await catRes.json()) as {
+      providers: Array<{ id: string; capabilities: string[]; imageGenSources?: Array<{ label: string; available: boolean }> }>;
+      imageGenSources?: Array<{ id: string; available: boolean }>;
+    };
+    expect(catJson.imageGenSources?.some((s) => s.id === "plugin:google-flow:image_gen" && s.available)).toBe(true);
+    expect(catJson.providers.find((p) => p.id === "antigravity")?.capabilities).toContain("native_image_gen");
+
+    // Simulate picks native_model first; cooling opencode-go switches to cli_tool
+    const simNative = await fetch(`${httpBase}/api/studio/dispatch/simulate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ activity: "image_create" }),
+    });
+    const simNativeJson = (await simNative.json()) as {
+      decision: {
+        resolved: boolean;
+        selected?: { modelId: string; imageGenVia?: string; viaImageTool?: boolean; imageGenSource?: string };
+      };
+    };
+    expect(simNativeJson.decision.resolved).toBe(true);
+    expect(simNativeJson.decision.selected?.imageGenVia).toBe("native_model");
+    expect(simNativeJson.decision.selected?.viaImageTool).toBe(false);
+
+    const simCli = await fetch(`${httpBase}/api/studio/dispatch/simulate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        activity: "image_create",
+        simulateCooledPools: ["opencode2:opencode-go"],
+      }),
+    });
+    const simCliJson = (await simCli.json()) as {
+      decision: {
+        resolved: boolean;
+        selected?: { providerId: string; imageGenVia?: string; viaImageTool?: boolean; imageGenSource?: string };
+      };
+    };
+    expect(simCliJson.decision.resolved).toBe(true);
+    expect(simCliJson.decision.selected?.providerId).toBe("antigravity");
+    expect(simCliJson.decision.selected?.imageGenVia).toBe("cli_tool");
+    expect(simCliJson.decision.selected?.viaImageTool).toBe(true);
+    expect(simCliJson.decision.selected?.imageGenSource).toBe("Flow 生图工作流");
+
+    // Worker launch for image_create injects contract; quota failure switches native_model -> cli_tool with updated hint
+    driver.onCoordinatorTurn = async ({ mcpHttpUrl, prompt }) => {
+      const triggerId = /\[triggerId=([^\]]+)\]/.exec(prompt)?.[1] ?? "trg-img";
+      await callMcpTool(mcpHttpUrl!, "coord_route", {
+        decisions: [
+          {
+            kind: "accept",
+            triggerId,
+            title: "生成道具图标原画",
+            mandate: "生成一张暗黑奇幻药水图标 PNG。",
+            activity: "image_create",
+          },
+        ],
+      });
+    };
+
+    let attempt = 0;
+    const workerPrompts: string[] = [];
+    driver.onWorkerSession = async ({ role, initialPrompt, mcpHttpUrl }) => {
+      if (role !== "worker") return;
+      attempt += 1;
+      workerPrompts.push(initialPrompt);
+      if (attempt === 1) {
+        throw new Error("subscription quota limit reached, resets in 1h");
+      }
+      await callMcpTool(mcpHttpUrl!, "worker_report", {
+        state: "ready",
+        summary: "已通过 Flow 生图工具产出 PNG。",
+      });
+    };
+
+    await fetch(`${httpBase}/api/projects/${projectId}/dispatch/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ text: "帮我生成一张暗黑奇幻药水图标" }),
+    });
+
+    await vi.waitFor(() => {
+      expect(driver.workerSessions.filter((s) => s.role === "worker").length).toBe(2);
+    }, { timeout: 8000 });
+    expect(workerPrompts[0]).toContain("图像生成执行契约（image_create）");
+    expect(workerPrompts[0]).toContain("via=`native_model`");
+    expect(workerPrompts[1]).toContain("图像生成执行契约（image_create）");
+    expect(workerPrompts[1]).toContain("via=`cli_tool`");
+    expect(workerPrompts[1]).toContain("flow_generate_image");
+
+    // Disable plugin & cool native pool -> simulate stops explicitly
+    flowAvailable = false;
+    const simStopped = await fetch(`${httpBase}/api/studio/dispatch/simulate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        activity: "image_create",
+        simulateCooledPools: ["opencode2:opencode-go"],
+      }),
+    });
+    const simStoppedJson = (await simStopped.json()) as {
+      decision: { resolved: boolean; selectionSource: string; reasonSummary: string };
+    };
+    expect(simStoppedJson.decision.resolved).toBe(false);
+    expect(simStoppedJson.decision.selectionSource).toBe("stopped_no_qualified");
+    expect(simStoppedJson.decision.reasonSummary).toContain("image_generation");
+  });
+
+  it("Phase 4: auto-attaches screenshots for visual blind review & consult, prefers acp_image_input, keeps non-visual clean, and reroutes follow-up images from text-only workers", async () => {
+    const driver = new FakeAcpDriver();
+    const providers: DiscoveredProviderInfo[] = [
+      {
+        id: "opencode2",
+        displayName: "OpenCode ACP",
+        available: true,
+        resolvedPath: "/usr/local/bin/opencode",
+        version: "2.1.0",
+        supportsHttpMcp: true,
+        supportsStdioMcp: true,
+        supportsImagePrompt: true,
+        capabilities: ["workspace_edit", "mcp_tools", "acp_image_input"],
+        defaultModelId: "opencode-go/deepseek-v3",
+        models: [
+          { id: "opencode-go/deepseek-v3", name: "DeepSeek V3" },
+          { id: "opencode-go/claude-sonnet-4", name: "Claude Sonnet 4" },
+        ],
+      },
+      {
+        id: "file-only-cli",
+        displayName: "FileOnly ACP",
+        available: true,
+        resolvedPath: "/usr/local/bin/fileonly",
+        version: "1.0.0",
+        supportsHttpMcp: true,
+        supportsStdioMcp: true,
+        supportsImagePrompt: false,
+        capabilities: ["workspace_edit", "mcp_tools"],
+        defaultModelId: "claude-opus-5",
+        models: [{ id: "claude-opus-5", name: "Claude Opus 5" }],
+      },
+      {
+        id: "antigravity",
+        displayName: "Antigravity ACP",
+        available: true,
+        resolvedPath: "/usr/local/bin/agy",
+        version: "1.5.25",
+        supportsHttpMcp: false,
+        supportsStdioMcp: true,
+        supportsImagePrompt: true,
+        capabilities: ["workspace_edit", "mcp_tools", "acp_image_input"],
+        defaultModelId: "gemini-4-neon",
+        models: [
+          { id: "gemini-4-neon", name: "Gemini 4 Neon" },
+          { id: "deepseek-r1", name: "DeepSeek R1" },
+        ],
+      },
+    ];
+    driver.providersOverride = providers;
+    const { httpBase, cookie, projectId, repoDir } = await setupServer(driver);
+
+    // Put a real screenshot artifact in repoDir/artifacts/hud-preview.png
+    const shotPath = path.join(repoDir, "artifacts", "hud-preview.png");
+    fs.mkdirSync(path.dirname(shotPath), { recursive: true });
+    fs.writeFileSync(shotPath, TINY_PNG);
+
+    // 1. Visual review & consult prefer acp_image_input (antigravity/gemini-4-neon) over file-only-cli/claude-opus-5 and text-only deepseek-r1
+    let round = 0;
+    driver.onCoordinatorTurn = async ({ mcpHttpUrl, prompt }) => {
+      round += 1;
+      const triggerId = /\[triggerId=([^\]]+)\]/.exec(prompt)?.[1] ?? `trg-p4-${round}`;
+      await callMcpTool(mcpHttpUrl!, "coord_route", {
+        decisions: [
+          {
+            kind: "accept",
+            triggerId,
+            title: round === 1 ? "HUD 界面优化" : "纯后端排序逻辑",
+            mandate: round === 1 ? "检查截图并优化 HUD" : "编写纯算法函数",
+            activity: round === 1 ? "ui_visual" : "code_build",
+            ...(round === 2
+              ? { providerId: "opencode2", modelId: "opencode-go/deepseek-v3" }
+              : {}),
+          },
+        ],
+      });
+    };
+
+    const peerCalls: Array<{
+      role: string;
+      providerId: string;
+      modelId: string | null;
+      imageCount: number;
+      prompt: string;
+      allowedReadOnlyPaths: string[];
+    }> = [];
+    let visualWorkerDone = false;
+    driver.onWorkerSession = async ({ role, providerId, modelId, initialPrompt, images, sandboxPolicy, mcpHttpUrl, ticketId }) => {
+      if (role === "peer") {
+        peerCalls.push({
+          role,
+          providerId,
+          modelId,
+          imageCount: images?.length ?? 0,
+          prompt: initialPrompt,
+          allowedReadOnlyPaths: sandboxPolicy?.allowedReadOnlyPaths ?? [],
+        });
+        return JSON.stringify({ verdict: "approve", severity: "none", summary: "ok", findings: [] });
+      }
+      if (!visualWorkerDone) {
+        visualWorkerDone = true;
+        await callMcpTool(mcpHttpUrl!, "worker_request_review", {
+          screenshotPaths: ["artifacts/hud-preview.png"],
+        });
+        await callMcpTool(mcpHttpUrl!, "worker_consult_peer", {
+          question: "请查看 HUD 截图间距",
+          screenshotPaths: ["artifacts/hud-preview.png"],
+        });
+        await callMcpTool(mcpHttpUrl!, "worker_report", {
+          state: "ready",
+          summary: `done ${ticketId}`,
+        });
+      }
+    };
+
+    await fetch(`${httpBase}/api/projects/${projectId}/dispatch/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ text: "优化 HUD 界面并截图盲审" }),
+    });
+
+    await vi.waitFor(() => {
+      expect(peerCalls.length).toBe(2);
+    }, { timeout: 8000 });
+
+    for (const pc of peerCalls) {
+      expect(pc.providerId).toBe("antigravity");
+      expect(pc.modelId).toBe("gemini-4-neon");
+      expect(pc.imageCount).toBe(1);
+      expect(pc.allowedReadOnlyPaths.some((p) => p.endsWith("hud-preview.png"))).toBe(true);
+      expect(pc.prompt).toContain("附带视觉截图与参考图");
+    }
+
+    // 2. Send non-visual code_build ticket explicitly on text-only deepseek-v3:
+    //    - non-visual blind review must NOT add vision requirement (allows text-only deepseek-r1)
+    //    - then a follow-up image attachment must reroute the ticket to a vision worker with the image attached
+    const nonVisualPeerCalls: Array<{
+      providerId: string;
+      modelId: string | null;
+      imageCount: number;
+      prompt: string;
+    }> = [];
+    let textWorkerStarted!: () => void;
+    const textWorkerStartedPromise = new Promise<void>((res) => {
+      textWorkerStarted = res;
+    });
+    let releaseTextWorker!: () => void;
+    const textWorkerHoldPromise = new Promise<void>((res) => {
+      const timer = setTimeout(res, 2000);
+      releaseTextWorker = () => {
+        clearTimeout(timer);
+        res();
+      };
+    });
+    let reroutedToVision = false;
+    let reroutedModelId: string | null = null;
+    let reroutedImageCount = 0;
+    driver.onWorkerSession = async ({ role, providerId, modelId, initialPrompt, images, mcpHttpUrl }) => {
+      if (role === "peer") {
+        nonVisualPeerCalls.push({
+          providerId,
+          modelId,
+          imageCount: images?.length ?? 0,
+          prompt: initialPrompt,
+        });
+        return JSON.stringify({ verdict: "approve", severity: "none", summary: "ok", findings: [] });
+      }
+      if (modelId === "opencode-go/deepseek-v3") {
+        await callMcpTool(mcpHttpUrl!, "worker_request_review", {
+          focusAreas: ["纯后端排序算法复杂度"],
+          targetProviderId: "antigravity",
+          targetModelId: "deepseek-r1",
+        });
+        textWorkerStarted();
+        await textWorkerHoldPromise;
+        return;
+      }
+      reroutedToVision = true;
+      reroutedModelId = modelId;
+      reroutedImageCount = images?.length ?? 0;
+      releaseTextWorker();
+      await callMcpTool(mcpHttpUrl!, "worker_report", {
+        state: "ready",
+        summary: "视觉模型已接管处理追单截图",
+      });
+    };
+
+    await fetch(`${httpBase}/api/projects/${projectId}/dispatch/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ text: "编写纯后端排序函数" }),
+    });
+    await textWorkerStartedPromise;
+
+    expect(nonVisualPeerCalls).toHaveLength(1);
+    expect(nonVisualPeerCalls[0]!.providerId).toBe("antigravity");
+    expect(nonVisualPeerCalls[0]!.modelId).toBe("deepseek-r1");
+    expect(nonVisualPeerCalls[0]!.imageCount).toBe(0);
+    expect(nonVisualPeerCalls[0]!.prompt).not.toContain("附带视觉截图与参考图");
+
+    const listRes = await fetch(`${httpBase}/api/projects/${projectId}/scheduling/tickets`, {
+      headers: { Cookie: cookie },
+    });
+    const listJson = (await listRes.json()) as { tickets: Array<{ id: string; modelId: string | null }> };
+    const codeTicket = listJson.tickets.find((t) => t.modelId === "opencode-go/deepseek-v3");
+    expect(codeTicket).toBeDefined();
+
+    // Upload image & send directly to running text-only Worker
+    const fd = new FormData();
+    fd.append("file", new Blob([TINY_PNG], { type: "image/png" }), "followup.png");
+    const upRes = await fetch(`${httpBase}/api/projects/${projectId}/dispatch/attachments`, {
+      method: "POST",
+      headers: { Cookie: cookie },
+      body: fd,
+    });
+    expect(upRes.ok).toBe(true);
+    const { attachment } = (await upRes.json()) as { attachment: { id: string } };
+
+    const msgRes = await fetch(
+      `${httpBase}/api/projects/${projectId}/dispatch/workers/${codeTicket!.id}/messages`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: cookie },
+        body: JSON.stringify({
+          message: "结合这张报错截图修复",
+          attachmentIds: [attachment.id],
+        }),
+      },
+    );
+    expect(msgRes.ok).toBe(true);
+
+    await vi.waitFor(() => {
+      expect(reroutedToVision).toBe(true);
+    }, { timeout: 8000 });
+    expect(reroutedModelId).not.toBe("opencode-go/deepseek-v3");
+    expect(reroutedImageCount).toBe(1);
+  }, 15_000);
 });

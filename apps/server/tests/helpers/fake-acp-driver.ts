@@ -73,6 +73,7 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
     resumeSessionId?: string | null;
     sandboxPolicy?: SandboxPolicy;
     prompts: string[];
+    images?: PromptImageInput[];
     stopped: boolean;
     turnChain?: Promise<unknown>;
   }> = [];
@@ -372,6 +373,7 @@ export class FakeAcpDriver implements AgentRuntimeDriver {
       resumeSessionId: spec.resumeSessionId ?? null,
       sandboxPolicy: spec.sandboxPolicy,
       prompts: [effectivePrompt],
+      ...(spec.images ? { images: spec.images } : {}),
       stopped: false,
       turnChain: turnPromise,
     };

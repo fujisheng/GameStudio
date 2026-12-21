@@ -18,6 +18,18 @@ import {
   buildEffectiveModelCatalog,
 } from "../src/scheduling/capability-dispatch.js";
 import {
+  ImageGenCapabilityRegistry,
+  buildImageGenExecutionContractPrompt,
+} from "../src/scheduling/image-gen-providers.js";
+import {
+  collectConsultVisualAttachments,
+  collectReviewVisualAttachments,
+  isVisualScreenshotArtifactPath,
+  loadPromptImageFromLocalFile,
+} from "../src/scheduling/visual-review-attachments.js";
+import { DispatchAttachmentService } from "../src/services/dispatch-attachment-service.js";
+import { loadServerConfig } from "../src/config.js";
+import {
   RecoveryTracker,
   classifyFailure,
   evaluateRecoveryDecision,
@@ -944,5 +956,310 @@ process.stdin.on("data", (chunk) => {
         }),
       ]),
     );
+  });
+
+  it("Phase 4: manages ImageGenCapabilityRegistry union, plugin disable/cooldown failover, native vs cli_tool metadata, and execution contract", () => {
+    const baseProviders = makeProviders();
+    const igRegistry = new ImageGenCapabilityRegistry();
+    let pluginEnabled = true;
+    igRegistry.register({
+      id: "plugin:mock-flow:image_gen",
+      label: "Mock Flow 生图工具",
+      kind: "plugin_mcp",
+      providerIds: ["antigravity"],
+      isAvailable: () => pluginEnabled,
+      getExecutionHint: () => "调用 mock_flow_generate 生成 PNG 并落盘。",
+    });
+
+    const cat = buildEffectiveModelCatalog({
+      providers: baseProviders,
+      profilesByProvider: makeProfiles(),
+      imageGenRegistry: igRegistry,
+    });
+    expect(cat.imageGenSources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "plugin:mock-flow:image_gen",
+          available: true,
+          kind: "plugin_mcp",
+        }),
+      ]),
+    );
+    const agyProv = cat.providers.find((p) => p.id === "antigravity");
+    expect(agyProv?.capabilities).toContain("native_image_gen");
+    expect(agyProv?.imageGenSources?.some((s) => s.label === "Mock Flow 生图工具")).toBe(true);
+    expect(
+      cat.models.find((m) => m.providerId === "antigravity" && m.modelId === "gemini-4-neon")
+        ?.effectiveImageGen,
+    ).toBe("cli_tool");
+    expect(
+      cat.models.find((m) => m.providerId === "opencode2" && m.modelId === "opencode-go/gpt-image-1")
+        ?.effectiveImageGen,
+    ).toBe("native_model");
+
+    // 1. Native image model selected with imageGenVia="native_model"
+    const nativeDec = resolver.resolve(
+      { activity: "image_create", phase: "initial" },
+      {
+        providers: baseProviders,
+        profilesByProvider: makeProfiles(),
+        cooldowns,
+        policy: { ...DEFAULT_MODEL_FALLBACK_POLICY },
+        capabilityPools: normalizeCapabilityPoolsConfig({}),
+        activityRouting: normalizeActivityRoutingConfig({}),
+        catalogOverrides: {},
+        imageGenRegistry: igRegistry,
+      },
+    );
+    expect(nativeDec.resolved).toBe(true);
+    expect(nativeDec.selected?.modelId).toBe("opencode-go/gpt-image-1");
+    expect(nativeDec.selected?.viaImageTool).toBe(false);
+    expect(nativeDec.selected?.imageGenVia).toBe("native_model");
+    expect(nativeDec.selected?.imageGenSource).toBe("原生生图模型");
+
+    // 2. retry_escalate on image_create keeps dedicated medium native image model eligible
+    const retryNative = resolver.resolve(
+      {
+        activity: "image_create",
+        phase: "retry_escalate",
+        currentTarget: {
+          providerId: "opencode2",
+          modelId: "opencode-go/gpt-image-1",
+        },
+      },
+      {
+        providers: baseProviders,
+        profilesByProvider: makeProfiles(),
+        cooldowns,
+        policy: { ...DEFAULT_MODEL_FALLBACK_POLICY },
+        capabilityPools: normalizeCapabilityPoolsConfig({}),
+        activityRouting: normalizeActivityRoutingConfig({}),
+        catalogOverrides: {},
+        imageGenRegistry: igRegistry,
+      },
+    );
+    expect(retryNative.resolved).toBe(true);
+    expect(retryNative.selected?.imageGenVia).toMatch(/native_model|cli_tool/);
+
+    // 3. Cool opencode-go pool -> fails over cleanly to CLI tool provider with imageGenVia="cli_tool"
+    cooldowns.markPoolExhausted({
+      providerId: "opencode2",
+      poolId: "opencode-go",
+      lastError: "image quota exhausted",
+    });
+    const cliDec = resolver.resolve(
+      {
+        activity: "image_create",
+        phase: "quota_failover",
+        currentTarget: {
+          providerId: "opencode2",
+          modelId: "opencode-go/gpt-image-1",
+        },
+      },
+      {
+        providers: baseProviders,
+        profilesByProvider: makeProfiles(),
+        cooldowns,
+        policy: { ...DEFAULT_MODEL_FALLBACK_POLICY },
+        capabilityPools: normalizeCapabilityPoolsConfig({}),
+        activityRouting: normalizeActivityRoutingConfig({}),
+        catalogOverrides: {},
+        imageGenRegistry: igRegistry,
+      },
+    );
+    expect(cliDec.resolved).toBe(true);
+    expect(cliDec.selected?.providerId).toBe("antigravity");
+    expect(cliDec.selected?.viaImageTool).toBe(true);
+    expect(cliDec.selected?.imageGenVia).toBe("cli_tool");
+    expect(cliDec.selected?.imageGenSource).toBe("Mock Flow 生图工具");
+
+    // Execution contract prompt
+    const contract = buildImageGenExecutionContractPrompt({
+      activityId: "image_create",
+      providerId: "antigravity",
+      modelId: cliDec.selected!.modelId,
+      decision: cliDec,
+      activeSources: igRegistry.listActiveSourcesForProvider("antigravity"),
+      executionHints: igRegistry.getExecutionHintsForProvider("antigravity", cliDec.selected!.modelId),
+    });
+    expect(contract).toContain("图像生成执行契约");
+    expect(contract).toContain("via=`cli_tool`");
+    expect(contract).toContain("mock_flow_generate");
+    expect(
+      buildImageGenExecutionContractPrompt({
+        activityId: "code_build",
+        providerId: "antigravity",
+        modelId: "gemini-4-neon",
+      }),
+    ).toBe("");
+
+    // 4. Disable plugin -> explicit stopped_no_qualified with Chinese reason counting disabled/cooled
+    pluginEnabled = false;
+    const stoppedDec = resolver.resolve(
+      { activity: "image_create", phase: "initial" },
+      {
+        providers: baseProviders,
+        profilesByProvider: makeProfiles(),
+        cooldowns,
+        policy: { ...DEFAULT_MODEL_FALLBACK_POLICY },
+        capabilityPools: normalizeCapabilityPoolsConfig({}),
+        activityRouting: normalizeActivityRoutingConfig({}),
+        catalogOverrides: {
+          "opencode2::opencode-go/gpt-image-1": { enabled: false },
+        },
+        imageGenRegistry: igRegistry,
+      },
+    );
+    expect(stoppedDec.resolved).toBe(false);
+    expect(stoppedDec.selectionSource).toBe("stopped_no_qualified");
+    expect(stoppedDec.reasonSummary).toContain("已禁用模型");
+    expect(stoppedDec.reasonSummary).toContain("未静默回退到纯文本模型");
+  });
+
+  it("Phase 4: supports built-in antigravity native_image_gen descriptor and AcpProviderRegistry discovery hooks", async () => {
+    const defaultRegistry = new AcpProviderRegistry();
+    expect(defaultRegistry.getProvider("antigravity")?.supportsNativeImageGen).toBe(true);
+
+    const mockBin = path.join(tmpRoot, "mock-hook-acp.cjs");
+    fs.writeFileSync(
+      mockBin,
+      `
+let buf = "";
+function send(obj) { process.stdout.write(JSON.stringify(obj) + "\\n"); }
+process.stdin.on("data", (chunk) => {
+  buf += chunk.toString();
+  for (;;) {
+    const idx = buf.indexOf("\\n");
+    if (idx === -1) break;
+    const line = buf.slice(0, idx).trim();
+    buf = buf.slice(idx + 1);
+    if (!line) continue;
+    const msg = JSON.parse(line);
+    if (msg.method === "initialize") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {
+            mcpCapabilities: { http: false },
+            promptCapabilities: { image: true },
+            tools: { generateImage: true }
+          },
+          agentInfo: { name: "HookACP", version: "1.0.0" }
+        }
+      });
+    } else if (msg.method === "session/new") {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { sessionId: "s-hook", configOptions: [] }
+      });
+    } else if (msg.method === "session/close") {
+      send({ jsonrpc: "2.0", id: msg.id, result: {} });
+    }
+  }
+});
+`,
+      "utf8",
+    );
+
+    const hookRegistry = new AcpProviderRegistry({ skipDefaultBuiltins: true });
+    hookRegistry.registerProvider({
+      id: "hook-cli",
+      displayName: "Hook CLI",
+      command: process.execPath,
+      args: [mockBin],
+    });
+    const dispose = hookRegistry.registerCapabilityDiscoveryHook(({ descriptor }) => {
+      if (descriptor.id === "hook-cli") {
+        return ["multi_pool_quota"];
+      }
+      return undefined;
+    });
+    const discovered = await hookRegistry.discoverAll({ forceRefresh: true });
+    expect(discovered[0]?.capabilities).toEqual(
+      expect.arrayContaining(["native_image_gen", "acp_image_input", "multi_pool_quota"]),
+    );
+    dispose();
+  });
+
+  it("Phase 4: enforces visual-review-attachments safety guards, screenshot heuristics, and non-visual isolation", () => {
+    const tinyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    const ws = path.join(tmpRoot, "ws");
+    const outside = path.join(tmpRoot, "outside");
+    fs.mkdirSync(path.join(ws, "artifacts"), { recursive: true });
+    fs.mkdirSync(path.join(ws, "fixtures"), { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+
+    const shotFile = path.join(ws, "artifacts", "ui-preview.png");
+    const fakePngFile = path.join(ws, "artifacts", "fake.png");
+    const outsideFile = path.join(outside, "secret.png");
+    const symlinkFile = path.join(ws, "artifacts", "escape.png");
+    fs.writeFileSync(shotFile, tinyPng);
+    fs.writeFileSync(fakePngFile, Buffer.from("not-an-image"));
+    fs.writeFileSync(outsideFile, tinyPng);
+    fs.symlinkSync(outsideFile, symlinkFile);
+
+    expect(isVisualScreenshotArtifactPath("artifacts/ui-preview.png")).toBe(true);
+    expect(isVisualScreenshotArtifactPath("fixtures/sample.png")).toBe(false);
+    expect(isVisualScreenshotArtifactPath("src/index.ts")).toBe(false);
+
+    expect(
+      loadPromptImageFromLocalFile(shotFile, { allowedRoots: [ws] })?.mimeType,
+    ).toBe("image/png");
+    expect(
+      loadPromptImageFromLocalFile(fakePngFile, { allowedRoots: [ws] }),
+    ).toBeNull();
+    expect(
+      loadPromptImageFromLocalFile(outsideFile, { allowedRoots: [ws] }),
+    ).toBeNull();
+    expect(
+      loadPromptImageFromLocalFile(symlinkFile, { allowedRoots: [ws] }),
+    ).toBeNull();
+
+    const cfg = loadServerConfig({
+      STUDIO_DATA_DIR: path.join(tmpRoot, "data"),
+      STUDIO_HOST: "127.0.0.1",
+      STUDIO_PORT: "0",
+      STUDIO_ADMIN_USERNAME: "admin",
+      STUDIO_ADMIN_PASSWORD: "test-password-123",
+      STUDIO_TOKEN_SECRET: "cap-int-secret-0123456789abcdef",
+    });
+    const attSvc = new DispatchAttachmentService(db, cfg);
+
+    // Non-visual review produces zero images and isVisualReview=false
+    const nonVisual = collectReviewVisualAttachments({
+      db,
+      attachments: attSvc,
+      ticket: {
+        id: "tkt-code",
+        projectId: "proj-1",
+        activityId: "code_build",
+        taskType: "coding",
+      },
+      ticketTriggerIds: [],
+      worktreeCwd: ws,
+      projectRoot: ws,
+    });
+    expect(nonVisual.images).toEqual([]);
+    expect(nonVisual.hasImages).toBe(false);
+    expect(nonVisual.isVisualReview).toBe(false);
+
+    // Non-visual consult with code focusFiles produces zero images
+    const nonVisualConsult = collectConsultVisualAttachments({
+      db,
+      attachments: attSvc,
+      ticket: { id: "tkt-code", projectId: "proj-1" },
+      ticketTriggerIds: [],
+      worktreeCwd: ws,
+      projectRoot: ws,
+      focusFiles: ["src/app.ts"],
+    });
+    expect(nonVisualConsult.images).toEqual([]);
+    expect(nonVisualConsult.hasImages).toBe(false);
   });
 });

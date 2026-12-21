@@ -6,6 +6,10 @@ import {
   PROVIDER_CAPABILITY_IDS,
   DEFAULT_MODEL_FALLBACK_POLICY,
   DispatchActivityIdSchema,
+  DispatchDecisionRecordSchema,
+  ImageGenSourceKindSchema,
+  ImageGenSourceSummarySchema,
+  ImageGenerationViaSchema,
   ModelCapabilityIdSchema,
   ProviderCapabilityIdSchema,
   buildModelCatalogKey,
@@ -365,5 +369,59 @@ describe("capability-dispatch protocol (TDD)", () => {
     expect(normalizeActivityRoutingConfig({}, "balanced").explore_decide.defaultDifficulty).toBe(
       "high",
     );
+  });
+
+  it("validates Phase 4 image-gen source schemas, decision metadata, and expanded native image models", () => {
+    expect(ImageGenerationViaSchema.safeParse("native_model").success).toBe(true);
+    expect(ImageGenerationViaSchema.safeParse("cli_tool").success).toBe(true);
+    expect(ImageGenerationViaSchema.safeParse("invalid").success).toBe(false);
+
+    expect(ImageGenSourceKindSchema.safeParse("acp_builtin_tool").success).toBe(true);
+    expect(ImageGenSourceKindSchema.safeParse("plugin_mcp").success).toBe(true);
+    expect(ImageGenSourceKindSchema.safeParse("plugin_cli").success).toBe(true);
+    expect(ImageGenSourceKindSchema.safeParse("custom_provider").success).toBe(true);
+
+    const parsedSource = ImageGenSourceSummarySchema.safeParse({
+      id: "plugin:flow:image_gen",
+      label: "Flow 生图插件",
+      kind: "plugin_mcp",
+      providerIds: ["antigravity"],
+      available: true,
+      toolHint: "使用 flow_generate_image 生成资产",
+    });
+    expect(parsedSource.success).toBe(true);
+
+    const parsedDecision = DispatchDecisionRecordSchema.safeParse({
+      resolved: true,
+      selected: {
+        providerId: "antigravity",
+        modelId: "gemini-4-neon",
+        effort: "medium",
+        effectiveTier: "high",
+        poolKey: "antigravity:gemini",
+        matchedCapabilities: ["image_generation"],
+        viaImageTool: true,
+        imageGenVia: "cli_tool",
+        imageGenSource: "Antigravity 内置生图工具",
+      },
+      selectionSource: "capability_pool_ladder",
+      reasonSummary: "已选中 Antigravity 内置生图工具。",
+      effectiveRequirement: {
+        activity: "image_create",
+        difficulty: "medium",
+        minTier: "medium",
+        requiredCapabilities: ["image_generation"],
+        requiredCliCapabilities: ["mcp_tools"],
+      },
+      fallbackPreview: [],
+      skippedCandidates: [],
+    });
+    expect(parsedDecision.success).toBe(true);
+
+    for (const modelId of ["qwen-image-1", "seedream-3.0", "recraft-v3"]) {
+      const prof = inferBuiltinModelProfile(modelId);
+      expect(prof.capabilities).toContain("image_generation");
+      expect(prof.capabilities).toContain("vision");
+    }
   });
 });

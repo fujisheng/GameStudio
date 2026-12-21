@@ -1,12 +1,12 @@
 ---
 status: canonical
 version: 2.0
-updated_at: 2026-12-21
+updated_at: 2026-12-22
 ---
 
-# GameStudio 能力驱动模型调度引擎（v2 · Phase 1 & Phase 2）
+# GameStudio 能力驱动模型调度引擎（v2 · Phase 1–4）
 
-本文记录能力驱动调度重构的 **Phase 1（协议/能力目录/迁移/API）** 与 **Phase 2（统一 6 步调度器与全链路集成）** 落地契约，供后续 **Phase 3（设置中心 UI 重构与全站去岗位文案）** 与 **Phase 4（生图/多模态能力源深化）** 直接对接。
+本文记录能力驱动调度重构的 **Phase 1（协议/能力目录/迁移/API）**、**Phase 2（统一 6 步调度器与全链路集成）**、**Phase 3（设置中心 UI 重构与全站去岗位文案）** 与 **Phase 4（生图一等能力源与多模态视觉路由深化）** 的落地契约。
 
 > 相关设计基线：Owner 批准方案 B 与全部 6 项默认决策。旧版 [cli-model-settings-and-task-routing-v1.md](cli-model-settings-and-task-routing-v1.md) 仅作 v1 兼容参考。
 
@@ -82,7 +82,19 @@ updated_at: 2026-12-21
   - `execution-trace.ts` / `execution-trace-service.ts` 透出 `modelEffort`、`activityId` 与 `dispatchDecision`；`ExecutionTraceNetworkView.tsx` 展示调度来源、有效档位（高阶/主力/轻量）、推理强度、命中能力与 `reasonSummary`。
   - `PATCH /api/studio/settings` 同步 `activityRouting.dispatch_coordinate.preferredTarget`（含清空 `null`）与 `capabilityPools["coding:medium"][0]` 至旧列以保持历史回退路径兼容。
 
-### Phase 4（生图与多模态深化，待启动）
-- 将 Antigravity 原生生图、Google Flow / ComfyUI / 云端生图 MCP 注册为 `native_image_gen` 一等能力源并接入配额监控；
-- 视觉盲审自动挂载运行截图附件并强制 `visualReview: true`；
-- 稳定两个小版本后清理旧 `tier_t1..t3_model` 死代码。
+### Phase 4（生图一等能力源与多模态视觉路由深化，已完成）
+- **一等生图能力源抽象与注册**：
+  - `@gamestudio/protocol` 新增 `ImageGenerationViaSchema`（`native_model | cli_tool`）、`ImageGenSourceKindSchema`（`acp_builtin_tool | plugin_mcp | plugin_cli | custom_provider`）与 `ImageGenSourceSummarySchema`；`DispatchDecisionRecord.selected` 新增可选 `imageGenVia` 与 `imageGenSource`（保留 `viaImageTool` 兼容），内置生图模型正则扩展至 `qwen-image` / `seedream` / `recraft`。
+  - 新增 `apps/server/src/scheduling/image-gen-providers.ts`（`ImageGenCapabilityRegistry` 与 `buildImageGenExecutionContractPrompt`），在不伪造外部云端 API 的前提下统一管理插件 MCP / 插件 CLI / 自定义生图源，并与原生生图模型及 ACP 内置 `native_image_gen`（默认声明于 `antigravity` 描述符）合并参与目录、解析器与模拟器。
+  - `AcpClient.initialize()` 扩展识别 `tools.imageGeneration` / `tools.generateImage` / `agentCapabilities.capabilities` 中的生图标记；`AcpProviderRegistry` 新增 `registerCapabilityDiscoveryHook()` 动态发现钩子；`StudioServerPlugin` 新增可选 `imageGenProvider` 并在 `StudioPluginHost.attachCapabilityProviders()` 中自动受插件启停状态约束。
+  - `CapabilityDispatchResolver` 对专用非免费原生生图模型免除高难/重试时的 `below_tier_floor` 误拦截，同时严格执行 `free` 拦截、禁用、冷却与预算约束；无合格候选时返回明确包含禁用/冷却/不可用计数的中文 `stopped_no_qualified` 理由，绝不静默选纯文本模型。
+  - Worker 启动 `image_create` / `image_generation` 工单时注入 `## 图像生成执行契约（image_create）`（明确 `via`、`imageGenSource`、工具提示与严禁纯文本伪装生图止损规范）。
+- **多模态视觉附件自动路由（盲审 / 会诊 / 接棒 / 追单）**：
+  - 新增 `apps/server/src/scheduling/visual-review-attachments.ts`（`loadPromptImageFromLocalFile`、`isVisualScreenshotArtifactPath`、`collectReviewVisualAttachments`、`collectConsultVisualAttachments`），带 `realpath` 目录越界防护与文件头魔数校验，按「显式 `screenshotPaths` → 工单上传图片 `artifacts` → `dispatch_attachments`（含 `originMessageId` 与全部追单）→ `sprintContract.visualAnchorRefs` → Worktree 截图产物」优先级自动采集并去重（上限 6 张）。
+  - `worker_request_review`（含 `automaticPreMerge`）与 `worker_consult_peer` 支持可选 `screenshotPaths`（及 `includeTicketImages`）；有图或视觉任务自动设置 `hasImages=true` / `visualReview=true` 并强制要求 `vision`，优先选择具备 `acp_image_input` 的原生传图 CLI，彻底排除纯文本模型；非视觉任务严格保持 `images=[]` / `hasImages=false`，不误加 `vision` 要求。
+  - `handleDeliverInputEffect` 在运行中纯文本 Worker 收到附带图片的追单时，自动校验视觉能力并切换至视觉模型接力；`handleMergeTicketEffect` 在 `automaticPreMerge` 盲审因缺少视觉评审者被跳过时记录透明系统事件；`SchedulingEngine` 在建单、重开与重试路径统一感知 `dispatch_attachments` 图片标志。
+- **前端极简文案与标签同步**：
+  - `api.ts`、`DispatchSimulatorDialog.tsx`、`ActivityRoutingPanel.tsx`、`ModelCatalogPanel.tsx` 与 `capability-tools.ts` 补充 `原生生图模型` / `CLI 生图工具` 来源标签与提示，保持既有 Codex 极简三栏与中性徽章规范。
+- **已知保留边界 / 后续待办**：
+  - 仓库内当前未内置具体云端付费生图 API（如 Flow/ComfyUI 真实密钥端点），通过 `StudioServerPlugin.imageGenProvider` 与 `ImageGenCapabilityRegistry` 提供标准接入槽位；
+  - `tier_t1..t3_model` 兼容列按提案计划稳定两个小版本后再清理。

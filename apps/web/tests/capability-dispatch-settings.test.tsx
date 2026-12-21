@@ -444,6 +444,49 @@ function installCapabilityDispatchMock(options?: {
           ? (body.simulateCooledPools as string[])
           : [];
         const cooledOpencode = cooled.includes("opencode2:opencode-go");
+        if (body.activity === "image_create") {
+          const isCliTool = cooledOpencode;
+          const imgDecision: DispatchDecisionRecord = {
+            resolved: true,
+            selected: isCliTool
+              ? {
+                  providerId: "antigravity",
+                  modelId: "gemini-4-neon",
+                  effort: "medium",
+                  effectiveTier: "high",
+                  poolKey: "antigravity:gemini",
+                  matchedCapabilities: ["image_generation"],
+                  viaImageTool: true,
+                  imageGenVia: "cli_tool",
+                  imageGenSource: "Antigravity 内置生图工具",
+                }
+              : {
+                  providerId: "opencode2",
+                  modelId: "opencode-go/gpt-image-1",
+                  effort: null,
+                  effectiveTier: "medium",
+                  poolKey: "opencode2:opencode-go",
+                  matchedCapabilities: ["image_generation"],
+                  viaImageTool: false,
+                  imageGenVia: "native_model",
+                  imageGenSource: "原生生图模型",
+                },
+            selectionSource: "capability_pool_ladder",
+            reasonSummary: isCliTool
+              ? "已选中 Antigravity 内置生图工具。"
+              : "已选中原生生图模型 GPT Image 1。",
+            effectiveRequirement: {
+              activity: "image_create",
+              difficulty: "medium",
+              minTier: "medium",
+              requiredCapabilities: ["image_generation"],
+              requiredCliCapabilities: ["mcp_tools"],
+            },
+            fallbackPreview: [],
+            skippedCandidates: [],
+          };
+          return jsonRes({ decision: imgDecision });
+        }
         const decision: DispatchDecisionRecord = {
           resolved: true,
           selected: cooledOpencode
@@ -818,6 +861,33 @@ describe("Capability-Driven Model Dispatch Settings UI (Phase 3)", () => {
     const skipped = within(dialog).getByTestId("simulator-skipped-list");
     expect(skipped).toHaveTextContent("缺少模型能力");
     expect(skipped).toHaveTextContent("额度池冷却中");
+  });
+
+  it("Phase 4: renders 原生生图模型 / CLI 生图工具 badges in simulator and 原生生图 preview in ActivityRoutingPanel", async () => {
+    installCapabilityDispatchMock();
+    const user = userEvent.setup();
+    render(<App />);
+
+    const settingsView = await openSettingsSection(user, "models");
+    expect(within(settingsView).getByTestId("settings-activity-preview-image_create")).toHaveTextContent(
+      /原生生图|CLI生图/,
+    );
+
+    await user.click(within(settingsView).getByTestId("open-dispatch-simulator-button"));
+    const dialog = await screen.findByTestId("dispatch-simulator-dialog");
+    await selectStudioOption(
+      user,
+      within(dialog).getByTestId("simulator-activity-select"),
+      "image_create",
+    );
+    await waitFor(() => {
+      expect(within(dialog).getByTestId("simulator-result")).toHaveTextContent("原生生图模型");
+    });
+
+    await user.click(within(dialog).getByTestId("simulator-cool-primary-toggle"));
+    await waitFor(() => {
+      expect(within(dialog).getByTestId("simulator-result")).toHaveTextContent("CLI 生图工具");
+    });
   });
 
   it("renders quotas failover policy with 5 toggles, cooldown reset, no globalFallbacks editor, and jump link to ladders", async () => {
