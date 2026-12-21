@@ -1,11 +1,11 @@
 import crypto from "node:crypto";
 import type {
-  EgoBrowserConsoleEntry,
-  EgoBrowserCookie,
-  EgoBrowserLaunchMode,
-  EgoBrowserMirrorSource,
-  EgoBrowserRuntimeInfo,
-  EgoBrowserViewport,
+  BuiltinBrowserConsoleEntry,
+  BuiltinBrowserCookie,
+  BuiltinBrowserLaunchMode,
+  BuiltinBrowserMirrorSource,
+  BuiltinBrowserRuntimeInfo,
+  BuiltinBrowserViewport,
 } from "@gamestudio/protocol";
 import { ServiceError } from "../../services/json-helpers.js";
 import { CdpClient, type CdpEventPayload } from "./cdp-client.js";
@@ -25,12 +25,12 @@ import {
 import { normalizeStorageStateCookiesForCdp } from "./sdk-helpers.js";
 
 export interface StandaloneChromiumAdapterHooks {
-  inspectRuntimeOverride?: () => EgoBrowserRuntimeInfo;
+  inspectRuntimeOverride?: () => BuiltinBrowserRuntimeInfo;
   launchRuntime?: (opts: {
     executablePath: string;
     initialUrl: string;
-    viewport: EgoBrowserViewport;
-    mode?: EgoBrowserLaunchMode;
+    viewport: BuiltinBrowserViewport;
+    mode?: BuiltinBrowserLaunchMode;
     onExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
   }) => Promise<LaunchedIsolatedBrowser>;
 }
@@ -41,12 +41,12 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
 
   private cdp: CdpClient | null = null;
   private browserProcess: LaunchedIsolatedBrowser | null = null;
-  private launchMode: EgoBrowserLaunchMode = "headless";
+  private launchMode: BuiltinBrowserLaunchMode = "headless";
   private intentionalStop = false;
   private sessionByTabId = new Map<string, string>();
   private tabIdBySessionId = new Map<string, string>();
   private screencastTabId: string | null = null;
-  private viewport: EgoBrowserViewport = {
+  private viewport: BuiltinBrowserViewport = {
     width: 1280,
     height: 800,
     deviceScaleFactor: 1,
@@ -63,7 +63,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     return Boolean(this.cdp?.isOpen());
   }
 
-  getLaunchMode(): EgoBrowserLaunchMode {
+  getLaunchMode(): BuiltinBrowserLaunchMode {
     return this.launchMode;
   }
 
@@ -83,7 +83,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     return this.runtimeManager.getProfileSizeBytes();
   }
 
-  getRuntimeInfo(): EgoBrowserRuntimeInfo {
+  getRuntimeInfo(): BuiltinBrowserRuntimeInfo {
     return this.hooks.inspectRuntimeOverride
       ? this.hooks.inspectRuntimeOverride()
       : this.runtimeManager.inspect();
@@ -98,7 +98,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
   }
 
   async provisionRuntime(opts: {
-    mirror: EgoBrowserMirrorSource;
+    mirror: BuiltinBrowserMirrorSource;
     customMirrorUrl?: string;
     version?: string;
     forceReinstall: boolean;
@@ -121,7 +121,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
 
   async launch(opts: EngineLaunchOptions): Promise<{
     discoveredTabs: EngineTabState[];
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
   }> {
     this.intentionalStop = false;
     this.launchMode = opts.mode;
@@ -231,7 +231,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
 
   async openLoginWindow(opts: {
     url?: string;
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
     allowAutoProvision: boolean;
   }): Promise<EngineLoginWindowResult> {
     await this.stop({ preserveModeSwitch: true });
@@ -250,7 +250,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
 
   async closeLoginWindow(opts: {
     url?: string;
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
     allowAutoProvision: boolean;
   }): Promise<EngineLoginWindowResult> {
     await this.stop({ preserveModeSwitch: true });
@@ -269,7 +269,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
 
   private requireCdp(): CdpClient {
     if (!this.cdp?.isOpen()) {
-      throw new ServiceError("独立浏览器内核未就绪", 503, "EGO_KERNEL_NOT_RUNNING");
+      throw new ServiceError("独立浏览器内核未就绪", 503, "BROWSER_KERNEL_NOT_RUNNING");
     }
     return this.cdp;
   }
@@ -365,7 +365,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     spaceKind: "user" | "agent";
     browserContextId: string | null;
     url: string;
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
     switchWatched: boolean;
     readOnly: boolean;
   }): Promise<EngineTabState> {
@@ -382,7 +382,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     const created = await cdp.send("Target.createTarget", createParams);
     const targetId = String(created.targetId ?? "");
     if (!targetId) {
-      throw new ServiceError("创建新标签页失败", 500, "EGO_CREATE_TAB_FAILED");
+      throw new ServiceError("创建新标签页失败", 500, "BROWSER_CREATE_TAB_FAILED");
     }
     return this.attachTarget(
       targetId,
@@ -500,7 +500,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     };
   }
 
-  async setViewport(viewport: EgoBrowserViewport, tabId?: string | null): Promise<void> {
+  async setViewport(viewport: BuiltinBrowserViewport, tabId?: string | null): Promise<void> {
     this.viewport = { ...viewport };
     if (!tabId) return;
     const cdp = this.requireCdp();
@@ -578,7 +578,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
 
   async setCookies(
     tabId: string,
-    rawCookies: ReadonlyArray<EgoBrowserCookie>,
+    rawCookies: ReadonlyArray<BuiltinBrowserCookie>,
   ): Promise<{ imported: number; skipped: number; warnings: string[] }> {
     const cdp = this.requireCdp();
     const sessionId = this.sessionByTabId.get(tabId);
@@ -681,7 +681,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
     await this.sendCdp(tabId, "Input.insertText", { text }, { timeoutMs: 3_000 });
   }
 
-  async startScreencast(tabId: string, viewport: EgoBrowserViewport): Promise<void> {
+  async startScreencast(tabId: string, viewport: BuiltinBrowserViewport): Promise<void> {
     this.viewport = { ...viewport };
     await this.stopScreencast().catch(() => undefined);
     if (!this.cdp?.isOpen()) return;
@@ -749,7 +749,7 @@ export class StandaloneChromiumAdapter implements BrowserEngineAdapter {
 
     if (evt.method === "Runtime.consoleAPICalled") {
       const rawType = String(evt.params.type ?? "log");
-      const level: EgoBrowserConsoleEntry["level"] =
+      const level: BuiltinBrowserConsoleEntry["level"] =
         rawType === "warning"
           ? "warn"
           : rawType === "error" || rawType === "assert"

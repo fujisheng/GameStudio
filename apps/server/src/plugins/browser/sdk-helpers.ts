@@ -1,5 +1,5 @@
 /**
- * Clean-room TypeScript helper utilities inspired by MIT-licensed `ego-browser` SDK patterns:
+ * Clean-room TypeScript helper utilities inspired by MIT-licensed browser SDK patterns:
  * - Semantic locator syntax (`@ref`, `role=`, `text=`, `href=`, `css=`, bare CSS fallback)
  * - Accessibility tree `@e1..@eN` compact snapshot generation
  * - Playwright-compatible `storageState.json` cookie normalization for CDP
@@ -7,11 +7,11 @@
  *   and raw cookie-jar exfiltration from AI agent tool calls.
  *
  * Notice: No proprietary browser binaries, Mach IPC services, or system CLI are used.
- * Copyright attribution for MIT SDK locator/snapshot concepts: Citro Labs `ego-browser` SDK (MIT).
+ * Copyright attribution for MIT SDK locator/snapshot concepts: Citro Labs (MIT).
  */
 import type {
-  EgoBrowserCookie,
-  EgoBrowserSnapshotNode,
+  BuiltinBrowserCookie,
+  BuiltinBrowserSnapshotNode,
 } from "@gamestudio/protocol";
 import { ServiceError } from "../../services/json-helpers.js";
 
@@ -31,7 +31,7 @@ export const INTERACTIVE_AX_ROLES = new Set([
   "spinbutton",
 ]);
 
-export type ParsedEgoLocator =
+export type ParsedBrowserLocator =
   | { kind: "ref"; ref: string }
   | { kind: "role"; role: string; name?: string }
   | { kind: "text"; text: string }
@@ -39,7 +39,7 @@ export type ParsedEgoLocator =
   | { kind: "css"; selector: string };
 
 /** Parse `@ref` or `loc=` / `role=` / `text=` / `href=` / `css=` locator strings into structured form. */
-export function parseEgoLocator(rawTarget: string): ParsedEgoLocator {
+export function parseBrowserLocator(rawTarget: string): ParsedBrowserLocator {
   let target = rawTarget.trim();
   if (target.startsWith("loc=")) {
     target = target.slice(4).trim();
@@ -95,10 +95,10 @@ function stripSurroundingQuotes(value: string): string {
 export function buildSemanticSnapshotFromAxTree(
   nodesRaw: Array<Record<string, unknown>>,
   options: { scope?: "full_page" | "interactive_only"; maxNodes?: number } = {},
-): { text: string; nodes: EgoBrowserSnapshotNode[] } {
+): { text: string; nodes: BuiltinBrowserSnapshotNode[] } {
   const scope = options.scope ?? "full_page";
   const maxNodes = options.maxNodes ?? 240;
-  const nodes: EgoBrowserSnapshotNode[] = [];
+  const nodes: BuiltinBrowserSnapshotNode[] = [];
   const lines: string[] = [];
   let seq = 0;
 
@@ -143,7 +143,7 @@ export function buildSemanticSnapshotFromAxTree(
 
 /** Generate a self-contained browser JS expression resolving a parsed locator to `{ x, y }` center or focusing it. */
 export function buildLocatorResolveExpression(
-  locator: Exclude<ParsedEgoLocator, { kind: "ref" }>,
+  locator: Exclude<ParsedBrowserLocator, { kind: "ref" }>,
   mode: "center" | "focus" = "center",
 ): string {
   const finder = buildElementFinderSnippet(locator);
@@ -167,7 +167,7 @@ export function buildLocatorResolveExpression(
 }
 
 function buildElementFinderSnippet(
-  locator: Exclude<ParsedEgoLocator, { kind: "ref" }>,
+  locator: Exclude<ParsedBrowserLocator, { kind: "ref" }>,
 ): string {
   if (locator.kind === "css") {
     return `const el = document.querySelector(${JSON.stringify(locator.selector)});`;
@@ -223,7 +223,7 @@ function buildElementFinderSnippet(
   }) || null;`;
 }
 
-function normalizeSameSite(raw: unknown): EgoBrowserCookie["sameSite"] | undefined {
+function normalizeSameSite(raw: unknown): BuiltinBrowserCookie["sameSite"] | undefined {
   if (raw === "Strict" || raw === "Lax" || raw === "None") return raw;
   return undefined;
 }
@@ -231,8 +231,8 @@ function normalizeSameSite(raw: unknown): EgoBrowserCookie["sameSite"] | undefin
 /** Convert CDP `Network.getAllCookies` results to Playwright-compatible `storageState` cookies. */
 export function normalizeCdpCookiesToStorageState(
   cdpCookies: ReadonlyArray<Record<string, unknown>>,
-): EgoBrowserCookie[] {
-  const out: EgoBrowserCookie[] = [];
+): BuiltinBrowserCookie[] {
+  const out: BuiltinBrowserCookie[] = [];
   for (const raw of cdpCookies) {
     const name = typeof raw.name === "string" ? raw.name : "";
     if (!name) continue;
@@ -260,7 +260,7 @@ export function normalizeCdpCookiesToStorageState(
 
 /** Convert Playwright-compatible `storageState` cookies to CDP `Network.setCookies` params. */
 export function normalizeStorageStateCookiesForCdp(
-  cookies: ReadonlyArray<EgoBrowserCookie>,
+  cookies: ReadonlyArray<BuiltinBrowserCookie>,
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
   for (const cookie of cookies) {

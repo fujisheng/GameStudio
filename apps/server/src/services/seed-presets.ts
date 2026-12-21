@@ -731,13 +731,13 @@ const BUILT_IN_CAPABILITY_PACKS: ReadonlyArray<BuiltInCapabilityDef> = [
     toolScripts: [],
     externalTools: [
       {
-        id: "ego-browser",
-        name: "浏览器实机参考采集（ego-browser / Chromium，可选）",
+        id: "builtin-browser",
+        name: "浏览器实机参考采集（内置浏览器 / Chromium，可选）",
         kind: "cli",
         optional: true,
-        binary: "ego",
+        binary: "gs-browser",
         envVars: ["CHROME_EXECUTABLE"],
-        setupHint: "启用 ego-browser Skill 或配置 CHROME_EXECUTABLE 可自动抓取在线竞品页面截图与交互结构。",
+        setupHint: "启用内置浏览器插件或配置 CHROME_EXECUTABLE 可自动抓取在线竞品页面截图与交互结构。",
         fallbackHint: "离线或未配置浏览器时，自动降级为基于制作人上传参考图、本地文档与公开接口输出结构化 DESIGN.md，并显式标记 [待验证] 项。",
       },
     ],

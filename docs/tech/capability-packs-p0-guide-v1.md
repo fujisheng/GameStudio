@@ -73,7 +73,7 @@ P0 能力包遵循「**零付费依赖开箱可用，外部工具按需增量挂
 | `blender` | `gs-web-asset-pipeline-starter` | 安装 Blender 并加入 `PATH` | 自动使用 Three.js 程序化模型 + 弹簧/挤压拉伸程序化动画或 CC0 GLB |
 | 云端多模态 API | `gs-web-asset-pipeline-starter` | 配置 `SCENARIO_API_KEY` / `MESHY_API_KEY` / `TRIPO_API_KEY` / `ELEVENLABS_API_KEY`（调用前须审批） | 全程采用 Tier 0/1 零费用管线，绝不阻塞开发 |
 | `excel-mcp-server` | `gs-gameplay-systems-and-balance` | 部署 `haris-musa/excel-mcp-server` 或配置 `EXCEL_MCP_URL` | 使用仓库纯 JSON/TS 配置 + Node.js 无头平衡模拟脚本 |
-| `ego-browser` / Chromium | `gs-product-research-and-ref-contract`、`gs-game-qa-blind-review-and-gate` | 启用 `ego-browser` 或配置 `CHROME_EXECUTABLE` | 调研基于上传参考图与本地文档（未核实项标 `[待验证]`）；QA 降级 HTTP + 无头逻辑回归 |
+| `gs-browser` / Chromium | `gs-product-research-and-ref-contract`、`gs-game-qa-blind-review-and-gate` | 启用内置浏览器插件或配置 `CHROME_EXECUTABLE` | 调研基于上传参考图与本地文档（未核实项标 `[待验证]`）；QA 降级 HTTP + 无头逻辑回归 |
 
 ---
 

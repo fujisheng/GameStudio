@@ -1,12 +1,12 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  EGO_BROWSER_API_PREFIX,
-  EGO_BROWSER_PLUGIN_ID,
-  EGO_BROWSER_USER_SPACE_ID,
+  BUILTIN_BROWSER_API_PREFIX,
+  BUILTIN_BROWSER_PLUGIN_ID,
+  BUILTIN_BROWSER_USER_SPACE_ID,
   StudioPluginManifestSchema,
-  type EgoBrowserStatusResponse,
+  type BuiltinBrowserStatusResponse,
   type StudioPluginRecord,
 } from "@gamestudio/protocol";
 import { PluginStoreSection } from "../src/components/PluginStoreSection";
@@ -16,7 +16,7 @@ import {
   resolveActiveToolPlugins,
   usePluginUtilityBadges,
 } from "../src/lib/plugins";
-import { EgoBrowserWorkspace } from "../src/lib/plugins/ego-browser/EgoBrowserWorkspace";
+import { BrowserWorkspace } from "../src/lib/plugins/browser/BrowserWorkspace";
 
 function makeJsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -25,13 +25,15 @@ function makeJsonResponse(body: unknown, status = 200) {
   });
 }
 
-function makeEgoPluginRecord(overrides: Partial<StudioPluginRecord> = {}): StudioPluginRecord {
+function makeBrowserPluginRecord(
+  overrides: Partial<StudioPluginRecord> = {},
+): StudioPluginRecord {
   const manifest = StudioPluginManifestSchema.parse({
-    id: EGO_BROWSER_PLUGIN_ID,
-    name: "Ego Light 内嵌浏览器",
+    id: BUILTIN_BROWSER_PLUGIN_ID,
+    name: "内置浏览器",
     description:
-      "插件自带独立隔离 Chromium 内核（Chrome for Testing），不依赖也不影响本机已安装浏览器。",
-    version: "2.0.0",
+      "插件自带独立隔离 Chromium 内核（Chrome for Testing / Electron 原生直渲），不依赖也不影响本机已安装浏览器。",
+    version: "3.0.0",
     author: "GameStudio",
     icon: "globe",
     kind: "tool",
@@ -44,7 +46,7 @@ function makeEgoPluginRecord(overrides: Partial<StudioPluginRecord> = {}): Studi
       "mcp_browser_tools",
       "dom_snapshot",
     ],
-    tags: ["内嵌浏览器", "独立内核", "CDP", "MCP"],
+    tags: ["内置浏览器", "独立内核", "CDP", "AI 空间"],
     priority: 220,
     defaultInstalled: true,
     defaultEnabled: true,
@@ -68,7 +70,7 @@ function makeEgoPluginRecord(overrides: Partial<StudioPluginRecord> = {}): Studi
       },
       previewToolbarAction: true,
       wsChannels: ["stream"],
-      mcpServerName: "gs-ego-browser",
+      mcpServerName: "gs-browser",
       managedRuntime: true,
     },
     settingsSchema: [
@@ -104,7 +106,7 @@ function makeEgoPluginRecord(overrides: Partial<StudioPluginRecord> = {}): Studi
       },
       {
         key: "autoMountWorkerMcp",
-        label: "自动为 AI Worker 挂载浏览器 MCP",
+        label: "自动为 AI Worker 提供浏览器工具",
         type: "boolean",
         defaultValue: true,
       },
@@ -138,10 +140,10 @@ function makeEgoPluginRecord(overrides: Partial<StudioPluginRecord> = {}): Studi
 }
 
 function makeStatus(
-  overrides: Partial<EgoBrowserStatusResponse> = {},
-): EgoBrowserStatusResponse {
+  overrides: Partial<BuiltinBrowserStatusResponse> = {},
+): BuiltinBrowserStatusResponse {
   return {
-    pluginId: EGO_BROWSER_PLUGIN_ID,
+    pluginId: BUILTIN_BROWSER_PLUGIN_ID,
     pluginInstalled: true,
     pluginEnabled: true,
     running: false,
@@ -149,14 +151,14 @@ function makeStatus(
     error: null,
     instanceId: null,
     cdpWsUrl: null,
-    profileDir: "/Volumes/FData/MacStorage/GameStudioData/plugins/gs.ego-browser/profiles/default",
+    profileDir: "/Volumes/FData/MacStorage/GameStudioData/plugins/gs.browser/profiles/default",
     profileSizeBytes: 4096,
     mode: "headless",
     runtime: {
       status: "not_installed",
       ready: false,
       engine: "chrome",
-      managedDir: "/Volumes/FData/MacStorage/GameStudioData/plugins/gs.ego-browser/runtime",
+      managedDir: "/Volumes/FData/MacStorage/GameStudioData/plugins/gs.browser/runtime",
       executablePath: null,
       version: null,
       platform: "mac-arm64",
@@ -182,20 +184,20 @@ function makeStatus(
     mcp: {
       enabled: true,
       autoMountWorkerMcp: true,
-      serverName: "gs-ego-browser",
-      httpEndpointPath: `${EGO_BROWSER_API_PREFIX}/mcp`,
-      toolCount: 11,
+      serverName: "gs-browser",
+      httpEndpointPath: `${BUILTIN_BROWSER_API_PREFIX}/mcp`,
+      toolCount: 16,
       tools: [
-        { name: "ego_browser_status", description: "status" },
-        { name: "ego_browser_navigate", description: "navigate" },
-        { name: "ego_browser_snapshot", description: "snapshot" },
+        { name: "browser_status", description: "status" },
+        { name: "browser_navigate", description: "navigate" },
+        { name: "browser_snapshot", description: "snapshot" },
       ],
     },
     ...overrides,
   };
 }
 
-describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
+describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
@@ -206,9 +208,9 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
     globalThis.fetch = originalFetch;
   });
 
-  it("shows gs.ego-browser as default-enabled local plugin with custom settings panel in PluginStoreSection", async () => {
+  it("shows gs.browser as default-enabled local plugin with custom settings panel in PluginStoreSection", async () => {
     const user = userEvent.setup();
-    const record = makeEgoPluginRecord({
+    const record = makeBrowserPluginRecord({
       installed: true,
       enabled: true,
       status: "active",
@@ -217,7 +219,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       const method = (init?.method ?? "GET").toUpperCase();
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/status`)) {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/status`)) {
         return makeJsonResponse(
           makeStatus({
             running: true,
@@ -232,7 +234,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
           }),
         );
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/login-window/open`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/login-window/open`) && method === "POST") {
         return makeJsonResponse(
           makeStatus({
             running: true,
@@ -242,7 +244,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
           }),
         );
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/login-window/close`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/login-window/close`) && method === "POST") {
         return makeJsonResponse(
           makeStatus({
             running: true,
@@ -252,7 +254,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
           }),
         );
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/storage/export`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/storage/export`) && method === "POST") {
         return makeJsonResponse({
           ok: true,
           exportedAt: Date.now(),
@@ -262,7 +264,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
           storageState: { cookies: [{ name: "a", value: "b", domain: "example.com", path: "/" }], origins: [] },
         });
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/storage/import`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/storage/import`) && method === "POST") {
         return makeJsonResponse({
           ok: true,
           importedCookies: 1,
@@ -271,12 +273,15 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
           warnings: [],
         });
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/profile/reset`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/profile/reset`) && method === "POST") {
         return makeJsonResponse({
           ok: true,
-          profileDir: "/tmp/ego/profiles/default",
+          profileDir: "/tmp/browser/profiles/default",
           status: makeStatus({ runtime: { ...makeStatus().runtime, status: "ready", ready: true } }),
         });
+      }
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/console`)) {
+        return makeJsonResponse({ entries: [] });
       }
       return makeJsonResponse({});
     }) as typeof fetch;
@@ -295,44 +300,41 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
         />,
       );
 
-      const card = screen.getByTestId(`plugin-store-item-${EGO_BROWSER_PLUGIN_ID}`);
-      expect(card).toHaveTextContent("Ego Light 内嵌浏览器");
+      const card = screen.getByTestId(`plugin-store-item-${BUILTIN_BROWSER_PLUGIN_ID}`);
+      expect(card).toHaveTextContent("内置浏览器");
       expect(card).toHaveTextContent("本地");
       expect(card).toHaveTextContent("已启用");
+      expect(card.textContent?.toLowerCase()).not.toContain("ego");
 
       await user.click(
-        screen.getByTestId(`plugin-store-config-toggle-${EGO_BROWSER_PLUGIN_ID}`),
+        screen.getByTestId(`plugin-store-config-toggle-${BUILTIN_BROWSER_PLUGIN_ID}`),
       );
       expect(
-        screen.getByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-runtimeMirror`),
+        screen.getByTestId(`plugin-store-config-field-${BUILTIN_BROWSER_PLUGIN_ID}-runtimeMirror`),
       ).toBeInTheDocument();
       expect(
-        screen.getByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-autoProvisionOnLaunch`),
+        screen.getByTestId(`plugin-store-config-field-${BUILTIN_BROWSER_PLUGIN_ID}-autoProvisionOnLaunch`),
       ).toBeInTheDocument();
-      expect(
-        screen.queryByTestId(`plugin-store-config-field-${EGO_BROWSER_PLUGIN_ID}-executablePath`),
-      ).not.toBeInTheDocument();
 
-      // 自定义设置面板异步加载
-      expect(await screen.findByTestId("ego-settings-panel")).toBeInTheDocument();
+      expect(await screen.findByTestId("browser-settings-panel")).toBeInTheDocument();
       expect(await screen.findByText(/Chrome for Testing 159\.0\.8154\.112/)).toBeInTheDocument();
 
-      await user.click(screen.getByTestId("ego-settings-open-login-window"));
+      await user.click(screen.getByTestId("browser-settings-open-login-window"));
       await waitFor(() => {
-        expect(screen.getByTestId("ego-settings-notice")).toHaveTextContent("可见登录窗口");
+        expect(screen.getByTestId("browser-settings-notice")).toHaveTextContent("可见登录窗口");
       });
 
-      await user.click(screen.getByTestId("ego-settings-return-headless"));
+      await user.click(screen.getByTestId("browser-settings-return-headless"));
       await waitFor(() => {
-        expect(screen.getByTestId("ego-settings-notice")).toHaveTextContent("后台无头运行");
+        expect(screen.getByTestId("browser-settings-notice")).toHaveTextContent("后台无头运行");
       });
 
-      await user.click(screen.getByTestId("ego-settings-export-storage"));
+      await user.click(screen.getByTestId("browser-settings-export-storage"));
       await waitFor(() => {
-        expect(screen.getByTestId("ego-settings-notice")).toHaveTextContent("已导出 1 条 Cookie");
+        expect(screen.getByTestId("browser-settings-notice")).toHaveTextContent("已导出 1 条 Cookie");
       });
 
-      const fileInput = screen.getByTestId("ego-settings-import-file-input") as HTMLInputElement;
+      const fileInput = screen.getByTestId("browser-settings-import-file-input") as HTMLInputElement;
       const validFile = new File(
         [JSON.stringify({ cookies: [{ name: "c", value: "v", domain: "example.com" }], origins: [] })],
         "storageState.json",
@@ -340,20 +342,19 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
       );
       await user.upload(fileInput, validFile);
       await waitFor(() => {
-        expect(screen.getByTestId("ego-settings-notice")).toHaveTextContent("已导入 1 条 Cookie");
+        expect(screen.getByTestId("browser-settings-notice")).toHaveTextContent("已导入 1 条 Cookie");
       });
 
       const badFile = new File(["{not json"], "bad.json", { type: "application/json" });
       await user.upload(fileInput, badFile);
       await waitFor(() => {
-        expect(screen.getByTestId("ego-settings-error")).toHaveTextContent("导入失败");
+        expect(screen.getByTestId("browser-settings-error")).toHaveTextContent("导入失败");
       });
 
-      // 两步确认清空 Profile
-      await user.click(screen.getByTestId("ego-settings-reset-profile"));
-      await user.click(screen.getByTestId("ego-settings-reset-profile-confirm"));
+      await user.click(screen.getByTestId("browser-settings-reset-profile"));
+      await user.click(screen.getByTestId("browser-settings-reset-profile-confirm"));
       await waitFor(() => {
-        expect(screen.getByTestId("ego-settings-notice")).toHaveTextContent("已清空插件独立 Profile");
+        expect(screen.getByTestId("browser-settings-notice")).toHaveTextContent("已清空插件独立 Profile");
       });
     } finally {
       URL.createObjectURL = origCreateObjectUrl;
@@ -362,16 +363,16 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
   });
 
   it("exposes tool plugin UI slots only when installed and enabled via StudioToolPluginRegistry", () => {
-    const uninstalled = makeEgoPluginRecord({ installed: false, enabled: false, status: "not_installed" });
+    const uninstalled = makeBrowserPluginRecord({ installed: false, enabled: false, status: "not_installed" });
     expect(resolveActiveToolPlugins(defaultStudioToolPluginRegistry, [uninstalled])).toHaveLength(0);
 
-    const disabled = makeEgoPluginRecord({ installed: true, enabled: false, status: "disabled" });
+    const disabled = makeBrowserPluginRecord({ installed: true, enabled: false, status: "disabled" });
     expect(resolveActiveToolPlugins(defaultStudioToolPluginRegistry, [disabled])).toHaveLength(0);
 
-    const active = makeEgoPluginRecord({ installed: true, enabled: true, status: "active" });
+    const active = makeBrowserPluginRecord({ installed: true, enabled: true, status: "active" });
     const resolved = resolveActiveToolPlugins(defaultStudioToolPluginRegistry, [active]);
     expect(resolved).toHaveLength(1);
-    expect(resolved[0]?.plugin.id).toBe(EGO_BROWSER_PLUGIN_ID);
+    expect(resolved[0]?.plugin.id).toBe(BUILTIN_BROWSER_PLUGIN_ID);
     expect(resolved[0]?.plugin.sidebarNav).toBeUndefined();
     expect(resolved[0]?.plugin.rightDockPanel).toBeDefined();
     expect(resolved[0]?.plugin.rightDockUtility?.paneKind).toBe("browser");
@@ -380,8 +381,9 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
     expect(resolved[0]?.plugin.previewToolbarAction).toBeDefined();
   });
 
-  it("auto-provisions and auto-launches on open with zero manual launch card, supports headed banner, snapshot and explicit stop", async () => {
+  it("renders minimal single toolbar, hides redundant bars at 1 tab/1 space, shows tabs bar at 2+ tabs, handles overflow menu actions & Enter navigation with zero ego strings", async () => {
     const user = userEvent.setup();
+    const onOpenPluginStore = vi.fn();
     let currentStatus = makeStatus();
     const calledUrls: string[] = [];
 
@@ -390,10 +392,10 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
       const method = (init?.method ?? "GET").toUpperCase();
       calledUrls.push(`${method} ${url}`);
 
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/status`)) {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/status`)) {
         return makeJsonResponse(currentStatus);
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/launch`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/launch`) && method === "POST") {
         currentStatus = makeStatus({
           runtime: {
             ...currentStatus.runtime,
@@ -421,25 +423,66 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
         });
         return makeJsonResponse(currentStatus);
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/login-window/open`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/navigate`) && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { url: string };
+        currentStatus = {
+          ...currentStatus,
+          tabs: currentStatus.tabs.map((t) =>
+            t.active ? { ...t, url: body.url, title: "Navigated" } : t,
+          ),
+        };
+        return makeJsonResponse(currentStatus);
+      }
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/tabs`) && method === "POST") {
+        currentStatus = {
+          ...currentStatus,
+          activeTabId: "tab-2",
+          tabs: [
+            { ...currentStatus.tabs[0]!, active: false },
+            {
+              id: "tab-2",
+              title: "Second Tab",
+              url: "https://second.example.com",
+              active: true,
+              loading: false,
+              canGoBack: false,
+              canGoForward: false,
+            },
+          ],
+        };
+        return makeJsonResponse(currentStatus);
+      }
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/viewport`) && method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          width: number;
+          height: number;
+          preset: "desktop" | "tablet" | "mobile";
+        };
+        currentStatus = {
+          ...currentStatus,
+          viewport: { ...currentStatus.viewport, ...body },
+        };
+        return makeJsonResponse(currentStatus);
+      }
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/login-window/open`) && method === "POST") {
         currentStatus = { ...currentStatus, mode: "headed", running: true, status: "running" };
         return makeJsonResponse(currentStatus);
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/login-window/close`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/login-window/close`) && method === "POST") {
         currentStatus = { ...currentStatus, mode: "headless", running: true, status: "running" };
         return makeJsonResponse(currentStatus);
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/snapshot`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/snapshot`) && method === "POST") {
         return makeJsonResponse({
-          tabId: "tab-1",
-          url: "https://example.com",
-          title: "Isolated Demo",
+          tabId: "tab-2",
+          url: "https://second.example.com",
+          title: "Second Tab",
           capturedAt: Date.now(),
           text: "@e1 button 开始游戏",
           nodes: [{ ref: "@e1", role: "button", name: "开始游戏", interactive: true }],
         });
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/stop`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/stop`) && method === "POST") {
         currentStatus = makeStatus({
           runtime: { ...currentStatus.runtime, status: "ready", ready: true },
           running: false,
@@ -447,7 +490,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
         });
         return makeJsonResponse(currentStatus);
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/profile/reset`) && method === "POST") {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/profile/reset`) && method === "POST") {
         currentStatus = makeStatus({
           runtime: { ...currentStatus.runtime, status: "ready", ready: true },
           running: false,
@@ -459,44 +502,107 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
           status: currentStatus,
         });
       }
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/console`)) {
+        return makeJsonResponse({ entries: [] });
+      }
       return makeJsonResponse({});
     }) as typeof fetch;
 
-    render(<EgoBrowserWorkspace variant="docked" />);
+    const { container } = render(
+      <BrowserWorkspace variant="docked" onOpenPluginStore={onOpenPluginStore} />,
+    );
 
-    // 零点击自动发起 launch({ autoProvision: true })，不再显示手动准备/启动门禁卡
     await waitFor(() => {
-      expect(screen.getByTestId("ego-browser-canvas")).toBeInTheDocument();
-    });
-    expect(screen.queryByTestId("ego-runtime-setup-card")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("ego-browser-launch-card")).not.toBeInTheDocument();
-    expect(calledUrls.some((u) => u.includes("POST") && u.includes("/launch"))).toBe(true);
-
-    // 切换可见登录窗口并显示返回后台横幅
-    await user.click(screen.getByTestId("ego-browser-login-window-btn"));
-    await waitFor(() => {
-      expect(screen.getByTestId("ego-browser-headed-banner")).toBeInTheDocument();
-    });
-    await user.click(screen.getByTestId("ego-browser-return-headless-btn"));
-    await waitFor(() => {
-      expect(screen.queryByTestId("ego-browser-headed-banner")).not.toBeInTheDocument();
+      expect(screen.getByTestId("browser-canvas")).toBeInTheDocument();
     });
 
-    // 抓取语义快照
-    await user.click(screen.getByTestId("ego-browser-snapshot-btn"));
+    // Single minimal toolbar; no redundant bars, status pill, Go button, or expand/close buttons
+    expect(screen.getByTestId("browser-toolbar")).toBeInTheDocument();
+    expect(screen.queryByTestId("browser-status-indicator")).toBeNull();
+    expect(screen.queryByTestId("browser-space-bar")).toBeNull();
+    expect(screen.queryByTestId("browser-tabs-bar")).toBeNull();
+    expect(screen.queryByTestId("ego-browser-status-pill")).toBeNull();
+    expect(screen.queryByTestId("ego-browser-go-btn")).toBeNull();
+    expect(screen.queryByTestId("ego-browser-expand-toggle")).toBeNull();
+    expect(screen.queryByTestId("ego-browser-close-btn")).toBeNull();
+    expect(container.textContent?.toLowerCase()).not.toContain("ego");
+
+    // Enter submits omnibox navigation
+    const urlInput = screen.getByTestId("browser-url-input");
+    await user.click(urlInput);
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://docs.example.com/hello{Enter}");
+    await waitFor(() => {
+      expect(calledUrls.some((u) => u.includes("POST") && u.includes("/navigate"))).toBe(true);
+    });
+
+    // Creating a second tab reveals the flat conditional tabs bar
+    await user.click(screen.getByTestId("browser-new-tab-btn"));
+    expect(await screen.findByTestId("browser-tabs-bar")).toBeInTheDocument();
+    expect(screen.getByTestId("browser-tab-tab-2")).toBeInTheDocument();
+
+    // Overflow menu is mounted in document.body portal with role="menu" and data-gs-overlay="true"
+    await user.click(screen.getByTestId("browser-more-menu-btn"));
+    const menu = await screen.findByTestId("browser-more-menu");
+    expect(menu).toHaveAttribute("role", "menu");
+    expect(menu).toHaveAttribute("data-gs-overlay", "true");
+    expect(document.body.contains(menu)).toBe(true);
+    expect(container.contains(menu)).toBe(false);
+
+    // Escape closes overflow menu
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("browser-more-menu")).toBeNull();
+
+    // Viewport switch via overflow menu
+    await user.click(screen.getByTestId("browser-more-menu-btn"));
+    await user.click(await screen.findByTestId("browser-viewport-tablet"));
+    await waitFor(() => {
+      expect(calledUrls.some((u) => u.includes("POST") && u.includes("/viewport"))).toBe(true);
+    });
+
+    // Login window toggle via overflow menu
+    await user.click(screen.getByTestId("browser-more-menu-btn"));
+    await user.click(await screen.findByTestId("browser-menu-login-window"));
+    await waitFor(() => {
+      expect(screen.getByTestId("browser-headed-banner")).toBeInTheDocument();
+      expect(screen.getByTestId("browser-status-indicator")).toHaveTextContent("独立窗口");
+    });
+    await user.click(screen.getByTestId("browser-return-headless-btn"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("browser-headed-banner")).toBeNull();
+    });
+
+    // Settings entry in overflow menu triggers onOpenPluginStore
+    await user.click(screen.getByTestId("browser-more-menu-btn"));
+    await user.click(await screen.findByTestId("browser-menu-settings"));
+    expect(onOpenPluginStore).toHaveBeenCalledTimes(1);
+
+    // Debug drawer via overflow menu -> CLI & CDP label, snapshot & profile reset
+    await user.click(screen.getByTestId("browser-more-menu-btn"));
+    await user.click(await screen.findByTestId("browser-menu-debug-drawer"));
+    expect(await screen.findByTestId("browser-devtools-panel")).toBeInTheDocument();
+    expect(screen.getByTestId("browser-devtools-tab-cdp")).toHaveTextContent("CLI & CDP");
+
+    await user.click(screen.getByTestId("browser-devtools-tab-snapshot"));
+    await user.click(screen.getByTestId("browser-snapshot-refresh-btn"));
     await waitFor(() => {
       expect(screen.getByText("开始游戏")).toBeInTheDocument();
     });
 
-    // 打开「独立实例」标签并重置独立 Profile
-    await user.click(screen.getByTestId("ego-devtools-tab-instance"));
-    await user.click(screen.getByTestId("ego-profile-reset-btn"));
+    await user.click(screen.getByTestId("browser-devtools-tab-instance"));
+    await user.click(screen.getByTestId("browser-profile-reset-btn"));
     await waitFor(() => {
       expect(calledUrls.some((u) => u.includes("/profile/reset"))).toBe(true);
     });
+
+    // Outside click closes menu cleanly
+    await user.click(screen.getByTestId("browser-more-menu-btn"));
+    expect(await screen.findByTestId("browser-more-menu")).toBeInTheDocument();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByTestId("browser-more-menu")).toBeNull();
   });
 
-  it("renders Space bar, gates canvas input in read-only watch, handles handoff/takeover/handback UX, and syncs utility rail badge", async () => {
+  it("renders Space bar when spaces.length > 1, gates canvas input in read-only watch, handles handoff/takeover/handback UX, and syncs utility rail badge", async () => {
     clearPluginUtilityBadges();
     const sentWsMessages: Array<Record<string, unknown>> = [];
     const originalWs = globalThis.WebSocket;
@@ -556,7 +662,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
         userTakeoverActive?: boolean;
         handoffReason?: string | null;
       } = {},
-    ): EgoBrowserStatusResponse => {
+    ): BuiltinBrowserStatusResponse => {
       const handoffOwnership = handoffOverrides.ownership ?? "agentDelegatedToUser";
       const handoffStatus = handoffOverrides.status ?? "handoff_pending";
       const handoffTakeover = handoffOverrides.userTakeoverActive ?? false;
@@ -566,7 +672,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
           : "需要完成登录验证";
       const spaces = [
         {
-          id: EGO_BROWSER_USER_SPACE_ID,
+          id: BUILTIN_BROWSER_USER_SPACE_ID,
           name: "我的空间",
           kind: "user" as const,
           ownership: "user" as const,
@@ -645,7 +751,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
       });
     };
 
-    let currentStatus = makeMultiSpaceStatus(EGO_BROWSER_USER_SPACE_ID);
+    let currentStatus = makeMultiSpaceStatus(BUILTIN_BROWSER_USER_SPACE_ID);
     const calls: string[] = [];
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -653,7 +759,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
       const method = (init?.method ?? "GET").toUpperCase();
       calls.push(`${method} ${url}`);
 
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/status`)) {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/status`)) {
         return makeJsonResponse(currentStatus);
       }
       if (url.includes("/spaces/space-agent-run/watch") && method === "POST") {
@@ -686,7 +792,7 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
 
     function BadgeProbe() {
       const badges = usePluginUtilityBadges();
-      const b = badges[EGO_BROWSER_PLUGIN_ID];
+      const b = badges[BUILTIN_BROWSER_PLUGIN_ID];
       return <div data-testid="badge-probe">{b ? String(b.count) : "0"}</div>;
     }
 
@@ -694,60 +800,58 @@ describe("Ego Light 独立浏览器插件前端 UI 重做 (TDD)", () => {
     render(
       <>
         <BadgeProbe />
-        <EgoBrowserWorkspace variant="docked" />
+        <BrowserWorkspace variant="docked" />
       </>,
     );
 
     try {
       await waitFor(() => {
-        expect(screen.getByTestId("ego-browser-space-bar")).toBeInTheDocument();
+        expect(screen.getByTestId("browser-space-bar")).toBeInTheDocument();
       });
-      expect(screen.getByTestId("ego-space-pill-space-user")).toHaveTextContent("我的空间");
-      expect(screen.getByTestId("ego-space-pill-space-agent-run")).toHaveTextContent("AI 运行中");
-      expect(screen.getByTestId("ego-space-pill-space-agent-login")).toHaveTextContent("待接管");
-      expect(screen.getByTestId("ego-space-pill-space-agent-done")).toHaveTextContent("已完成");
+      expect(screen.getByTestId("browser-space-pill-space-user")).toHaveTextContent("我的空间");
+      expect(screen.getByTestId("browser-space-pill-space-agent-run")).toHaveTextContent("AI 运行中");
+      expect(screen.getByTestId("browser-space-pill-space-agent-login")).toHaveTextContent("待接管");
+      expect(screen.getByTestId("browser-space-pill-space-agent-done")).toHaveTextContent("已完成");
       expect(screen.getByTestId("badge-probe")).toHaveTextContent("1");
-      expect(screen.getByTestId("ego-browser-pending-handoff-notice")).toHaveTextContent(
+      expect(screen.getByTestId("browser-more-menu-badge")).toBeInTheDocument();
+      expect(screen.getByTestId("browser-pending-handoff-notice")).toHaveTextContent(
         "需要完成登录验证",
       );
 
-      // 切换观摩 AI 运行中空间 -> 进入只读模式，画布点击不发送 WS 输入
-      await user.click(screen.getByTestId("ego-space-pill-space-agent-run"));
+      await user.click(screen.getByTestId("browser-space-pill-space-agent-run"));
       await waitFor(() => {
-        expect(screen.getByTestId("ego-browser-readonly-bar")).toBeInTheDocument();
+        expect(screen.getByTestId("browser-readonly-bar")).toBeInTheDocument();
       });
-      const roCanvas = screen.getByTestId("ego-browser-canvas");
+      const roCanvas = screen.getByTestId("browser-canvas");
       expect(roCanvas).toHaveAttribute("data-readonly", "true");
       await user.click(roCanvas);
       expect(sentWsMessages.filter((m) => m.type === "mouse")).toHaveLength(0);
 
-      // 从待接管提示条点击「接管」 -> 解锁交互，徽标清零，画布点击发送 WS mouse 事件
-      await user.click(screen.getByTestId("ego-pending-handoff-takeover-btn"));
+      await user.click(screen.getByTestId("browser-pending-handoff-takeover-btn"));
       await waitFor(() => {
-        expect(screen.getByTestId("ego-browser-handoff-banner")).toHaveTextContent("已接管");
+        expect(screen.getByTestId("browser-handoff-banner")).toHaveTextContent("已接管");
       });
       expect(screen.getByTestId("badge-probe")).toHaveTextContent("0");
-      const rwCanvas = screen.getByTestId("ego-browser-canvas");
+      const rwCanvas = screen.getByTestId("browser-canvas");
       expect(rwCanvas).toHaveAttribute("data-readonly", "false");
       await user.click(rwCanvas);
       expect(sentWsMessages.some((m) => m.type === "mouse" && m.eventType === "mousePressed")).toBe(
         true,
       );
 
-      // 「打开浏览器窗口」触发 /login-window/open
-      await user.click(screen.getByTestId("ego-handoff-open-window-btn"));
+      await user.click(screen.getByTestId("browser-handoff-open-window-btn"));
       await waitFor(() => {
         expect(calls.some((c) => c.includes("/login-window/open"))).toBe(true);
       });
 
-      // 「完成并交回 AI」触发 /handback 并恢复只读观摩
-      await user.click(screen.getByTestId("ego-space-handback-btn"));
+      await user.click(screen.getByTestId("browser-space-handback-btn"));
       await waitFor(() => {
         expect(calls.some((c) => c.includes("/spaces/space-agent-login/handback"))).toBe(true);
       });
       await waitFor(() => {
-        expect(screen.getByTestId("ego-browser-readonly-bar")).toBeInTheDocument();
+        expect(screen.getByTestId("browser-readonly-bar")).toBeInTheDocument();
       });
+      expect(within(screen.getByTestId("browser-workspace")).queryByTestId("ego-browser-status-pill")).toBeNull();
     } finally {
       clearPluginUtilityBadges();
       globalThis.WebSocket = originalWs;

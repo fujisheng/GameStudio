@@ -83,7 +83,7 @@ export function useElectronBrowserSlot({
   slotRef,
   devToolsSlotRef,
   devToolsOpen,
-  borderRadius = 10,
+  borderRadius = 0,
 }: UseElectronBrowserSlotParams): UseElectronBrowserSlotResult {
   const [overlayBlocked, setOverlayBlocked] = useState(() => hasBlockingOverlay());
   const [frozenDataUrl, setFrozenDataUrl] = useState<string | null>(null);

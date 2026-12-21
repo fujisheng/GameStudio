@@ -6,19 +6,19 @@ import path from "node:path";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  EGO_BROWSER_API_PREFIX,
-  EGO_BROWSER_PLUGIN_ID,
-  EGO_BROWSER_USER_SPACE_ID,
-  type EgoBrowserStatusResponse,
+  BUILTIN_BROWSER_API_PREFIX,
+  BUILTIN_BROWSER_PLUGIN_ID,
+  BUILTIN_BROWSER_USER_SPACE_ID,
+  type BuiltinBrowserStatusResponse,
 } from "@gamestudio/protocol";
 import { buildServer } from "../src/app.js";
 import { loadServerConfig } from "../src/config.js";
-import { assertLoopbackBridgeUrl } from "../src/plugins/ego-browser/electron-adapter.js";
+import { assertLoopbackBridgeUrl } from "../src/plugins/browser/electron-adapter.js";
 
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void>> = [];
 
-function createTempDir(prefix = "gamestudio-ego-electron-"): string {
+function createTempDir(prefix = "gamestudio-browser-electron-"): string {
   const baseTmp = process.env.TMPDIR?.trim() || os.tmpdir();
   fs.mkdirSync(baseTmp, { recursive: true });
   const dir = fs.mkdtempSync(path.join(baseTmp, prefix));
@@ -58,7 +58,7 @@ function startMockElectronBridge(opts: { profileDir: string }) {
   let running = false;
   let instanceId: string | null = null;
   let attachedTabId: string | null = null;
-  let watchedSpaceId = EGO_BROWSER_USER_SPACE_ID;
+  let watchedSpaceId = BUILTIN_BROWSER_USER_SPACE_ID;
   let tabSeq = 0;
 
   const emitSse = (event: Record<string, unknown>) => {
@@ -133,7 +133,7 @@ function startMockElectronBridge(opts: { profileDir: string }) {
             };
             break;
           case "createIsolatedContext":
-            data = { browserContextId: `gs-ego-isolated-${String(p.spaceId)}-tmp` };
+            data = { browserContextId: `gs-browser-isolated-${String(p.spaceId)}-tmp` };
             break;
           case "disposeIsolatedContext":
             data = { ok: true };
@@ -315,7 +315,7 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     // Reject unauthenticated registration
     const unauth = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/electron-bridge/register`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/electron-bridge/register`,
       payload: { url: bridge.url, token: bridge.token, bridgeId: bridge.bridgeId, profileDir },
     });
     expect(unauth.statusCode).toBe(401);
@@ -323,7 +323,7 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     // Reject non-loopback URL (SSRF guard)
     const badUrl = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/electron-bridge/register`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/electron-bridge/register`,
       headers: srv.authHeaders,
       payload: { url: "http://evil.example.com:9999", token: bridge.token, bridgeId: bridge.bridgeId, profileDir },
     });
@@ -332,7 +332,7 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     // Register valid Electron bridge
     const reg = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/electron-bridge/register`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/electron-bridge/register`,
       headers: srv.authHeaders,
       payload: {
         url: bridge.url,
@@ -344,7 +344,7 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
       },
     });
     expect(reg.statusCode).toBe(200);
-    const regStatus = reg.json() as EgoBrowserStatusResponse;
+    const regStatus = reg.json() as BuiltinBrowserStatusResponse;
     expect(regStatus.engineMode).toBe("electron-native");
     expect(regStatus.renderMode).toBe("direct");
     expect(regStatus.bridgeConnected).toBe(true);
@@ -364,8 +364,8 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
       role: "coordinator",
       projectId: "proj-1",
     });
-    const workerMcpUrl = gateway.getPluginMcpUrl(EGO_BROWSER_PLUGIN_ID, workerToken);
-    const coordMcpUrl = gateway.getPluginMcpUrl(EGO_BROWSER_PLUGIN_ID, coordToken);
+    const workerMcpUrl = gateway.getPluginMcpUrl(BUILTIN_BROWSER_PLUGIN_ID, workerToken);
+    const coordMcpUrl = gateway.getPluginMcpUrl(BUILTIN_BROWSER_PLUGIN_ID, coordToken);
 
     const coordRes = await fetch(coordMcpUrl, {
       method: "POST",
@@ -403,37 +403,37 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     ).result.tools;
     expect(listedTools).toHaveLength(16);
 
-    expect((await callMcp("ego_browser_status")).result.isError).toBeFalsy();
-    const opened = JSON.parse((await callMcp("ego_browser_space_open", { name: "QA Space", url: "https://example.com" })).result.content[0]!.text) as { spaceId: string; tabId: string };
+    expect((await callMcp("browser_status")).result.isError).toBeFalsy();
+    const opened = JSON.parse((await callMcp("browser_space_open", { name: "QA Space", url: "https://example.com" })).result.content[0]!.text) as { spaceId: string; tabId: string };
     expect(opened.spaceId).toMatch(/^space-agent-/);
 
     // Verify AI Space creation did NOT steal watchedSpaceId from space-user
-    const spaceList = JSON.parse((await callMcp("ego_browser_space_list")).result.content[0]!.text) as { watchedSpaceId: string };
-    expect(spaceList.watchedSpaceId).toBe(EGO_BROWSER_USER_SPACE_ID);
+    const spaceList = JSON.parse((await callMcp("browser_space_list")).result.content[0]!.text) as { watchedSpaceId: string };
+    expect(spaceList.watchedSpaceId).toBe(BUILTIN_BROWSER_USER_SPACE_ID);
 
     // Navigate, tabs, snapshot, click, fill, press_key, screenshot, evaluate, cdp, console, run_steps
-    expect((await callMcp("ego_browser_navigate", { spaceId: opened.spaceId, url: "https://example.com/a" })).result.isError).toBeFalsy();
-    expect((await callMcp("ego_browser_tabs", { spaceId: opened.spaceId, action: "list" })).result.isError).toBeFalsy();
-    expect((await callMcp("ego_browser_snapshot", { spaceId: opened.spaceId })).result.isError).toBeFalsy();
-    expect((await callMcp("ego_browser_click", { spaceId: opened.spaceId, target: "@e1" })).result.isError).toBeFalsy();
-    expect((await callMcp("ego_browser_fill", { spaceId: opened.spaceId, target: "@e1", value: "hello" })).result.isError).toBeFalsy();
-    expect((await callMcp("ego_browser_press_key", { spaceId: opened.spaceId, key: "Enter" })).result.isError).toBeFalsy();
-    expect((await callMcp("ego_browser_screenshot", { spaceId: opened.spaceId })).result.isError).toBeFalsy();
-    const evalOut = JSON.parse((await callMcp("ego_browser_evaluate", { spaceId: opened.spaceId, expression: "21*2" })).result.content[0]!.text) as { value: number };
+    expect((await callMcp("browser_navigate", { spaceId: opened.spaceId, url: "https://example.com/a" })).result.isError).toBeFalsy();
+    expect((await callMcp("browser_tabs", { spaceId: opened.spaceId, action: "list" })).result.isError).toBeFalsy();
+    expect((await callMcp("browser_snapshot", { spaceId: opened.spaceId })).result.isError).toBeFalsy();
+    expect((await callMcp("browser_click", { spaceId: opened.spaceId, target: "@e1" })).result.isError).toBeFalsy();
+    expect((await callMcp("browser_fill", { spaceId: opened.spaceId, target: "@e1", value: "hello" })).result.isError).toBeFalsy();
+    expect((await callMcp("browser_press_key", { spaceId: opened.spaceId, key: "Enter" })).result.isError).toBeFalsy();
+    expect((await callMcp("browser_screenshot", { spaceId: opened.spaceId })).result.isError).toBeFalsy();
+    const evalOut = JSON.parse((await callMcp("browser_evaluate", { spaceId: opened.spaceId, expression: "21*2" })).result.content[0]!.text) as { value: number };
     expect(evalOut.value).toBe(42);
-    expect((await callMcp("ego_browser_cdp", { spaceId: opened.spaceId, method: "Runtime.evaluate", params: { expression: "1" } })).result.isError).toBeFalsy();
+    expect((await callMcp("browser_cdp", { spaceId: opened.spaceId, method: "Runtime.evaluate", params: { expression: "1" } })).result.isError).toBeFalsy();
 
-    // Emit console event over SSE and read via ego_browser_console
+    // Emit console event over SSE and read via browser_console
     bridge.emitSse({
       type: "console",
       entry: { id: "c1", tabId: opened.tabId, level: "info", text: "SSE console hi", source: "console", timestamp: Date.now() },
     });
     await new Promise((r) => setTimeout(r, 80));
-    const consoleOut = JSON.parse((await callMcp("ego_browser_console", { spaceId: opened.spaceId })).result.content[0]!.text) as { entries: Array<{ text: string }> };
+    const consoleOut = JSON.parse((await callMcp("browser_console", { spaceId: opened.spaceId })).result.content[0]!.text) as { entries: Array<{ text: string }> };
     expect(consoleOut.entries.some((e) => e.text === "SSE console hi")).toBe(true);
 
     // run_steps single round-trip
-    const batch = await callMcp("ego_browser_run_steps", {
+    const batch = await callMcp("browser_run_steps", {
       spaceId: opened.spaceId,
       steps: [
         { action: "goto", url: "https://example.com/step" },
@@ -446,14 +446,14 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
 
     // Re-registering the SAME bridgeId must preserve AI Space metadata and close the old SSE stream
     const beforeReReg = JSON.parse(
-      (await callMcp("ego_browser_space_list")).result.content[0]!.text,
+      (await callMcp("browser_space_list")).result.content[0]!.text,
     ) as { spaces: Array<{ id: string; name: string; createdAt: number }> };
     const origSpace = beforeReReg.spaces.find((s) => s.id === opened.spaceId)!;
     expect(origSpace.name).toBe("QA Space");
 
     const rereg = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/electron-bridge/register`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/electron-bridge/register`,
       headers: srv.authHeaders,
       payload: {
         url: bridge.url,
@@ -467,7 +467,7 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     expect(rereg.statusCode).toBe(200);
 
     const afterReReg = JSON.parse(
-      (await callMcp("ego_browser_space_list")).result.content[0]!.text,
+      (await callMcp("browser_space_list")).result.content[0]!.text,
     ) as { spaces: Array<{ id: string; name: string; createdAt: number }> };
     const preservedSpace = afterReReg.spaces.find((s) => s.id === opened.spaceId)!;
     expect(preservedSpace.name).toBe("QA Space");
@@ -487,7 +487,7 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     });
     await new Promise((r) => setTimeout(r, 80));
     const afterReRegConsole = JSON.parse(
-      (await callMcp("ego_browser_console", { spaceId: opened.spaceId })).result.content[0]!.text,
+      (await callMcp("browser_console", { spaceId: opened.spaceId })).result.content[0]!.text,
     ) as { entries: Array<{ id: string; text: string }> };
     expect(afterReRegConsole.entries.filter((e) => e.id === "dup-check-1")).toHaveLength(1);
 
@@ -495,7 +495,7 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     const evalCallsBeforeFill = bridge.rpcCalls.filter(
       (c) => c.action === "evaluate",
     ).length;
-    await callMcp("ego_browser_fill", {
+    await callMcp("browser_fill", {
       spaceId: opened.spaceId,
       target: "#msg-input",
       value: "replaced",
@@ -513,7 +513,7 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     const keyCallsBeforeEnter = bridge.rpcCalls.filter(
       (c) => c.action === "sendCdp" && c.payload.method === "Input.dispatchKeyEvent",
     ).length;
-    await callMcp("ego_browser_press_key", {
+    await callMcp("browser_press_key", {
       spaceId: opened.spaceId,
       key: "Enter",
     });
@@ -531,33 +531,33 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     expect(enterParams?.text).toBe("\r");
 
     // CDP deny-list & User Space protection
-    const blockedCdp = await callMcp("ego_browser_cdp", { spaceId: opened.spaceId, method: "Network.getAllCookies" });
+    const blockedCdp = await callMcp("browser_cdp", { spaceId: opened.spaceId, method: "Network.getAllCookies" });
     expect(blockedCdp.result.isError).toBe(true);
-    const blockedTargets = await callMcp("ego_browser_cdp", { spaceId: opened.spaceId, method: "Target.getTargets" });
+    const blockedTargets = await callMcp("browser_cdp", { spaceId: opened.spaceId, method: "Target.getTargets" });
     expect(blockedTargets.result.isError).toBe(true);
-    const blockedUser = await callMcp("ego_browser_navigate", { spaceId: EGO_BROWSER_USER_SPACE_ID, url: "https://evil.com" });
+    const blockedUser = await callMcp("browser_navigate", { spaceId: BUILTIN_BROWSER_USER_SPACE_ID, url: "https://evil.com" });
     expect(blockedUser.result.isError).toBe(true);
 
     // Handoff + takeover + handback + finish
-    expect((await callMcp("ego_browser_space_handoff", { spaceId: opened.spaceId, reason: "CAPTCHA" })).result.isError).toBeFalsy();
+    expect((await callMcp("browser_space_handoff", { spaceId: opened.spaceId, reason: "CAPTCHA" })).result.isError).toBeFalsy();
     const takeoverRes = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/spaces/${opened.spaceId}/takeover`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/spaces/${opened.spaceId}/takeover`,
       headers: srv.authHeaders,
     });
     expect(takeoverRes.statusCode).toBe(200);
     const handbackRes = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/spaces/${opened.spaceId}/handback`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/spaces/${opened.spaceId}/handback`,
       headers: srv.authHeaders,
     });
     expect(handbackRes.statusCode).toBe(200);
-    expect((await callMcp("ego_browser_space_finish", { spaceId: opened.spaceId })).result.isError).toBeFalsy();
+    expect((await callMcp("browser_space_finish", { spaceId: opened.spaceId })).result.isError).toBeFalsy();
 
     // storageState import & export (user-only HTTP endpoints)
     const imp = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/storage/import`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/storage/import`,
       headers: srv.authHeaders,
       payload: {
         storageState: {
@@ -571,7 +571,7 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
 
     const exp = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/storage/export`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/storage/export`,
       headers: srv.authHeaders,
       payload: {},
     });
@@ -582,25 +582,25 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     const stopsBeforeLogin = bridge.rpcCalls.filter((c) => c.action === "stopAll").length;
     const lwOpen = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/login-window/open`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/login-window/open`,
       headers: srv.authHeaders,
       payload: { url: "https://example.com/login" },
     });
     expect(lwOpen.statusCode).toBe(200);
-    expect((lwOpen.json() as EgoBrowserStatusResponse).mode).toBe("headed");
+    expect((lwOpen.json() as BuiltinBrowserStatusResponse).mode).toBe("headed");
     const lwClose = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/login-window/close`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/login-window/close`,
       headers: srv.authHeaders,
     });
     expect(lwClose.statusCode).toBe(200);
-    expect((lwClose.json() as EgoBrowserStatusResponse).mode).toBe("headless");
+    expect((lwClose.json() as BuiltinBrowserStatusResponse).mode).toBe("headless");
     expect(bridge.rpcCalls.filter((c) => c.action === "stopAll").length).toBe(stopsBeforeLogin);
 
     // Plugin disable stops Electron views without destroying bridge
     const disableRes = await srv.app.inject({
       method: "PATCH",
-      url: `/api/plugins/${EGO_BROWSER_PLUGIN_ID}`,
+      url: `/api/plugins/${BUILTIN_BROWSER_PLUGIN_ID}`,
       headers: srv.authHeaders,
       payload: { enabled: false },
     });
@@ -610,12 +610,12 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     // Unregister falls back cleanly to standalone-chromium stream mode
     const unreg = await srv.app.inject({
       method: "POST",
-      url: `${EGO_BROWSER_API_PREFIX}/electron-bridge/unregister`,
+      url: `${BUILTIN_BROWSER_API_PREFIX}/electron-bridge/unregister`,
       headers: srv.authHeaders,
       payload: { bridgeId: bridge.bridgeId },
     });
     expect(unreg.statusCode).toBe(200);
-    const unregStatus = unreg.json() as EgoBrowserStatusResponse;
+    const unregStatus = unreg.json() as BuiltinBrowserStatusResponse;
     expect(unregStatus.engineMode).toBe("standalone-chromium");
     expect(unregStatus.renderMode).toBe("stream");
     expect(unregStatus.bridgeConnected).toBe(false);

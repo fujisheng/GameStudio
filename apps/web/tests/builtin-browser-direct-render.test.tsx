@@ -1,13 +1,13 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  EGO_BROWSER_API_PREFIX,
-  EGO_BROWSER_PLUGIN_ID,
-  EGO_BROWSER_USER_SPACE_ID,
-  type EgoBrowserStatusResponse,
+  BUILTIN_BROWSER_API_PREFIX,
+  BUILTIN_BROWSER_PLUGIN_ID,
+  BUILTIN_BROWSER_USER_SPACE_ID,
+  type BuiltinBrowserStatusResponse,
 } from "@gamestudio/protocol";
-import { EgoBrowserWorkspace } from "../src/lib/plugins/ego-browser/EgoBrowserWorkspace";
+import { BrowserWorkspace } from "../src/lib/plugins/browser/BrowserWorkspace";
 
 function makeJsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -17,10 +17,10 @@ function makeJsonResponse(body: unknown, status = 200) {
 }
 
 function makeDirectStatus(
-  overrides: Partial<EgoBrowserStatusResponse> = {},
-): EgoBrowserStatusResponse {
+  overrides: Partial<BuiltinBrowserStatusResponse> = {},
+): BuiltinBrowserStatusResponse {
   return {
-    pluginId: EGO_BROWSER_PLUGIN_ID,
+    pluginId: BUILTIN_BROWSER_PLUGIN_ID,
     pluginInstalled: true,
     pluginEnabled: true,
     running: true,
@@ -33,13 +33,13 @@ function makeDirectStatus(
     error: null,
     instanceId: "electron-1",
     cdpWsUrl: null,
-    profileDir: "/tmp/userData/plugins/gs.ego-browser/profiles/default",
+    profileDir: "/tmp/userData/plugins/gs.browser/profiles/default",
     profileSizeBytes: 0,
     runtime: {
       status: "ready",
       ready: true,
       engine: "electron",
-      managedDir: "/tmp/userData/plugins/gs.ego-browser/profiles/default",
+      managedDir: "/tmp/userData/plugins/gs.browser/profiles/default",
       executablePath: null,
       version: "156.0.8078.159 (Electron 45.8.2)",
       platform: "darwin-arm64",
@@ -65,7 +65,7 @@ function makeDirectStatus(
     ],
     spaces: [
       {
-        id: EGO_BROWSER_USER_SPACE_ID,
+        id: BUILTIN_BROWSER_USER_SPACE_ID,
         name: "我的空间",
         kind: "user",
         ownership: "user",
@@ -90,7 +90,7 @@ function makeDirectStatus(
         updatedAt: 1,
       },
     ],
-    watchedSpaceId: EGO_BROWSER_USER_SPACE_ID,
+    watchedSpaceId: BUILTIN_BROWSER_USER_SPACE_ID,
     pendingHandoffCount: 0,
     viewport: { width: 1280, height: 800, deviceScaleFactor: 1, preset: "desktop" },
     screencastActive: false,
@@ -99,8 +99,8 @@ function makeDirectStatus(
     mcp: {
       enabled: true,
       autoMountWorkerMcp: true,
-      serverName: "gs-ego-browser",
-      httpEndpointPath: `${EGO_BROWSER_API_PREFIX}/mcp`,
+      serverName: "gs-browser",
+      httpEndpointPath: `${BUILTIN_BROWSER_API_PREFIX}/mcp`,
       toolCount: 16,
       tools: [],
     },
@@ -108,7 +108,7 @@ function makeDirectStatus(
   };
 }
 
-describe("EgoBrowserWorkspace Electron direct-render mode", () => {
+describe("BrowserWorkspace Electron direct-render mode", () => {
   const originalFetch = globalThis.fetch;
   const originalWs = globalThis.WebSocket;
   const openedWsUrls: string[] = [];
@@ -144,7 +144,7 @@ describe("EgoBrowserWorkspace Electron direct-render mode", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders direct native slot (no canvas), connects WS with eventsOnly=1, registers bridge, toggles native DevTools, and freezes on modal overlay", async () => {
+  it("renders direct native slot without status pill, connects eventsOnly=1, freezes on overflow menu & dialog overlays, and toggles native DevTools from overflow menu", async () => {
     const user = userEvent.setup();
     const invokeCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
     (window as unknown as Record<string, unknown>).gsDesktop = {
@@ -152,7 +152,7 @@ describe("EgoBrowserWorkspace Electron direct-render mode", () => {
       platform: "darwin",
       invoke: vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
         invokeCalls.push({ cmd, args });
-        if (cmd === "ego_browser_get_bridge_info") {
+        if (cmd === "browser_get_bridge_info") {
           return {
             url: "http://127.0.0.1:45123",
             token: "tok-1234567890abcdef",
@@ -162,7 +162,7 @@ describe("EgoBrowserWorkspace Electron direct-render mode", () => {
             chromiumVersion: "156.0.8078.159",
           };
         }
-        if (cmd === "ego_browser_freeze_for_overlay") {
+        if (cmd === "browser_freeze_for_overlay") {
           return {
             ok: true,
             dataUrl: "data:image/png;base64,QUFBQQ==",
@@ -179,60 +179,81 @@ describe("EgoBrowserWorkspace Electron direct-render mode", () => {
     const registeredBridges: unknown[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/electron-bridge/register`)) {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/electron-bridge/register`)) {
         registeredBridges.push(JSON.parse(String(init?.body ?? "{}")));
         return makeJsonResponse(makeDirectStatus());
       }
-      if (url.includes(`${EGO_BROWSER_API_PREFIX}/status`)) {
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/status`)) {
         return makeJsonResponse(makeDirectStatus());
       }
       return makeJsonResponse(makeDirectStatus());
     });
 
-    const { rerender } = render(<EgoBrowserWorkspace variant="docked" active={true} />);
+    const { rerender } = render(<BrowserWorkspace variant="docked" active={true} />);
 
-    const slot = await screen.findByTestId("ego-browser-direct-slot");
+    const slot = await screen.findByTestId("browser-direct-slot");
     expect(slot.getAttribute("data-render-mode")).toBe("direct");
-    expect(screen.queryByTestId("ego-browser-canvas")).toBeNull();
-    expect(screen.getByTestId("ego-browser-status-pill").textContent).toContain("原生直渲");
+    expect(screen.queryByTestId("browser-canvas")).toBeNull();
+    // Quiet ready state: zero status pill in steady state
+    expect(screen.queryByTestId("browser-status-indicator")).toBeNull();
     expect(registeredBridges).toHaveLength(1);
 
     await waitFor(() => {
       expect(openedWsUrls.some((u) => u.includes("eventsOnly=1"))).toBe(true);
     });
 
-    // Toggle embedded native DevTools
-    await user.click(screen.getByTestId("ego-native-devtools-toggle"));
-    expect(await screen.findByTestId("ego-browser-native-devtools-slot")).toBeTruthy();
+    // Opening the portal overflow menu MUST trigger native freeze
+    await user.click(screen.getByTestId("browser-more-menu-btn"));
+    expect(await screen.findByTestId("browser-more-menu")).toBeInTheDocument();
+    expect(await screen.findByTestId("browser-freeze-placeholder")).toBeTruthy();
+    expect(invokeCalls.some((c) => c.cmd === "browser_freeze_for_overlay")).toBe(true);
+
+    // Toggle embedded native DevTools from the overflow menu (also restores overlay when menu closes)
+    await user.click(screen.getByTestId("browser-menu-devtools"));
+    expect(await screen.findByTestId("browser-native-devtools-slot")).toBeTruthy();
     await waitFor(() => {
       expect(
-        invokeCalls.some((c) => c.cmd === "ego_browser_set_devtools" && c.args?.open === true),
+        invokeCalls.some((c) => c.cmd === "browser_set_devtools" && c.args?.open === true),
+      ).toBe(true);
+      expect(
+        invokeCalls.some((c) => c.cmd === "browser_restore_from_overlay"),
       ).toBe(true);
     });
 
-    // Overlay freeze placeholder & restore
+    // Escape closing overflow menu also restores overlay
+    await user.click(screen.getByTestId("browser-more-menu-btn"));
+    expect(await screen.findByTestId("browser-more-menu")).toBeInTheDocument();
+    const restoreCountBefore = invokeCalls.filter(
+      (c) => c.cmd === "browser_restore_from_overlay",
+    ).length;
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => {
+      expect(
+        invokeCalls.filter((c) => c.cmd === "browser_restore_from_overlay").length,
+      ).toBeGreaterThan(restoreCountBefore);
+    });
+
+    // Dialog overlay freeze placeholder & restore
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
     await act(async () => {
       document.body.appendChild(dialog);
     });
-    expect(await screen.findByTestId("ego-browser-freeze-placeholder")).toBeTruthy();
+    expect(await screen.findByTestId("browser-freeze-placeholder")).toBeTruthy();
     await act(async () => {
       dialog.remove();
     });
     await waitFor(() => {
-      expect(
-        invokeCalls.some((c) => c.cmd === "ego_browser_restore_from_overlay"),
-      ).toBe(true);
+      expect(slot.getAttribute("data-overlay-blocked")).toBe("false");
     });
 
     // Switching right-dock tab away (active={false}) hides native slot
-    rerender(<EgoBrowserWorkspace variant="docked" active={false} />);
+    rerender(<BrowserWorkspace variant="docked" active={false} />);
     await waitFor(() => {
       expect(
         invokeCalls.some(
           (c) =>
-            c.cmd === "ego_browser_set_slot_bounds" &&
+            c.cmd === "browser_set_slot_bounds" &&
             (c.args?.bounds as { visible?: boolean } | undefined)?.visible === false,
         ),
       ).toBe(true);
@@ -249,9 +270,9 @@ describe("EgoBrowserWorkspace Electron direct-render mode", () => {
         }),
       ),
     );
-    render(<EgoBrowserWorkspace variant="docked" active={true} />);
-    expect(await screen.findByTestId("ego-browser-canvas")).toBeTruthy();
-    expect(screen.queryByTestId("ego-browser-direct-slot")).toBeNull();
+    render(<BrowserWorkspace variant="docked" active={true} />);
+    expect(await screen.findByTestId("browser-canvas")).toBeTruthy();
+    expect(screen.queryByTestId("browser-direct-slot")).toBeNull();
     await waitFor(() => {
       expect(openedWsUrls.length).toBeGreaterThan(0);
       expect(openedWsUrls.every((u) => !u.includes("eventsOnly=1"))).toBe(true);

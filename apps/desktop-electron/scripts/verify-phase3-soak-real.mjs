@@ -460,7 +460,7 @@ async function main() {
     };
 
     const callMcp = async (name, args = {}) => {
-      const res = await apiJson("/api/plugins/gs.ego-browser/mcp", "POST", {
+      const res = await apiJson("/api/plugins/gs.browser/mcp", "POST", {
         jsonrpc: "2.0",
         id: Math.floor(Math.random() * 100000),
         method: "tools/call",
@@ -573,10 +573,10 @@ async function main() {
     await uiConn1.evalJson(`document.querySelector('[data-testid="right-dock-rail-browser"]').click()`);
     await waitForEval(
       uiConn1,
-      `Boolean(document.querySelector('[data-testid="ego-browser-direct-slot"]'))`,
+      `Boolean(document.querySelector('[data-testid="browser-direct-slot"]'))`,
       15000,
     );
-    await apiJson("/api/plugins/gs.ego-browser/navigate", "POST", {
+    await apiJson("/api/plugins/gs.browser/navigate", "POST", {
       url: fixture.baseUrl,
       spaceId: "space-user",
     });
@@ -630,7 +630,7 @@ async function main() {
     const frontBeforeAi = getFrontmostApp();
     const spaceResults = await Promise.all(
       [1, 2, 3, 4].map(async (idx) => {
-        const opened = await callMcp("ego_browser_space_open", {
+        const opened = await callMcp("browser_space_open", {
           name: `Soak AI ${idx}`,
           url: fixture.baseUrl,
         });
@@ -638,7 +638,7 @@ async function main() {
         if (opened.isError || !spaceId) {
           return { idx, ok: false, error: opened.text || "open failed" };
         }
-        const batch = await callMcp("ego_browser_run_steps", {
+        const batch = await callMcp("browser_run_steps", {
           spaceId,
           steps: [
             { action: "waitForSelector", selector: "#action-btn", timeoutMs: 6000 },
@@ -699,7 +699,7 @@ async function main() {
     // Allow AppShell's local-server-recovered listener to invoke syncElectronBrowserBridge()
     await sleep(1000);
     const wsAfter = await verifyWsConnects(serverPort, sessionToken);
-    const statusAfterRestart = await apiJson("/api/plugins/gs.ego-browser/status");
+    const statusAfterRestart = await apiJson("/api/plugins/gs.browser/status");
     summary.checks.serverRestartAndReconnect = {
       ok:
         wsBefore.ok &&
@@ -718,15 +718,15 @@ async function main() {
     };
 
     // Check 4: Plugin disable destroys all views/spaces; re-enable restores cleanly
-    const disableRes = await apiJson("/api/plugins/gs.ego-browser", "PATCH", { enabled: false });
+    const disableRes = await apiJson("/api/plugins/gs.browser", "PATCH", { enabled: false });
     await sleep(400);
-    const statusDisabled = await apiJson("/api/plugins/gs.ego-browser/status");
+    const statusDisabled = await apiJson("/api/plugins/gs.browser/status");
     const targetsWhileDisabled = (await listCdpTargets(cdpPort1)).filter(
       (t) => t.type === "page" && String(t.url).startsWith(fixture.baseUrl),
     );
-    const enableRes = await apiJson("/api/plugins/gs.ego-browser", "PATCH", { enabled: true });
+    const enableRes = await apiJson("/api/plugins/gs.browser", "PATCH", { enabled: true });
     await sleep(250);
-    const relaunchRes = await apiJson("/api/plugins/gs.ego-browser/launch", "POST", {
+    const relaunchRes = await apiJson("/api/plugins/gs.browser/launch", "POST", {
       url: fixture.baseUrl,
     });
     summary.checks.pluginDisableReenable = {
@@ -802,10 +802,10 @@ async function main() {
     await uiConn2.evalJson(`document.querySelector('[data-testid="right-dock-rail-browser"]').click()`);
     await waitForEval(
       uiConn2,
-      `Boolean(document.querySelector('[data-testid="ego-browser-direct-slot"]'))`,
+      `Boolean(document.querySelector('[data-testid="browser-direct-slot"]'))`,
       15000,
     );
-    await apiJson("/api/plugins/gs.ego-browser/navigate", "POST", {
+    await apiJson("/api/plugins/gs.browser/navigate", "POST", {
       url: fixture.baseUrl,
       spaceId: "space-user",
     });

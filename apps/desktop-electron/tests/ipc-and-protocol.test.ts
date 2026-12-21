@@ -108,7 +108,7 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
       })),
       unityUpdateRect: vi.fn(() => true),
       unityDetach: vi.fn(() => true),
-      egoBrowserGetBridgeInfo: vi.fn(() => ({
+      browserGetBridgeInfo: vi.fn(() => ({
         url: "http://127.0.0.1:41234",
         token: "tok-1234567890abcdef",
         bridgeId: "bridge-1",
@@ -116,17 +116,17 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
         electronVersion: "45.8.2",
         chromiumVersion: "156.0.0.0",
       })),
-      egoBrowserSetSlotBounds: vi.fn(() => true),
-      egoBrowserFreezeForOverlay: vi.fn(async (seq) => ({
+      browserSetSlotBounds: vi.fn(() => true),
+      browserFreezeForOverlay: vi.fn(async (seq) => ({
         ok: true,
         dataUrl: "data:image/png;base64,AAAA",
         width: 400,
         height: 300,
         seq,
       })),
-      egoBrowserRestoreFromOverlay: vi.fn(() => true),
-      egoBrowserSetDevTools: vi.fn(() => true),
-      egoBrowserDirectAction: vi.fn(async () => ({ ok: true })),
+      browserRestoreFromOverlay: vi.fn(() => true),
+      browserSetDevTools: vi.fn(() => true),
+      browserDirectAction: vi.fn(async () => ({ ok: true })),
     };
 
     const dispatch = createDesktopCommandDispatcher(handlers);
@@ -166,37 +166,37 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     });
     await dispatch("unity_native_surface_update_rect", { rect: sampleRect });
     await dispatch("unity_native_surface_detach");
-    await dispatch("ego_browser_get_bridge_info");
-    await dispatch("ego_browser_set_slot_bounds", {
+    await dispatch("browser_get_bridge_info");
+    await dispatch("browser_set_slot_bounds", {
       bounds: { x: 10, y: 20, width: 400, height: 600, visible: true },
     });
-    await dispatch("ego_browser_freeze_for_overlay", { seq: 1 });
-    await dispatch("ego_browser_restore_from_overlay", {
+    await dispatch("browser_freeze_for_overlay", { seq: 1 });
+    await dispatch("browser_restore_from_overlay", {
       seq: 2,
       bounds: { x: 10, y: 20, width: 400, height: 600, visible: true },
     });
-    await dispatch("ego_browser_set_devtools", {
+    await dispatch("browser_set_devtools", {
       open: true,
       bounds: { x: 10, y: 400, width: 400, height: 220, visible: true },
     });
-    await dispatch("ego_browser_direct_action", { action: "stop" });
+    await dispatch("browser_direct_action", { action: "stop" });
 
     expect(handlers.setTrayBadge).toHaveBeenCalledWith(4);
     expect(handlers.sendNativeNotification).toHaveBeenCalledWith("Hi", "Ready");
     expect(handlers.setWindowAppearance).toHaveBeenCalledWith("dark", "#1f1f1f");
     expect(handlers.unityAttach).toHaveBeenCalledTimes(2);
     expect(handlers.unityUpdateRect).toHaveBeenCalledWith(sampleRect);
-    expect(handlers.egoBrowserSetSlotBounds).toHaveBeenCalledTimes(1);
-    expect(handlers.egoBrowserFreezeForOverlay).toHaveBeenCalledWith(1);
-    expect(handlers.egoBrowserRestoreFromOverlay).toHaveBeenCalledWith(2, {
+    expect(handlers.browserSetSlotBounds).toHaveBeenCalledTimes(1);
+    expect(handlers.browserFreezeForOverlay).toHaveBeenCalledWith(1);
+    expect(handlers.browserRestoreFromOverlay).toHaveBeenCalledWith(2, {
       x: 10,
       y: 20,
       width: 400,
       height: 600,
       visible: true,
     });
-    expect(handlers.egoBrowserSetDevTools).toHaveBeenCalledTimes(1);
-    expect(handlers.egoBrowserDirectAction).toHaveBeenCalledWith({ action: "stop" });
+    expect(handlers.browserSetDevTools).toHaveBeenCalledTimes(1);
+    expect(handlers.browserDirectAction).toHaveBeenCalledWith({ action: "stop" });
     await expect(dispatch("exec_shell")).rejects.toThrow(/Disallowed/);
   });
 

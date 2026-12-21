@@ -9,6 +9,10 @@ import {
   session,
   type MenuItemConstructorOptions,
 } from "electron";
+import {
+  BUILTIN_ELECTRON_BROWSER_PLUGIN_ID,
+  migrateLegacyElectronBrowserDataDir,
+} from "./browser-data-migration.js";
 import type {
   ElectronBrowserDevToolsArgs,
   ElectronBrowserDirectActionArgs,
@@ -405,17 +409,18 @@ export class ElectronBrowserManager {
     factory?: ElectronBrowserRuntimeFactory;
     suppressPopupShow?: boolean;
   }) {
+    migrateLegacyElectronBrowserDataDir(opts.userDataDir);
     this.profileDir = path.join(
       opts.userDataDir,
       "plugins",
-      "gs.ego-browser",
+      BUILTIN_ELECTRON_BROWSER_PLUGIN_ID,
       "profiles",
       "default",
     );
     this.downloadsDir = path.join(
       opts.userDataDir,
       "plugins",
-      "gs.ego-browser",
+      BUILTIN_ELECTRON_BROWSER_PLUGIN_ID,
       "downloads",
     );
     fs.mkdirSync(this.profileDir, { recursive: true });
@@ -848,7 +853,7 @@ export class ElectronBrowserManager {
         code?: string;
         statusCode?: number;
       };
-      err.code = "EGO_TAB_NOT_FOUND";
+      err.code = "BROWSER_TAB_NOT_FOUND";
       err.statusCode = 404;
       throw err;
     }
@@ -885,7 +890,7 @@ export class ElectronBrowserManager {
   }
 
   async createIsolatedContext(spaceId: string): Promise<{ browserContextId: string }> {
-    const browserContextId = `gs-ego-isolated-${spaceId}-${crypto.randomUUID().slice(0, 6)}`;
+    const browserContextId = `gs-browser-isolated-${spaceId}-${crypto.randomUUID().slice(0, 6)}`;
     // No `persist:` prefix => ephemeral in-memory Electron session.
     const isoSession = this.factory.sessionFromPartition(browserContextId);
     this.configureSession(isoSession);

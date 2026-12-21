@@ -151,13 +151,13 @@ describe("Electron performance regressions (B1, B3, B4)", () => {
           jsonResp({
             plugins: [
               {
-                id: "gs.ego-browser",
+                id: "gs.browser",
                 enabled: true,
                 installed: true,
                 source: "local",
                 kind: "tool",
                 config: {},
-                manifest: { id: "gs.ego-browser", name: "Browser", version: "1.0.0", kind: "tool" },
+                manifest: { id: "gs.browser", name: "Browser", version: "1.0.0", kind: "tool" },
               },
             ],
           }),

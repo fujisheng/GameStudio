@@ -25,12 +25,12 @@ export const DESKTOP_COMMAND_NAMES = [
   "unity_native_surface_update_rect",
   "unity_native_surface_detach",
   // Electron native built-in browser (6)
-  "ego_browser_get_bridge_info",
-  "ego_browser_set_slot_bounds",
-  "ego_browser_freeze_for_overlay",
-  "ego_browser_restore_from_overlay",
-  "ego_browser_set_devtools",
-  "ego_browser_direct_action",
+  "browser_get_bridge_info",
+  "browser_set_slot_bounds",
+  "browser_freeze_for_overlay",
+  "browser_restore_from_overlay",
+  "browser_set_devtools",
+  "browser_direct_action",
 ] as const;
 
 export type DesktopCommandName = (typeof DESKTOP_COMMAND_NAMES)[number];
@@ -39,7 +39,7 @@ export const ALLOWED_DESKTOP_COMMANDS: ReadonlySet<string> = new Set(DESKTOP_COM
 export const DESKTOP_EVENT_NAMES = [
   "desktop-update-progress",
   "local-server-recovered",
-  "ego-browser-event",
+  "browser-event",
 ] as const;
 
 export type DesktopEventName = (typeof DESKTOP_EVENT_NAMES)[number];

@@ -1,71 +1,79 @@
 import { z } from "zod";
 
-export const EGO_BROWSER_PLUGIN_ID = "gs.ego-browser";
-export const EGO_BROWSER_API_PREFIX = "/api/plugins/gs.ego-browser";
-export const EGO_BROWSER_WS_PATH = "/ws/plugins/gs.ego-browser/stream";
-export const EGO_BROWSER_USER_SPACE_ID = "space-user";
+export const BUILTIN_BROWSER_PLUGIN_ID = "gs.browser";
+export const BUILTIN_BROWSER_API_PREFIX = "/api/plugins/gs.browser";
+export const BUILTIN_BROWSER_WS_PATH = "/ws/plugins/gs.browser/stream";
+export const BUILTIN_BROWSER_USER_SPACE_ID = "space-user";
 
-/** 内嵌浏览器视口预设 */
-export const EgoBrowserViewportPresetSchema = z.enum([
+/** 内置浏览器视口预设 */
+export const BuiltinBrowserViewportPresetSchema = z.enum([
   "desktop",
   "tablet",
   "mobile",
 ]);
-export type EgoBrowserViewportPreset = z.infer<
-  typeof EgoBrowserViewportPresetSchema
+export type BuiltinBrowserViewportPreset = z.infer<
+  typeof BuiltinBrowserViewportPresetSchema
 >;
 
 /** 插件自有独立浏览器内核准备状态 */
-export const EgoBrowserRuntimeStatusSchema = z.enum([
+export const BuiltinBrowserRuntimeStatusSchema = z.enum([
   "not_installed",
   "downloading",
   "extracting",
   "ready",
   "error",
 ]);
-export type EgoBrowserRuntimeStatus = z.infer<
-  typeof EgoBrowserRuntimeStatusSchema
+export type BuiltinBrowserRuntimeStatus = z.infer<
+  typeof BuiltinBrowserRuntimeStatusSchema
 >;
 
 /** 独立浏览器内核类型（默认使用完整 Chrome for Testing `chrome`，Electron 桌面端使用 `electron`） */
-export const EgoBrowserEngineKindSchema = z.enum([
+export const BuiltinBrowserEngineKindSchema = z.enum([
   "chrome",
   "chrome-headless-shell",
   "electron",
 ]);
-export type EgoBrowserEngineKind = z.infer<typeof EgoBrowserEngineKindSchema>;
+export type BuiltinBrowserEngineKind = z.infer<
+  typeof BuiltinBrowserEngineKindSchema
+>;
 
 /** 浏览器画面渲染模式（串流画布 vs Electron 原生直渲 WebContentsView） */
-export const EgoBrowserRenderModeSchema = z.enum(["stream", "direct"]);
-export type EgoBrowserRenderMode = z.infer<typeof EgoBrowserRenderModeSchema>;
+export const BuiltinBrowserRenderModeSchema = z.enum(["stream", "direct"]);
+export type BuiltinBrowserRenderMode = z.infer<
+  typeof BuiltinBrowserRenderModeSchema
+>;
 
 /** 浏览器底层引擎模式（独立便携 Chromium vs Electron 原生桥接） */
-export const EgoBrowserEngineModeSchema = z.enum([
+export const BuiltinBrowserEngineModeSchema = z.enum([
   "standalone-chromium",
   "electron-native",
 ]);
-export type EgoBrowserEngineMode = z.infer<typeof EgoBrowserEngineModeSchema>;
+export type BuiltinBrowserEngineMode = z.infer<
+  typeof BuiltinBrowserEngineModeSchema
+>;
 
 /** 独立浏览器启动模式（后台无头 / 可见登录窗口） */
-export const EgoBrowserLaunchModeSchema = z.enum(["headless", "headed"]);
-export type EgoBrowserLaunchMode = z.infer<typeof EgoBrowserLaunchModeSchema>;
+export const BuiltinBrowserLaunchModeSchema = z.enum(["headless", "headed"]);
+export type BuiltinBrowserLaunchMode = z.infer<
+  typeof BuiltinBrowserLaunchModeSchema
+>;
 
 /** 独立便携内核（Chrome for Testing chrome）下载源 */
-export const EgoBrowserMirrorSourceSchema = z.enum([
+export const BuiltinBrowserMirrorSourceSchema = z.enum([
   "auto",
   "npmmirror",
   "official",
   "custom",
 ]);
-export type EgoBrowserMirrorSource = z.infer<
-  typeof EgoBrowserMirrorSourceSchema
+export type BuiltinBrowserMirrorSource = z.infer<
+  typeof BuiltinBrowserMirrorSourceSchema
 >;
 
 /** 插件自有独立隔离内核状态信息（绝不引用本机已安装浏览器） */
-export const EgoBrowserRuntimeInfoSchema = z.object({
-  status: EgoBrowserRuntimeStatusSchema,
+export const BuiltinBrowserRuntimeInfoSchema = z.object({
+  status: BuiltinBrowserRuntimeStatusSchema,
   ready: z.boolean(),
-  engine: EgoBrowserEngineKindSchema.optional(),
+  engine: BuiltinBrowserEngineKindSchema.optional(),
   managedDir: z.string(),
   executablePath: z.string().nullable(),
   version: z.string().nullable(),
@@ -78,23 +86,23 @@ export const EgoBrowserRuntimeInfoSchema = z.object({
   error: z.string().nullable().default(null),
   isolationNote: z.string(),
 });
-export type EgoBrowserRuntimeInfo = z.infer<
-  typeof EgoBrowserRuntimeInfoSchema
+export type BuiltinBrowserRuntimeInfo = z.infer<
+  typeof BuiltinBrowserRuntimeInfoSchema
 >;
 
 /** 准备/下载插件自有独立便携内核请求体 */
-export const EgoBrowserProvisionBodySchema = z.object({
-  mirror: EgoBrowserMirrorSourceSchema.optional(),
+export const BuiltinBrowserProvisionBodySchema = z.object({
+  mirror: BuiltinBrowserMirrorSourceSchema.optional(),
   customMirrorUrl: z.string().trim().max(500).optional(),
   version: z.string().trim().max(64).optional(),
   forceReinstall: z.boolean().optional().default(false),
 });
-export type EgoBrowserProvisionBody = z.infer<
-  typeof EgoBrowserProvisionBodySchema
+export type BuiltinBrowserProvisionBody = z.infer<
+  typeof BuiltinBrowserProvisionBodySchema
 >;
 
-/** 内嵌浏览器标签页快照 */
-export const EgoBrowserTabSchema = z.object({
+/** 内置浏览器标签页快照 */
+export const BuiltinBrowserTabSchema = z.object({
   id: z.string(),
   title: z.string(),
   url: z.string(),
@@ -103,50 +111,54 @@ export const EgoBrowserTabSchema = z.object({
   canGoBack: z.boolean().default(false),
   canGoForward: z.boolean().default(false),
 });
-export type EgoBrowserTab = z.infer<typeof EgoBrowserTabSchema>;
+export type BuiltinBrowserTab = z.infer<typeof BuiltinBrowserTabSchema>;
 
 /** 浏览空间类型（用户自有空间 vs AI 后台空间） */
-export const EgoBrowserSpaceKindSchema = z.enum(["user", "agent"]);
-export type EgoBrowserSpaceKind = z.infer<typeof EgoBrowserSpaceKindSchema>;
+export const BuiltinBrowserSpaceKindSchema = z.enum(["user", "agent"]);
+export type BuiltinBrowserSpaceKind = z.infer<
+  typeof BuiltinBrowserSpaceKindSchema
+>;
 
 /** 浏览空间所有权状态 */
-export const EgoBrowserSpaceOwnershipSchema = z.enum([
+export const BuiltinBrowserSpaceOwnershipSchema = z.enum([
   "user",
   "agent",
   "agentDelegatedToUser",
 ]);
-export type EgoBrowserSpaceOwnership = z.infer<
-  typeof EgoBrowserSpaceOwnershipSchema
+export type BuiltinBrowserSpaceOwnership = z.infer<
+  typeof BuiltinBrowserSpaceOwnershipSchema
 >;
 
 /** 浏览空间生命周期状态 */
-export const EgoBrowserSpaceStatusSchema = z.enum([
+export const BuiltinBrowserSpaceStatusSchema = z.enum([
   "active",
   "handoff_pending",
   "finished",
 ]);
-export type EgoBrowserSpaceStatus = z.infer<typeof EgoBrowserSpaceStatusSchema>;
+export type BuiltinBrowserSpaceStatus = z.infer<
+  typeof BuiltinBrowserSpaceStatusSchema
+>;
 
 /** 独立浏览空间快照 */
-export const EgoBrowserSpaceSchema = z.object({
+export const BuiltinBrowserSpaceSchema = z.object({
   id: z.string(),
   name: z.string(),
-  kind: EgoBrowserSpaceKindSchema,
-  ownership: EgoBrowserSpaceOwnershipSchema,
-  status: EgoBrowserSpaceStatusSchema,
+  kind: BuiltinBrowserSpaceKindSchema,
+  ownership: BuiltinBrowserSpaceOwnershipSchema,
+  status: BuiltinBrowserSpaceStatusSchema,
   isolated: z.boolean().default(false),
   browserContextId: z.string().nullable().default(null),
   activeTabId: z.string().nullable(),
-  tabs: z.array(EgoBrowserTabSchema),
+  tabs: z.array(BuiltinBrowserTabSchema),
   handoffReason: z.string().nullable().default(null),
   userTakeoverActive: z.boolean().default(false),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
-export type EgoBrowserSpace = z.infer<typeof EgoBrowserSpaceSchema>;
+export type BuiltinBrowserSpace = z.infer<typeof BuiltinBrowserSpaceSchema>;
 
 /** 页面控制台日志条目 */
-export const EgoBrowserConsoleEntrySchema = z.object({
+export const BuiltinBrowserConsoleEntrySchema = z.object({
   id: z.string(),
   tabId: z.string(),
   level: z.enum(["log", "info", "warn", "error", "debug"]),
@@ -154,12 +166,12 @@ export const EgoBrowserConsoleEntrySchema = z.object({
   source: z.string().nullable().default(null),
   timestamp: z.number(),
 });
-export type EgoBrowserConsoleEntry = z.infer<
-  typeof EgoBrowserConsoleEntrySchema
+export type BuiltinBrowserConsoleEntry = z.infer<
+  typeof BuiltinBrowserConsoleEntrySchema
 >;
 
 /** 语义快照节点（支持 @ref 定向操作，人与 AI 共享） */
-export const EgoBrowserSnapshotNodeSchema = z.object({
+export const BuiltinBrowserSnapshotNodeSchema = z.object({
   ref: z.string(),
   role: z.string(),
   name: z.string(),
@@ -167,32 +179,36 @@ export const EgoBrowserSnapshotNodeSchema = z.object({
   backendDOMNodeId: z.number().int().optional(),
   interactive: z.boolean().default(false),
 });
-export type EgoBrowserSnapshotNode = z.infer<
-  typeof EgoBrowserSnapshotNodeSchema
+export type BuiltinBrowserSnapshotNode = z.infer<
+  typeof BuiltinBrowserSnapshotNodeSchema
 >;
 
 /** 页面语义快照结果 */
-export const EgoBrowserSnapshotSchema = z.object({
+export const BuiltinBrowserSnapshotSchema = z.object({
   tabId: z.string(),
   url: z.string(),
   title: z.string(),
   capturedAt: z.number(),
   text: z.string(),
-  nodes: z.array(EgoBrowserSnapshotNodeSchema),
+  nodes: z.array(BuiltinBrowserSnapshotNodeSchema),
 });
-export type EgoBrowserSnapshot = z.infer<typeof EgoBrowserSnapshotSchema>;
+export type BuiltinBrowserSnapshot = z.infer<
+  typeof BuiltinBrowserSnapshotSchema
+>;
 
-/** 内嵌浏览器视口尺寸 */
-export const EgoBrowserViewportSchema = z.object({
+/** 内置浏览器视口尺寸 */
+export const BuiltinBrowserViewportSchema = z.object({
   width: z.number().int().min(320).max(2560),
   height: z.number().int().min(240).max(1600),
   deviceScaleFactor: z.number().min(1).max(3).default(1),
-  preset: EgoBrowserViewportPresetSchema.default("desktop"),
+  preset: BuiltinBrowserViewportPresetSchema.default("desktop"),
 });
-export type EgoBrowserViewport = z.infer<typeof EgoBrowserViewportSchema>;
+export type BuiltinBrowserViewport = z.infer<
+  typeof BuiltinBrowserViewportSchema
+>;
 
-/** MCP 接入元数据 */
-export const EgoBrowserMcpInfoSchema = z.object({
+/** MCP 接入元数据（Phase B 将移除并由 gs-browser CLI 替代） */
+export const BuiltinBrowserMcpInfoSchema = z.object({
   enabled: z.boolean(),
   autoMountWorkerMcp: z.boolean(),
   serverName: z.string(),
@@ -205,43 +221,43 @@ export const EgoBrowserMcpInfoSchema = z.object({
     }),
   ),
 });
-export type EgoBrowserMcpInfo = z.infer<typeof EgoBrowserMcpInfoSchema>;
+export type BuiltinBrowserMcpInfo = z.infer<typeof BuiltinBrowserMcpInfoSchema>;
 
-/** 内嵌浏览器插件完整运行状态（严格自托管独立实例） */
-export const EgoBrowserStatusResponseSchema = z.object({
+/** 内置浏览器插件完整运行状态（严格自托管独立实例） */
+export const BuiltinBrowserStatusResponseSchema = z.object({
   pluginId: z.string(),
   pluginInstalled: z.boolean(),
   pluginEnabled: z.boolean(),
   running: z.boolean(),
   status: z.enum(["stopped", "starting", "running", "error"]),
-  mode: EgoBrowserLaunchModeSchema.optional(),
+  mode: BuiltinBrowserLaunchModeSchema.optional(),
   error: z.string().nullable(),
   instanceId: z.string().nullable(),
   cdpWsUrl: z.string().nullable(),
   profileDir: z.string(),
   profileSizeBytes: z.number().int().nonnegative().optional(),
-  runtime: EgoBrowserRuntimeInfoSchema,
+  runtime: BuiltinBrowserRuntimeInfoSchema,
   activeTabId: z.string().nullable(),
-  tabs: z.array(EgoBrowserTabSchema),
-  spaces: z.array(EgoBrowserSpaceSchema).optional(),
+  tabs: z.array(BuiltinBrowserTabSchema),
+  spaces: z.array(BuiltinBrowserSpaceSchema).optional(),
   watchedSpaceId: z.string().nullable().optional(),
   pendingHandoffCount: z.number().int().nonnegative().optional(),
-  viewport: EgoBrowserViewportSchema,
+  viewport: BuiltinBrowserViewportSchema,
   screencastActive: z.boolean(),
   connectedClients: z.number().int().nonnegative(),
   consoleCount: z.number().int().nonnegative(),
-  renderMode: EgoBrowserRenderModeSchema.optional(),
-  engineMode: EgoBrowserEngineModeSchema.optional(),
+  renderMode: BuiltinBrowserRenderModeSchema.optional(),
+  engineMode: BuiltinBrowserEngineModeSchema.optional(),
   devToolsOpen: z.boolean().optional(),
   bridgeConnected: z.boolean().optional(),
-  mcp: EgoBrowserMcpInfoSchema,
+  mcp: BuiltinBrowserMcpInfoSchema,
 });
-export type EgoBrowserStatusResponse = z.infer<
-  typeof EgoBrowserStatusResponseSchema
+export type BuiltinBrowserStatusResponse = z.infer<
+  typeof BuiltinBrowserStatusResponseSchema
 >;
 
 /** Electron 原生浏览器 loopback 桥接注册请求体 */
-export const EgoBrowserElectronBridgeRegisterBodySchema = z.object({
+export const BuiltinBrowserElectronBridgeRegisterBodySchema = z.object({
   url: z.string().trim().min(1).max(256),
   token: z.string().trim().min(16).max(256),
   bridgeId: z.string().trim().min(1).max(128),
@@ -249,47 +265,49 @@ export const EgoBrowserElectronBridgeRegisterBodySchema = z.object({
   electronVersion: z.string().trim().max(64).optional(),
   chromiumVersion: z.string().trim().max(64).optional(),
 });
-export type EgoBrowserElectronBridgeRegisterBody = z.infer<
-  typeof EgoBrowserElectronBridgeRegisterBodySchema
+export type BuiltinBrowserElectronBridgeRegisterBody = z.infer<
+  typeof BuiltinBrowserElectronBridgeRegisterBodySchema
 >;
 
 /** Electron 原生浏览器 loopback 桥接注销请求体 */
-export const EgoBrowserElectronBridgeUnregisterBodySchema = z.object({
+export const BuiltinBrowserElectronBridgeUnregisterBodySchema = z.object({
   bridgeId: z.string().trim().min(1).max(128).optional(),
 });
-export type EgoBrowserElectronBridgeUnregisterBody = z.infer<
-  typeof EgoBrowserElectronBridgeUnregisterBodySchema
+export type BuiltinBrowserElectronBridgeUnregisterBody = z.infer<
+  typeof BuiltinBrowserElectronBridgeUnregisterBodySchema
 >;
 
 /** 重置独立浏览器 Profile 响应体 */
-export const EgoBrowserResetProfileResponseSchema = z.object({
+export const BuiltinBrowserResetProfileResponseSchema = z.object({
   ok: z.literal(true),
   profileDir: z.string(),
-  status: EgoBrowserStatusResponseSchema,
+  status: BuiltinBrowserStatusResponseSchema,
 });
-export type EgoBrowserResetProfileResponse = z.infer<
-  typeof EgoBrowserResetProfileResponseSchema
+export type BuiltinBrowserResetProfileResponse = z.infer<
+  typeof BuiltinBrowserResetProfileResponseSchema
 >;
 
-/** 启动独立内嵌浏览器请求体 */
-export const EgoBrowserLaunchBodySchema = z.object({
+/** 启动独立内置浏览器请求体 */
+export const BuiltinBrowserLaunchBodySchema = z.object({
   url: z.string().trim().max(4096).optional(),
-  viewport: EgoBrowserViewportSchema.partial().optional(),
+  viewport: BuiltinBrowserViewportSchema.partial().optional(),
   autoProvision: z.boolean().optional(),
-  mode: EgoBrowserLaunchModeSchema.optional(),
+  mode: BuiltinBrowserLaunchModeSchema.optional(),
 });
-export type EgoBrowserLaunchBody = z.infer<typeof EgoBrowserLaunchBodySchema>;
+export type BuiltinBrowserLaunchBody = z.infer<
+  typeof BuiltinBrowserLaunchBodySchema
+>;
 
 /** 打开可见登录窗口请求体 */
-export const EgoBrowserLoginWindowBodySchema = z.object({
+export const BuiltinBrowserLoginWindowBodySchema = z.object({
   url: z.string().trim().max(4096).optional(),
 });
-export type EgoBrowserLoginWindowBody = z.infer<
-  typeof EgoBrowserLoginWindowBodySchema
+export type BuiltinBrowserLoginWindowBody = z.infer<
+  typeof BuiltinBrowserLoginWindowBodySchema
 >;
 
 /** Playwright 兼容 Cookie 结构 */
-export const EgoBrowserCookieSchema = z.object({
+export const BuiltinBrowserCookieSchema = z.object({
   name: z.string().min(1),
   value: z.string(),
   domain: z.string().optional(),
@@ -300,10 +318,10 @@ export const EgoBrowserCookieSchema = z.object({
   sameSite: z.enum(["Strict", "Lax", "None"]).optional(),
   url: z.string().optional(),
 });
-export type EgoBrowserCookie = z.infer<typeof EgoBrowserCookieSchema>;
+export type BuiltinBrowserCookie = z.infer<typeof BuiltinBrowserCookieSchema>;
 
 /** 单 Origin 的 localStorage 条目集合 */
-export const EgoBrowserOriginLocalStorageSchema = z.object({
+export const BuiltinBrowserOriginLocalStorageSchema = z.object({
   origin: z.string().trim().min(1),
   localStorage: z.array(
     z.object({
@@ -312,82 +330,82 @@ export const EgoBrowserOriginLocalStorageSchema = z.object({
     }),
   ),
 });
-export type EgoBrowserOriginLocalStorage = z.infer<
-  typeof EgoBrowserOriginLocalStorageSchema
+export type BuiltinBrowserOriginLocalStorage = z.infer<
+  typeof BuiltinBrowserOriginLocalStorageSchema
 >;
 
 /** Playwright 兼容 storageState.json 会话状态 */
-export const EgoBrowserStorageStateSchema = z.object({
-  cookies: z.array(EgoBrowserCookieSchema).default([]),
-  origins: z.array(EgoBrowserOriginLocalStorageSchema).default([]),
+export const BuiltinBrowserStorageStateSchema = z.object({
+  cookies: z.array(BuiltinBrowserCookieSchema).default([]),
+  origins: z.array(BuiltinBrowserOriginLocalStorageSchema).default([]),
 });
-export type EgoBrowserStorageState = z.infer<
-  typeof EgoBrowserStorageStateSchema
+export type BuiltinBrowserStorageState = z.infer<
+  typeof BuiltinBrowserStorageStateSchema
 >;
 
 /** 导出 storageState.json 请求体（仅用户 HTTP 接口） */
-export const EgoBrowserStorageExportBodySchema = z.object({
+export const BuiltinBrowserStorageExportBodySchema = z.object({
   origins: z.array(z.string().trim().min(1)).max(32).optional(),
 });
-export type EgoBrowserStorageExportBody = z.infer<
-  typeof EgoBrowserStorageExportBodySchema
+export type BuiltinBrowserStorageExportBody = z.infer<
+  typeof BuiltinBrowserStorageExportBodySchema
 >;
 
 /** 导出 storageState.json 响应体 */
-export const EgoBrowserStorageExportResponseSchema = z.object({
+export const BuiltinBrowserStorageExportResponseSchema = z.object({
   ok: z.literal(true),
   exportedAt: z.number(),
   cookieCount: z.number().int().nonnegative(),
   originCount: z.number().int().nonnegative(),
   warning: z.string(),
-  storageState: EgoBrowserStorageStateSchema,
+  storageState: BuiltinBrowserStorageStateSchema,
 });
-export type EgoBrowserStorageExportResponse = z.infer<
-  typeof EgoBrowserStorageExportResponseSchema
+export type BuiltinBrowserStorageExportResponse = z.infer<
+  typeof BuiltinBrowserStorageExportResponseSchema
 >;
 
 /** 导入 storageState.json 请求体（仅用户 HTTP 接口） */
-export const EgoBrowserStorageImportBodySchema = z.object({
-  storageState: EgoBrowserStorageStateSchema,
+export const BuiltinBrowserStorageImportBodySchema = z.object({
+  storageState: BuiltinBrowserStorageStateSchema,
   clearExisting: z.boolean().optional().default(false),
 });
-export type EgoBrowserStorageImportBody = z.infer<
-  typeof EgoBrowserStorageImportBodySchema
+export type BuiltinBrowserStorageImportBody = z.infer<
+  typeof BuiltinBrowserStorageImportBodySchema
 >;
 
 /** 导入 storageState.json 响应体 */
-export const EgoBrowserStorageImportResponseSchema = z.object({
+export const BuiltinBrowserStorageImportResponseSchema = z.object({
   ok: z.literal(true),
   importedCookies: z.number().int().nonnegative(),
   importedOrigins: z.number().int().nonnegative(),
   skippedCookies: z.number().int().nonnegative(),
   warnings: z.array(z.string()),
 });
-export type EgoBrowserStorageImportResponse = z.infer<
-  typeof EgoBrowserStorageImportResponseSchema
+export type BuiltinBrowserStorageImportResponse = z.infer<
+  typeof BuiltinBrowserStorageImportResponseSchema
 >;
 
 /** 创建 AI 后台浏览空间请求体 */
-export const EgoBrowserSpaceCreateBodySchema = z.object({
+export const BuiltinBrowserSpaceCreateBodySchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   url: z.string().trim().max(4096).optional(),
   isolated: z.boolean().optional().default(false),
   createNew: z.boolean().optional().default(false),
 });
-export type EgoBrowserSpaceCreateBody = z.infer<
-  typeof EgoBrowserSpaceCreateBodySchema
+export type BuiltinBrowserSpaceCreateBody = z.infer<
+  typeof BuiltinBrowserSpaceCreateBodySchema
 >;
 
 /** 请求人工接管浏览空间请求体 */
-export const EgoBrowserSpaceHandoffBodySchema = z.object({
+export const BuiltinBrowserSpaceHandoffBodySchema = z.object({
   reason: z.string().trim().min(1).max(1000),
 });
-export type EgoBrowserSpaceHandoffBody = z.infer<
-  typeof EgoBrowserSpaceHandoffBodySchema
+export type BuiltinBrowserSpaceHandoffBody = z.infer<
+  typeof BuiltinBrowserSpaceHandoffBodySchema
 >;
 
 /** 批处理声明式浏览器步骤（单次往返安全执行，零宿主文件系统/Node 执行） */
-export const EgoBrowserRunStepSchema = z.discriminatedUnion("action", [
+export const BuiltinBrowserRunStepSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("goto"),
     url: z.string().trim().min(1).max(4096),
@@ -425,23 +443,23 @@ export const EgoBrowserRunStepSchema = z.discriminatedUnion("action", [
     fullPage: z.boolean().optional(),
   }),
 ]);
-export type EgoBrowserRunStep = z.infer<typeof EgoBrowserRunStepSchema>;
+export type BuiltinBrowserRunStep = z.infer<typeof BuiltinBrowserRunStepSchema>;
 
 /** 批处理执行请求体 */
-export const EgoBrowserRunStepsBodySchema = z.object({
+export const BuiltinBrowserRunStepsBodySchema = z.object({
   spaceId: z.string().trim().min(1).optional(),
   spaceName: z.string().trim().min(1).max(120).optional(),
   tabId: z.string().trim().min(1).optional(),
   pageId: z.string().trim().min(1).optional(),
   stopOnError: z.boolean().optional().default(true),
-  steps: z.array(EgoBrowserRunStepSchema).min(1).max(25),
+  steps: z.array(BuiltinBrowserRunStepSchema).min(1).max(25),
 });
-export type EgoBrowserRunStepsBody = z.infer<
-  typeof EgoBrowserRunStepsBodySchema
+export type BuiltinBrowserRunStepsBody = z.infer<
+  typeof BuiltinBrowserRunStepsBodySchema
 >;
 
 /** 批处理单步执行结果 */
-export const EgoBrowserRunStepResultSchema = z.object({
+export const BuiltinBrowserRunStepResultSchema = z.object({
   index: z.number().int().nonnegative(),
   action: z.string(),
   ok: z.boolean(),
@@ -449,12 +467,12 @@ export const EgoBrowserRunStepResultSchema = z.object({
   result: z.unknown().optional(),
   error: z.string().optional(),
 });
-export type EgoBrowserRunStepResult = z.infer<
-  typeof EgoBrowserRunStepResultSchema
+export type BuiltinBrowserRunStepResult = z.infer<
+  typeof BuiltinBrowserRunStepResultSchema
 >;
 
 /** 批处理执行响应体 */
-export const EgoBrowserRunStepsResponseSchema = z.object({
+export const BuiltinBrowserRunStepsResponseSchema = z.object({
   spaceId: z.string(),
   spaceName: z.string(),
   tabId: z.string(),
@@ -462,66 +480,66 @@ export const EgoBrowserRunStepsResponseSchema = z.object({
   completedSteps: z.number().int().nonnegative(),
   totalSteps: z.number().int().nonnegative(),
   stoppedEarly: z.boolean(),
-  steps: z.array(EgoBrowserRunStepResultSchema),
+  steps: z.array(BuiltinBrowserRunStepResultSchema),
 });
-export type EgoBrowserRunStepsResponse = z.infer<
-  typeof EgoBrowserRunStepsResponseSchema
+export type BuiltinBrowserRunStepsResponse = z.infer<
+  typeof BuiltinBrowserRunStepsResponseSchema
 >;
 
 /** 导航请求体 */
-export const EgoBrowserNavigateBodySchema = z.object({
+export const BuiltinBrowserNavigateBodySchema = z.object({
   url: z.string().trim().min(1).max(4096),
   tabId: z.string().trim().min(1).optional(),
   spaceId: z.string().trim().min(1).optional(),
 });
-export type EgoBrowserNavigateBody = z.infer<
-  typeof EgoBrowserNavigateBodySchema
+export type BuiltinBrowserNavigateBody = z.infer<
+  typeof BuiltinBrowserNavigateBodySchema
 >;
 
 /** 新建标签页请求体 */
-export const EgoBrowserCreateTabBodySchema = z.object({
+export const BuiltinBrowserCreateTabBodySchema = z.object({
   url: z.string().trim().max(4096).optional(),
   spaceId: z.string().trim().min(1).optional(),
 });
-export type EgoBrowserCreateTabBody = z.infer<
-  typeof EgoBrowserCreateTabBodySchema
+export type BuiltinBrowserCreateTabBody = z.infer<
+  typeof BuiltinBrowserCreateTabBodySchema
 >;
 
 /** 视口调整请求体 */
-export const EgoBrowserViewportBodySchema = z.object({
+export const BuiltinBrowserViewportBodySchema = z.object({
   width: z.number().int().min(320).max(2560),
   height: z.number().int().min(240).max(1600),
   deviceScaleFactor: z.number().min(1).max(3).optional(),
-  preset: EgoBrowserViewportPresetSchema.optional(),
+  preset: BuiltinBrowserViewportPresetSchema.optional(),
   tabId: z.string().trim().min(1).optional(),
   spaceId: z.string().trim().min(1).optional(),
 });
-export type EgoBrowserViewportBody = z.infer<
-  typeof EgoBrowserViewportBodySchema
+export type BuiltinBrowserViewportBody = z.infer<
+  typeof BuiltinBrowserViewportBodySchema
 >;
 
 /** 脚本求值请求体 */
-export const EgoBrowserEvaluateBodySchema = z.object({
+export const BuiltinBrowserEvaluateBodySchema = z.object({
   expression: z.string().min(1).max(32_768),
   tabId: z.string().trim().min(1).optional(),
   spaceId: z.string().trim().min(1).optional(),
   awaitPromise: z.boolean().optional().default(true),
 });
-export type EgoBrowserEvaluateBody = z.infer<
-  typeof EgoBrowserEvaluateBodySchema
+export type BuiltinBrowserEvaluateBody = z.infer<
+  typeof BuiltinBrowserEvaluateBodySchema
 >;
 
 /** 原始 CDP 指令请求体 */
-export const EgoBrowserCdpBodySchema = z.object({
+export const BuiltinBrowserCdpBodySchema = z.object({
   method: z.string().trim().min(1).max(128),
   params: z.record(z.unknown()).optional(),
   tabId: z.string().trim().min(1).optional(),
   spaceId: z.string().trim().min(1).optional(),
 });
-export type EgoBrowserCdpBody = z.infer<typeof EgoBrowserCdpBodySchema>;
+export type BuiltinBrowserCdpBody = z.infer<typeof BuiltinBrowserCdpBodySchema>;
 
 /** 语义元素交互请求体（点击/填充/按键/滚动） */
-export const EgoBrowserInteractBodySchema = z.object({
+export const BuiltinBrowserInteractBodySchema = z.object({
   action: z.enum(["click", "fill", "press_key", "scroll"]),
   target: z.string().trim().min(1).max(512).optional(),
   value: z.string().max(16_384).optional(),
@@ -530,12 +548,12 @@ export const EgoBrowserInteractBodySchema = z.object({
   tabId: z.string().trim().min(1).optional(),
   spaceId: z.string().trim().min(1).optional(),
 });
-export type EgoBrowserInteractBody = z.infer<
-  typeof EgoBrowserInteractBodySchema
+export type BuiltinBrowserInteractBody = z.infer<
+  typeof BuiltinBrowserInteractBodySchema
 >;
 
-/** 前端 -> 服务端内嵌浏览器 WS 控制消息 */
-export const EgoBrowserClientWsMessageSchema = z.discriminatedUnion("type", [
+/** 前端 -> 服务端内置浏览器 WS 控制消息 */
+export const BuiltinBrowserClientWsMessageSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("mouse"),
     eventType: z.enum([
@@ -571,7 +589,7 @@ export const EgoBrowserClientWsMessageSchema = z.discriminatedUnion("type", [
     width: z.number().int().min(320).max(2560),
     height: z.number().int().min(240).max(1600),
     deviceScaleFactor: z.number().min(1).max(3).optional(),
-    preset: EgoBrowserViewportPresetSchema.optional(),
+    preset: BuiltinBrowserViewportPresetSchema.optional(),
   }),
   z.object({
     type: z.literal("watch_space"),
@@ -581,12 +599,12 @@ export const EgoBrowserClientWsMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("ping"),
   }),
 ]);
-export type EgoBrowserClientWsMessage = z.infer<
-  typeof EgoBrowserClientWsMessageSchema
+export type BuiltinBrowserClientWsMessage = z.infer<
+  typeof BuiltinBrowserClientWsMessageSchema
 >;
 
-/** 服务端 -> 前端内嵌浏览器 WS 实时事件 */
-export const EgoBrowserServerWsEventSchema = z.discriminatedUnion("type", [
+/** 服务端 -> 前端内置浏览器 WS 实时事件 */
+export const BuiltinBrowserServerWsEventSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("frame"),
     tabId: z.string(),
@@ -598,17 +616,17 @@ export const EgoBrowserServerWsEventSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("state"),
-    status: EgoBrowserStatusResponseSchema,
+    status: BuiltinBrowserStatusResponseSchema,
   }),
   z.object({
     type: z.literal("space_handoff"),
-    space: EgoBrowserSpaceSchema,
+    space: BuiltinBrowserSpaceSchema,
     reason: z.string(),
     timestamp: z.number(),
   }),
   z.object({
     type: z.literal("console"),
-    entry: EgoBrowserConsoleEntrySchema,
+    entry: BuiltinBrowserConsoleEntrySchema,
   }),
   z.object({
     type: z.literal("error"),
@@ -620,6 +638,6 @@ export const EgoBrowserServerWsEventSchema = z.discriminatedUnion("type", [
     timestamp: z.number(),
   }),
 ]);
-export type EgoBrowserServerWsEvent = z.infer<
-  typeof EgoBrowserServerWsEventSchema
+export type BuiltinBrowserServerWsEvent = z.infer<
+  typeof BuiltinBrowserServerWsEventSchema
 >;

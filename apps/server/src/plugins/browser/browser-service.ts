@@ -2,44 +2,44 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  EGO_BROWSER_API_PREFIX,
-  EGO_BROWSER_PLUGIN_ID,
-  EGO_BROWSER_USER_SPACE_ID,
-  EgoBrowserRunStepsBodySchema,
-  type EgoBrowserCdpBody,
-  type EgoBrowserClientWsMessage,
-  type EgoBrowserConsoleEntry,
-  type EgoBrowserCreateTabBody,
-  type EgoBrowserElectronBridgeRegisterBody,
-  type EgoBrowserEvaluateBody,
-  type EgoBrowserInteractBody,
-  type EgoBrowserLaunchBody,
-  type EgoBrowserLaunchMode,
-  type EgoBrowserMcpInfo,
-  type EgoBrowserMirrorSource,
-  type EgoBrowserNavigateBody,
-  type EgoBrowserOriginLocalStorage,
-  type EgoBrowserProvisionBody,
-  type EgoBrowserRunStep,
-  type EgoBrowserRunStepResult,
-  type EgoBrowserRunStepsBody,
-  type EgoBrowserRunStepsResponse,
-  type EgoBrowserRuntimeInfo,
-  type EgoBrowserServerWsEvent,
-  type EgoBrowserSnapshot,
-  type EgoBrowserSnapshotNode,
-  type EgoBrowserSpace,
-  type EgoBrowserSpaceKind,
-  type EgoBrowserSpaceOwnership,
-  type EgoBrowserSpaceStatus,
-  type EgoBrowserStatusResponse,
-  type EgoBrowserStorageExportBody,
-  type EgoBrowserStorageExportResponse,
-  type EgoBrowserStorageImportBody,
-  type EgoBrowserStorageImportResponse,
-  type EgoBrowserTab,
-  type EgoBrowserViewport,
-  type EgoBrowserViewportPreset,
+  BUILTIN_BROWSER_API_PREFIX,
+  BUILTIN_BROWSER_PLUGIN_ID,
+  BUILTIN_BROWSER_USER_SPACE_ID,
+  BuiltinBrowserRunStepsBodySchema,
+  type BuiltinBrowserCdpBody,
+  type BuiltinBrowserClientWsMessage,
+  type BuiltinBrowserConsoleEntry,
+  type BuiltinBrowserCreateTabBody,
+  type BuiltinBrowserElectronBridgeRegisterBody,
+  type BuiltinBrowserEvaluateBody,
+  type BuiltinBrowserInteractBody,
+  type BuiltinBrowserLaunchBody,
+  type BuiltinBrowserLaunchMode,
+  type BuiltinBrowserMcpInfo,
+  type BuiltinBrowserMirrorSource,
+  type BuiltinBrowserNavigateBody,
+  type BuiltinBrowserOriginLocalStorage,
+  type BuiltinBrowserProvisionBody,
+  type BuiltinBrowserRunStep,
+  type BuiltinBrowserRunStepResult,
+  type BuiltinBrowserRunStepsBody,
+  type BuiltinBrowserRunStepsResponse,
+  type BuiltinBrowserRuntimeInfo,
+  type BuiltinBrowserServerWsEvent,
+  type BuiltinBrowserSnapshot,
+  type BuiltinBrowserSnapshotNode,
+  type BuiltinBrowserSpace,
+  type BuiltinBrowserSpaceKind,
+  type BuiltinBrowserSpaceOwnership,
+  type BuiltinBrowserSpaceStatus,
+  type BuiltinBrowserStatusResponse,
+  type BuiltinBrowserStorageExportBody,
+  type BuiltinBrowserStorageExportResponse,
+  type BuiltinBrowserStorageImportBody,
+  type BuiltinBrowserStorageImportResponse,
+  type BuiltinBrowserTab,
+  type BuiltinBrowserViewport,
+  type BuiltinBrowserViewportPreset,
 } from "@gamestudio/protocol";
 import type { SessionRole } from "../../scheduling/runtime-driver.js";
 import { ServiceError } from "../../services/json-helpers.js";
@@ -69,12 +69,12 @@ import {
   buildLocatorResolveExpression,
   buildSemanticSnapshotFromAxTree,
   normalizeCdpCookiesToStorageState,
-  parseEgoLocator,
+  parseBrowserLocator,
   resolveCdpKeyEventParams,
 } from "./sdk-helpers.js";
 
 const VIEWPORT_PRESETS: Record<
-  EgoBrowserViewportPreset,
+  BuiltinBrowserViewportPreset,
   { width: number; height: number; deviceScaleFactor: number }
 > = {
   desktop: { width: 1280, height: 800, deviceScaleFactor: 1 },
@@ -85,34 +85,34 @@ const VIEWPORT_PRESETS: Record<
 const MAX_CONSOLE_ENTRIES = 200;
 const MAX_FINISHED_SPACES = 5;
 const IDLE_STOP_TIMEOUT_MS = 30 * 60 * 1000;
-const USER_SPACE_ID = EGO_BROWSER_USER_SPACE_ID;
+const USER_SPACE_ID = BUILTIN_BROWSER_USER_SPACE_ID;
 const USER_SPACE_NAME = "我的空间";
 const STORAGE_EXPORT_WARNING =
   "该文件包含登录会话 Cookie 与本地存储凭证，请妥善保管，切勿上传到公开仓库或分享给他人。";
 
-const EGO_MCP_ALLOWED_PROMPT_ROLES = new Set<SessionRole>([
+const BROWSER_MCP_ALLOWED_PROMPT_ROLES = new Set<SessionRole>([
   "worker",
   "explorer",
   "integrator",
 ]);
 
-const EGO_MCP_PROMPT_HINT = [
-  "### 独立后台浏览器（gs-ego-browser MCP）",
+const BROWSER_MCP_PROMPT_HINT = [
+  "### 内置后台浏览器（gs-browser）",
   "- 你拥有独立的后台浏览空间（与用户「我的空间」完全隔离，但默认共享插件隔离 Profile 中已导入的登录态/Cookie）；请不要尝试操作或关闭用户空间。",
-  "- 优先使用 `ego_browser_run_steps` 在单次调用中批量完成 goto / waitForSelector / fill / click / evaluate / snapshot / screenshot；如需多任务并行可先调用 `ego_browser_space_open`。",
-  "- 遇到登录墙、验证码（CAPTCHA）、2FA 或人工确认时，请立即调用 `ego_browser_space_handoff`（说明原因）交由用户接管，切勿猜测或硬编码凭据。",
-  "- 验证完毕后调用 `ego_browser_space_finish` 释放你创建的后台空间标签页。",
+  "- 优先使用 `browser_run_steps` 在单次调用中批量完成 goto / waitForSelector / fill / click / evaluate / snapshot / screenshot；如需多任务并行可先调用 `browser_space_open`。",
+  "- 遇到登录墙、验证码（CAPTCHA）、2FA 或人工确认时，请立即调用 `browser_space_handoff`（说明原因）交由用户接管，切勿猜测或硬编码凭据。",
+  "- 验证完毕后调用 `browser_space_finish` 释放你创建的后台空间标签页。",
 ].join("\n");
 
-export interface EgoBrowserPluginHooks {
+export interface BuiltinBrowserPluginHooks {
   fetchFn?: typeof fetch;
   extractZipFn?: (zipPath: string, destDir: string) => Promise<void>;
-  inspectRuntimeOverride?: () => EgoBrowserRuntimeInfo;
+  inspectRuntimeOverride?: () => BuiltinBrowserRuntimeInfo;
   launchRuntime?: (opts: {
     executablePath: string;
     initialUrl: string;
-    viewport: EgoBrowserViewport;
-    mode?: EgoBrowserLaunchMode;
+    viewport: BuiltinBrowserViewport;
+    mode?: BuiltinBrowserLaunchMode;
     onExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
   }) => Promise<LaunchedIsolatedBrowser>;
 }
@@ -126,15 +126,15 @@ interface ManagedTabRuntime {
   loading: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
-  snapshotNodes: Map<string, EgoBrowserSnapshotNode>;
+  snapshotNodes: Map<string, BuiltinBrowserSnapshotNode>;
 }
 
 interface ManagedSpaceRuntime {
   id: string;
   name: string;
-  kind: EgoBrowserSpaceKind;
-  ownership: EgoBrowserSpaceOwnership;
-  status: EgoBrowserSpaceStatus;
+  kind: BuiltinBrowserSpaceKind;
+  ownership: BuiltinBrowserSpaceOwnership;
+  status: BuiltinBrowserSpaceStatus;
   isolated: boolean;
   browserContextId: string | null;
   activeTabId: string | null;
@@ -146,7 +146,7 @@ interface ManagedSpaceRuntime {
 }
 
 interface ClientSubscription {
-  listener: (event: EgoBrowserServerWsEvent) => void;
+  listener: (event: BuiltinBrowserServerWsEvent) => void;
   eventsOnly: boolean;
 }
 
@@ -156,28 +156,28 @@ interface McpToolDefinition {
   inputSchema: Record<string, unknown>;
 }
 
-const EGO_SPACE_TARGET_PROPS = {
+const BROWSER_SPACE_TARGET_PROPS = {
   spaceId: { type: "string", description: "可选：目标 AI 后台空间 ID（禁止指定用户空间 space-user）" },
   spaceName: { type: "string", description: "可选：目标 AI 后台空间名称（不存在时自动创建）" },
   tabId: { type: "string", description: "可选：目标标签页 ID" },
   pageId: { type: "string", description: "可选：tabId 别名" },
 };
 
-const EGO_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
+const BROWSER_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
   {
-    name: "ego_browser_status",
+    name: "browser_status",
     description:
       "查询插件自有独立浏览器实例状态、当前空间列表、视口与隔离内核信息。",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
-    name: "ego_browser_space_list",
+    name: "browser_space_list",
     description:
       "列出所有浏览空间（包含我的空间与 AI 后台空间）、所有权、接管状态及标签页。",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
-    name: "ego_browser_space_open",
+    name: "browser_space_open",
     description:
       "创建或复用一个 AI 后台浏览空间（默认共享插件隔离 Profile 登录态，不抢占用户焦点或标签页）。",
     inputSchema: {
@@ -197,7 +197,7 @@ const EGO_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     },
   },
   {
-    name: "ego_browser_space_handoff",
+    name: "browser_space_handoff",
     description:
       "遇到登录墙、CAPTCHA、2FA 或人工确认时，将当前 AI 空间移交用户接管，并发送实时提醒。",
     inputSchema: {
@@ -211,7 +211,7 @@ const EGO_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     },
   },
   {
-    name: "ego_browser_space_finish",
+    name: "browser_space_finish",
     description:
       "结束并清理指定 AI 后台空间及其全部标签页（绝不会关闭用户「我的空间」标签页）。",
     inputSchema: {
@@ -223,13 +223,13 @@ const EGO_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     },
   },
   {
-    name: "ego_browser_run_steps",
+    name: "browser_run_steps",
     description:
       "在单次 MCP 往返内按顺序执行一组声明式浏览器步骤（goto / waitForSelector / click / fill / pressKey / evaluate / snapshot / screenshot），零宿主文件系统或 Node 执行。",
     inputSchema: {
       type: "object",
       properties: {
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
         stopOnError: { type: "boolean", description: "默认 true：某一步失败后立即停止" },
         steps: {
           type: "array",
@@ -270,121 +270,121 @@ const EGO_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     },
   },
   {
-    name: "ego_browser_navigate",
+    name: "browser_navigate",
     description:
       "在 AI 后台浏览空间中导航至目标 URL（默认自动创建/复用调用方专属后台空间，绝不影响用户空间）。",
     inputSchema: {
       type: "object",
       properties: {
         url: { type: "string", description: "目标 URL（支持 http/https/about:blank）" },
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
       },
       required: ["url"],
     },
   },
   {
-    name: "ego_browser_tabs",
+    name: "browser_tabs",
     description: "管理 AI 后台空间内的标签页：list / create / activate / close（严禁关闭用户空间标签页）。",
     inputSchema: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["list", "create", "activate", "close"] },
         url: { type: "string", description: "action=create 时的初始 URL" },
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
       },
       required: ["action"],
     },
   },
   {
-    name: "ego_browser_snapshot",
+    name: "browser_snapshot",
     description: "抓取 AI 后台空间页面的无障碍语义 DOM 快照，返回带 @ref 的可交互节点。",
     inputSchema: {
       type: "object",
       properties: {
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
       },
     },
   },
   {
-    name: "ego_browser_click",
+    name: "browser_click",
     description: "在 AI 后台空间通过 @ref（例如 @e1）、role=/text=/href= 或 CSS 选择器点击页面元素。",
     inputSchema: {
       type: "object",
       properties: {
         target: { type: "string", description: "@ref、语义定位器或 CSS 选择器" },
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
       },
       required: ["target"],
     },
   },
   {
-    name: "ego_browser_fill",
+    name: "browser_fill",
     description: "在 AI 后台空间聚焦并向目标输入框（@ref、语义定位器或 CSS 选择器）填入文本。",
     inputSchema: {
       type: "object",
       properties: {
         target: { type: "string", description: "@ref、语义定位器或 CSS 选择器" },
         value: { type: "string", description: "输入文本" },
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
       },
       required: ["target", "value"],
     },
   },
   {
-    name: "ego_browser_press_key",
+    name: "browser_press_key",
     description: "向 AI 后台空间页面发送键盘按键（例如 Enter、Escape、Tab、Space）。",
     inputSchema: {
       type: "object",
       properties: {
         key: { type: "string", description: "按键名" },
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
       },
       required: ["key"],
     },
   },
   {
-    name: "ego_browser_screenshot",
+    name: "browser_screenshot",
     description: "对 AI 后台空间页面执行 PNG 截图并返回保存路径（插件隔离目录）。",
     inputSchema: {
       type: "object",
       properties: {
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
         fullPage: { type: "boolean", description: "是否整页截图" },
       },
     },
   },
   {
-    name: "ego_browser_evaluate",
+    name: "browser_evaluate",
     description: "在 AI 后台空间页面上下文执行 JS 表达式并返回序列化结果。",
     inputSchema: {
       type: "object",
       properties: {
         expression: { type: "string", description: "JavaScript 表达式" },
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
       },
       required: ["expression"],
     },
   },
   {
-    name: "ego_browser_cdp",
+    name: "browser_cdp",
     description: "向 AI 后台空间页面会话发送受控 Chrome DevTools Protocol 指令（禁止清空全库、导出 Cookie 或越权操控 Target/Screencast）。",
     inputSchema: {
       type: "object",
       properties: {
         method: { type: "string", description: "CDP 方法名" },
         params: { type: "object", description: "可选参数" },
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
       },
       required: ["method"],
     },
   },
   {
-    name: "ego_browser_console",
+    name: "browser_console",
     description: "读取指定 AI 后台空间最近捕获的页面控制台日志（log / warn / error / exception）。",
     inputSchema: {
       type: "object",
       properties: {
-        ...EGO_SPACE_TARGET_PROPS,
+        ...BROWSER_SPACE_TARGET_PROPS,
         limit: { type: "number", description: "返回条数上限" },
         clear: { type: "boolean", description: "读取后是否清空该空间日志" },
       },
@@ -393,15 +393,15 @@ const EGO_MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
 ];
 
 /** 插件自有独立浏览器核心服务：支持 Standalone Chromium 与 Electron 原生直渲双引擎适配器 */
-export class EgoBrowserPluginService {
+export class BuiltinBrowserPluginService {
   readonly runtimeManager: ManagedChromiumRuntimeManager;
-  private readonly hooks: EgoBrowserPluginHooks;
+  private readonly hooks: BuiltinBrowserPluginHooks;
   private readonly standaloneAdapter: StandaloneChromiumAdapter;
   private electronAdapter: ElectronNativeBrowserAdapter | null = null;
   private activeAdapter: BrowserEngineAdapter;
 
   private runtimeStatus: "stopped" | "starting" | "running" | "error" = "stopped";
-  private launchMode: EgoBrowserLaunchMode = "headless";
+  private launchMode: BuiltinBrowserLaunchMode = "headless";
   private intentionalStop = false;
   private lastError: string | null = null;
   private tabs = new Map<string, ManagedTabRuntime>();
@@ -412,21 +412,21 @@ export class EgoBrowserPluginService {
     resumeUrl?: string;
   } | null = null;
   private activeTabId: string | null = null;
-  private viewport: EgoBrowserViewport = {
+  private viewport: BuiltinBrowserViewport = {
     ...VIEWPORT_PRESETS.desktop,
     preset: "desktop",
   };
-  private consoleEntries: EgoBrowserConsoleEntry[] = [];
+  private consoleEntries: BuiltinBrowserConsoleEntry[] = [];
   private subscriptions = new Set<ClientSubscription>();
   private badgeEmitter: ((badge: StudioPluginUtilityBadgeUpdate) => void) | null = null;
   private lastEmittedBadgeCount = -1;
-  private launchingPromise: Promise<EgoBrowserStatusResponse> | null = null;
+  private launchingPromise: Promise<BuiltinBrowserStatusResponse> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     pluginDataDir: string,
     private readonly studioPluginService: StudioPluginService,
-    hooks: EgoBrowserPluginHooks = {},
+    hooks: BuiltinBrowserPluginHooks = {},
   ) {
     this.hooks = hooks;
     this.ensureUserSpace();
@@ -502,8 +502,8 @@ export class EgoBrowserPluginService {
   }
 
   async registerElectronBridge(
-    input: EgoBrowserElectronBridgeRegisterBody,
-  ): Promise<EgoBrowserStatusResponse> {
+    input: BuiltinBrowserElectronBridgeRegisterBody,
+  ): Promise<BuiltinBrowserStatusResponse> {
     const adapter = new ElectronNativeBrowserAdapter(
       input,
       this.createEngineCallbacks(),
@@ -588,7 +588,7 @@ export class EgoBrowserPluginService {
     return this.getStatus();
   }
 
-  async unregisterElectronBridge(bridgeId?: string): Promise<EgoBrowserStatusResponse> {
+  async unregisterElectronBridge(bridgeId?: string): Promise<BuiltinBrowserStatusResponse> {
     if (!this.electronAdapter) {
       return this.getStatus();
     }
@@ -665,8 +665,8 @@ export class EgoBrowserPluginService {
 
   getMcpPromptHint(role: SessionRole): string | null {
     if (!this.shouldAutoMountWorkerMcp()) return null;
-    if (!EGO_MCP_ALLOWED_PROMPT_ROLES.has(role)) return null;
-    return EGO_MCP_PROMPT_HINT;
+    if (!BROWSER_MCP_ALLOWED_PROMPT_ROLES.has(role)) return null;
+    return BROWSER_MCP_PROMPT_HINT;
   }
 
   private ensureUserSpace(): ManagedSpaceRuntime {
@@ -707,7 +707,7 @@ export class EgoBrowserPluginService {
     return out;
   }
 
-  private serializeSpace(space: ManagedSpaceRuntime): EgoBrowserSpace {
+  private serializeSpace(space: ManagedSpaceRuntime): BuiltinBrowserSpace {
     const spaceTabs = this.getTabsInSpace(space.id);
     const activeId =
       space.activeTabId && spaceTabs.some((t) => t.targetId === space.activeTabId)
@@ -768,7 +768,7 @@ export class EgoBrowserPluginService {
     }
   }
 
-  listSpaces(): EgoBrowserSpace[] {
+  listSpaces(): BuiltinBrowserSpace[] {
     const userSpace = this.ensureUserSpace();
     const activeAgents: ManagedSpaceRuntime[] = [];
     const finishedAgents: ManagedSpaceRuntime[] = [];
@@ -864,11 +864,11 @@ export class EgoBrowserPluginService {
   }
 
   private getPluginConfig(): Record<string, unknown> {
-    return this.studioPluginService.getPlugin(EGO_BROWSER_PLUGIN_ID)?.config ?? {};
+    return this.studioPluginService.getPlugin(BUILTIN_BROWSER_PLUGIN_ID)?.config ?? {};
   }
 
   isPluginActive(): boolean {
-    return this.studioPluginService.isPluginActive(EGO_BROWSER_PLUGIN_ID);
+    return this.studioPluginService.isPluginActive(BUILTIN_BROWSER_PLUGIN_ID);
   }
 
   shouldAutoMountWorkerMcp(): boolean {
@@ -879,14 +879,14 @@ export class EgoBrowserPluginService {
   assertPluginActive(): void {
     if (!this.isPluginActive()) {
       throw new ServiceError(
-        "「Ego Light 内嵌浏览器」插件未安装或已禁用，请在设置中心的「插件与扩展」中安装并启用。",
+        "「内置浏览器」插件未安装或已禁用，请在设置中心的「插件与扩展」中安装并启用。",
         403,
         "PLUGIN_DISABLED",
       );
     }
   }
 
-  private getRuntimeInfo(): EgoBrowserRuntimeInfo {
+  private getRuntimeInfo(): BuiltinBrowserRuntimeInfo {
     return this.activeAdapter.getRuntimeInfo();
   }
 
@@ -904,25 +904,25 @@ export class EgoBrowserPluginService {
     }
   }
 
-  getMcpInfo(): EgoBrowserMcpInfo {
+  getMcpInfo(): BuiltinBrowserMcpInfo {
     const active = this.isPluginActive();
     const autoMount = this.shouldAutoMountWorkerMcp();
     return {
       enabled: active,
       autoMountWorkerMcp: autoMount,
-      serverName: "gs-ego-browser",
-      httpEndpointPath: `${EGO_BROWSER_API_PREFIX}/mcp`,
-      toolCount: EGO_MCP_TOOLS.length,
-      tools: EGO_MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
+      serverName: "gs-browser",
+      httpEndpointPath: `${BUILTIN_BROWSER_API_PREFIX}/mcp`,
+      toolCount: BROWSER_MCP_TOOLS.length,
+      tools: BROWSER_MCP_TOOLS.map((t) => ({ name: t.name, description: t.description })),
     };
   }
 
-  getStatus(): EgoBrowserStatusResponse {
+  getStatus(): BuiltinBrowserStatusResponse {
     this.syncViewportFromConfig();
-    const rec = this.studioPluginService.getPlugin(EGO_BROWSER_PLUGIN_ID);
+    const rec = this.studioPluginService.getPlugin(BUILTIN_BROWSER_PLUGIN_ID);
     const activeWatchedTab = this.syncWatchedActiveTab();
     const watchedSpace = this.spaces.get(this.watchedSpaceId) ?? this.ensureUserSpace();
-    const tabs: EgoBrowserTab[] = this.getTabsInSpace(watchedSpace.id).map((t) => ({
+    const tabs: BuiltinBrowserTab[] = this.getTabsInSpace(watchedSpace.id).map((t) => ({
       id: t.targetId,
       title: t.title,
       url: t.url,
@@ -935,7 +935,7 @@ export class EgoBrowserPluginService {
     const pendingHandoffCount = this.getPendingHandoffCount();
 
     return {
-      pluginId: EGO_BROWSER_PLUGIN_ID,
+      pluginId: BUILTIN_BROWSER_PLUGIN_ID,
       pluginInstalled: Boolean(rec?.installed),
       pluginEnabled: Boolean(rec?.installed && rec?.enabled),
       running: this.runtimeStatus === "running" && this.activeAdapter.isRunning(),
@@ -965,14 +965,14 @@ export class EgoBrowserPluginService {
   }
 
   async provisionRuntime(
-    body: EgoBrowserProvisionBody = { forceReinstall: false },
-  ): Promise<EgoBrowserStatusResponse> {
+    body: BuiltinBrowserProvisionBody = { forceReinstall: false },
+  ): Promise<BuiltinBrowserStatusResponse> {
     this.assertPluginActive();
     const cfg = this.getPluginConfig();
     const mirror = (body.mirror ??
       (typeof cfg.runtimeMirror === "string"
-        ? (cfg.runtimeMirror as EgoBrowserMirrorSource)
-        : "auto")) as EgoBrowserMirrorSource;
+        ? (cfg.runtimeMirror as BuiltinBrowserMirrorSource)
+        : "auto")) as BuiltinBrowserMirrorSource;
     const customMirrorUrl =
       body.customMirrorUrl ??
       (typeof cfg.customMirrorUrl === "string" ? cfg.customMirrorUrl : undefined);
@@ -990,7 +990,7 @@ export class EgoBrowserPluginService {
     return this.getStatus();
   }
 
-  async removeRuntime(): Promise<EgoBrowserStatusResponse> {
+  async removeRuntime(): Promise<BuiltinBrowserStatusResponse> {
     this.assertPluginActive();
     await this.stop();
     await this.activeAdapter.removeRuntime();
@@ -1001,7 +1001,7 @@ export class EgoBrowserPluginService {
   async resetProfile(): Promise<{
     ok: true;
     profileDir: string;
-    status: EgoBrowserStatusResponse;
+    status: BuiltinBrowserStatusResponse;
   }> {
     this.assertPluginActive();
     await this.stop();
@@ -1045,7 +1045,7 @@ export class EgoBrowserPluginService {
     this.idleTimer.unref?.();
   }
 
-  async openLoginWindow(url?: string): Promise<EgoBrowserStatusResponse> {
+  async openLoginWindow(url?: string): Promise<BuiltinBrowserStatusResponse> {
     this.assertPluginActive();
     if (this.activeAdapter.mode === "electron-native") {
       if (!this.activeAdapter.isRunning()) {
@@ -1067,7 +1067,7 @@ export class EgoBrowserPluginService {
     });
   }
 
-  async returnToHeadless(url?: string): Promise<EgoBrowserStatusResponse> {
+  async returnToHeadless(url?: string): Promise<BuiltinBrowserStatusResponse> {
     this.assertPluginActive();
     if (this.activeAdapter.mode === "electron-native") {
       const res = await this.activeAdapter.closeLoginWindow({
@@ -1086,7 +1086,7 @@ export class EgoBrowserPluginService {
     });
   }
 
-  private handleUnexpectedDisconnect(prevMode: EgoBrowserLaunchMode, wasIntentional: boolean): void {
+  private handleUnexpectedDisconnect(prevMode: BuiltinBrowserLaunchMode, wasIntentional: boolean): void {
     const watchedSpace = this.spaces.get(this.watchedSpaceId);
     if (
       !wasIntentional &&
@@ -1124,11 +1124,11 @@ export class EgoBrowserPluginService {
     }
   }
 
-  async launch(input: EgoBrowserLaunchBody = {}): Promise<EgoBrowserStatusResponse> {
+  async launch(input: BuiltinBrowserLaunchBody = {}): Promise<BuiltinBrowserStatusResponse> {
     this.assertPluginActive();
     if (this.launchingPromise) return this.launchingPromise;
 
-    const targetMode: EgoBrowserLaunchMode = input.mode ?? this.launchMode ?? "headless";
+    const targetMode: BuiltinBrowserLaunchMode = input.mode ?? this.launchMode ?? "headless";
     if (this.runtimeStatus === "running" && this.activeAdapter.isRunning()) {
       if (this.launchMode === targetMode || this.activeAdapter.mode === "electron-native") {
         this.touchIdleTimer();
@@ -1187,9 +1187,9 @@ export class EgoBrowserPluginService {
   }
 
   private async launchInternal(
-    input: EgoBrowserLaunchBody,
-  ): Promise<EgoBrowserStatusResponse> {
-    const mode: EgoBrowserLaunchMode = input.mode ?? "headless";
+    input: BuiltinBrowserLaunchBody,
+  ): Promise<BuiltinBrowserStatusResponse> {
+    const mode: BuiltinBrowserLaunchMode = input.mode ?? "headless";
     this.intentionalStop = false;
     this.launchMode = mode;
     this.lastError = null;
@@ -1301,7 +1301,7 @@ export class EgoBrowserPluginService {
     }
   }
 
-  async stop(options?: { preserveModeSwitch?: boolean }): Promise<EgoBrowserStatusResponse> {
+  async stop(options?: { preserveModeSwitch?: boolean }): Promise<BuiltinBrowserStatusResponse> {
     this.intentionalStop = true;
     this.clearIdleTimer();
     this.tabs.clear();
@@ -1343,7 +1343,7 @@ export class EgoBrowserPluginService {
       await this.launch({ autoProvision: true });
     }
     if (!this.activeAdapter.isRunning()) {
-      throw new ServiceError("独立浏览器内核未就绪", 503, "EGO_KERNEL_NOT_RUNNING");
+      throw new ServiceError("独立浏览器内核未就绪", 503, "BROWSER_KERNEL_NOT_RUNNING");
     }
     this.touchIdleTimer();
     return this.activeAdapter;
@@ -1353,13 +1353,13 @@ export class EgoBrowserPluginService {
     if (tabId) {
       const explicit = this.tabs.get(tabId);
       if (!explicit) {
-        throw new ServiceError(`未找到标签页 '${tabId}'`, 404, "EGO_TAB_NOT_FOUND");
+        throw new ServiceError(`未找到标签页 '${tabId}'`, 404, "BROWSER_TAB_NOT_FOUND");
       }
       if (spaceId && explicit.spaceId !== spaceId) {
         throw new ServiceError(
           `标签页 '${tabId}' 不属于空间 '${spaceId}'`,
           403,
-          "EGO_TAB_SPACE_MISMATCH",
+          "BROWSER_TAB_SPACE_MISMATCH",
         );
       }
       return explicit;
@@ -1371,7 +1371,7 @@ export class EgoBrowserPluginService {
         ? spaceTabs.find((t) => t.targetId === targetSpace.activeTabId)
         : undefined) ?? spaceTabs[0];
     if (!active) {
-      throw new ServiceError("当前没有可用标签页", 404, "EGO_TAB_NOT_FOUND");
+      throw new ServiceError("当前没有可用标签页", 404, "BROWSER_TAB_NOT_FOUND");
     }
     targetSpace.activeTabId = active.targetId;
     if (targetSpace.id === this.watchedSpaceId) {
@@ -1420,7 +1420,7 @@ export class EgoBrowserPluginService {
       callerKey?: string | null;
       createNew?: boolean;
     } = {},
-  ): Promise<{ space: EgoBrowserSpace; tabId: string; status: EgoBrowserStatusResponse }> {
+  ): Promise<{ space: BuiltinBrowserSpace; tabId: string; status: BuiltinBrowserStatusResponse }> {
     const adapter = await this.ensureRunning();
     const cleanName = opts.name?.trim() || null;
     const callerKey = opts.callerKey?.trim() || null;
@@ -1504,7 +1504,7 @@ export class EgoBrowserPluginService {
     };
   }
 
-  async watchSpace(spaceId: string): Promise<EgoBrowserStatusResponse> {
+  async watchSpace(spaceId: string): Promise<BuiltinBrowserStatusResponse> {
     this.assertPluginActive();
     const space = this.resolveSpaceOrThrow(spaceId);
     if (space.status === "finished") {
@@ -1523,7 +1523,7 @@ export class EgoBrowserPluginService {
   async handOffSpace(
     spaceId: string,
     reason: string,
-  ): Promise<{ space: EgoBrowserSpace; status: EgoBrowserStatusResponse }> {
+  ): Promise<{ space: BuiltinBrowserSpace; status: BuiltinBrowserStatusResponse }> {
     this.assertPluginActive();
     const space = this.resolveSpaceOrThrow(spaceId);
     if (space.kind === "user" || space.id === USER_SPACE_ID) {
@@ -1553,7 +1553,7 @@ export class EgoBrowserPluginService {
     return { space: serialized, status: this.getStatus() };
   }
 
-  async takeOverSpace(spaceId: string): Promise<EgoBrowserStatusResponse> {
+  async takeOverSpace(spaceId: string): Promise<BuiltinBrowserStatusResponse> {
     this.assertPluginActive();
     const space = this.resolveSpaceOrThrow(spaceId);
     if (space.kind === "user" || space.id === USER_SPACE_ID) {
@@ -1577,7 +1577,7 @@ export class EgoBrowserPluginService {
     return this.getStatus();
   }
 
-  async handBackSpace(spaceId: string): Promise<EgoBrowserStatusResponse> {
+  async handBackSpace(spaceId: string): Promise<BuiltinBrowserStatusResponse> {
     this.assertPluginActive();
     const space = this.resolveSpaceOrThrow(spaceId);
     if (space.kind === "user" || space.id === USER_SPACE_ID) {
@@ -1606,7 +1606,7 @@ export class EgoBrowserPluginService {
 
   async finishAgentSpace(
     spaceId: string,
-  ): Promise<{ finished: true; spaceId: string; closedTabs: number; status: EgoBrowserStatusResponse }> {
+  ): Promise<{ finished: true; spaceId: string; closedTabs: number; status: BuiltinBrowserStatusResponse }> {
     this.assertPluginActive();
     const space = this.resolveSpaceOrThrow(spaceId);
     if (space.kind === "user" || space.id === USER_SPACE_ID) {
@@ -1658,9 +1658,9 @@ export class EgoBrowserPluginService {
   }
 
   async createTab(
-    input: EgoBrowserCreateTabBody = {},
+    input: BuiltinBrowserCreateTabBody = {},
     options?: { actor?: "user" | "agent" },
-  ): Promise<EgoBrowserStatusResponse> {
+  ): Promise<BuiltinBrowserStatusResponse> {
     await this.ensureRunning();
     const space = this.resolveSpaceOrThrow(input.spaceId);
     if (options?.actor === "agent") {
@@ -1679,18 +1679,18 @@ export class EgoBrowserPluginService {
   async activateTab(
     tabId: string,
     options?: { actor?: "user" | "agent"; spaceId?: string },
-  ): Promise<EgoBrowserStatusResponse> {
+  ): Promise<BuiltinBrowserStatusResponse> {
     const adapter = await this.ensureRunning();
     const tab = this.tabs.get(tabId);
     if (!tab) {
-      throw new ServiceError(`未找到标签页 '${tabId}'`, 404, "EGO_TAB_NOT_FOUND");
+      throw new ServiceError(`未找到标签页 '${tabId}'`, 404, "BROWSER_TAB_NOT_FOUND");
     }
     const space = this.resolveSpaceOrThrow(options?.spaceId ?? tab.spaceId);
     if (tab.spaceId !== space.id) {
       throw new ServiceError(
         `标签页 '${tabId}' 不属于空间 '${space.id}'`,
         403,
-        "EGO_TAB_SPACE_MISMATCH",
+        "BROWSER_TAB_SPACE_MISMATCH",
       );
     }
     if (options?.actor === "agent") {
@@ -1715,11 +1715,11 @@ export class EgoBrowserPluginService {
   async closeTab(
     tabId: string,
     options?: { actor?: "user" | "agent" },
-  ): Promise<EgoBrowserStatusResponse> {
+  ): Promise<BuiltinBrowserStatusResponse> {
     const adapter = await this.ensureRunning();
     const tab = this.tabs.get(tabId);
     if (!tab) {
-      throw new ServiceError(`未找到标签页 '${tabId}'`, 404, "EGO_TAB_NOT_FOUND");
+      throw new ServiceError(`未找到标签页 '${tabId}'`, 404, "BROWSER_TAB_NOT_FOUND");
     }
     const space = this.resolveSpaceOrThrow(tab.spaceId);
     if (options?.actor === "agent") {
@@ -1751,9 +1751,9 @@ export class EgoBrowserPluginService {
   }
 
   async navigate(
-    input: EgoBrowserNavigateBody,
+    input: BuiltinBrowserNavigateBody,
     options?: { actor?: "user" | "agent" },
-  ): Promise<EgoBrowserStatusResponse> {
+  ): Promise<BuiltinBrowserStatusResponse> {
     await this.ensureRunning();
     const space = this.resolveSpaceOrThrow(input.spaceId);
     if (options?.actor === "agent") {
@@ -1765,8 +1765,8 @@ export class EgoBrowserPluginService {
   }
 
   private async navigateInternal(
-    input: EgoBrowserNavigateBody,
-  ): Promise<EgoBrowserStatusResponse> {
+    input: BuiltinBrowserNavigateBody,
+  ): Promise<BuiltinBrowserStatusResponse> {
     const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(input.tabId, input.spaceId);
     const normalizedUrl = normalizeNavigateUrl(input.url);
@@ -1784,7 +1784,7 @@ export class EgoBrowserPluginService {
     return this.getStatus();
   }
 
-  async reload(tabId?: string, spaceId?: string): Promise<EgoBrowserStatusResponse> {
+  async reload(tabId?: string, spaceId?: string): Promise<BuiltinBrowserStatusResponse> {
     const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(tabId, spaceId);
     this.assertSpaceWritableByUser(this.resolveSpaceOrThrow(tab.spaceId));
@@ -1796,7 +1796,7 @@ export class EgoBrowserPluginService {
     return this.getStatus();
   }
 
-  async goBack(tabId?: string, spaceId?: string): Promise<EgoBrowserStatusResponse> {
+  async goBack(tabId?: string, spaceId?: string): Promise<BuiltinBrowserStatusResponse> {
     const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(tabId, spaceId);
     this.assertSpaceWritableByUser(this.resolveSpaceOrThrow(tab.spaceId));
@@ -1809,7 +1809,7 @@ export class EgoBrowserPluginService {
     return this.getStatus();
   }
 
-  async goForward(tabId?: string, spaceId?: string): Promise<EgoBrowserStatusResponse> {
+  async goForward(tabId?: string, spaceId?: string): Promise<BuiltinBrowserStatusResponse> {
     const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(tabId, spaceId);
     this.assertSpaceWritableByUser(this.resolveSpaceOrThrow(tab.spaceId));
@@ -1835,10 +1835,10 @@ export class EgoBrowserPluginService {
     width: number;
     height: number;
     deviceScaleFactor?: number;
-    preset?: EgoBrowserViewportPreset;
+    preset?: BuiltinBrowserViewportPreset;
     tabId?: string;
     spaceId?: string;
-  }): Promise<EgoBrowserStatusResponse> {
+  }): Promise<BuiltinBrowserStatusResponse> {
     const adapter = await this.ensureRunning();
     this.viewport = {
       width: Math.max(320, Math.min(2560, Math.round(opts.width))),
@@ -1862,7 +1862,7 @@ export class EgoBrowserPluginService {
       scope?: "full_page" | "interactive_only";
       maxNodes?: number;
     },
-  ): Promise<EgoBrowserSnapshot> {
+  ): Promise<BuiltinBrowserSnapshot> {
     const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(tabId, opts?.spaceId);
     const axRes = await adapter.sendCdp(
@@ -1947,7 +1947,7 @@ export class EgoBrowserPluginService {
   }
 
   async evaluate(
-    input: EgoBrowserEvaluateBody,
+    input: BuiltinBrowserEvaluateBody,
     options?: { actor?: "user" | "agent" },
   ): Promise<{
     tabId: string;
@@ -1973,7 +1973,7 @@ export class EgoBrowserPluginService {
   }
 
   async sendCdp(
-    input: EgoBrowserCdpBody,
+    input: BuiltinBrowserCdpBody,
     options?: { fromMcp?: boolean },
   ): Promise<{
     tabId: string | null;
@@ -2013,8 +2013,8 @@ export class EgoBrowserPluginService {
 
   /** 仅用户 HTTP 接口调用：导出独立 Profile 中的 Cookies 与各 Origin localStorage（Playwright storageState 兼容） */
   async exportStorageState(
-    input: EgoBrowserStorageExportBody = {},
-  ): Promise<EgoBrowserStorageExportResponse> {
+    input: BuiltinBrowserStorageExportBody = {},
+  ): Promise<BuiltinBrowserStorageExportResponse> {
     const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(undefined, USER_SPACE_ID);
     const rawCookies = await adapter.getAllCookies(tab.targetId);
@@ -2025,7 +2025,7 @@ export class EgoBrowserPluginService {
         ? new Set(input.origins.map((o) => tryParseHttpOrigin(o) ?? o))
         : null;
     const seenOrigins = new Set<string>();
-    const origins: EgoBrowserOriginLocalStorage[] = [];
+    const origins: BuiltinBrowserOriginLocalStorage[] = [];
 
     for (const openTab of this.tabs.values()) {
       if (openTab.browserContextId !== null) continue;
@@ -2080,8 +2080,8 @@ export class EgoBrowserPluginService {
 
   /** 仅用户 HTTP 接口调用：导入 Playwright storageState.json 到插件独立 Profile */
   async importStorageState(
-    input: EgoBrowserStorageImportBody,
-  ): Promise<EgoBrowserStorageImportResponse> {
+    input: BuiltinBrowserStorageImportBody,
+  ): Promise<BuiltinBrowserStorageImportResponse> {
     const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(undefined, USER_SPACE_ID);
 
@@ -2127,7 +2127,7 @@ export class EgoBrowserPluginService {
   }
 
   async interact(
-    input: EgoBrowserInteractBody,
+    input: BuiltinBrowserInteractBody,
     options?: { actor?: "user" | "agent" },
   ): Promise<{ ok: true; detail: string }> {
     const adapter = await this.ensureRunning();
@@ -2198,7 +2198,7 @@ export class EgoBrowserPluginService {
 
     if (input.action === "fill") {
       const text = input.value ?? "";
-      const locator = parseEgoLocator(target);
+      const locator = parseBrowserLocator(target);
       const refNode = locator.kind === "ref" ? tab.snapshotNodes.get(locator.ref) : undefined;
       if (refNode?.backendDOMNodeId) {
         await adapter.sendCdp(tab.targetId, "DOM.focus", {
@@ -2259,7 +2259,7 @@ export class EgoBrowserPluginService {
     tab: ManagedTabRuntime,
     target: string,
   ): Promise<{ x: number; y: number }> {
-    const locator = parseEgoLocator(target);
+    const locator = parseBrowserLocator(target);
     if (locator.kind === "ref") {
       const node = tab.snapshotNodes.get(locator.ref);
       if (!node?.backendDOMNodeId) {
@@ -2298,7 +2298,7 @@ export class EgoBrowserPluginService {
     limit = 100,
     clear = false,
     spaceId?: string,
-  ): EgoBrowserConsoleEntry[] {
+  ): BuiltinBrowserConsoleEntry[] {
     const safeLimit = Math.max(1, Math.min(MAX_CONSOLE_ENTRIES, Math.round(limit)));
     if (!spaceId) {
       const result = this.consoleEntries.slice(-safeLimit);
@@ -2319,7 +2319,7 @@ export class EgoBrowserPluginService {
   }
 
   subscribeClient(
-    listener: (event: EgoBrowserServerWsEvent) => void,
+    listener: (event: BuiltinBrowserServerWsEvent) => void,
     options?: { eventsOnly?: boolean },
   ): () => void {
     const sub: ClientSubscription = {
@@ -2346,7 +2346,7 @@ export class EgoBrowserPluginService {
     };
   }
 
-  async handleClientWsMessage(msg: EgoBrowserClientWsMessage): Promise<void> {
+  async handleClientWsMessage(msg: BuiltinBrowserClientWsMessage): Promise<void> {
     this.assertPluginActive();
     if (msg.type === "ping") return;
     if (msg.type === "watch_space") {
@@ -2422,7 +2422,7 @@ export class EgoBrowserPluginService {
     await this.activeAdapter.stopScreencast();
   }
 
-  private pushConsoleEntry(entry: EgoBrowserConsoleEntry): void {
+  private pushConsoleEntry(entry: BuiltinBrowserConsoleEntry): void {
     if (entry.id && this.consoleEntries.some((existing) => existing.id === entry.id)) {
       return;
     }
@@ -2433,7 +2433,7 @@ export class EgoBrowserPluginService {
     this.broadcast({ type: "console", entry });
   }
 
-  private broadcast(event: EgoBrowserServerWsEvent): void {
+  private broadcast(event: BuiltinBrowserServerWsEvent): void {
     for (const sub of this.subscriptions) {
       if (sub.eventsOnly && event.type === "frame") continue;
       try {
@@ -2477,7 +2477,7 @@ export class EgoBrowserPluginService {
     if (requestedTabId) {
       const explicitTab = this.tabs.get(requestedTabId);
       if (!explicitTab) {
-        throw new ServiceError(`未找到标签页 '${requestedTabId}'`, 404, "EGO_TAB_NOT_FOUND");
+        throw new ServiceError(`未找到标签页 '${requestedTabId}'`, 404, "BROWSER_TAB_NOT_FOUND");
       }
       const tabSpace = this.resolveSpaceOrThrow(explicitTab.spaceId);
       if (tabSpace.kind === "user" || tabSpace.id === USER_SPACE_ID) {
@@ -2491,7 +2491,7 @@ export class EgoBrowserPluginService {
         throw new ServiceError(
           `标签页 '${requestedTabId}' 不属于空间 '${requestedSpaceId}'`,
           403,
-          "EGO_TAB_SPACE_MISMATCH",
+          "BROWSER_TAB_SPACE_MISMATCH",
         );
       }
       if (options.requireWritable) {
@@ -2545,7 +2545,7 @@ export class EgoBrowserPluginService {
     }
 
     if (options.autoCreate === false) {
-      throw new ServiceError("当前没有可用的 AI 后台浏览空间，请先调用 ego_browser_space_open。", 404, "SPACE_NOT_FOUND");
+      throw new ServiceError("当前没有可用的 AI 后台浏览空间，请先调用 browser_space_open。", 404, "SPACE_NOT_FOUND");
     }
 
     const opened = await this.openAgentSpace({
@@ -2565,7 +2565,7 @@ export class EgoBrowserPluginService {
     selector: string,
     timeoutMs = 5_000,
   ): Promise<{ x: number; y: number }> {
-    const locator = parseEgoLocator(selector);
+    const locator = parseBrowserLocator(selector);
     if (locator.kind === "ref") {
       return this.resolveElementCenter(adapter, tab, selector);
     }
@@ -2592,11 +2592,11 @@ export class EgoBrowserPluginService {
   }
 
   async runSteps(
-    rawInput: EgoBrowserRunStepsBody,
+    rawInput: BuiltinBrowserRunStepsBody,
     caller?: StudioPluginMcpCallerContext,
     options: { actor?: "user" | "agent" } = { actor: "agent" },
-  ): Promise<EgoBrowserRunStepsResponse> {
-    const parsed = EgoBrowserRunStepsBodySchema.parse(rawInput);
+  ): Promise<BuiltinBrowserRunStepsResponse> {
+    const parsed = BuiltinBrowserRunStepsBodySchema.parse(rawInput);
     const actor = options.actor ?? "agent";
     const adapter = await this.ensureRunning();
 
@@ -2622,11 +2622,11 @@ export class EgoBrowserPluginService {
     }
 
     const tab = this.resolveTargetTab(initialTabId, targetSpace.id);
-    const stepsResults: EgoBrowserRunStepResult[] = [];
+    const stepsResults: BuiltinBrowserRunStepResult[] = [];
     let stoppedEarly = false;
 
     for (let i = 0; i < parsed.steps.length; i += 1) {
-      const step: EgoBrowserRunStep = parsed.steps[i]!;
+      const step: BuiltinBrowserRunStep = parsed.steps[i]!;
       const startedAt = Date.now();
       try {
         let result: unknown;
@@ -2787,13 +2787,13 @@ export class EgoBrowserPluginService {
               ? params.protocolVersion
               : "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "gs-ego-browser", version: "2.2.0" },
+          serverInfo: { name: "gs-browser", version: "3.0.0" },
         },
       };
     }
     if (method === "ping") return { jsonrpc: "2.0", id, result: {} };
     if (method === "tools/list") {
-      return { jsonrpc: "2.0", id, result: { tools: EGO_MCP_TOOLS } };
+      return { jsonrpc: "2.0", id, result: { tools: BROWSER_MCP_TOOLS } };
     }
     if (method === "tools/call") {
       const toolName = typeof params.name === "string" ? params.name : "";
@@ -2846,15 +2846,15 @@ export class EgoBrowserPluginService {
     };
 
     switch (toolName) {
-      case "ego_browser_status":
+      case "browser_status":
         return this.getStatus();
-      case "ego_browser_space_list":
+      case "browser_space_list":
         return {
           spaces: this.listSpaces(),
           watchedSpaceId: this.watchedSpaceId,
           pendingHandoffCount: this.getPendingHandoffCount(),
         };
-      case "ego_browser_space_open": {
+      case "browser_space_open": {
         const opened = await this.openAgentSpace({
           name: targetArgs.spaceName ?? (typeof args.name === "string" ? args.name : undefined),
           url: typeof args.url === "string" ? args.url : undefined,
@@ -2868,7 +2868,7 @@ export class EgoBrowserPluginService {
           space: opened.space,
         };
       }
-      case "ego_browser_space_handoff": {
+      case "browser_space_handoff": {
         const reason = String(args.reason ?? "").trim();
         if (!reason) throw new Error("Missing required argument 'reason'");
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
@@ -2883,7 +2883,7 @@ export class EgoBrowserPluginService {
           handoffReason: res.space.handoffReason,
         };
       }
-      case "ego_browser_space_finish": {
+      case "browser_space_finish": {
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
           requireWritable: false,
           autoCreate: false,
@@ -2895,12 +2895,12 @@ export class EgoBrowserPluginService {
           closedTabs: res.closedTabs,
         };
       }
-      case "ego_browser_run_steps": {
-        return this.runSteps(args as unknown as EgoBrowserRunStepsBody, caller, {
+      case "browser_run_steps": {
+        return this.runSteps(args as unknown as BuiltinBrowserRunStepsBody, caller, {
           actor: "agent",
         });
       }
-      case "ego_browser_navigate": {
+      case "browser_navigate": {
         const url = String(args.url ?? "").trim();
         if (!url) throw new Error("Missing required argument 'url'");
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
@@ -2916,7 +2916,7 @@ export class EgoBrowserPluginService {
           space: this.serializeSpace(resolved.space),
         };
       }
-      case "ego_browser_tabs": {
+      case "browser_tabs": {
         const action = String(args.action ?? "list");
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
           requireWritable: action !== "list",
@@ -2951,7 +2951,7 @@ export class EgoBrowserPluginService {
         }
         throw new Error(`Unsupported tabs action '${action}'`);
       }
-      case "ego_browser_snapshot": {
+      case "browser_snapshot": {
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
           requireWritable: false,
           autoCreate: true,
@@ -2961,7 +2961,7 @@ export class EgoBrowserPluginService {
         });
         return { spaceId: resolved.space.id, ...snap };
       }
-      case "ego_browser_click": {
+      case "browser_click": {
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
           requireWritable: true,
           autoCreate: true,
@@ -2976,7 +2976,7 @@ export class EgoBrowserPluginService {
           { actor: "agent" },
         );
       }
-      case "ego_browser_fill": {
+      case "browser_fill": {
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
           requireWritable: true,
           autoCreate: true,
@@ -2992,7 +2992,7 @@ export class EgoBrowserPluginService {
           { actor: "agent" },
         );
       }
-      case "ego_browser_press_key": {
+      case "browser_press_key": {
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
           requireWritable: true,
           autoCreate: true,
@@ -3007,7 +3007,7 @@ export class EgoBrowserPluginService {
           { actor: "agent" },
         );
       }
-      case "ego_browser_screenshot": {
+      case "browser_screenshot": {
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
           requireWritable: false,
           autoCreate: true,
@@ -3027,7 +3027,7 @@ export class EgoBrowserPluginService {
           timestamp: shot.timestamp,
         };
       }
-      case "ego_browser_evaluate": {
+      case "browser_evaluate": {
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
           requireWritable: true,
           autoCreate: true,
@@ -3042,7 +3042,7 @@ export class EgoBrowserPluginService {
           { actor: "agent" },
         );
       }
-      case "ego_browser_cdp": {
+      case "browser_cdp": {
         const method = String(args.method ?? "");
         const params =
           args.params && typeof args.params === "object"
@@ -3064,7 +3064,7 @@ export class EgoBrowserPluginService {
           { fromMcp: true },
         );
       }
-      case "ego_browser_console": {
+      case "browser_console": {
         const resolved = await this.resolveAgentSpaceForMcp(targetArgs, caller, {
           requireWritable: false,
           autoCreate: false,
@@ -3081,7 +3081,7 @@ export class EgoBrowserPluginService {
         };
       }
       default:
-        throw new Error(`Unknown Ego Browser MCP tool '${toolName}'`);
+        throw new Error(`Unknown browser tool '${toolName}'`);
     }
   }
 }

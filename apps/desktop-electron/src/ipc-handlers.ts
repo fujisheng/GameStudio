@@ -33,15 +33,15 @@ export interface DesktopCommandHandlers {
   unityAttach: (params: AttachNativeSurfaceParams) => NativeSurfaceAttachResult;
   unityUpdateRect: (rect: NativeSurfaceRect) => boolean;
   unityDetach: () => boolean;
-  egoBrowserGetBridgeInfo?: () => ElectronBrowserBridgeInfo | null;
-  egoBrowserSetSlotBounds?: (bounds: ElectronBrowserSlotBounds) => boolean;
-  egoBrowserFreezeForOverlay?: (seq: number) => Promise<ElectronBrowserFreezeResult>;
-  egoBrowserRestoreFromOverlay?: (
+  browserGetBridgeInfo?: () => ElectronBrowserBridgeInfo | null;
+  browserSetSlotBounds?: (bounds: ElectronBrowserSlotBounds) => boolean;
+  browserFreezeForOverlay?: (seq: number) => Promise<ElectronBrowserFreezeResult>;
+  browserRestoreFromOverlay?: (
     seq: number,
     bounds?: ElectronBrowserSlotBounds,
   ) => boolean;
-  egoBrowserSetDevTools?: (args: ElectronBrowserDevToolsArgs) => boolean;
-  egoBrowserDirectAction?: (
+  browserSetDevTools?: (args: ElectronBrowserDevToolsArgs) => boolean;
+  browserDirectAction?: (
     args: ElectronBrowserDirectActionArgs,
   ) => Promise<{ ok: boolean }>;
 }
@@ -150,53 +150,53 @@ export function createDesktopCommandDispatcher(
       case "unity_native_surface_detach":
         return handlers.unityDetach();
 
-      case "ego_browser_get_bridge_info":
-        return handlers.egoBrowserGetBridgeInfo ? handlers.egoBrowserGetBridgeInfo() : null;
+      case "browser_get_bridge_info":
+        return handlers.browserGetBridgeInfo ? handlers.browserGetBridgeInfo() : null;
 
-      case "ego_browser_set_slot_bounds": {
+      case "browser_set_slot_bounds": {
         const bounds =
           args.bounds && typeof args.bounds === "object"
             ? (args.bounds as ElectronBrowserSlotBounds)
             : (rawArgs as ElectronBrowserSlotBounds);
         if (!bounds || typeof bounds.x !== "number" || typeof bounds.y !== "number") {
-          throw new Error("ego_browser_set_slot_bounds requires valid bounds");
+          throw new Error("browser_set_slot_bounds requires valid bounds");
         }
-        return handlers.egoBrowserSetSlotBounds
-          ? handlers.egoBrowserSetSlotBounds(bounds)
+        return handlers.browserSetSlotBounds
+          ? handlers.browserSetSlotBounds(bounds)
           : false;
       }
 
-      case "ego_browser_freeze_for_overlay": {
+      case "browser_freeze_for_overlay": {
         const seq = typeof args.seq === "number" && Number.isFinite(args.seq) ? args.seq : 0;
-        return handlers.egoBrowserFreezeForOverlay
-          ? handlers.egoBrowserFreezeForOverlay(seq)
+        return handlers.browserFreezeForOverlay
+          ? handlers.browserFreezeForOverlay(seq)
           : { ok: false, dataUrl: null, width: 0, height: 0, seq };
       }
 
-      case "ego_browser_restore_from_overlay": {
+      case "browser_restore_from_overlay": {
         const seq = typeof args.seq === "number" && Number.isFinite(args.seq) ? args.seq : 0;
         const bounds =
           args.bounds && typeof args.bounds === "object"
             ? (args.bounds as ElectronBrowserSlotBounds)
             : undefined;
-        return handlers.egoBrowserRestoreFromOverlay
-          ? handlers.egoBrowserRestoreFromOverlay(seq, bounds)
+        return handlers.browserRestoreFromOverlay
+          ? handlers.browserRestoreFromOverlay(seq, bounds)
           : false;
       }
 
-      case "ego_browser_set_devtools": {
+      case "browser_set_devtools": {
         const dtArgs: ElectronBrowserDevToolsArgs = {
           open: Boolean(args.open),
           ...(args.bounds && typeof args.bounds === "object"
             ? { bounds: args.bounds as ElectronBrowserSlotBounds }
             : {}),
         };
-        return handlers.egoBrowserSetDevTools
-          ? handlers.egoBrowserSetDevTools(dtArgs)
+        return handlers.browserSetDevTools
+          ? handlers.browserSetDevTools(dtArgs)
           : false;
       }
 
-      case "ego_browser_direct_action": {
+      case "browser_direct_action": {
         const actionRaw = String(args.action ?? "");
         if (
           actionRaw !== "stop" &&
@@ -204,7 +204,7 @@ export function createDesktopCommandDispatcher(
           actionRaw !== "inspect_element" &&
           actionRaw !== "set_zoom"
         ) {
-          throw new Error(`Invalid ego_browser_direct_action: ${actionRaw}`);
+          throw new Error(`Invalid browser_direct_action: ${actionRaw}`);
         }
         const actionArgs: ElectronBrowserDirectActionArgs = {
           action: actionRaw,
@@ -212,8 +212,8 @@ export function createDesktopCommandDispatcher(
           ...(typeof args.y === "number" ? { y: args.y } : {}),
           ...(typeof args.zoomFactor === "number" ? { zoomFactor: args.zoomFactor } : {}),
         };
-        return handlers.egoBrowserDirectAction
-          ? handlers.egoBrowserDirectAction(actionArgs)
+        return handlers.browserDirectAction
+          ? handlers.browserDirectAction(actionArgs)
           : { ok: false };
       }
 

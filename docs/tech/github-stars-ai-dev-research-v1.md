@@ -8,7 +8,7 @@ superseded_by: ""
 # GitHub 收藏调研：AI 开发相关仓库思路盘点与 GameStudio 落地建议（v1）
 
 > **调研基准日**：2026-12-09
-> **调研账号**：[`fujisheng`](https://github.com/fujisheng)（通过本地 Ego Lite 浏览器登录态 `meta[name="user-login"]` 与本地 `git config user.name` 双源交叉核验确认）
+> **调研账号**：[`fujisheng`](https://github.com/fujisheng)（通过本地浏览器登录态 `meta[name="user-login"]` 与本地 `git config user.name` 双源交叉核验确认）
 > **数据口径**：公开 Stars 全量分页拉取共 **671** 个仓库（覆盖 5 个 GitHub Star Lists：`AI` 43 个、`APP` 17 个、`Unity` 298 个、`Keyboard` 84 个、`Other` 20 个，以及 209 个未归类星标）+ 公开 Forks 共 **6** 个；严守隐私红线，未触碰任何私有仓库、Token 或邮箱信息。
 > **筛选与核实方法**：从 671 个 Stars + 6 个 Forks 中完整筛出 **64 个 AI 开发相关仓库**（含 `AI` List 全部 43 个 + 跨列表/未归类近期高相关仓库 17 个 + 历史/基座对照仓库 4 个），对 60 个核心仓库逐一拉取并核验了 GitHub 原始 `README.md`；文中严格区分 **`[已验证可复用]`**、**`[仅思路借鉴]`** 与 **`[待验证]`**，所有结论均标注来源仓库链接。
 
@@ -565,7 +565,7 @@ superseded_by: ""
 
 ### 5.3 调研证据与核验留痕
 
-- **账号核验**：Ego Lite（`ego-browser v2.2.1`）访问 `https://github.com` 读取 `<meta name="user-login">` 得 `fujisheng`，与本地 `git config --get user.name`（`fujisheng`）完全一致。
-- **全量覆盖核验**：GitHub Public API 分页拉取全部 671 个公开 Stars（含 `starred_at`）及 6 个公开 Forks；通过 Ego Lite 核对 `/stars/fujisheng/lists/ai` 全部 2 页共 43 个仓库，与 API 数据交叉差集为 `0`（无漏项）。
+- **账号核验**：本地浏览器（`gs-browser`）访问 `https://github.com` 读取 `<meta name="user-login">` 得 `fujisheng`，与本地 `git config --get user.name`（`fujisheng`）完全一致。
+- **全量覆盖核验**：GitHub Public API 分页拉取全部 671 个公开 Stars（含 `starred_at`）及 6 个公开 Forks；通过本地浏览器核对 `/stars/fujisheng/lists/ai` 全部 2 页共 43 个仓库，与 API 数据交叉差集为 `0`（无漏项）。
 - **一手源核验**：对全部 60 个重点 AI 开发仓库逐一拉取并阅读 GitHub `HEAD/README.md`，文中标注为 `[待验证]` 的项（如 `crapper`/`dryer`/`mutator` 对 TypeScript 适配度、`genex-desktop` 引擎自动试玩底层协议、`@aerovato/operator-memory` 与 `@telemetry-dev/opencode` 实测兼容性）均未越界臆测。
 - **原始缓存目录**：过程抓取 JSON/摘要落盘于外置盘忽略目录 `/Volumes/FData/GameStudio/artifacts/research-github-stars/`（不含任何私有仓库、Token 或邮箱信息），零写入系统盘 `/tmp`。

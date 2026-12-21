@@ -2,17 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  EGO_BROWSER_PLUGIN_ID,
+  BUILTIN_BROWSER_PLUGIN_ID,
   StudioPluginManifestSchema,
   type StudioPluginManifest,
 } from "@gamestudio/protocol";
 
 const FALLBACK_MANIFEST_RAW = {
-  id: EGO_BROWSER_PLUGIN_ID,
-  name: "Ego Light 内嵌浏览器",
+  id: BUILTIN_BROWSER_PLUGIN_ID,
+  name: "内置浏览器",
   description:
-    "插件自带独立隔离完整版 Chromium 内核（Chrome for Testing），零依赖且不影响本机已安装浏览器，支持自动启动、可见登录窗口、storageState 会话导入导出、CDP 实时画面流、@ref/定位符语义快照与 Worker MCP 工具自动挂载。",
-  version: "2.1.0",
+    "插件自带独立隔离完整版 Chromium 内核（Chrome for Testing / Electron 原生直渲），零依赖且不影响本机已安装浏览器，支持自动启动、独立登录窗口、storageState 会话导入导出、CDP 实时画面流与 AI 后台空间协同。",
+  version: "3.0.0",
   author: "GameStudio",
   icon: "globe",
   kind: "tool",
@@ -25,7 +25,7 @@ const FALLBACK_MANIFEST_RAW = {
     "mcp_browser_tools",
     "dom_snapshot",
   ],
-  tags: ["内嵌浏览器", "独立内核", "CDP", "MCP"],
+  tags: ["内置浏览器", "独立内核", "CDP", "AI 空间"],
   priority: 220,
   defaultInstalled: true,
   defaultEnabled: true,
@@ -49,7 +49,7 @@ const FALLBACK_MANIFEST_RAW = {
     },
     previewToolbarAction: true,
     wsChannels: ["stream"],
-    mcpServerName: "gs-ego-browser",
+    mcpServerName: "gs-browser",
     managedRuntime: true,
   },
   settingsSchema: [
@@ -87,23 +87,23 @@ const FALLBACK_MANIFEST_RAW = {
       key: "defaultUrl",
       label: "默认起始页 URL",
       type: "string",
-      description: "首次启动独立内嵌浏览器时打开的默认地址。",
+      description: "首次启动内置浏览器时打开的默认地址。",
       defaultValue: "about:blank",
       placeholder: "http://127.0.0.1:3900",
     },
     {
       key: "autoMountWorkerMcp",
-      label: "自动为 AI Worker 挂载浏览器 MCP",
+      label: "自动为 AI Worker 提供浏览器工具",
       type: "boolean",
       description:
-        "启用后，启动开发/QA/调研 Worker 时自动注入 gs-ego-browser MCP 工具集（严格不注入总控）。",
+        "启用后，启动开发/QA/调研 Worker 时自动提供 gs-browser 浏览器交互能力（严格不注入总控）。",
       defaultValue: true,
     },
     {
       key: "defaultViewport",
       label: "默认视口规格",
       type: "select",
-      description: "控制独立内嵌浏览器初始渲染分辨率预设。",
+      description: "控制内置浏览器初始渲染分辨率预设。",
       defaultValue: "desktop",
       options: [
         { value: "desktop", label: "桌面宽屏 (1280×800)" },
@@ -117,11 +117,11 @@ const FALLBACK_MANIFEST_RAW = {
 function findManifestFile(): string | null {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
-    path.resolve(currentDir, "../../plugins-manifests/gs.ego-browser/gs-plugin.json"),
-    path.resolve(currentDir, "../../../../plugins/gs.ego-browser/gs-plugin.json"),
-    path.resolve(currentDir, "../../../../../plugins/gs.ego-browser/gs-plugin.json"),
-    path.resolve(currentDir, "../../../plugins/gs.ego-browser/gs-plugin.json"),
-    path.resolve(process.cwd(), "plugins/gs.ego-browser/gs-plugin.json"),
+    path.resolve(currentDir, "../../plugins-manifests/gs.browser/gs-plugin.json"),
+    path.resolve(currentDir, "../../../../plugins/gs.browser/gs-plugin.json"),
+    path.resolve(currentDir, "../../../../../plugins/gs.browser/gs-plugin.json"),
+    path.resolve(currentDir, "../../../plugins/gs.browser/gs-plugin.json"),
+    path.resolve(process.cwd(), "plugins/gs.browser/gs-plugin.json"),
   ];
   for (const candidate of candidates) {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
@@ -131,8 +131,8 @@ function findManifestFile(): string | null {
   return null;
 }
 
-/** 从物理本地插件目录 plugins/gs.ego-browser/gs-plugin.json 加载并校验清单 */
-export function loadEgoBrowserManifest(): StudioPluginManifest {
+/** 从物理本地插件目录 plugins/gs.browser/gs-plugin.json 加载并校验清单 */
+export function loadBuiltinBrowserManifest(): StudioPluginManifest {
   const filePath = findManifestFile();
   if (filePath) {
     const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;

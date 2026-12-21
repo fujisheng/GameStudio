@@ -1,12 +1,12 @@
 import type {
-  EgoBrowserConsoleEntry,
-  EgoBrowserCookie,
-  EgoBrowserEngineMode,
-  EgoBrowserLaunchMode,
-  EgoBrowserMirrorSource,
-  EgoBrowserRenderMode,
-  EgoBrowserRuntimeInfo,
-  EgoBrowserViewport,
+  BuiltinBrowserConsoleEntry,
+  BuiltinBrowserCookie,
+  BuiltinBrowserEngineMode,
+  BuiltinBrowserLaunchMode,
+  BuiltinBrowserMirrorSource,
+  BuiltinBrowserRenderMode,
+  BuiltinBrowserRuntimeInfo,
+  BuiltinBrowserViewport,
 } from "@gamestudio/protocol";
 
 export interface EngineTabState {
@@ -34,45 +34,45 @@ export interface EngineEventCallbacks {
   onStateDirty: () => void;
   onTabUpdated: (tab: Partial<EngineTabState> & { id: string }) => void;
   onTabClosed?: (tabId: string, spaceId: string) => void;
-  onConsoleEntry: (entry: EgoBrowserConsoleEntry) => void;
+  onConsoleEntry: (entry: BuiltinBrowserConsoleEntry) => void;
   onFrame?: (frame: EngineFrameEvent) => void;
   onDevToolsStateChanged?: (open: boolean) => void;
   onLoginWindowClosed?: () => void;
   onUnexpectedDisconnect?: (info: {
-    prevMode: EgoBrowserLaunchMode;
+    prevMode: BuiltinBrowserLaunchMode;
     wasIntentional: boolean;
   }) => void;
 }
 
 export interface EngineLaunchOptions {
-  mode: EgoBrowserLaunchMode;
+  mode: BuiltinBrowserLaunchMode;
   initialUrl: string;
-  viewport: EgoBrowserViewport;
+  viewport: BuiltinBrowserViewport;
   allowAutoProvision: boolean;
 }
 
 export interface EngineLoginWindowResult {
   restarted: boolean;
-  mode: EgoBrowserLaunchMode;
+  mode: BuiltinBrowserLaunchMode;
   discoveredTabs?: EngineTabState[];
 }
 
 export interface BrowserEngineAdapter {
-  readonly mode: EgoBrowserEngineMode;
-  readonly renderMode: EgoBrowserRenderMode;
+  readonly mode: BuiltinBrowserEngineMode;
+  readonly renderMode: BuiltinBrowserRenderMode;
 
   isRunning(): boolean;
-  getLaunchMode(): EgoBrowserLaunchMode;
+  getLaunchMode(): BuiltinBrowserLaunchMode;
   getInstanceId(): string | null;
   getCdpWsUrl(): string | null;
   getProfileDir(): string;
   getProfileSizeBytes(): number;
-  getRuntimeInfo(): EgoBrowserRuntimeInfo;
+  getRuntimeInfo(): BuiltinBrowserRuntimeInfo;
   isScreencastActive(): boolean;
   isDevToolsOpen(): boolean;
 
   provisionRuntime(opts: {
-    mirror: EgoBrowserMirrorSource;
+    mirror: BuiltinBrowserMirrorSource;
     customMirrorUrl?: string;
     version?: string;
     forceReinstall: boolean;
@@ -82,19 +82,19 @@ export interface BrowserEngineAdapter {
 
   launch(opts: EngineLaunchOptions): Promise<{
     discoveredTabs?: EngineTabState[];
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
   }>;
   stop(opts?: { preserveModeSwitch?: boolean }): Promise<void>;
   close(): Promise<void>;
 
   openLoginWindow(opts: {
     url?: string;
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
     allowAutoProvision: boolean;
   }): Promise<EngineLoginWindowResult>;
   closeLoginWindow(opts: {
     url?: string;
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
     allowAutoProvision: boolean;
   }): Promise<EngineLoginWindowResult>;
 
@@ -106,7 +106,7 @@ export interface BrowserEngineAdapter {
     spaceKind: "user" | "agent";
     browserContextId: string | null;
     url: string;
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
     switchWatched: boolean;
     readOnly: boolean;
   }): Promise<EngineTabState>;
@@ -124,7 +124,7 @@ export interface BrowserEngineAdapter {
   goBack(tabId: string): Promise<Partial<EngineTabState>>;
   goForward(tabId: string): Promise<Partial<EngineTabState>>;
   refreshTabHistory(tabId: string): Promise<Partial<EngineTabState>>;
-  setViewport(viewport: EgoBrowserViewport, tabId?: string | null): Promise<void>;
+  setViewport(viewport: BuiltinBrowserViewport, tabId?: string | null): Promise<void>;
 
   sendCdp(
     tabId: string | null,
@@ -142,7 +142,7 @@ export interface BrowserEngineAdapter {
   clearAllCookies(tabId: string): Promise<void>;
   setCookies(
     tabId: string,
-    cookies: ReadonlyArray<EgoBrowserCookie>,
+    cookies: ReadonlyArray<BuiltinBrowserCookie>,
   ): Promise<{ imported: number; skipped: number; warnings: string[] }>;
   importOriginLocalStorage(
     origin: string,
@@ -154,7 +154,7 @@ export interface BrowserEngineAdapter {
   dispatchKeyEvent(tabId: string, params: Record<string, unknown>): Promise<void>;
   insertText(tabId: string, text: string): Promise<void>;
 
-  startScreencast(tabId: string, viewport: EgoBrowserViewport): Promise<void>;
+  startScreencast(tabId: string, viewport: BuiltinBrowserViewport): Promise<void>;
   stopScreencast(): Promise<void>;
 }
 

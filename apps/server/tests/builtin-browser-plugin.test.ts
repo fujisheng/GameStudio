@@ -4,12 +4,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 import {
-  EGO_BROWSER_API_PREFIX,
-  EGO_BROWSER_PLUGIN_ID,
-  EGO_BROWSER_USER_SPACE_ID,
-  EGO_BROWSER_WS_PATH,
+  BUILTIN_BROWSER_API_PREFIX,
+  BUILTIN_BROWSER_PLUGIN_ID,
+  BUILTIN_BROWSER_USER_SPACE_ID,
+  BUILTIN_BROWSER_WS_PATH,
   StudioPluginManifestSchema,
-  type EgoBrowserStatusResponse,
+  type BuiltinBrowserStatusResponse,
   type StudioPluginRecord,
 } from "@gamestudio/protocol";
 import { buildServer } from "../src/app.js";
@@ -18,14 +18,14 @@ import {
   ManagedChromiumRuntimeManager,
   buildChromeLaunchArgs,
   findChromeExecutable,
-} from "../src/plugins/ego-browser/runtime-manager.js";
-import { loadEgoBrowserManifest } from "../src/plugins/ego-browser/manifest.js";
+} from "../src/plugins/browser/runtime-manager.js";
+import { loadBuiltinBrowserManifest } from "../src/plugins/browser/manifest.js";
 import {
   assertMcpCdpMethodAllowed,
   normalizeCdpCookiesToStorageState,
   normalizeStorageStateCookiesForCdp,
-  parseEgoLocator,
-} from "../src/plugins/ego-browser/sdk-helpers.js";
+  parseBrowserLocator,
+} from "../src/plugins/browser/sdk-helpers.js";
 import {
   SchedulingMcpGateway,
   appendPluginMcpPromptHints,
@@ -34,7 +34,7 @@ import {
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void>> = [];
 
-function createTempDir(prefix = "gamestudio-ego-v2-test-"): string {
+function createTempDir(prefix = "gamestudio-browser-v3-test-"): string {
   const baseTmp = process.env.TMPDIR?.trim() || os.tmpdir();
   fs.mkdirSync(baseTmp, { recursive: true });
   const dir = fs.mkdtempSync(path.join(baseTmp, prefix));
@@ -272,7 +272,7 @@ async function startMockCdpServer() {
               {
                 nodeId: "1",
                 role: { value: "RootWebArea" },
-                name: { value: "Isolated Ego Test Page" },
+                name: { value: "Isolated Browser Test Page" },
                 backendDOMNodeId: 10,
               },
               {
@@ -390,14 +390,14 @@ async function startTestServer(options?: {
   dataDir?: string;
   pluginOptions?: Record<string, unknown>;
 }) {
-  const dataDir = options?.dataDir ?? createTempDir("gamestudio-ego-v2-data-");
+  const dataDir = options?.dataDir ?? createTempDir("gamestudio-browser-v3-data-");
   const config = loadServerConfig({
     STUDIO_DATA_DIR: dataDir,
     STUDIO_HOST: "127.0.0.1",
     STUDIO_PORT: "0",
     STUDIO_ADMIN_USERNAME: "admin",
     STUDIO_ADMIN_PASSWORD: "test-password-123",
-    STUDIO_TOKEN_SECRET: "ego-v2-test-hmac-secret-0123456789abcdef",
+    STUDIO_TOKEN_SECRET: "browser-v3-test-hmac-secret-0123456789abcdef",
     STUDIO_DISCOVERY_ENABLED: "false",
   });
   const server = await buildServer(config, {
@@ -423,33 +423,33 @@ async function startTestServer(options?: {
   return { server, dataDir, httpBase, cookie };
 }
 
-describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严格走插件系统）", () => {
+describe("内置浏览器 独立浏览器插件重构（不依赖本机安装 · 严格走插件系统）", () => {
   it("removes legacy host browser detector & cli bridge and loads local gs-plugin.json manifest", () => {
     const repoRoot = path.resolve(process.cwd());
     expect(
       fs.existsSync(
-        path.join(repoRoot, "apps/server/src/services/ego-browser/ego-browser-detector.ts"),
+        path.join(repoRoot, "apps/server/src/services/builtin-browser/builtin-browser-detector.ts"),
       ),
     ).toBe(false);
     expect(
       fs.existsSync(
-        path.join(repoRoot, "apps/server/src/services/ego-browser/ego-cli-bridge.ts"),
+        path.join(repoRoot, "apps/server/src/services/builtin-browser/ego-cli-bridge.ts"),
       ),
     ).toBe(false);
     expect(
       fs.existsSync(
-        path.join(repoRoot, "apps/server/src/services/ego-browser/ego-browser-service.ts"),
+        path.join(repoRoot, "apps/server/src/services/builtin-browser/builtin-browser-service.ts"),
       ),
     ).toBe(false);
 
-    const manifestFile = path.join(repoRoot, "plugins/gs.ego-browser/gs-plugin.json");
+    const manifestFile = path.join(repoRoot, "plugins/gs.browser/gs-plugin.json");
     expect(fs.existsSync(manifestFile)).toBe(true);
     const parsed = StudioPluginManifestSchema.parse(
       JSON.parse(fs.readFileSync(manifestFile, "utf8")),
     );
-    const loaded = loadEgoBrowserManifest();
+    const loaded = loadBuiltinBrowserManifest();
     expect(parsed).toEqual(loaded);
-    expect(loaded.id).toBe(EGO_BROWSER_PLUGIN_ID);
+    expect(loaded.id).toBe(BUILTIN_BROWSER_PLUGIN_ID);
     expect(loaded.source).toBe("local");
     expect(loaded.defaultInstalled).toBe(true);
     expect(loaded.defaultEnabled).toBe(true);
@@ -641,18 +641,18 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(headedArgs[headedArgs.length - 1]).toBe("https://example.com");
 
     // 验证 MIT SDK 定位符与 cookie 归一化辅助函数
-    expect(parseEgoLocator("@e3")).toEqual({ kind: "ref", ref: "@e3" });
-    expect(parseEgoLocator("role=button[name='登录']")).toEqual({
+    expect(parseBrowserLocator("@e3")).toEqual({ kind: "ref", ref: "@e3" });
+    expect(parseBrowserLocator("role=button[name='登录']")).toEqual({
       kind: "role",
       role: "button",
       name: "登录",
     });
-    expect(parseEgoLocator("loc=text=开始游戏")).toEqual({
+    expect(parseBrowserLocator("loc=text=开始游戏")).toEqual({
       kind: "text",
       text: "开始游戏",
     });
-    expect(parseEgoLocator("href=/login")).toEqual({ kind: "href", href: "/login" });
-    expect(parseEgoLocator("css=#submit")).toEqual({ kind: "css", selector: "#submit" });
+    expect(parseBrowserLocator("href=/login")).toEqual({ kind: "href", href: "/login" });
+    expect(parseBrowserLocator("css=#submit")).toEqual({ kind: "css", selector: "#submit" });
 
     const normalizedCookies = normalizeCdpCookiesToStorageState([
       { name: "sid", value: "abc", domain: "example.com", path: "/", expires: -1, httpOnly: true, sameSite: "Lax" },
@@ -765,7 +765,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
 
     const { server, dataDir, httpBase, cookie } = await startTestServer({
       pluginOptions: {
-        [EGO_BROWSER_PLUGIN_ID]: {
+        [BUILTIN_BROWSER_PLUGIN_ID]: {
           launchRuntime: async (opts: {
             mode?: "headless" | "headed";
             onExit?: () => void;
@@ -787,11 +787,11 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
             status: "ready",
             ready: true,
             engine: "chrome",
-            managedDir: path.join(dataDir, "plugins", EGO_BROWSER_PLUGIN_ID, "runtime"),
+            managedDir: path.join(dataDir, "plugins", BUILTIN_BROWSER_PLUGIN_ID, "runtime"),
             executablePath: path.join(
               dataDir,
               "plugins",
-              EGO_BROWSER_PLUGIN_ID,
+              BUILTIN_BROWSER_PLUGIN_ID,
               "runtime",
               "chrome-mac-arm64-159.0.8154.112",
               "Google Chrome for Testing.app",
@@ -819,7 +819,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     });
     expect(listRes.status).toBe(200);
     const listJson = (await listRes.json()) as { plugins: StudioPluginRecord[] };
-    const rec = listJson.plugins.find((p) => p.manifest.id === EGO_BROWSER_PLUGIN_ID);
+    const rec = listJson.plugins.find((p) => p.manifest.id === BUILTIN_BROWSER_PLUGIN_ID);
     expect(rec).toBeDefined();
     expect(rec?.manifest.source).toBe("local");
     expect(rec?.manifest.removable).toBe(true);
@@ -831,7 +831,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(
       mcpGateway
         .listAvailablePluginMcpServersForRole("worker")
-        .some((s) => s.pluginId === EGO_BROWSER_PLUGIN_ID),
+        .some((s) => s.pluginId === BUILTIN_BROWSER_PLUGIN_ID),
     ).toBe(true);
     expect(mcpGateway.listAvailablePluginMcpServersForRole("coordinator")).toHaveLength(0);
     expect(
@@ -839,20 +839,20 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     ).toHaveLength(0);
 
     // 2. 无需先调用 /launch，直接 /navigate 自动拉起独立完整版 Chrome
-    const autoNavRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/navigate`, {
+    const autoNavRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/navigate`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ url: "https://example.com" }),
     });
     expect(autoNavRes.status).toBe(200);
-    const launched = (await autoNavRes.json()) as EgoBrowserStatusResponse;
+    const launched = (await autoNavRes.json()) as BuiltinBrowserStatusResponse;
     expect(launched.running).toBe(true);
     expect(launched.mode).toBe("headless");
     expect(launched.instanceId).toBe("iso-1");
-    expect(launched.profileDir.startsWith(path.join(dataDir, "plugins", EGO_BROWSER_PLUGIN_ID))).toBe(true);
+    expect(launched.profileDir.startsWith(path.join(dataDir, "plugins", BUILTIN_BROWSER_PLUGIN_ID))).toBe(true);
 
     // 3. 连接 WS 接收 Screencast frame（确认 everyNthFrame: 2 节流）
-    const wsUrl = `${httpBase.replace("http://", "ws://")}${EGO_BROWSER_WS_PATH}`;
+    const wsUrl = `${httpBase.replace("http://", "ws://")}${BUILTIN_BROWSER_WS_PATH}`;
     const receivedTypes = new Set<string>();
     const ws = new WebSocket(wsUrl, { headers: { Cookie: cookie } });
     await new Promise<void>((resolve, reject) => {
@@ -871,13 +871,13 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(screencastCall?.params?.everyNthFrame).toBe(2);
 
     // 4. 切换可见登录窗口 -> 手动关闭后自动切回后台 headless -> 显式切回后台
-    const openLoginRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/login-window/open`, {
+    const openLoginRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/login-window/open`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ url: "https://login.example.com" }),
     });
     expect(openLoginRes.status).toBe(200);
-    const headedStatus = (await openLoginRes.json()) as EgoBrowserStatusResponse;
+    const headedStatus = (await openLoginRes.json()) as BuiltinBrowserStatusResponse;
     expect(headedStatus.mode).toBe("headed");
     expect(launchedModes).toContain("headed");
 
@@ -888,16 +888,16 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(launchCalls).toBeGreaterThan(countBeforeExit);
     expect(launchedModes[launchedModes.length - 1]).toBe("headless");
 
-    const closeLoginRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/login-window/close`, {
+    const closeLoginRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/login-window/close`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({}),
     });
     expect(closeLoginRes.status).toBe(200);
-    expect(((await closeLoginRes.json()) as EgoBrowserStatusResponse).mode).toBe("headless");
+    expect(((await closeLoginRes.json()) as BuiltinBrowserStatusResponse).mode).toBe("headless");
 
     // 5. storageState.json 导入/导出往返（含无效载荷 400）
-    const badImportRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/storage/import`, {
+    const badImportRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/storage/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ storageState: { cookies: "not-an-array" } }),
@@ -905,7 +905,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(badImportRes.status).toBe(400);
     await badImportRes.text();
 
-    const importRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/storage/import`, {
+    const importRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/storage/import`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({
@@ -930,7 +930,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(importJson.importedCookies).toBe(1);
     expect(importJson.importedOrigins).toBe(1);
 
-    const exportRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/storage/export`, {
+    const exportRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/storage/export`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({}),
@@ -948,7 +948,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(exportJson.warning.length).toBeGreaterThan(5);
 
     // 6. 语义快照与截图
-    const snapRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/snapshot`, {
+    const snapRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/snapshot`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({}),
@@ -957,7 +957,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     const snap = (await snapRes.json()) as { nodes: Array<{ ref: string; name: string }> };
     expect(snap.nodes.some((n) => n.name === "开始游戏")).toBe(true);
 
-    const shotRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/screenshot`, {
+    const shotRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/screenshot`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({}),
@@ -965,7 +965,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(shotRes.status).toBe(200);
     const shot = (await shotRes.json()) as { savedPath: string | null };
     expect(shot.savedPath).toBeTruthy();
-    expect(shot.savedPath!.startsWith(path.join(dataDir, "plugins", EGO_BROWSER_PLUGIN_ID))).toBe(true);
+    expect(shot.savedPath!.startsWith(path.join(dataDir, "plugins", BUILTIN_BROWSER_PLUGIN_ID))).toBe(true);
 
     // 7. MCP 安全守卫验证（拦截危险 CDP 命令；总控 403 拦截；无 storageState 导出工具）
     if (mcpGateway.getPort() === null) {
@@ -973,8 +973,8 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     }
     const workerToken = mcpGateway.issueToken({ role: "worker", projectId: "p1" });
     const coordToken = mcpGateway.issueToken({ role: "coordinator", projectId: "p1" });
-    const workerMcpUrl = mcpGateway.getPluginMcpUrl(EGO_BROWSER_PLUGIN_ID, workerToken);
-    const coordMcpUrl = mcpGateway.getPluginMcpUrl(EGO_BROWSER_PLUGIN_ID, coordToken);
+    const workerMcpUrl = mcpGateway.getPluginMcpUrl(BUILTIN_BROWSER_PLUGIN_ID, workerToken);
+    const coordMcpUrl = mcpGateway.getPluginMcpUrl(BUILTIN_BROWSER_PLUGIN_ID, coordToken);
 
     const coordAttempt = await fetch(coordMcpUrl, {
       method: "POST",
@@ -994,10 +994,10 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
       result: { tools: Array<{ name: string }> };
     };
     const toolNames = workerTools.result.tools.map((t) => t.name);
-    expect(toolNames).toContain("ego_browser_navigate");
-    expect(toolNames).toContain("ego_browser_snapshot");
-    expect(toolNames).not.toContain("ego_browser_local_spaces");
-    expect(toolNames).not.toContain("ego_browser_export_storage");
+    expect(toolNames).toContain("browser_navigate");
+    expect(toolNames).toContain("browser_snapshot");
+    expect(toolNames).not.toContain("browser_local_spaces");
+    expect(toolNames).not.toContain("browser_export_storage");
 
     for (const blockedMethod of [
       "Network.clearBrowserCookies",
@@ -1014,7 +1014,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
           id: 2,
           method: "tools/call",
           params: {
-            name: "ego_browser_cdp",
+            name: "browser_cdp",
             arguments: { method: blockedMethod },
           },
         }),
@@ -1027,7 +1027,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
 
     // 8. 禁用插件：仅停止插件自有实例、关闭活跃 WS、HTTP/WS/MCP 一律 403；重新启用后立即恢复
     const prevStops = stopCalls;
-    const disableRes = await fetch(`${httpBase}/api/plugins/${EGO_BROWSER_PLUGIN_ID}`, {
+    const disableRes = await fetch(`${httpBase}/api/plugins/${BUILTIN_BROWSER_PLUGIN_ID}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ enabled: false }),
@@ -1038,7 +1038,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(ws.readyState).toBe(WebSocket.CLOSED);
 
-    const afterDisable = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/navigate`, {
+    const afterDisable = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/navigate`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ url: "https://example.com" }),
@@ -1060,7 +1060,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     });
     expect(wsBlockedCode).toBe(403);
 
-    const reEnableRes = await fetch(`${httpBase}/api/plugins/${EGO_BROWSER_PLUGIN_ID}`, {
+    const reEnableRes = await fetch(`${httpBase}/api/plugins/${BUILTIN_BROWSER_PLUGIN_ID}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({ enabled: true }),
@@ -1068,16 +1068,16 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(reEnableRes.status).toBe(200);
     await reEnableRes.text();
 
-    const afterReEnable = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/status`, {
+    const afterReEnable = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/status`, {
       headers: { Cookie: cookie },
     });
-    expect(((await afterReEnable.json()) as EgoBrowserStatusResponse).pluginEnabled).toBe(true);
+    expect(((await afterReEnable.json()) as BuiltinBrowserStatusResponse).pluginEnabled).toBe(true);
 
     // 9. 重置独立 Profile：清空标记文件
     const markerFile = path.join(launched.profileDir, "cookie-marker.txt");
     fs.mkdirSync(launched.profileDir, { recursive: true });
     fs.writeFileSync(markerFile, "session-data", "utf8");
-    const resetRes = await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/profile/reset`, {
+    const resetRes = await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/profile/reset`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({}),
@@ -1087,12 +1087,12 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
   });
 
   it("upgrades untouched v2.0 defaultInstalled:false rows to installed+enabled while preserving user-disabled choices", async () => {
-    const sharedDataDir = createTempDir("gamestudio-ego-v21-upgrade-");
+    const sharedDataDir = createTempDir("gamestudio-browser-v31-upgrade-");
     const first = await startTestServer({ dataDir: sharedDataDir });
     const ts = Date.now() - 5000;
     const v20Manifest = JSON.stringify({
-      id: EGO_BROWSER_PLUGIN_ID,
-      name: "Ego Light 内嵌浏览器",
+      id: BUILTIN_BROWSER_PLUGIN_ID,
+      name: "内置浏览器",
       description: "v2.0",
       version: "2.0.0",
       author: "GameStudio",
@@ -1116,7 +1116,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
          SET manifest_json = ?, source = 'local', installed = 0, enabled = 0, installed_at = NULL, created_at = ?, updated_at = ?
          WHERE id = ?`,
       )
-      .run(v20Manifest, ts, ts, EGO_BROWSER_PLUGIN_ID);
+      .run(v20Manifest, ts, ts, BUILTIN_BROWSER_PLUGIN_ID);
     await first.server.close();
     cleanups.pop();
 
@@ -1126,12 +1126,12 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
         headers: { Cookie: second.cookie },
       })
     ).json()) as { plugins: StudioPluginRecord[] };
-    const upgraded = upgradedList.plugins.find((p) => p.manifest.id === EGO_BROWSER_PLUGIN_ID);
+    const upgraded = upgradedList.plugins.find((p) => p.manifest.id === BUILTIN_BROWSER_PLUGIN_ID);
     expect(upgraded?.installed).toBe(true);
     expect(upgraded?.enabled).toBe(true);
 
     // 场景 B：用户明确禁用过 -> 重启后必须尊重用户选择保持禁用
-    await fetch(`${second.httpBase}/api/plugins/${EGO_BROWSER_PLUGIN_ID}`, {
+    await fetch(`${second.httpBase}/api/plugins/${BUILTIN_BROWSER_PLUGIN_ID}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Cookie: second.cookie },
       body: JSON.stringify({ enabled: false }),
@@ -1145,18 +1145,18 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
         headers: { Cookie: third.cookie },
       })
     ).json()) as { plugins: StudioPluginRecord[] };
-    const preserved = preservedList.plugins.find((p) => p.manifest.id === EGO_BROWSER_PLUGIN_ID);
+    const preserved = preservedList.plugins.find((p) => p.manifest.id === BUILTIN_BROWSER_PLUGIN_ID);
     expect(preserved?.installed).toBe(true);
     expect(preserved?.enabled).toBe(false);
   });
 
-  it("migrates legacy builtin ego-browser record to local source and sanitizes deprecated host browser config keys", async () => {
-    const sharedDataDir = createTempDir("gamestudio-ego-v2-migrate-");
+  it("migrates legacy builtin builtin-browser record to local source and sanitizes deprecated host browser config keys", async () => {
+    const sharedDataDir = createTempDir("gamestudio-browser-v3-migrate-");
     const first = await startTestServer({ dataDir: sharedDataDir });
     const now = Date.now();
     const legacyManifest = JSON.stringify({
-      id: EGO_BROWSER_PLUGIN_ID,
-      name: "Ego Light 内嵌浏览器",
+      id: BUILTIN_BROWSER_PLUGIN_ID,
+      name: "内置浏览器",
       description: "legacy builtin",
       version: "1.0.0",
       author: "GameStudio",
@@ -1165,7 +1165,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
       source: "builtin",
       engineTypes: [],
       capabilities: ["embedded_browser"],
-      tags: ["Ego Light"],
+      tags: ["内置浏览器"],
       priority: 220,
       defaultInstalled: true,
       defaultEnabled: true,
@@ -1176,7 +1176,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     const legacyConfig = JSON.stringify({
       mode: "attach_local",
       executablePath: "/Applications/ego lite.app/Contents/MacOS/ego lite",
-      cliPath: "~/.local/bin/ego-browser",
+      cliPath: "~/.local/bin/builtin-browser",
       defaultUrl: "http://127.0.0.1:3900",
     });
     first.server.db
@@ -1185,7 +1185,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
          SET manifest_json = ?, source = 'builtin', installed = 1, enabled = 1, config_json = ?, updated_at = ?
          WHERE id = ?`,
       )
-      .run(legacyManifest, legacyConfig, now, EGO_BROWSER_PLUGIN_ID);
+      .run(legacyManifest, legacyConfig, now, BUILTIN_BROWSER_PLUGIN_ID);
     await first.server.close();
     cleanups.pop();
 
@@ -1196,7 +1196,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(listRes.status).toBe(200);
     const listJson = (await listRes.json()) as { plugins: StudioPluginRecord[] };
     const migrated = listJson.plugins.find(
-      (p) => p.manifest.id === EGO_BROWSER_PLUGIN_ID,
+      (p) => p.manifest.id === BUILTIN_BROWSER_PLUGIN_ID,
     );
     expect(migrated).toBeDefined();
     expect(migrated?.manifest.source).toBe("local");
@@ -1210,7 +1210,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     const mockCdp = await startMockCdpServer();
     const { httpBase, cookie, server } = await startTestServer({
       pluginOptions: {
-        [EGO_BROWSER_PLUGIN_ID]: {
+        [BUILTIN_BROWSER_PLUGIN_ID]: {
           inspectRuntimeOverride: () => ({
             status: "ready",
             ready: true,
@@ -1245,37 +1245,37 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     // 1. Prompt hint discoverability: allowed roles get hint idempotently; coordinators never do
     for (const role of ["worker", "explorer", "integrator"] as const) {
       const servers = mcpGateway.listAvailablePluginMcpServersForRole(role);
-      const ego = servers.find((s) => s.pluginId === EGO_BROWSER_PLUGIN_ID);
-      expect(ego).toBeDefined();
-      expect(ego?.promptHint).toContain("ego_browser_run_steps");
-      expect(ego?.promptHint).toContain("ego_browser_space_handoff");
+      const browserEntry = servers.find((s) => s.pluginId === BUILTIN_BROWSER_PLUGIN_ID);
+      expect(browserEntry).toBeDefined();
+      expect(browserEntry?.promptHint).toContain("browser_run_steps");
+      expect(browserEntry?.promptHint).toContain("browser_space_handoff");
       const once = appendPluginMcpPromptHints("BASE", role, servers);
       const twice = appendPluginMcpPromptHints(once, role, servers);
-      expect(once).toContain("gs-ego-browser");
+      expect(once).toContain("gs-browser");
       expect(twice).toBe(once);
     }
     for (const coordRole of ["coordinator", "global_coordinator"] as const) {
       expect(mcpGateway.listAvailablePluginMcpServersForRole(coordRole)).toEqual([]);
       const untouched = appendPluginMcpPromptHints("COORD_BASE", coordRole, [
-        { serverName: "gs-ego-browser", promptHint: "should never leak" },
+        { serverName: "gs-browser", promptHint: "should never leak" },
       ]);
       expect(untouched).toBe("COORD_BASE");
     }
 
     // 2. 用户打开我的空间页面 A
     const userNav = (await (
-      await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/navigate`, {
+      await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/navigate`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
         body: JSON.stringify({ url: "https://user-page-a.example.com" }),
       })
-    ).json()) as EgoBrowserStatusResponse;
-    expect(userNav.watchedSpaceId).toBe(EGO_BROWSER_USER_SPACE_ID);
+    ).json()) as BuiltinBrowserStatusResponse;
+    expect(userNav.watchedSpaceId).toBe(BUILTIN_BROWSER_USER_SPACE_ID);
     const userTabA = userNav.activeTabId!;
     expect(userTabA).toBeTruthy();
 
     // 3. 连接 eventsOnly=1 WS，验证不会启动 CDP Page.startScreencast
-    const eventsWsUrl = `${httpBase.replace("http://", "ws://")}${EGO_BROWSER_WS_PATH}?eventsOnly=1`;
+    const eventsWsUrl = `${httpBase.replace("http://", "ws://")}${BUILTIN_BROWSER_WS_PATH}?eventsOnly=1`;
     const eventsReceived: Array<Record<string, unknown>> = [];
     const eventsWs = new WebSocket(eventsWsUrl, { headers: { Cookie: cookie } });
     await new Promise<void>((resolve, reject) => {
@@ -1289,7 +1289,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(mockCdp.cdpCalls.some((c) => c.method === "Page.startScreencast")).toBe(false);
 
     // 4. 连接真实画面 viewer WS，验证 screencast 绑定到用户标签页 A
-    const viewerWsUrl = `${httpBase.replace("http://", "ws://")}${EGO_BROWSER_WS_PATH}`;
+    const viewerWsUrl = `${httpBase.replace("http://", "ws://")}${BUILTIN_BROWSER_WS_PATH}`;
     const viewerErrors: Array<{ code?: string; message?: string }> = [];
     const viewerWs = new WebSocket(viewerWsUrl, { headers: { Cookie: cookie } });
     await new Promise<void>((resolve, reject) => {
@@ -1321,7 +1321,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
       assignmentId: "asg-2",
     });
     const callMcp = async (token: string, name: string, args: Record<string, unknown> = {}) => {
-      const url = mcpGateway.getPluginMcpUrl(EGO_BROWSER_PLUGIN_ID, token);
+      const url = mcpGateway.getPluginMcpUrl(BUILTIN_BROWSER_PLUGIN_ID, token);
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1343,54 +1343,54 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
       };
     };
 
-    const nav1 = await callMcp(worker1Token, "ego_browser_navigate", {
+    const nav1 = await callMcp(worker1Token, "browser_navigate", {
       url: "https://agent-1.example.com",
     });
     expect(nav1.isError).toBe(false);
     const space1Id = String(nav1.data?.spaceId);
-    expect(space1Id).not.toBe(EGO_BROWSER_USER_SPACE_ID);
+    expect(space1Id).not.toBe(BUILTIN_BROWSER_USER_SPACE_ID);
 
     // 同一 worker 再次调用复用同一空间
-    const nav1Again = await callMcp(worker1Token, "ego_browser_navigate", {
+    const nav1Again = await callMcp(worker1Token, "browser_navigate", {
       url: "https://agent-1-b.example.com",
     });
     expect(nav1Again.data?.spaceId).toBe(space1Id);
 
     // Worker 2 自动分配独立空间
-    const nav2 = await callMcp(worker2Token, "ego_browser_navigate", {
+    const nav2 = await callMcp(worker2Token, "browser_navigate", {
       url: "https://agent-2.example.com",
     });
     const space2Id = String(nav2.data?.spaceId);
     expect(space2Id).not.toBe(space1Id);
-    expect(space2Id).not.toBe(EGO_BROWSER_USER_SPACE_ID);
+    expect(space2Id).not.toBe(BUILTIN_BROWSER_USER_SPACE_ID);
 
     // 验证 User Space 完全不受影响
     const statusAfterAgent = (await (
-      await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/status`, {
+      await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/status`, {
         headers: { Cookie: cookie },
       })
-    ).json()) as EgoBrowserStatusResponse;
-    expect(statusAfterAgent.watchedSpaceId).toBe(EGO_BROWSER_USER_SPACE_ID);
+    ).json()) as BuiltinBrowserStatusResponse;
+    expect(statusAfterAgent.watchedSpaceId).toBe(BUILTIN_BROWSER_USER_SPACE_ID);
     expect(statusAfterAgent.activeTabId).toBe(userTabA);
     expect(statusAfterAgent.tabs.map((t) => t.id)).toEqual([userTabA]);
     expect(statusAfterAgent.spaces?.some((s) => s.id === space1Id)).toBe(true);
     expect(statusAfterAgent.spaces?.some((s) => s.id === space2Id)).toBe(true);
 
     // 6. 保护用户空间 + 强化 MCP CDP deny-list + 隔离 BrowserContext
-    const forbidNavUser = await callMcp(worker1Token, "ego_browser_navigate", {
+    const forbidNavUser = await callMcp(worker1Token, "browser_navigate", {
       url: "https://evil.example.com",
-      spaceId: EGO_BROWSER_USER_SPACE_ID,
+      spaceId: BUILTIN_BROWSER_USER_SPACE_ID,
     });
     expect(forbidNavUser.isError).toBe(true);
 
-    const forbidCloseUserTab = await callMcp(worker1Token, "ego_browser_tabs", {
+    const forbidCloseUserTab = await callMcp(worker1Token, "browser_tabs", {
       action: "close",
       tabId: userTabA,
     });
     expect(forbidCloseUserTab.isError).toBe(true);
 
-    const forbidFinishUser = await callMcp(worker1Token, "ego_browser_space_finish", {
-      spaceId: EGO_BROWSER_USER_SPACE_ID,
+    const forbidFinishUser = await callMcp(worker1Token, "browser_space_finish", {
+      spaceId: BUILTIN_BROWSER_USER_SPACE_ID,
     });
     expect(forbidFinishUser.isError).toBe(true);
 
@@ -1404,13 +1404,13 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
       "Network.getCookies",
       "Storage.getCookies",
     ]) {
-      const blockedRes = await callMcp(worker1Token, "ego_browser_cdp", {
+      const blockedRes = await callMcp(worker1Token, "browser_cdp", {
         method: blocked,
       });
       expect(blockedRes.isError).toBe(true);
     }
 
-    const isoSpace = await callMcp(worker1Token, "ego_browser_space_open", {
+    const isoSpace = await callMcp(worker1Token, "browser_space_open", {
       name: "IsolatedTemp",
       url: "https://isolated.example.com",
       isolated: true,
@@ -1421,7 +1421,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(mockCdp.cdpCalls.some((c) => c.method === "Target.createBrowserContext")).toBe(true);
 
     // 7. 批处理 run_steps：成功路径 & 部分失败路径
-    const batchOk = await callMcp(worker1Token, "ego_browser_run_steps", {
+    const batchOk = await callMcp(worker1Token, "browser_run_steps", {
       spaceId: space1Id,
       steps: [
         { action: "goto", url: "https://batch.example.com" },
@@ -1437,7 +1437,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(batchOk.data?.ok).toBe(true);
     expect(batchOk.data?.completedSteps).toBe(7);
 
-    const batchPartial = await callMcp(worker1Token, "ego_browser_run_steps", {
+    const batchPartial = await callMcp(worker1Token, "browser_run_steps", {
       spaceId: space1Id,
       stopOnError: true,
       steps: [
@@ -1450,7 +1450,7 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(batchPartial.data?.completedSteps).toBe(1);
 
     // 8. Handoff -> 只读观摩输入拦截 -> Takeover 解锁输入 -> Handback 恢复 AI
-    const handoffRes = await callMcp(worker1Token, "ego_browser_space_handoff", {
+    const handoffRes = await callMcp(worker1Token, "browser_space_handoff", {
       spaceId: space1Id,
       reason: "需要人工完成验证码验证",
     });
@@ -1462,17 +1462,17 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     expect(eventsReceived.some((e) => e.type === "frame")).toBe(false);
 
     // AI 在已移交状态下写入被拦截，但列表仍可用
-    const blockedWriteWhileDelegated = await callMcp(worker1Token, "ego_browser_navigate", {
+    const blockedWriteWhileDelegated = await callMcp(worker1Token, "browser_navigate", {
       spaceId: space1Id,
       url: "https://blocked.example.com",
     });
     expect(blockedWriteWhileDelegated.isError).toBe(true);
     expect(blockedWriteWhileDelegated.text).toContain("交回 AI");
-    const listWhileDelegated = await callMcp(worker1Token, "ego_browser_space_list");
+    const listWhileDelegated = await callMcp(worker1Token, "browser_space_list");
     expect(listWhileDelegated.isError).toBe(false);
 
     // 用户观摩 space1（未点击接管前输入被拦截）
-    await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/spaces/${space1Id}/watch`, {
+    await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/spaces/${space1Id}/watch`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({}),
@@ -1497,12 +1497,12 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
 
     // 用户接管 -> 输入放行
     const takeOverJson = (await (
-      await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/spaces/${space1Id}/takeover`, {
+      await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/spaces/${space1Id}/takeover`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: cookie },
         body: JSON.stringify({}),
       })
-    ).json()) as EgoBrowserStatusResponse;
+    ).json()) as BuiltinBrowserStatusResponse;
     expect(takeOverJson.pendingHandoffCount).toBe(0);
     viewerWs.send(
       JSON.stringify({
@@ -1519,34 +1519,34 @@ describe("Ego Light 独立浏览器插件重构（不依赖本机安装 · 严�
     ).toBeGreaterThan(prevMouseCalls);
 
     // 用户交回 AI -> AI 恢复写入
-    await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/spaces/${space1Id}/handback`, {
+    await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/spaces/${space1Id}/handback`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: cookie },
       body: JSON.stringify({}),
     });
-    const resumeNav = await callMcp(worker1Token, "ego_browser_navigate", {
+    const resumeNav = await callMcp(worker1Token, "browser_navigate", {
       spaceId: space1Id,
       url: "https://resumed.example.com",
     });
     expect(resumeNav.isError).toBe(false);
 
     // 9. Finish 关闭 AI 空间与隔离 BrowserContext，用户标签页 A 完好无损
-    const finishIso = await callMcp(worker1Token, "ego_browser_space_finish", {
+    const finishIso = await callMcp(worker1Token, "browser_space_finish", {
       spaceId: isoSpaceId,
     });
     expect(finishIso.isError).toBe(false);
     expect(mockCdp.cdpCalls.some((c) => c.method === "Target.disposeBrowserContext")).toBe(true);
 
-    const finish1 = await callMcp(worker1Token, "ego_browser_space_finish", {
+    const finish1 = await callMcp(worker1Token, "browser_space_finish", {
       spaceId: space1Id,
     });
     expect(finish1.isError).toBe(false);
     const statusFinal = (await (
-      await fetch(`${httpBase}${EGO_BROWSER_API_PREFIX}/status`, {
+      await fetch(`${httpBase}${BUILTIN_BROWSER_API_PREFIX}/status`, {
         headers: { Cookie: cookie },
       })
-    ).json()) as EgoBrowserStatusResponse;
-    expect(statusFinal.watchedSpaceId).toBe(EGO_BROWSER_USER_SPACE_ID);
+    ).json()) as BuiltinBrowserStatusResponse;
+    expect(statusFinal.watchedSpaceId).toBe(BUILTIN_BROWSER_USER_SPACE_ID);
     expect(statusFinal.activeTabId).toBe(userTabA);
     expect(statusFinal.tabs.some((t) => t.id === userTabA)).toBe(true);
 

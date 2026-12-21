@@ -1,25 +1,25 @@
 import path from "node:path";
 import { WebSocket } from "ws";
 import {
-  EGO_BROWSER_API_PREFIX,
-  EGO_BROWSER_PLUGIN_ID,
-  EgoBrowserCdpBodySchema,
-  EgoBrowserClientWsMessageSchema,
-  EgoBrowserCreateTabBodySchema,
-  EgoBrowserElectronBridgeRegisterBodySchema,
-  EgoBrowserElectronBridgeUnregisterBodySchema,
-  EgoBrowserEvaluateBodySchema,
-  EgoBrowserInteractBodySchema,
-  EgoBrowserLaunchBodySchema,
-  EgoBrowserLoginWindowBodySchema,
-  EgoBrowserNavigateBodySchema,
-  EgoBrowserProvisionBodySchema,
-  EgoBrowserRunStepsBodySchema,
-  EgoBrowserSpaceCreateBodySchema,
-  EgoBrowserSpaceHandoffBodySchema,
-  EgoBrowserStorageExportBodySchema,
-  EgoBrowserStorageImportBodySchema,
-  EgoBrowserViewportBodySchema,
+  BUILTIN_BROWSER_API_PREFIX,
+  BUILTIN_BROWSER_PLUGIN_ID,
+  BuiltinBrowserCdpBodySchema,
+  BuiltinBrowserClientWsMessageSchema,
+  BuiltinBrowserCreateTabBodySchema,
+  BuiltinBrowserElectronBridgeRegisterBodySchema,
+  BuiltinBrowserElectronBridgeUnregisterBodySchema,
+  BuiltinBrowserEvaluateBodySchema,
+  BuiltinBrowserInteractBodySchema,
+  BuiltinBrowserLaunchBodySchema,
+  BuiltinBrowserLoginWindowBodySchema,
+  BuiltinBrowserNavigateBodySchema,
+  BuiltinBrowserProvisionBodySchema,
+  BuiltinBrowserRunStepsBodySchema,
+  BuiltinBrowserSpaceCreateBodySchema,
+  BuiltinBrowserSpaceHandoffBodySchema,
+  BuiltinBrowserStorageExportBodySchema,
+  BuiltinBrowserStorageImportBodySchema,
+  BuiltinBrowserViewportBodySchema,
 } from "@gamestudio/protocol";
 import {
   assertUserPermission,
@@ -31,26 +31,28 @@ import type { ServerConfig } from "../../config.js";
 import type { StudioPluginService } from "../../services/studio-plugin-service.js";
 import type { StudioServerPlugin } from "../types.js";
 import {
-  EgoBrowserPluginService,
-  type EgoBrowserPluginHooks,
+  BuiltinBrowserPluginService,
+  type BuiltinBrowserPluginHooks,
 } from "./browser-service.js";
-import { loadEgoBrowserManifest } from "./manifest.js";
+import { migrateLegacyBrowserPluginDataDir } from "./data-migration.js";
+import { loadBuiltinBrowserManifest } from "./manifest.js";
 
-const EGO_MCP_ALLOWED_ROLES = new Set<SessionRole>([
+const BROWSER_MCP_ALLOWED_ROLES = new Set<SessionRole>([
   "worker",
   "explorer",
   "integrator",
 ]);
 
-/** 构建 Ego Light 独立隔离内嵌浏览器服务端插件（严格走统一插件宿主，零核心硬编码） */
-export function createEgoBrowserServerPlugin(deps: {
+/** 构建 内置浏览器 独立隔离内嵌浏览器服务端插件（严格走统一插件宿主，零核心硬编码） */
+export function createBuiltinBrowserServerPlugin(deps: {
   config: ServerConfig;
   studioPluginService: StudioPluginService;
-  hooks?: EgoBrowserPluginHooks;
+  hooks?: BuiltinBrowserPluginHooks;
 }): StudioServerPlugin {
-  const manifest = loadEgoBrowserManifest();
-  const pluginDataDir = path.join(deps.config.dataDir, "plugins", EGO_BROWSER_PLUGIN_ID);
-  const service = new EgoBrowserPluginService(
+  const manifest = loadBuiltinBrowserManifest();
+  migrateLegacyBrowserPluginDataDir(deps.config.dataDir);
+  const pluginDataDir = path.join(deps.config.dataDir, "plugins", BUILTIN_BROWSER_PLUGIN_ID);
+  const service = new BuiltinBrowserPluginService(
     pluginDataDir,
     deps.studioPluginService,
     deps.hooks,
@@ -73,13 +75,13 @@ export function createEgoBrowserServerPlugin(deps: {
   };
 
   return {
-    id: EGO_BROWSER_PLUGIN_ID,
+    id: BUILTIN_BROWSER_PLUGIN_ID,
     manifest,
     deprecatedConfigKeys: ["mode", "executablePath", "cliPath"],
 
     registerRoutes(app, host) {
       const userGuard = requireUserSession(host.appCtx);
-      const base = EGO_BROWSER_API_PREFIX;
+      const base = BUILTIN_BROWSER_API_PREFIX;
 
       app.get(`${base}/status`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
@@ -92,7 +94,7 @@ export function createEgoBrowserServerPlugin(deps: {
         async (req) => {
           assertUserPermission(host.appCtx, req.authUser!, "view");
           const body = validateInput(
-            EgoBrowserElectronBridgeRegisterBodySchema,
+            BuiltinBrowserElectronBridgeRegisterBodySchema,
             req.body ?? {},
             "INVALID_ELECTRON_BRIDGE_INPUT",
           );
@@ -106,7 +108,7 @@ export function createEgoBrowserServerPlugin(deps: {
         async (req) => {
           assertUserPermission(host.appCtx, req.authUser!, "view");
           const body = validateInput(
-            EgoBrowserElectronBridgeUnregisterBodySchema,
+            BuiltinBrowserElectronBridgeUnregisterBodySchema,
             req.body ?? {},
             "INVALID_ELECTRON_BRIDGE_INPUT",
           );
@@ -117,9 +119,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/runtime/provision`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserProvisionBodySchema,
+          BuiltinBrowserProvisionBodySchema,
           req.body ?? {},
-          "INVALID_EGO_PROVISION_INPUT",
+          "INVALID_BROWSER_PROVISION_INPUT",
         );
         return service.provisionRuntime(body);
       });
@@ -137,9 +139,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/login-window/open`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserLoginWindowBodySchema,
+          BuiltinBrowserLoginWindowBodySchema,
           req.body ?? {},
-          "INVALID_EGO_LOGIN_WINDOW_INPUT",
+          "INVALID_BROWSER_LOGIN_WINDOW_INPUT",
         );
         return service.openLoginWindow(body.url);
       });
@@ -152,9 +154,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/storage/export`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserStorageExportBodySchema,
+          BuiltinBrowserStorageExportBodySchema,
           req.body ?? {},
-          "INVALID_EGO_STORAGE_EXPORT_INPUT",
+          "INVALID_BROWSER_STORAGE_EXPORT_INPUT",
         );
         return service.exportStorageState(body);
       });
@@ -167,9 +169,9 @@ export function createEgoBrowserServerPlugin(deps: {
             ? rawBody
             : { storageState: rawBody ?? {}, clearExisting: false };
         const body = validateInput(
-          EgoBrowserStorageImportBodySchema,
+          BuiltinBrowserStorageImportBodySchema,
           normalizedBody,
-          "INVALID_EGO_STORAGE_IMPORT_INPUT",
+          "INVALID_BROWSER_STORAGE_IMPORT_INPUT",
         );
         return service.importStorageState(body);
       });
@@ -177,9 +179,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/launch`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserLaunchBodySchema,
+          BuiltinBrowserLaunchBodySchema,
           req.body ?? {},
-          "INVALID_EGO_LAUNCH_INPUT",
+          "INVALID_BROWSER_LAUNCH_INPUT",
         );
         return service.launch(body);
       });
@@ -203,9 +205,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/spaces`, { preHandler: userGuard }, async (req, reply) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserSpaceCreateBodySchema,
+          BuiltinBrowserSpaceCreateBodySchema,
           req.body ?? {},
-          "INVALID_EGO_SPACE_INPUT",
+          "INVALID_BROWSER_SPACE_INPUT",
         );
         const created = await service.openAgentSpace({
           name: body.name,
@@ -233,9 +235,9 @@ export function createEgoBrowserServerPlugin(deps: {
           assertUserPermission(host.appCtx, req.authUser!, "view");
           const { spaceId } = req.params as { spaceId: string };
           const body = validateInput(
-            EgoBrowserSpaceHandoffBodySchema,
+            BuiltinBrowserSpaceHandoffBodySchema,
             req.body ?? {},
-            "INVALID_EGO_HANDOFF_INPUT",
+            "INVALID_BROWSER_HANDOFF_INPUT",
           );
           return service.handOffSpace(spaceId, body.reason);
         },
@@ -274,9 +276,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/run-steps`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserRunStepsBodySchema,
+          BuiltinBrowserRunStepsBodySchema,
           req.body ?? {},
-          "INVALID_EGO_RUN_STEPS_INPUT",
+          "INVALID_BROWSER_RUN_STEPS_INPUT",
         );
         return service.runSteps(body, undefined, { actor: "user" });
       });
@@ -284,9 +286,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/tabs`, { preHandler: userGuard }, async (req, reply) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserCreateTabBodySchema,
+          BuiltinBrowserCreateTabBodySchema,
           req.body ?? {},
-          "INVALID_EGO_TAB_INPUT",
+          "INVALID_BROWSER_TAB_INPUT",
         );
         return reply.status(201).send(await service.createTab(body));
       });
@@ -314,9 +316,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/navigate`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserNavigateBodySchema,
+          BuiltinBrowserNavigateBodySchema,
           req.body ?? {},
-          "INVALID_EGO_NAVIGATE_INPUT",
+          "INVALID_BROWSER_NAVIGATE_INPUT",
         );
         return service.navigate(body);
       });
@@ -342,9 +344,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/viewport`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserViewportBodySchema,
+          BuiltinBrowserViewportBodySchema,
           req.body ?? {},
-          "INVALID_EGO_VIEWPORT_INPUT",
+          "INVALID_BROWSER_VIEWPORT_INPUT",
         );
         return service.setViewport(body);
       });
@@ -372,9 +374,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/interact`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserInteractBodySchema,
+          BuiltinBrowserInteractBodySchema,
           req.body ?? {},
-          "INVALID_EGO_INTERACT_INPUT",
+          "INVALID_BROWSER_INTERACT_INPUT",
         );
         return service.interact(body);
       });
@@ -382,9 +384,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/eval`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserEvaluateBodySchema,
+          BuiltinBrowserEvaluateBodySchema,
           req.body ?? {},
-          "INVALID_EGO_EVAL_INPUT",
+          "INVALID_BROWSER_EVAL_INPUT",
         );
         return service.evaluate(body);
       });
@@ -392,9 +394,9 @@ export function createEgoBrowserServerPlugin(deps: {
       app.post(`${base}/cdp`, { preHandler: userGuard }, async (req) => {
         assertUserPermission(host.appCtx, req.authUser!, "view");
         const body = validateInput(
-          EgoBrowserCdpBodySchema,
+          BuiltinBrowserCdpBodySchema,
           req.body ?? {},
-          "INVALID_EGO_CDP_INPUT",
+          "INVALID_BROWSER_CDP_INPUT",
         );
         return service.sendCdp(body);
       });
@@ -451,7 +453,7 @@ export function createEgoBrowserServerPlugin(deps: {
             } catch {
               return;
             }
-            const validated = EgoBrowserClientWsMessageSchema.safeParse(parsed);
+            const validated = BuiltinBrowserClientWsMessageSchema.safeParse(parsed);
             if (!validated.success) return;
             if (validated.data.type === "ping") {
               if (ws.readyState === WebSocket.OPEN) {
@@ -464,7 +466,7 @@ export function createEgoBrowserServerPlugin(deps: {
                 const errCode =
                   err && typeof err === "object" && "code" in err && typeof (err as { code?: unknown }).code === "string"
                     ? (err as { code: string }).code
-                    : "EGO_WS_COMMAND_FAILED";
+                    : "BROWSER_WS_COMMAND_FAILED";
                 ws.send(
                   JSON.stringify({
                     type: "error",
@@ -498,8 +500,8 @@ export function createEgoBrowserServerPlugin(deps: {
     },
 
     mcpProvider: {
-      serverName: "gs-ego-browser",
-      allowedRoles: EGO_MCP_ALLOWED_ROLES,
+      serverName: "gs-browser",
+      allowedRoles: BROWSER_MCP_ALLOWED_ROLES,
       isEnabled: () => service.shouldAutoMountWorkerMcp(),
       handleRpc: (body, caller) => service.handleMcpRpcRequest(body, caller),
       getPromptHint: (role) => service.getMcpPromptHint(role),

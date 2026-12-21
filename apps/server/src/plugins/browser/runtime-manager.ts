@@ -3,24 +3,24 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type {
-  EgoBrowserEngineKind,
-  EgoBrowserLaunchMode,
-  EgoBrowserMirrorSource,
-  EgoBrowserProvisionBody,
-  EgoBrowserRuntimeInfo,
-  EgoBrowserViewport,
+  BuiltinBrowserEngineKind,
+  BuiltinBrowserLaunchMode,
+  BuiltinBrowserMirrorSource,
+  BuiltinBrowserProvisionBody,
+  BuiltinBrowserRuntimeInfo,
+  BuiltinBrowserViewport,
 } from "@gamestudio/protocol";
 
 export interface LaunchedIsolatedBrowser {
   wsUrl: string;
   instanceId: string;
-  mode: EgoBrowserLaunchMode;
+  mode: BuiltinBrowserLaunchMode;
   pid?: number;
   stop: () => Promise<void>;
 }
 
 interface RuntimeManifestFile {
-  engine?: EgoBrowserEngineKind;
+  engine?: BuiltinBrowserEngineKind;
   version: string;
   platform: string;
   channel: string;
@@ -58,7 +58,7 @@ export interface ManagedChromiumRuntimeManagerOptions {
   arch?: string;
   fetchFn?: typeof fetch;
   extractZipFn?: (zipPath: string, destDir: string) => Promise<void>;
-  onProgress?: (info: EgoBrowserRuntimeInfo) => void;
+  onProgress?: (info: BuiltinBrowserRuntimeInfo) => void;
 }
 
 const NPMMIRROR_METADATA_URL =
@@ -251,10 +251,10 @@ export function findChromeExecutable(
 
 /** 构建独立 Chrome for Testing 启动参数（纯函数便于单元测试） */
 export function buildChromeLaunchArgs(opts: {
-  mode: EgoBrowserLaunchMode;
+  mode: BuiltinBrowserLaunchMode;
   profileDir: string;
   cacheDir: string;
-  viewport: EgoBrowserViewport;
+  viewport: BuiltinBrowserViewport;
   initialUrl: string;
 }): string[] {
   const args: string[] = [];
@@ -356,7 +356,7 @@ interface MirrorPlanStep {
 }
 
 function buildMirrorPlan(
-  mirror: EgoBrowserMirrorSource,
+  mirror: BuiltinBrowserMirrorSource,
   customMirrorUrl?: string | null,
 ): MirrorPlanStep[] {
   const cleanCustom = customMirrorUrl?.trim().replace(/\/+$/, "");
@@ -453,7 +453,7 @@ function removeStaleSingletonLocks(profileDir: string): void {
 /**
  * 插件自有独立隔离 Chromium 运行时管理器（完整版 Chrome for Testing `chrome`）：
  * - 所有内核文件、Profile、缓存、临时目录与截图严格隔离在 pluginDataDir 内；
- * - 零探测、零调用本机已安装的 Chrome / Edge / Ego Lite。
+ * - 零探测、零调用本机已安装的 Chrome / Edge / 第三方浏览器。
  */
 export class ManagedChromiumRuntimeManager {
   readonly pluginDataDir: string;
@@ -472,12 +472,12 @@ export class ManagedChromiumRuntimeManager {
   private readonly bundledRuntimeDir: string | null;
   private readonly fetchFn: typeof fetch;
   private readonly extractZipFn: (zipPath: string, destDir: string) => Promise<void>;
-  private readonly onProgress?: (info: EgoBrowserRuntimeInfo) => void;
+  private readonly onProgress?: (info: BuiltinBrowserRuntimeInfo) => void;
 
-  private activeProvisionPromise: Promise<EgoBrowserRuntimeInfo> | null = null;
+  private activeProvisionPromise: Promise<BuiltinBrowserRuntimeInfo> | null = null;
   private activeAbortController: AbortController | null = null;
   private transientState: {
-    status: EgoBrowserRuntimeInfo["status"];
+    status: BuiltinBrowserRuntimeInfo["status"];
     source: string | null;
     progressPercent: number;
     downloadedBytes: number;
@@ -514,7 +514,7 @@ export class ManagedChromiumRuntimeManager {
   }
 
   /** 仅检查插件私有目录（及显式预置资源目录），绝不扫描本机任何已安装浏览器 */
-  inspect(): EgoBrowserRuntimeInfo {
+  inspect(): BuiltinBrowserRuntimeInfo {
     if (this.transientState) {
       return {
         status: this.transientState.status,
@@ -701,8 +701,8 @@ export class ManagedChromiumRuntimeManager {
 
   /** 下载并安全解压插件自有完整版 Chrome for Testing（防 Zip-Slip、并发去重、镜像回退） */
   async provision(
-    options: EgoBrowserProvisionBody = { forceReinstall: false },
-  ): Promise<EgoBrowserRuntimeInfo> {
+    options: BuiltinBrowserProvisionBody = { forceReinstall: false },
+  ): Promise<BuiltinBrowserRuntimeInfo> {
     if (!options.forceReinstall) {
       const current = this.inspect();
       if (current.ready) {
@@ -960,16 +960,16 @@ export class ManagedChromiumRuntimeManager {
   async launchProcess(opts: {
     executablePath: string;
     initialUrl: string;
-    viewport: EgoBrowserViewport;
-    mode?: EgoBrowserLaunchMode;
+    viewport: BuiltinBrowserViewport;
+    mode?: BuiltinBrowserLaunchMode;
     onExit?: (code: number | null, signal: NodeJS.Signals | null) => void;
   }): Promise<LaunchedIsolatedBrowser> {
-    const mode: EgoBrowserLaunchMode = opts.mode ?? "headless";
+    const mode: BuiltinBrowserLaunchMode = opts.mode ?? "headless";
     fs.mkdirSync(this.defaultProfileDir, { recursive: true });
     fs.mkdirSync(this.cacheDir, { recursive: true });
     fs.mkdirSync(this.tmpDir, { recursive: true });
 
-    const instanceId = `ego-iso-${crypto.randomBytes(4).toString("hex")}`;
+    const instanceId = `browser-iso-${crypto.randomBytes(4).toString("hex")}`;
     const args = buildChromeLaunchArgs({
       mode,
       profileDir: this.defaultProfileDir,
@@ -983,7 +983,6 @@ export class ManagedChromiumRuntimeManager {
     isolatedEnv.TEMP = this.tmpDir;
     isolatedEnv.TMP = this.tmpDir;
     delete isolatedEnv.CHROME_EXECUTABLE;
-    delete isolatedEnv.EGO_SERVER_NAME;
 
     const child: ChildProcess = spawn(opts.executablePath, args, {
       stdio: ["ignore", "pipe", "pipe"],

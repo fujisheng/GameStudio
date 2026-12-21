@@ -437,7 +437,7 @@ async function main() {
     };
 
     const callMcp = async (name, args = {}) => {
-      const res = await apiJson("/api/plugins/gs.ego-browser/mcp", "POST", {
+      const res = await apiJson("/api/plugins/gs.browser/mcp", "POST", {
         jsonrpc: "2.0",
         id: Math.floor(Math.random() * 100000),
         method: "tools/call",
@@ -503,12 +503,12 @@ async function main() {
     await sleep(800);
 
     // Check Electron bridge auto-registered with isolated server
-    const statusAfterBoot = await apiJson("/api/plugins/gs.ego-browser/status");
+    const statusAfterBoot = await apiJson("/api/plugins/gs.browser/status");
     const bridgeInfo = JSON.parse(fs.readFileSync(bridgeInfoFile, "utf8"));
     const expectedProfileDir = path.join(
       userDataDir,
       "plugins",
-      "gs.ego-browser",
+      "gs.browser",
       "profiles",
       "default",
     );
@@ -531,10 +531,10 @@ async function main() {
     await uiConn.evalJson(`document.querySelector('[data-testid="right-dock-rail-browser"]').click()`);
     await waitForEval(
       uiConn,
-      `Boolean(document.querySelector('[data-testid="ego-browser-direct-slot"]'))`,
+      `Boolean(document.querySelector('[data-testid="browser-direct-slot"]'))`,
       15000,
     );
-    await apiJson("/api/plugins/gs.ego-browser/navigate", "POST", {
+    await apiJson("/api/plugins/gs.browser/navigate", "POST", {
       url: fixture.baseUrl,
       spaceId: "space-user",
     });
@@ -548,12 +548,11 @@ async function main() {
     await waitForEval(fixtureConn, `document.readyState === 'complete' && Boolean(document.getElementById('action-btn'))`, 10000);
     await sleep(450);
 
-    const statusDirect = await apiJson("/api/plugins/gs.ego-browser/status");
+    const statusDirect = await apiJson("/api/plugins/gs.browser/status");
     const uiRenderCheck = await uiConn.evalJson(`({
-      hasDirectSlot: Boolean(document.querySelector('[data-testid="ego-browser-direct-slot"]')),
-      hasCanvas: Boolean(document.querySelector('[data-testid="ego-browser-canvas"]')),
-      statusPill: document.querySelector('[data-testid="ego-browser-status-pill"]')?.textContent || "",
-      slotRect: document.querySelector('[data-testid="ego-browser-direct-slot"]')?.getBoundingClientRect().toJSON(),
+      hasDirectSlot: Boolean(document.querySelector('[data-testid="browser-direct-slot"]')),
+      hasCanvas: Boolean(document.querySelector('[data-testid="browser-canvas"]')),
+      slotRect: document.querySelector('[data-testid="browser-direct-slot"]')?.getBoundingClientRect().toJSON(),
     })`);
     const fixtureDpr = await fixtureConn.evalJson(`({ dpr: window.devicePixelRatio, w: window.innerWidth, h: window.innerHeight, title: document.title })`);
     summary.screenshots.step1 = captureWindowShot(
@@ -579,14 +578,16 @@ async function main() {
       return true;
     })()`);
     await sleep(250);
-    await uiConn.evalJson(`document.querySelector('[data-testid="ego-native-devtools-toggle"]').click()`);
+    await uiConn.evalJson(`document.querySelector('[data-testid="browser-more-menu-btn"]').click()`);
+    await waitFor(async () => Boolean(await uiConn.evalJson(`Boolean(document.querySelector('[data-testid="browser-menu-devtools"]'))`)), 2000);
+    await uiConn.evalJson(`document.querySelector('[data-testid="browser-menu-devtools"]').click()`);
     const dtTarget = await waitForTarget(
       cdpPort,
       (t) => String(t.url).startsWith("devtools://"),
       12000,
     );
     await sleep(700);
-    const statusDt = await apiJson("/api/plugins/gs.ego-browser/status");
+    const statusDt = await apiJson("/api/plugins/gs.browser/status");
     summary.screenshots.step2 = captureWindowShot(
       electronProc.pid,
       path.join(ARTIFACTS_DIR, "02-resize-and-native-devtools.png"),
@@ -596,7 +597,9 @@ async function main() {
       devToolsUrl: dtTarget?.url,
       statusDevToolsOpen: statusDt.json?.devToolsOpen,
     };
-    await uiConn.evalJson(`document.querySelector('[data-testid="ego-native-devtools-toggle"]').click()`);
+    await uiConn.evalJson(`document.querySelector('[data-testid="browser-more-menu-btn"]').click()`);
+    await waitFor(async () => Boolean(await uiConn.evalJson(`Boolean(document.querySelector('[data-testid="browser-menu-devtools"]'))`)), 2000);
+    await uiConn.evalJson(`document.querySelector('[data-testid="browser-menu-devtools"]').click()`);
     await sleep(200);
 
     // 5. Session cookie + OAuth popup sharing session + postMessage
@@ -638,14 +641,14 @@ async function main() {
     })()`);
     await waitForEval(
       uiConn,
-      `Boolean(document.querySelector('[data-testid="ego-browser-freeze-placeholder"]'))`,
+      `Boolean(document.querySelector('[data-testid="browser-freeze-placeholder"]'))`,
       8000,
     );
     await sleep(250);
     const modalState = await uiConn.evalJson(`({
-      blocked: document.querySelector('[data-testid="ego-browser-direct-slot"]')?.getAttribute('data-overlay-blocked'),
-      imgSrcPrefix: (document.querySelector('[data-testid="ego-browser-freeze-placeholder"]')?.getAttribute('src') || "").slice(0, 22),
-      imgLen: (document.querySelector('[data-testid="ego-browser-freeze-placeholder"]')?.getAttribute('src') || "").length,
+      blocked: document.querySelector('[data-testid="browser-direct-slot"]')?.getAttribute('data-overlay-blocked'),
+      imgSrcPrefix: (document.querySelector('[data-testid="browser-freeze-placeholder"]')?.getAttribute('src') || "").slice(0, 22),
+      imgLen: (document.querySelector('[data-testid="browser-freeze-placeholder"]')?.getAttribute('src') || "").length,
     })`);
     summary.screenshots.step3 = captureWindowShot(
       electronProc.pid,
@@ -654,7 +657,7 @@ async function main() {
     await uiConn.evalJson(`document.getElementById("p2-test-modal")?.remove()`);
     await waitForEval(
       uiConn,
-      `document.querySelector('[data-testid="ego-browser-direct-slot"]')?.getAttribute('data-overlay-blocked') === 'false'`,
+      `document.querySelector('[data-testid="browser-direct-slot"]')?.getAttribute('data-overlay-blocked') === 'false'`,
       8000,
     );
     await sleep(200);
@@ -675,12 +678,12 @@ async function main() {
 
     // 7. Background AI Space via MCP RPC + zero focus steal + CDP deny-list + User Space protection
     const frontBeforeAi = getFrontmostApp();
-    const openedAi = await callMcp("ego_browser_space_open", {
+    const openedAi = await callMcp("browser_space_open", {
       name: "P2 AI Verify",
       url: fixture.baseUrl,
     });
     const aiSpaceId = openedAi.parsed?.spaceId;
-    const aiBatch = await callMcp("ego_browser_run_steps", {
+    const aiBatch = await callMcp("browser_run_steps", {
       spaceId: aiSpaceId,
       steps: [
         { action: "waitForSelector", selector: "#action-btn", timeoutMs: 5000 },
@@ -693,12 +696,12 @@ async function main() {
     });
     const frontAfterAi = getFrontmostApp();
     const aiEval = aiBatch.parsed?.steps?.[3]?.result?.value ?? {};
-    const aiConsole = await callMcp("ego_browser_console", { spaceId: aiSpaceId });
-    const blockedCdp = await callMcp("ego_browser_cdp", {
+    const aiConsole = await callMcp("browser_console", { spaceId: aiSpaceId });
+    const blockedCdp = await callMcp("browser_cdp", {
       spaceId: aiSpaceId,
       method: "Network.getAllCookies",
     });
-    const blockedUser = await callMcp("ego_browser_navigate", {
+    const blockedUser = await callMcp("browser_navigate", {
       spaceId: "space-user",
       url: "https://example.com",
     });
@@ -729,10 +732,10 @@ async function main() {
 
     // 8. Live watch reparent + read-only input lock -> takeover -> handback
     const tWatch0 = performance.now();
-    await uiConn.evalJson(`document.querySelector('[data-testid="ego-space-pill-${aiSpaceId}"]').click()`);
+    await uiConn.evalJson(`document.querySelector('[data-testid="browser-space-pill-${aiSpaceId}"]').click()`);
     await waitForEval(
       uiConn,
-      `document.querySelector('[data-testid="ego-browser-direct-slot"]')?.getAttribute('data-readonly') === 'true'`,
+      `document.querySelector('[data-testid="browser-direct-slot"]')?.getAttribute('data-readonly') === 'true'`,
       8000,
     );
     const watchReparentMs = Math.round((performance.now() - tWatch0) * 100) / 100;
@@ -742,7 +745,7 @@ async function main() {
       path.join(ARTIFACTS_DIR, "04-ai-space-live-watch.png"),
     );
 
-    const statusWatch = await apiJson("/api/plugins/gs.ego-browser/status");
+    const statusWatch = await apiJson("/api/plugins/gs.browser/status");
     const aiTargets = await listCdpTargets(cdpPort);
     const aiTabInfo = statusWatch.json?.tabs?.[0];
     // Find AI tab target (different from User Space fixtureConn target)
@@ -764,17 +767,17 @@ async function main() {
           return aiConn.evalJson(`window.__clicks`);
         };
         readOnlyClicks = await clickAndCount(); // should stay 1 (read-only)
-        await uiConn.evalJson(`document.querySelector('[data-testid="ego-space-takeover-btn"]').click()`);
+        await uiConn.evalJson(`document.querySelector('[data-testid="browser-space-takeover-btn"]').click()`);
         await waitForEval(
           uiConn,
-          `document.querySelector('[data-testid="ego-browser-direct-slot"]')?.getAttribute('data-readonly') === 'false'`,
+          `document.querySelector('[data-testid="browser-direct-slot"]')?.getAttribute('data-readonly') === 'false'`,
           8000,
         );
         takeoverClicks = await clickAndCount(); // should become 2
-        await uiConn.evalJson(`document.querySelector('[data-testid="ego-space-handback-btn"]').click()`);
+        await uiConn.evalJson(`document.querySelector('[data-testid="browser-space-handback-btn"]').click()`);
         await waitForEval(
           uiConn,
-          `document.querySelector('[data-testid="ego-browser-direct-slot"]')?.getAttribute('data-readonly') === 'true'`,
+          `document.querySelector('[data-testid="browser-direct-slot"]')?.getAttribute('data-readonly') === 'true'`,
           8000,
         );
         handbackClicks = await clickAndCount(); // should stay 2
@@ -795,8 +798,8 @@ async function main() {
     };
 
     // 9. storageState export / import round-trip
-    const exp = await apiJson("/api/plugins/gs.ego-browser/storage/export", "POST", {});
-    const imp = await apiJson("/api/plugins/gs.ego-browser/storage/import", "POST", {
+    const exp = await apiJson("/api/plugins/gs.browser/storage/export", "POST", {});
+    const imp = await apiJson("/api/plugins/gs.browser/storage/import", "POST", {
       storageState: {
         cookies: [
           {
@@ -809,7 +812,7 @@ async function main() {
         origins: [],
       },
     });
-    const expAfter = await apiJson("/api/plugins/gs.ego-browser/storage/export", "POST", {});
+    const expAfter = await apiJson("/api/plugins/gs.browser/storage/export", "POST", {});
     const cookieNamesAfter = (expAfter.json?.storageState?.cookies || []).map((c) => c.name);
     summary.checks.storageState = {
       ok:
@@ -824,17 +827,17 @@ async function main() {
     };
 
     // 10. Plugin disable destroys all plugin views, re-enable recovers cleanly
-    const disableRes = await apiJson("/api/plugins/gs.ego-browser", "PATCH", { enabled: false });
+    const disableRes = await apiJson("/api/plugins/gs.browser", "PATCH", { enabled: false });
     await sleep(350);
-    const statusDisabled = await apiJson("/api/plugins/gs.ego-browser/status");
+    const statusDisabled = await apiJson("/api/plugins/gs.browser/status");
     const targetsWhileDisabled = await listCdpTargets(cdpPort);
     const pluginTargetsWhileDisabled = targetsWhileDisabled.filter(
       (t) => t.type === "page" && String(t.url).startsWith(fixture.baseUrl),
     );
 
-    const enableRes = await apiJson("/api/plugins/gs.ego-browser", "PATCH", { enabled: true });
+    const enableRes = await apiJson("/api/plugins/gs.browser", "PATCH", { enabled: true });
     await sleep(250);
-    const relaunchRes = await apiJson("/api/plugins/gs.ego-browser/launch", "POST", {
+    const relaunchRes = await apiJson("/api/plugins/gs.browser/launch", "POST", {
       url: fixture.baseUrl,
     });
     summary.checks.pluginToggleCleanup = {

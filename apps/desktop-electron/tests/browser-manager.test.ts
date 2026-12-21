@@ -295,7 +295,7 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
     await h.manager.launch();
 
     expect(h.manager.profileDir).toBe(
-      path.join(h.userDataDir, "plugins", "gs.ego-browser", "profiles", "default"),
+      path.join(h.userDataDir, "plugins", "gs.browser", "profiles", "default"),
     );
     const defaultSess = h.sessions.get(h.manager.profileDir)!;
     expect(defaultSess.setUserAgent).toHaveBeenCalledTimes(1);

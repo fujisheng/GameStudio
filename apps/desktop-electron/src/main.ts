@@ -8,6 +8,10 @@ import {
   protocol,
 } from "electron";
 import { ElectronBrowserBridgeServer } from "./browser-bridge-server.js";
+import {
+  BUILTIN_ELECTRON_BROWSER_PLUGIN_ID,
+  migrateLegacyElectronBrowserDataDir,
+} from "./browser-data-migration.js";
 import { ElectronBrowserManager } from "./browser-manager.js";
 import { IPC_INVOKE_CHANNEL } from "./contracts.js";
 import { createDesktopCommandDispatcher } from "./ipc-handlers.js";
@@ -58,7 +62,8 @@ const DATA_DIR = resolveDataDir(process.env);
 const USER_DATA_DIR = resolveUserDataDir(process.env, DATA_DIR);
 fs.mkdirSync(DATA_DIR, { recursive: true });
 fs.mkdirSync(USER_DATA_DIR, { recursive: true });
-fs.mkdirSync(path.join(USER_DATA_DIR, "plugins", "gs.ego-browser", "profiles"), {
+migrateLegacyElectronBrowserDataDir(USER_DATA_DIR);
+fs.mkdirSync(path.join(USER_DATA_DIR, "plugins", BUILTIN_ELECTRON_BROWSER_PLUGIN_ID, "profiles"), {
   recursive: true,
 });
 app.setPath("userData", USER_DATA_DIR);
@@ -143,7 +148,7 @@ async function bootstrap(): Promise<void> {
       bringUnitySurfaceToFront: (nativeHandle) =>
         unitySurface.bringToFront(nativeHandle),
       onUiEvent: (event) => {
-        windowController.emitEvent("ego-browser-event", event);
+        windowController.emitEvent("browser-event", event);
       },
     },
   });
@@ -312,13 +317,13 @@ async function bootstrap(): Promise<void> {
     unityUpdateRect: (rect) =>
       unitySurface.updateRect(rect, windowController.getNativeWindowHandle()),
     unityDetach: () => unitySurface.detach(),
-    egoBrowserGetBridgeInfo: () => browserBridgeServer.getBridgeInfo(),
-    egoBrowserSetSlotBounds: (bounds) => browserManager.setSlotBounds(bounds),
-    egoBrowserFreezeForOverlay: (seq) => browserManager.freezeForOverlay(seq),
-    egoBrowserRestoreFromOverlay: (seq, bounds) =>
+    browserGetBridgeInfo: () => browserBridgeServer.getBridgeInfo(),
+    browserSetSlotBounds: (bounds) => browserManager.setSlotBounds(bounds),
+    browserFreezeForOverlay: (seq) => browserManager.freezeForOverlay(seq),
+    browserRestoreFromOverlay: (seq, bounds) =>
       browserManager.restoreFromOverlay(seq, bounds),
-    egoBrowserSetDevTools: (args) => browserManager.setDevTools(args),
-    egoBrowserDirectAction: (args) => browserManager.directAction(args),
+    browserSetDevTools: (args) => browserManager.setDevTools(args),
+    browserDirectAction: (args) => browserManager.directAction(args),
   });
 
   ipcMain.handle(IPC_INVOKE_CHANNEL, (_event, command: unknown, args?: unknown) => {

@@ -58,7 +58,7 @@ and zero Apple Developer ID / Squirrel.Mac dependency.
 ## Electron 45.8.2 Phase 2 Handoff Notes
 
 1. **Seatbelt cookie sandbox**: `userData` is set to `$STUDIO_DATA_DIR/desktop-electron` before
-   `app.whenReady()`, with `$userData/plugins/gs.ego-browser/profiles` pre-created for Phase 2
+   `app.whenReady()`, with `$userData/plugins/gs.browser/profiles` pre-created for Phase 2
    `session.fromPath()` persistence.
 2. **Background AI Spaces**: Chromium flags (`disable-background-timer-throttling`,
    `disable-renderer-backgrounding`, `disable-features=CalculateNativeWinOcclusion`) are already set.

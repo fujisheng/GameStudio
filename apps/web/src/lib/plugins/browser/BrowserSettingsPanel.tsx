@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import type {
-  EgoBrowserStatusResponse,
-  EgoBrowserStorageState,
+  BuiltinBrowserStatusResponse,
+  BuiltinBrowserStorageState,
 } from "@gamestudio/protocol";
 import { StudioIcon } from "../../../components/icons";
 import type { PluginSettingsPanelProps } from "../types";
-import { egoBrowserApi } from "./api";
+import { builtinBrowserApi } from "./api";
 
 function formatBytes(bytes: number | null | undefined): string {
   if (!bytes || bytes <= 0) return "0 B";
@@ -40,13 +40,13 @@ function readFileAsText(file: File): Promise<string> {
   });
 }
 
-/** Ego Light 插件扩展设置面板（登录窗口切换、storageState 导入导出、独立 Profile 状态与清空） */
-export function EgoBrowserSettingsPanel({
+/** 内置浏览器插件扩展设置面板（登录窗口切换、storageState 导入导出、独立 Profile 状态与清空） */
+export function BrowserSettingsPanel({
   record,
   canManage,
 }: PluginSettingsPanelProps) {
   const pluginActive = record.installed && record.enabled;
-  const [status, setStatus] = useState<EgoBrowserStatusResponse | null>(null);
+  const [status, setStatus] = useState<BuiltinBrowserStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -59,10 +59,10 @@ export function EgoBrowserSettingsPanel({
     setLoading(true);
     setError(null);
     try {
-      const next = await egoBrowserApi.getStatus();
+      const next = await builtinBrowserApi.getStatus();
       setStatus(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "读取独立浏览器状态失败");
+      setError(err instanceof Error ? err.message : "读取内置浏览器状态失败");
     } finally {
       setLoading(false);
     }
@@ -75,10 +75,10 @@ export function EgoBrowserSettingsPanel({
   if (!pluginActive) {
     return (
       <div
-        data-testid="ego-settings-disabled-hint"
+        data-testid="browser-settings-disabled-hint"
         className="text-[11px] gs-text-muted py-1"
       >
-        安装并启用插件后，可在此管理独立 Chrome for Testing 内核、可见登录窗口与
+        安装并启用插件后，可在此管理独立浏览器内核、独立登录窗口与
         storageState.json 会话导入导出。
       </div>
     );
@@ -89,7 +89,7 @@ export function EgoBrowserSettingsPanel({
     setError(null);
     setNotice(null);
     try {
-      const next = await egoBrowserApi.openLoginWindow();
+      const next = await builtinBrowserApi.openLoginWindow();
       setStatus(next);
       setNotice("已打开可见登录窗口，完成登录或 2FA 后点击「返回后台运行」即可保留登录态。");
     } catch (err) {
@@ -104,7 +104,7 @@ export function EgoBrowserSettingsPanel({
     setError(null);
     setNotice(null);
     try {
-      const next = await egoBrowserApi.closeLoginWindow();
+      const next = await builtinBrowserApi.closeLoginWindow();
       setStatus(next);
       setNotice("已切回后台无头运行，独立 Profile 登录态已持久化。");
     } catch (err) {
@@ -119,8 +119,8 @@ export function EgoBrowserSettingsPanel({
     setError(null);
     setNotice(null);
     try {
-      const res = await egoBrowserApi.exportStorageState();
-      triggerJsonDownload("gs-ego-browser-storageState.json", res.storageState);
+      const res = await builtinBrowserApi.exportStorageState();
+      triggerJsonDownload("gs-browser-storageState.json", res.storageState);
       setNotice(
         `已导出 ${res.cookieCount} 条 Cookie、${res.originCount} 个站点 localStorage。${res.warning}`,
       );
@@ -150,12 +150,12 @@ export function EgoBrowserSettingsPanel({
         "storageState" in parsed &&
         parsed.storageState &&
         typeof parsed.storageState === "object"
-          ? (parsed.storageState as EgoBrowserStorageState)
-          : (parsed as EgoBrowserStorageState);
+          ? (parsed.storageState as BuiltinBrowserStorageState)
+          : (parsed as BuiltinBrowserStorageState);
       if (!Array.isArray(candidate.cookies)) {
         throw new Error("storageState.json 缺少 cookies 数组");
       }
-      const res = await egoBrowserApi.importStorageState({
+      const res = await builtinBrowserApi.importStorageState({
         cookies: candidate.cookies,
         origins: Array.isArray(candidate.origins) ? candidate.origins : [],
       });
@@ -180,7 +180,7 @@ export function EgoBrowserSettingsPanel({
     setNotice(null);
     setConfirmReset(false);
     try {
-      const res = await egoBrowserApi.resetProfile();
+      const res = await builtinBrowserApi.resetProfile();
       setStatus(res.status);
       setNotice("已清空插件独立 Profile 与缓存，未影响本机任何浏览器。");
     } catch (err) {
@@ -206,10 +206,10 @@ export function EgoBrowserSettingsPanel({
           : "已停止";
 
   return (
-    <div data-testid="ego-settings-panel" className="space-y-3 text-[11px]">
+    <div data-testid="browser-settings-panel" className="space-y-3 text-[11px]">
       {(error || notice) && (
         <div
-          data-testid={error ? "ego-settings-error" : "ego-settings-notice"}
+          data-testid={error ? "browser-settings-error" : "browser-settings-notice"}
           className={`gs-callout ${error ? "gs-callout-danger" : ""} flex items-start justify-between gap-2 rounded-lg px-2.5 py-1.5`}
         >
           <span className="leading-snug break-all">{error ?? notice}</span>
@@ -229,7 +229,7 @@ export function EgoBrowserSettingsPanel({
 
       {/* 1. 内核与 Profile 状态 */}
       <div
-        data-testid="ego-settings-runtime-status"
+        data-testid="browser-settings-runtime-status"
         className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-1.5"
       >
         <div className="flex items-center justify-between gap-2">
@@ -238,7 +238,7 @@ export function EgoBrowserSettingsPanel({
           </span>
           <button
             type="button"
-            data-testid="ego-settings-refresh-btn"
+            data-testid="browser-settings-refresh-btn"
             disabled={loading}
             onClick={() => void loadStatus()}
             className="gs-btn-ghost inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] disabled:opacity-50"
@@ -281,19 +281,19 @@ export function EgoBrowserSettingsPanel({
 
       {/* 2. 可见登录窗口 */}
       <div
-        data-testid="ego-settings-login-window-section"
+        data-testid="browser-settings-login-window-section"
         className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5"
       >
         <div className="min-w-0 flex-1 space-y-0.5">
-          <div className="font-semibold text-[var(--gs-text)]">登录窗口模式</div>
+          <div className="font-semibold text-[var(--gs-text)]">独立登录窗口</div>
           <div className="text-[10.5px] gs-text-muted">
-            使用同一隔离 Profile 弹出可见 Chrome 窗口完成手动登录 / 2FA / Passkey，关闭或切回后登录态保留。
+            在独立可见窗口完成 2FA / Passkey 登录，关闭或切回后保留同一 Profile 登录态。
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
           <button
             type="button"
-            data-testid="ego-settings-open-login-window"
+            data-testid="browser-settings-open-login-window"
             disabled={!canManage || busyAction !== null}
             onClick={() => void handleOpenLoginWindow()}
             className="gs-btn-primary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
@@ -303,7 +303,7 @@ export function EgoBrowserSettingsPanel({
           </button>
           <button
             type="button"
-            data-testid="ego-settings-return-headless"
+            data-testid="browser-settings-return-headless"
             disabled={!canManage || busyAction !== null}
             onClick={() => void handleReturnHeadless()}
             className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
@@ -315,7 +315,7 @@ export function EgoBrowserSettingsPanel({
 
       {/* 3. storageState.json 导入 / 导出 与 清空 Profile */}
       <div
-        data-testid="ego-settings-storage-section"
+        data-testid="browser-settings-storage-section"
         className="rounded-lg border border-[var(--gs-border)] bg-[var(--gs-surface)] p-2.5 space-y-2"
       >
         <div className="space-y-0.5">
@@ -323,13 +323,13 @@ export function EgoBrowserSettingsPanel({
             会话数据导入 / 导出（storageState.json）
           </div>
           <div className="text-[10.5px] gs-text-muted">
-            仅限本机用户操作，不对 AI Worker MCP 开放。导出文件含敏感登录态凭证，请妥善保管。
+            仅限本机用户操作，不对 AI Worker 开放。导出文件含敏感登录态凭证，请妥善保管。
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            data-testid="ego-settings-export-storage"
+            data-testid="browser-settings-export-storage"
             disabled={!canManage || busyAction !== null}
             onClick={() => void handleExportStorage()}
             className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
@@ -339,7 +339,7 @@ export function EgoBrowserSettingsPanel({
           </button>
           <button
             type="button"
-            data-testid="ego-settings-import-storage"
+            data-testid="browser-settings-import-storage"
             disabled={!canManage || busyAction !== null}
             onClick={() => fileInputRef.current?.click()}
             className="gs-btn-ghost inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
@@ -351,7 +351,7 @@ export function EgoBrowserSettingsPanel({
             ref={fileInputRef}
             type="file"
             accept=".json,application/json"
-            data-testid="ego-settings-import-file-input"
+            data-testid="browser-settings-import-file-input"
             onChange={(e) => void handleImportFile(e)}
             className="hidden"
           />
@@ -359,7 +359,7 @@ export function EgoBrowserSettingsPanel({
           {!confirmReset ? (
             <button
               type="button"
-              data-testid="ego-settings-reset-profile"
+              data-testid="browser-settings-reset-profile"
               disabled={!canManage || busyAction !== null}
               onClick={() => setConfirmReset(true)}
               className="gs-btn-danger inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50"
@@ -372,7 +372,7 @@ export function EgoBrowserSettingsPanel({
               <span className="text-[10.5px] text-[var(--gs-danger)]">确认清空？</span>
               <button
                 type="button"
-                data-testid="ego-settings-reset-profile-confirm"
+                data-testid="browser-settings-reset-profile-confirm"
                 disabled={!canManage || busyAction !== null}
                 onClick={() => void handleResetProfile()}
                 className="gs-btn-danger rounded-md border px-2 py-0.5 text-[10.5px] font-semibold disabled:opacity-50"
@@ -381,7 +381,7 @@ export function EgoBrowserSettingsPanel({
               </button>
               <button
                 type="button"
-                data-testid="ego-settings-reset-profile-cancel"
+                data-testid="browser-settings-reset-profile-cancel"
                 onClick={() => setConfirmReset(false)}
                 className="gs-btn-ghost rounded-md border px-2 py-0.5 text-[10.5px]"
               >

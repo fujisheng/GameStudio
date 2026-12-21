@@ -127,7 +127,7 @@ superseded_by: ""
      - **`reference-design-contract`（参考转设计合约）**：输入模糊品味描述、参考截图、竞品 URL 或“做同款但不照抄”诉求，输出标准三件套——`DESIGN.md`（视觉主题、配色、字阶、间距、布局、组件、动效、语气与 **Anti-Patterns 禁忌清单**）、`design-contract.md`、`implementation-handoff.md` 及可预览 `example.html`；
      - **`research-decision-room`（证据驱动调研决策室）**：将杂乱的调研笔记、玩家评论、访谈与竞品素材收敛为**单文件交互 HTML 决策室**，强制包含「证据账本（Evidence Ledger）— 主题地图 — 置信度热力图 — 机会矩阵 — 决策备忘录 — 实验队列」，**明令禁止伪造确定性**（每条结论必须回指证据编号）；
      - **`game-original-remake`（五阶段洁净室原创复刻）**：针对“拆解爆款/参考模板 → 做出可过审、可独立发行的原创作品”，定义了严密的五阶段管线：① 隔离规格与手感对齐提取（`gameplay-spec.md`）→ ② **四轴去换皮蓝图**（题材世界观、核心视觉体系、机制微创新、资产清单 `assets.csv`）→ ③ 独立洁净室从零实现 → ④ 来源溯源清单（Provenance Manifest）与合规审计 → ⑤ 手感对齐核验与交付；
-     - 辅助调研技能：`brand-extract`（从竞品/参考提取品牌色板与视觉语言）、`competitive-ads-extractor`（竞品买量/展示素材拆解）、`agent-browser`（浏览器采集参考，与本机已装 `ego-browser` 完美协同）。
+     - 辅助调研技能：`brand-extract`（从竞品/参考提取品牌色板与视觉语言）、`competitive-ads-extractor`（竞品买量/展示素材拆解）、`agent-browser`（浏览器采集参考，与内置浏览器 `gs-browser` 协同）。
 
 2. **[`morluto/rea`](https://github.com/morluto/rea) & [`storytold/craft-anything`](https://github.com/storytold/craft-anything)** `[MIT / Apache-2.0 · 已验证 · B 类]`
    - `rea`（★496,278，MIT，**本机已安装为 `reverse-engineer-anything` Skill**）与本机已装 `reconstructing-games` Skill 结合，提供从 Web/打包游戏/客户端运行态取证拆解玩法规则与协议的能力；
@@ -147,7 +147,7 @@ superseded_by: ""
 ```text
 制作人输入（参考图 / 竞品链接 / 玩法灵感）
   │
-  ├─► [参考采集] ego-browser / webfetch / websearch / rea（实机截图与行为取证）
+  ├─► [参考采集] gs-browser / webfetch / websearch / rea（实机截图与行为取证）
   │
   ├─► [产品调研] gs-product-research-and-ref-contract
   │      ├── 产出 1：docs/design/<topic>-research.md（含证据编号 + 竞品拆解矩阵）

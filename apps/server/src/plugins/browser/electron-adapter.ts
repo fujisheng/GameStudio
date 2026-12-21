@@ -1,12 +1,12 @@
 import http from "node:http";
 import type {
-  EgoBrowserConsoleEntry,
-  EgoBrowserCookie,
-  EgoBrowserElectronBridgeRegisterBody,
-  EgoBrowserLaunchMode,
-  EgoBrowserMirrorSource,
-  EgoBrowserRuntimeInfo,
-  EgoBrowserViewport,
+  BuiltinBrowserConsoleEntry,
+  BuiltinBrowserCookie,
+  BuiltinBrowserElectronBridgeRegisterBody,
+  BuiltinBrowserLaunchMode,
+  BuiltinBrowserMirrorSource,
+  BuiltinBrowserRuntimeInfo,
+  BuiltinBrowserViewport,
 } from "@gamestudio/protocol";
 import { ServiceError, type ServiceErrorStatusCode } from "../../services/json-helpers.js";
 import type {
@@ -56,13 +56,13 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
   private closed = false;
   private running = false;
   private instanceId: string | null = null;
-  private launchMode: EgoBrowserLaunchMode = "headless";
+  private launchMode: BuiltinBrowserLaunchMode = "headless";
   private devToolsOpen = false;
   private sseReq: http.ClientRequest | null = null;
   private disconnectNotified = false;
 
   constructor(
-    config: EgoBrowserElectronBridgeRegisterBody,
+    config: BuiltinBrowserElectronBridgeRegisterBody,
     private readonly callbacks: EngineEventCallbacks,
     private readonly onDisconnected: (bridgeId: string, reason: string) => void,
   ) {
@@ -78,7 +78,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
     return this.connected && this.running;
   }
 
-  getLaunchMode(): EgoBrowserLaunchMode {
+  getLaunchMode(): BuiltinBrowserLaunchMode {
     return this.launchMode;
   }
 
@@ -106,7 +106,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
     return this.devToolsOpen;
   }
 
-  getRuntimeInfo(): EgoBrowserRuntimeInfo {
+  getRuntimeInfo(): BuiltinBrowserRuntimeInfo {
     const versionLabel = this.chromiumVersion
       ? `${this.chromiumVersion} (Electron ${this.electronVersion || "45"})`
       : this.electronVersion || "Electron";
@@ -135,7 +135,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
     devToolsOpen: boolean;
     watchedSpaceId: string;
     attachedTabId: string | null;
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
     tabs: EngineTabState[];
   }> {
     await this.httpGetJson("/bridge/health");
@@ -147,7 +147,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
       devToolsOpen: boolean;
       watchedSpaceId: string;
       attachedTabId: string | null;
-      viewport: EgoBrowserViewport;
+      viewport: BuiltinBrowserViewport;
       tabs: EngineTabState[];
     };
     this.running = Boolean(sync.running);
@@ -230,7 +230,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
       } else if (evt.type === "tab_closed") {
         this.callbacks.onTabClosed?.(String(evt.tabId ?? ""), String(evt.spaceId ?? ""));
       } else if (evt.type === "console" && evt.entry && typeof evt.entry === "object") {
-        this.callbacks.onConsoleEntry(evt.entry as EgoBrowserConsoleEntry);
+        this.callbacks.onConsoleEntry(evt.entry as BuiltinBrowserConsoleEntry);
       } else if (evt.type === "devtools_changed") {
         this.devToolsOpen = Boolean(evt.open);
         this.callbacks.onDevToolsStateChanged?.(this.devToolsOpen);
@@ -381,7 +381,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
   }
 
   async provisionRuntime(_opts: {
-    mirror: EgoBrowserMirrorSource;
+    mirror: BuiltinBrowserMirrorSource;
     customMirrorUrl?: string;
     version?: string;
     forceReinstall: boolean;
@@ -403,12 +403,12 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
 
   async launch(opts: EngineLaunchOptions): Promise<{
     discoveredTabs?: EngineTabState[];
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
   }> {
     const res = await this.rpc<{
       instanceId: string;
       profileDir: string;
-      viewport: EgoBrowserViewport;
+      viewport: BuiltinBrowserViewport;
     }>("launch", { viewport: opts.viewport });
     this.running = true;
     this.instanceId = res.instanceId;
@@ -464,7 +464,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
     spaceKind: "user" | "agent";
     browserContextId: string | null;
     url: string;
-    viewport: EgoBrowserViewport;
+    viewport: BuiltinBrowserViewport;
     switchWatched: boolean;
     readOnly: boolean;
   }): Promise<EngineTabState> {
@@ -531,7 +531,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
       : {};
   }
 
-  async setViewport(viewport: EgoBrowserViewport, _tabId?: string | null): Promise<void> {
+  async setViewport(viewport: BuiltinBrowserViewport, _tabId?: string | null): Promise<void> {
     await this.rpc("setViewport", viewport as unknown as Record<string, unknown>);
   }
 
@@ -571,7 +571,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
 
   async setCookies(
     _tabId: string,
-    cookies: ReadonlyArray<EgoBrowserCookie>,
+    cookies: ReadonlyArray<BuiltinBrowserCookie>,
   ): Promise<{ imported: number; skipped: number; warnings: string[] }> {
     return this.rpc("setCookies", { cookies });
   }

@@ -4,7 +4,7 @@ import {
 } from "./registry";
 import { unityGamePreviewPlugin } from "./builtin/UnityGamePreviewPlugin";
 import { webGamePreviewPlugin } from "./builtin/WebGamePreviewPlugin";
-import { egoBrowserToolPlugin } from "./ego-browser";
+import { builtinBrowserToolPlugin } from "./browser";
 
 // 注册内置游戏预览插件（按 priority 降序匹配；新增游戏插件可在此注册或通过设置内插件 Store 动态注册）
 defaultGamePreviewPluginRegistry
@@ -12,7 +12,7 @@ defaultGamePreviewPluginRegistry
   .register(webGamePreviewPlugin);
 
 // 注册工具插件扩展点适配器（仅在插件商店明确安装并启用后才会激活挂载 UI）
-defaultStudioToolPluginRegistry.register(egoBrowserToolPlugin);
+defaultStudioToolPluginRegistry.register(builtinBrowserToolPlugin);
 
 export type {
   GamePreviewPlugin,
@@ -57,4 +57,4 @@ export {
 export { unityGamePreviewPlugin } from "./builtin/UnityGamePreviewPlugin";
 export { webGamePreviewPlugin } from "./builtin/WebGamePreviewPlugin";
 export { createCustomGamePreviewPlugin } from "./builtin/CustomGamePreviewPlugin";
-export { egoBrowserToolPlugin } from "./ego-browser";
+export { builtinBrowserToolPlugin } from "./browser";

@@ -1441,14 +1441,14 @@ export interface ElectronBrowserUiEvent {
 
 export async function getElectronBrowserBridgeInfo(): Promise<ElectronBrowserBridgeInfo | null> {
   if (!isElectronRuntime()) return null;
-  return invokeDesktopCommand<ElectronBrowserBridgeInfo>("ego_browser_get_bridge_info");
+  return invokeDesktopCommand<ElectronBrowserBridgeInfo>("browser_get_bridge_info");
 }
 
 export async function setElectronBrowserSlotBounds(
   bounds: ElectronBrowserSlotBounds,
 ): Promise<boolean> {
   if (!isElectronRuntime()) return false;
-  const res = await invokeDesktopCommand<boolean>("ego_browser_set_slot_bounds", {
+  const res = await invokeDesktopCommand<boolean>("browser_set_slot_bounds", {
     bounds,
   });
   return Boolean(res);
@@ -1459,7 +1459,7 @@ export async function freezeElectronBrowserForOverlay(
 ): Promise<ElectronBrowserFreezeResult | null> {
   if (!isElectronRuntime()) return null;
   return invokeDesktopCommand<ElectronBrowserFreezeResult>(
-    "ego_browser_freeze_for_overlay",
+    "browser_freeze_for_overlay",
     { seq },
   );
 }
@@ -1469,7 +1469,7 @@ export async function restoreElectronBrowserFromOverlay(
   bounds?: ElectronBrowserSlotBounds,
 ): Promise<boolean> {
   if (!isElectronRuntime()) return false;
-  const res = await invokeDesktopCommand<boolean>("ego_browser_restore_from_overlay", {
+  const res = await invokeDesktopCommand<boolean>("browser_restore_from_overlay", {
     seq,
     ...(bounds ? { bounds } : {}),
   });
@@ -1481,7 +1481,7 @@ export async function setElectronBrowserDevTools(
   bounds?: ElectronBrowserSlotBounds,
 ): Promise<boolean> {
   if (!isElectronRuntime()) return false;
-  const res = await invokeDesktopCommand<boolean>("ego_browser_set_devtools", {
+  const res = await invokeDesktopCommand<boolean>("browser_set_devtools", {
     open,
     ...(bounds ? { bounds } : {}),
   });
@@ -1493,7 +1493,7 @@ export async function sendElectronBrowserDirectAction(
 ): Promise<boolean> {
   if (!isElectronRuntime()) return false;
   const res = await invokeDesktopCommand<{ ok?: boolean }>(
-    "ego_browser_direct_action",
+    "browser_direct_action",
     args as unknown as Record<string, unknown>,
   );
   return Boolean(res?.ok);
@@ -1511,7 +1511,7 @@ export function listenElectronBrowserEvents(
   }
   let unlisten: (() => void) | null = null;
   let disposed = false;
-  const result = bridge.listen<ElectronBrowserUiEvent>("ego-browser-event", (ev) => {
+  const result = bridge.listen<ElectronBrowserUiEvent>("browser-event", (ev) => {
     const payload =
       ev && typeof ev === "object" && "payload" in ev
         ? (ev as GsDesktopEventEnvelope<ElectronBrowserUiEvent>).payload
