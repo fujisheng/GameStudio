@@ -14,6 +14,7 @@ export * from "./task-board.js";
 export * from "./subscription-usage.js";
 export * from "./lan-discovery.js";
 export * from "./scheduling-routing.js";
+export * from "./capability-dispatch.js";
 export * from "./dispatch-attachments.js";
 export * from "./chat-quotes.js";
 export * from "./project-standardization.js";

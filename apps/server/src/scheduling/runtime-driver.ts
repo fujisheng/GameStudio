@@ -2,6 +2,7 @@ import type {
   DiscoveredModelEffortOption,
   DiscoveredProviderModel,
   ModelSwitchMode,
+  ProviderCapabilityId,
 } from "@gamestudio/protocol";
 
 export type { DiscoveredModelEffortOption, DiscoveredProviderModel };
@@ -116,6 +117,8 @@ export interface DiscoveredProviderInfo {
   version: string | null;
   supportsHttpMcp: boolean;
   supportsStdioMcp: boolean;
+  supportsImagePrompt?: boolean;
+  capabilities?: ProviderCapabilityId[];
   modes?: string[];
   defaultModelId?: string | null;
   thoughtConfigOptionId?: string | null;

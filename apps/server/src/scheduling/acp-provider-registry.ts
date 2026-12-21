@@ -3,11 +3,19 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  BUILTIN_MODEL_CAPABILITIES,
+  EXT_CAPABILITY_RE,
   normalizeCanonicalModelId,
   parseModelDisplayMeta,
   type DiscoveredModelEffortOption,
+  type ModelCapabilityId,
+  type ProviderCapabilityId,
 } from "@gamestudio/protocol";
-import { AcpClient, type AcpNewSessionResult } from "./acp-client.js";
+import {
+  AcpClient,
+  type AcpAvailableModelMeta,
+  type AcpNewSessionResult,
+} from "./acp-client.js";
 import { getEnvValueCaseInsensitive } from "./process-spawn.js";
 import {
   COORDINATOR_SANDBOX_POLICY,
@@ -39,6 +47,9 @@ export interface AcpProviderDescriptor {
   probeTimeoutMs?: number;
   coordinatorModeId?: string;
   preferredMcpTransport?: "auto" | "http" | "stdio";
+  supportsWorkspaceEdit?: boolean;
+  supportsNativeImageGen?: boolean;
+  extraCapabilities?: ProviderCapabilityId[];
   failoverProfile?: ProviderFailoverProfile;
   configureCoordinatorWorkspace?: (
     coordDir: string,
@@ -122,6 +133,158 @@ export function resolveProviderFailoverProfile(
     return ANTIGRAVITY_FAILOVER_PROFILE;
   }
   return GENERIC_FAILOVER_PROFILE;
+}
+
+const VALID_BUILTIN_MODEL_CAP_SET = new Set<string>(BUILTIN_MODEL_CAPABILITIES);
+
+function normalizeProbedModelCapabilityToken(raw: string): ModelCapabilityId | null {
+  const token = raw.trim().toLowerCase();
+  if (!token) return null;
+  if (VALID_BUILTIN_MODEL_CAP_SET.has(token)) {
+    return token as ModelCapabilityId;
+  }
+  if (EXT_CAPABILITY_RE.test(token)) {
+    return token as ModelCapabilityId;
+  }
+  if (token === "image" || token === "images" || token === "image_input" || token === "multimodal") {
+    return "vision";
+  }
+  if (token === "image_gen" || token === "image-generation" || token === "imagegen") {
+    return "image_generation";
+  }
+  if (token === "tools" || token === "tool_use" || token === "function_calling") {
+    return "tool_calling";
+  }
+  if (token === "code") {
+    return "coding";
+  }
+  if (token === "thinking" || token === "reasoning_effort") {
+    return "reasoning";
+  }
+  return null;
+}
+
+function parseAvailableModelProbedMeta(
+  entry: AcpAvailableModelMeta | undefined,
+): { probedCapabilities?: ModelCapabilityId[]; contextWindowK?: number } {
+  if (!entry) return {};
+  const caps = new Set<ModelCapabilityId>();
+  if (entry.supportsVision === true) {
+    caps.add("vision");
+  }
+  if (entry.supportsImageGeneration === true) {
+    caps.add("image_generation");
+  }
+  if (Array.isArray(entry.capabilities)) {
+    for (const rawCap of entry.capabilities) {
+      if (typeof rawCap === "string") {
+        const mapped = normalizeProbedModelCapabilityToken(rawCap);
+        if (mapped) caps.add(mapped);
+      }
+    }
+  }
+  if (Array.isArray(entry.modalities)) {
+    for (const mod of entry.modalities) {
+      if (typeof mod === "string") {
+        const mapped = normalizeProbedModelCapabilityToken(mod);
+        if (mapped) caps.add(mapped);
+      }
+    }
+  } else if (entry.modalities && typeof entry.modalities === "object") {
+    for (const inp of entry.modalities.input ?? []) {
+      if (typeof inp === "string" && inp.toLowerCase().includes("image")) {
+        caps.add("vision");
+      }
+    }
+    for (const out of entry.modalities.output ?? []) {
+      if (typeof out === "string" && out.toLowerCase().includes("image")) {
+        caps.add("image_generation");
+      }
+    }
+  }
+
+  let contextWindowK: number | undefined;
+  if (
+    typeof entry.contextWindowK === "number" &&
+    Number.isFinite(entry.contextWindowK) &&
+    entry.contextWindowK >= 1
+  ) {
+    contextWindowK = Math.round(entry.contextWindowK);
+  } else if (
+    typeof entry.contextWindow === "number" &&
+    Number.isFinite(entry.contextWindow) &&
+    entry.contextWindow >= 1000
+  ) {
+    contextWindowK = Math.max(1, Math.round(entry.contextWindow / 1000));
+  }
+  if (contextWindowK !== undefined && contextWindowK >= 200) {
+    caps.add("long_context");
+  }
+
+  const result: { probedCapabilities?: ModelCapabilityId[]; contextWindowK?: number } = {};
+  if (caps.size > 0) {
+    result.probedCapabilities = Array.from(caps);
+  }
+  if (contextWindowK !== undefined) {
+    result.contextWindowK = contextWindowK;
+  }
+  return result;
+}
+
+/** 根据 ACP 探测结果、FailoverProfile 与 Descriptor 推导 CLI 级能力集合 */
+export function deriveProviderCapabilities(input: {
+  id: string;
+  supportsHttpMcp: boolean;
+  supportsStdioMcp: boolean;
+  supportsImagePrompt?: boolean;
+  supportsEffort?: boolean;
+  supportsNativeImageGen?: boolean;
+  models?: ReadonlyArray<DiscoveredProviderModel>;
+  failoverProfile?: ProviderFailoverProfile | null;
+  descriptor?: Pick<
+    AcpProviderDescriptor,
+    "supportsWorkspaceEdit" | "supportsNativeImageGen" | "extraCapabilities" | "failoverProfile"
+  > | null;
+}): ProviderCapabilityId[] {
+  const caps = new Set<ProviderCapabilityId>();
+  if (input.descriptor?.supportsWorkspaceEdit !== false) {
+    caps.add("workspace_edit");
+  }
+  if (input.supportsHttpMcp || input.supportsStdioMcp) {
+    caps.add("mcp_tools");
+  }
+  if (input.supportsImagePrompt === true) {
+    caps.add("acp_image_input");
+  }
+  if (
+    input.supportsEffort === true ||
+    input.models?.some((m) => (m.supportedEfforts?.length ?? 0) > 0)
+  ) {
+    caps.add("effort_control");
+  }
+  const profile =
+    input.failoverProfile ??
+    resolveProviderFailoverProfile(
+      input.descriptor ? { id: input.id, failoverProfile: input.descriptor.failoverProfile } : { id: input.id },
+      input.id,
+    );
+  if (profile.supportsInSessionModelSwitch) {
+    caps.add("in_session_switch");
+  }
+  const poolSet = new Set<string>();
+  for (const m of input.models ?? []) {
+    poolSet.add(profile.extractPoolId(m.id));
+  }
+  if (poolSet.size > 1 || input.id === "opencode2" || input.id === "antigravity") {
+    caps.add("multi_pool_quota");
+  }
+  if (input.supportsNativeImageGen === true || input.descriptor?.supportsNativeImageGen === true) {
+    caps.add("native_image_gen");
+  }
+  for (const extra of input.descriptor?.extraCapabilities ?? []) {
+    caps.add(extra);
+  }
+  return Array.from(caps);
 }
 
 export function writeOpenCodeCoordinatorConfig(
@@ -342,6 +505,7 @@ export function extractSessionModels(
     idRaw: unknown,
     nameRaw: unknown,
     fromConfigOptions: boolean,
+    rawMeta?: AcpAvailableModelMeta,
   ) => {
     const id = typeof idRaw === "string" ? idRaw.trim() : "";
     if (!id || seen.has(id)) return;
@@ -357,6 +521,13 @@ export function extractSessionModels(
       if (meta.displayName && meta.displayName !== name) {
         entry.displayName = meta.displayName;
       }
+    }
+    const probed = parseAvailableModelProbedMeta(rawMeta);
+    if (probed.probedCapabilities && probed.probedCapabilities.length > 0) {
+      entry.probedCapabilities = probed.probedCapabilities;
+    }
+    if (probed.contextWindowK !== undefined) {
+      entry.contextWindowK = probed.contextWindowK;
     }
     models.push(entry);
   };
@@ -382,11 +553,29 @@ export function extractSessionModels(
         entry.modelId ?? entry.id,
         entry.name ?? entry.modelId ?? entry.id,
         false,
+        entry,
       );
     }
   } else if (models.length > 0 && Array.isArray(sess.models?.availableModels)) {
     // 静态兼容兜底：当主动探测无法切换模型时，仍可从旧版变体中提取档位候选
     attachStaticVariantsAsFallbackEfforts(models, sess.models.availableModels);
+    // 合并 availableModels 中可选附带的 probedCapabilities / contextWindowK
+    const metaById = new Map<string, AcpAvailableModelMeta>();
+    for (const rawEntry of sess.models.availableModels) {
+      const rawId = (rawEntry.modelId ?? rawEntry.id ?? "").trim();
+      if (rawId) metaById.set(rawId.toLowerCase(), rawEntry);
+    }
+    for (const model of models) {
+      const probed = parseAvailableModelProbedMeta(metaById.get(model.id.toLowerCase()));
+      if (probed.probedCapabilities && probed.probedCapabilities.length > 0) {
+        model.probedCapabilities = Array.from(
+          new Set([...(model.probedCapabilities ?? []), ...probed.probedCapabilities]),
+        );
+      }
+      if (probed.contextWindowK !== undefined && model.contextWindowK === undefined) {
+        model.contextWindowK = probed.contextWindowK;
+      }
+    }
   }
 
   const currentModelId =
@@ -1033,14 +1222,21 @@ export class AcpProviderRegistry {
     }
 
     if (opts.skipLiveProbe) {
+      const supportsHttpMcp = desc.preferredMcpTransport === "http";
       return {
         id: desc.id,
         displayName: desc.displayName,
         available: true,
         resolvedPath,
         version: null,
-        supportsHttpMcp: desc.preferredMcpTransport === "http",
+        supportsHttpMcp,
         supportsStdioMcp: true,
+        capabilities: deriveProviderCapabilities({
+          id: desc.id,
+          supportsHttpMcp,
+          supportsStdioMcp: true,
+          descriptor: desc,
+        }),
       };
     }
 
@@ -1196,6 +1392,17 @@ export class AcpProviderRegistry {
         version: init.agentInfo?.version ?? null,
         supportsHttpMcp: init.supportsHttpMcp,
         supportsStdioMcp: true,
+        supportsImagePrompt: init.supportsImagePrompt,
+        capabilities: deriveProviderCapabilities({
+          id: desc.id,
+          supportsHttpMcp: init.supportsHttpMcp,
+          supportsStdioMcp: true,
+          supportsImagePrompt: init.supportsImagePrompt,
+          supportsEffort,
+          supportsNativeImageGen: init.supportsNativeImageGen,
+          models,
+          descriptor: desc,
+        }),
         modes,
         defaultModelId,
         ...(thoughtConfigOptionId !== undefined ? { thoughtConfigOptionId } : {}),

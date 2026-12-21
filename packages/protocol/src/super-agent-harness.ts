@@ -5,6 +5,11 @@ import {
   type ModelFallbackPolicy,
   type SchedulingTaskType,
 } from "./scheduling-routing.js";
+import {
+  DispatchActivityIdSchema,
+  ModelCapabilityIdSchema,
+  TaskDifficultySchema,
+} from "./capability-dispatch.js";
 
 export const MAX_HOOK_CHAIN_DEPTH = 1;
 export const MAX_TASTE_ITEMS_PER_SCOPE = 15;
@@ -313,6 +318,9 @@ export const ExploreTodoTaskSchema = z.object({
   goal: z.string().trim().min(1).max(2000),
   roleLabel: z.string().trim().min(1).max(80).default("开发"),
   taskType: SchedulingTaskTypeSchema.default("coding"),
+  activity: DispatchActivityIdSchema.optional(),
+  difficulty: TaskDifficultySchema.optional(),
+  requiredCapabilities: z.array(ModelCapabilityIdSchema).max(8).optional(),
   executionGranularity: z.enum(["ticket", "substep"]).default("ticket"),
   targetFiles: z.array(z.string().trim().min(1).max(300)).max(40).default([]),
   dependsOnKeys: z.array(z.string().trim().min(1).max(80)).max(20).default([]),
