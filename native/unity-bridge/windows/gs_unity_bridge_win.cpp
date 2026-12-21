@@ -8,23 +8,25 @@
 #endif
 
 #include <windows.h>
-#include <codecapi.h>
+#include <objbase.h>
+#include <oleauto.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
+#include <codecapi.h>
 #include <icodecapi.h>
 #include <mfapi.h>
 #include <mferror.h>
 #include <mfidl.h>
 #include <mftransform.h>
-#include <oleauto.h>
-#include <wmcodecdsp.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -41,6 +43,7 @@
 #pragma comment(lib, "wmcodecdspuuid.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
+#pragma comment(lib, "uuid.lib")
 #pragma comment(lib, "user32.lib")
 
 namespace {

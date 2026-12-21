@@ -260,8 +260,15 @@ describe("Unity Native Bridge Plugin, Build Pipeline & Hidden Standalone Bridge 
       "utf8",
     );
     expect(buildScriptSrc).toContain('"oleaut32.lib"');
+    expect(buildScriptSrc).toContain('"uuid.lib"');
+    expect(buildScriptSrc).toContain("runCompiler");
+    expect(winCppSrc).toContain("#include <cmath>");
+    expect(winCppSrc).toContain("#include <cwchar>");
+    expect(winCppSrc).toContain("#include <objbase.h>");
+    expect(winCppSrc).not.toContain("#include <wmcodecdsp.h>");
     expect(winCppSrc).toContain("#include <oleauto.h>");
     expect(winCppSrc).toContain('#pragma comment(lib, "oleaut32.lib")');
+    expect(winCppSrc).toContain('#pragma comment(lib, "uuid.lib")');
     expect(winCppSrc).toContain("IMFMediaEventGenerator");
     expect(winCppSrc).toContain("METransformNeedInput");
     expect(winCppSrc).toContain("METransformHaveOutput");

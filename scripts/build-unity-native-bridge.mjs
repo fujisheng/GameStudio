@@ -56,6 +56,24 @@ function writeManifest(outputRoot, manifest) {
   return manifestPath;
 }
 
+function runCompiler(cmd, args, options) {
+  try {
+    return execFileSync(cmd, args, { ...options, encoding: "utf8" });
+  } catch (err) {
+    const stdout =
+      err && typeof err === "object" && "stdout" in err && err.stdout
+        ? String(err.stdout).trim()
+        : "";
+    const stderr =
+      err && typeof err === "object" && "stderr" in err && err.stderr
+        ? String(err.stderr).trim()
+        : "";
+    const detail = [stdout, stderr].filter(Boolean).join("\n");
+    const baseMsg = err instanceof Error ? err.message : String(err);
+    throw new Error(detail ? `${baseMsg}\n${detail}` : baseMsg);
+  }
+}
+
 function buildMacOsBundle(opts) {
   const compiler = fs.existsSync("/usr/bin/clang++") ? "/usr/bin/clang++" : "clang++";
   const srcPath = path.join(REPO_ROOT, "native/unity-bridge/macos/gs_unity_bridge_macos.mm");
@@ -99,7 +117,7 @@ function buildMacOsBundle(opts) {
     "-o", binaryPath,
   ];
 
-  execFileSync(compiler, args, {
+  runCompiler(compiler, args, {
     cwd: REPO_ROOT,
     stdio: "pipe",
     windowsHide: true,
@@ -183,10 +201,11 @@ function buildWindowsDll(opts) {
     "wmcodecdspuuid.lib",
     "ole32.lib",
     "oleaut32.lib",
+    "uuid.lib",
     "user32.lib",
   ];
 
-  execFileSync("cl.exe", args, {
+  runCompiler("cl.exe", args, {
     cwd: outDir,
     stdio: "pipe",
     windowsHide: true,
