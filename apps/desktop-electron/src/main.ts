@@ -153,6 +153,8 @@ async function bootstrap(): Promise<void> {
     onWindowShow: () => browserManager.setWindowHidden(false),
     onWindowMinimize: () => browserManager.setWindowHidden(true),
     onWindowRestore: () => browserManager.setWindowHidden(false),
+    onWindowFocus: () => browserManager.setWindowHidden(false),
+    onUiReloaded: () => browserManager.resetOverlayState(),
   });
   const bridgeInfo = await browserBridgeServer.start();
   const bridgeInfoFile = process.env.GAMESTUDIO_ELECTRON_BRIDGE_INFO_FILE?.trim();

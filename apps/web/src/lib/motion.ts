@@ -200,9 +200,27 @@ export function useAnimatedPresence(
             raf1Ref.current = null;
             raf2Ref.current = window.requestAnimationFrame(() => {
               raf2Ref.current = null;
+              if (enterTimerRef.current !== null) {
+                clearTimeout(enterTimerRef.current);
+                enterTimerRef.current = null;
+              }
               setPhase("entered");
             });
           });
+          // Bounded safety fallback in case rAF is paused (e.g. occluded window on macOS).
+          enterTimerRef.current = setTimeout(() => {
+            enterTimerRef.current = null;
+            if (
+              typeof window !== "undefined" &&
+              typeof window.cancelAnimationFrame === "function"
+            ) {
+              if (raf1Ref.current !== null) window.cancelAnimationFrame(raf1Ref.current);
+              if (raf2Ref.current !== null) window.cancelAnimationFrame(raf2Ref.current);
+            }
+            raf1Ref.current = null;
+            raf2Ref.current = null;
+            setPhase("entered");
+          }, 64);
         } else {
           enterTimerRef.current = setTimeout(() => {
             enterTimerRef.current = null;

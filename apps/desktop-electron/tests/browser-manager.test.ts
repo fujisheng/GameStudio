@@ -64,7 +64,16 @@ function createMockWindow(name: string) {
   const emitter = new EventEmitter();
   const children: BrowserViewLike[] = [];
   let destroyed = false;
-  const win: BrowserWindowLike & { name: string; children: BrowserViewLike[]; isDestroyed: () => boolean; emitEvent: (e: string) => void } = {
+  let visible = true;
+  let minimized = false;
+  const win: BrowserWindowLike & {
+    name: string;
+    children: BrowserViewLike[];
+    isDestroyed: () => boolean;
+    setWindowVisible: (v: boolean) => void;
+    setWindowMinimized: (m: boolean) => void;
+    emitEvent: (e: string) => void;
+  } = {
     name,
     children,
     contentView: {
@@ -77,6 +86,14 @@ function createMockWindow(name: string) {
       }),
     },
     isDestroyed: () => destroyed,
+    isVisible: () => visible,
+    isMinimized: () => minimized,
+    setWindowVisible: (v) => {
+      visible = v;
+    },
+    setWindowMinimized: (m) => {
+      minimized = m;
+    },
     setIgnoreMouseEvents: vi.fn(),
     showInactive: vi.fn(),
     show: vi.fn(),
@@ -116,6 +133,7 @@ function createMockView() {
     isVisible: () => boolean;
     getBorderRadius: () => number;
     simulateDetach: () => void;
+    emitWcEvent: (event: string, ...args: unknown[]) => void;
     resolveCapture: (png: Buffer) => void;
     invokeWindowOpen: (u: string) => unknown;
     setDevToolsOpenSpy: ReturnType<typeof vi.fn>;
@@ -127,6 +145,9 @@ function createMockView() {
     simulateDetach: () => {
       attached = false;
       dbgEmitter.emit("detach", {}, "target closed");
+    },
+    emitWcEvent: (event, ...args) => {
+      wcEmitter.emit(event, ...args);
     },
     resolveCapture: (png) => {
       captureResolver?.({ toPNG: () => png, getSize: () => ({ width: 400, height: 300 }) });
@@ -476,6 +497,82 @@ describe("ElectronBrowserManager & ElectronBrowserBridgeServer", () => {
     expect(toJPEG).toHaveBeenCalledWith(82);
     expect(toPNG).not.toHaveBeenCalled();
     expect(frozen.dataUrl).toBe(`data:image/jpeg;base64,${Buffer.from("JPEG_DATA").toString("base64")}`);
+  });
+
+  it("clears stale overlayFrozen when slot closes (visible:false, 0x0) so reopening shows the view immediately", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    const userTab = await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", readOnly: false });
+    await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, visible: true });
+
+    await h.manager.freezeForOverlay(5);
+    expect(h.views[0]!.isVisible()).toBe(false);
+
+    h.manager.setSlotBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
+    const invBefore = (h.views[0]!.webContents.invalidate as ReturnType<typeof vi.fn>).mock.calls.length;
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, visible: true });
+    expect(h.views[0]!.isVisible()).toBe(true);
+    expect((h.views[0]!.webContents.invalidate as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(invBefore);
+  });
+
+  it("resets overlayFrozen and lastOverlaySeq via resetOverlayState() after renderer reload", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    const userTab = await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", readOnly: false });
+    await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, visible: true });
+
+    await h.manager.freezeForOverlay(10);
+    expect(h.views[0]!.isVisible()).toBe(false);
+
+    (h.manager as unknown as { resetOverlayState: () => void }).resetOverlayState();
+    const frozenAgain = await h.manager.freezeForOverlay(1);
+    expect(frozenAgain.ok).toBe(true);
+    expect(h.views[0]!.isVisible()).toBe(false);
+
+    expect(h.manager.restoreFromOverlay(2)).toBe(true);
+    expect(h.views[0]!.isVisible()).toBe(true);
+  });
+
+  it("auto-attaches an existing watched tab when setSlotBounds becomes visible with attachedTabId === null", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", readOnly: false });
+    expect(h.mainWindow.children).toHaveLength(0);
+
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, visible: true });
+    expect(h.mainWindow.children).toContain(h.views[0]);
+    expect(h.views[0]!.isVisible()).toBe(true);
+  });
+
+  it("self-heals windowHidden when mainWindow is visible and not minimized", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    const userTab = await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", readOnly: false });
+    await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+
+    h.mainWindow.setWindowVisible(true);
+    h.mainWindow.setWindowMinimized(false);
+    h.manager.setWindowHidden(true);
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, visible: true });
+    expect(h.views[0]!.isVisible()).toBe(true);
+  });
+
+  it("invalidates attached visible tab on navigate() and did-stop-loading", async () => {
+    const h = createHarness();
+    await h.manager.launch();
+    const userTab = await h.manager.createTab({ spaceId: "space-user", spaceKind: "user", readOnly: false });
+    await h.manager.setWatchedTarget({ spaceId: "space-user", tabId: userTab.id, readOnly: false });
+    h.manager.setSlotBounds({ x: 800, y: 40, width: 420, height: 700, visible: true });
+
+    const invBeforeNav = (h.views[0]!.webContents.invalidate as ReturnType<typeof vi.fn>).mock.calls.length;
+    await h.manager.navigate({ tabId: userTab.id, url: "https://www.google.com/" });
+    const invAfterNav = (h.views[0]!.webContents.invalidate as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(invAfterNav).toBeGreaterThan(invBeforeNav);
+
+    h.views[0]!.emitWcEvent("did-stop-loading");
+    expect((h.views[0]!.webContents.invalidate as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(invAfterNav);
   });
 
   it("authenticates loopback bridge requests and streams SSE events", async () => {

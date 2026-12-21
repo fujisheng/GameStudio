@@ -534,6 +534,30 @@ describe("2. Core Motion Utility & Reduced-Motion State Machine", () => {
       reducedMotion: true,
     });
   });
+
+  it("reaches entered phase via bounded safety timer when requestAnimationFrame never fires", () => {
+    const mm = createMatchMediaController(false);
+    window.matchMedia = vi.fn(() => mm.mql);
+    const origRaf = window.requestAnimationFrame;
+    const origCancel = window.cancelAnimationFrame;
+    window.requestAnimationFrame = vi.fn(() => 1);
+    window.cancelAnimationFrame = vi.fn();
+    try {
+      const { result, rerender } = renderHook(
+        ({ open }: { open: boolean }) => motion.useAnimatedPresence(open, 260),
+        { initialProps: { open: false } },
+      );
+      rerender({ open: true });
+      expect(result.current.phase).toBe("entering");
+      act(() => {
+        vi.advanceTimersByTime(80);
+      });
+      expect(result.current.phase).toBe("entered");
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancel;
+    }
+  });
 });
 
 describe("3. App Motion Integration (Sidebar, Drawers, Views, Mobile Sheet & Reduced Motion)", () => {

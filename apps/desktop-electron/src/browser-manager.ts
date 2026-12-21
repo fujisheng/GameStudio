@@ -148,6 +148,8 @@ export interface BrowserContentViewLike {
 export interface BrowserWindowLike {
   contentView: BrowserContentViewLike;
   isDestroyed: () => boolean;
+  isVisible?: () => boolean;
+  isMinimized?: () => boolean;
   setIgnoreMouseEvents?: (ignore: boolean) => void;
   showInactive: () => void;
   show: () => void;
@@ -371,6 +373,8 @@ export class ElectronBrowserManager {
   private tabs = new Map<string, ManagedTab>();
 
   private attachedTabId: string | null = null;
+  private attachedViewOnMain: BrowserViewLike | null = null;
+  private wasViewVisibleOnMain = false;
   private watchedSpaceId = "space-user";
   private slotBounds: ElectronBrowserSlotBounds = {
     x: 0,
@@ -540,6 +544,10 @@ export class ElectronBrowserManager {
         // ignore if not attached to mainWindow
       }
     }
+    if (this.attachedViewOnMain === tab.view) {
+      this.attachedViewOnMain = null;
+      this.wasViewVisibleOnMain = false;
+    }
     const hostWin = this.ensureAiHostWindow();
     try {
       hostWin.contentView.removeChildView(tab.view);
@@ -556,7 +564,45 @@ export class ElectronBrowserManager {
     tab.view.setVisible?.(true);
   }
 
+  private ensureViewAttachedToMainWindow(tab: ManagedTab, forceBringToTop = false): void {
+    const mainWin = this.host.getMainWindow();
+    if (!mainWin || mainWin.isDestroyed()) return;
+    if (this.aiHostWindow && !this.aiHostWindow.isDestroyed()) {
+      try {
+        this.aiHostWindow.contentView.removeChildView(tab.view);
+      } catch {
+        // ignore if not attached to hostWin
+      }
+    }
+    if (this.attachedViewOnMain !== tab.view || forceBringToTop) {
+      try {
+        mainWin.contentView.removeChildView(tab.view);
+      } catch {
+        // ignore if not attached to mainWin
+      }
+      mainWin.contentView.addChildView(tab.view);
+      this.attachedViewOnMain = tab.view;
+      this.bringUnityToFrontIfNeeded();
+    }
+  }
+
+  resetOverlayState(): void {
+    this.overlayFrozen = false;
+    this.lastOverlaySeq = 0;
+  }
+
   private shouldShowAttachedView(): boolean {
+    if (this.windowHidden) {
+      const mainWin = this.host.getMainWindow();
+      if (
+        mainWin &&
+        !mainWin.isDestroyed() &&
+        mainWin.isVisible?.() === true &&
+        mainWin.isMinimized?.() !== true
+      ) {
+        this.windowHidden = false;
+      }
+    }
     return (
       !this.overlayFrozen &&
       !this.windowHidden &&
@@ -566,7 +612,12 @@ export class ElectronBrowserManager {
     );
   }
 
-  private applySlotBoundsToView(view: BrowserViewLike, bounds: ElectronBrowserSlotBounds, visible: boolean): void {
+  private applySlotBoundsToView(
+    view: BrowserViewLike,
+    bounds: ElectronBrowserSlotBounds,
+    visible: boolean,
+    isPrimaryTab = false,
+  ): void {
     if (visible && bounds.width > 0 && bounds.height > 0) {
       view.setBorderRadius?.(bounds.borderRadius ?? 10);
       view.setBounds({
@@ -577,8 +628,14 @@ export class ElectronBrowserManager {
       });
       view.setVisible?.(true);
       view.webContents.invalidate();
+      if (isPrimaryTab) {
+        this.wasViewVisibleOnMain = true;
+      }
     } else {
       view.setVisible?.(false);
+      if (isPrimaryTab) {
+        this.wasViewVisibleOnMain = false;
+      }
     }
   }
 
@@ -637,6 +694,13 @@ export class ElectronBrowserManager {
     wc.on("did-stop-loading", () => {
       tab.loading = false;
       this.syncTabMeta(tab);
+      if (
+        tab.id === this.attachedTabId &&
+        this.shouldShowAttachedView() &&
+        !wc.isDestroyed()
+      ) {
+        this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
+      }
     });
     wc.on("did-navigate", onMetaEvent);
     wc.on("did-navigate-in-page", onMetaEvent);
@@ -964,6 +1028,10 @@ export class ElectronBrowserManager {
     if (this.attachedTabId === tabId) {
       this.attachedTabId = null;
     }
+    if (this.attachedViewOnMain === tab.view) {
+      this.attachedViewOnMain = null;
+      this.wasViewVisibleOnMain = false;
+    }
     const mainWin = this.host.getMainWindow();
     if (mainWin && !mainWin.isDestroyed()) {
       try {
@@ -1030,25 +1098,16 @@ export class ElectronBrowserManager {
 
     const mainWin = this.host.getMainWindow();
     if (mainWin && !mainWin.isDestroyed()) {
-      if (this.aiHostWindow && !this.aiHostWindow.isDestroyed()) {
-        try {
-          this.aiHostWindow.contentView.removeChildView(nextTab.view);
-        } catch {
-          // ignore
-        }
-      }
-      try {
-        mainWin.contentView.removeChildView(nextTab.view);
-      } catch {
-        // ignore
-      }
-      mainWin.contentView.addChildView(nextTab.view);
+      this.ensureViewAttachedToMainWindow(
+        nextTab,
+        this.attachedViewOnMain !== nextTab.view || !this.wasViewVisibleOnMain,
+      );
       this.applySlotBoundsToView(
         nextTab.view,
         this.slotBounds,
         this.shouldShowAttachedView(),
+        true,
       );
-      this.bringUnityToFrontIfNeeded();
     }
 
     this.attachedTabId = nextTab.id;
@@ -1085,13 +1144,35 @@ export class ElectronBrowserManager {
       borderRadius: bounds.borderRadius ?? this.slotBounds.borderRadius ?? 10,
       visible: Boolean(bounds.visible),
     };
-    const activeTab = this.attachedTabId ? this.tabs.get(this.attachedTabId) : undefined;
+    if (
+      !this.slotBounds.visible &&
+      this.slotBounds.width === 0 &&
+      this.slotBounds.height === 0
+    ) {
+      // Explicit slot hide/unmount must never leak a frozen state to the next open.
+      this.overlayFrozen = false;
+    }
+    let activeTab = this.attachedTabId ? this.tabs.get(this.attachedTabId) : undefined;
+    if (!activeTab && this.shouldShowAttachedView() && this.tabs.size > 0) {
+      let fallback: ManagedTab | undefined;
+      for (const tab of this.tabs.values()) {
+        if (tab.spaceId === this.watchedSpaceId) {
+          fallback = tab;
+          break;
+        }
+      }
+      fallback ??= this.tabs.values().next().value;
+      if (fallback) {
+        this.attachedTabId = fallback.id;
+        activeTab = fallback;
+      }
+    }
     if (activeTab) {
-      this.applySlotBoundsToView(
-        activeTab.view,
-        this.slotBounds,
-        this.shouldShowAttachedView(),
-      );
+      const show = this.shouldShowAttachedView();
+      if (show) {
+        this.ensureViewAttachedToMainWindow(activeTab, !this.wasViewVisibleOnMain);
+      }
+      this.applySlotBoundsToView(activeTab.view, this.slotBounds, show, true);
     }
     return true;
   }
@@ -1133,6 +1214,7 @@ export class ElectronBrowserManager {
     this.overlayFrozen = true;
     if (activeTab) {
       activeTab.view.setVisible?.(false);
+      this.wasViewVisibleOnMain = false;
     }
     if (this.devToolsView) {
       this.devToolsView.setVisible?.(false);
@@ -1154,11 +1236,11 @@ export class ElectronBrowserManager {
     }
     const activeTab = this.attachedTabId ? this.tabs.get(this.attachedTabId) : undefined;
     if (activeTab) {
-      this.applySlotBoundsToView(
-        activeTab.view,
-        this.slotBounds,
-        this.shouldShowAttachedView(),
-      );
+      const show = this.shouldShowAttachedView();
+      if (show) {
+        this.ensureViewAttachedToMainWindow(activeTab, !this.wasViewVisibleOnMain);
+      }
+      this.applySlotBoundsToView(activeTab.view, this.slotBounds, show, true);
     }
     if (this.devToolsOpen && this.devToolsView) {
       const showDt =
@@ -1175,11 +1257,11 @@ export class ElectronBrowserManager {
     this.windowHidden = hidden;
     const activeTab = this.attachedTabId ? this.tabs.get(this.attachedTabId) : undefined;
     if (activeTab) {
-      this.applySlotBoundsToView(
-        activeTab.view,
-        this.slotBounds,
-        this.shouldShowAttachedView(),
-      );
+      const show = !hidden && this.shouldShowAttachedView();
+      if (show) {
+        this.ensureViewAttachedToMainWindow(activeTab, !this.wasViewVisibleOnMain);
+      }
+      this.applySlotBoundsToView(activeTab.view, this.slotBounds, show, true);
     }
     if (this.devToolsView && this.devToolsOpen) {
       this.applySlotBoundsToView(
@@ -1343,6 +1425,13 @@ export class ElectronBrowserManager {
     tab.prewarmed = true;
     tab.loading = false;
     this.syncTabMeta(tab);
+    if (
+      tab.id === this.attachedTabId &&
+      this.shouldShowAttachedView() &&
+      !tab.view.webContents.isDestroyed()
+    ) {
+      this.applySlotBoundsToView(tab.view, this.slotBounds, true, true);
+    }
     return this.serializeTab(tab);
   }
 
@@ -1731,9 +1820,12 @@ export class ElectronBrowserManager {
 
     await this.flushCookies();
     this.attachedTabId = null;
+    this.attachedViewOnMain = null;
+    this.wasViewVisibleOnMain = false;
     this.running = false;
     this.instanceId = null;
     this.overlayFrozen = false;
+    this.lastOverlaySeq = 0;
     this.emitBridgeEvent({ type: "stopped" });
     this.emitUiEvent({ kind: "stopped" });
     return { ok: true };

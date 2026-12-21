@@ -257,4 +257,104 @@ describe("EgoBrowserWorkspace Electron direct-render mode", () => {
       expect(openedWsUrls.every((u) => !u.includes("eventsOnly=1"))).toBe(true);
     });
   });
+
+  it("keeps overlay seq strictly monotonic across unmount/remount and calls restore_from_overlay on remount activation", async () => {
+    const invokeCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    (window as unknown as Record<string, unknown>).gsDesktop = {
+      runtime: "electron",
+      platform: "darwin",
+      invoke: vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+        invokeCalls.push({ cmd, args });
+        if (cmd === "ego_browser_get_bridge_info") {
+          return {
+            url: "http://127.0.0.1:45123",
+            token: "tok-1234567890abcdef",
+            bridgeId: "b-1",
+            profileDir: "/tmp/p",
+            electronVersion: "45.8.2",
+            chromiumVersion: "156.0.8078.159",
+          };
+        }
+        if (cmd === "ego_browser_freeze_for_overlay") {
+          return {
+            ok: true,
+            dataUrl: "data:image/jpeg;base64,QUFBQQ==",
+            width: 400,
+            height: 600,
+            seq: Number(args?.seq ?? 1),
+          };
+        }
+        return true;
+      }),
+      listen: vi.fn(() => () => undefined),
+    };
+    globalThis.fetch = vi.fn(async () => makeJsonResponse(makeDirectStatus()));
+
+    const first = render(<EgoBrowserWorkspace variant="docked" active={true} />);
+    await screen.findByTestId("ego-browser-direct-slot");
+
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    await act(async () => {
+      document.body.appendChild(menu);
+    });
+    await waitFor(() => {
+      expect(invokeCalls.some((c) => c.cmd === "ego_browser_freeze_for_overlay")).toBe(true);
+    });
+    const firstFreezeSeq = Number(
+      invokeCalls.filter((c) => c.cmd === "ego_browser_freeze_for_overlay").at(-1)?.args?.seq ?? 0,
+    );
+
+    // Unmount while menu overlay is still open, then remove menu and remount
+    first.unmount();
+    menu.remove();
+    invokeCalls.length = 0;
+
+    render(<EgoBrowserWorkspace variant="docked" active={true} />);
+    await screen.findByTestId("ego-browser-direct-slot");
+    await waitFor(() => {
+      const restores = invokeCalls.filter((c) => c.cmd === "ego_browser_restore_from_overlay");
+      expect(restores.length).toBeGreaterThan(0);
+      const restoreSeq = Number(restores[0]!.args?.seq ?? 0);
+      expect(restoreSeq).toBeGreaterThan(firstFreezeSeq);
+    });
+  });
+
+  it("ignores CSS-hidden overlay elements (display:none) when computing overlay freeze", async () => {
+    const invokeCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    (window as unknown as Record<string, unknown>).gsDesktop = {
+      runtime: "electron",
+      platform: "darwin",
+      invoke: vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+        invokeCalls.push({ cmd, args });
+        if (cmd === "ego_browser_get_bridge_info") {
+          return {
+            url: "http://127.0.0.1:45123",
+            token: "tok-1234567890abcdef",
+            bridgeId: "b-1",
+            profileDir: "/tmp/p",
+            electronVersion: "45.8.2",
+            chromiumVersion: "156.0.8078.159",
+          };
+        }
+        return true;
+      }),
+      listen: vi.fn(() => () => undefined),
+    };
+    globalThis.fetch = vi.fn(async () => makeJsonResponse(makeDirectStatus()));
+
+    render(<EgoBrowserWorkspace variant="docked" active={true} />);
+    await screen.findByTestId("ego-browser-direct-slot");
+    invokeCalls.length = 0;
+
+    const hiddenDialog = document.createElement("div");
+    hiddenDialog.setAttribute("role", "dialog");
+    hiddenDialog.style.display = "none";
+    await act(async () => {
+      document.body.appendChild(hiddenDialog);
+      await Promise.resolve();
+    });
+    expect(invokeCalls.some((c) => c.cmd === "ego_browser_freeze_for_overlay")).toBe(false);
+    hiddenDialog.remove();
+  });
 });

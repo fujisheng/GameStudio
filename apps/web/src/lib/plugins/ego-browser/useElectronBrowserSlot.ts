@@ -10,6 +10,12 @@ import {
 const OVERLAY_SELECTOR =
   '[role="dialog"], [role="alertdialog"], [role="listbox"], [role="menu"], [data-gs-overlay="true"]';
 
+let globalOverlaySeq = 0;
+function nextOverlaySeq(): number {
+  globalOverlaySeq += 1;
+  return globalOverlaySeq;
+}
+
 function hasBlockingOverlay(): boolean {
   if (typeof document === "undefined") {
     return false;
@@ -17,7 +23,19 @@ function hasBlockingOverlay(): boolean {
   if (document.hidden || document.visibilityState === "hidden") {
     return true;
   }
-  return document.querySelector(OVERLAY_SELECTOR) !== null;
+  const nodes = document.querySelectorAll(OVERLAY_SELECTOR);
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i];
+    if (!el) continue;
+    if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") {
+        continue;
+      }
+    }
+    return true;
+  }
+  return false;
 }
 
 function computeSlotBounds(
@@ -91,12 +109,14 @@ export function useElectronBrowserSlot({
   const lastSlotBoundsRef = useRef<ElectronBrowserSlotBounds | null>(null);
   const lastDtBoundsRef = useRef<ElectronBrowserSlotBounds | null>(null);
   const lastBlockedRef = useRef<boolean>(overlayBlocked);
-  const overlaySeqRef = useRef(0);
+  const lastSentSeqRef = useRef(0);
   const devToolsOpenRef = useRef(devToolsOpen);
   devToolsOpenRef.current = devToolsOpen;
 
   useEffect(() => {
     if (!enabled || !active) {
+      lastBlockedRef.current = false;
+      setOverlayBlocked(false);
       lastSlotBoundsRef.current = null;
       lastDtBoundsRef.current = null;
       setFrozenDataUrl(null);
@@ -125,10 +145,11 @@ export function useElectronBrowserSlot({
       if (blocked !== prevBlocked) {
         lastBlockedRef.current = blocked;
         setOverlayBlocked(blocked);
-        const seq = ++overlaySeqRef.current;
+        const seq = nextOverlaySeq();
+        lastSentSeqRef.current = seq;
         if (blocked) {
           void freezeElectronBrowserForOverlay(seq).then((res) => {
-            if (!disposed && seq === overlaySeqRef.current && res?.ok && res.dataUrl) {
+            if (!disposed && seq === lastSentSeqRef.current && res?.ok && res.dataUrl) {
               setFrozenDataUrl(res.dataUrl);
             }
           });
@@ -197,6 +218,11 @@ export function useElectronBrowserSlot({
       });
     };
 
+    const handleWindowFocus = () => {
+      handleOverlayCheck();
+      scheduleSync();
+    };
+
     const handleScroll = (ev: Event) => {
       const target = ev.target;
       if (
@@ -208,19 +234,29 @@ export function useElectronBrowserSlot({
       }
     };
 
-    // Initial sync
+    // Initial sync: always use monotonic global seq and restore atomically when unblocked
+    // so remounting after an unmounted overlay never leaves main-process overlayFrozen stuck true.
     const initialBlocked = hasBlockingOverlay();
     lastBlockedRef.current = initialBlocked;
     setOverlayBlocked(initialBlocked);
+    const initialSeq = nextOverlaySeq();
+    lastSentSeqRef.current = initialSeq;
     if (initialBlocked) {
-      const seq = ++overlaySeqRef.current;
-      void freezeElectronBrowserForOverlay(seq).then((res) => {
-        if (!disposed && seq === overlaySeqRef.current && res?.ok && res.dataUrl) {
+      void freezeElectronBrowserForOverlay(initialSeq).then((res) => {
+        if (!disposed && initialSeq === lastSentSeqRef.current && res?.ok && res.dataUrl) {
           setFrozenDataUrl(res.dataUrl);
         }
       });
     } else {
-      pushBoundsNow();
+      setFrozenDataUrl(null);
+      const initialBounds = computeSlotBounds(slotRef.current, true, borderRadius);
+      lastSlotBoundsRef.current = initialBounds;
+      void restoreElectronBrowserFromOverlay(initialSeq, initialBounds);
+      if (devToolsOpenRef.current) {
+        const nextDtBounds = computeSlotBounds(devToolsSlotRef.current, true, 0);
+        lastDtBoundsRef.current = nextDtBounds;
+        void setElectronBrowserDevTools(true, nextDtBounds);
+      }
     }
 
     let resizeObserver: ResizeObserver | null = null;
@@ -243,6 +279,7 @@ export function useElectronBrowserSlot({
 
     if (typeof window !== "undefined") {
       window.addEventListener("resize", scheduleSync);
+      window.addEventListener("focus", handleWindowFocus);
       window.addEventListener("scroll", handleScroll, true);
     }
     if (typeof document !== "undefined") {
@@ -256,11 +293,13 @@ export function useElectronBrowserSlot({
       mutationObserver?.disconnect();
       if (typeof window !== "undefined") {
         window.removeEventListener("resize", scheduleSync);
+        window.removeEventListener("focus", handleWindowFocus);
         window.removeEventListener("scroll", handleScroll, true);
       }
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", handleOverlayCheck);
       }
+      lastBlockedRef.current = false;
       lastSlotBoundsRef.current = null;
       lastDtBoundsRef.current = null;
       void setElectronBrowserSlotBounds({
@@ -282,13 +321,24 @@ export function useElectronBrowserSlot({
       void setElectronBrowserDevTools(false);
       return;
     }
-    const nextDtBounds = computeSlotBounds(
-      devToolsSlotRef.current,
-      !lastBlockedRef.current,
-      0,
-    );
-    lastDtBoundsRef.current = nextDtBounds;
-    void setElectronBrowserDevTools(true, nextDtBounds);
+    const pushDtBounds = () => {
+      const nextDtBounds = computeSlotBounds(
+        devToolsSlotRef.current,
+        !lastBlockedRef.current,
+        0,
+      );
+      lastDtBoundsRef.current = nextDtBounds;
+      void setElectronBrowserDevTools(true, nextDtBounds);
+    };
+    pushDtBounds();
+    let dtResizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && devToolsSlotRef.current) {
+      dtResizeObserver = new ResizeObserver(pushDtBounds);
+      dtResizeObserver.observe(devToolsSlotRef.current);
+    }
+    return () => {
+      dtResizeObserver?.disconnect();
+    };
   }, [enabled, active, devToolsOpen, devToolsSlotRef]);
 
   return { overlayBlocked, frozenDataUrl };

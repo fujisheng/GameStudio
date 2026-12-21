@@ -620,4 +620,63 @@ describe("ElectronNativeBrowserAdapter & Server Integration", () => {
     expect(unregStatus.renderMode).toBe("stream");
     expect(unregStatus.bridgeConnected).toBe(false);
   });
+
+  it("syncs watched target on registerElectronBridge when running and on watched-space navigate without attaching background agent spaces", async () => {
+    const srv = await createTestServer();
+    const profileDir = path.join(srv.dataDir, "electron-profile");
+    const bridge = await startMockElectronBridge({ profileDir });
+    cleanups.push(bridge.close);
+
+    const reg1 = await srv.app.inject({
+      method: "POST",
+      url: `${EGO_BROWSER_API_PREFIX}/electron-bridge/register`,
+      headers: srv.authHeaders,
+      payload: {
+        url: bridge.url,
+        token: bridge.token,
+        bridgeId: bridge.bridgeId,
+        profileDir,
+      },
+    });
+    expect(reg1.statusCode).toBe(200);
+
+    const launchRes = await srv.app.inject({
+      method: "POST",
+      url: `${EGO_BROWSER_API_PREFIX}/launch`,
+      headers: srv.authHeaders,
+      payload: { url: "https://example.com" },
+    });
+    expect(launchRes.statusCode).toBe(200);
+
+    // Re-register while bridge is already running -> must call setWatchedTarget!
+    const watchedCallsBeforeReg2 = bridge.rpcCalls.filter((c) => c.action === "setWatchedTarget").length;
+    const reg2 = await srv.app.inject({
+      method: "POST",
+      url: `${EGO_BROWSER_API_PREFIX}/electron-bridge/register`,
+      headers: srv.authHeaders,
+      payload: {
+        url: bridge.url,
+        token: bridge.token,
+        bridgeId: bridge.bridgeId,
+        profileDir,
+      },
+    });
+    expect(reg2.statusCode).toBe(200);
+    expect(bridge.rpcCalls.filter((c) => c.action === "setWatchedTarget").length).toBeGreaterThan(
+      watchedCallsBeforeReg2,
+    );
+
+    // Navigating in watched user space must re-sync watched target
+    const watchedCallsBeforeNav = bridge.rpcCalls.filter((c) => c.action === "setWatchedTarget").length;
+    const navRes = await srv.app.inject({
+      method: "POST",
+      url: `${EGO_BROWSER_API_PREFIX}/navigate`,
+      headers: srv.authHeaders,
+      payload: { spaceId: EGO_BROWSER_USER_SPACE_ID, url: "https://www.google.com/" },
+    });
+    expect(navRes.statusCode).toBe(200);
+    expect(bridge.rpcCalls.filter((c) => c.action === "setWatchedTarget").length).toBeGreaterThan(
+      watchedCallsBeforeNav,
+    );
+  });
 });

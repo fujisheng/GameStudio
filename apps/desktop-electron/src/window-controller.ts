@@ -51,6 +51,8 @@ export interface WindowLifecycleHooks {
   onWindowShow?: () => void;
   onWindowMinimize?: () => void;
   onWindowRestore?: () => void;
+  onWindowFocus?: () => void;
+  onUiReloaded?: () => void;
 }
 
 export class WindowController {
@@ -114,6 +116,7 @@ export class WindowController {
     const uiView = new WebContentsView({
       webPreferences: {
         preload: this.preloadPath,
+        backgroundThrottling: false,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -160,6 +163,10 @@ export class WindowController {
       this.lifecycleHooks.onWindowShow?.();
     });
 
+    win.on("focus", () => {
+      this.lifecycleHooks.onWindowFocus?.();
+    });
+
     win.on("close", (ev) => {
       this.unitySurface.detach();
       if (shouldHideInsteadOfClose(this.isExiting)) {
@@ -178,6 +185,10 @@ export class WindowController {
       if (!this.startHidden && !win.isDestroyed()) {
         win.show();
       }
+    });
+
+    uiView.webContents.on("did-finish-load", () => {
+      this.lifecycleHooks.onUiReloaded?.();
     });
 
     this.mainWindow = win;

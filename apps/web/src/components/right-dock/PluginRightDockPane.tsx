@@ -13,6 +13,7 @@ import { useStudio } from "../../lib/store";
 
 export function PluginRightDockPane({
   payload,
+  active,
   wide,
   closeTab,
   toggleWide,
@@ -45,6 +46,7 @@ export function PluginRightDockPane({
         <Suspense fallback={<div className="flex-1 min-h-0" aria-busy="true" />}>
           {activeEntry.plugin.rightDockPanel.render({
             variant: wide ? "full" : "docked",
+            active,
             payload: payload.pluginPayload ?? null,
             record: activeEntry.record,
             onClose: closeTab,

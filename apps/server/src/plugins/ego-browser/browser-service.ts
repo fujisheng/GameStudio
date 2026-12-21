@@ -579,6 +579,7 @@ export class EgoBrowserPluginService {
         this.watchedSpaceId = sync.watchedSpaceId;
       }
       this.syncWatchedActiveTab();
+      await this.syncWatchedTargetToAdapter();
     } else {
       this.runtimeStatus = "stopped";
     }
@@ -1769,6 +1770,9 @@ export class EgoBrowserPluginService {
   ): Promise<EgoBrowserStatusResponse> {
     const adapter = await this.ensureRunning();
     const tab = this.resolveTargetTab(input.tabId, input.spaceId);
+    if (tab.spaceId === this.watchedSpaceId) {
+      await this.syncWatchedTargetToAdapter();
+    }
     const normalizedUrl = normalizeNavigateUrl(input.url);
     tab.loading = true;
     tab.url = normalizedUrl;
