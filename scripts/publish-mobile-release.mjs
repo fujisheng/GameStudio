@@ -4,7 +4,7 @@
  *
  * 用法示例：
  *   node scripts/publish-mobile-release.mjs --detect-nas
- *   node scripts/publish-mobile-release.mjs --source apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+ *   node scripts/publish-mobile-release.mjs --source apps/mobile/android/app/build/outputs/apk/direct/debug/app-direct-debug.apk
  *   node scripts/publish-mobile-release.mjs --nas-dir /Volumes/<你的NAS卷>/<目标目录>
  *
  * 环境变量覆盖：
@@ -113,7 +113,7 @@ export function parseCliArgs(argv = [], env = process.env) {
       env.MOBILE_ARTIFACT_SOURCE?.trim() ||
       path.join(
         REPO_ROOT,
-        "apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk",
+        "apps/mobile/android/app/build/outputs/apk/direct/debug/app-direct-debug.apk",
       ),
     archiveDir:
       env.MOBILE_ARCHIVE_DIR?.trim() ||

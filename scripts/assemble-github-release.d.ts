@@ -1,3 +1,17 @@
+export function resolveMinVersionGates(input: {
+  mode?: "full" | "web-only";
+  version: string;
+  minNativeVersion?: string;
+  minServerApiVersion?: string;
+  previousMobileManifest?: {
+    webBundle?: { minNativeVersion?: string };
+    androidApk?: { version?: string };
+  } | null;
+}): {
+  minNativeVersion: string;
+  minServerApiVersion: string;
+};
+
 export function resolveReleaseTag(input: {
   explicitTag?: string;
   githubRefType?: string;

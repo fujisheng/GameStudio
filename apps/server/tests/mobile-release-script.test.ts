@@ -68,6 +68,9 @@ describe("Parameterized mobile release & NAS publish script", () => {
 
     const defaultNoNas = parseCliArgs([], {});
     expect(defaultNoNas.nasDir).toBeNull();
+    expect(defaultNoNas.source.replace(/\\/g, "/")).toMatch(
+      /apps\/mobile\/android\/app\/build\/outputs\/apk\/direct\/debug\/app-direct-debug\.apk$/,
+    );
   });
 
   it("archives APK with manifest, SHA256SUMS, install guide, and publishes + verifies byte-for-byte on NAS target dir", () => {

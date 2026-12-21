@@ -10,11 +10,14 @@ const config: CapacitorConfig = {
     androidScheme: "http",
     cleartext: true,
   },
+  android: {
+    adjustMarginsForEdgeToEdge: "auto",
+  },
   plugins: {
     StatusBar: {
       overlaysWebView: false,
       style: Style.Dark,
-      backgroundColor: "#181818",
+      backgroundColor: "#1f1f1f",
     },
     Keyboard: {
       resize: KeyboardResize.Native,

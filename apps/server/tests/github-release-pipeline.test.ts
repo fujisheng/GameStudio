@@ -280,8 +280,60 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
       JSON.parse(fs.readFileSync(path.join(assembledDir, "mobile-manifest.json"), "utf8")),
     );
     expect(mobileManifest.webBundle?.buildId).toBe("ota99");
+    expect(mobileManifest.webBundle?.minNativeVersion).toBe("0.4.12");
+    expect(mobileManifest.webBundle?.minServerApiVersion).toBe("0.4.12");
     expect(mobileManifest.androidApk?.versionCode).toBe(18);
     expect(mobileManifest.androidApk?.url).toContain("v0.4.12/GameStudio-android-v0.4.12-b18.apk");
+  });
+
+  it("defaults minNativeVersion and minServerApiVersion to release version in full mode instead of stale 0.4.0", async () => {
+    const root = createTempDir("gs-gh-version-gates-");
+    const assembledDir = path.join(root, "assembled");
+    const outputDir = path.join(root, "out");
+    fs.mkdirSync(assembledDir, { recursive: true });
+
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+    const privPem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+    const spki = publicKey.export({ format: "der", type: "spki" });
+    const pubBase64 = spki.subarray(spki.length - 32).toString("base64");
+
+    fs.writeFileSync(
+      path.join(assembledDir, "gamestudio-web-0.5.0-b0500.zip"),
+      Buffer.from("PK\x03\x04web-ota-0500"),
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio-android-v0.5.0-b27.apk"),
+      Buffer.from("PK\x03\x04signed-apk-0500"),
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio_0.5.0_aarch64.app.tar.gz"),
+      Buffer.from("fake-mac-0500"),
+    );
+    fs.writeFileSync(
+      path.join(assembledDir, "GameStudio_0.5.0_aarch64.app.tar.gz.sig"),
+      "fake-sig",
+      "utf8",
+    );
+
+    await assembleGithubRelease({
+      assembledDir,
+      workDir: outputDir,
+      repo: "fujisheng/GameStudio",
+      tag: "v0.5.0",
+      channel: "stable",
+      mode: "full",
+      version: "0.5.0",
+      versionCode: 27,
+      gitCommit: "abcdef1",
+      ed25519PrivateKeyPem: privPem,
+      ed25519PublicKeyBase64: pubBase64,
+    });
+
+    const manifest = MobileUpdateManifestSchema.parse(
+      JSON.parse(fs.readFileSync(path.join(assembledDir, "mobile-manifest.json"), "utf8")),
+    );
+    expect(manifest.webBundle?.minNativeVersion).toBe("0.5.0");
+    expect(manifest.webBundle?.minServerApiVersion).toBe("0.5.0");
   });
 
   it("enforces static config contracts across tauri.github.conf.json, release.yml, and ci.yml", () => {
@@ -309,6 +361,8 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     );
     expect(releaseYml).toContain("npm run build -w @gamestudio/protocol");
     expect(releaseYml).toContain("scripts/assemble-github-release.mjs");
+    expect(releaseYml).toContain("MIN_NATIVE_VERSION");
+    expect(releaseYml).toContain("MIN_SERVER_API_VERSION");
     expect(releaseYml).toContain("tag_name:");
     expect(releaseYml).toContain("release_mode:");
     expect(releaseYml).toContain("aarch64-apple-darwin");

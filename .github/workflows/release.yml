@@ -38,6 +38,16 @@ on:
         required: false
         default: false
         type: boolean
+      min_native_version:
+        description: "Optional Web OTA minNativeVersion override (empty defaults to release version in full mode or previous manifest in web-only mode)"
+        required: false
+        default: ""
+        type: string
+      min_server_api_version:
+        description: "Optional Web OTA minServerApiVersion override (empty defaults to release version)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -334,6 +344,8 @@ jobs:
           RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
           RELEASE_CHANNEL: ${{ needs.plan.outputs.release_channel }}
           RELEASE_MODE: ${{ needs.plan.outputs.release_mode }}
+          MIN_NATIVE_VERSION: ${{ inputs.min_native_version || vars.MIN_NATIVE_VERSION || '' }}
+          MIN_SERVER_API_VERSION: ${{ inputs.min_server_api_version || vars.MIN_SERVER_API_VERSION || '' }}
           PREVIOUS_MOBILE_MANIFEST_PATH: ${{ runner.temp }}/prev-release/mobile-manifest.json
         run: |
           if [ -z "$UPDATE_MANIFEST_ED25519_PRIVATE_KEY" ]; then

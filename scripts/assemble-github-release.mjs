@@ -105,6 +105,30 @@ export function resolveReleaseTag(input) {
 }
 
 /**
+ * 解析 Web OTA 最低原生壳 / 服务端 API 版本门禁：
+ * - 显式传入的值始终优先；
+ * - 未显式指定时不再回退至陈旧硬编码 "0.4.0"，而是默认使用当前发版版本 version；
+ * - web-only 快车道未显式指定 minNativeVersion 时，优先继承上一版清单的原生版本门禁。
+ */
+export function resolveMinVersionGates(input) {
+  const version = String(input.version || "").trim().replace(/^v/i, "");
+  const explicitNative = String(input.minNativeVersion || "").trim();
+  const explicitServer = String(input.minServerApiVersion || "").trim();
+  const mode = input.mode === "web-only" ? "web-only" : "full";
+  const prev = input.previousMobileManifest;
+  const inheritedNative =
+    prev?.webBundle?.minNativeVersion?.trim() ||
+    prev?.androidApk?.version?.trim() ||
+    "";
+
+  const minServerApiVersion = explicitServer || version;
+  const minNativeVersion =
+    explicitNative || (mode === "web-only" ? inheritedNative || version : version);
+
+  return { minNativeVersion, minServerApiVersion };
+}
+
+/**
  * 组装多平台 GitHub Release 产物清单（latest.json / mobile-manifest.json / SHA256SUMS.txt）并执行 Ed25519 自验签。
  */
 export async function assembleGithubRelease(options) {
@@ -186,11 +210,19 @@ export async function assembleGithubRelease(options) {
   fs.mkdirSync(workDir, { recursive: true });
 
   const releasesDir = path.join(workDir, "release-output");
+  let previousMobileManifest = null;
   if (
     mode === "web-only" &&
     options.previousMobileManifestPath &&
     fs.existsSync(options.previousMobileManifestPath)
   ) {
+    try {
+      previousMobileManifest = JSON.parse(
+        fs.readFileSync(options.previousMobileManifestPath, "utf8"),
+      );
+    } catch {
+      previousMobileManifest = null;
+    }
     const slotDir = path.join(releasesDir, channel);
     fs.mkdirSync(slotDir, { recursive: true });
     fs.copyFileSync(
@@ -198,6 +230,14 @@ export async function assembleGithubRelease(options) {
       path.join(slotDir, "mobile-manifest.json"),
     );
   }
+
+  const versionGates = resolveMinVersionGates({
+    mode,
+    version,
+    minNativeVersion: options.minNativeVersion,
+    minServerApiVersion: options.minServerApiVersion,
+    previousMobileManifest,
+  });
 
   const pemContent = String(options.ed25519PrivateKeyPem || "").trim();
   if (!pemContent) {
@@ -220,8 +260,8 @@ export async function assembleGithubRelease(options) {
       webBundle: {
         zipPath: path.join(assembledDir, webZip),
         buildId,
-        minNativeVersion: options.minNativeVersion || "0.4.0",
-        minServerApiVersion: options.minServerApiVersion || "0.4.0",
+        minNativeVersion: versionGates.minNativeVersion,
+        minServerApiVersion: versionGates.minServerApiVersion,
       },
       androidApk: apkFile
         ? { apkPath: path.join(assembledDir, apkFile), minSdkVersion: 23 }
@@ -317,8 +357,8 @@ function parseCliArgs(argv) {
     tag: process.env.RELEASE_TAG || "",
     channel: process.env.RELEASE_CHANNEL || "stable",
     mode: process.env.RELEASE_MODE || "full",
-    minNativeVersion: process.env.MIN_NATIVE_VERSION || "0.4.0",
-    minServerApiVersion: process.env.MIN_SERVER_API_VERSION || "0.4.0",
+    minNativeVersion: process.env.MIN_NATIVE_VERSION?.trim() || "",
+    minServerApiVersion: process.env.MIN_SERVER_API_VERSION?.trim() || "",
     previousMobileManifestPath: process.env.PREVIOUS_MOBILE_MANIFEST_PATH || "",
     resolveTagOnly: false,
   };
