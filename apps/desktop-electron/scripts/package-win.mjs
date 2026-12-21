@@ -1,0 +1,361 @@
+#!/usr/bin/env node
+/**
+ * Windows x64 Electron packager + NSIS installer builder + Minisign signer.
+ * Uses the exact same staged payload layout as `package-mac.mjs` and emits
+ * `GameStudio_<version>_x64-setup.exe` (+ `.sig`), matching
+ * `scripts/assemble-github-release.mjs` and `src/updater.ts`.
+ *
+ * NOTE: Runtime execution requires Windows x64 (`makensis.exe` + Electron win32 dist);
+ * `generateWindowsNsisScript` is exported for unit testing on macOS/Linux.
+ */
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { stageDesktopServerRuntime } from "../../../scripts/stage-desktop-server.mjs";
+import { signFileWithMinisign } from "./sign-minisign.mjs";
+
+const require = createRequire(import.meta.url);
+const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const REPO_ROOT = path.resolve(APP_DIR, "../..");
+const DEFAULT_OUT_DIR = path.join(REPO_ROOT, "artifacts", "desktop-electron");
+
+export function resolveWindowsElectronDir(searchPaths = [APP_DIR, REPO_ROOT]) {
+  const electronPkgPath = require.resolve("electron/package.json", { paths: searchPaths });
+  return path.join(path.dirname(electronPkgPath), "dist");
+}
+
+function escapeNsis(value) {
+  return String(value).replace(/\$/g, "$$").replace(/"/g, "$\\\"");
+}
+
+export function generateWindowsNsisScript(opts) {
+  const version = String(opts.version || "0.4.20");
+  const archTag = opts.archTag || "x64";
+  const stageDir = opts.stageDir;
+  const outExe = opts.outExe;
+  const iconPath = opts.iconPath || "";
+  const productName = opts.productName || "GameStudio";
+
+  const iconLines = iconPath
+    ? [
+        `!define MUI_ICON "${escapeNsis(iconPath)}"`,
+        `!define MUI_UNICON "${escapeNsis(iconPath)}"`,
+      ].join("\n")
+    : "";
+
+  return `!include "MUI2.nsh"
+!include "FileFunc.nsh"
+Unicode true
+Name "${escapeNsis(productName)} ${escapeNsis(version)}"
+OutFile "${escapeNsis(outExe)}"
+InstallDir "$LOCALAPPDATA\\Programs\\${escapeNsis(productName)}"
+InstallDirRegKey HKCU "Software\\${escapeNsis(productName)}" "InstallDir"
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+${iconLines}
+
+!define APP_EXE "${escapeNsis(productName)}.exe"
+!define UNINSTALL_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${escapeNsis(productName)}"
+
+!insertmacro MUI_PAGE_WELCOME
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\\$\{APP_EXE}"
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+!insertmacro MUI_LANGUAGE "SimpChinese"
+
+Section "Install"
+  ; Ensure any running GameStudio.exe exits before overwriting files during passive /S upgrades.
+  nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'
+  Sleep 800
+
+  SetOutPath "$INSTDIR"
+  File /r "${escapeNsis(stageDir)}\\*.*"
+
+  WriteUninstaller "$INSTDIR\\Uninstall.exe"
+  WriteRegStr HKCU "Software\\${escapeNsis(productName)}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "$\{UNINSTALL_KEY}" "DisplayName" "${escapeNsis(productName)}"
+  WriteRegStr HKCU "$\{UNINSTALL_KEY}" "DisplayVersion" "${escapeNsis(version)}"
+  WriteRegStr HKCU "$\{UNINSTALL_KEY}" "Publisher" "${escapeNsis(productName)}"
+  WriteRegStr HKCU "$\{UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\\Uninstall.exe"'
+  WriteRegStr HKCU "$\{UNINSTALL_KEY}" "DisplayIcon" '"$INSTDIR\\$\{APP_EXE}"'
+  WriteRegDWORD HKCU "$\{UNINSTALL_KEY}" "NoModify" 1
+  WriteRegDWORD HKCU "$\{UNINSTALL_KEY}" "NoRepair" 1
+
+  CreateDirectory "$SMPROGRAMS\\${escapeNsis(productName)}"
+  CreateShortcut "$SMPROGRAMS\\${escapeNsis(productName)}\\${escapeNsis(productName)}.lnk" "$INSTDIR\\$\{APP_EXE}"
+  CreateShortcut "$DESKTOP\\${escapeNsis(productName)}.lnk" "$INSTDIR\\$\{APP_EXE}"
+
+  ; In passive silent upgrade (/S), relaunch the updated app automatically unless /NORUN was passed.
+  IfSilent 0 skip_silent_launch
+    ClearErrors
+    Push $R0
+    Push $R1
+    $\{GetParameters} $R0
+    $\{GetOptions} $R0 "/NORUN" $R1
+    IfErrors 0 skip_exec_after_silent
+      Exec '"$INSTDIR\\$\{APP_EXE}" --replace-existing'
+    skip_exec_after_silent:
+    Pop $R1
+    Pop $R0
+  skip_silent_launch:
+SectionEnd
+
+Section "Uninstall"
+  nsExec::ExecToLog 'taskkill /IM "${escapeNsis(productName)}.exe" /F /T'
+  Sleep 500
+  Delete "$DESKTOP\\${escapeNsis(productName)}.lnk"
+  RMDir /r "$SMPROGRAMS\\${escapeNsis(productName)}"
+  DeleteRegKey HKCU "$\{UNINSTALL_KEY}"
+  DeleteRegKey HKCU "Software\\${escapeNsis(productName)}"
+  RMDir /r "$INSTDIR"
+SectionEnd
+; arch=${escapeNsis(archTag)}
+`;
+}
+
+function findMakensis() {
+  const candidates = [
+    process.env.MAKENSIS_PATH?.trim() || "",
+    "makensis",
+    "C:\\Program Files (x86)\\NSIS\\makensis.exe",
+    "C:\\Program Files\\NSIS\\makensis.exe",
+  ].filter(Boolean);
+  for (const bin of candidates) {
+    try {
+      execFileSync(bin, ["/VERSION"], { stdio: "ignore", windowsHide: true });
+      return bin;
+    } catch {
+      // try next
+    }
+  }
+  throw new Error("Could not find makensis.exe (install NSIS or set MAKENSIS_PATH)");
+}
+
+function parseArgs(argv) {
+  const opts = {
+    outputDir: DEFAULT_OUT_DIR,
+    serverRuntimeDir: "",
+    skipServerRuntime: false,
+    skipBuild: false,
+    sign: false,
+    keyFile: "",
+    publicKey: "",
+    dryRunNsi: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if ((arg === "--output" || arg === "-o") && argv[i + 1]) {
+      opts.outputDir = path.resolve(argv[++i]);
+    } else if (arg === "--server-runtime" && argv[i + 1]) {
+      opts.serverRuntimeDir = path.resolve(argv[++i]);
+    } else if (arg === "--skip-server-runtime") {
+      opts.skipServerRuntime = true;
+    } else if (arg === "--skip-build") {
+      opts.skipBuild = true;
+    } else if (arg === "--sign") {
+      opts.sign = true;
+    } else if (arg === "--key-file" && argv[i + 1]) {
+      opts.keyFile = path.resolve(argv[++i]);
+    } else if (arg === "--public-key" && argv[i + 1]) {
+      opts.publicKey = argv[++i];
+    } else if (arg === "--dry-run-nsi") {
+      opts.dryRunNsi = true;
+    }
+  }
+  return opts;
+}
+
+function sha256File(filePath) {
+  const hash = crypto.createHash("sha256");
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest("hex");
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const pkg = JSON.parse(fs.readFileSync(path.join(APP_DIR, "package.json"), "utf8"));
+  const version = String(pkg.version || "0.4.20");
+  const archTag = "x64";
+
+  fs.mkdirSync(opts.outputDir, { recursive: true });
+  const stageDir = path.join(opts.outputDir, "win-unpacked");
+  const outExe = path.join(opts.outputDir, `GameStudio_${version}_${archTag}-setup.exe`);
+  const nsiPath = path.join(opts.outputDir, "GameStudio.nsi");
+  const iconSrc = path.join(REPO_ROOT, "apps", "desktop", "src-tauri", "icons", "icon.ico");
+
+  if (opts.dryRunNsi) {
+    const script = generateWindowsNsisScript({
+      version,
+      archTag,
+      stageDir,
+      outExe,
+      iconPath: fs.existsSync(iconSrc) ? iconSrc : "",
+    });
+    fs.writeFileSync(nsiPath, script, "utf8");
+    console.log(JSON.stringify({ ok: true, dryRun: true, nsiPath, outExe }, null, 2));
+    return;
+  }
+
+  if (process.platform !== "win32") {
+    throw new Error(`package-win.mjs must run on Windows (got ${process.platform}; pass --dry-run-nsi to render NSI only)`);
+  }
+
+  execFileSync(process.execPath, [path.join(APP_DIR, "scripts", "ensure-electron-binary.mjs")], {
+    stdio: "inherit",
+  });
+  if (!opts.skipBuild) {
+    execFileSync("npm", ["run", "build", "-w", "@gamestudio/desktop-electron"], {
+      cwd: REPO_ROOT,
+      stdio: "inherit",
+      shell: true,
+    });
+    execFileSync(
+      process.execPath,
+      [path.join(APP_DIR, "native", "build-addon.mjs"), "--arch", "x64"],
+      { stdio: "inherit" },
+    );
+  }
+
+  const webDistSrc = path.join(REPO_ROOT, "apps", "web", "dist");
+  if (!fs.existsSync(path.join(webDistSrc, "index.html"))) {
+    throw new Error(`Missing web dist at ${webDistSrc}/index.html`);
+  }
+
+  const electronDist = resolveWindowsElectronDir();
+  if (!fs.existsSync(path.join(electronDist, "electron.exe"))) {
+    throw new Error(`electron.exe not found under ${electronDist}`);
+  }
+
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.cpSync(electronDist, stageDir, { recursive: true, dereference: true });
+  fs.renameSync(path.join(stageDir, "electron.exe"), path.join(stageDir, "GameStudio.exe"));
+
+  const resourcesDir = path.join(stageDir, "resources");
+  fs.rmSync(path.join(resourcesDir, "default_app.asar"), { force: true });
+
+  const appPayloadDir = path.join(resourcesDir, "app");
+  fs.mkdirSync(path.join(appPayloadDir, "native"), { recursive: true });
+  fs.cpSync(path.join(APP_DIR, "dist"), path.join(appPayloadDir, "dist"), {
+    recursive: true,
+    dereference: true,
+  });
+  fs.writeFileSync(
+    path.join(appPayloadDir, "package.json"),
+    `${JSON.stringify(
+      {
+        name: pkg.name,
+        version: pkg.version,
+        private: true,
+        type: "module",
+        main: "./dist/main.js",
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+  const addonSrc = path.join(APP_DIR, "native", "gs_unity_surface.node");
+  if (!fs.existsSync(addonSrc)) {
+    throw new Error(`Missing compiled Windows native addon: ${addonSrc}`);
+  }
+  fs.copyFileSync(addonSrc, path.join(appPayloadDir, "native", "gs_unity_surface.node"));
+
+  fs.cpSync(webDistSrc, path.join(resourcesDir, "web-dist"), {
+    recursive: true,
+    dereference: true,
+  });
+
+  const traySrc = path.join(REPO_ROOT, "apps", "desktop", "src-tauri", "icons", "32x32.png");
+  if (fs.existsSync(traySrc)) {
+    fs.copyFileSync(traySrc, path.join(resourcesDir, "tray.png"));
+  }
+  if (fs.existsSync(iconSrc)) {
+    fs.copyFileSync(iconSrc, path.join(resourcesDir, "icon.ico"));
+  }
+
+  let serverRuntimeStaged = false;
+  if (!opts.skipServerRuntime) {
+    const serverRuntimeOut = path.join(resourcesDir, "server-runtime");
+    if (opts.serverRuntimeDir) {
+      fs.cpSync(opts.serverRuntimeDir, serverRuntimeOut, {
+        recursive: true,
+        dereference: true,
+      });
+    } else {
+      stageDesktopServerRuntime({
+        repoRoot: REPO_ROOT,
+        target: "x86_64-pc-windows-msvc",
+        outputDir: serverRuntimeOut,
+        includeNode: true,
+      });
+    }
+    serverRuntimeStaged = true;
+  }
+
+  const nsiScript = generateWindowsNsisScript({
+    version,
+    archTag,
+    stageDir,
+    outExe,
+    iconPath: fs.existsSync(iconSrc) ? iconSrc : "",
+  });
+  fs.writeFileSync(nsiPath, nsiScript, "utf8");
+
+  const makensis = findMakensis();
+  execFileSync(makensis, ["/V2", nsiPath], { stdio: "inherit", windowsHide: true });
+
+  let signatureInfo = null;
+  if (opts.sign) {
+    const sigRes = await signFileWithMinisign(outExe, {
+      keyFile: opts.keyFile || undefined,
+      verifyPubkey: opts.publicKey || undefined,
+    });
+    const stat = fs.statSync(sigRes.sigPath);
+    signatureInfo = {
+      path: sigRes.sigPath,
+      sizeBytes: stat.size,
+      sha256: sha256File(sigRes.sigPath),
+      keyIdHex: sigRes.keyIdHex,
+      algo: sigRes.algo,
+    };
+  }
+
+  const exeStat = fs.statSync(outExe);
+  console.log(
+    JSON.stringify(
+      {
+        ok: true,
+        version,
+        arch: "x64",
+        serverRuntimeStaged,
+        installer: {
+          path: outExe,
+          sizeBytes: exeStat.size,
+          sha256: sha256File(outExe),
+        },
+        signature: signatureInfo,
+      },
+      null,
+      2,
+    ),
+  );
+}
+
+const isCli =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isCli) {
+  main().catch((err) => {
+    console.error("[package-win] failed:", err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  });
+}

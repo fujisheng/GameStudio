@@ -1,7 +1,9 @@
-# Reference configuration for Phase 3 release CI migration.
-# Phase 1 packages macOS arm64 locally via `scripts/package-mac.mjs` to avoid
-# Squirrel.Mac / Apple Developer ID hard requirements. Updates are verified
-# strictly by our pure-Node Minisign Ed25519 updater (`src/updater.ts`).
+# Reference configuration for optional electron-builder packaging.
+# Primary CI and local release packaging use `scripts/package-mac.mjs` (macOS
+# arm64/x64 `.dmg` + `.app.tar.gz` + `.sig`) and `scripts/package-win.mjs`
+# (Windows x64 NSIS `-setup.exe` + `.sig`) to avoid Squirrel.Mac / Apple
+# Developer ID hard requirements. Updates are verified strictly by our
+# pure-Node Minisign Ed25519 updater (`src/updater.ts`).
 
 appId: com.gamestudio.workbench
 productName: GameStudio

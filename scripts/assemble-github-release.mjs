@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * GitHub Actions 多平台/多架构发版清单组装与签名自检脚本
+ * GitHub Actions 多平台/多架构发版清单组装与签名自检脚本（Electron 桌面端主路径，保留 Tauri 产物兼容命名）
  *
  * 支持平台与架构矩阵：
- * - macOS: darwin-aarch64 (Apple Silicon) + darwin-x86_64 (Intel) -> .app.tar.gz + .sig + .dmg
- * - Windows: windows-x86_64 (+ 可选 windows-aarch64) -> NSIS -setup.exe + .sig
+ * - macOS: darwin-aarch64 (Apple Silicon) + darwin-x86_64 (Intel) -> Electron .app.tar.gz + .sig + .dmg
+ * - Windows: windows-x86_64 (+ 可选 windows-aarch64) -> Electron NSIS -setup.exe + .sig
  * - Android: Universal + arm64-v8a / armeabi-v7a / x86_64 + play flavor -> .apk
  * - Web OTA: gamestudio-web-<ver>-<buildId>.zip
  */

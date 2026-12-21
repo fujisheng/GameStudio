@@ -14,8 +14,11 @@
     "dev": "node scripts/run-dev.mjs",
     "stage:server": "node ../../scripts/stage-desktop-server.mjs --output resources/server-runtime",
     "package:mac": "node scripts/package-mac.mjs",
+    "package:win": "node scripts/package-win.mjs",
+    "sign:minisign": "node scripts/sign-minisign.mjs",
     "verify:real": "node scripts/verify-electron-real.mjs",
-    "verify:phase2-real": "node scripts/verify-phase2-browser-real.mjs"
+    "verify:phase2-real": "node scripts/verify-phase2-browser-real.mjs",
+    "verify:phase3-soak": "node scripts/verify-phase3-soak-real.mjs"
   },
   "dependencies": {},
   "devDependencies": {

@@ -315,6 +315,10 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     expect(releaseYml).toContain("x86_64-apple-darwin");
     expect(releaseYml).toContain("x86_64-pc-windows-msvc");
     expect(releaseYml).toContain("-PgsAbiSplits=true");
+    expect(releaseYml).toContain("desktop:electron:install");
+    expect(releaseYml).toContain("apps/desktop-electron/scripts/package-mac.mjs");
+    expect(releaseYml).toContain("apps/desktop-electron/scripts/package-win.mjs");
+    expect(releaseYml).not.toContain("npx tauri build");
     expect(releaseYml).not.toContain("GameStudio/GameStudio");
 
     const ciYmlPath = path.join(REPO_ROOT, ".github/workflows/ci.yml");
@@ -322,6 +326,8 @@ describe("GitHub Release Assembly & Workflow Contracts", () => {
     const ciYml = fs.readFileSync(ciYmlPath, "utf8");
     expect(ciYml).toContain("node scripts/check-migrations.mjs");
     expect(ciYml).toContain("node scripts/sync-versions.mjs --check");
+    expect(ciYml).toContain("npm run build -w @gamestudio/desktop-electron");
+    expect(ciYml).toContain("npm run desktop:electron:build");
     expect(ciYml).toContain("npm test");
   });
 });
