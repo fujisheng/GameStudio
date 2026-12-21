@@ -10,7 +10,7 @@
 用一次自然语言指令调度多角色 AI 并行推进，在隔离分支、确定性门禁与全端自动热更的守护下，安静把想法变成可玩的游戏。
 
 <p>
-  <img alt="Version" src="https://img.shields.io/badge/Version-v0.4.18-111827?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-v0.4.20-111827?style=flat-square" />
   <img alt="Platforms" src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Android%20%7C%20Web-2563EB?style=flat-square" />
   <img alt="Runtime" src="https://img.shields.io/badge/Multi--CLI-ACP%20%2B%20MCP-059669?style=flat-square" />
   <img alt="Release" src="https://img.shields.io/badge/Release-Auto%20Build%20%26%20Hot--Update-7C3AED?style=flat-square" />
@@ -83,6 +83,10 @@ flowchart LR
 - **极简输入与统一返回导航**：收口精简 `Composer` 附件与模式控制区、优化会话流与产物列表展开体验，并引入 `BackOverlayRegistry` 统一管理全端返回栈与面包屑导航。
 - **多 CLI 订阅额度无感容灾、分层推理档位与热切换**：支持自发现本地订阅制 CLI（如 `opencode acp`、`agy acp`），设置中心按 CLI / 模型 / 推理档位（`model_effort`）清晰分层配置并持久化；单模型额度受限时按冷却池自动切换同等级备选模型，并支持运行中无缝切换总控模型与任务目标保真（Mandate Fidelity）原文透传。
 - **全链路零回退性能优化**：涵盖 SQLite WAL/索引调优与队列语句缓存（Migration 032）、RBAC/WS 广播鉴权剪枝、非阻塞异步门禁与 Worktree 准备钩子、流存储 SQL LIMIT 下推与 ACP 游标流解析、知识库/任务报告 Diff 缓存与 N+1 消除，以及前端 WS 感知轮询退避、局部 1s 耗时时钟、O(N) 批注索引与 Vite 18-chunk 按需分包（首包主入口缩减约 40%）。
+- **Unity 静默后台实时预览与高分设备遮罩**：默认自动拉起 Unity Play 预览并支持后台静默托管 Editor（`-batchmode` + 模式 3 隐身），支持打包模式切换、原生零拷贝表面宿主（macOS IOSurface / Windows DXGI）与硬件 H.264 串流（WebCodecs/MSE + Relay GSRB v2），以及高分辨率分组设备预设与刘海/安全区叠加层。
+- **Orca 风格极简界面与 32 套实时预览主题**：采用 Geist 字体、Lucide 图标引擎、克制三栏卡片壳与扁平边框/分割线，内置 32 套 Orca 灵感主题预设与实时预览下拉选择器。
+- **可扩展多标签右侧停靠栏与引用路由解耦**：右侧停靠栏升级为可扩展自适应多标签容器（统一承载 Worker 会话、任务报告、Diff、Trace、DAG、插件、浏览器与图片查看器），并彻底解耦列表选中态与右侧内容引用。
+- **独立内置浏览器插件（`gs.ego-browser`）**：升级为独立完整 Chrome for Testing 运行时，支持自动拉起工作区、独立登录窗口、`storageState` 导入导出、插件化侧栏入口/链接与实时开关，并内置隔离的 AI 后台 Space、只读监看、人工接管（handoff）与 `run_steps` MCP 编排。
 - **内置游戏研发能力包（Capability Packs v2）**：开箱附带 GDD 规格、数值/经济/抽卡/心流仿真、2D 切图、3D glTF/Blender、Unity Bridge 与 L0–L4 独立盲审工具链。
 - **工作区一键接入与多语种输出**：新建或接入项目支持本地目录浏览与三层产物隔离（`.gamestudio/` 中间态 + 正式目录固化），全局可配置 Worker 输出语言。
 - **自有可控，零第三方穿透**：局域网通过 UDP / mDNS 自动发现配对；离开办公室时通过轻量自建中转 `@gamestudio/relay`（出站 WSS 隧道 + 双层鉴权）用手机安全直连本地工作室。
@@ -140,14 +144,14 @@ flowchart LR
   ```bash
   # 1. 一键递增并校验全仓库跨端版本号（根包 / Server / Web / Desktop / Android / iOS）
   node scripts/sync-versions.mjs --bump patch
-  git add -A && git commit -m "chore(release): bump to v0.4.18"
+  git add -A && git commit -m "chore(release): bump to v0.4.20"
 
   # 2. 推送版本 Tag，自动触发多平台打包与 GitHub Release 发布
-  git tag -a v0.4.18 -m "GameStudio v0.4.18"
-  git push origin main && git push origin v0.4.18
+  git tag -a v0.4.20 -m "GameStudio v0.4.20"
+  git push origin main && git push origin v0.4.20
   ```
 - **纯前端极速热更（`web-only` 快车道，仅 Linux Runner 约 2 分钟，零 macOS 配额消耗）**：
-  - 推送 `ota-*` Tag（如 `git tag ota-0.4.18-1 && git push origin ota-0.4.18-1`），或在 GitHub Actions 手动运行 `Release GameStudio` 选择 `release_mode = web-only`。
+  - 推送 `ota-*` Tag（如 `git tag ota-0.4.20-1 && git push origin ota-0.4.20-1`），或在 GitHub Actions 手动运行 `Release GameStudio` 选择 `release_mode = web-only`。
   - 流水线自动继承上一版 Release 的 `androidApk` 元数据并签发新版 `mobile-manifest.json`。
 - **主干 CI 质量守卫（`.github/workflows/ci.yml`）**：每次推送 `main` 或发起 PR 自动运行迁移唯一性校验、版本号一致性校验、全仓构建、TypeScript 类型检查与全量自动化测试。
 - **局域网手工发包（完全保留兼容）**：日常开发仍可随时运行 `npm run release:web`（5 秒 Web OTA 热更）或 `npm run release:lan -- --full`（本地全量出包至局域网槽位）。
@@ -278,7 +282,7 @@ GameStudio/
 | :--- | :--- |
 | `npm run build` | 编译 `packages/*`、`apps/server`（含 SQLite 迁移复制）与 `apps/web` |
 | `npm run typecheck` | 全仓 TypeScript 类型检查（`tsc -b` + `@gamestudio/web`） |
-| `npm test` | 运行 Vitest 全量自动化测试（198 个测试文件 / 1124 个用例） |
+| `npm test` | 运行 Vitest 全量自动化测试（228 个测试文件 / 1286 个用例） |
 | `node scripts/check-migrations.mjs` | 校验所有 SQLite 迁移文件前缀唯一性 |
 | `node scripts/sync-versions.mjs --check` | 校验全仓与桌面/移动原生工程版本号一致性 |
 | `npm run verify:ui-real` | 启动零 Mock 真实服务端并使用本机无头 Chromium 执行实机 UI 与几何验收 |
