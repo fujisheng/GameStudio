@@ -19,9 +19,10 @@ import {
   getAppPlatformLabel,
   getRelayAccessToken,
   isCapacitorRuntime,
+  isDesktopRuntime,
+  isElectronRuntime,
   isLocalLoopbackServerUrl,
   isMacDesktopPlatform,
-  isTauriRuntime,
   relaunchDesktopClientOnly,
   reloadClientUiOnly,
   restartDesktopLocalServer,
@@ -90,7 +91,7 @@ export function UpdateDistributionSettingsCard({
   onReloadClientUi,
 }: UpdateDistributionSettingsCardProps) {
   const platform = getAppPlatformLabel();
-  const isDesktop = isTauriRuntime();
+  const isDesktop = isDesktopRuntime();
   const isMacDesktop = isMacDesktopPlatform();
   const isMobile = isCapacitorRuntime();
   const clientBuildId = getClientWebBuildId();
@@ -482,7 +483,9 @@ export function UpdateDistributionSettingsCard({
 
   const platformLabel =
     platform === "desktop"
-      ? "桌面端（Tauri）"
+      ? isElectronRuntime()
+        ? "桌面端（Electron）"
+        : "桌面端（Tauri）"
       : platform === "mobile"
         ? "手机端（Capacitor）"
         : "浏览器 / PWA";

@@ -94,6 +94,8 @@ import {
   getAppSessionToken,
   getRelayAccessToken,
   isCapacitorRuntime,
+  isDesktopRuntime,
+  isElectronRuntime,
   isLocalLoopbackServerUrl,
   isNativeAppRuntime,
   isTauriRuntime,
@@ -909,9 +911,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const bgHex = studioTheme.tokens.bg;
     if (typeof document !== "undefined") {
       applyStudioThemeAttributes(document.documentElement, studioThemeId);
-      document.documentElement.dataset.desktop = isTauriRuntime()
+      document.documentElement.dataset.desktop = isDesktopRuntime()
         ? "true"
         : "false";
+      document.documentElement.dataset.desktopShell = isElectronRuntime()
+        ? "electron"
+        : isTauriRuntime()
+          ? "tauri"
+          : "none";
       syncDocumentThemeMeta(studioTheme.mode, bgHex);
     }
     void syncWindowAppearance(studioTheme.mode, bgHex);
@@ -3420,7 +3427,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const maybeWakeDesktopLocalServer = useCallback(
     async (force: boolean): Promise<boolean> => {
       if (
-        !isTauriRuntime() ||
+        !isDesktopRuntime() ||
         Boolean(getRelayAccessToken()) ||
         !isLocalLoopbackServerUrl()
       ) {
@@ -3475,7 +3482,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       const runRetry = async () => {
         if (
-          isTauriRuntime() &&
+          isDesktopRuntime() &&
           !getRelayAccessToken() &&
           isLocalLoopbackServerUrl()
         ) {
@@ -3512,7 +3519,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         const wasSyncError = syncStatusRef.current === "error";
         setSyncStatus("syncing");
         if (
-          isTauriRuntime() &&
+          isDesktopRuntime() &&
           !getRelayAccessToken() &&
           isLocalLoopbackServerUrl() &&
           (reason === "manual" ||
@@ -3726,7 +3733,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const preActiveTasks = preHealth?.continuity?.activeTasksCount ?? 0;
 
       const isLocalDesktop =
-        isTauriRuntime() && !getRelayAccessToken() && isLocalLoopbackServerUrl();
+        isDesktopRuntime() && !getRelayAccessToken() && isLocalLoopbackServerUrl();
 
       if (isLocalDesktop) {
         // 先广播给同机/局域网所有客户端进入平滑重连横幅，再触发桌面壳重启本地服务端
@@ -4477,7 +4484,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       }
       let attemptedDesktopWake = false;
       if (
-        isTauriRuntime() &&
+        isDesktopRuntime() &&
         !getRelayAccessToken() &&
         isLocalLoopbackServerUrl() &&
         runtimeInfo?.localServerRunning === false
@@ -4512,7 +4519,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }
         if (
           !attemptedDesktopWake &&
-          isTauriRuntime() &&
+          isDesktopRuntime() &&
           !getRelayAccessToken() &&
           isLocalLoopbackServerUrl()
         ) {
@@ -4667,7 +4674,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         if (
           !(err instanceof ApiError) &&
-          isTauriRuntime() &&
+          isDesktopRuntime() &&
           !getRelayAccessToken() &&
           isLocalLoopbackServerUrl()
         ) {

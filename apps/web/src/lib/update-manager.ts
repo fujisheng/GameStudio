@@ -21,7 +21,8 @@ import {
   getRelayAccessToken,
   getServerBaseUrl,
   isCapacitorRuntime,
-  isTauriRuntime,
+  isDesktopRuntime,
+  invokeDesktopCommandRaw,
 } from "./runtime";
 import { getClientAppVersion, getClientWebBuildId } from "./web-build";
 
@@ -338,27 +339,6 @@ function isMeteredCellularNetwork(): boolean {
   );
 }
 
-async function invokeTauriRaw<T>(
-  cmd: string,
-  args?: Record<string, unknown>,
-): Promise<T> {
-  const win = window as unknown as {
-    __TAURI__?: {
-      core?: {
-        invoke?: <R>(c: string, a?: Record<string, unknown>) => Promise<R>;
-      };
-    };
-    __TAURI_INTERNALS__?: {
-      invoke?: <R>(c: string, a?: Record<string, unknown>) => Promise<R>;
-    };
-  };
-  const invoker = win.__TAURI__?.core?.invoke ?? win.__TAURI_INTERNALS__?.invoke;
-  if (!invoker) {
-    throw new Error("当前环境不支持 Tauri 原生更新通道");
-  }
-  return invoker<T>(cmd, args);
-}
-
 export async function getInstalledMobileAppInfo(): Promise<InstalledMobileAppInfo> {
   const capGlobal =
     typeof window !== "undefined"
@@ -508,7 +488,7 @@ export async function checkForUpdates(options?: {
     githubRepo: options?.githubRepo,
   });
 
-  if (platform === "desktop" && isTauriRuntime()) {
+  if (platform === "desktop" && isDesktopRuntime()) {
     if (sources.length === 0) {
       return {
         platform: "desktop",
@@ -524,7 +504,7 @@ export async function checkForUpdates(options?: {
     }
 
     try {
-      const desktopRes = await invokeTauriRaw<DesktopNativeUpdateResult>(
+      const desktopRes = await invokeDesktopCommandRaw<DesktopNativeUpdateResult>(
         "check_desktop_update",
         { endpoints: sources.map((s) => s.desktopEndpointUrl) },
       );
@@ -822,7 +802,7 @@ export async function applyDesktopUpdate(options?: {
     throw new Error("未配置可用的桌面端更新源");
   }
   const endpoints = sources.map((s) => s.desktopEndpointUrl);
-  return invokeTauriRaw<string>("install_desktop_update", {
+  return invokeDesktopCommandRaw<string>("install_desktop_update", {
     endpoints,
     ...(options?.preferredEndpoint
       ? { preferredEndpoint: options.preferredEndpoint }

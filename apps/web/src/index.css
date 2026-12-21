@@ -5214,3 +5214,19 @@ html[data-reduced-motion="true"] .gs-context-menu {
   transition: none !important;
   animation: none !important;
 }
+
+/* Electron desktop drag-region compatibility mirroring Tauri data-tauri-drag-region attributes */
+html[data-desktop-shell="electron"] [data-tauri-drag-region] {
+  -webkit-app-region: drag;
+}
+
+html[data-desktop-shell="electron"] [data-tauri-drag-region="false"],
+html[data-desktop-shell="electron"] [data-tauri-drag-region] button,
+html[data-desktop-shell="electron"] [data-tauri-drag-region] a,
+html[data-desktop-shell="electron"] [data-tauri-drag-region] input,
+html[data-desktop-shell="electron"] [data-tauri-drag-region] textarea,
+html[data-desktop-shell="electron"] [data-tauri-drag-region] select,
+html[data-desktop-shell="electron"] [data-tauri-drag-region] [role="button"],
+html[data-desktop-shell="electron"] [data-tauri-drag-region] [role="tab"] {
+  -webkit-app-region: no-drag;
+}

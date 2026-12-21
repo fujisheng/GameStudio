@@ -30,9 +30,9 @@ import {
   getRelayAccessToken,
   isCapacitorRuntime,
   isLocalLoopbackServerUrl,
+  isDesktopRuntime,
   isMacDesktopPlatform,
   isNativeAppRuntime,
-  isTauriRuntime,
   minimizeOrExitMobileApp,
   subscribeCapacitorBackButton,
   subscribeMobileKeyboard,
@@ -381,7 +381,7 @@ export function AppShell() {
   const isMacDesktop = isMacDesktopPlatform();
   const isNativeApp = isNativeAppRuntime();
   const isLocalDesktopServer =
-    isTauriRuntime() && !getRelayAccessToken() && isLocalLoopbackServerUrl();
+    isDesktopRuntime() && !getRelayAccessToken() && isLocalLoopbackServerUrl();
   const frontendFreshness = evaluateFrontendFreshness({
     clientBuildId: getClientWebBuildId(),
     healthz,
@@ -444,7 +444,7 @@ export function AppShell() {
   };
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!isDesktopRuntime()) return;
     let active = true;
     void bootstrapDesktopRuntime()
       .then((info) => {
