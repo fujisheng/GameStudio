@@ -248,7 +248,7 @@ describe("Builtin Browser Agent RPC & Complete MCP Removal (Item 33 Phase B)", (
     }
 
     // 4. Forbidden ops, CDP deny-list, user space protection, screenshot path boundary
-    for (const op of ["storage.export", "storage.import", "profile.reset", "runtime.remove", "loginWindow.open", "vault.list"]) {
+    for (const op of ["storage.export", "storage.import", "profile.reset", "runtime.remove", "loginWindow.open", "vault.list", "import.detect", "import.execute"]) {
       const res = await callRpc(workerToken, op);
       expect(res.status).toBe(403);
       expect(res.json.error?.code).toBe("AGENT_OPERATION_FORBIDDEN");

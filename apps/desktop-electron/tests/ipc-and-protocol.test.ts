@@ -39,7 +39,7 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
     }
   });
 
-  it("dispatches all 20 commands, unwraps Tauri/direct envelopes, and rejects unknown commands", async () => {
+  it("dispatches all 37 commands, unwraps Tauri/direct envelopes, and rejects unknown commands", async () => {
     const handlers: DesktopCommandHandlers = {
       getRuntimeInfo: vi.fn(async () => ({
         serverUrl: "http://127.0.0.1:3900",
@@ -127,6 +127,128 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
       browserRestoreFromOverlay: vi.fn(() => true),
       browserSetDevTools: vi.fn(() => true),
       browserDirectAction: vi.fn(async () => ({ ok: true })),
+      browserSubmitHttpAuth: vi.fn(() => ({ ok: true })),
+      browserVaultStatus: vi.fn(() => ({
+        available: true,
+        initialized: true,
+        locked: false,
+        lockTimeoutMin: 30,
+        credentialCount: 1,
+        neverSaveCount: 0,
+        bookmarkCount: 0,
+        historyCount: 0,
+        biometricAvailable: true,
+        unavailableReason: null,
+      })),
+      browserVaultList: vi.fn(() => ({
+        credentials: [],
+        neverSaveOrigins: [],
+        status: {
+          available: true,
+          initialized: true,
+          locked: false,
+          lockTimeoutMin: 30,
+          credentialCount: 0,
+          neverSaveCount: 0,
+          bookmarkCount: 0,
+          historyCount: 0,
+          biometricAvailable: true,
+          unavailableReason: null,
+        },
+      })),
+      browserVaultOriginMatches: vi.fn(() => ({ origin: "https://example.com", matches: [] })),
+      browserVaultSaveOfferRespond: vi.fn(() => ({ ok: true, action: "created" })),
+      browserVaultAutofill: vi.fn(() => ({ ok: true })),
+      browserVaultReveal: vi.fn(async () => ({
+        id: "c1",
+        origin: "https://example.com",
+        host: "example.com",
+        username: "u",
+        password: "p",
+        note: "",
+        source: "manual",
+        createdAt: 1,
+        updatedAt: 1,
+      })),
+      browserVaultUpsert: vi.fn(() => ({
+        action: "created" as const,
+        summary: {
+          id: "c1",
+          origin: "https://example.com",
+          host: "example.com",
+          usernameHint: "u",
+          source: "manual",
+          createdAt: 1,
+          updatedAt: 1,
+          lastUsedAt: null,
+        },
+      })),
+      browserVaultDelete: vi.fn(() => ({ deleted: true })),
+      browserVaultRemoveNeverSave: vi.fn(() => ({ removed: true })),
+      browserVaultLock: vi.fn(() => ({
+        available: true,
+        initialized: true,
+        locked: true,
+        lockTimeoutMin: 30,
+        credentialCount: 0,
+        neverSaveCount: 0,
+        bookmarkCount: 0,
+        historyCount: 0,
+        biometricAvailable: true,
+        unavailableReason: null,
+      })),
+      browserVaultUnlock: vi.fn(() => ({
+        available: true,
+        initialized: true,
+        locked: false,
+        lockTimeoutMin: 30,
+        credentialCount: 0,
+        neverSaveCount: 0,
+        bookmarkCount: 0,
+        historyCount: 0,
+        biometricAvailable: true,
+        unavailableReason: null,
+      })),
+      browserVaultSetLockTimeout: vi.fn((minutes) => ({
+        available: true,
+        initialized: true,
+        locked: false,
+        lockTimeoutMin: minutes,
+        credentialCount: 0,
+        neverSaveCount: 0,
+        bookmarkCount: 0,
+        historyCount: 0,
+        biometricAvailable: true,
+        unavailableReason: null,
+      })),
+      browserOmniboxSuggest: vi.fn(() => ({ suggestions: [] })),
+      browserImportDetect: vi.fn(() => ({ browsers: [] })),
+      browserImportExecute: vi.fn(async () => ({
+        ok: true,
+        browserId: "chrome" as const,
+        profileDirName: "Default",
+        bookmarksImported: 0,
+        bookmarksSkipped: 0,
+        historyImported: 0,
+        historySkipped: 0,
+        cookiesImported: 0,
+        cookiesSkipped: 0,
+        passwordsImported: 0,
+        passwordsUpdated: 0,
+        passwordsSkipped: 0,
+        v20BlockedCount: 0,
+        warnings: [],
+        needsFallback: false,
+      })),
+      browserImportFiles: vi.fn(() => ({
+        ok: true,
+        bookmarksImported: 0,
+        bookmarksSkipped: 0,
+        passwordsImported: 0,
+        passwordsUpdated: 0,
+        passwordsSkipped: 0,
+        warnings: [],
+      })),
     };
 
     const dispatch = createDesktopCommandDispatcher(handlers);
@@ -180,6 +302,28 @@ describe("IPC dispatcher, preload allowlist sync, static protocol & UI helpers",
       bounds: { x: 10, y: 400, width: 400, height: 220, visible: true },
     });
     await dispatch("browser_direct_action", { action: "stop" });
+    await dispatch("browser_submit_http_auth", { requestId: "r1", action: "submit", username: "u", password: "p" });
+    await dispatch("browser_vault_status");
+    await dispatch("browser_vault_list", { query: "ex" });
+    await dispatch("browser_vault_origin_matches", { tabId: "t1" });
+    await dispatch("browser_vault_save_offer_respond", { offerId: "o1", decision: "save" });
+    await dispatch("browser_vault_autofill", { credentialId: "c1", tabId: "t1" });
+    await dispatch("browser_vault_reveal", { id: "c1", fallbackConfirmed: true });
+    await dispatch("browser_vault_upsert", { origin: "https://example.com", username: "u", password: "p" });
+    await dispatch("browser_vault_delete", { id: "c1" });
+    await dispatch("browser_vault_remove_never_save", { origin: "https://example.com" });
+    await dispatch("browser_vault_lock");
+    await dispatch("browser_vault_unlock");
+    await dispatch("browser_vault_set_lock_timeout", { minutes: 15 });
+    await dispatch("browser_omnibox_suggest", { query: "ex", limit: 5 });
+    await dispatch("browser_import_detect");
+    await dispatch("browser_import_execute", { browserId: "chrome", profileDirName: "Default", includeBookmarks: true });
+    await dispatch("browser_import_files", { passwordsCsv: "url,username,password\n" });
+
+    expect(handlers.browserSubmitHttpAuth).toHaveBeenCalledTimes(1);
+    expect(handlers.browserVaultSetLockTimeout).toHaveBeenCalledWith(15);
+    expect(handlers.browserImportExecute).toHaveBeenCalledTimes(1);
+    expect(handlers.browserImportFiles).toHaveBeenCalledTimes(1);
 
     expect(handlers.setTrayBadge).toHaveBeenCalledWith(4);
     expect(handlers.sendNativeNotification).toHaveBeenCalledWith("Hi", "Ready");

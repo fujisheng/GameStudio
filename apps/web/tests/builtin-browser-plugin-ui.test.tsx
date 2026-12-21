@@ -331,6 +331,8 @@ describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () 
       });
 
       await user.click(screen.getByTestId("browser-settings-export-storage"));
+      expect(screen.getByTestId("browser-settings-export-confirm-bar")).toBeInTheDocument();
+      await user.click(screen.getByTestId("browser-settings-export-confirm"));
       await waitFor(() => {
         expect(screen.getByTestId("browser-settings-notice")).toHaveTextContent("已导出 1 条 Cookie");
       });
@@ -856,6 +858,283 @@ describe("内置浏览器插件前端极简 UI 与 gs.browser 命名 (TDD)", () 
     } finally {
       clearPluginUtilityBadges();
       globalThis.WebSocket = originalWs;
+    }
+  });
+
+  it("Phase C: renders import/passwords menu entries, share-session auto-save toggle, vault save/autofill flow, HTTP auth dialog, and zero MCP/ego strings", async () => {
+    const prevDesktop = (window as unknown as { gsDesktop?: unknown }).gsDesktop;
+    const listeners = new Map<string, Array<(ev: { event: string; payload: unknown }) => void>>();
+    const invokes: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    (window as unknown as { gsDesktop?: unknown }).gsDesktop = {
+      runtime: "electron",
+      platform: "darwin",
+      arch: "arm64",
+      versions: { electron: "45.8.2", chrome: "156.0.0.0", node: "24.24.0" },
+      invoke: async (cmd: string, args?: Record<string, unknown>) => {
+        invokes.push({ cmd, args });
+        if (cmd === "browser_get_bridge_info") return null;
+        if (cmd === "browser_vault_status") {
+          return {
+            available: true,
+            initialized: true,
+            locked: false,
+            lockTimeoutMin: 30,
+            credentialCount: 1,
+            neverSaveCount: 0,
+            bookmarkCount: 1,
+            historyCount: 1,
+            biometricAvailable: true,
+            unavailableReason: null,
+          };
+        }
+        if (cmd === "browser_vault_list") {
+          return {
+            credentials: [
+              {
+                id: "cred-1",
+                origin: "https://github.com",
+                host: "github.com",
+                usernameHint: "alice",
+                source: "capture",
+                createdAt: 1,
+                updatedAt: 1,
+                lastUsedAt: null,
+              },
+            ],
+            neverSaveOrigins: [],
+            status: {
+              available: true,
+              initialized: true,
+              locked: false,
+              lockTimeoutMin: 30,
+              credentialCount: 1,
+              neverSaveCount: 0,
+              bookmarkCount: 1,
+              historyCount: 1,
+              biometricAvailable: true,
+              unavailableReason: null,
+            },
+          };
+        }
+        if (cmd === "browser_vault_origin_matches") {
+          return {
+            origin: "https://github.com",
+            matches: [
+              {
+                id: "cred-1",
+                origin: "https://github.com",
+                host: "github.com",
+                usernameHint: "alice",
+                updatedAt: 1,
+              },
+            ],
+          };
+        }
+        if (cmd === "browser_import_detect") {
+          return {
+            browsers: [
+              {
+                browserId: "chrome",
+                displayName: "Google Chrome",
+                installed: true,
+                rootPath: "/mock/chrome",
+                profiles: [
+                  {
+                    browserId: "chrome",
+                    browserName: "Google Chrome",
+                    profileDirName: "Default",
+                    displayName: "Work",
+                    profilePath: "/mock/chrome/Default",
+                    available: { bookmarks: true, history: true, cookies: true, passwords: true },
+                  },
+                ],
+              },
+            ],
+          };
+        }
+        if (cmd === "browser_vault_reveal") {
+          return {
+            id: "cred-1",
+            origin: "https://github.com",
+            host: "github.com",
+            username: "alice",
+            password: "revealed-secret-value",
+            note: "",
+            source: "capture",
+            createdAt: 1,
+            updatedAt: 1,
+          };
+        }
+        return { ok: true, action: "saved" };
+      },
+      listen: (evName: string, handler: (ev: { event: string; payload: unknown }) => void) => {
+        const list = listeners.get(evName) ?? [];
+        list.push(handler);
+        listeners.set(evName, list);
+        return () => {
+          listeners.set(evName, (listeners.get(evName) ?? []).filter((h) => h !== handler));
+        };
+      },
+    };
+
+    const emitBrowserEvent = (payload: Record<string, unknown>) => {
+      for (const h of listeners.get("browser-event") ?? []) {
+        h({ event: "browser-event", payload });
+      }
+    };
+
+    const origFetch = globalThis.fetch;
+    const patchCalls: Array<Record<string, unknown>> = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes(`/api/plugins/${BUILTIN_BROWSER_PLUGIN_ID}`) && init?.method === "PATCH") {
+        patchCalls.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+        return makeJsonResponse({ plugin: makeBrowserPluginRecord() });
+      }
+      if (url.includes(`${BUILTIN_BROWSER_API_PREFIX}/status`)) {
+        return makeJsonResponse(
+          makeStatus({
+            running: true,
+            status: "running",
+            engineMode: "electron-native",
+            renderMode: "direct",
+            bridgeConnected: true,
+            tabs: [
+              {
+                id: "t1",
+                title: "GitHub",
+                url: "https://github.com/login",
+                active: true,
+                loading: false,
+                canGoBack: false,
+                canGoForward: false,
+              },
+            ],
+            activeTabId: "t1",
+          }),
+        );
+      }
+      return makeJsonResponse(makeStatus({ running: true, status: "running" }));
+    }) as typeof fetch;
+
+    const user = userEvent.setup();
+    try {
+      const { BrowserSettingsPanel } = await import(
+        "../src/lib/plugins/browser/BrowserSettingsPanel"
+      );
+      const { unmount } = render(
+        <BrowserSettingsPanel
+          record={makeBrowserPluginRecord({ installed: true, enabled: true })}
+          canManage={true}
+        />,
+      );
+      const shareSwitch = await screen.findByTestId("browser-settings-share-session-toggle");
+      expect(shareSwitch).toHaveAttribute("aria-checked", "true");
+      await user.click(shareSwitch);
+      await waitFor(() => {
+        expect(patchCalls.some((p) => (p.config as { shareUserSessionByDefault?: boolean })?.shareUserSessionByDefault === false)).toBe(true);
+      });
+      unmount();
+
+      // Workspace UI overlays
+      const { container } = render(<BrowserWorkspace variant="docked" />);
+      await waitFor(() => {
+        expect(screen.getByTestId("browser-more-menu-btn")).toBeInTheDocument();
+      });
+      expect(container.textContent ?? "").not.toMatch(/\bego\b/i);
+      expect(container.textContent ?? "").not.toMatch(/\bMCP\b/);
+
+      // Overflow menu has Import & Passwords
+      await user.click(screen.getByTestId("browser-more-menu-btn"));
+      expect(screen.getByTestId("browser-menu-import")).toBeInTheDocument();
+      expect(screen.getByTestId("browser-menu-passwords")).toBeInTheDocument();
+      await user.click(screen.getByTestId("browser-menu-import"));
+      expect(await screen.findByTestId("browser-import-dialog")).toHaveAttribute(
+        "data-gs-overlay",
+        "true",
+      );
+      await user.click(screen.getByTestId("browser-import-close"));
+
+      // Vault manager reveal flow
+      await user.click(screen.getByTestId("browser-more-menu-btn"));
+      await user.click(screen.getByTestId("browser-menu-passwords"));
+      expect(await screen.findByTestId("browser-vault-dialog")).toHaveAttribute(
+        "data-gs-overlay",
+        "true",
+      );
+      await user.click(await screen.findByTestId("browser-vault-reveal-cred-1"));
+      expect(await screen.findByTestId("browser-vault-plain-cred-1")).toHaveTextContent(
+        "revealed-secret-value",
+      );
+      await user.click(screen.getByTestId("browser-vault-close"));
+
+      // Emit origin matches -> key icon -> autofill popover
+      emitBrowserEvent({
+        kind: "vault_origin_matches",
+        payload: {
+          tabId: "t1",
+          origin: "https://github.com",
+          matches: [
+            {
+              id: "cred-1",
+              origin: "https://github.com",
+              host: "github.com",
+              usernameHint: "alice",
+              updatedAt: 1,
+            },
+          ],
+        },
+      });
+      const keyBtn = await screen.findByTestId("browser-omnibox-key-btn");
+      await user.click(keyBtn);
+      await user.click(await screen.findByTestId("browser-autofill-item-cred-1"));
+      expect(invokes.some((i) => i.cmd === "browser_vault_autofill")).toBe(true);
+
+      // Emit save offer -> confirm save
+      emitBrowserEvent({
+        kind: "vault_save_offer",
+        payload: {
+          offerId: "offer-99",
+          tabId: "t1",
+          origin: "https://github.com",
+          host: "github.com",
+          usernameHint: "alice",
+          mode: "save",
+        },
+      });
+      expect(await screen.findByTestId("browser-save-password-prompt")).toHaveAttribute(
+        "data-gs-overlay",
+        "true",
+      );
+      await user.click(screen.getByTestId("browser-save-password-confirm"));
+      expect(invokes.some((i) => i.cmd === "browser_vault_save_offer_respond")).toBe(true);
+
+      // Emit HTTP Basic Auth challenge -> submit
+      emitBrowserEvent({
+        kind: "http_auth_required",
+        payload: {
+          requestId: "auth-7",
+          tabId: "t1",
+          origin: "https://intranet.example.com",
+          url: "https://intranet.example.com/admin",
+          realm: "Admin",
+          isProxy: false,
+          scheme: "basic",
+          host: "intranet.example.com",
+          port: 443,
+          savedUsernames: ["alice"],
+        },
+      });
+      expect(await screen.findByTestId("browser-http-auth-dialog")).toHaveAttribute(
+        "data-gs-overlay",
+        "true",
+      );
+      await user.type(screen.getByTestId("browser-http-auth-password"), "pw123");
+      await user.click(screen.getByTestId("browser-http-auth-submit"));
+      expect(invokes.some((i) => i.cmd === "browser_submit_http_auth")).toBe(true);
+    } finally {
+      (window as unknown as { gsDesktop?: unknown }).gsDesktop = prevDesktop;
+      globalThis.fetch = origFetch;
     }
   });
 });
