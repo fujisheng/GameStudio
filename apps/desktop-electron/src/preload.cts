@@ -26,6 +26,23 @@ const ALLOWED_COMMANDS = new Set([
   "browser_restore_from_overlay",
   "browser_set_devtools",
   "browser_direct_action",
+  "browser_submit_http_auth",
+  "browser_vault_status",
+  "browser_vault_list",
+  "browser_vault_origin_matches",
+  "browser_vault_save_offer_respond",
+  "browser_vault_autofill",
+  "browser_vault_reveal",
+  "browser_vault_upsert",
+  "browser_vault_delete",
+  "browser_vault_remove_never_save",
+  "browser_vault_lock",
+  "browser_vault_unlock",
+  "browser_vault_set_lock_timeout",
+  "browser_omnibox_suggest",
+  "browser_import_detect",
+  "browser_import_execute",
+  "browser_import_files",
 ]);
 
 const ALLOWED_EVENTS = new Set([

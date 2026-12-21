@@ -46,7 +46,7 @@ export interface EngineEventCallbacks {
     url?: string;
   }) => void;
   onDialogClosed?: (info: { tabId: string }) => void;
-  onPopupCreated?: (info: { openerTabId: string; tab: EngineTabState }) => void;
+  onPopupCreated?: (info: { openerTabId: string; tab: EngineTabState; activate?: boolean }) => void;
   onDownload?: (download: {
     tabId: string | null;
     url: string;

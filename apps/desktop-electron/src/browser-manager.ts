@@ -20,6 +20,11 @@ import type {
   ElectronBrowserSlotBounds,
   ElectronBrowserUiEvent,
 } from "./contracts.js";
+import {
+  normalizeExactOrigin,
+  type PasswordVaultService,
+  type VaultOriginHint,
+} from "./password-vault.js";
 
 export interface BrowserViewportConfig {
   width: number;
@@ -59,7 +64,7 @@ export type BrowserBridgeEventPayload =
       dialog: { type: string; message: string; defaultPrompt?: string; url?: string };
     }
   | { type: "dialog_closed"; tabId: string }
-  | { type: "popup_created"; openerTabId: string; tab: BrowserTabDescriptor }
+  | { type: "popup_created"; openerTabId: string; tab: BrowserTabDescriptor; activate?: boolean }
   | {
       type: "download";
       tabId: string | null;
@@ -139,7 +144,15 @@ export interface BrowserWebContentsLike {
   openDevTools: (options?: { mode?: "left" | "right" | "bottom" | "undocked" | "detach"; activate?: boolean }) => void;
   closeDevTools: () => void;
   inspectElement: (x: number, y: number) => void;
-  setWindowOpenHandler: (handler: (details: { url: string }) => unknown) => void;
+  setWindowOpenHandler: (
+    handler: (details: {
+      url: string;
+      frameName?: string;
+      features?: string;
+      disposition?: string;
+    }) => unknown,
+  ) => void;
+  send?: (channel: string, ...args: unknown[]) => void;
   on: (event: string, listener: (...args: unknown[]) => void) => unknown;
   navigationHistory?: BrowserNavigationHistoryLike;
   canGoBack?: () => boolean;
@@ -177,6 +190,8 @@ export interface BrowserWindowLike {
   destroy: () => void;
   loadURL?: (url: string) => Promise<void>;
   on: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  setTitle?: (title: string) => void;
+  webContents?: BrowserWebContentsLike;
   getNativeWindowHandle?: () => Buffer;
 }
 
@@ -224,6 +239,7 @@ export interface ElectronBrowserRuntimeFactory {
   createWebContentsView: (opts: {
     session?: BrowserSessionLike;
     backgroundThrottling: boolean;
+    preload?: string;
   }) => BrowserViewLike;
   showContextMenu?: (items: MenuItemConstructorOptions[]) => void;
 }
@@ -364,6 +380,7 @@ function createDefaultRuntimeFactory(): ElectronBrowserRuntimeFactory {
       new WebContentsView({
         webPreferences: {
           ...(opts.session ? { session: opts.session as unknown as Electron.Session } : {}),
+          ...(opts.preload ? { preload: opts.preload } : {}),
           backgroundThrottling: opts.backgroundThrottling,
           contextIsolation: true,
           nodeIntegration: false,
@@ -376,12 +393,53 @@ function createDefaultRuntimeFactory(): ElectronBrowserRuntimeFactory {
   };
 }
 
+function hasExplicitPopupFeatures(features?: string): boolean {
+  if (!features || !features.trim()) return false;
+  return /(^|,|\s)(width|height|left|top|popup)(\s*=|\s*,|\s*$)/i.test(features);
+}
+
+function parsePopupSize(features?: string): { width: number; height: number } {
+  const raw = features ?? "";
+  const wMatch = /\bwidth\s*=\s*(\d+)/i.exec(raw);
+  const hMatch = /\bheight\s*=\s*(\d+)/i.exec(raw);
+  const width = wMatch ? Math.max(360, Math.min(1200, Number(wMatch[1]))) : 520;
+  const height = hMatch ? Math.max(400, Math.min(900, Number(hMatch[1]))) : 640;
+  return { width, height };
+}
+
+interface PendingHttpAuthEntry {
+  requestId: string;
+  tabId: string | null;
+  origin: string;
+  url: string;
+  realm: string;
+  isProxy: boolean;
+  scheme: string;
+  host: string;
+  port: number;
+  callback: (username?: string, password?: string) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface PendingSaveOfferEntry {
+  offerId: string;
+  tabId: string;
+  origin: string;
+  host: string;
+  username: string;
+  password: string;
+  mode: "save" | "update";
+  timer: ReturnType<typeof setTimeout>;
+}
+
 export class ElectronBrowserManager {
   readonly profileDir: string;
   readonly downloadsDir: string;
   private readonly factory: ElectronBrowserRuntimeFactory;
   private readonly host: ElectronBrowserHostAccess;
   private readonly suppressPopupShow: boolean;
+  private readonly vault: PasswordVaultService | null;
+  private readonly userPreloadPath: string | null;
 
   private browserSession: BrowserSessionLike | null = null;
   private sessionConfigured = false;
@@ -419,12 +477,17 @@ export class ElectronBrowserManager {
   private viewport: BrowserViewportConfig = { ...DEFAULT_VIEWPORT };
   private eventListeners = new Set<(event: BrowserBridgeEventPayload) => void>();
   private tabByWebContents = new WeakMap<object, ManagedTab>();
+  private pendingHttpAuth = new Map<string, PendingHttpAuthEntry>();
+  private pendingSaveOffers = new Map<string, PendingSaveOfferEntry>();
+  private handledLoginEvents = new WeakSet<object>();
 
   constructor(opts: {
     userDataDir: string;
     host: ElectronBrowserHostAccess;
     factory?: ElectronBrowserRuntimeFactory;
     suppressPopupShow?: boolean;
+    vault?: PasswordVaultService;
+    userPreloadPath?: string;
   }) {
     migrateLegacyElectronBrowserDataDir(opts.userDataDir);
     this.profileDir = path.join(
@@ -446,6 +509,8 @@ export class ElectronBrowserManager {
     this.factory = opts.factory ?? createDefaultRuntimeFactory();
     this.suppressPopupShow =
       opts.suppressPopupShow ?? process.env.GAMESTUDIO_ELECTRON_SUPPRESS_POPUPS === "1";
+    this.vault = opts.vault ?? null;
+    this.userPreloadPath = opts.userPreloadPath ?? null;
   }
 
   onEvent(listener: (event: BrowserBridgeEventPayload) => void): () => void {
@@ -679,58 +744,86 @@ export class ElectronBrowserManager {
     this.emitUiEvent({ kind: "tab_updated", payload: serialized as unknown as Record<string, unknown> });
   }
 
-  private bindTabEvents(tab: ManagedTab): void {
-    const wc = tab.view.webContents;
-    const onMetaEvent = () => this.syncTabMeta(tab);
-    wc.on("did-start-loading", () => {
-      tab.loading = true;
-      this.syncTabMeta(tab);
+  private emitOriginMatchesForTab(tab: ManagedTab, rawUrl?: string): VaultOriginHint[] {
+    if (tab.spaceKind !== "user" || !this.vault) return [];
+    const origin = normalizeExactOrigin(rawUrl ?? tab.url);
+    const matches = origin ? this.vault.listOriginHints(origin) : [];
+    this.emitUiEvent({
+      kind: "vault_origin_matches",
+      payload: {
+        tabId: tab.id,
+        origin,
+        matches,
+      },
     });
-    wc.on("did-stop-loading", () => {
-      tab.loading = false;
-      this.syncTabMeta(tab);
-    });
-    wc.on("did-navigate", onMetaEvent);
-    wc.on("did-navigate-in-page", onMetaEvent);
-    wc.on("page-title-updated", (_ev, title) => {
-      if (typeof title === "string" && title.trim()) {
-        tab.title = title.trim();
-      }
-      this.syncTabMeta(tab);
-    });
+    return matches;
+  }
 
+  private bindWindowOpenAndPopupRecursive(
+    wc: BrowserWebContentsLike,
+    sess: BrowserSessionLike,
+    ownerTab: ManagedTab,
+  ): void {
     wc.setWindowOpenHandler((details) => {
-      if (tab.spaceKind === "agent") {
-        // AI 后台空间弹窗收敛为同空间后台标签页，零 OS 弹窗与零焦点抢占
-        const popupUrl = typeof details.url === "string" && details.url.trim()
+      const popupUrl =
+        typeof details.url === "string" && details.url.trim()
           ? details.url.trim()
           : "about:blank";
+      if (ownerTab.spaceKind === "agent") {
+        // AI 后台空间弹窗收敛为同空间后台标签页，零 OS 弹窗与零焦点抢占
         void this.createTab({
-          spaceId: tab.spaceId,
+          spaceId: ownerTab.spaceId,
           spaceKind: "agent",
-          browserContextId: tab.browserContextId,
+          browserContextId: ownerTab.browserContextId,
           url: popupUrl,
-          readOnly: tab.readOnly,
+          readOnly: ownerTab.readOnly,
         })
           .then((createdTab) => {
             this.emitBridgeEvent({
               type: "popup_created",
-              openerTabId: tab.id,
+              openerTabId: ownerTab.id,
               tab: createdTab,
+              activate: false,
             });
           })
           .catch(() => undefined);
         return { action: "deny" };
       }
+
+      const disposition = details.disposition ?? "";
+      const isTabOpen =
+        (disposition === "foreground-tab" || disposition === "background-tab") &&
+        !hasExplicitPopupFeatures(details.features);
+      if (isTabOpen) {
+        void this.createTab({
+          spaceId: ownerTab.spaceId,
+          spaceKind: "user",
+          browserContextId: ownerTab.browserContextId,
+          url: popupUrl,
+          readOnly: false,
+        })
+          .then((createdTab) => {
+            this.emitBridgeEvent({
+              type: "popup_created",
+              openerTabId: ownerTab.id,
+              tab: createdTab,
+              activate: disposition === "foreground-tab",
+            });
+          })
+          .catch(() => undefined);
+        return { action: "deny" };
+      }
+
+      const size = parsePopupSize(details.features);
       return {
         action: "allow",
         overrideBrowserWindowOptions: {
-          width: 520,
-          height: 640,
+          width: size.width,
+          height: size.height,
           show: !this.suppressPopupShow,
-          title: details.url ? `OAuth: ${details.url}` : "GameStudio Browser",
+          title: details.url ? `登录: ${details.url}` : "GameStudio Browser",
           webPreferences: {
-            session: tab.session,
+            session: sess,
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
@@ -746,7 +839,398 @@ export class ElectronBrowserManager {
       childWin.on("closed", () => {
         this.popupWindows.delete(childWin);
       });
+      const childWc = childWin.webContents;
+      if (childWc) {
+        childWc.on("page-title-updated", (_ev, title) => {
+          if (typeof title === "string" && title.trim()) {
+            childWin.setTitle?.(title.trim());
+          }
+        });
+        childWc.on("login", (ev, req, authInfo, cb) => {
+          this.handleWebContentsLogin(
+            childWc,
+            ev as { preventDefault: () => void },
+            req as { url?: string },
+            authInfo as { isProxy?: boolean; scheme?: string; host?: string; port?: number; realm?: string },
+            cb as (username?: string, password?: string) => void,
+            ownerTab,
+          );
+        });
+        this.bindWindowOpenAndPopupRecursive(childWc, sess, ownerTab);
+      }
     });
+  }
+
+  handleWebContentsLogin(
+    wc: unknown,
+    event: { preventDefault: () => void },
+    request: { url?: string } | undefined,
+    authInfo:
+      | { isProxy?: boolean; scheme?: string; host?: string; port?: number; realm?: string }
+      | undefined,
+    callback: (username?: string, password?: string) => void,
+    knownTab?: ManagedTab,
+  ): boolean {
+    if (event && typeof event === "object") {
+      if (this.handledLoginEvents.has(event)) {
+        return true;
+      }
+      this.handledLoginEvents.add(event);
+    }
+    const tab =
+      knownTab ??
+      (wc && typeof wc === "object" ? this.tabByWebContents.get(wc) : undefined);
+    if (tab && tab.spaceKind === "agent") {
+      event.preventDefault();
+      callback();
+      return true;
+    }
+    event.preventDefault();
+    const requestId = `auth-${crypto.randomUUID().slice(0, 10)}`;
+    const host = String(authInfo?.host ?? "");
+    const port = Number(authInfo?.port ?? 0);
+    const isProxy = Boolean(authInfo?.isProxy);
+    const scheme = String(authInfo?.scheme ?? "basic");
+    const realm = String(authInfo?.realm ?? "");
+    const url = String(request?.url ?? tab?.url ?? "");
+    const origin =
+      normalizeExactOrigin(url) ??
+      (host ? `${port === 443 ? "https" : "http"}://${host}${port && port !== 80 && port !== 443 ? `:${port}` : ""}` : "");
+    const savedUsernames =
+      origin && this.vault ? this.vault.listOriginHints(origin).map((h) => h.usernameHint) : [];
+
+    const timer = setTimeout(() => {
+      if (this.pendingHttpAuth.has(requestId)) {
+        this.pendingHttpAuth.delete(requestId);
+        callback();
+        this.emitUiEvent({ kind: "http_auth_resolved", payload: { requestId } });
+      }
+    }, 120_000);
+    timer.unref?.();
+
+    this.pendingHttpAuth.set(requestId, {
+      requestId,
+      tabId: tab?.id ?? null,
+      origin,
+      url,
+      realm,
+      isProxy,
+      scheme,
+      host,
+      port,
+      callback,
+      timer,
+    });
+    this.emitUiEvent({
+      kind: "http_auth_required",
+      payload: {
+        requestId,
+        tabId: tab?.id ?? null,
+        origin,
+        url,
+        realm,
+        isProxy,
+        scheme,
+        host,
+        port,
+        savedUsernames,
+      },
+    });
+    return true;
+  }
+
+  submitHttpAuth(input: {
+    requestId: string;
+    action: "submit" | "cancel";
+    username?: string;
+    password?: string;
+    saveToVault?: boolean;
+  }): { ok: boolean } {
+    const entry = this.pendingHttpAuth.get(input.requestId);
+    if (!entry) {
+      return { ok: false };
+    }
+    this.pendingHttpAuth.delete(input.requestId);
+    clearTimeout(entry.timer);
+    if (input.action === "cancel") {
+      entry.callback();
+      this.emitUiEvent({
+        kind: "http_auth_resolved",
+        payload: { requestId: input.requestId },
+      });
+      return { ok: true };
+    }
+    const username = input.username ?? "";
+    const password = input.password ?? "";
+    if (
+      input.saveToVault &&
+      this.vault &&
+      entry.origin &&
+      username &&
+      password &&
+      !this.vault.isNeverSaveOrigin(entry.origin)
+    ) {
+      try {
+        this.vault.saveOrUpdateCredential({
+          origin: entry.origin,
+          username,
+          password,
+          source: "http-auth",
+        });
+        this.emitUiEvent({ kind: "vault_state_changed" });
+      } catch {
+        // do not block HTTP auth submit if vault is locked or unavailable
+      }
+    }
+    entry.callback(username, password);
+    this.emitUiEvent({
+      kind: "http_auth_resolved",
+      payload: { requestId: input.requestId },
+    });
+    return { ok: true };
+  }
+
+  bindPreloadIpc(ipcMainLike: {
+    on: (channel: string, listener: (event: { sender: unknown }, payload: unknown) => void) => void;
+  }): void {
+    ipcMainLike.on("gs:browser-vault:form-submitted", (event, payload) => {
+      if (payload && typeof payload === "object") {
+        this.handlePreloadFormSubmitted(
+          event.sender,
+          payload as { origin?: unknown; username?: unknown; password?: unknown },
+        );
+      }
+    });
+    ipcMainLike.on("gs:browser-vault:field-focus", (event, payload) => {
+      if (payload && typeof payload === "object") {
+        this.handlePreloadFieldFocus(event.sender, payload as { origin?: unknown });
+      }
+    });
+  }
+
+  handlePreloadFormSubmitted(
+    sender: unknown,
+    payload: { origin?: unknown; username?: unknown; password?: unknown },
+  ): { offered: boolean; offerId?: string; reason?: string } {
+    if (!this.vault || !sender || typeof sender !== "object") {
+      return { offered: false, reason: "vault_unavailable" };
+    }
+    const tab = this.tabByWebContents.get(sender);
+    if (!tab || tab.spaceKind !== "user") {
+      return { offered: false, reason: "not_user_space" };
+    }
+    const senderOrigin = normalizeExactOrigin(tab.view.webContents.getURL());
+    const reportedOrigin =
+      typeof payload.origin === "string" ? normalizeExactOrigin(payload.origin) : null;
+    if (!senderOrigin || !reportedOrigin || senderOrigin !== reportedOrigin) {
+      return { offered: false, reason: "origin_mismatch" };
+    }
+    const password = typeof payload.password === "string" ? payload.password : "";
+    const username = typeof payload.username === "string" ? payload.username.trim() : "";
+    if (!password) {
+      return { offered: false, reason: "empty_password" };
+    }
+    if (this.vault.isNeverSaveOrigin(senderOrigin)) {
+      return { offered: false, reason: "never_save" };
+    }
+    let match: { status: "new" | "unchanged" | "updated"; existingId: string | null };
+    try {
+      match = this.vault.checkCredentialMatch(senderOrigin, username, password);
+    } catch {
+      return { offered: false, reason: "vault_unavailable" };
+    }
+    if (match.status === "unchanged") {
+      return { offered: false, reason: "unchanged" };
+    }
+
+    for (const [oldId, existing] of this.pendingSaveOffers.entries()) {
+      if (existing.tabId === tab.id) {
+        clearTimeout(existing.timer);
+        this.pendingSaveOffers.delete(oldId);
+      }
+    }
+
+    const offerId = `offer-${crypto.randomUUID().slice(0, 10)}`;
+    const host = new URL(senderOrigin).host;
+    const timer = setTimeout(() => {
+      const stale = this.pendingSaveOffers.get(offerId);
+      if (stale) {
+        this.pendingSaveOffers.delete(offerId);
+        this.emitUiEvent({
+          kind: "vault_save_offer",
+          payload: { offerId, expired: true },
+        });
+      }
+    }, 30_000);
+    timer.unref?.();
+
+    this.pendingSaveOffers.set(offerId, {
+      offerId,
+      tabId: tab.id,
+      origin: senderOrigin,
+      host,
+      username,
+      password,
+      mode: match.status === "updated" ? "update" : "save",
+      timer,
+    });
+    this.emitUiEvent({
+      kind: "vault_save_offer",
+      payload: {
+        offerId,
+        tabId: tab.id,
+        origin: senderOrigin,
+        host,
+        usernameHint: username || "(未填写用户名)",
+        mode: match.status === "updated" ? "update" : "save",
+      },
+    });
+    return { offered: true, offerId };
+  }
+
+  handlePreloadFieldFocus(
+    sender: unknown,
+    payload: { origin?: unknown },
+  ): { ok: boolean; matches: VaultOriginHint[] } {
+    if (!this.vault || !sender || typeof sender !== "object") {
+      return { ok: false, matches: [] };
+    }
+    const tab = this.tabByWebContents.get(sender);
+    if (!tab || tab.spaceKind !== "user") {
+      return { ok: false, matches: [] };
+    }
+    const senderOrigin = normalizeExactOrigin(tab.view.webContents.getURL());
+    const reportedOrigin =
+      typeof payload.origin === "string" ? normalizeExactOrigin(payload.origin) : null;
+    if (!senderOrigin || !reportedOrigin || senderOrigin !== reportedOrigin) {
+      return { ok: false, matches: [] };
+    }
+    const matches = this.emitOriginMatchesForTab(tab, senderOrigin);
+    return { ok: true, matches };
+  }
+
+  respondToSaveOffer(input: {
+    offerId: string;
+    decision: "save" | "dismiss" | "never";
+  }): { ok: boolean; action: string } {
+    const offer = this.pendingSaveOffers.get(input.offerId);
+    if (!offer) {
+      return { ok: false, action: "expired" };
+    }
+    this.pendingSaveOffers.delete(input.offerId);
+    clearTimeout(offer.timer);
+    if (input.decision === "dismiss") {
+      return { ok: true, action: "dismissed" };
+    }
+    if (!this.vault) {
+      return { ok: false, action: "vault_unavailable" };
+    }
+    if (input.decision === "never") {
+      this.vault.addNeverSaveOrigin(offer.origin);
+      this.emitUiEvent({ kind: "vault_state_changed" });
+      return { ok: true, action: "never_saved" };
+    }
+    const saved = this.vault.saveOrUpdateCredential({
+      origin: offer.origin,
+      username: offer.username,
+      password: offer.password,
+      source: "capture",
+    });
+    const tab = this.tabs.get(offer.tabId);
+    if (tab) {
+      this.emitOriginMatchesForTab(tab, offer.origin);
+    }
+    this.emitUiEvent({ kind: "vault_state_changed" });
+    return { ok: true, action: saved.action };
+  }
+
+  getOriginMatchesForTab(tabId?: string | null): { origin: string | null; matches: VaultOriginHint[] } {
+    const tab =
+      (tabId ? this.tabs.get(tabId) : undefined) ??
+      (this.attachedTabId ? this.tabs.get(this.attachedTabId) : undefined) ??
+      Array.from(this.tabs.values()).find((t) => t.spaceKind === "user");
+    if (!tab || tab.spaceKind !== "user" || !this.vault) {
+      return { origin: null, matches: [] };
+    }
+    const origin = normalizeExactOrigin(tab.view.webContents.getURL() || tab.url);
+    return {
+      origin,
+      matches: origin ? this.vault.listOriginHints(origin) : [],
+    };
+  }
+
+  autofillCredential(input: { credentialId: string; tabId?: string | null }): { ok: boolean } {
+    if (!this.vault) {
+      throw new Error("密码库未初始化");
+    }
+    const tab =
+      (input.tabId ? this.tabs.get(input.tabId) : undefined) ??
+      (this.attachedTabId ? this.tabs.get(this.attachedTabId) : undefined);
+    if (!tab || tab.spaceKind !== "user") {
+      const err = new Error("仅允许在用户空间标签页执行自动填充。") as Error & {
+        code?: string;
+        statusCode?: number;
+      };
+      err.code = "VAULT_USER_SPACE_ONLY";
+      err.statusCode = 403;
+      throw err;
+    }
+    const expectedOrigin = normalizeExactOrigin(tab.view.webContents.getURL() || tab.url);
+    if (!expectedOrigin) {
+      return { ok: false };
+    }
+    const cred = this.vault.getCredentialForAutofill(input.credentialId, expectedOrigin);
+    if (!tab.view.webContents.isDestroyed()) {
+      tab.view.webContents.send?.("gs:browser-vault:fill", {
+        expectedOrigin: cred.origin,
+        username: cred.username,
+        password: cred.password,
+      });
+    }
+    return { ok: true };
+  }
+
+  private bindTabEvents(tab: ManagedTab): void {
+    const wc = tab.view.webContents;
+    const onMetaEvent = () => {
+      this.syncTabMeta(tab);
+      if (tab.spaceKind === "user" && this.vault) {
+        const currentUrl = tab.view.webContents.getURL() || tab.url;
+        this.vault.recordVisit(currentUrl, tab.title);
+        this.emitOriginMatchesForTab(tab, currentUrl);
+      }
+    };
+    wc.on("did-start-loading", () => {
+      tab.loading = true;
+      this.syncTabMeta(tab);
+    });
+    wc.on("did-stop-loading", () => {
+      tab.loading = false;
+      this.syncTabMeta(tab);
+      if (tab.spaceKind === "user" && this.vault) {
+        this.emitOriginMatchesForTab(tab, tab.view.webContents.getURL() || tab.url);
+      }
+    });
+    wc.on("did-navigate", onMetaEvent);
+    wc.on("did-navigate-in-page", onMetaEvent);
+    wc.on("page-title-updated", (_ev, title) => {
+      if (typeof title === "string" && title.trim()) {
+        tab.title = title.trim();
+      }
+      this.syncTabMeta(tab);
+    });
+    wc.on("login", (ev, req, authInfo, cb) => {
+      this.handleWebContentsLogin(
+        wc,
+        ev as { preventDefault: () => void },
+        req as { url?: string },
+        authInfo as { isProxy?: boolean; scheme?: string; host?: string; port?: number; realm?: string },
+        cb as (username?: string, password?: string) => void,
+        tab,
+      );
+    });
+
+    this.bindWindowOpenAndPopupRecursive(wc, tab.session, tab);
 
     wc.on("context-menu", (_ev, paramsRaw) => {
       if (tab.readOnly || !this.factory.showContextMenu) return;
@@ -797,9 +1281,12 @@ export class ElectronBrowserManager {
 
   private async ensurePrewarmed(tab: ManagedTab): Promise<void> {
     if (tab.prewarmed) return;
-    // CRITICAL (Electron 45 POC): Load about:blank before debugger.attach("1.3") + Page.enable
-    // to prevent Page.enable from hanging indefinitely.
-    await tab.view.webContents.loadURL("about:blank");
+    const currentUrl = tab.view.webContents.getURL();
+    if (!currentUrl) {
+      // CRITICAL (Electron 45 POC): Load about:blank before debugger.attach("1.3") + Page.enable
+      // to prevent Page.enable from hanging indefinitely on fresh views.
+      await tab.view.webContents.loadURL("about:blank");
+    }
     tab.prewarmed = true;
   }
 
@@ -1009,6 +1496,9 @@ export class ElectronBrowserManager {
     const view = this.factory.createWebContentsView({
       session: sess,
       backgroundThrottling: false,
+      ...(input.spaceKind === "user" && this.userPreloadPath
+        ? { preload: this.userPreloadPath }
+        : {}),
     });
     const tabId = `tab-e-${crypto.randomUUID().slice(0, 8)}`;
     const readOnly = input.readOnly ?? input.spaceKind === "agent";
@@ -1035,13 +1525,21 @@ export class ElectronBrowserManager {
     this.bindTabEvents(tab);
     this.parkView(tab);
 
-    // Pre-warm about:blank and attach CDP debugger before navigating to target URL.
-    await this.ensurePrewarmed(tab);
-    await this.ensureDebuggerAttached(tab);
-
     const targetUrl = normalizeNavigateUrl(input.url?.trim() || "about:blank");
-    if (targetUrl !== "about:blank") {
-      await this.navigate({ tabId, url: targetUrl });
+    if (input.spaceKind === "agent") {
+      // Pre-warm about:blank and attach CDP debugger eagerly only for AI background Spaces.
+      await this.ensurePrewarmed(tab);
+      await this.ensureDebuggerAttached(tab);
+      if (targetUrl !== "about:blank") {
+        await this.navigate({ tabId, url: targetUrl });
+      }
+    } else {
+      // User Space tabs stay detached from CDP debugger on creation to avoid anti-bot login blocks.
+      if (targetUrl !== "about:blank") {
+        await this.navigate({ tabId, url: targetUrl });
+      } else {
+        await this.ensurePrewarmed(tab);
+      }
     }
     return this.serializeTab(tab);
   }
@@ -1050,6 +1548,20 @@ export class ElectronBrowserManager {
     const tab = this.tabs.get(tabId);
     if (!tab) return { ok: true };
     this.tabs.delete(tabId);
+    for (const [reqId, auth] of this.pendingHttpAuth.entries()) {
+      if (auth.tabId === tabId) {
+        this.pendingHttpAuth.delete(reqId);
+        clearTimeout(auth.timer);
+        auth.callback();
+        this.emitUiEvent({ kind: "http_auth_resolved", payload: { requestId: reqId } });
+      }
+    }
+    for (const [offerId, offer] of this.pendingSaveOffers.entries()) {
+      if (offer.tabId === tabId) {
+        this.pendingSaveOffers.delete(offerId);
+        clearTimeout(offer.timer);
+      }
+    }
     if (this.devToolsTargetTabId === tabId) {
       this.closeDevToolsInternal();
     }
@@ -1159,6 +1671,10 @@ export class ElectronBrowserManager {
   async setTabReadOnly(tabId: string, readOnly: boolean): Promise<{ ok: true }> {
     const tab = this.getTabOrThrow(tabId);
     tab.readOnly = readOnly;
+    if (tab.spaceKind === "user" && !readOnly && !tab.debuggerAttached) {
+      this.syncTabMeta(tab);
+      return { ok: true };
+    }
     await this.ensureDebuggerAttached(tab);
     const effectiveIgnore = readOnly && this.attachedTabId === tab.id;
     await tab.view.webContents.debugger
@@ -1349,8 +1865,19 @@ export class ElectronBrowserManager {
     this.devToolsOpen = false;
     this.devToolsTargetTabId = null;
     if (prevTab && !prevTab.view.webContents.isDestroyed()) {
-      // Defensive re-attach if closing DevTools detached CDP debugger.
-      if (!prevTab.view.webContents.debugger.isAttached()) {
+      if (prevTab.spaceKind === "user") {
+        // Detach debugger on User Space once DevTools closes to avoid persistent anti-bot detection.
+        try {
+          if (prevTab.view.webContents.debugger.isAttached()) {
+            prevTab.view.webContents.debugger.detach();
+          }
+        } catch {
+          // ignore detach failures
+        }
+        prevTab.debuggerAttached = false;
+        prevTab.domainsEnabled = false;
+      } else if (!prevTab.view.webContents.debugger.isAttached()) {
+        // Defensive re-attach for Agent Spaces if closing DevTools detached CDP debugger.
         prevTab.debuggerAttached = false;
         prevTab.domainsEnabled = false;
         void this.ensureDebuggerAttached(prevTab).catch(() => undefined);
@@ -1774,6 +2301,15 @@ export class ElectronBrowserManager {
   }
 
   async stopAll(): Promise<{ ok: true }> {
+    for (const [reqId, auth] of this.pendingHttpAuth.entries()) {
+      this.pendingHttpAuth.delete(reqId);
+      clearTimeout(auth.timer);
+      auth.callback();
+    }
+    for (const [offerId, offer] of this.pendingSaveOffers.entries()) {
+      this.pendingSaveOffers.delete(offerId);
+      clearTimeout(offer.timer);
+    }
     this.closeDevToolsInternal();
     if (this.devToolsView) {
       try {

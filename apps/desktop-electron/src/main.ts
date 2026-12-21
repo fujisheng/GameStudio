@@ -12,10 +12,12 @@ import {
   BUILTIN_ELECTRON_BROWSER_PLUGIN_ID,
   migrateLegacyElectronBrowserDataDir,
 } from "./browser-data-migration.js";
+import { ChromiumBrowserImporter } from "./browser-importer.js";
 import { ElectronBrowserManager } from "./browser-manager.js";
 import { IPC_INVOKE_CHANNEL } from "./contracts.js";
 import { createDesktopCommandDispatcher } from "./ipc-handlers.js";
 import { createGracefulQuitCoordinator } from "./lifecycle.js";
+import { PasswordVaultService } from "./password-vault.js";
 import {
   resolveCurrentAppBundlePath,
   resolveDataDir,
@@ -137,8 +139,11 @@ async function bootstrap(): Promise<void> {
     preloadPath: path.join(__dirname, "preload.cjs"),
     startHidden,
   });
+  const passwordVault = new PasswordVaultService({ userDataDir: USER_DATA_DIR });
   const browserManager = new ElectronBrowserManager({
     userDataDir: USER_DATA_DIR,
+    vault: passwordVault,
+    userPreloadPath: path.join(__dirname, "browser-user-preload.cjs"),
     host: {
       getMainWindow: () =>
         windowController.getMainWindow() as unknown as ReturnType<
@@ -151,6 +156,12 @@ async function bootstrap(): Promise<void> {
         windowController.emitEvent("browser-event", event);
       },
     },
+  });
+  browserManager.bindPreloadIpc(ipcMain);
+  const browserImporter = new ChromiumBrowserImporter({
+    userDataDir: USER_DATA_DIR,
+    vault: passwordVault,
+    setCookies: (cookies) => browserManager.setCookies(cookies),
   });
   const browserBridgeServer = new ElectronBrowserBridgeServer(browserManager);
   windowController.setLifecycleHooks({
@@ -182,6 +193,7 @@ async function bootstrap(): Promise<void> {
       windowController.setExiting(true);
       serverManager.stopWatchdog();
       unitySurface.detach();
+      passwordVault.close();
       trayController.destroy();
     },
     stopBrowserManager: () => browserManager.stopAll(),
@@ -324,6 +336,62 @@ async function bootstrap(): Promise<void> {
       browserManager.restoreFromOverlay(seq, bounds),
     browserSetDevTools: (args) => browserManager.setDevTools(args),
     browserDirectAction: (args) => browserManager.directAction(args),
+    browserSubmitHttpAuth: (args) => browserManager.submitHttpAuth(args),
+    browserVaultStatus: () => passwordVault.getStatus(),
+    browserVaultList: (query) => ({
+      credentials: passwordVault.listSummaries(query),
+      neverSaveOrigins: passwordVault.listNeverSaveOrigins(),
+      status: passwordVault.getStatus(),
+    }),
+    browserVaultOriginMatches: (tabId) => browserManager.getOriginMatchesForTab(tabId),
+    browserVaultSaveOfferRespond: (args) => browserManager.respondToSaveOffer(args),
+    browserVaultAutofill: (args) => browserManager.autofillCredential(args),
+    browserVaultReveal: (args) => passwordVault.revealCredential(args.id, args),
+    browserVaultUpsert: (args) => {
+      const res = passwordVault.saveOrUpdateCredential({
+        ...(args.id ? { id: args.id } : {}),
+        origin: args.origin,
+        username: args.username,
+        password: args.password,
+        note: args.note,
+        source: "manual",
+      });
+      windowController.emitEvent("browser-event", { kind: "vault_state_changed" });
+      return res;
+    },
+    browserVaultDelete: (id) => {
+      const deleted = passwordVault.deleteCredential(id);
+      if (deleted) {
+        windowController.emitEvent("browser-event", { kind: "vault_state_changed" });
+      }
+      return { deleted };
+    },
+    browserVaultRemoveNeverSave: (origin) => {
+      const removed = passwordVault.removeNeverSaveOrigin(origin);
+      if (removed) {
+        windowController.emitEvent("browser-event", { kind: "vault_state_changed" });
+      }
+      return { removed };
+    },
+    browserVaultLock: () => {
+      const st = passwordVault.lock();
+      windowController.emitEvent("browser-event", { kind: "vault_state_changed" });
+      return st;
+    },
+    browserVaultUnlock: () => {
+      const st = passwordVault.unlock();
+      windowController.emitEvent("browser-event", { kind: "vault_state_changed" });
+      return st;
+    },
+    browserVaultSetLockTimeout: (minutes) => passwordVault.setLockTimeoutMin(minutes),
+    browserOmniboxSuggest: (args) => ({
+      suggestions: passwordVault.queryOmniboxSuggestions(args.query, args.limit),
+    }),
+    browserImportDetect: () => ({
+      browsers: browserImporter.detectChromiumProfiles(),
+    }),
+    browserImportExecute: (args) => browserImporter.importFromChromiumProfile(args),
+    browserImportFiles: (args) => browserImporter.importFallbackFiles(args),
   });
 
   ipcMain.handle(IPC_INVOKE_CHANNEL, (_event, command: unknown, args?: unknown) => {

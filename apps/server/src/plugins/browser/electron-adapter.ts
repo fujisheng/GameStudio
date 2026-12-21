@@ -251,6 +251,7 @@ export class ElectronNativeBrowserAdapter implements BrowserEngineAdapter {
         this.callbacks.onPopupCreated?.({
           openerTabId: String(evt.openerTabId ?? ""),
           tab: evt.tab as EngineTabState,
+          ...(typeof evt.activate === "boolean" ? { activate: evt.activate } : {}),
         });
       } else if (evt.type === "download" && evt.download && typeof evt.download === "object") {
         const dl = evt.download as {

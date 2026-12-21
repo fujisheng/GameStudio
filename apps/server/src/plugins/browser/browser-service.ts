@@ -311,9 +311,20 @@ export class BuiltinBrowserPluginService {
         const tab = this.tabs.get(tabId);
         if (tab) tab.pendingDialog = null;
       },
-      onPopupCreated: ({ openerTabId, tab: engineTab }) => {
+      onPopupCreated: ({ openerTabId, tab: engineTab, activate }) => {
         const openerTab = this.tabs.get(openerTabId);
         const created = this.registerTabRuntime(engineTab, openerTab?.label ?? null);
+        if (activate && engineTab.spaceId === USER_SPACE_ID) {
+          const space = this.spaces.get(USER_SPACE_ID);
+          if (space) {
+            space.activeTabId = created.targetId;
+            space.updatedAt = Date.now();
+          }
+          if (this.watchedSpaceId === USER_SPACE_ID) {
+            this.activeTabId = created.targetId;
+            void this.syncWatchedTargetToAdapter().catch(() => undefined);
+          }
+        }
         const waiters = this.popupWaiters.get(openerTabId);
         if (waiters) {
           this.popupWaiters.delete(openerTabId);
@@ -2851,6 +2862,7 @@ export class BuiltinBrowserPluginService {
     if (
       AGENT_FORBIDDEN_OPS.has(op) ||
       op.startsWith("vault.") ||
+      op.startsWith("import.") ||
       op.startsWith("storage.") ||
       op.startsWith("profile.") ||
       op.startsWith("runtime.") ||
